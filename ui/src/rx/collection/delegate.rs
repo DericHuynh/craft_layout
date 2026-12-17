@@ -39,6 +39,17 @@ pub trait Delegate<K> {
     fn first(&self) -> Option<K>;
     /// The last item (End).
     fn last(&self) -> Option<K>;
+    /// Where Home goes from `from` (React Aria's `getFirstKey(from,
+    /// global)`): `global` with Ctrl or Cmd held. A grid's cell goes to
+    /// the first cell of its row, and with `global` to the first row's;
+    /// a list goes to its first item either way.
+    fn home(&self, from: Option<&K>, global: bool) -> Option<K> { let _ = (from, global); self.first() }
+    /// Where End goes from `from` (React Aria's `getLastKey(from,
+    /// global)`), as [`home`](Self::home) the other way.
+    fn end(&self, from: Option<&K>, global: bool) -> Option<K> { let _ = (from, global); self.last() }
+    /// The key a selection holds for focus on `key`, when it is another
+    /// (a grid's cell selects its row); `None`, the key itself.
+    fn selects_as(&self, key: &K) -> Option<K> { let _ = key; None }
     /// The item a page below `key` (Page Down): with nothing to page
     /// through, the last.
     fn page_below(&self, key: &K) -> Option<K> { let _ = key; self.last() }
@@ -145,33 +156,38 @@ impl<'a, K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> ListDelegate<'a, K, G, 
 
     /// How far a page goes from `key`, and which way: `down` on.
     fn page(&self, key: &K, down: bool) -> Option<K> {
-        let step = |k: &K| if down { self.below(k) } else { self.above(k) };
-        let end = || if down { self.last() } else { self.first() };
-        match self.paging {
-            Paging::Ends => end(),
-            Paging::Rows(n) => {
-                let mut at = key.clone();
-                for _ in 0..n.max(1) {
-                    match step(&at) { Some(k) => at = k, None => break }
-                }
-                Some(at)
+        page(key, down, self.paging, |k| if down { self.below(k) } else { self.above(k) }, || if down { self.last() } else { self.first() })
+    }
+}
+
+/// Where a page goes from `key` by `paging` (`down` on), each step by
+/// `step`, to `end` when there is nothing to page through: React Aria's
+/// `getKeyPageBelow` and `getKeyPageAbove`, by rows' extents.
+pub(crate) fn page<K: Clone>(key: &K, down: bool, paging: Paging<'_, K>, step: impl Fn(&K) -> Option<K>, end: impl Fn() -> Option<K>) -> Option<K> {
+    match paging {
+        Paging::Ends => end(),
+        Paging::Rows(n) => {
+            let mut at = key.clone();
+            for _ in 0..n.max(1) {
+                match step(&at) { Some(k) => at = k, None => break }
             }
-            Paging::Extents(rows) => {
-                let (top, len) = rows.extent(key)?;
-                let (viewport, content) = (rows.viewport(), rows.content());
-                if content <= viewport { return end(); }
-                // React Aria's walk, by rect: on until a row starts past
-                // the page's edge (or, up, ends before it).
-                let edge = if down { (top - len + viewport).min(content) } else { (top + len - viewport).max(0.0) };
-                let mut at = Some(key.clone());
-                let mut start = Some(top);
-                while let (Some(k), Some(y)) = (&at, start) {
-                    if if down { y >= edge } else { y <= edge } { break; }
-                    at = step(k);
-                    start = at.as_ref().and_then(|k| rows.extent(k)).map(|(y, _)| y);
-                }
-                at.or_else(end)
+            Some(at)
+        }
+        Paging::Extents(rows) => {
+            let (top, len) = rows.extent(key)?;
+            let (viewport, content) = (rows.viewport(), rows.content());
+            if content <= viewport { return end(); }
+            // React Aria's walk, by rect: on until a row starts past the
+            // page's edge (or, up, ends before it).
+            let edge = if down { (top - len + viewport).min(content) } else { (top + len - viewport).max(0.0) };
+            let mut at = Some(key.clone());
+            let mut start = Some(top);
+            while let (Some(k), Some(y)) = (&at, start) {
+                if if down { y >= edge } else { y <= edge } { break; }
+                at = step(k);
+                start = at.as_ref().and_then(|k| rows.extent(k)).map(|(y, _)| y);
             }
+            at.or_else(end)
         }
     }
 }

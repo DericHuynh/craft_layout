@@ -1,1 +1,1 @@
-stately/tree/useTreeState.test.js::useTreeState > should be keyboard navigable	ported	tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items
+stately/tree/useTreeState.test.js::useTreeState > should be keyboard navigable	ported	gallery/tests/cases/navigation.rs::arrows_home_and_end_walk_the_rows_that_show

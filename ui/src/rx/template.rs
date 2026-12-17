@@ -192,6 +192,7 @@ enum Bind<'b> {
     Flag(SiteOf<'b, bool, El>),
     Value(SiteOf<'b, Option<[f32; 3]>, El>),
     Position(SiteOf<'b, Option<(usize, usize)>, El>),
+    Structure(SiteOf<'b, crate::a11y::Structure, El>),
     Text(SiteOf<'b, super::Text, El>),
 }
 
@@ -285,7 +286,7 @@ fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out
 fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
     let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, mut conditions, names, style: mut base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children, wraps: _ } = element;
-    let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule, set_position_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
+    let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
     let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
     let layout = crate::style::scoped_layout();
@@ -376,6 +377,8 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     for _ in 0..usize::from(value.is_some()) + usize::from(value_text.is_some()) { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if label_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if set_position_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
+    if structure_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
+    if let Some(f) = structure_rule { binds.push(Bind::Structure(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, s: &crate::a11y::Structure| graph::set(*el, graph::Attr::Structure(*s))))); }
     if let Some(f) = set_position_rule { binds.push(Bind::Position(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, p: &Option<(usize, usize)>| graph::set(*el, graph::Attr::SetPosition(*p))))); }
     if let Some(f) = value { binds.push(Bind::Value(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, v: &Option<[f32; 3]>| graph::set(*el, graph::Attr::Value(*v))))); }
     if let Some(f) = label_rule {
@@ -491,6 +494,7 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
                 Bind::Flag(f) => cx.put_member(f, row.slot, el),
                 Bind::Value(f) => cx.put_member(f, row.slot, el),
                 Bind::Position(f) => cx.put_member(f, row.slot, el),
+                Bind::Structure(f) => cx.put_member(f, row.slot, el),
                 Bind::Text(f) => cx.put_member(f, row.slot, el),
             }
         }

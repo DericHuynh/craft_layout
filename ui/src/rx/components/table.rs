@@ -1,14 +1,31 @@
+//! A table on the collection core (`docs/design/COLLECTIONS.md` §8 Phase
+//! 5), with React Aria's grid and table semantics: focus on rows, cells
+//! and column headers, moved by a [`GridDelegate`] through
+//! [`collection::on_key`]; a selection by [`SelectionLogic`]'s rules,
+//! with a column of checkboxes; sortable headers that say how they sort
+//! (`aria-sort`); every row and cell saying where it stands among all
+//! (`aria-rowindex`, `aria-colindex`, the table's `aria-rowcount`), a
+//! windowed table showing a few. Each row asks whether it is selected or
+//! focused through `which` and `members`, so a change runs the rules of
+//! the rows whose answer flips, and the rows follow their source's order
+//! per changed entry while no column sorts them.
+
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use super::SelectionValue;
 use crate::style::{StyleRefinement, Styled};
-use crate::rx::{Entry, Shown};
-use crate::a11y::{Role, State};
+use crate::rx::{Entry, Order, Shown, Splice};
+use crate::a11y::{Role, State, Structure};
+use crate::events::{Key, Modifiers};
+use crate::rx::collection::{self, Behavior, DisabledBehavior, Escape, FocusMode, GridDelegate, GridKey, GridOrder, ItemPress, KeyOptions, KeyState, Mode, OrderOf, Paging, Picked, Pointer, Press, SelectionLogic, Typeahead};
 use crate::rx::Text;
 use crate::style::Align;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use crate::rx::{Keyed, Nested};
+use core::cell::RefCell;
+use crate::rx::Keyed;
 
 /// A row's height (`h_10`): the windowed body's estimate, exact unless a
 /// wrapping column's cell takes more lines.
@@ -30,11 +47,35 @@ pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
     match now { None => Some(SortOrder::Ascending), Some(SortOrder::Ascending) => Some(SortOrder::Descending), Some(SortOrder::Descending) => None }
 }
 
+/// What a row's cells may ask of it as they show: whether it is selected,
+/// focused or disabled (React Aria's render props for a row), each read
+/// per row, so a change runs the cells of the rows whose answer flips.
+pub struct RowState<'b, K: 'static> {
+    key: K,
+    selection: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
+    cursor: crate::rx::Which<'b, Option<K>>,
+    off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
+}
+
+impl<K: Clone> Clone for RowState<'_, K> {
+    fn clone(&self) -> Self { RowState { key: self.key.clone(), ..*self } }
+}
+
+impl<'b, K: Ord + Clone + 'static> RowState<'b, K> {
+    /// The row's key.
+    pub fn key(&self) -> &K { &self.key }
+    /// Whether the row is selected.
+    pub fn is_selected<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.selection.is(cx, &self.key) && !self.is_disabled(cx) }
+    /// Whether focus is on the row (or one of its cells).
+    pub fn is_focused<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.cursor.is(cx, &Some(self.key.clone())) }
+    /// Whether the row is disabled.
+    pub fn is_disabled<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { (self.off)(crate::rx::outer(cx), &self.key) }
+}
 
 /// A text cell: given the collection and a row's key, its words (read in
 /// a rule, following what the column reads of that entry).
 type CellText<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K) -> Text + 'b>;
-type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>) -> View<'c> + 'b>;
+type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>, &'c RowState<'b, K>) -> View<'c> + 'b>;
 /// How two rows compare (by key: a field column compares its field).
 type Sorter<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K, &K) -> core::cmp::Ordering + 'b>;
 
@@ -75,6 +116,12 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     /// a button), built once from its entry: `cx[entry]` reads the row's
     /// value, following it.
     pub fn view(self, name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>) -> View<'c> + 'b) -> Column<'b, K, V> {
+        Self::column(name.into(), None, Some(Box::new(move |cx, entry, _| view(cx, entry))), None)
+    }
+    /// A column of views that read their row's state too
+    /// ([`RowState`]: selected, focused, disabled), as React Aria's
+    /// render props: a mark on the selected rows.
+    pub fn view_with_row(self, name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>, &'c RowState<'b, K>) -> View<'c> + 'b) -> Column<'b, K, V> {
         Self::column(name.into(), None, Some(Box::new(view)), None)
     }
 }
@@ -121,39 +168,64 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     pub fn wrap(mut self) -> Self { self.wrap = true; self }
 }
 
+type Reads<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
+type Writes<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
+type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (Reads<'b, K>, Writes<'b, K>) + 'b>;
+
 /// A table.
 ///
-/// Rows of data in columns, after the kit's `Table` and `DataTable`: a
-/// header that stays while the rows scroll under it, columns that sort
-/// (a press on a sortable heading sorts up, then down, then back), widths
-/// a drag on a heading's edge changes within the column's bounds, and a
-/// selected row: a click selects one, Up and Down move the selection
-/// (Home and End to the ends), Enter runs the table's action on it. A
-/// cell keeps to one line unless its column wraps ([`Column::wrap`]).
+/// Rows of data in columns, after the kit's `Table` and `DataTable` and
+/// React Aria's `Table`: a header that stays while the rows scroll under
+/// it, columns that sort (a press on a sortable heading, or Enter on it,
+/// sorts up, then down, then back), widths a drag on a heading's edge
+/// changes within the column's bounds. A cell keeps to one line unless
+/// its column wraps ([`Column::wrap`]).
+///
+/// Focus is the table's, and moves as React Aria's grid moves it: Up and
+/// Down between rows, Right and Left into a row's cells and along them
+/// (the other way round right to left, [`rtl`](Self::rtl)), Home and End
+/// to the row's first and last cell or with Ctrl to the first and last
+/// row, Page Up and Down a page, typing to the row whose first text
+/// column starts with what was typed, and Up from the first row to the
+/// sortable headings. With [`FocusMode::Cell`] focus stays on cells.
 ///
 /// Its rows are a collection's entries, all or a selection of them
 /// (`Table::new(issues)`, `Table::new(cx.filter(issues, ..))`), keyed as
 /// the collection is: a sort moves them, a cell is built once per row and
 /// follows its own entry alone (an edit redraws that row's cells, not the
-/// table), and the selection is the row's key.
+/// table). While no column sorts, a selection's rows follow it per
+/// changed entry.
 ///
-/// With [`Table::checked`] a column of checkboxes leads: each checks its
-/// row, Space checks the selected one, and the heading's checks every row
-/// shown (or none; some is shown as mixed). Shift+click and Shift+Up or
-/// Down check the inclusive run of rows from the anchor (the row last
-/// selected without Shift) to the row reached, in place of the rows
-/// checked before; each step measures from the same anchor. With no rows,
-/// it says so ([`Table::empty`]).
+/// By default one row is selected, and it is the one focused
+/// ([`selected`](Self::selected)): a click selects it, the arrows move it,
+/// Enter runs the table's action on it. With [`checked`](Self::checked) a
+/// column of checkboxes leads and any number of rows are selected, by
+/// React Aria's rules: a click or Space toggles a row, Shift extends from
+/// the row last toggled, Ctrl or Cmd+A selects every row, Escape clears,
+/// and the heading's checkbox selects all or none (some is shown as
+/// mixed). [`selection`](Self::selection) selects so without the
+/// checkboxes. With no rows, it says so ([`Table::empty`]).
 pub struct Table<'b, K: 'static, V: 'static> {
     collection: Keyed<'b, K, V>,
     /// The keys shown, in the source's order.
     keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
+    /// The source's order kept per changed entry, when it keeps one.
+    order: Option<Box<dyn Order<'b, K> + 'b>>,
     columns: Vec<Column<'b, K, V>>,
     selected: Option<Binding<'b, Option<K>>>,
     sort: Option<Binding<'b, Option<(usize, SortOrder)>>>,
     on_activate: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     on_row_click: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     checked: Option<Binding<'b, Vec<K>>>,
+    selection: Option<Placing<'b, K>>,
+    logic: SelectionLogic<K>,
+    disabled: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    focus_mode: FocusMode,
+    escape: Option<Escape>,
+    rtl: bool,
+    typeahead: bool,
+    page: Option<usize>,
+    mac: Option<bool>,
     empty: Option<Text>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
@@ -169,22 +241,79 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// one (`cx.filter`, `cx.sort_by`, `cx.first`), in its order until a
     /// column sorts it.
     pub fn new(rows: impl Shown<'b, K, V> + 'b) -> Self {
-        Table { collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), columns: Vec::new(), selected: None, sort: None, on_activate: None, on_row_click: None, checked: None, empty: None, name: None, id: None, style: StyleRefinement::default() }
+        let order = rows.order();
+        Table {
+            collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
+            on_activate: None, on_row_click: None, checked: None, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
+            focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, page: None, mac: None,
+            empty: None, name: None, id: None, style: StyleRefinement::default(),
+        }
     }
     /// A column, made from [`Columns`]:
     /// `.column(|c| c.field(Msg::Title, |issue| issue.title).sortable().width(px(240.0)))`.
     pub fn column(mut self, make: impl FnOnce(Columns<'b, K, V>) -> Column<'b, K, V>) -> Self { self.columns.push(make(Columns(core::marker::PhantomData))); self }
-    /// The selected row's key, kept where the app says.
+    /// The focused row's key, kept where the app says: by default the one
+    /// selected row.
     pub fn selected(mut self, key: impl IntoBinding<'b, Option<K>>) -> Self { self.selected = Some(key.into_binding()); self }
     /// The sort (a column's index and its order), kept where the app says.
     pub fn sort(mut self, sort: impl IntoBinding<'b, Option<(usize, SortOrder)>>) -> Self { self.sort = Some(sort.into_binding()); self }
-    /// Runs `f` with the key of the row Enter activates.
+    /// Runs `f` with the key of the row acted on (React Aria's
+    /// `onAction`): Enter on it, or a press that does not select it.
     pub fn on_activate(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_activate = Some(Box::new(f)); self }
-    /// Runs `f` with the key of a row clicked (after it is selected).
+    /// Runs `f` with the key of a row clicked (after the click selects or
+    /// toggles it).
     pub fn on_row_click(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_row_click = Some(Box::new(f)); self }
-    /// A leading column of checkboxes over the keys of the rows checked,
-    /// kept where the app says.
-    pub fn checked(mut self, keys: impl IntoBinding<'b, Vec<K>>) -> Self { self.checked = Some(keys.into_binding()); self }
+    /// A leading column of checkboxes over the keys of the rows selected,
+    /// kept where the app says (in the rows' order): any number selected,
+    /// presses toggling.
+    pub fn checked(mut self, keys: impl IntoBinding<'b, Vec<K>>) -> Self {
+        self.checked = Some(keys.into_binding());
+        self.logic.mode = Mode::Multiple;
+        self
+    }
+    /// The rows selected, kept where the app says (`Vec<K>`,
+    /// `BTreeSet<K>`, [`Picked<K>`], or `Option<K>` for one), with no
+    /// checkboxes: [`selected`](Self::selected) is then the focused row.
+    pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
+        let value = value.into_binding();
+        self.logic.mode = S::MODE;
+        self.selection = Some(Box::new(move |cx: &mut Ui<'b>, all: &'b dyn Fn(&Ctx<'b>) -> Vec<K>| {
+            let place: Bound<'b, S> = cx.place(value);
+            let read: Reads<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
+            let write: Writes<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
+                let value = { let c: &Ctx<'b> = cx; S::from_picked(picked, &|| all(c)) };
+                if cx[place] != value { cx[place] = value; }
+            });
+            (read, write)
+        }));
+        self
+    }
+    /// What a press does when several rows can be selected: toggle (the
+    /// default) or replace (Ctrl adds, Shift extends, a double click or
+    /// Enter acts).
+    pub fn behavior(mut self, behavior: Behavior) -> Self { self.logic.behavior = behavior; self }
+    /// Rows `f` holds disabled: never selected, and passed over by the
+    /// keys (or focused still, with [`DisabledBehavior::Selection`]).
+    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    /// What a disabled row may still do.
+    pub fn disabled_behavior(mut self, behavior: DisabledBehavior) -> Self { self.logic.disabled_behavior = behavior; self }
+    /// The last row can not be taken out of the selection.
+    pub fn disallow_empty(mut self) -> Self { self.logic.disallow_empty = true; self }
+    /// What takes focus: rows, and cells along them ([`FocusMode::Row`],
+    /// the default), or cells alone.
+    pub fn focus_mode(mut self, mode: FocusMode) -> Self { self.focus_mode = mode; self }
+    /// What Escape does: by default it clears a selection of several, and
+    /// keeps the one selected row.
+    pub fn escape(mut self, escape: Escape) -> Self { self.escape = Some(escape); self }
+    /// Laid out right to left: Left goes on along a row.
+    pub fn rtl(mut self, rtl: bool) -> Self { self.rtl = rtl; self }
+    /// Typing letters does not search.
+    pub fn no_typeahead(mut self) -> Self { self.typeahead = false; self }
+    /// Page Up and Down move `rows` rows; by default a page of the view.
+    pub fn page_size(mut self, rows: usize) -> Self { self.page = Some(rows); self }
+    /// Takes modifiers as a Mac does (`true`) or as Windows and Linux do,
+    /// whatever the platform says.
+    pub fn mac_keys(mut self, on: bool) -> Self { self.mac = Some(on); self }
     /// What it says while it has no rows (else "No rows").
     pub fn empty(mut self, text: impl Into<Text>) -> Self { self.empty = Some(text.into()); self }
 }
@@ -192,227 +321,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
 impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b> {
     fn from(mut table: Table<'b, K, V>) -> View<'b> {
         let style = core::mem::take(&mut table.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Table { collection, keys, columns, selected, sort, on_activate, on_row_click, checked, empty, name, id, style: _ } = table;
-            let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let checked: Option<Bound<'b, Vec<K>>> = checked.map(|c| cx.place(c));
-            let selected: Bound<'b, Option<K>> = cx.place(selected.unwrap_or_else(|| Binding::own(None)));
-            let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
-            let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let this = cx.this();
-            // The columns' widths: as given (even outside their bounds) until
-            // a drag, which keeps each within them.
-            let widths = cx.input(columns.iter().map(|c| c.width).collect::<Vec<_>>());
-            let bounds: &'b [(f32, f32)] = cx.alloc(columns.iter().map(|c| (c.min, c.max)).collect::<Vec<_>>());
-            let wraps: &'b [bool] = cx.alloc(columns.iter().map(|c| c.wrap).collect::<Vec<_>>());
-            let (names, aligns, sorters, texts, views, grows): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>) = {
-                let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-                for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); out.5.push(c.grow); }
-                out
-            };
-            let sorters: &'b [Option<Sorter<'b, K, V>>] = cx.alloc(sorters);
-            let texts: &'b [Option<CellText<'b, K, V>>] = cx.alloc(texts);
-            let views: &'b [Option<CellView<'b, K, V>>] = cx.alloc(views);
-            let aligns: &'b [Align] = cx.alloc(aligns);
-            let grows: &'b [f32] = cx.alloc(grows);
-            // The keys in order: the source's, or a column's sort of them
-            // (stable: equal rows keep the source's order). Unsorted, an
-            // entry's edit does not touch it.
-            let order = cx.derive(move |cx| {
-                let mut list = keys(cx);
-                if let Some((column, way)) = cx[sort] && let Some(Some(by)) = sorters.get(column) {
-                    list.sort_by(|a, b| { let o = by(cx, collection, a, b); if way == SortOrder::Descending { o.reverse() } else { o } });
-                }
-                list
-            });
-            // The rules a shift extends a run of checked rows by (React
-            // Aria's `extendSelection`): its anchor is the row last
-            // selected without it.
-            let logic: &'b core::cell::RefCell<crate::rx::collection::SelectionLogic<K>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::SelectionLogic::new(crate::rx::collection::Mode::Multiple)));
-            // Selects the row `k`: with Shift, checking the run from the
-            // anchor to it (and keeping rows checked outside the run it
-            // replaces); else it becomes the anchor.
-            let select = crate::rx::callback_with(move |cx, (k, shift): (K, bool)| {
-                match checked.filter(|_| shift) {
-                    Some(checked) => {
-                        let mut l = logic.borrow_mut();
-                        if l.anchor.is_none() { l.anchor = cx[selected].clone(); l.current = l.anchor.clone(); }
-                        let mut picked: crate::rx::collection::Picked<K> = cx[checked].iter().cloned().collect();
-                        l.extend(&mut picked, &k, cx[order].as_slice(), |_| true);
-                        let run: Vec<K> = cx[order].iter().filter(|r| picked.has(r, |_| true)).cloned().collect();
-                        drop(l);
-                        if cx[checked] != run { cx[checked] = run; }
-                    }
-                    None => { let mut l = logic.borrow_mut(); l.anchor = Some(k.clone()); l.current = Some(k.clone()); }
-                }
-                cx[selected] = Some(k);
-            });
-            let select: crate::rx::CallbackWith<'b, 'b, (K, bool)> = cx.alloc(select);
-            let colors = crate::theme::colors();
-            // A cell of column `i`: its width (the least, for one that
-            // grows) and its alignment.
-            fn cell_box<'a: 'c, 'c>(i: usize, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align], grows: &'c [f32]) -> crate::rx::Element<'c> {
-                let widths: crate::rx::Input<'c, Vec<f32>> = widths.within();
-                let cell = div().flex_row().items_center().px_3().overflow_hidden().flex_shrink_0();
-                let grow = grows[i];
-                let cell = if grow > 0.0 { cell.flex_grow_by(grow) } else { cell.min_w_0() };
-                cell.style_with(move |cx, s| {
-                        let w = crate::style::px(cx[widths][i]);
-                        let s = if grow > 0.0 { s.min_w(w) } else { s.w(w) };
-                        match aligns[i] { Align::Center => s.justify_center(), Align::End => s.justify_end(), _ => s }
-                    })
-            }
-            // The checkbox column's cell.
-            fn check_box<'c>() -> crate::rx::Element<'c> {
-                div().w(crate::style::px(CHECK)).flex_shrink_0().flex_row().items_center().justify_center()
-                    // Its click checks; it does not select the row.
-                    .on(crate::rx::Click, |_, event| event.stop_propagation())
-            }
-            // The header: a heading per column, sortable ones pressable,
-            // each with a grip at its end to change its width.
-            let mut header = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).bg(colors.muted.opacity(0.4));
-            if let Some(checked) = checked {
-                // Every row shown checked (none shown: not), or some.
-                let all = move |cx: &Ctx<'b>| { let shown = &cx[order]; !shown.is_empty() && shown.iter().all(|k| cx[checked].contains(k)) };
-                let some = move |cx: &Ctx<'b>| cx[order].iter().any(|k| cx[checked].contains(k));
-                let every = super::Checkbox::new(Binding::split(all, move |cx, on| {
-                    let shown = cx[order].clone();
-                    let mut keys = cx[checked].clone();
-                    keys.retain(|k| !shown.contains(k));
-                    if on { keys.extend(shown); }
-                    cx[checked] = keys;
-                })).indeterminate(move |cx| some(cx) && !all(cx)).accessibility_label(crate::strings::KitMessage::SelectAllRows);
-                header = header.child(check_box().role(Role::ColumnHeader).child(every));
-            }
-            for (i, heading) in names.into_iter().enumerate() {
-                let sortable = sorters[i].is_some();
-                let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
-                let mut cell = cell_box(i, widths, aligns, grows).role(Role::ColumnHeader).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
-                    .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
-                if sortable {
-                    cell = cell.focusable().cursor_pointer().gap_1()
-                        .aria_value_text(move |cx| match way(cx) {
-                            Some(SortOrder::Ascending) => Text::from(crate::strings::KitMessage::SortedAscending),
-                            Some(SortOrder::Descending) => Text::from(crate::strings::KitMessage::SortedDescending),
-                            None => Text::default(),
-                        })
-                        .when(State::Hover, move |s| s.text_color(colors.foreground))
-                        .on(crate::rx::Click, move |cx, _| { let now = way(cx); cx[sort] = next_sort(now).map(|w| (i, w)); })
-                        .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { let now = way(cx); cx[sort] = next_sort(now).map(|w| (i, w)); event.stop_propagation(); })
-                        .child(div().size_4().child(crate::rx::show(move |cx| way(cx).is_some()).then(move |_| {
-                            div().child(crate::rx::show(move |cx| way(crate::rx::outer(cx)) == Some(SortOrder::Ascending))
-                                .then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())
-                                .otherwise(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())).into()
-                        })));
-                }
-                // The width grip, over the heading's end.
-                let from = cx.input(0.0f32);
-                let grip = div().w(crate::style::px(6.0)).h_full().cursor(crate::style::Cursor::ColResize)
-                    .role(Role::Separator).aria_label(crate::strings::KitMessage::ResizeHandle)
-                    .on(crate::rx::Click, |_, event| event.stop_propagation())
-                    .on(crate::rx::Drag, move |cx, event| {
-                        use crate::events::DragPhase;
-                        match event.phase {
-                            DragPhase::Start => cx[from] = cx[widths][i],
-                            DragPhase::Move => { let (lo, hi) = bounds[i]; let w = (cx[from] + event.delta.0).clamp(lo, hi); if cx[widths][i] != w { cx[widths][i] = w; } }
-                            _ => {}
-                        }
-                    })
-                    .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
-                header = header.child(cell.child(grip));
-            }
-            // The rows, keyed, windowed: only those near the viewport mount
-            // (a table of thousands), each built once and moved by a sort.
-            let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).virtualized(cx, ROW, move |row| {
-                let k = row.cx[row.item].clone();
-                let entry = &*row.cx.alloc(collection.entry(k.clone()));
-                let is_selected = { let k = k.clone(); row.cx.reader(move |cx| cx[selected].as_ref() == Some(&k)) };
-                let mut line = crate::rx::row().role(Role::Row).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
-                    .state(State::Selected, is_selected.clone())
-                    // Focus stays on the table; the highlighted row is announced.
-                    .aria_active_descendant({ let is_selected = is_selected.clone(); move |cx| is_selected(cx) })
-                    .when(State::Hover, move |s| s.bg(colors.list_hover))
-                    .style_with(move |cx, s| if is_selected(cx) { s.bg(colors.accent) } else { s })
-                    .on(crate::rx::Click, { let k = k.clone(); move |cx, event| {
-                        // A shift-click extends a run; it activates nothing.
-                        let shift = event.modifiers.shift && checked.is_some();
-                        select(cx.nested(), (k.clone(), shift));
-                        if shift { return; }
-                        if let Some(f) = on_row_click { let k = k.clone(); crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
-                    } });
-                if let Some(checked) = checked {
-                    let (get, set) = (k.clone(), k.clone());
-                    let mine = super::Checkbox::new(Binding::split(move |cx| cx[checked].contains(&get), move |cx, on| {
-                        let mut keys = cx[checked].clone();
-                        keys.retain(|x| *x != set);
-                        if on { keys.push(set.clone()); }
-                        cx[checked] = keys;
-                    })).accessibility_label(crate::strings::KitMessage::SelectRow);
-                    line = line.state(State::Checked, { let k = k.clone(); row.cx.reader(move |cx| cx[checked].contains(&k)) })
-                        .child(check_box().role(Role::Cell).child(mine));
-                }
-                for i in 0..texts.len() {
-                    let mut cell = cell_box(i, widths, aligns, grows).role(Role::Cell).text_sm();
-                    if let Some(f) = &texts[i] {
-                        // Following this row's entry alone.
-                        let k = k.clone();
-                        let words = div().min_w_0().child(crate::rx::text(move |cx| f(crate::rx::outer(cx), collection, &k)));
-                        cell = cell.child(if wraps[i] { words.text_wrap().py_2() } else { words.text_no_wrap().overflow_hidden().text_ellipsis() });
-                    } else if let Some(f) = &views[i] {
-                        cell = cell.child(f(row.cx, entry));
-                    }
-                    line = line.child(cell);
-                }
-                line.into()
-            });
-            let rows = body.handle();
-            // Up and Down move the selection, shown; Enter activates it.
-            let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden()
-                .on(crate::rx::KeyDown, move |cx, event| {
-                    use crate::events::Key;
-                    let keys = cx[order].clone();
-                    if keys.is_empty() { return; }
-                    let at = cx[selected].as_ref().and_then(|k| keys.iter().position(|x| x == k));
-                    let to = match event.key {
-                        Key::Down => Some(at.map_or(0, |a| (a + 1).min(keys.len() - 1))),
-                        Key::Up => Some(at.map_or(0, |a| a.saturating_sub(1))),
-                        Key::Home => Some(0),
-                        Key::End => Some(keys.len() - 1),
-                        // Space checks the selected row, or unchecks it.
-                        Key::Space if checked.is_some() => {
-                            if let (Some(checked), Some(k)) = (checked, cx[selected].clone()) {
-                                let mut keys = cx[checked].clone();
-                                if let Some(at) = keys.iter().position(|x| *x == k) { keys.remove(at); } else { keys.push(k); }
-                                cx[checked] = keys;
-                            }
-                            None
-                        }
-                        Key::Enter => {
-                            if let (Some(f), Some(k)) = (on_activate, cx[selected].clone()) {
-                                crate::rx::enter(cx, this, move |cx| f(cx, &k));
-                            }
-                            event.stop_propagation();
-                            return;
-                        }
-                        _ => return,
-                    };
-                    if let Some(to) = to {
-                        select(cx.nested(), (keys[to].clone(), event.modifiers.shift && checked.is_some()));
-                        rows.scroll_to(cx, &keys[to], crate::rx::Align::Nearest);
-                    }
-                    event.stop_propagation();
-                })
-                .child(header)
-                .child(div().w_full().min_h_0().child(body.size_full()).flex_1()
-                    .style_with(move |cx, s| if cx[order].is_empty() { s.hidden() } else { s }))
-                .child(div().w_full().p_6().flex_row().justify_center().text_sm().text_color(colors.muted_foreground)
-                    .role(Role::Text)
-                    .style_with(move |cx, s| if cx[order].is_empty() { s } else { s.hidden() })
-                    .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
-            if let Some(name) = name { root = root.aria_label(name); }
-            root.id = id;
-            root
-        }), style)
+        super::restyle(crate::rx::view(move |cx| build(cx, table)), style)
     }
 }
 
@@ -420,6 +329,577 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> IntoView<'b> for Table<'b, K, V> 
 
 controls! {
     { ['b, K: Ord + Clone + 'static, V: 'static] Table<'b, K, V> => id: id; label: name }
+}
+
+/// The rows in order, as the keys and the rows' places read them: the
+/// source's order (per changed entry) or a column's sort of it, or plain
+/// keys with an index of their places.
+enum RowsOf<'b, K: 'static> {
+    Ordered(&'b TableOrder<'b, K>),
+    Plain(crate::rx::Derived<'b, Vec<K>>, crate::rx::Derived<'b, BTreeMap<K, usize>>),
+}
+
+impl<K> Clone for RowsOf<'_, K> {
+    fn clone(&self) -> Self { *self }
+}
+impl<K> Copy for RowsOf<'_, K> {}
+
+impl<'b, K: Ord + Clone + 'static> RowsOf<'b, K> {
+    /// Follows any change of the rows (in a rule).
+    fn follow(self, cx: &Ctx<'b>) {
+        match self { RowsOf::Ordered(o) => { o.stamp(cx); } RowsOf::Plain(keys, _) => { let _ = &cx[keys]; } }
+    }
+    fn place(self, cx: &Ctx<'b>, key: &K) -> Option<usize> {
+        match self { RowsOf::Ordered(o) => o.place(cx, key), RowsOf::Plain(_, at) => cx[at].get(key).copied() }
+    }
+    fn len(self, cx: &Ctx<'b>) -> usize {
+        match self { RowsOf::Ordered(o) => o.len(cx), RowsOf::Plain(keys, _) => cx[keys].len() }
+    }
+    fn keys_at(self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K> {
+        match self {
+            RowsOf::Ordered(o) => o.keys_at(cx, a, b),
+            RowsOf::Plain(keys, _) => { let k = &cx[keys]; k[a.min(k.len())..b.min(k.len())].to_vec() }
+        }
+    }
+}
+
+/// The rows as a selection and a delegate read them, now.
+struct RowsNow<'x, 'b, K: 'static> {
+    rows: RowsOf<'b, K>,
+    cx: &'x Ctx<'b>,
+}
+
+impl<K: Ord + Clone + 'static> OrderOf<K> for RowsNow<'_, '_, K> {
+    fn place(&self, key: &K) -> Option<usize> { self.rows.place(self.cx, key) }
+    fn keys_at(&self, a: usize, b: usize) -> Vec<K> { self.rows.keys_at(self.cx, a, b) }
+    fn len(&self) -> usize { self.rows.len(self.cx) }
+}
+
+/// What every row reads: the table's cells and closures.
+struct Shared<'b, K: 'static, V: 'static> {
+    collection: Keyed<'b, K, V>,
+    rows: RowsOf<'b, K>,
+    texts: &'b [Option<CellText<'b, K, V>>],
+    views: &'b [Option<CellView<'b, K, V>>],
+    widths: crate::rx::Input<'b, Vec<f32>>,
+    aligns: &'b [Align],
+    grows: &'b [f32],
+    wraps: &'b [bool],
+    checks: bool,
+    focus: crate::rx::Which<'b, Option<GridKey<K>>>,
+    cursor: crate::rx::Which<'b, Option<K>>,
+    members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
+    off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
+    press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers),
+    toggle: &'b dyn Fn(&mut Ui<'b>, K),
+    this: Option<crate::rx::Scope<'b>>,
+}
+
+/// A cell of column `i`: its width (the least, for one that grows) and
+/// its alignment.
+fn cell_box<'a: 'c, 'c>(i: usize, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align], grows: &'c [f32]) -> crate::rx::Element<'c> {
+    let widths: crate::rx::Input<'c, Vec<f32>> = widths.within();
+    let cell = div().flex_row().items_center().px_3().overflow_hidden().flex_shrink_0();
+    let grow = grows[i];
+    let cell = if grow > 0.0 { cell.flex_grow_by(grow) } else { cell.min_w_0() };
+    cell.style_with(move |cx, s| {
+        let w = crate::style::px(cx[widths][i]);
+        let s = if grow > 0.0 { s.min_w(w) } else { s.w(w) };
+        match aligns[i] { Align::Center => s.justify_center(), Align::End => s.justify_end(), _ => s }
+    })
+}
+
+/// The checkbox column's cell.
+fn check_box<'c>() -> crate::rx::Element<'c> {
+    div().w(crate::style::px(CHECK)).flex_shrink_0().flex_row().items_center().justify_center()
+        // Its click checks; it does not select the row.
+        .on(crate::rx::Click, |_, event| event.stop_propagation())
+}
+
+/// The table, in its scope.
+fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, style: _ } = table;
+    let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &K| false };
+    let cursor_key: Bound<'b, Option<K>> = cx.place(selected.unwrap_or_else(|| Binding::own(None)));
+    let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
+    let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
+    let checks = checked.is_some();
+    // One selected row is the one focused: focus moving selects it, a
+    // press replaces it, and it is never emptied by a press or Escape.
+    let coupled = !checks && selection.is_none();
+    if coupled { logic.behavior = Behavior::Replace; logic.disallow_empty = true; }
+    let select_on_focus = logic.behavior == Behavior::Replace;
+    let escape = escape.unwrap_or(if coupled { Escape::Keep } else { Escape::Clear });
+    let mode = logic.mode;
+    let disabled_behavior = logic.disabled_behavior;
+    let logic: &'b RefCell<SelectionLogic<K>> = cx.alloc(RefCell::new(logic));
+    let search: &'b RefCell<Typeahead<GridKey<K>>> = cx.alloc(RefCell::new(Typeahead::new()));
+    let this = cx.this();
+    // The columns' widths: as given (even outside their bounds) until a
+    // drag, which keeps each within them.
+    let widths = cx.input(columns.iter().map(|c| c.width).collect::<Vec<_>>());
+    let bounds: &'b [(f32, f32)] = cx.alloc(columns.iter().map(|c| (c.min, c.max)).collect::<Vec<_>>());
+    let wraps: &'b [bool] = cx.alloc(columns.iter().map(|c| c.wrap).collect::<Vec<_>>());
+    let (names, aligns, sorters, texts, views, grows): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>) = {
+        let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); out.5.push(c.grow); }
+        out
+    };
+    let sorters: &'b [Option<Sorter<'b, K, V>>] = cx.alloc(sorters);
+    let texts: &'b [Option<CellText<'b, K, V>>] = cx.alloc(texts);
+    let views: &'b [Option<CellView<'b, K, V>>] = cx.alloc(views);
+    let aligns: &'b [Align] = cx.alloc(aligns);
+    let grows: &'b [f32] = cx.alloc(grows);
+    let columns_n = texts.len();
+    let lead = usize::from(checks);
+    let sortable = sorters.iter().any(Option::is_some);
+    let keys: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = &**cx.alloc(keys);
+    // Whether a column sorts the rows now.
+    let sorting: &'b dyn Fn(&Ctx<'b>) -> bool = cx.alloc(move |cx: &Ctx<'b>| cx[sort].is_some_and(|(c, _)| matches!(sorters.get(c), Some(Some(_)))));
+    // The keys in a column's order (stable: equal rows keep the source's
+    // order); with none sorting, the source's.
+    let sort_keys = move |cx: &Ctx<'b>, list: &mut Vec<K>| {
+        if let Some((column, way)) = cx[sort] && let Some(Some(by)) = sorters.get(column) {
+            list.sort_by(|a, b| { let o = by(cx, collection, a, b); if way == SortOrder::Descending { o.reverse() } else { o } });
+        }
+    };
+    let rows: RowsOf<'b, K> = match source_order {
+        Some(inner) => {
+            let sorted = cx.derive(move |cx| if sorting(cx) { let mut list = keys(cx); sort_keys(cx, &mut list); list } else { Vec::new() });
+            RowsOf::Ordered(cx.alloc(TableOrder { inner, sorting, sorted, st: RefCell::new(Synced::default()) }))
+        }
+        None => {
+            let list = cx.derive(move |cx| { let mut list = keys(cx); sort_keys(cx, &mut list); list });
+            let at = cx.derive(move |cx| cx[list].iter().enumerate().map(|(i, k)| (k.clone(), i)).collect::<BTreeMap<_, _>>());
+            RowsOf::Plain(list, at)
+        }
+    };
+    let all: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = cx.alloc(move |cx: &Ctx<'b>| {
+        rows.follow(cx);
+        rows.keys_at(cx, 0, rows.len(cx)).into_iter().filter(|k| !off(cx, k)).collect()
+    });
+    let (read, write): (Reads<'b, K>, Writes<'b, K>) = match (checked, selection) {
+        (Some(checked), _) => {
+            let place: Bound<'b, Vec<K>> = cx.place(checked);
+            (cx.alloc(move |cx: &Ctx<'b>| cx[place].iter().cloned().collect::<Picked<K>>()),
+             cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| {
+                 let value = { let c: &Ctx<'b> = cx; <Vec<K> as SelectionValue<K>>::from_picked(p, &|| all(c)) };
+                 if cx[place] != value { cx[place] = value; }
+             }))
+        }
+        (None, Some(place)) => place(cx, all),
+        (None, None) => (
+            cx.alloc(move |cx: &Ctx<'b>| cx[cursor_key].iter().cloned().collect::<Picked<K>>()),
+            cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| {
+                let k = match p { Picked::Keys(keys) => keys.iter().next().cloned(), Picked::All => None };
+                if cx[cursor_key] != k { cx[cursor_key] = k; }
+            }),
+        ),
+    };
+    let selectable = move |cx: &Ctx<'b>, k: &K| rows.place(cx, k).is_some() && !off(cx, k);
+    // Where focus is: the focused row (the app's `selected`), in a cell
+    // of it when `column` says, or on a heading when `header` says.
+    let column: crate::rx::Input<'b, Option<usize>> = cx.input(None);
+    let header: crate::rx::Input<'b, Option<usize>> = cx.input(None);
+    let focus_of = move |cx: &Ctx<'b>| -> Option<GridKey<K>> {
+        if let Some(c) = cx[header] { return Some(GridKey::Column(c)); }
+        let k = cx[cursor_key].clone()?;
+        Some(match cx[column] { Some(c) => GridKey::Cell(k, c), None => GridKey::Row(k) })
+    };
+    let set_focus = move |cx: &mut Ui<'b>, to: GridKey<K>| {
+        let (k, c, h) = match to { GridKey::Row(k) => (Some(k), None, None), GridKey::Cell(k, c) => (Some(k), Some(c), None), GridKey::Column(c) => (None, None, Some(c)) };
+        if cx[header] != h { cx[header] = h; }
+        if let Some(k) = k {
+            if cx[cursor_key].as_ref() != Some(&k) { cx[cursor_key] = Some(k); }
+            if cx[column] != c { cx[column] = c; }
+        }
+    };
+    // Each row and cell asks of these alone: a move reruns the two rows
+    // (or cells) it leaves and reaches, a new selection the rows whose
+    // answer flips.
+    let focus = cx.which(focus_of);
+    let cursor = cx.which(move |cx| if cx[header].is_some() { None } else { cx[cursor_key].clone() });
+    let members = cx.members(move |cx| read(cx));
+    let colors = crate::theme::colors();
+    let toggle = move |cx: &mut Ui<'b>, k: K| {
+        let mut picked = read(cx);
+        { let c: &Ctx<'b> = cx; logic.borrow_mut().toggle(&mut picked, &k, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
+        write(cx, &picked);
+    };
+    let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
+    // A row or cell pressed with the pointer (React Aria's
+    // `useSelectableItem`): focus to it; then the row is selected when the
+    // press is not its action, and the action runs when it is. A second
+    // press soon after on a row that both selects and acts runs the action
+    // (a double click).
+    let last_press: &'b RefCell<Option<(K, f64)>> = cx.alloc(RefCell::new(None));
+    let press = move |cx: &mut Ui<'b>, at: GridKey<K>, modifiers: Modifiers| {
+        let Some(k) = at.row().cloned() else { return };
+        if logic.borrow().is_disabled(off(cx, &k)) { return; }
+        let to = if focus_mode == FocusMode::Cell && matches!(at, GridKey::Row(_)) { GridKey::Cell(k.clone(), 0) } else { at };
+        set_focus(cx, to);
+        let now = crate::tasks::now();
+        let again = last_press.replace(Some((k.clone(), now))).is_some_and(|(was, t)| was == k && now - t < 500.0);
+        let mut picked = read(cx);
+        let acts = |k: &K| on_activate.is_some() && !logic.borrow().is_disabled(off(cx, k));
+        let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
+        if p.selects && !p.primary {
+            let toggle = if mac { modifiers.platform } else { modifiers.control };
+            let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
+            { let c: &Ctx<'b> = cx; logic.borrow_mut().press(&mut picked, &k, press, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
+            write(cx, &picked);
+        }
+        if (p.primary || (p.secondary && again)) && let Some(f) = on_activate { let k = k.clone(); crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
+        if !modifiers.shift && let Some(f) = on_row_click { crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
+    };
+    let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers) = cx.alloc(press);
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this });
+
+    // The header: a heading per column, sortable ones pressable, each with
+    // a grip at its end to change its width.
+    let mut header_row = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).bg(colors.muted.opacity(0.4))
+        .aria_structure(Structure { row_index: Some(1), ..Structure::default() });
+    if checks {
+        // Every row selected (none shown: not), or some.
+        let every = move |cx: &Ctx<'b>| { rows.follow(cx); let p = read(cx); logic.borrow().is_select_all(&p, &RowsNow { rows, cx }, |k| selectable(cx, k)) };
+        let some = move |cx: &Ctx<'b>| { rows.follow(cx); match read(cx) { Picked::All => rows.len(cx) > 0, Picked::Keys(keys) => keys.iter().any(|k| rows.place(cx, k).is_some()) } };
+        let all_box = super::Checkbox::new(Binding::split(every, move |cx, _| {
+            let mut picked = read(cx);
+            { let c: &Ctx<'b> = cx; logic.borrow_mut().toggle_all(&mut picked, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
+            write(cx, &picked);
+        })).indeterminate(move |cx| some(cx) && !every(cx)).accessibility_label(crate::strings::KitMessage::SelectAllRows);
+        header_row = header_row.child(check_box().role(Role::ColumnHeader).aria_structure(Structure { col_index: Some(1), ..Structure::default() }).child(all_box));
+    }
+    for (i, heading) in names.into_iter().enumerate() {
+        let can_sort = sorters[i].is_some();
+        let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
+        let me = GridKey::Column(i);
+        let mut cell = cell_box(i, widths, aligns, grows).role(Role::ColumnHeader).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
+            .aria_active_descendant(move |cx| focus.is(cx, &Some(me.clone())))
+            .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
+        if can_sort {
+            cell = cell.cursor_pointer().gap_1()
+                .aria_structure_with(move |cx| Structure {
+                    col_index: Some(lead + i + 1),
+                    sort: way(cx).map(|w| if w == SortOrder::Ascending { crate::a11y::Sort::Ascending } else { crate::a11y::Sort::Descending }),
+                    ..Structure::default()
+                })
+                .aria_value_text(move |cx| match way(cx) {
+                    Some(SortOrder::Ascending) => Text::from(crate::strings::KitMessage::SortedAscending),
+                    Some(SortOrder::Descending) => Text::from(crate::strings::KitMessage::SortedDescending),
+                    None => Text::default(),
+                })
+                .when(State::Hover, move |s| s.text_color(colors.foreground))
+                .on(crate::rx::Click, move |cx, _| { let now = way(cx); cx[sort] = next_sort(now).map(|w| (i, w)); })
+                .child(div().size_4().child(crate::rx::show(move |cx| way(cx).is_some()).then(move |_| {
+                    div().child(crate::rx::show(move |cx| way(crate::rx::outer(cx)) == Some(SortOrder::Ascending))
+                        .then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())
+                        .otherwise(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())).into()
+                })));
+        } else {
+            cell = cell.aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() });
+        }
+        // The width grip, over the heading's end.
+        let from = cx.input(0.0f32);
+        let grip = div().w(crate::style::px(6.0)).h_full().cursor(crate::style::Cursor::ColResize)
+            .role(Role::Separator).aria_label(crate::strings::KitMessage::ResizeHandle)
+            .on(crate::rx::Click, |_, event| event.stop_propagation())
+            .on(crate::rx::Drag, move |cx, event| {
+                use crate::events::DragPhase;
+                match event.phase {
+                    DragPhase::Start => cx[from] = cx[widths][i],
+                    DragPhase::Move => { let (lo, hi) = bounds[i]; let w = (cx[from] + event.delta.0).clamp(lo, hi); if cx[widths][i] != w { cx[widths][i] = w; } }
+                    _ => {}
+                }
+            })
+            .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
+        header_row = header_row.child(cell.child(grip));
+    }
+    // The rows, keyed, windowed: only those near the viewport mount (a
+    // table of thousands), each built once and moved by a sort.
+    let row_fn: crate::rx::RowFn<'b, K> = Box::new(move |row| {
+        let k = row.cx.untracked(row.item).clone();
+        table_row(row.cx, k, shared)
+    });
+    let source = match rows {
+        RowsOf::Ordered(o) => crate::rx::virtual_list::Source::Order(Box::new(o)),
+        RowsOf::Plain(list, _) => crate::rx::virtual_list::Source::Keys(Box::new(move |cx| cx[list].clone())),
+    };
+    let body = crate::rx::virtual_list::windowed(cx, source, ROW, row_fn);
+    let handle = body.handle();
+    // The text typing finds a row by: its first text column's.
+    let first_text = texts.iter().position(Option::is_some);
+    let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 };
+
+    let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden()
+        .aria_structure_with(move |cx| { rows.follow(cx); Structure { row_count: Some(rows.len(cx) + 1), col_count: Some(columns_n + lead), ..Structure::default() } })
+        .on(crate::rx::KeyDown, move |cx, event| {
+            let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
+            let at = focus_of(cx).filter(|g| match g { GridKey::Column(c) => *c < columns_n, _ => g.row().is_some_and(|k| rows.place(cx, k).is_some()) });
+            // Enter or Space on a sortable heading sorts by it.
+            if let Some(GridKey::Column(c)) = at && bare && matches!(event.key, Key::Enter | Key::Space) {
+                if sorters[c].is_some() { let now = cx[sort].and_then(|(s, w)| (s == c).then_some(w)); cx[sort] = next_sort(now).map(|w| (c, w)); }
+                event.stop_propagation();
+                return;
+            }
+            let options = KeyOptions { wrap: false, escape, select_on_focus, no_select_all: false, typeahead, from_field: false, rtl, mac };
+            let mut picked = read(cx).map_keys();
+            let before = picked.clone();
+            let outcome = {
+                let c: &Ctx<'b> = cx;
+                rows.follow(c);
+                let now_rows = RowsNow { rows, cx: c };
+                let off_now = |k: &K| off(c, k);
+                let words = |k: &K| match first_text { Some(i) => texts[i].as_ref().map(|f| f(c, collection, k).words()).unwrap_or_default(), None => alloc::string::String::new() };
+                let extents;
+                let paging = match page {
+                    Some(n) => Paging::Rows(n),
+                    None => { extents = Extents { handle, cx: c }; Paging::Extents(&extents) }
+                };
+                let delegate = GridDelegate::new(&now_rows, columns_n).headers(sortable).disabled(&off_now, disabled_behavior).mode(focus_mode).rtl(rtl).text(&words).paging(paging);
+                let order = GridOrder(&now_rows);
+                let select = |g: &GridKey<K>| matches!(g, GridKey::Row(k) if selectable(c, k));
+                let acts = |g: &GridKey<K>| on_activate.is_some() && g.row().is_some_and(|k| !(disabled_behavior == DisabledBehavior::All && off(c, k)));
+                let keyed = collection::Keyed { delegate: &delegate, order: &order, selectable: &select, actionable: &acts };
+                let mut l = logic.borrow_mut().map_keys();
+                let mut t = search.borrow_mut();
+                let mut state = KeyState { focused: at.clone(), logic: &mut l, selected: &mut picked, typeahead: &mut t, now: crate::tasks::now() };
+                let out = collection::on_key(event.key, event.modifiers, &keyed, &mut state, &options);
+                *logic.borrow_mut() = l.unmap_keys();
+                out
+            };
+            if picked != before { write(cx, &picked.unmap_keys()); }
+            if let Some(g) = outcome.focus {
+                if let Some(k) = g.row() { handle.scroll_to(cx, k, crate::rx::Align::Nearest); }
+                set_focus(cx, g);
+            }
+            if let Some(g) = outcome.action && let Some(k) = g.row().cloned() && let Some(f) = on_activate {
+                crate::rx::enter(cx, this, move |cx| f(cx, &k));
+            }
+            if outcome.handled { event.stop_propagation(); }
+        })
+        .child(header_row)
+        .child(div().w_full().min_h_0().child(body.size_full()).flex_1()
+            .style_with(move |cx, s| if empty_now(cx) { s.hidden() } else { s }))
+        .child(div().w_full().p_6().flex_row().justify_center().text_sm().text_color(colors.muted_foreground)
+            .role(Role::Text)
+            .style_with(move |cx, s| if empty_now(cx) { s } else { s.hidden() })
+            .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
+    if let Some(name) = name { root = root.aria_label(name); }
+    let _ = mode;
+    root.id = id;
+    root
+}
+
+/// A body row, for its key.
+fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) -> View<'c> {
+    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this } = *s;
+    let colors = crate::theme::colors();
+    let entry = &*cx.alloc(collection.entry(k.clone()));
+    let state = RowState { key: k.clone(), selection: members, cursor, off };
+    let lead = usize::from(checks);
+    let st = state.clone();
+    let is_selected = move |cx: &Ctx<'c>| st.is_selected(cx);
+    let st = state.clone();
+    let is_cursor = move |cx: &Ctx<'c>| st.is_focused(cx);
+    let st = state.clone();
+    let is_off = move |cx: &Ctx<'c>| st.is_disabled(cx);
+    let me = GridKey::Row(k.clone());
+    let row_focused = move |cx: &Ctx<'c>| focus.is(cx, &Some(me.clone()));
+    let kk = k.clone();
+    let (sel, cur, o) = (is_selected.clone(), is_cursor.clone(), is_off.clone());
+    let mut line = crate::rx::row().role(Role::Row).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border)
+        .state(State::Selected, is_selected.clone())
+        .state(State::Disabled, is_off.clone())
+        // Focus stays on the table; the focused row (or cell) is announced.
+        .aria_active_descendant(row_focused)
+        .aria_structure_with(move |cx| { let cx = crate::rx::outer(cx); rows.follow(cx); Structure { row_index: rows.place(cx, &kk).map(|i| i + 2), ..Structure::default() } })
+        .when(State::Hover, move |s| s.bg(colors.list_hover))
+        .style_with(move |cx, s| {
+            if o(cx) { return s.opacity(0.5); }
+            let s = s.cursor_pointer();
+            if sel(cx) || cur(cx) { s.bg(colors.accent) } else { s }
+        })
+        .on(crate::rx::Click, { let k = k.clone(); move |cx, event| { let (g, m) = (GridKey::Row(k.clone()), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, g, m)); } });
+    if checks {
+        let (get, set) = (state.clone(), k.clone());
+        let mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), move |cx, _| {
+            let k = set.clone();
+            crate::rx::enter(cx, this, move |cx| toggle(cx, k));
+        })).accessibility_label(crate::strings::KitMessage::SelectRow);
+        line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() }).child(mine));
+    }
+    for i in 0..texts.len() {
+        let me = GridKey::Cell(k.clone(), i);
+        let mut cell = cell_box(i, widths, aligns, grows).role(Role::Cell).text_sm()
+            .aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() })
+            .aria_active_descendant({ let me = me.clone(); move |cx| focus.is(cx, &Some(me.clone())) })
+            .on(crate::rx::Click, move |cx, event| {
+                event.stop_propagation();
+                let (g, m) = (me.clone(), event.modifiers);
+                crate::rx::enter(cx, this, move |cx| press(cx, g, m));
+            });
+        if let Some(f) = &texts[i] {
+            // Following this row's entry alone.
+            let k = k.clone();
+            let words = div().min_w_0().child(crate::rx::text(move |cx| f(crate::rx::outer(cx), collection, &k)));
+            cell = cell.child(if wraps[i] { words.text_wrap().py_2() } else { words.text_no_wrap().overflow_hidden().text_ellipsis() });
+        } else if let Some(f) = &views[i] {
+            let state = &*cx.alloc(state.clone());
+            cell = cell.child(f(cx, entry, state));
+        }
+        line = line.child(cell);
+    }
+    line.into()
+}
+
+/// The source's order while no column sorts the rows, and a sort of its
+/// keys while one does, as the windowed body reads an order: its
+/// splices are the source's, per changed entry, until a sort, which reads
+/// whole.
+struct TableOrder<'b, K: 'static> {
+    inner: Box<dyn Order<'b, K> + 'b>,
+    sorting: &'b dyn Fn(&Ctx<'b>) -> bool,
+    sorted: crate::rx::Derived<'b, Vec<K>>,
+    st: RefCell<Synced<K>>,
+}
+
+/// Where a [`TableOrder`] last caught up: its own count, the source's,
+/// whether a column sorted, the sorted keys and their places, and the
+/// count before (to replay the source's splices from).
+struct Synced<K> {
+    me: u64,
+    inner: u64,
+    sorting: bool,
+    keys: Vec<K>,
+    at: Option<BTreeMap<K, usize>>,
+    prev: Option<(u64, u64, bool)>,
+}
+
+impl<K> Default for Synced<K> {
+    fn default() -> Self { Synced { me: 0, inner: 0, sorting: false, keys: Vec::new(), at: None, prev: None } }
+}
+
+impl<'b, K: Ord + Clone + 'static> TableOrder<'b, K> {
+    /// Catches up (following the source and the sort, in a rule); its
+    /// count now.
+    fn sync(&self, cx: &Ctx<'b>) -> u64 {
+        let sorting = (self.sorting)(cx);
+        let inner = self.inner.stamp(cx);
+        let mut st = self.st.borrow_mut();
+        let moved = if sorting { !st.sorting || st.keys != cx[self.sorted] } else { st.sorting || st.inner != inner };
+        if moved || st.me == 0 {
+            st.prev = (st.me > 0).then_some((st.me, st.inner, st.sorting));
+            st.me += 1;
+            st.keys = if sorting { cx[self.sorted].clone() } else { Vec::new() };
+            st.at = None;
+        }
+        st.inner = inner;
+        st.sorting = sorting;
+        st.me
+    }
+    fn sorted_now<R>(&self, cx: &Ctx<'b>, f: impl FnOnce(&mut Synced<K>) -> R) -> Option<R> {
+        cx.untrack(|cx| self.sync(cx));
+        let mut st = self.st.borrow_mut();
+        if !st.sorting { return None; }
+        Some(f(&mut st))
+    }
+}
+
+impl<'b, K: Ord + Clone + 'static> Order<'b, K> for &'b TableOrder<'b, K> {
+    fn stamp(&self, cx: &Ctx<'b>) -> u64 { self.sync(cx) }
+    fn changed(&self, cx: &Ctx<'b>, _: u64) -> (Option<Vec<K>>, u64) { (None, self.sync(cx)) }
+    fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
+        let i = Order::place(self, cx, key)?;
+        Some(Order::keys_at(self, cx, i + 1, i + 2).pop())
+    }
+    fn keys(&self, cx: &Ctx<'b>) -> Vec<K> {
+        let n = Order::len(self, cx);
+        Order::keys_at(self, cx, 0, n)
+    }
+    fn is_empty(&self, cx: &Ctx<'b>) -> bool { Order::len(self, cx) == 0 }
+    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) { keys.sort_by_cached_key(|k| Order::place(self, cx, k)); }
+    fn source_stamp(&self, cx: &Ctx<'b>) -> u64 { self.inner.source_stamp(cx) }
+    fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) { self.inner.source_changed(cx, since) }
+    fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool { self.inner.in_source(cx, key) }
+    fn len(&self, cx: &Ctx<'b>) -> usize {
+        self.sorted_now(cx, |st| st.keys.len()).unwrap_or_else(|| self.inner.len(cx))
+    }
+    fn keys_at(&self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K> {
+        self.sorted_now(cx, |st| { let n = st.keys.len(); st.keys[a.min(n)..b.min(n)].to_vec() }).unwrap_or_else(|| self.inner.keys_at(cx, a, b))
+    }
+    fn place(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> {
+        match self.sorted_now(cx, |st| {
+            let keys = &st.keys;
+            st.at.get_or_insert_with(|| keys.iter().enumerate().map(|(i, k)| (k.clone(), i)).collect()).get(key).copied()
+        }) {
+            Some(at) => at,
+            None => self.inner.place(cx, key),
+        }
+    }
+    fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64) {
+        let now = cx.untrack(|cx| self.sync(cx));
+        let st = self.st.borrow();
+        if since == now { return (Some(Vec::new()), now); }
+        match st.prev {
+            Some((was, inner, false)) if was == since && !st.sorting => (self.inner.splices(cx, inner).0, now),
+            _ => (None, now),
+        }
+    }
+}
+
+/// A windowed table's rows' extents, as paging reads them.
+struct Extents<'x, 'b, K: 'static> {
+    handle: crate::rx::ListHandle<'b, K>,
+    cx: &'x Ctx<'b>,
+}
+
+impl<K: Ord + Clone + 'static> collection::Extents<K> for Extents<'_, '_, K> {
+    fn extent(&self, key: &K) -> Option<(f32, f32)> { self.handle.extent(self.cx, key) }
+    fn viewport(&self) -> f32 { self.handle.viewport_height(self.cx) }
+    fn content(&self) -> f32 { self.handle.content_height(self.cx) }
+}
+
+/// A selection over a grid's keys: its rows, as the keys handle them.
+trait GridKeys<K> {
+    type Out;
+    fn map_keys(&self) -> Self::Out;
+}
+
+impl<K: Ord + Clone> GridKeys<K> for Picked<K> {
+    type Out = Picked<GridKey<K>>;
+    fn map_keys(&self) -> Picked<GridKey<K>> {
+        match self { Picked::All => Picked::All, Picked::Keys(keys) => keys.iter().cloned().map(GridKey::Row).collect() }
+    }
+}
+
+impl<K: Ord + Clone> GridKeys<K> for SelectionLogic<K> {
+    type Out = SelectionLogic<GridKey<K>>;
+    fn map_keys(&self) -> SelectionLogic<GridKey<K>> {
+        SelectionLogic { mode: self.mode, behavior: self.behavior, disabled_behavior: self.disabled_behavior, disallow_empty: self.disallow_empty, anchor: self.anchor.clone().map(GridKey::Row), current: self.current.clone().map(GridKey::Row) }
+    }
+}
+
+/// Back from a grid's keys to its rows'.
+trait RowKeys<K> {
+    type Out;
+    fn unmap_keys(&self) -> Self::Out;
+}
+
+impl<K: Ord + Clone> RowKeys<K> for Picked<GridKey<K>> {
+    type Out = Picked<K>;
+    fn unmap_keys(&self) -> Picked<K> {
+        match self { Picked::All => Picked::All, Picked::Keys(keys) => keys.iter().filter_map(|g| g.row().cloned()).collect() }
+    }
+}
+
+impl<K: Ord + Clone> RowKeys<K> for SelectionLogic<GridKey<K>> {
+    type Out = SelectionLogic<K>;
+    fn unmap_keys(&self) -> SelectionLogic<K> {
+        SelectionLogic { mode: self.mode, behavior: self.behavior, disabled_behavior: self.disabled_behavior, disallow_empty: self.disallow_empty, anchor: self.anchor.as_ref().and_then(|g| g.row().cloned()), current: self.current.as_ref().and_then(|g| g.row().cloned()) }
+    }
 }
 
 #[cfg(test)]

@@ -688,7 +688,8 @@ mod table {
         let mut app = table(Options { checked: Some(vec![2]), ..opts(3) }, Log::default());
         let rows: Vec<_> = nodes(&app, Role::Checkbox).into_iter().filter(|n| n.name == "Select row").collect();
         app.click(center(rows[0].bounds));
-        assert!(app.text(Ids::Log).ends_with("[2, 1]"), "{}", app.text(Ids::Log));
+        // The core keeps a `Vec` selection in key order.
+        assert!(app.text(Ids::Log).ends_with("[1, 2]"), "{}", app.text(Ids::Log));
         app.click(center(rows[1].bounds));
         assert!(app.text(Ids::Log).ends_with("[1]"), "{}", app.text(Ids::Log));
     }
@@ -708,7 +709,8 @@ mod table {
     }
 
     /// A checkbox's click checks without clicking the row; a click on the
-    /// row is heard.
+    /// row is heard and, with a row already checked, toggles it as React
+    /// Aria's toggle selection does.
     #[test]
     fn a_checkbox_click_selects_without_activating_the_row() {
         let log = Log::default();
@@ -719,7 +721,7 @@ mod table {
         assert!(log.borrow().is_empty(), "the checkbox activated the row");
         app.click("repo-02");
         assert_eq!(*log.borrow(), ["open 2"]);
-        assert!(app.text(Ids::Log).ends_with("[1]"), "the row click checked nothing");
+        assert!(app.text(Ids::Log).ends_with("[1, 2]"), "while some are checked, a row click toggles");
     }
 }
 

@@ -500,6 +500,9 @@ pub enum StoryMsg {
     #[text("submenu")] ArgSubmenu,
     #[text("one or many")] ArgPickMany,
     #[text("chosen at the start")] ArgPreselected,
+    #[text("cell focus")] ArgCellFocus,
+    #[text("On {0}")] OnRow(String),
+    #[text("On no row")] OnNoRow,
     #[text("Word wrap")] WordWrap,
     #[text("Sort by")] SortBy,
     #[text("Name")] SortName,
@@ -510,6 +513,8 @@ pub enum StoryMsg {
     #[text("Files")] Files,
     #[text("Opened {0}")] OpenedFile(String),
     #[text("Nothing opened")] NothingOpened,
+    #[text("Selected: {0}")] TreeSelected(usize),
+    #[text("Selected: all")] TreeSelectedAll,
     #[text("Settings")] SettingsStory,
     #[text("Pages of settings in groups, with a search that finds a setting on any page by its name or keywords.")] SettingsAbout,
     #[text("Preferences")] Preferences,
@@ -643,7 +648,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus }
 
 impl Names<kind::Id> for Arg {}
 
@@ -664,7 +669,7 @@ impl Arg {
             Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Language => M::ArgLanguage, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
             Arg::ClosePartial => M::ArgClosePartial, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
             Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
-            Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected,
+            Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
         }
     }
 }

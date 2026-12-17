@@ -159,19 +159,62 @@ pub(super) const TREE: Spec = Spec {
 };
 
 fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let selected = cx.input(None::<&'static str>);
-    let opened = cx.input(None::<&'static str>);
-    let item = |name: &'static str| TreeItem::new(name, Text::data(String::from(name)));
+    use craft_ui::rx::collection::{Escape, Picked};
+    use alloc::string::ToString;
+    let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[many], cx[rtl], cx[long], cx[keep], cx[wrap]);
     let canvas = rx::column().gap_3().w_full().max_w(px(300.0))
-        .child(Tree::new(selected, move |_| alloc::vec![
-            item("src").child(item("main.rs")).child(item("ui").child(item("view.rs"))),
-            item("target").disabled(true),
-            item("README.md"),
-        ]).label(M::Files).on_confirm(move |cx, k| cx[opened] = Some(*k)).id(Ids::Subject))
-        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[opened] { Some(k) => M::OpenedFile(String::from(k)), None => M::NothingOpened })))
+        .child(live(args, move |cx, (many, rtl, long, keep, wrap)| {
+            let selected = cx.input(None::<String>);
+            let opened = cx.input(None::<String>);
+            let picked = cx.input(Picked::<String>::none());
+            let item = |name: &str| TreeItem::new(name.to_string(), Text::data(name.to_string()));
+            let mut tree = Tree::new(selected, move |_| if long {
+                // Forty folders of fifty files: the rows in view are built.
+                (1..=40).map(|f| TreeItem::new(format!("Folder {f}"), Text::data(format!("Folder {f}")))
+                    .children((1..=50).map(|i| TreeItem::new(format!("File {f}.{i}"), Text::data(format!("File {f}.{i}")))))).collect()
+            } else {
+                alloc::vec![
+                    item("src").child(item("main.rs")).child(item("ui").child(item("view.rs")).child(item("theme.rs"))),
+                    item("target").disabled(true),
+                    item("README.md"),
+                ]
+            }).label(M::Files).on_confirm(move |cx, k: &String| cx[opened] = Some(k.clone())).rtl(rtl).id(Ids::Subject);
+            if many { tree = tree.selection(picked); }
+            if keep { tree = tree.escape(Escape::Keep); }
+            if wrap { tree = tree.wrap(); }
+            if long { tree = tree.virtualized(28.0); }
+            rx::column().gap_2().w_full()
+                .child(rx::div().w_full().h(px(if long { 240.0 } else { 200.0 })).child(tree))
+                .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[opened] { Some(k) => M::OpenedFile(k.clone()), None => M::NothingOpened })))
+                .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| match &cx[picked] {
+                    Picked::All => M::TreeSelectedAll,
+                    Picked::Keys(k) => M::TreeSelected(k.len()),
+                })))
+                .into()
+        }))
         .into();
-    let code = cx.derive(|_| String::from("Tree::new(selected, |_| vec![\n    TreeItem::new(\"src\", \"src\")\n        .child(TreeItem::new(\"main.rs\", \"main.rs\"))\n        .child(TreeItem::new(\"ui\", \"ui\").child(…)),\n    TreeItem::new(\"target\", \"target\").disabled(true),\n    TreeItem::new(\"README.md\", \"README.md\"),\n])\n.on_confirm(|cx, file| open(file))"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    let code = cx.derive(move |cx| {
+        let mut code = String::from(if cx[long] {
+            "Tree::new(selected, |_| (1..=40).map(|f| folder(f)\n    .children((1..=50).map(|i| file(f, i)))).collect())"
+        } else {
+            "Tree::new(selected, |_| vec![\n    TreeItem::new(\"src\", \"src\")\n        .child(TreeItem::new(\"main.rs\", \"main.rs\"))\n        .child(TreeItem::new(\"ui\", \"ui\").child(…)),\n    TreeItem::new(\"target\", \"target\").disabled(true),\n    TreeItem::new(\"README.md\", \"README.md\"),\n])"
+        });
+        code += "\n.on_confirm(|cx, file| open(file))";
+        if cx[many] { code += "\n.selection(picked)"; }
+        if cx[rtl] { code += "\n.rtl(true)"; }
+        if cx[keep] { code += "\n.escape(Escape::Keep)"; }
+        if cx[wrap] { code += "\n.wrap()"; }
+        if cx[long] { code += "\n.virtualized(28.0)"; }
+        code
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(many, Arg::PickMany),
+        bool_arg(rtl, Arg::Rtl),
+        bool_arg(keep, Arg::EscapeKeeps),
+        bool_arg(wrap, Arg::FocusWrap),
+        bool_arg(long, Arg::Long),
+    ] }
 }
 
 pub(super) const SETTINGS: Spec = Spec {

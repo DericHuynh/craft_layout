@@ -280,11 +280,14 @@ fn a_table_checks_rows_and_all_of_them() {
 #[test]
 fn space_checks_the_selected_row() {
     let mut app = table(&PEOPLE, Log::default());
+    // A click toggles the row's check (React Aria's toggle selection);
+    // Space toggles it again.
     app.click("Linus");
-    app.press(Key::Space);
     assert_eq!(app.text(Ids::Log), "[3]");
     app.press(Key::Space);
     assert_eq!(app.text(Ids::Log), "[]");
+    app.press(Key::Space);
+    assert_eq!(app.text(Ids::Log), "[3]");
 }
 
 #[test]

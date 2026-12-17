@@ -39,16 +39,16 @@ rac/Table.test.js::Table > should render with default classes	n/a	class names, D
 rac/Table.test.js::Table > should render with custom classes	n/a	class names, DOM props and render functions
 rac/Table.test.js::Table > should support DOM props	n/a	class names, DOM props and render functions
 rac/Table.test.js::Table > should support custom render function	n/a	class names, DOM props and render functions
-rac/Table.test.js::Table > should render checkboxes for selection using %s	gap	untested: rows of a checkbox-selection table expose aria-selected (the checkboxes: tests/gk_elements_d.rs::clicking_a_row_checkbox_asks_for_that_row)
-rac/Table.test.js::Table > should support select all with Mod+A	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/Table.test.js::Table > should support select all with Mod+A (Control) on Windows	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should render checkboxes for selection using %s	ported	gallery/tests/cases/display.rs::rows_and_cells_say_where_they_stand
+rac/Table.test.js::Table > should support select all with Mod+A	gap	untested in a story: Table selects all with Mod+A through the core (tests/collection_tree.rs::keys_in_a_grid_select_rows_from_cells)
+rac/Table.test.js::Table > should support select all with Mod+A (Control) on Windows	gap	untested in a story: Table selects all with Mod+A through the core (tests/collection_tree.rs::keys_in_a_grid_select_rows_from_cells)
 rac/Table.test.js::Table > should not select all with Mod+A when selection mode is single	gap	untested: Mod+A does nothing in a single-selection table
-rac/Table.test.js::Table > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a table's selection, with an option not to
-rac/Table.test.js::Table > should support range selection with shift+click on row checkboxes	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/Table.test.js::Table > should support range selection with shift+space on row checkboxes	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	untested in a story: Table::escape(Escape::Keep) keeps the selection on Escape
+rac/Table.test.js::Table > should support range selection with shift+click on row checkboxes	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
+rac/Table.test.js::Table > should support range selection with shift+space on row checkboxes	ported	gallery/tests/cases/display.rs::shift_space_checks_a_run
 rac/Table.test.js::Table > should extend checkbox selection when selectedKeys is controlled	n/a	React controlled selection
 rac/Table.test.js::Table > should let Escape close a parent dialog when the selection cannot be emptied	gap	untested: Escape in a table whose selection cannot be emptied closes the dialog around it
-rac/Table.test.js::Table > should not render checkboxes for selection with selectionBehavior=replace	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should not render checkboxes for selection with selectionBehavior=replace	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
 rac/Table.test.js::Table > should support dynamic collections	n/a	React dynamic collections and falsy keys
 rac/Table.test.js::Table > should support rows with a falsy key	n/a	React dynamic collections and falsy keys
 rac/Table.test.js::Table > should support column hover when sorting is allowed	n/a	column hover render-state
@@ -64,11 +64,11 @@ rac/Table.test.js::Table > should support focus ring	gap	untested: the keyboard-
 rac/Table.test.js::Table > should support press state	n/a	press render-state data attributes
 rac/Table.test.js::Table > should not show press state when not interactive	n/a	press render-state data attributes
 rac/Table.test.js::Table > should support row actions	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
-rac/Table.test.js::Table > should support disabled state	gap	untested: disabled rows are exposed disabled, cannot be selected and are skipped
-rac/Table.test.js::Table > should support isDisabled prop on rows	gap	untested: disabled rows are exposed disabled, cannot be selected and are skipped
+rac/Table.test.js::Table > should support disabled state	ported	gallery/tests/cases/display.rs::a_disabled_row_is_passed_over
+rac/Table.test.js::Table > should support isDisabled prop on rows	ported	gallery/tests/cases/display.rs::a_disabled_row_is_passed_over
 rac/Table.test.js::Table > should support onAction on items	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
-rac/Table.test.js::Table > should support sorting	gap	missing: aria-sort on sortable column headers (craft_ui says the sort in the header's value text: tests/kit.rs::a_heading_sorts_up_then_down_then_back)
-rac/Table.test.js::Table > should support empty state	gap	untested: an empty table exposes its empty state to assistive technology
+rac/Table.test.js::Table > should support sorting	ported	gallery/tests/cases/display.rs::a_heading_says_how_it_sorts
+rac/Table.test.js::Table > should support empty state	ported	gallery/tests/cases/display.rs::an_empty_table_says_so
 rac/Table.test.js::Table > supports removing rows	gap	untested: removing the focused row moves focus to a neighbouring row
 rac/Table.test.js::Table > does not hang restoring focus when no focusable row remains	n/a	hang regression
 rac/Table.test.js::Table > should support refs	n/a	refs and render props
@@ -76,7 +76,7 @@ rac/Table.test.js::Table > should support row render function and not call it wi
 rac/Table.test.js::Table > should support cell render props	n/a	refs and render props
 rac/Table.test.js::Table > should support column index in render props	n/a	refs and render props
 rac/Table.test.js::Table > should support colspan with cell index	gap	missing: cells that span columns expose aria-colspan and aria-colindex
-rac/Table.test.js::Table > should support columnHeader typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
+rac/Table.test.js::Table > should support columnHeader typeahead	ported	gallery/tests/cases/display.rs::typing_finds_a_row
 rac/Table.test.js::Table > should support textValue overriding typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
 rac/Table.test.js::Table > should cycle through matching rows on repeated character typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
 rac/Table.test.js::Table > should preserve cell focus when cycling and wrapping via repeated character typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
@@ -84,7 +84,7 @@ rac/Table.test.js::Table > should support updating columns	n/a	React column and 
 rac/Table.test.js::Table > should support updating and reordering a row at the same time	n/a	React column and row updates, DOM scroll event
 rac/Table.test.js::Table > should support onScroll	n/a	React column and row updates, DOM scroll event
 rac/Table.test.js::Table > should support data-focus-visible-within	n/a	focus-visible-within data attribute
-rac/Table.test.js::Table > should support virtualizer	gap	missing: virtualized tables expose aria-rowcount and aria-rowindex
+rac/Table.test.js::Table > should support virtualizer	ported	gallery/tests/cases/display.rs::rows_and_cells_say_where_they_stand
 rac/Table.test.js::Table > should support nested collections with colliding keys	n/a	colliding keys in nested collections
 rac/Table.test.js::Table > colSpan > should render table with colSpans	gap	missing: cells that span columns expose aria-colspan and aria-colindex
 rac/Table.test.js::Table > colSpan > should focus to the same colIndex when moving focus up or down	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight): Up/Down keep the column across spanning cells
@@ -122,7 +122,7 @@ rac/Table.test.js::Table > load more spinner > should not crash when dragging ov
 rac/Table.test.js::Table > async loading > should render the loading element when loading	gap	missing: a loading row exposed to assistive technology while more rows load
 rac/Table.test.js::Table > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/Table.test.js::Table > async loading > should span the sentinel across every column so it can be observed when scrolled horizontally	n/a	intersection sentinel
-rac/Table.test.js::Table > async loading > should properly render the renderEmptyState if table is empty	gap	untested: an empty table exposes its empty state to assistive technology
+rac/Table.test.js::Table > async loading > should properly render the renderEmptyState if table is empty	ported	gallery/tests/cases/display.rs::an_empty_table_says_so
 rac/Table.test.js::Table > async loading > should fire onLoadMore when intersecting with the sentinel	n/a	intersection observer, scroll ref and virtualizer sentinel
 rac/Table.test.js::Table > async loading > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer, scroll ref and virtualizer sentinel
 rac/Table.test.js::Table > async loading > should automatically fire onLoadMore if there aren't enough items to fill the Table	n/a	intersection observer, scroll ref and virtualizer sentinel
@@ -136,8 +136,8 @@ rac/Table.test.js::Table > Suspense > should support React Suspense without tran
 rac/Table.test.js::Table > Suspense > should support React Suspense with transitions	n/a	React Suspense
 rac/Table.test.js::Table > Suspense > should not render excessively in React Suspense with transitions	n/a	React Suspense
 rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
-rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	untested: a row is selected on pointer down
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	untested: a row is selected on pointer down
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: an option to select on pointer up

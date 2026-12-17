@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// How many lines may still say `gap` or `todo`: lower it as they close.
-const OPEN_AT_MOST: usize = 1254;
+const OPEN_AT_MOST: usize = 1236;
 
 /// A case is ported as a story case (`gallery/tests/cases/`), so it plays
 /// in the gallery's test explorer, step by step, on the component's own
 /// story. How many ported lines still cite a test outside the stories:
 /// lower it as they move.
-const BESIDE_STORIES_AT_MOST: usize = 289;
+const BESIDE_STORIES_AT_MOST: usize = 282;
 
 #[test]
 fn every_react_aria_case_is_accounted_for() {

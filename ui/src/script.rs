@@ -86,6 +86,10 @@ pub enum Check {
     /// The control named the first opens a popup of the second kind
     /// (`aria-haspopup`: `menu`, `listbox`, `dialog`).
     Popup(&'static str, &'static str),
+    /// Where the control named the first stands in a tree or a grid says
+    /// the second: `row 2 of 5`, `column 3`, `sorted ascending`, `level 2`
+    /// (as [`Structure`](crate::a11y::Structure) writes it).
+    Structure(&'static str, &'static str),
 }
 
 /// Where in the window a target is placed ([`Check::Near`]).
@@ -151,6 +155,9 @@ impl Check {
     /// The control named `name` opens a popup of kind `kind`
     /// (`aria-haspopup`: `menu`, `listbox`, `dialog`).
     pub const fn popup(name: &'static str, kind: &'static str) -> Check { Check::Popup(name, kind) }
+    /// Where the control named `name` stands in a tree or a grid says
+    /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
+    pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -241,6 +248,12 @@ impl Check {
                 let n = named(name, |n| n.has_popup.is_some())?;
                 match n.has_popup { Some(p) if p.aria() == kind => Ok(()), got => Err(alloc::format!("{name:?} opens {:?}, not a {kind}", got.map(|p| p.aria()))) }
             }
+            Check::Structure(name, part) => {
+                let says = |n: &crate::a11y::A11yNode| alloc::format!("{}", crate::a11y::Structure { level: n.level, ..n.structure });
+                let n = named(name, |n| n.structure != crate::a11y::Structure::default())?;
+                let got = says(&n);
+                if got.contains(part) { Ok(()) } else { Err(alloc::format!("{name:?} says {got:?}, without {part:?}")) }
+            }
             Check::Announced(text) => {
                 let said = harness.announced();
                 if said.iter().any(|s| s.contains(text)) { Ok(()) } else { Err(alloc::format!("nothing announced {text:?}; announced {said:?}")) }
@@ -272,6 +285,7 @@ impl core::fmt::Display for Check {
             Check::Active(name) => write!(f, "{name} is the active item"),
             Check::Announced(text) => write!(f, "{text:?} is announced"),
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
+            Check::Structure(name, part) => write!(f, "{name} says {part}"),
         }
     }
 }

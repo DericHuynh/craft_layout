@@ -77,6 +77,19 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
                 Orientation::Vertical => accesskit::Orientation::Vertical,
             });
         }
+        // AccessKit counts rows and columns from 0, ARIA from 1.
+        let s = n.structure;
+        if let Some(i) = s.row_index { node.set_row_index(i.saturating_sub(1)); }
+        if let Some(c) = s.row_count { node.set_row_count(c); }
+        if let Some(i) = s.col_index { node.set_column_index(i.saturating_sub(1)); }
+        if let Some(c) = s.col_count { node.set_column_count(c); }
+        if let Some(sort) = s.sort {
+            node.set_sort_direction(match sort {
+                crate::a11y::Sort::Ascending => accesskit::SortDirection::Ascending,
+                crate::a11y::Sort::Descending => accesskit::SortDirection::Descending,
+                crate::a11y::Sort::Other => accesskit::SortDirection::Other,
+            });
+        }
         if let (Some(pos), Some(size)) = (n.pos_in_set, n.size_of_set) {
             node.set_position_in_set(pos);
             node.set_size_of_set(size);

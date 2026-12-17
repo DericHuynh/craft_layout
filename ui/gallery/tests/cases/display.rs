@@ -325,13 +325,15 @@ mod table {
         ]);
     }
 
-    /// Space checks a row
+    /// Space checks a row (a click toggles one, as React Aria's toggle
+    /// selection does)
     #[test]
     fn space_checks_a_row() {
         play(Story::Table, vec![
-            s("click:Team", "Select Team"),
-            s("key:Space", "Check it").check(C::text("#Ids::Subject", "1 checked")),
-            s("key:Down", "Down to Enterprise"),
+            s("click:Team", "A click checks Team").check(C::text("#Ids::Subject", "1 checked")).check(C::text("#Ids::Value", "On Team")),
+            s("key:Space", "Space unchecks it").check(C::text("#Ids::Subject", "0 checked")),
+            s("key:Space", "And checks it").check(C::text("#Ids::Subject", "1 checked")),
+            s("key:Down", "Down to Enterprise").check(C::text("#Ids::Value", "On Enterprise")),
             s("key:Space", "Check it too").check(C::text("#Ids::Subject", "2 checked")),
         ]);
     }
@@ -340,7 +342,7 @@ mod table {
     #[test]
     fn shift_checks_a_run() {
         play(Story::Table, vec![
-            s("click:Hobby", "Select Hobby: the run starts there"),
+            s("click:Hobby", "Check Hobby: the run starts there").check(C::text("#Ids::Subject", "1 checked")),
             s("key:shift-Down", "Shift+Down checks Hobby and Pro").check(C::text("#Ids::Subject", "2 checked")),
             s("key:shift-Down", "And on to Team").check(C::text("#Ids::Subject", "3 checked")),
             s("key:shift-Up", "Back up: the run is Hobby and Pro again").check(C::text("#Ids::Subject", "2 checked")),
@@ -366,6 +368,122 @@ mod table {
             s("click:#Arg::Empty", "Take the rows away").check(C::shows("No plans yet")).check(C::hides("Hobby")),
             s("click:#Arg::Empty", "Bring them back").check(C::hides("No plans yet")).check(C::shows("Hobby")),
         ]);
+    }
+
+    /// RA Table: should render checkboxes for selection; should support
+    /// virtualizer (the rows and columns counted, each row's and cell's
+    /// place given)
+    #[test]
+    fn rows_and_cells_say_where_they_stand() {
+        play(Story::Table, vec![
+            see("The table counts its rows and columns").check(C::structure("Plans", "5 rows")).check(C::structure("Plans", "4 columns"))
+                .check(C::structure("Team", "column 2")).check(C::structure("$50", "column 4")).check(C::structure("Price", "column 4")),
+            s("click:Team", "A checked row is selected").check(C::aria("[selected]")).check(C::checked("Select all rows", false)),
+        ]);
+    }
+
+    /// RA Table: should support range selection with shift+space on row
+    /// checkboxes
+    #[test]
+    fn shift_space_checks_a_run() {
+        play(Story::Table, vec![
+            s("click:Hobby", "Check Hobby").check(C::text("#Ids::Subject", "1 checked")),
+            s("key:Down", "Down to Pro"),
+            s("key:Down", "And Team").check(C::text("#Ids::Value", "On Team")),
+            s("key:shift-Space", "Shift+Space checks the run from Hobby").check(C::text("#Ids::Subject", "3 checked")),
+        ]);
+    }
+
+    /// RA Table: should support disabled state; should support isDisabled
+    /// prop on rows
+    #[test]
+    fn a_disabled_row_is_passed_over() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Disabled", "Enterprise is disabled").check(C::aria("[disabled]")),
+                s("click:Enterprise", "A click checks nothing").check(C::text("#Ids::Subject", "0 checked")),
+                s("click:Team", "Check Team"),
+                s("key:Down", "Down stays: the row below is disabled").check(C::text("#Ids::Value", "On Team")),
+                s("click:@Select all rows", "All: the rows that can be").check(C::text("#Ids::Subject", "3 checked")),
+            ],
+            code_says(&[".disabled(|_, plan| *plan == ENTERPRISE)"]),
+        ].concat());
+    }
+
+    /// RA Table: should support sorting
+    #[test]
+    fn a_heading_says_how_it_sorts() {
+        play(Story::Table, vec![
+            see("Not sorted").check(C::structure("Price", "column 4")),
+            s("click:@Plan", "Sort by plan").check(C::structure("Plan", "sorted ascending")).check(C::structure("Plan", "column 2")),
+            s("click:@Plan", "The other way").check(C::structure("Plan", "sorted descending")),
+        ]);
+    }
+
+    /// RA Table: should support empty state
+    #[test]
+    fn an_empty_table_says_so() {
+        play(Story::Table, vec![
+            s("click:#Arg::Empty", "No rows").check(C::aria("No plans yet")).check(C::structure("Plans", "1 rows")),
+        ]);
+    }
+
+    /// RA Table: should support columnHeader typeahead
+    #[test]
+    fn typing_finds_a_row() {
+        play(Story::Table, vec![
+            s("click:#Arg::Checkboxes", "No checkboxes: one row at a time"),
+            s("click:Hobby", "Start at Hobby").check(C::text("#Ids::Value", "On Hobby")),
+            s("key:t", "A letter: the row its first column starts").check(C::text("#Ids::Value", "On Team")),
+        ]);
+    }
+
+    /// RA useGrid: gridFocusMode = row, cellFocusMode = cell
+    #[test]
+    fn arrows_go_from_a_row_into_its_cells() {
+        play(Story::Table, vec![
+            s("click:#Arg::Checkboxes", "No checkboxes"),
+            s("click:Hobby", "A click on a cell focuses it").check(C::active("Hobby")),
+            s("key:Right", "Right: the next cell").check(C::active("Side projects and trying things out")),
+            s("key:Down", "Down keeps the column").check(C::active("One person shipping to customers")).check(C::text("#Ids::Value", "On Pro")),
+            s("key:Right", "On along the row").check(C::active("$20")),
+            s("key:Right", "Past the last cell, the row").check(C::text("#Ids::Value", "On Pro")),
+            s("key:Left", "Left from the row: its last cell").check(C::active("$20")),
+            s("key:Home", "Home: the row's first cell").check(C::active("Pro")),
+        ]);
+    }
+
+    /// RA useGrid: gridFocusMode = cell, cellFocusMode = cell
+    #[test]
+    fn in_cell_focus_the_cells_alone_take_focus() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Checkboxes", "No checkboxes"),
+                s("click:#Arg::CellFocus", "Focus cells, never rows"),
+                s("click:Pro", "A cell").check(C::active("Pro")),
+                s("key:Left", "Left at the start stays").check(C::active("Pro")),
+                s("key:End", "End: the row's last cell").check(C::active("$20")),
+                s("key:Right", "Right at the end stays").check(C::active("$20")),
+                s("key:ctrl-End", "Ctrl+End: the last row's last cell").check(C::active("$200")),
+                s("key:ctrl-Home", "Ctrl+Home: the first row's first cell").check(C::active("Hobby")),
+            ],
+            code_says(&[".focus_mode(FocusMode::Cell)"]),
+        ].concat());
+    }
+
+    /// Right to left, Right goes back along a row and Left on.
+    #[test]
+    fn right_to_left_swaps_the_arrows() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Checkboxes", "No checkboxes"),
+                s("click:#Arg::Rtl", "Right to left"),
+                s("click:Hobby", "A cell").check(C::active("Hobby")),
+                s("key:Left", "Left: on along the row").check(C::active("Side projects and trying things out")),
+                s("key:Right", "Right: back").check(C::active("Hobby")),
+            ],
+            code_says(&[".rtl(true)"]),
+        ].concat());
     }
 }
 

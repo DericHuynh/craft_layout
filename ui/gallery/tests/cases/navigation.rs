@@ -176,6 +176,142 @@ mod tree {
             s("key:Down", "Down goes into it").check(C::selected("main.rs")),
         ]);
     }
+
+    /// RA Tree: should have the expected attributes on the rows (and
+    /// AriaTree's); should expand/collapse a row when clicking/using Enter
+    /// on the row itself and there arent any other primary actions; single
+    /// selection can select items
+    #[test]
+    fn rows_say_their_level_place_and_state() {
+        play(Story::Tree, vec![
+            see("Three rows at the top").check(C::aria("treeitem \"src\" [level=1]")).check(C::position("src", 1, 3)).check(C::position("README.md", 3, 3))
+                .check(C::aria("treeitem \"target\" [disabled] [level=1]")).check(C::expanded("src", false)),
+            s("click:src", "A click selects and opens it").check(C::aria("treeitem \"src\" [expanded] [level=1] [selected]"))
+                .check(C::aria("treeitem \"main.rs\" [level=2]")).check(C::position("main.rs", 1, 2)).check(C::position("ui", 2, 2)).check(C::structure("ui", "level 2")),
+            s("click:ui", "One level down").check(C::position("view.rs", 1, 2)).check(C::structure("theme.rs", "level 3")).check(C::selected("ui")),
+            s("click:src", "Closed again").check(C::expanded("src", false)).check(C::hides("main.rs")),
+        ]);
+    }
+
+    /// RA Tree: should navigate between visible rows when using Home/End;
+    /// should navigate between visible rows when using Arrow Up/Down;
+    /// should support collapse key to navigate to parent; ArrowRight
+    /// expands collapsed parent item in tab mode
+    #[test]
+    fn arrows_home_and_end_walk_the_rows_that_show() {
+        play(Story::Tree, vec![
+            s("click:README.md", "Start at the last row").check(C::active("README.md")),
+            s("key:Home", "Home: the first row").check(C::active("src")),
+            s("key:Right", "Right opens it").check(C::expanded("src", true)),
+            s("key:Right", "Right again goes in").check(C::active("main.rs")),
+            s("key:Down", "Down: the next row that shows").check(C::active("ui")),
+            s("key:Down", "Past the disabled folder").check(C::active("README.md")),
+            s("key:Down", "The end stays").check(C::active("README.md")),
+            s("key:Up", "Up passes the disabled folder too").check(C::active("ui")),
+            s("key:Left", "Left on a closed folder: its parent").check(C::active("src")),
+            s("key:Left", "Left on an open one closes it").check(C::expanded("src", false)).check(C::hides("main.rs")),
+            s("key:End", "End: the last row that shows").check(C::active("README.md")),
+        ]);
+    }
+
+    /// The arrows go round when told to.
+    #[test]
+    fn arrows_go_round_when_told_to() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::FocusWrap", "Let the arrows go round"),
+                s("click:README.md", "Start at the last row"),
+                s("key:Down", "Down goes round to the first").check(C::active("src")),
+                s("key:Up", "And Up back").check(C::active("README.md")),
+            ],
+            code_says(&[".wrap()"]),
+        ].concat());
+    }
+
+    /// RA Tree: should support type ahead
+    #[test]
+    fn typing_finds_a_row() {
+        play(Story::Tree, vec![
+            s("click:src", "Open the folder"),
+            s("key:u", "A letter: the next row it starts").check(C::active("ui")).check(C::selected("ui")),
+            s("key:v", "A file inside a closed folder is not found").check(C::active("ui")),
+        ]);
+    }
+
+    /// Right to left, Left opens and goes in and Right goes out and closes
+    /// (React Aria's tree swaps them).
+    #[test]
+    fn right_to_left_swaps_the_arrows() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::Rtl", "Lay it out right to left"),
+                s("click:README.md", "Start at a file"),
+                s("key:Home", "Home: the folder").check(C::active("src")),
+                s("key:Left", "Left opens it").check(C::expanded("src", true)),
+                s("key:Left", "Left again goes in").check(C::active("main.rs")),
+                s("key:Right", "Right goes out").check(C::active("src")),
+                s("key:Right", "And closes it").check(C::expanded("src", false)),
+            ],
+            code_says(&[".rtl(true)"]),
+        ].concat());
+    }
+
+    /// `*` opens every folder beside the one focused.
+    #[test]
+    fn star_opens_the_folders_beside() {
+        play(Story::Tree, vec![
+            s("click:README.md", "Start at a file"),
+            s("key:*", "Star opens the folders at its level, not the disabled one").check(C::expanded("src", true)).check(C::shows("main.rs")).check(C::expanded("ui", false)),
+        ]);
+    }
+
+    /// RA Tree: should not expand when clicking/using Enter on the row if
+    /// the row is selectable; multiple selection with Shift over the rows
+    /// that show
+    #[test]
+    fn many_selected_a_click_selects_and_shift_runs_over_what_shows() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::PickMany", "Select any number"),
+                s("click:src", "A click selects without opening").check(C::text("#Ids::Count", "Selected: 1")).check(C::expanded("src", false)).check(C::aria("treeitem \"src\" [level=1] [selected]")),
+                s("key:Right", "Right opens it").check(C::expanded("src", true)),
+                s("key:shift-Down", "Shift+Down adds main.rs").check(C::text("#Ids::Count", "Selected: 2")).check(C::selected("main.rs")),
+                s("key:shift-Down", "And ui").check(C::text("#Ids::Count", "Selected: 3")),
+                s("key:shift-Down", "The disabled folder is passed").check(C::active("README.md")).check(C::text("#Ids::Count", "Selected: 4")),
+                s("key:Escape", "Escape clears").check(C::text("#Ids::Count", "Selected: 0")),
+            ],
+            code_says(&[".selection(picked)"]),
+        ].concat());
+    }
+
+    /// RA Tree: should prevent Esc from clearing selection if
+    /// escapeKeyBehavior is "none"
+    #[test]
+    fn escape_keeps_the_selection_when_told_to() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::PickMany", "Select any number"),
+                s("click:#Arg::EscapeKeeps", "Escape keeps it"),
+                s("click:src", "Select a row").check(C::text("#Ids::Count", "Selected: 1")),
+                s("key:Escape", "Escape changes nothing").check(C::text("#Ids::Count", "Selected: 1")),
+            ],
+            code_says(&[".escape(Escape::Keep)"]),
+        ].concat());
+    }
+
+    /// RA Tree: should support virtualizer
+    #[test]
+    fn a_long_tree_builds_the_rows_in_view() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::Long", "Forty folders of fifty files").check(C::position("Folder 1", 1, 40)).check(C::hides("Folder 40")),
+                s("click:Folder 1", "Open the first").check(C::position("File 1.1", 1, 50)).check(C::structure("File 1.1", "level 2")),
+                s("key:End", "End builds and focuses the last row").check(C::active("Folder 40")).check(C::position("Folder 40", 40, 40)),
+                s("key:Home", "Home goes back").check(C::active("Folder 1")),
+            ],
+            code_says(&[".virtualized(28.0)"]),
+        ].concat());
+    }
 }
 
 mod settings {

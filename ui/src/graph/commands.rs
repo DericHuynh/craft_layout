@@ -56,6 +56,8 @@ pub(crate) enum Attr {
     Value(Option<[f32; 3]>),
     /// Its place in its set and the set's size, for assistive technology.
     SetPosition(Option<(usize, usize)>),
+    /// Where it stands in a tree or a grid (`Element::aria_structure_with`).
+    Structure(crate::a11y::Structure),
     /// Whether Tab stops at a focusable element.
     TabStop(bool),
     /// Whether an element is inert (leaving): see `Node::inert`.
@@ -137,6 +139,11 @@ impl Graph<'_> {
             Attr::Value(value) => {
                 if let Some(data) = self.data_mut(el) {
                     data.extra_mut().semantics.get_or_insert_with(Default::default).value = value;
+                }
+            }
+            Attr::Structure(s) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).declared.structure = s;
                 }
             }
             Attr::SetPosition(at) => {

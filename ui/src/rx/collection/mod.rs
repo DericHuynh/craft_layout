@@ -15,17 +15,25 @@
 //! item ([`Typeahead`]), and what each key does ([`on_key`]), React Aria's
 //! keyboard delegate, `useTypeSelect` and `useSelectableCollection`.
 //!
+//! For a tree, a [`TreeOutline`] (what shows of it, following its open
+//! folders by splices) and a [`TreeDelegate`]; for a table, a
+//! [`GridDelegate`] over rows and cells.
+//!
 //! [`Groups`]: super::Groups
 //! [`Selection`]: super::Selection
 
 pub mod delegate;
+pub mod grid;
 pub mod keys;
 pub mod outline;
 pub mod selection;
+pub mod tree;
 pub mod typeahead;
 
 pub use delegate::{Delegate, Extents, LinearDelegate, ListDelegate, Paging};
 pub use keys::{on_key, on_stop_key, Escape, ItemPress, KeyOptions, KeyState, Keyed, Outcome};
 pub use outline::{Outline, Slot};
+pub use grid::{FocusMode, GridDelegate, GridKey, GridOrder};
+pub use tree::{TreeDelegate, TreeMove, TreeOutline};
 pub use typeahead::Typeahead;
 pub use selection::{Behavior, DisabledBehavior, Mode, OrderOf, Picked, Pointer, Press, SelectionLogic};

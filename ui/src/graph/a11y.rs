@@ -98,7 +98,7 @@ impl Graph<'_> {
                     value_step: declared.value_step,
                     value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
                     orientation: declared.orientation,
-                    level: declared.level.or(match role { Role::Heading(level) => Some(usize::from(level)), _ => None }),
+                    level: declared.structure.level.or(declared.level).or(match role { Role::Heading(level) => Some(usize::from(level)), _ => None }),
                     pos_in_set: declared.set_position.map(|(pos, _)| pos),
                     size_of_set: declared.set_position.map(|(_, size)| size),
                     is_active_descendant: semantics.is_some_and(|s| s.active_descendant),
@@ -113,6 +113,7 @@ impl Graph<'_> {
                     label_message,
                     live: data.extra().is_some_and(|extra| extra.live),
                     scroll: data.scroll().map(|scroll| scroll.offset),
+                    structure: declared.structure,
                 });
                 next_parent = Some(id);
             }

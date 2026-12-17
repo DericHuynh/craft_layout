@@ -287,6 +287,9 @@ pub(crate) struct Semantics<'b> {
     /// Its place in its set and the set's size, following cells
     /// (`aria_set_position_with`).
     pub(crate) set_position_rule: Option<Box<dyn Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b>>,
+    /// Where it stands in a tree or a grid, following cells
+    /// (`aria_structure_with`).
+    pub(crate) structure_rule: Option<Box<dyn Fn(&Ctx<'b>) -> crate::a11y::Structure + 'b>>,
     /// What it declares once: orientation, level, step, place in its set,
     /// why it declines focus.
     pub(crate) declared: crate::a11y::Declared,
@@ -802,6 +805,14 @@ impl<'b> Element<'b> {
     /// a windowed list's row that a scroll gives another key. `None`
     /// leaves the tree to count them from its siblings.
     pub fn aria_set_position_with(mut self, f: impl Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b) -> Self { self.semantics_part().set_position_rule = Some(Box::new(f)); self }
+    /// Where it stands in a tree or a grid ([`Structure`](crate::a11y::Structure)),
+    /// declared once: a column header's place.
+    pub fn aria_structure(mut self, structure: crate::a11y::Structure) -> Self { self.semantics_part().declared.structure = structure; self }
+    /// Where it stands in a tree or a grid, following cells: a tree item's
+    /// level, a windowed table row's place among all the rows
+    /// (`aria-rowindex`) and their count, a cell's column, how a column
+    /// header sorts (`aria-sort`).
+    pub fn aria_structure_with(mut self, f: impl Fn(&Ctx<'b>) -> crate::a11y::Structure + 'b) -> Self { self.semantics_part().structure_rule = Some(Box::new(f)); self }
     /// A control a keyboard operates (`Role::operated_by_keyboard`) that
     /// does not take focus, because `why`: a combobox whose text field takes
     /// it. The audit asks every such control to take focus or say why not

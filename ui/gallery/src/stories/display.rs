@@ -250,33 +250,54 @@ const PLANS: [Plan; 4] = [
 ];
 
 fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::rx::collection::FocusMode;
     let checkboxes = cx.input(true);
     let empty = cx.input(false);
     // The "Best for" column wraps its words onto more lines, else cuts
     // them short with an ellipsis.
     let wrap = cx.input(false);
+    let (cells, rtl, disabled) = (cx.input(false), cx.input(false), cx.input(false));
     let checked = cx.input(alloc::vec::Vec::<u32>::new());
+    let focused = cx.input(None::<u32>);
+    let sort = cx.input(None::<(usize, SortOrder)>);
     let plans = cx.keyed::<u32, Plan>();
     for p in PLANS { cx.insert(plans, p.id, p); }
     let shown = cx.filter(plans, move |cx, _| !cx[empty]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(live(move |cx| (cx[checkboxes], cx[wrap]), move |_, (checkboxes, wrap)| {
-            let table = Table::new(shown).label(M::Plans).empty(M::NoPlans)
-                .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)))
+        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled)| {
+            let mut table = Table::new(shown).label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
+                .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
                 .column(move |c| { let c = c.text(M::BestForCol, |_, p: &Plan| Text::data(p.best_for)).width(px(96.0)).flex(1.0); if wrap { c.wrap() } else { c } })
-                .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(64.0)).align(Align::End));
-            let table = if checkboxes { table.checked(checked) } else { table };
+                .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(64.0)).align(Align::End).sort_by_key(|p: &Plan| p.price))
+                .rtl(rtl);
+            if checkboxes { table = table.checked(checked); }
+            if cells { table = table.focus_mode(FocusMode::Cell); }
+            if disabled { table = table.disabled(|_, k| *k == 4); }
             rx::div().h(px(if wrap { 320.0 } else { 220.0 })).w_full().child(table).into()
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[focused].and_then(|k| PLANS.iter().find(|p| p.id == k)) {
+            Some(p) => M::OnRow(String::from(p.name)),
+            None => M::OnNoRow,
+        })))
         .into();
-    let code = cx.derive(move |cx| format!(
-        "Table::new({}).empty(\"No plans yet\")\n    .column(|c| c.text(\"Plan\", |_, p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End)){}",
-        if cx[empty] { "none" } else { "plans" },
-        if cx[wrap] { ".wrap()" } else { "" },
-        if cx[checkboxes] { "\n    .checked(checked)" } else { "" },
-    ));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty)] }
+    let code = cx.derive(move |cx| {
+        let mut code = format!(
+            "Table::new({}).empty(\"No plans yet\").sort(sort)\n    .column(|c| c.text(\"Plan\", |_, p| p.name).sort_by_key(|p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End).sort_by_key(|p| p.price))",
+            if cx[empty] { "none" } else { "plans" },
+            if cx[wrap] { ".wrap()" } else { "" },
+        );
+        if cx[checkboxes] { code += "\n    .checked(checked)"; }
+        if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
+        if cx[rtl] { code += "\n    .rtl(true)"; }
+        if cx[disabled] { code += "\n    .disabled(|_, plan| *plan == ENTERPRISE)"; }
+        code
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
+        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled),
+    ] }
 }
 
 pub(super) const BADGE: Spec = Spec {

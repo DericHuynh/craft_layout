@@ -312,6 +312,70 @@ pub struct Declared {
     /// Its popup and expanded states are the first control's inside it
     /// (a menu's trigger, the app's button): it is not exposed for them.
     pub lends: bool,
+    /// Where it stands in a tree or a grid (`Element::aria_structure_with`).
+    pub structure: Structure,
+}
+
+/// Which way a column's rows are sorted (`aria-sort`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    /// Smallest first.
+    Ascending,
+    /// Largest first.
+    Descending,
+    /// Some other order.
+    Other,
+}
+
+impl Sort {
+    /// Its ARIA token.
+    pub fn aria(self) -> &'static str {
+        match self { Sort::Ascending => "ascending", Sort::Descending => "descending", Sort::Other => "other" }
+    }
+}
+
+/// Where an element stands in a tree or a grid, counted from 1, when the
+/// tree cannot count it from its siblings: a tree item's level, a row's
+/// place among all a table's rows and their count (a windowed table shows
+/// a few), a cell's column and the column count, and how a column header
+/// sorts (`aria-level`, `aria-rowindex`, `aria-rowcount`, `aria-colindex`,
+/// `aria-colcount`, `aria-sort`). Each is `None` until declared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Structure {
+    /// Its level in a hierarchy (`aria-level`), over a level declared once.
+    pub level: Option<usize>,
+    /// Its row's place among all the rows, the header's included.
+    pub row_index: Option<usize>,
+    /// How many rows there are, the header's included.
+    pub row_count: Option<usize>,
+    /// Its column's place.
+    pub col_index: Option<usize>,
+    /// How many columns there are.
+    pub col_count: Option<usize>,
+    /// How its column sorts the rows.
+    pub sort: Option<Sort>,
+}
+
+impl core::fmt::Display for Structure {
+    /// As a test reads it: `row 2 of 5, column 3, sorted ascending`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(l) = self.level { parts.push(alloc::format!("level {l}")); }
+        match (self.row_index, self.row_count) {
+            (Some(i), Some(n)) => parts.push(alloc::format!("row {i} of {n}")),
+            (Some(i), None) => parts.push(alloc::format!("row {i}")),
+            (None, Some(n)) => parts.push(alloc::format!("{n} rows")),
+            _ => {}
+        }
+        match (self.col_index, self.col_count) {
+            (Some(i), Some(n)) => parts.push(alloc::format!("column {i} of {n}")),
+            (Some(i), None) => parts.push(alloc::format!("column {i}")),
+            (None, Some(n)) => parts.push(alloc::format!("{n} columns")),
+            _ => {}
+        }
+        if let Some(s) = self.sort { parts.push(alloc::format!("sorted {}", s.aria())); }
+        f.write_str(&parts.join(", "))
+    }
 }
 
 /// An element's declared semantics.
@@ -448,6 +512,10 @@ pub struct A11yNode {
     /// A scroll container's offset, in logical pixels; `None` for an
     /// element that does not scroll.
     pub scroll: Option<(f32, f32)>,
+    /// Where it stands in a grid (its row and column, their counts, its
+    /// sort), as declared (`Element::aria_structure_with`); its level is
+    /// `level`.
+    pub structure: Structure,
 }
 
 impl A11yNode {
@@ -666,6 +734,14 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     escape(out, node.role.aria());
     if let Some(level) = node.level {
         out.push_str(&alloc::format!(",\"level\":{level}"));
+    }
+    let s = node.structure;
+    for (key, v) in [("rowIndex", s.row_index), ("rowCount", s.row_count), ("colIndex", s.col_index), ("colCount", s.col_count)] {
+        if let Some(v) = v { out.push_str(&alloc::format!(",\"{key}\":{v}")); }
+    }
+    if let Some(sort) = s.sort {
+        out.push_str(",\"sort\":");
+        escape(out, sort.aria());
     }
     out.push_str(",\"name\":");
     escape(out, &node.name);

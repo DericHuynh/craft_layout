@@ -197,12 +197,13 @@ pub fn on_key<K: Ord + Clone>(key: Key, modifiers: Modifiers, c: &Keyed<'_, K>, 
         }
         Key::Home | Key::End if !field && (!m.other || (options.mac && modifiers.platform && !modifiers.control && !modifiers.alt)) => {
             if state.focused.is_none() && m.shift { return Outcome::ignored(); }
-            let to = if key == Key::Home { c.delegate.first() } else { c.delegate.last() };
+            let to = if key == Key::Home { c.delegate.home(state.focused.as_ref(), m.primary) } else { c.delegate.end(state.focused.as_ref(), m.primary) };
             if let Some(k) = &to {
+                let s = selects_as(c, k);
                 if m.primary && m.shift && state.logic.mode == Mode::Multiple {
-                    state.logic.extend(state.selected, k, c.order, c.selectable);
+                    state.logic.extend(state.selected, &s, c.order, c.selectable);
                 } else if options.select_on_focus {
-                    state.logic.replace(state.selected, k, c.selectable);
+                    state.logic.replace(state.selected, &s, c.selectable);
                 }
             }
             Outcome { handled: true, focus: to, action: None }
@@ -239,13 +240,17 @@ pub fn on_key<K: Ord + Clone>(key: Key, modifiers: Modifiers, c: &Keyed<'_, K>, 
 /// apart is not held, selecting it alone (React Aria's `navigateToKey`).
 fn navigate<K: Ord + Clone>(next: Option<K>, m: Mods, c: &Keyed<'_, K>, state: &mut KeyState<'_, K>, options: &KeyOptions) -> Outcome<K> {
     let Some(k) = next else { return Outcome::ignored() };
+    let s = selects_as(c, &k);
     if m.shift && state.logic.mode == Mode::Multiple {
-        state.logic.extend(state.selected, &k, c.order, c.selectable);
+        state.logic.extend(state.selected, &s, c.order, c.selectable);
     } else if options.select_on_focus && !m.apart {
-        state.logic.replace(state.selected, &k, c.selectable);
+        state.logic.replace(state.selected, &s, c.selectable);
     }
     Outcome { handled: true, focus: Some(k), action: None }
 }
+
+/// The key the selection holds for focus on `k`: a grid's cell, its row.
+fn selects_as<K: Clone>(c: &Keyed<'_, K>, k: &K) -> K { c.delegate.selects_as(k).unwrap_or_else(|| k.clone()) }
 
 /// A letter (or a Space continuing a search) typed: focus to what the
 /// search finds.
@@ -289,11 +294,12 @@ impl ItemPress {
 /// be and Enter has no action to run instead (an item with an action is
 /// selected by Space); Enter runs the action when there is one.
 fn press_key<K: Ord + Clone>(k: K, enter: bool, m: Mods, c: &Keyed<'_, K>, state: &mut KeyState<'_, K>) -> Outcome<K> {
-    let p = ItemPress::of(&k, state.logic, state.selected, c.selectable, c.actionable);
+    let s = selects_as(c, &k);
+    let p = ItemPress::of(&s, state.logic, state.selected, c.selectable, c.actionable);
     let select = p.selects && (!p.acts || !enter);
     if select {
         let press = Press { by: Pointer::Keyboard, shift: m.shift, toggle: m.apart };
-        state.logic.press(state.selected, &k, press, c.order, c.selectable);
+        state.logic.press(state.selected, &s, press, c.order, c.selectable);
     }
     if enter && (p.primary || p.secondary) {
         return Outcome { handled: true, focus: None, action: Some(k) };

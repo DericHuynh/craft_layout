@@ -377,7 +377,7 @@ pub use resizable::{Resizable, ResizablePanel};
 pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
 pub use sidebar::{Sidebar, SidebarEdge, SidebarGroup, SidebarItem, SidebarTrigger};
-pub use table::{Column, Columns, SortOrder, Table};
+pub use table::{Column, Columns, RowState, SortOrder, Table};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
 pub use tree::{Tree, TreeItem};

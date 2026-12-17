@@ -2502,7 +2502,8 @@ mod list {
 
 mod tree {
     //! GPUI's `Tree` (gpui-base's `TreeState`): flattening and revealing
-    //! are unit tests in `rx::components::tree`; these drive the component.
+    //! are the `TreeOutline` tests in `tests/collection_tree.rs`; these
+    //! drive the component.
     use super::*;
     use std::collections::BTreeSet;
 
@@ -2589,7 +2590,7 @@ mod tree {
         app.press(Key::Down);
         assert_eq!(shown(&app), "README", "past the disabled folder");
         app.press(Key::Down);
-        assert_eq!(shown(&app), "src", "around the end");
+        assert_eq!(shown(&app), "README", "the end stays, as React Aria's tree does (`.wrap()` goes round)");
         let folder = app.accessibility().into_iter().find(|n| n.name == "src").unwrap();
         assert_eq!(folder.expanded, Some(false));
         assert_eq!(node(&app, Role::Tree).name, "Files");
@@ -3812,7 +3813,11 @@ mod table {
         assert_eq!(shown(&app), "Some(2)");
         app.press(Key::Down);
         assert_eq!(shown(&app), "Some(3)");
+        // The click focused Ada's cell: End is the row's last cell, as React
+        // Aria's grid has it; Ctrl+End the last row's.
         app.press(Key::End);
+        assert_eq!(shown(&app), "Some(3)");
+        app.press_with(Key::End, Modifiers { control: true, ..Modifiers::default() });
         assert_eq!(shown(&app), "Some(4)");
         app.press(Key::Enter);
         assert_eq!(*activated.borrow(), ["Barbara"]);

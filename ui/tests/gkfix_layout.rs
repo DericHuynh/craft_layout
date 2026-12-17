@@ -383,7 +383,7 @@ mod selection {
     fn extend_to_selects_the_inclusive_run_from_the_anchor() {
         let mut app = table();
         app.click(row(2).as_str());
-        assert_eq!(app.text(Ids::Log), "[]", "a plain click selects; it checks nothing");
+        assert_eq!(app.text(Ids::Log), "[2]", "a plain click toggles the row's check, as React Aria's toggle selection does");
         app.click_with(row(5).as_str(), shift());
         assert_eq!(app.text(Ids::Log), "[2, 3, 4, 5]");
         // From the keyboard: Shift+Down twice from the anchor.
@@ -392,7 +392,7 @@ mod selection {
         app.press_with(Key::Down, shift());
         app.press_with(Key::Down, shift());
         assert_eq!(app.text(Ids::Log), "[2, 3, 4]");
-        assert_eq!(nodes(&app, Role::Row).iter().filter(|r| r.selected == Some(true)).count(), 1, "one row is the cursor");
+        assert_eq!(nodes(&app, Role::Row).iter().filter(|r| r.selected == Some(true)).count(), 3, "the checked rows are the selected ones");
 
         let mut app = list();
         app.click("c");
