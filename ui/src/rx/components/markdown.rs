@@ -310,7 +310,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
             code.child(div().font_mono().text_sm().child(body))
         }
         Block::Quote { alert: None, blocks } => {
-            let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, colors.border).pl_4().text_color(colors.muted_foreground).role(Role::Group);
+            let mut quote = barred(crate::rx::column().gap_2(), blocks).border_color(crate::style::Sides::ALL, colors.border).text_color(colors.muted_foreground).role(Role::Group);
             for b in blocks { quote = quote.child(block(cx, b, env)); }
             quote
         }
@@ -322,7 +322,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
             // title takes it halfway to the text color (WCAG AA either way).
             let title_color = if matches!(alert, Alert::Warning) { color.mix(colors.foreground, 0.5) } else { color };
             let title = Text::data(String::from(alert.title()));
-            let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, color).pl_4().role(Role::Group).aria_label(title.clone())
+            let mut quote = barred(crate::rx::column().gap_2(), blocks).border_color(crate::style::Sides::ALL, color).role(Role::Group).aria_label(title.clone())
                 .child(div().font_semibold().text_color(title_color).role(Role::Presentation).child(title.element()));
             for b in blocks { quote = quote.child(block(cx, b, env)); }
             quote
@@ -413,6 +413,21 @@ fn image<'c>(id: crate::image::ImageId, alt: String) -> crate::rx::Element<'c> {
         .image(id).aria_label(Text::data(alt))
 }
 
+/// Whether blocks read right to left: their first words' direction.
+fn reads_rtl(blocks: &[Block]) -> bool {
+    blocks.iter().find_map(|b| match b {
+        Block::Paragraph(inlines) | Block::Heading { inlines, .. } => crate::intl::direction(&crate::markdown::plain(inlines)),
+        Block::List { items, .. } => items.first().and_then(|i| reads_rtl(&i.blocks).then_some(crate::style::Dir::Rtl)),
+        Block::Quote { blocks, .. } => reads_rtl(blocks).then_some(crate::style::Dir::Rtl),
+        _ => None,
+    }) == Some(crate::style::Dir::Rtl)
+}
+
+/// A quote's box: its bar and indent at its words' start.
+fn barred<'c>(quote: crate::rx::Element<'c>, blocks: &[Block]) -> crate::rx::Element<'c> {
+    if reads_rtl(blocks) { quote.border_r_2().pr_4() } else { quote.border_l_2().pl_4() }
+}
+
 /// A list item's marker in words: its number or bullet.
 fn words<'c>(marker: String) -> crate::rx::Element<'c> {
     div().text_color(crate::theme::colors().muted_foreground).child(Text::data(marker).element())
@@ -437,6 +452,10 @@ fn list_item<'c>(cx: &mut Ui<'c>, item: &Item, marker: crate::rx::Element<'c>, e
     for b in &item.blocks { body = body.child(block(cx, b, env)); }
     let mut row = crate::rx::row().gap_2().items_start().role(Role::ListItem)
         .child(marker.flex_none().role(Role::Presentation));
+    // Its marker at its words' start: on the right when they read right
+    // to left (the row is reversed, not mirrored, so what its paragraphs
+    // place over their words stays where they put it).
+    if reads_rtl(&item.blocks) { row = row.flex_row_reverse(); }
     // A task is a checkbox to assistive technology, named by its words.
     if let Some(done) = item.task {
         let name = item.blocks.first().map(|b| match b { Block::Paragraph(i) => crate::markdown::plain(i), _ => String::new() }).unwrap_or_default();

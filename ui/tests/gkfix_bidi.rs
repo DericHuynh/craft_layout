@@ -475,4 +475,52 @@ mod layout {
         assert!(hebrew.1 > doc.x + doc.width / 2.0 && hebrew.2 < doc.x + doc.width, "Hebrew at the right: {shown:?} in {doc:?}");
         assert!(number.1 - doc.x < 2.0, "nothing strong: the document's direction: {shown:?} in {doc:?}");
     }
+
+    /// A Markdown document at 300 px.
+    fn markdown(source: &'static str) -> Harness {
+        Harness::rx(400.0, 300.0, move |_| rx::div().w(px(300.0)).id(Ids::Doc)
+            .child(Markdown::new(Binding::Own(String::from(source)))).into())
+    }
+
+    #[test]
+    fn markdown_list_markers_stand_at_their_items_start() {
+        let app = markdown("- שלום עולם\n- Hello world\n\n1. שלום עולם");
+        let doc = app.bounds(Ids::Doc);
+        // A marker sits on its own baseline beside its words: one row each.
+        let mut shown: Vec<(f32, f32, f32)> = Vec::new();
+        for line in lines(&app, Ids::Doc) {
+            match shown.last_mut() {
+                Some(row) if line.0 - row.0 < 8.0 => { row.1 = row.1.min(line.1); row.2 = row.2.max(line.2); }
+                _ => shown.push(line),
+            }
+        }
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        let (hebrew, english, numbered) = (shown[0], shown[1], shown[2]);
+        assert!(hebrew.1 > doc.x + doc.width / 2.0, "the Hebrew item and its bullet on the right: {shown:?} in {doc:?}");
+        assert!(doc.x + doc.width - hebrew.2 < 16.0, "its bullet at the right edge: {shown:?} in {doc:?}");
+        assert!(english.1 - doc.x < 2.0, "the English item's bullet at the left: {shown:?} in {doc:?}");
+        assert!(numbered.1 > doc.x + doc.width / 2.0, "a numbered Hebrew item on the right: {shown:?} in {doc:?}");
+    }
+
+    #[test]
+    fn markdown_quotes_put_their_bar_at_their_start() {
+        let bar = |source: &'static str| {
+            let app = markdown(source);
+            let doc = app.bounds(Ids::Doc);
+            let side = app.paint_of(Ids::Doc).ops.iter().find_map(|op| match op {
+                craft_ui::render::PaintOp::Quad { border, .. } if border[1] > 0.0 && border[3] == 0.0 => Some("right"),
+                craft_ui::render::PaintOp::Quad { border, .. } if border[3] > 0.0 && border[1] == 0.0 => Some("left"),
+                _ => None,
+            });
+            let shown = lines(&app, Ids::Doc);
+            (side, shown[0], doc)
+        };
+        let (side, line, doc) = bar("> שלום עולם");
+        assert_eq!(side, Some("right"));
+        assert!(line.2 < doc.x + doc.width - 16.0 && line.1 > doc.x + doc.width / 2.0, "the Hebrew quote's words inside its bar: {line:?} in {doc:?}");
+        let (side, line, doc) = bar("> Hello world");
+        assert_eq!(side, Some("left"));
+        assert!(line.1 > doc.x + 16.0 - 1.0, "the English quote's words after its bar: {line:?} in {doc:?}");
+        assert_eq!(bar("> [!NOTE]\n> שלום עולם").0, Some("right"), "an alert's bar too");
+    }
 }
