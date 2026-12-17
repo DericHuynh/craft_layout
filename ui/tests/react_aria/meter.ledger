@@ -1,0 +1,5 @@
+rac/Meter.test.js::Meter > renders	todo
+rac/Meter.test.js::Meter > supports a custom range	todo
+rac/Meter.test.js::Meter > renders 0 percent for an empty range	todo
+rac/Meter.test.js::Meter > should support slot	todo
+rac/Meter.test.js::Meter > should support custom render function	todo

@@ -1,0 +1,64 @@
+autocomplete/useSearchAutocomplete.test.js::useSearchAutocomplete > should return default props for all the elements	todo
+autocomplete/useSearchAutocomplete.test.js::useSearchAutocomplete > calls open and toggle with the expected parameters when arrow down/up is pressed	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > default text filtering > should support filtering	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > has default behavior (input field renders with expected attributes)	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should support keyboard navigation	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should clear the focused key when using ArrowLeft and ArrowRight but preserves it internally for future keyboard operations	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should completely clear the focused key when Backspacing	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should completely clear the focused key when pasting	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should delay the aria-activedescendant being set when autofocusing the first option	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should maintain the newest focused item as the activescendant if set after autofocusing the first option	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should not move the text input cursor when using Home/End/ArrowUp/ArrowDown	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should focus the input when clicking on an item	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > standard interactions > should update the aria-activedescendant when hovering over an item	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > no virtual focus > should not support virtual focus navigation from the input	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > no virtual focus > should properly filter the wrapper collection component when typing in the autocomplete	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > default text value > should support default value	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > item actions > should trigger the wrapped element's actionListener when hitting Enter	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > item actions > should not trigger the wrapped element's actionListener when hitting Space	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > supports multiple selection > should trigger the wrapped element's onSelectionChange when hitting Enter	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > supports multiple selection > should clear the wrapped element's selection when hitting Escape	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > disabled items > should properly skip over disabled items	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > should not autofocus the first item if backspacing from a list state where there are only disabled items	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > async filtering performed outside the autocomplete > should properly filter and autofocus the first item when typing forward	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with sections > should properly skip over sections when keyboard navigating	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with sections > should omit section titles and dividers when filtering	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with links > should trigger the link option when hitting Enter	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with submenus > should open a submenu when pressing the autocomplete wrapped submenu trigger	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with submenus > pointer events > should close the menu when hovering an adjacent menu item in the virtual focus list	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with submenus > should not clear the focused key when using arrowRight to open a submenu	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with submenus > should only close a single level when hitting Escape and focus should be moved back to the input	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with submenus > should close all menus when clicking on the body	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with submenus > should close the current submenu when clicking the dismiss button	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with subdialogs > should open a subdialog when pressing the autocomplete wrapped subdialog triggers	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with subdialogs > should close the subdialog when hovering an adjacent menu item in the virtual focus list	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with subdialogs > should contain focus even for virtual focus	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with subdialogs > should only close a single level when hitting Escape and focus should be moved back to the input	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with subdialogs > should close the current subdialog when clicking the dismiss button	todo
+rac/AriaAutocomplete.test-util.tsx::prefix ? prefix + ' AriaAutocomplete' : 'AriaAutocomplete' > with subdialogs and menus mixed > should allow opening a subdialog from menu and vice versa	todo
+rac/Autocomplete.test.tsx::Autocomplete > should prevent key presses from leaking out of the Autocomplete	todo
+rac/Autocomplete.test.tsx::Autocomplete > should clear the input field when clicking on the clear button	todo
+rac/Autocomplete.test.tsx::Autocomplete > should apply focusVisible/focused to virtually focused menu items when keyboard navigating	todo
+rac/Autocomplete.test.tsx::Autocomplete > should restore focused styles to the input when clicking it after hovering an option	todo
+rac/Autocomplete.test.tsx::Autocomplete > should restore the input state after clicking outside the autocomplete and then back into the input	todo
+rac/Autocomplete.test.tsx::Autocomplete > should restore focused styles to the input when clicking it after keyboard focusing an option	todo
+rac/Autocomplete.test.tsx::Autocomplete > should not display focus in the virtually focused menu if focus isn't in the autocomplete input	todo
+rac/Autocomplete.test.tsx::Autocomplete > should restore focus visible styles back to the input when typing forward results in only disabled items	todo
+rac/Autocomplete.test.tsx::Autocomplete > should maintain focus styles on the input if typing forward results in an completely empty collection	todo
+rac/Autocomplete.test.tsx::Autocomplete > should restore focus visible styles back to the input if the user types forward and backspaces in quick succession	todo
+rac/Autocomplete.test.tsx::Autocomplete > should not move focus to the input field if tapping on a menu item via touch	todo
+rac/Autocomplete.test.tsx::Autocomplete > should move focus to the input field if clicking on a menu item via mouse	todo
+rac/Autocomplete.test.tsx::Autocomplete > should work inside a Select	todo
+rac/Autocomplete.test.tsx::Autocomplete > should be able to tab inside a focus scope that contains	todo
+rac/Autocomplete.test.tsx::Autocomplete > should be able to tab inside a focus scope that contains with buttons after the autocomplete	todo
+rac/Autocomplete.test.tsx::Autocomplete > should not auto focus first item when disableAutoFocusFirst is true	todo
+rac/Autocomplete.test.tsx::Autocomplete > should close the Dialog on the second press of Escape if the inner ListBox has escapeKeyBehavior: "none"	todo
+rac/Autocomplete.test.tsx::Autocomplete > should allow user to filter by node information	todo
+rac/Autocomplete.test.tsx::Autocomplete > shouldnt prevent default on keyboard interactions if somehow the active descendant doesnt exist in the DOM	todo
+rac/Autocomplete.test.tsx::Autocomplete > should preserve select all selection when toggling an item in a filtered collection	todo
+rac/Autocomplete.test.tsx::Autocomplete > should keep filtered-out items selected when all are selected and filter is applied	todo
+rac/Autocomplete.test.tsx::Autocomplete > should deselect the only visible item during filter and preserve other selections	todo
+rac/Autocomplete.test.tsx::Autocomplete > should preserve select all selection with sections when toggling an item in a filtered collection	todo
+rac/Autocomplete.test.tsx::Autocomplete > should handle multiple filter-toggle-clear cycles correctly	todo
+rac/Autocomplete.test.tsx::Autocomplete > should lose track of filtered-out items when filtering is handled externally via controlled items	todo
+rac/Autocomplete.test.tsx::Autocomplete > should handle select all with disabled keys in filtered collection	todo

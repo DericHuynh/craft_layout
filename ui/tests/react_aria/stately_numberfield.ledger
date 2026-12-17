@@ -1,0 +1,3 @@
+stately/numberfield/useNumberFieldState.test.ts::useNumberFieldState > formatOptions stability > does not reset inputValue when re-rendered with same formatOptions content	todo
+stately/numberfield/useNumberFieldState.test.ts::useNumberFieldState > formatOptions stability > resets inputValue when formatOptions content actually changes	todo
+stately/numberfield/useNumberFieldState.test.ts::useNumberFieldState > formatOptions stability > does not reset inputValue when re-rendered with undefined formatOptions	todo

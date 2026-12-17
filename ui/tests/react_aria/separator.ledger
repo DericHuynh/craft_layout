@@ -1,0 +1,11 @@
+rac/Separator.test.js::Separator > should render a separator with default class	todo
+rac/Separator.test.js::Separator > should render a separator with custom class	todo
+rac/Separator.test.js::Separator > should support DOM props	todo
+rac/Separator.test.js::Separator > should support custom render function	todo
+rac/Separator.test.js::Separator > should support slot	todo
+rac/Separator.test.js::Separator > should support accessibility props	todo
+rac/Separator.test.js::Separator > should not add a redundant role to the default hr element	todo
+rac/Separator.test.js::Separator > should add role to a horizontal div element	todo
+rac/Separator.test.js::Separator > should expose role and orientation for a vertical separator (%s element)	todo
+rac/Separator.test.js::Separator > should support role="presentation" (%s)	todo
+rac/Separator.test.js::Separator > should support role from context	todo

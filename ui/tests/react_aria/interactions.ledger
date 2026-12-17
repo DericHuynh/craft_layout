@@ -1,0 +1,289 @@
+interactions/Focusable.test.js::Focusable > should apply focusable props to child element	n/a	React wrapper passing props to a child element
+interactions/Focusable.test.js::Focusable > supports isDisabled	ported	tests/gk_elements_a.rs::tab_skips_a_disabled_button
+interactions/Focusable.test.js::Focusable > supports excludeFromTabOrder	gap	untested: an element that takes focus but is left out of the Tab order (A11yNode::skip_tab)
+interactions/Focusable.test.js::Focusable > supports autoFocus	gap	missing: auto focus on mount for a single element outside a focus scope
+interactions/Focusable.test.js::Focusable > should should merge with existing props	n/a	React prop and ref merging, ref forwarding errors
+interactions/Focusable.test.js::Focusable > should should merge with existing ref	n/a	React prop and ref merging, ref forwarding errors
+interactions/Focusable.test.js::Focusable > should error if component does not forward its ref	n/a	React prop and ref merging, ref forwarding errors
+interactions/Focusable.test.js::Focusable > should error if component does not forward its ref to a DOM element	n/a	React prop and ref merging, ref forwarding errors
+interactions/Focusable.test.js::Focusable > should warn if child is not focusable	n/a	React dev warnings about the child element; craft_ui's audit asks roles and focus of controls instead (tests/gkfix_a11y.rs)
+interactions/Focusable.test.js::Focusable > should not warn if focusable child is inside a hidden subtree	n/a	React dev warnings about the child element; craft_ui's audit asks roles and focus of controls instead (tests/gkfix_a11y.rs)
+interactions/Focusable.test.js::Focusable > should warn if focusable child is itself inert	n/a	React dev warnings about the child element; craft_ui's audit asks roles and focus of controls instead (tests/gkfix_a11y.rs)
+interactions/Focusable.test.js::Focusable > should not warn if focusable child is inside an inert subtree	n/a	React dev warnings about the child element; craft_ui's audit asks roles and focus of controls instead (tests/gkfix_a11y.rs)
+interactions/Focusable.test.js::Focusable > should warn if child does not have a role	n/a	React dev warnings about the child element; craft_ui's audit asks roles and focus of controls instead (tests/gkfix_a11y.rs)
+interactions/Focusable.test.js::Focusable > should warn if child does not have an interactive role	n/a	React dev warnings about the child element; craft_ui's audit asks roles and focus of controls instead (tests/gkfix_a11y.rs)
+interactions/PressResponder.test.js::PressResponder > should handle press events on nested pressable children	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/PressResponder.test.js::PressResponder > should handle forward refs to nested pressable children	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/PressResponder.test.js::PressResponder > should warn if there is no pressable child	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/PressResponder.test.js::PressResponder > should not warn if there is a pressable child	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/PressResponder.test.js::PressResponder > should merge with existing props, not overwrite	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should apply press events to child element	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should should merge with existing props, not overwrite	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should should merge with existing ref	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should automatically make child focusable	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should error if component does not forward its ref	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should error if component does not forward its ref to a DOM element	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should warn if child is not focusable	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should not warn if focusable child is inside a hidden subtree	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should warn if focusable child is itself inert	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > should not warn if focusable child is inside an inert subtree	n/a	React wrapper and context plumbing (PressResponder/Pressable props, refs, warnings)
+interactions/Pressable.test.js::Pressable > supports isDisabled	ported	tests/kit.rs::checked_and_disabled_radios_are_inert
+interactions/Pressable.test.js::Pressable > should warn if child does not have a role	n/a	React dev warnings about the child's role
+interactions/Pressable.test.js::Pressable > should warn if child does not have an interactive role	n/a	React dev warnings about the child's role
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > parseKeyboardShortcut > throws when the shortcut has no non-modifier key	n/a	string shortcut parsing ("Mod+Shift+a"); craft_ui binds typed Shortcut values
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > parseKeyboardShortcut > throws on an empty string	n/a	string shortcut parsing ("Mod+Shift+a"); craft_ui binds typed Shortcut values
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > parseKeyboardShortcut > parses modifiers case-insensitively and ignores order	n/a	string shortcut parsing ("Mod+Shift+a"); craft_ui binds typed Shortcut values
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > parseKeyboardShortcut > treats control as an alias for ctrl	n/a	string shortcut parsing ("Mod+Shift+a"); craft_ui binds typed Shortcut values
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > canonicalKeyboardShortcut > is order-independent (Shift+Mod+a === Mod+Shift+a)	n/a	string shortcut parsing ("Mod+Shift+a"); craft_ui binds typed Shortcut values
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > canonicalKeyboardShortcut > expands Mod to Meta on Mac and Control on Windows	ported	tests/tracker_findings.rs::a_primary_shortcut_fires_with_this_platforms_modifier
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > keyboardEventToCanonicalShortcut > lowercases the key and sorts modifiers into canonical order	n/a	string shortcut canonicalization of a DOM KeyboardEvent
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > runs the matching action and, on undefined return, prevents default and stops propagation	n/a	DOM preventDefault/stopPropagation control from a JS handler
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > does not run the action and continues propagation when there is no match	n/a	DOM preventDefault/stopPropagation control from a JS handler
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > treats a boolean true return as preventDefault + stop propagation	n/a	DOM preventDefault/stopPropagation control from a JS handler
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > treats a boolean false return as continue propagation without preventDefault	n/a	DOM preventDefault/stopPropagation control from a JS handler
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > lets an object return finely control preventDefault and propagation	n/a	DOM preventDefault/stopPropagation control from a JS handler
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > matches regardless of modifier order in the spec	n/a	DOM preventDefault/stopPropagation control from a JS handler
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > lets later duplicate bindings win	n/a	precedence among duplicate entries of one JS handler map
+interactions/createKeyboardShortcutHandler.test.js::createKeyboardShortcutHandler > handler behavior > passes the event through to the action	n/a	passes the DOM event through
+interactions/focusSafely.test.js::focusSafely > should not focus on the element if it's no longer connected	n/a	DOM isConnected guard and shadow DOM
+interactions/focusSafely.test.js::focusSafely > should focus on the element if it's connected	n/a	DOM isConnected guard and shadow DOM
+interactions/focusSafely.test.js::focusSafely > focusSafely with Shadow DOM > should not focus on the element if it's no longer connected within shadow DOM	n/a	DOM isConnected guard and shadow DOM
+interactions/focusSafely.test.js::focusSafely > focusSafely with Shadow DOM > should focus on the element if it's connected within shadow DOM	n/a	DOM isConnected guard and shadow DOM
+interactions/useContextMenu.test.tsx::useContextMenu > mouse / right-click (contextmenu event) > calls onContextMenu on right click	ported	tests/gk_elements_c.rs::right_click_opens_the_menu_and_enter_chooses
+interactions/useContextMenu.test.tsx::useContextMenu > mouse / right-click (contextmenu event) > prevents default and stops propagation on contextmenu event	n/a	DOM contextmenu default prevention and optional handler
+interactions/useContextMenu.test.tsx::useContextMenu > mouse / right-click (contextmenu event) > does not call onContextMenu when prop is not provided	n/a	DOM contextmenu default prevention and optional handler
+interactions/useContextMenu.test.tsx::useContextMenu > macOS keyboard shortcut (Ctrl + Enter) > triggers onContextMenu via Ctrl+Enter on macOS when no contextmenu event fires	gap	missing: a keyboard shortcut opens the context menu (Ctrl+Enter on macOS; Shift+F10 or the Menu key elsewhere)
+interactions/useContextMenu.test.tsx::useContextMenu > macOS keyboard shortcut (Ctrl + Enter) > does not double-fire when Ctrl+Enter also triggers a contextmenu event	n/a	de-duplicating the browser's own contextmenu event
+interactions/useContextMenu.test.tsx::useContextMenu > macOS keyboard shortcut (Ctrl + Enter) > does not trigger on Ctrl+Enter on non-macOS	gap	missing: the keyboard context-menu shortcut follows the platform (Ctrl+Enter only on macOS)
+interactions/useContextMenu.test.tsx::useContextMenu > macOS keyboard shortcut (Ctrl + Enter) > does not trigger on Enter without Ctrl on macOS	gap	missing: the keyboard context-menu shortcut needs its modifier (plain Enter is a press)
+interactions/useContextMenu.test.tsx::useContextMenu > iOS long press > triggers onContextMenu via long press on iOS	gap	missing: a long touch press opens the context menu
+interactions/useContextMenu.test.tsx::useContextMenu > iOS long press > does not trigger if the press is cancelled before the long press threshold	gap	missing: a touch released before the long-press threshold does not open the context menu
+interactions/useContextMenu.test.tsx::useContextMenu > iOS long press > does not double-fire when long press and contextmenu event both occur (Android)	n/a	de-duplicating Android's own contextmenu event
+interactions/useFocus.test.js::useFocus > handles focus events on the immediate target	n/a	React focus-event hook plumbing (targets, bubbling, stopPropagation)
+interactions/useFocus.test.js::useFocus > does not handle focus events on children	n/a	React focus-event hook plumbing (targets, bubbling, stopPropagation)
+interactions/useFocus.test.js::useFocus > does not handle focus events if disabled	n/a	React focus-event hook plumbing (targets, bubbling, stopPropagation)
+interactions/useFocus.test.js::useFocus > events do not bubble when stopPropagation is called	n/a	React focus-event hook plumbing (targets, bubbling, stopPropagation)
+interactions/useFocus.test.js::useFocus > events bubble by default	n/a	React focus-event hook plumbing (targets, bubbling, stopPropagation)
+interactions/useFocus.test.js::useFocus > should fire onBlur when a focused element is disabled	gap	untested: disabling the focused element blurs it (focus moves off a control as it becomes disabled)
+interactions/useFocus.test.js::useFocus > useFocus with Shadow DOM > handles focus events	n/a	shadow DOM
+interactions/useFocus.test.js::useFocus > useFocus with Shadow DOM > does not handle focus events if disabled	n/a	shadow DOM
+interactions/useFocus.test.js::useFocus > useFocus with Shadow DOM > events do not bubble when stopPropagation is called	n/a	shadow DOM
+interactions/useFocus.test.js::useFocus > useFocus with Shadow DOM > events bubble by default	n/a	shadow DOM
+interactions/useFocusVisible.test.js::useFocusVisible > returns positive isFocusVisible result after toggling browser tabs after keyboard navigation	gap	untested: after the window is deactivated and reactivated, keyboard focus still shows its ring
+interactions/useFocusVisible.test.js::useFocusVisible > returns negative isFocusVisible result after toggling browser tabs without prior keyboard navigation	gap	untested: after the window is deactivated and reactivated, pointer focus still shows no ring
+interactions/useFocusVisible.test.js::useFocusVisible > returns positive isFocusVisible result after toggling browser tabs in Safari after keyboard navigation	n/a	Safari-specific browser tab switching
+interactions/useFocusVisible.test.js::useFocusVisible > returns negative isFocusVisible result after toggling browser tabs in Safari without prior keyboard navigation	n/a	Safari-specific browser tab switching
+interactions/useFocusVisible.test.js::useFocusVisible > returns positive isFocusVisible result after toggling browser window after keyboard navigation	gap	untested: after the window loses and regains focus, keyboard modality (focus ring) is kept
+interactions/useFocusVisible.test.js::useFocusVisible > returns negative isFocusVisible result after toggling browser window without prior keyboard navigation	gap	untested: after the window loses and regains focus, pointer modality (no ring) is kept
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > does not throw when HTMLElement.prototype.focus is an accessor-only property	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > sets up focus listener in a different window	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > removes event listeners on beforeunload	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > removes event listeners using teardown function	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > removes the window object from the hasSetupGlobalListeners object on beforeunload	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > removes the window object from the hasSetupGlobalListeners object if we preemptively tear down	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > returns positive isFocusVisible result after toggling browser tabs after keyboard navigation	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > returns negative isFocusVisible result after toggling browser tabs without prior keyboard navigation	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > returns positive isFocusVisible result after toggling browser window after keyboard navigation	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > returns negative isFocusVisible result after toggling browser window without prior keyboard navigation	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisible > Setups global event listeners in a different window > correctly shifts focus to the iframe when the iframe is focused	n/a	global listener setup and teardown per DOM window and iframe
+interactions/useFocusVisible.test.js::useFocusVisibleListener > emits on modality change (non-text input)	ported	tests/engine_claims.rs::keyboard_focus_shows_a_ring_and_pointer_focus_does_not
+interactions/useFocusVisible.test.js::useFocusVisibleListener > emits on modality change (text input)	gap	untested: a text field focused by pointer reports keyboard modality once typed in (focus-visible on text input)
+interactions/useFocusVisible.test.js::useFocusVisibleListener > subscription model > does not call changeHandlers when unneeded	n/a	listener subscription bookkeeping
+interactions/useFocusWithin.test.js::useFocusWithin > handles focus events on the target itself	n/a	React focus-within hook plumbing on the target itself
+interactions/useFocusWithin.test.js::useFocusWithin > does handle focus events on children	ported	tests/kit.rs::a_hidden_row_action_shows_while_focus_is_inside
+interactions/useFocusWithin.test.js::useFocusWithin > does not handle focus events if disabled	n/a	React focus-within hook plumbing (disabled flag, bubbling)
+interactions/useFocusWithin.test.js::useFocusWithin > events do not bubble when stopPropagation is called	n/a	React focus-within hook plumbing (disabled flag, bubbling)
+interactions/useFocusWithin.test.js::useFocusWithin > events bubble by default	n/a	React focus-within hook plumbing (disabled flag, bubbling)
+interactions/useFocusWithin.test.js::useFocusWithin > should fire onBlur when a focused element is disabled	gap	untested: disabling the focused element inside a group clears the group's focus-within
+interactions/useFocusWithin.test.js::useFocusWithin > should fire onBlur when focus occurs outside	ported	tests/kit.rs::a_hidden_row_action_shows_while_focus_is_inside
+interactions/useHover.test.js::useHover > does not handle hover events if disabled	gap	untested: a disabled element takes no hover state
+interactions/useHover.test.js::useHover > pointer events > should fire hover events based on pointer events	ported	tests/engine_claims.rs::hover_restyles_only_the_hovered_element
+interactions/useHover.test.js::useHover > pointer events > hover event target should be the same element we attached listeners to even if we hover over inner elements	n/a	DOM event target identity
+interactions/useHover.test.js::useHover > pointer events > should not fire hover events when pointerType is touch	gap	untested: a touch does not put an element in hover state
+interactions/useHover.test.js::useHover > pointer events > ignores emulated mouse events following touch events	gap	untested: the web host ignores the emulated mouse events a browser sends after a touch (no hover after a tap)
+interactions/useHover.test.js::useHover > pointer events > ignores supports mouse events following touch events after a delay	n/a	timing of the browser's emulated-mouse window
+interactions/useHover.test.js::useHover > pointer events > should visually change component with pointer events	ported	tests/engine_claims.rs::hover_restyles_only_the_hovered_element
+interactions/useHover.test.js::useHover > pointer events > should not visually change component when pointerType is touch	gap	untested: a touch does not restyle an element as hovered
+interactions/useHover.test.js::useHover > pointer events > should end hover when disabled	gap	untested: an element disabled while hovered leaves hover state
+interactions/useHover.test.js::useHover > pointer events > should trigger onHoverEnd after an element is removed	n/a	React callback after unmount
+interactions/useHover.test.js::useHover > pointer events > mixed mouse and touch > should end mouse hover after touching another element	gap	untested: touching another element ends the mouse hover
+interactions/useHover.test.js::useHover > pointer events > mixed mouse and touch > should end mouse hover after touching the hovered element	gap	untested: touching the hovered element ends its mouse hover
+interactions/useHover.test.js::useHover > pointer events > mixed mouse and touch > should end mouse hover when disabled after a touch enters the hovered element	gap	untested: an element disabled after a touch entered it ends hover
+interactions/useHover.test.js::useHover > pointer events > mixed mouse and touch > should extend emulated mouse event suppression on repeated touches	n/a	timing of repeated emulated-mouse suppression
+interactions/useHover.test.js::useHover > mouse events > should fire hover events based on mouse events	ported	tests/engine_claims.rs::hover_restyles_only_the_hovered_element
+interactions/useHover.test.js::useHover > mouse events > should visually change component with mouse events	ported	tests/engine_claims.rs::hover_restyles_only_the_hovered_element
+interactions/useHover.test.js::useHover > mouse events > ignores emulated mouse events following touch events	gap	untested: the web host ignores emulated mouse events after a touch
+interactions/useHover.test.js::useHover > mouse events > ignores supports mouse events following touch events after a delay	n/a	timing of the browser's emulated-mouse window
+interactions/useHover.test.js::useHover > mouse events > should end hover when disabled	gap	untested: an element disabled while hovered leaves hover state
+interactions/useHover.test.js::useHover > touch events > should not fire hover events based on touch events	gap	untested: touch input never produces hover state or hover styles
+interactions/useHover.test.js::useHover > touch events > should not visually change component with touch events	gap	untested: touch input never produces hover state or hover styles
+interactions/useHover.test.js::useHover > portal event bubbling > stop event bubbling through portal	n/a	React portal event bubbling
+interactions/useInteractOutside.shadow.test.js::useInteractOutside shadow DOM > does not trigger when clicking inside popover	n/a	shadow DOM
+interactions/useInteractOutside.shadow.test.js::useInteractOutside shadow DOM > does not trigger when clicking the popover	n/a	shadow DOM
+interactions/useInteractOutside.shadow.test.js::useInteractOutside shadow DOM > triggers when clicking outside the popover	n/a	shadow DOM
+interactions/useInteractOutside.shadow.test.js::useInteractOutside shadow DOM > triggers when clicking a button outside the shadow dom altogether	n/a	shadow DOM
+interactions/useInteractOutside.shadow.test.js::useInteractOutside shadow DOM extended tests > correctly identifies interaction with dynamically added external elements	n/a	shadow DOM
+interactions/useInteractOutside.shadow.test.js::useInteractOutside with Shadow DOM and UNSAFE_PortalProvider > should handle interact outside events with UNSAFE_PortalProvider in shadow DOM	n/a	shadow DOM
+interactions/useInteractOutside.test.js::useInteractOutside > pointer events > should fire interact outside events based on pointer events	ported	tests/a11y.rs::a_popover_menu_closes_on_outside_and_trigger_presses
+interactions/useInteractOutside.test.js::useInteractOutside > pointer events > should only listen for the left mouse button	gap	untested: only a primary-button press outside dismisses (right or middle press does not)
+interactions/useInteractOutside.test.js::useInteractOutside > pointer events > should not fire interact outside if there is a pointer up event without a pointer down first	gap	untested: a press that started inside and ends outside does not count as an outside interaction
+interactions/useInteractOutside.test.js::useInteractOutside > mouse events > should fire interact outside events based on mouse events	ported	tests/a11y.rs::a_popover_menu_closes_on_outside_and_trigger_presses
+interactions/useInteractOutside.test.js::useInteractOutside > mouse events > should only listen for the left mouse button	gap	untested: only a primary-button press outside dismisses
+interactions/useInteractOutside.test.js::useInteractOutside > mouse events > should not fire interact outside if there is a mouse up event without a mouse down first	gap	untested: a release outside without a press outside does not dismiss
+interactions/useInteractOutside.test.js::useInteractOutside > touch events > should fire interact outside events based on mouse events	gap	untested: a touch outside dismisses an overlay
+interactions/useInteractOutside.test.js::useInteractOutside > touch events > should ignore emulated mouse events	n/a	browser emulated mouse events
+interactions/useInteractOutside.test.js::useInteractOutside > touch events > should not fire interact outside if there is a touch end event without a touch start first	gap	untested: a touch that ends outside without starting there does not dismiss
+interactions/useInteractOutside.test.js::useInteractOutside > disable interact outside events > does not handle pointer events if disabled	ported	tests/kit.rs::backdrop_is_not_closable_by_default
+interactions/useInteractOutside.test.js::useInteractOutside > disable interact outside events > does not handle touch events if disabled	gap	untested: a touch outside an overlay that keeps open does nothing
+interactions/useInteractOutside.test.js::useInteractOutside > disable interact outside events > does not handle mouse events if disabled	ported	tests/kit.rs::backdrop_is_not_closable_by_default
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > pointer events > should fire interact outside events based on pointer events	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > pointer events > should only listen for the left mouse button	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > pointer events > should not fire interact outside if there is a pointer up event without a pointer down first	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > mouse events > should fire interact outside events based on mouse events	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > mouse events > should only listen for the left mouse button	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > mouse events > should not fire interact outside if there is a mouse up event without a mouse down first	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > touch events > should fire interact outside events based on mouse events	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > touch events > should ignore emulated mouse events	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > touch events > should not fire interact outside if there is a touch end event without a touch start first	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > disable interact outside events > does not handle pointer events if disabled	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > disable interact outside events > does not handle touch events if disabled	n/a	iframes
+interactions/useInteractOutside.test.js::useInteractOutside (iframes) > disable interact outside events > does not handle mouse events if disabled	n/a	iframes
+interactions/useKeyboard.test.js::useKeyboard > should handle keyboard events	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > should not handle events when disabled	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > events do not bubble by default	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > events bubble when continuePropagation is called	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > chaining and propagation > should stop propagation if any shortcut handling that key stops propagation	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > chaining and propagation > should continue propagation if all shortcuts that handle that key agree to continue propagation	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > chaining and propagation > should stop propagation if any shortcut stops propagation	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > chaining and propagation > should continue propagation if all shortcuts agree to continue propagation	n/a	React keyboard hook plumbing and DOM propagation
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > repeats, composing, and keyup > ignores repeated keydown events by default (allowRepeats: false)	gap	untested: holding a shortcut's key does not repeat its action (auto-repeat ignored unless asked)
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > repeats, composing, and keyup > handles repeated keydown events when allowRepeats is true	gap	missing: a binding that opts in to auto-repeat
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > repeats, composing, and keyup > ignores composing keydown events by default (allowComposing: false)	gap	untested: shortcuts do not fire while an input method is composing
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > repeats, composing, and keyup > handles composing keydown events when allowComposing is true	gap	missing: a binding that opts in to firing during composition
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > repeats, composing, and keyup > does not run shortcuts on keyup, including repeated and composing keyups	n/a	keyup dispatch and handler chaining of the hook
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > repeats, composing, and keyup > chains a user-provided onKeyDown and onKeyUp with shortcuts	n/a	keyup dispatch and handler chaining of the hook
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > matches Mod+key with metaKey	ported	tests/tracker_findings.rs::a_primary_shortcut_fires_with_this_platforms_modifier
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > plain key ignores meta	gap	untested: a binding without modifiers does not fire with Meta held
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > Control+Shift distinct from Mod+Shift	gap	untested: on macOS Control+Shift and Cmd+Shift bindings are distinct
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > Meta+Control+Alt combination	gap	untested: three-modifier bindings (Meta+Control+Alt) match exactly
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > Shift+Alt and key aliases	gap	untested: Shift+Alt bindings and key aliases match
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > Mod+Shift+a matches only that binding, not Mod+a	gap	untested: Mod+Shift+a does not fire a Mod+a binding
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > passes event to handler	n/a	DOM event passing and propagation control
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > continues propagation if the function did not handle the event	n/a	DOM event passing and propagation control
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Mac (Mod = Meta) > prevent default and stop propagation can both be finely controlled	n/a	DOM event passing and propagation control
+interactions/useKeyboard.test.js::useKeyboard > shortcuts > Windows (Mod = Ctrl) > matches Mod+key with ctrlKey	ported	tests/tracker_findings.rs::a_primary_shortcut_fires_with_this_platforms_modifier
+interactions/useLongPress.test.js::useLongPress > should perform a long press	gap	missing: long press (pointer held past a threshold) as an interaction
+interactions/useLongPress.test.js::useLongPress > should cancel if pointer ends before timeout	gap	missing: long press cancelled when released before the threshold
+interactions/useLongPress.test.js::useLongPress > should cancel other press events	gap	missing: a long press cancels the ordinary press
+interactions/useLongPress.test.js::useLongPress > should not cancel press events if pointer ends before timer	gap	missing: a press released before the long-press threshold is an ordinary press
+interactions/useLongPress.test.js::useLongPress > allows changing the threshold	gap	missing: a configurable long-press threshold
+interactions/useLongPress.test.js::useLongPress > supports accessibilityDescription	gap	missing: a long-press affordance described to assistive technology (accessibilityDescription)
+interactions/useLongPress.test.js::useLongPress > does not show accessibilityDescription if disabled	gap	missing: no long-press description while disabled
+interactions/useLongPress.test.js::useLongPress > does not show accessibilityDescription if no onLongPress handler	gap	missing: no long-press description without a long-press handler
+interactions/useLongPress.test.js::useLongPress > prevents context menu events on touch	n/a	browser contextmenu on touch
+interactions/useLongPress.test.js::useLongPress > should not fire any events for keyboard interactions	gap	missing: long press is pointer-only (keyboard never fires it)
+interactions/useMove.test.js::useMove > mouse events > responds to mouse events	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > mouse events > doesn't respond to right click	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > mouse events > doesn't fire anything when clicking	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > touch events > responds to touch events	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > touch events > ends with touchcancel	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > touch events > doesn't fire anything when tapping	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > touch events > ignores additional touches	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > user-select: none > adds and removes user-select: none to the body (iOS)	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > user-select: none > doesn't add user-select: none to the body (non-iOS)	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > doesn't bubble to useMove on parent elements	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > keypresses > allows handling other key events	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > pointer events > responds to pointer events	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > pointer events > doesn't respond to right click	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > pointer events > ends with pointercancel	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > pointer events > doesn't fire anything when tapping	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/useMove.test.js::useMove > pointer events > ignores any additional pointers	n/a	pointer-delta primitive (useMove) and iOS user-select; the controls built on it (slider, color area, splitter) are judged in their own ledgers
+interactions/usePress.test.js::usePress > pointer events > should fire press events based on pointer events with pointerType=mouse	ported	tests/kit.rs::canonical_pointer_activation_fires_once_and_focuses
+interactions/usePress.test.js::usePress > pointer events > should fire press events based on pointer events with pointerType=touch	ported	tests/touch.rs::a_tap_clicks
+interactions/usePress.test.js::usePress > pointer events > should fire press events on long press even if onClick is not fired by the browser	n/a	browser click-event quirks
+interactions/usePress.test.js::usePress > pointer events > should cancel press if onClick propagation is stopped	n/a	browser click-event quirks
+interactions/usePress.test.js::usePress > pointer events > should fire press change events when moving pointer outside target	gap	untested: the pressed state clears when the pointer leaves while held and returns when it comes back; release outside does not press
+interactions/usePress.test.js::usePress > pointer events > should not call releasePointerCapture when hasPointerCapture returns false	n/a	DOM pointer capture
+interactions/usePress.test.js::usePress > pointer events > should handle pointer cancel events	gap	untested: a cancelled pointer ends the press without a click
+interactions/usePress.test.js::usePress > pointer events > should cancel press on dragstart	ported	tests/rx_components.rs::a_drag_is_not_also_a_click
+interactions/usePress.test.js::usePress > pointer events > should cancel press when moving outside and the shouldCancelOnPointerExit option is set	gap	missing: an option to cancel a press when the pointer leaves the target
+interactions/usePress.test.js::usePress > pointer events > should handle modifier keys	ported	tests/collection_core.rs::multiple_replace_by_pointer_and_modifier
+interactions/usePress.test.js::usePress > pointer events > should only handle left clicks	ported	tests/kit.rs::a_right_click_or_a_disabled_item_changes_nothing
+interactions/usePress.test.js::usePress > pointer events > should not focus the target on click if preventFocusOnPress is true	gap	untested: a control that does not take focus when pressed (preventFocusOnPress)
+interactions/usePress.test.js::usePress > pointer events > should ignore virtual pointer events	n/a	DOM heuristics for screen-reader synthesized pointer events; craft_ui gets them as accessibility actions (tests/a11y.rs)
+interactions/usePress.test.js::usePress > pointer events > should not ignore virtual pointer events on android	n/a	DOM heuristics for screen-reader synthesized pointer events; craft_ui gets them as accessibility actions (tests/a11y.rs)
+interactions/usePress.test.js::usePress > pointer events > should detect Android TalkBack double tap	n/a	DOM heuristics for screen-reader synthesized pointer events; craft_ui gets them as accessibility actions (tests/a11y.rs)
+interactions/usePress.test.js::usePress > pointer events > should fire if pressure is 0 but is not android	n/a	DOM heuristics for screen-reader synthesized pointer events; craft_ui gets them as accessibility actions (tests/a11y.rs)
+interactions/usePress.test.js::usePress > pointer events > should not fire press/click events for disabled elements	ported	tests/kit.rs::checked_and_disabled_radios_are_inert
+interactions/usePress.test.js::usePress > pointer events > should fire press event when pointerup close to the target	gap	untested: a pointer released just outside the target (within the touch slop of its bounds) still presses
+interactions/usePress.test.js::usePress > pointer events > should add/remove user-select: none to the element on pointer down/up	n/a	user-select CSS
+interactions/usePress.test.js::usePress > mouse events > should fire press events based on mouse events	ported	tests/kit.rs::canonical_pointer_activation_fires_once_and_focuses
+interactions/usePress.test.js::usePress > mouse events > should fire press change events when moving mouse outside target	gap	untested: the pressed state follows the pointer out of and back into the target
+interactions/usePress.test.js::usePress > mouse events > should cancel press when moving outside and the shouldCancelOnPointerExit option is set	gap	missing: an option to cancel a press when the pointer leaves the target
+interactions/usePress.test.js::usePress > mouse events > should handle modifier keys	ported	tests/collection_core.rs::multiple_replace_by_pointer_and_modifier
+interactions/usePress.test.js::usePress > mouse events > should only handle left clicks	ported	tests/kit.rs::a_right_click_or_a_disabled_item_changes_nothing
+interactions/usePress.test.js::usePress > mouse events > should not focus the element on click if preventFocusOnPress is true	gap	untested: a control that does not take focus when pressed (preventFocusOnPress)
+interactions/usePress.test.js::usePress > mouse events > should not throw if the window is focused or blurred during a press	n/a	window focus/blur during a DOM press
+interactions/usePress.test.js::usePress > mouse events > should focus the element on click by default	ported	tests/kit.rs::canonical_pointer_activation_fires_once_and_focuses
+interactions/usePress.test.js::usePress > mouse events > should cancel press on dragstart	ported	tests/rx_components.rs::a_drag_is_not_also_a_click
+interactions/usePress.test.js::usePress > touch events > should fire press events based on touch events	ported	tests/touch.rs::a_tap_clicks
+interactions/usePress.test.js::usePress > touch events > should fire press change events when moving touch outside target	gap	untested: the pressed state follows a finger out of and back into the target
+interactions/usePress.test.js::usePress > touch events > should cancel press when moving outside and the shouldCancelOnPointerExit option is set	gap	missing: an option to cancel a press when the finger leaves the target
+interactions/usePress.test.js::usePress > touch events > should ignore emulated mouse events	n/a	browser emulated mouse events
+interactions/usePress.test.js::usePress > touch events > should handle touch cancel events	gap	untested: a cancelled touch ends the press without a click
+interactions/usePress.test.js::usePress > touch events > should cancel press after scroll events	ported	tests/touch.rs::a_drag_scrolls_and_does_not_click
+interactions/usePress.test.js::usePress > touch events > should not cancel press after scroll events in unrelated scrollable regions	gap	untested: scrolling an unrelated scroll region does not cancel a touch press
+interactions/usePress.test.js::usePress > touch events > should cancel press on dragstart	n/a	DOM dragstart during touch
+interactions/usePress.test.js::usePress > touch events > should not focus the target if preventFocusOnPress is true	gap	untested: a control that does not take focus when tapped
+interactions/usePress.test.js::usePress > touch events > should focus the target on touch by default	gap	untested: a tap focuses its target
+interactions/usePress.test.js::usePress > touch events > should fire press event when touchup close to the target	gap	untested: a finger lifted just outside the target still presses
+interactions/usePress.test.js::usePress > keyboard events > should fire press events when the element is not a link	ported	tests/gk_elements_a.rs::enter_and_space_activate_a_focused_button
+interactions/usePress.test.js::usePress > keyboard events > should fire press events when the element is a link	ported	tests/kit.rs::enter_and_space_each_activate_once
+interactions/usePress.test.js::usePress > keyboard events > should fire press events on Enter when the element role is link	ported	tests/kit.rs::enter_and_space_each_activate_once
+interactions/usePress.test.js::usePress > keyboard events > should explicitly call click method when Space key is triggered on a link with href and role="button"	n/a	DOM click() on an anchor with role=button
+interactions/usePress.test.js::usePress > keyboard events > should handle modifier keys	gap	untested: a keyboard press reports its modifiers to the handler
+interactions/usePress.test.js::usePress > keyboard events > should fire press events when Meta key is held to work around macOS bug	n/a	macOS browser key-event bugs
+interactions/usePress.test.js::usePress > keyboard events > should prevent default on Enter on macOS	n/a	macOS browser key-event bugs
+interactions/usePress.test.js::usePress > keyboard events > should not prevent default on Control + Enter on macOS so the context menu can open	n/a	macOS browser key-event bugs
+interactions/usePress.test.js::usePress > keyboard events > should handle when focus moves between keydown and keyup	gap	untested: a key press whose focus moved between key down and key up does not press the new target
+interactions/usePress.test.js::usePress > keyboard events > should ignore repeating keyboard events	gap	untested: auto-repeated Enter/Space does not press again
+interactions/usePress.test.js::usePress > keyboard events > should fire press events on checkboxes but not prevent default	n/a	native checkbox default action
+interactions/usePress.test.js::usePress > virtual click events > should fire press events events for virtual click events from screen readers	ported	tests/a11y.rs::the_tree_names_roles_and_follows_focus
+interactions/usePress.test.js::usePress > virtual click events > should ignore synthetic events fired during an onPressUp event	n/a	synthetic DOM events during onPressUp
+interactions/usePress.test.js::usePress > should not focus the target if preventFocusOnPress is true	gap	untested: a control that does not take focus when pressed (preventFocusOnPress)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should add user-select: none to the page on press start (iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should not add user-select: none to the page when press start (non-iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should remove user-select: none from the page when press end (iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should remove user-select: none from the element when press end (non-iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should not remove user-select: none when pressing two different elements quickly (iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should not remove user-select: none when pressing two different elements quickly (iOS) (#2)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should clean up user-select: none when pressing and releasing two different elements (non-iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > should remove user-select: none from the page if pressable component unmounts (iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > non related style changes during press down shouldn't overwrite user-select on press end (non-iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > disable text-selection when pressed > changes to user-select during press down remain on press end (non-iOS)	n/a	user-select CSS on press (iOS text selection workaround)
+interactions/usePress.test.js::usePress > event bubbling > should stop propagation by default	n/a	event propagation model; craft_ui clicks bubble by design (tests/app_events.rs)
+interactions/usePress.test.js::usePress > event bubbling > should allow propagation if continuePropagation is called	n/a	event propagation model; craft_ui clicks bubble by design (tests/app_events.rs)
+interactions/usePress.test.js::usePress > portal event bubbling > stop event bubbling through portal	n/a	React portal event bubbling
+interactions/usePress.test.js::usePress > Owner document and window > Pointer events > should fire press events based on pointer events	n/a	owner document and window of an iframe
+interactions/usePress.test.js::usePress > Owner document and window > should handle keyboard events	n/a	owner document and window of an iframe
+interactions/usePress.test.js::usePress > Owner document and window > Mouse events > should fire press events based on mouse events	n/a	owner document and window of an iframe
+interactions/usePress.test.js::usePress > Owner document and window > should fire press events events for virtual click events from screen readers	n/a	owner document and window of an iframe
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should fire press events based on pointer events	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should fire press change events when moving pointer outside target	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should handle pointer cancel events	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should cancel press on dragstart	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should clean up press state if pointerup was outside the shadow dom	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should cancel press when moving outside and the shouldCancelOnPointerExit option is set	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should handle modifier keys	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should only handle left clicks	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should ignore virtual pointer events	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should not ignore virtual pointer events on android	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should detect Android TalkBack double tap	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should fire if pressure is 0 but is not android	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should not fire press/click events for disabled elements	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should fire press event when pointerup close to the target	n/a	shadow DOM
+interactions/usePress.test.js::usePress > usePress with Shadow DOM > should add/remove user-select: none to the element on pointer down/up	n/a	shadow DOM
+interactions/usePress.test.js::coordinates > pointer > mouse pointer events should have coordinates	n/a	DOM event coordinates
+interactions/usePress.test.js::coordinates > pointer > pointer touch events should have coordinates	n/a	DOM event coordinates
+interactions/usePress.test.js::coordinates > should return the center of the element when keyboard pressed	n/a	DOM event coordinates
+interactions/usePress.test.js::coordinates > cancel from scroll events should have coordinates	n/a	DOM event coordinates

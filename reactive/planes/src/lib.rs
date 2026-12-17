@@ -82,6 +82,8 @@ pub mod runs;
 pub use measured::Measured;
 mod ranked;
 pub use ranked::Ranked;
+mod members;
+pub use members::{Members, MemberSet, KeySet};
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
 #[cfg(feature = "std")]
@@ -2621,13 +2623,13 @@ impl<M: Mode, B: Brand, H: Under<B>, T: PartialEq> Index<State<T, H>> for Cx<M, 
 /// its closure); `family`: `Keys` and `PerKey` (one closure given the
 /// key). Monomorphized: each pair compiles to what it was apart. `repr(C)`,
 /// space and values first: `at` reads a family's whatever its task
-/// (`Members`).
+/// (`MemberCol`).
 #[repr(C)]
 struct DerivedCol<S, V, T> { space: S, vals: Chunks<MaybeUninit<V>>, task: T }
 
 /// A family's column seen from `at`: its keys and values (the task left
 /// out: the prefix of any `DerivedCol<Keys<K>, V, _>`).
-type Members<K, V> = DerivedCol<Keys<K>, V, ()>;
+type MemberCol<K, V> = DerivedCol<Keys<K>, V, ()>;
 
 /// A key space.
 trait Space {
@@ -3008,6 +3010,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // The same as `family`, unbounded: a handle is `Send`, `Sync`, and
         // as long-lived as the brand.
         self.before_write();
+        // The choice now, computed (`derive_now` makes the cell dirty: its
+        // value is not there to read before it runs).
+        self.fetch(source.id);
         let last = UnsafeCell::new(self.derived_value::<K>(source.id).clone());
         let col = Box::new(DerivedCol::<Keys<K>, bool, WhichTask<K>> { space: Keys::new(), vals: Chunks::new(), task: WhichTask { source: source.id, last } });
         let fam = self.new_fam(Kind::Member, col);
@@ -3302,7 +3307,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         #[cfg(feature = "std")]
         if self.gr().running == PAR {
             // Threads share the graph: a member there already, or stop.
-            let col = self.gr().fams[f as usize].ops as *const dyn Ops<M, B> as *const Members<K, V>;
+            let col = self.gr().fams[f as usize].ops as *const dyn Ops<M, B> as *const MemberCol<K, V>;
             let Some(s) = (unsafe { &*(*col).space.index.get() }).get(key) else { par::conflict() };
             let x = id(f, s);
             self.refresh(x);
@@ -3312,8 +3317,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let (s, made) = {
             let fam = &mut self.g().fams[f as usize];
             // SAFETY: a family's column begins with its keys and values
-            // (`repr(C)`), whatever its task's type: `Members<K, V>`.
-            let col = fam.ops as *const dyn Ops<M, B> as *const Members<K, V>;
+            // (`repr(C)`), whatever its task's type: `MemberCol<K, V>`.
+            let col = fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>;
             let index = unsafe { &mut *(*col).space.index.get() };
             match index.get(key) {
                 Some(s) => (s, false),
@@ -3362,8 +3367,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let w = &mut fam.sources[s as usize];
             if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
             *w = NONE;
-            // SAFETY: a family's column is `Members<K, V>` (`repr(C)`).
-            let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const Members<K, V>) };
+            // SAFETY: a family's column is `MemberCol<K, V>` (`repr(C)`).
+            let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
             unsafe {
                 if fam.marks.get(PRESENT, s) { (*col.vals.at(s)).assume_init_drop() }
                 let index = &mut *col.space.index.get();

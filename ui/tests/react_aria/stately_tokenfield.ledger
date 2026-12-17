@@ -1,0 +1,97 @@
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > inserts at start (collapsed range)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > inserts at end (collapsed range)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > inserts in middle (collapsed range)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > replaces a substring in the middle	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > replaces entire segment with empty string	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > replaces entire segment with new text	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > deletes a single character range	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > single text segment > inserts text when empty	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > multiple text segments (no tokens) > merges across two segments when selection spans boundary	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > multiple text segments (no tokens) > replaces both segments entirely with one insert	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > removes token and merges surrounding text when selection spans token	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > replaces across token with new text	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > removes two adjacent tokens when range covers both and following text start	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > removes multiple interior tokens between text selections	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > inserts before token when range starts at token boundary (offset 0)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > inserts text before a lone token when collapsed at token start (implementation order)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > tokens in range > inserts after token when start is inside token (offset > 0)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > UTF-16 / supplementary plane > inserts before an emoji using code unit offsets	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > UTF-16 / supplementary plane > replaces only the emoji (two code units)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > UTF-16 / supplementary plane > handles combining character as two code units after base letter	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRange > UTF-16 / supplementary plane > handles family emoji sequence length for offset math	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRangeWithSegments > matches replaceRange for a single text insert segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRangeWithSegments > matches replaceRange across a token when insert is one text segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRangeWithSegments > matches replaceRange with tokenRegex when insert is one text segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRangeWithSegments > replaceRange delegates to replaceRangeWithSegments (non-empty string)	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRangeWithSegments > inserts structured segments in the middle of a text run	todo
+stately/tokenfield/TokenFieldValue.test.ts::replaceRangeWithSegments > does not run tokenRegex on token-only insert	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > deletes one grapheme backward inside ASCII text	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > deletes one grapheme forward from middle of ASCII text	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > deletes one grapheme forward at offset 0	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > deletes full emoji as one grapheme backward	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > deletes full emoji as one grapheme forward from before emoji	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > backward deletes trailing token when last segment is a token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > at start of text backward removes previous token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > at start of text backward removes character from previous text segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > at end of text forward removes next token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > on token index at offset 0 backward removes previous character	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > on token index at offset > 0 backward removes token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > on token index at offset 0 forward removes token segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > on token index at offset > 0 forward removes next character	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > backward from start of second token removes first token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > forward from start of second token removes second token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > backward from end of first token removes first token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > forward from end of first token removes second token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > at first segment offset 0 backward is no-op	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > at end of last segment forward is a no-op	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > uses word segmenter for deleteWordBackward-style range	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > uses word segmenter for deleteWordForward-style range	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > forward from end of a text segment deletes first grapheme of the next text segment (merged into one run)	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > is a no-op when segments are empty	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > on lone token at offset 0 backward is a no-op	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > on lone token at offset 0 forward removes the token	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > deletes e plus combining acute as one grapheme backward (entire cluster removed)	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > backward delete of last character leaves caret between the two tokens	todo
+stately/tokenfield/TokenFieldValue.test.ts::delete > forward delete of last character leaves caret between the two tokens	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > finds text forward in same segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > finds text forward starting at caret offset	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > finds text backward in same segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > finds text backward before caret offset	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > finds text in a later segment when searching forward	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > finds text in an earlier segment when searching backward	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > returns null when not found	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > string search > returns null for empty list	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > finds regex forward in same segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > finds regex backward for mention anchor	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > finds regex forward starting at caret offset	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > finds last regex match backward before caret	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > finds regex in a later segment when searching forward	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > does not mutate global regex lastIndex	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > regex search > returns null when regex does not match	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > findLineBoundary > finds newline via findText when searching backward	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > findLineBoundary > falls back to document start when no newline before caret	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > findLineBoundary > returns the start position when empty	todo
+stately/tokenfield/TokenFieldValue.test.ts::findText > findLineBoundary > falls back to document end when no newline after caret	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (forward) > deletes from caret through character before newline in same segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (forward) > finds newline in a later segment when none after caret in first	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (forward) > when no newline after caret, deletes to end of last segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (forward) > uses newline after caret in same segment when multiple newlines exist	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (backward) > deletes from newline through caret (range start is the newline code unit)	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (backward) > finds newline in an earlier segment	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine (backward) > when no newline before caret, deletes from document start	todo
+stately/tokenfield/TokenFieldValue.test.ts::deleteLine empty list > returns unchanged for empty segments	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > returns the same instance when there is nothing to undo	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > returns the same instance when there is nothing to redo	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > undo restores the prior list and redo returns to the newer list	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > coalesces consecutive replaceRange edits into a single undo step	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > endCoalescing starts a new undo group for the next edit only	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > calling endCoalescing on the head before each edit keeps every change on its own undo step	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > supports undo and redo across multiple history entries	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > replaceRange with coalesce false does not merge into the prior coalesced group	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > a new edit after undo replaces the redo branch	todo
+stately/tokenfield/TokenFieldValue.test.ts::undo/redo > coalesces consecutive delete operations into one undo step	todo
+stately/tokenfield/TokenFieldValue.test.ts::tokenize > tokenizes mention when trailing space is part of the insert (lookahead in window)	todo
+stately/tokenfield/TokenFieldValue.test.ts::tokenize > does not tokenize when space after mention exists only in suffix (outside window)	todo
+stately/tokenfield/TokenFieldValue.test.ts::tokenize > tokenizes multiple mentions in one insert	todo
+stately/tokenfield/TokenFieldValue.test.ts::tokenize > does not run tokenization on empty insert even when pattern would match full string	todo
+stately/tokenfield/TokenFieldValue.test.ts::tokenize > tokenizes when pasting multiple segments	todo

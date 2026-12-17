@@ -1,0 +1,60 @@
+slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting label	gap	untested: a slider is named by its visible label
+slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting aria-label	gap	untested: a slider named by an explicit label
+slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
+slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track (vertical)	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when thumbs stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when thumbs stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when many thumbs and stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when many thumbs and stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider-level label	gap	untested: a slider's thumb is named by the slider's label
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb label	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb aria-label	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using MouseEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging (vertical)	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys at the beginning of the slider	gap	untested: Left/Down at the minimum leaves the value at the minimum
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys at the end of the slider	ported	tests/kit.rs::accessibility_steps_land_on_the_step_grid
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys (vertical)	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys (vertical) at the bottom of the slider	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys (vertical) at the top of the slider	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+rac/Slider.ssr.test.js::Slider SSR > should render with NumberField without hydration errors	n/a	SSR
+rac/Slider.test.js::Slider > should render a slider with default class	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should render a slider with custom class	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support DOM props	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support custom render function	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support render props	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support slot	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support focus ring	gap	untested: a keyboard-focused slider thumb shows a focus ring, a pointer-focused one does not
+rac/Slider.test.js::Slider > should show the focus ring on the thumb when clicking the label	gap	untested: clicking a slider's label focuses its thumb with focus visible
+rac/Slider.test.js::Slider > should support dragging state	n/a	dragging and hover render-state data attributes
+rac/Slider.test.js::Slider > should support hover state	n/a	dragging and hover render-state data attributes
+rac/Slider.test.js::Slider > should support disabled state	ported	tests/kit.rs::a_disabled_thumb_marks_its_node_disabled
+rac/Slider.test.js::Slider > should support orientation	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+rac/Slider.test.js::Slider > should support two thumbs	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+rac/Slider.test.js::Slider > should support three thumbs	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+rac/Slider.test.js::Slider > should support multiple thumbs (controlled)	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+rac/Slider.test.js::Slider > should support repeat keydown events when holding Page Up/Page Down	gap	missing: PageUp/PageDown move a slider by a large step (and repeat when held)
+rac/Slider.test.js::Slider > should support clicking on the track to move the thumb	ported	tests/kit.rs::pointer_updates_the_migrated_state
+rac/Slider.test.js::Slider > should support input ref	n/a	input ref and form attribute
+rac/Slider.test.js::Slider > should support form prop	n/a	input ref and form attribute
+rac/Slider.test.js::Slider > should support horizontal SliderFill	n/a	fill drawing
+rac/Slider.test.js::Slider > should support horizontal SliderFill with offset	n/a	fill drawing
+rac/Slider.test.js::Slider > should support vertical SliderFill	n/a	fill drawing
+rac/Slider.test.js::Slider > should support vertical SliderFill with offset	n/a	fill drawing
+rac/Slider.test.js::Slider > commits pending NumberField text before a track press starts dragging	n/a	composed NumberField commit and ref plumbing
+rac/Slider.test.js::Slider > with PointerEvent > commits pending NumberField text before a range track press starts dragging	n/a	composed NumberField commit and ref plumbing
+rac/Slider.test.js::Slider > keeps the composed NumberField ref stable across value updates	n/a	composed NumberField commit and ref plumbing
+rac/Slider.test.js::Slider > should support composing a NumberField inside Slider	gap	missing: a slider with an editable number field beside it, the field labelled by the slider
+rac/Slider.test.js::Slider > should support disabled state, aria-label, and form reset/submit with composed NumberField	gap	missing: a slider with an editable number field beside it, the field labelled by the slider
+rac/Slider.test.js::Slider > labels the slotted NumberField and leaves an independent NumberField alone	gap	missing: a slider with an editable number field beside it, the field labelled by the slider
+rac/Slider.test.js::Slider > resets both editable range values (controlled: %s)	n/a	form reset
+rac/Slider.test.js::Slider > keeps the NumberField disabled state in sync with the thumb	gap	missing: a slider's number fields follow its disabled state and multi-thumb boundaries
+rac/Slider.test.js::Slider > should support slotted NumberFields and boundary arrow navigation for multi-thumb Sliders	gap	missing: a slider's number fields follow its disabled state and multi-thumb boundaries

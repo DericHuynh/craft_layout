@@ -1,0 +1,20 @@
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > open state > should be closed by default	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > open state > onOpenChange should return the reason that open was called	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > open state > onOpenChange should return the reason that toggle was called when opening	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > values > can have a default value	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > values > fires an event when the value is changed and updates if uncontrolled	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > values > does not change selection on close	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > values > starts blank if no (default) value	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > values > can be controlled	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > support selectedKey	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > support defaultSelectedKey	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > supports default no selection	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > does not fire onSelectionChange on blur when fully controlled values are already synced	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > fires onSelectionChange on blur when fully controlled inputValue is out of sync	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > won't update the returned collection if the combobox is closed (uncontrolled items)	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > collection > won't update the returned collection if the combobox is closed (controlled items)	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > controlled items (async loading) > should re-open the menu when controlled items go from empty to non-empty	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > controlled items (async loading) > should not re-open after user dismisses with Escape (revert)	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > controlled items (async loading) > should still close the menu when uncontrolled items are empty	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > controlled items (async loading) > should open the menu when initially-empty controlled items load after typing	todo
+stately/combobox/useComboBoxState.test.js::useComboBoxState tests > controlled items (async loading) > should not open the menu if blurred before initially-empty async items load	todo

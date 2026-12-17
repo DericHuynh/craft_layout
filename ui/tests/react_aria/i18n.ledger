@@ -1,0 +1,11 @@
+i18n/languagechange.test.js::useLocale languagechange > should update locale when languagechange event is triggered	todo
+i18n/languagechange.test.js::useLocale languagechange > should update locale direction when changing from LTR to RTL language	todo
+i18n/languagechange.test.js::useLocale languagechange > should not change displayed locale when explicit locale is provided via I18nProvider	todo
+i18n/server.test.js::i18n server > should generate a script with localized strings	todo
+i18n/useListFormatter.test.js::useListFormatter > reuses the formatter when options are shallowly equal	todo
+i18n/useListFormatter.test.js::useListFormatter > reuses the formatter when options are omitted	todo
+i18n/useLocale.test.js::should not re-render after hydration inside an I18nProvider with a locale	todo
+i18n/useLocale.test.js::should follow the browser locale after hydration without an I18nProvider	todo
+i18n/useLocale.test.js::should follow the browser locale after hydration inside an I18nProvider without a locale	todo
+i18n/useNumberFormatter.test.js::useNumberFormatter > reuses the formatter when options are shallowly equal	todo
+i18n/useNumberFormatter.test.js::useNumberFormatter > reuses the formatter when options are omitted	todo

@@ -1,0 +1,170 @@
+table/tableResizingTests.tsx::Resizing > should handle no value if table was written with default widths	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > should handle default pixel widths	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > should handle default percent widths	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > should handle default fr widths	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > should handle a mix of default widths	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > any single remaining column with an FR will take the remaining space, regardless of how many FRs it is "worth"	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > cannot size less than the minWidth	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > cannot size more than the maxWidth	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > minWidth can be a percent	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > maxWidth can be a percent	n/a	column width layout math (pixel, percent and fr widths, min and max)
+table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be less than a minWidth, from start to end	ported	tests/kit.rs::starting_widths_stay_and_a_drag_keeps_within_the_bounds
+table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be less than a minWidth, from end to start	ported	tests/kit.rs::starting_widths_stay_and_a_drag_keeps_within_the_bounds
+table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be more than a maxWidth, from start to end	gap	untested: dragging a column resizer stops at the column's maximum width
+table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be more than a maxWidth, from end to start	gap	untested: dragging a column resizer stops at the column's maximum width
+table/tableResizingTests.tsx::Resizing > interactions > resizing the starter column will preserve fr column ratios to the right	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > resizing the last column will lock columns to pixels to the left	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can handle removing a column	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can handle adding a column	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can handle resizing, then removing an uncontrolled column, then adding the column again	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can handle resizing, then removing an controlled column, then adding the column again	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can add new columns after resizing	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can remove and re-add the resized column	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > can resize smaller if the minWidth gets smaller	n/a	column width redistribution when resizing, adding and removing columns
+table/tableResizingTests.tsx::Resizing > interactions > onResize end called with values even if no resizing took place	n/a	React resize callbacks
+table/tableResizingTests.tsx::Resizing > interactions > onResize end called with values even if no resizing took place uncontrolled	n/a	React resize callbacks
+table/tableResizingTests.tsx::Resizing > interactions > onResizeStart called with expected values	n/a	React resize callbacks
+table/tableResizingTests.tsx::Resizing > resizing table > will not affect pixel widths	n/a	column width redistribution when the table resizes
+table/tableResizingTests.tsx::Resizing > resizing table > will resize all percent columns	n/a	column width redistribution when the table resizes
+table/tableResizingTests.tsx::Resizing > resizing table > will resize all fr columns	n/a	column width redistribution when the table resizes
+table/tableResizingTests.tsx::Resizing > resizing table > will resize all fr columns only after percent columns	n/a	column width redistribution when the table resizes
+table/useTable.test.tsx::useTable > actions on rows > calls onAction	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
+table/useTable.test.tsx::useTable > setting DOM props > sets the passed id	n/a	DOM id
+table/useTableBackwardCompat.test.tsx::useTable > actions on rows > calls onAction	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
+rac/Table.browser.test.tsx::Table load more > fires onLoadMore when a virtualized table is scrolled to the bottom after scrolling far to the right	n/a	load-more on scroll (intersection)
+rac/Table.browser.test.tsx::Table load more > fires onLoadMore when a non-virtualized table is scrolled to the bottom after scrolling far to the right	n/a	load-more on scroll (intersection)
+rac/Table.ssr.test.js::Table SSR > should render without errors	n/a	SSR
+rac/Table.test.js::Table > should restore focus to the associated dialog trigger inside a cell	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight): focus returns to a dialog trigger inside a cell
+rac/Table.test.js::Table > should render with default classes	n/a	class names, DOM props and render functions
+rac/Table.test.js::Table > should render with custom classes	n/a	class names, DOM props and render functions
+rac/Table.test.js::Table > should support DOM props	n/a	class names, DOM props and render functions
+rac/Table.test.js::Table > should support custom render function	n/a	class names, DOM props and render functions
+rac/Table.test.js::Table > should render checkboxes for selection using %s	gap	untested: rows of a checkbox-selection table expose aria-selected (the checkboxes: tests/gk_elements_d.rs::clicking_a_row_checkbox_asks_for_that_row)
+rac/Table.test.js::Table > should support select all with Mod+A	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should support select all with Mod+A (Control) on Windows	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should not select all with Mod+A when selection mode is single	gap	untested: Mod+A does nothing in a single-selection table
+rac/Table.test.js::Table > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a table's selection, with an option not to
+rac/Table.test.js::Table > should support range selection with shift+click on row checkboxes	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should support range selection with shift+space on row checkboxes	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should extend checkbox selection when selectedKeys is controlled	n/a	React controlled selection
+rac/Table.test.js::Table > should let Escape close a parent dialog when the selection cannot be emptied	gap	untested: Escape in a table whose selection cannot be emptied closes the dialog around it
+rac/Table.test.js::Table > should not render checkboxes for selection with selectionBehavior=replace	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > should support dynamic collections	n/a	React dynamic collections and falsy keys
+rac/Table.test.js::Table > should support rows with a falsy key	n/a	React dynamic collections and falsy keys
+rac/Table.test.js::Table > should support column hover when sorting is allowed	n/a	column hover render-state
+rac/Table.test.js::Table > should not show column hover state when column is not sortable	n/a	column hover render-state
+rac/Table.test.js::Table > row focus events > should report row focus transitions using the keyboard	n/a	React row focus callbacks
+rac/Table.test.js::Table > row focus events > should not report focus changes when a focused row rerenders	n/a	React row focus callbacks
+rac/Table.test.js::Table > row focus events > should not report cell or descendant focus as row focus	n/a	React row focus callbacks
+rac/Table.test.js::Table > should support hover	n/a	hover render-state data attributes
+rac/Table.test.js::Table > should show hover state on draggable rows even when not selectable/actionable	n/a	hover render-state data attributes
+rac/Table.test.js::Table > should not show hover state when item is not interactive	n/a	hover render-state data attributes
+rac/Table.test.js::Table > should support hover events on the TableHeader	n/a	hover render-state data attributes
+rac/Table.test.js::Table > should support focus ring	gap	untested: the keyboard-focused row shows a focus ring, a pointer-focused one does not
+rac/Table.test.js::Table > should support press state	n/a	press render-state data attributes
+rac/Table.test.js::Table > should not show press state when not interactive	n/a	press render-state data attributes
+rac/Table.test.js::Table > should support row actions	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
+rac/Table.test.js::Table > should support disabled state	gap	untested: disabled rows are exposed disabled, cannot be selected and are skipped
+rac/Table.test.js::Table > should support isDisabled prop on rows	gap	untested: disabled rows are exposed disabled, cannot be selected and are skipped
+rac/Table.test.js::Table > should support onAction on items	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
+rac/Table.test.js::Table > should support sorting	gap	missing: aria-sort on sortable column headers (craft_ui says the sort in the header's value text: tests/kit.rs::a_heading_sorts_up_then_down_then_back)
+rac/Table.test.js::Table > should support empty state	gap	untested: an empty table exposes its empty state to assistive technology
+rac/Table.test.js::Table > supports removing rows	gap	untested: removing the focused row moves focus to a neighbouring row
+rac/Table.test.js::Table > does not hang restoring focus when no focusable row remains	n/a	hang regression
+rac/Table.test.js::Table > should support refs	n/a	refs and render props
+rac/Table.test.js::Table > should support row render function and not call it with state	n/a	refs and render props
+rac/Table.test.js::Table > should support cell render props	n/a	refs and render props
+rac/Table.test.js::Table > should support column index in render props	n/a	refs and render props
+rac/Table.test.js::Table > should support colspan with cell index	gap	missing: cells that span columns expose aria-colspan and aria-colindex
+rac/Table.test.js::Table > should support columnHeader typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
+rac/Table.test.js::Table > should support textValue overriding typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
+rac/Table.test.js::Table > should cycle through matching rows on repeated character typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
+rac/Table.test.js::Table > should preserve cell focus when cycling and wrapping via repeated character typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
+rac/Table.test.js::Table > should support updating columns	n/a	React column and row updates, DOM scroll event
+rac/Table.test.js::Table > should support updating and reordering a row at the same time	n/a	React column and row updates, DOM scroll event
+rac/Table.test.js::Table > should support onScroll	n/a	React column and row updates, DOM scroll event
+rac/Table.test.js::Table > should support data-focus-visible-within	n/a	focus-visible-within data attribute
+rac/Table.test.js::Table > should support virtualizer	gap	missing: virtualized tables expose aria-rowcount and aria-rowindex
+rac/Table.test.js::Table > should support nested collections with colliding keys	n/a	colliding keys in nested collections
+rac/Table.test.js::Table > colSpan > should render table with colSpans	gap	missing: cells that span columns expose aria-colspan and aria-colindex
+rac/Table.test.js::Table > colSpan > should focus to the same colIndex when moving focus up or down	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight): Up/Down keep the column across spanning cells
+rac/Table.test.js::Table > colSpan > should throw error if number of cells do not match column count	n/a	React error on mismatched cells
+rac/Table.test.js::Table > drag and drop > should support drag button slot	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should allow dragging from anywhere on the row by default	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should only allow pointer dragging from the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should not select the row when clicking the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should support keyboard dragging via the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should render drop indicators	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should not skip drop positions before/after a disabled item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should support dropping on rows	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should support dropping on the root	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should support disabled drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should allow selection even when drag and drop is disabled	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > support drop target keyboard navigation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should select dropped item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should target the last row when dragging past the end of the table	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > column resizing > Column resizer accepts data attributes	n/a	data attributes and styles
+rac/Table.test.js::Table > should support overriding table style	n/a	data attributes and styles
+rac/Table.test.js::Table > links > %s [each] > should support links with selectionMode="none"	gap	missing: table rows that are links, in every selection mode
+rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	gap	missing: table rows that are links, in every selection mode
+rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	gap	missing: table rows that are links, in every selection mode
+rac/Table.test.js::Table > error state > should throw a warning if the rows are rendered staticly without ids but the cells are rendered dynamically	n/a	React errors about ids
+rac/Table.test.js::Table > error state > should throw an error if two rows share an id	n/a	React errors about ids
+rac/Table.test.js::Table > load more spinner > should render the load more element with the expected attributes	gap	missing: a load-more row exposed to assistive technology
+rac/Table.test.js::Table > load more spinner > should still render the sentinel, but not render the spinner if it isnt loading	n/a	intersection sentinel
+rac/Table.test.js::Table > load more spinner > should not focus the load more row when using ArrowDown	gap	missing: a load-more row is skipped by Down, End and PageDown
+rac/Table.test.js::Table > load more spinner > should not focus the load more row when using End	gap	missing: a load-more row is skipped by Down, End and PageDown
+rac/Table.test.js::Table > load more spinner > should not focus the load more row when using PageDown	gap	missing: a load-more row is skipped by Down, End and PageDown
+rac/Table.test.js::Table > load more spinner > should disable the select all checkbox and column focusablity when the table is empty and loading	gap	missing: while an empty table loads, its select-all checkbox is disabled and its columns take no focus
+rac/Table.test.js::Table > load more spinner > should not render no results state and the loader at the same time	gap	missing: a loading row and an empty state are never shown together
+rac/Table.test.js::Table > load more spinner > should not include the loader in the selection when selecting all/deselecting all	gap	missing: the loading row is never part of select-all
+rac/Table.test.js::Table > load more spinner > should not crash when dragging over the loader	n/a	crash regression
+rac/Table.test.js::Table > async loading > should render the loading element when loading	gap	missing: a loading row exposed to assistive technology while more rows load
+rac/Table.test.js::Table > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
+rac/Table.test.js::Table > async loading > should span the sentinel across every column so it can be observed when scrolled horizontally	n/a	intersection sentinel
+rac/Table.test.js::Table > async loading > should properly render the renderEmptyState if table is empty	gap	untested: an empty table exposes its empty state to assistive technology
+rac/Table.test.js::Table > async loading > should fire onLoadMore when intersecting with the sentinel	n/a	intersection observer, scroll ref and virtualizer sentinel
+rac/Table.test.js::Table > async loading > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer, scroll ref and virtualizer sentinel
+rac/Table.test.js::Table > async loading > should automatically fire onLoadMore if there aren't enough items to fill the Table	n/a	intersection observer, scroll ref and virtualizer sentinel
+rac/Table.test.js::Table > async loading > accepts a user defined scrollRef	n/a	intersection observer, scroll ref and virtualizer sentinel
+rac/Table.test.js::Table > async loading > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer, scroll ref and virtualizer sentinel
+rac/Table.test.js::Table > async loading > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer, scroll ref and virtualizer sentinel
+rac/Table.test.js::Table > async loading > virtualized > should have the correct row indicies after loading more items	gap	missing: rows loaded later keep correct aria-rowindex
+rac/Table.test.js::Table > with pointer events > should show checkboxes on long press	gap	missing: a long touch press on a row shows the selection checkboxes
+rac/Table.test.js::Table > contexts > should not propagate the checkbox context from selection into other cells	n/a	React context leakage
+rac/Table.test.js::Table > Suspense > should support React Suspense without transitions	n/a	React Suspense
+rac/Table.test.js::Table > Suspense > should support React Suspense with transitions	n/a	React Suspense
+rac/Table.test.js::Table > Suspense > should not render excessively in React Suspense with transitions	n/a	React Suspense
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	untested: a row is selected on pointer down
+rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	untested: a row is selected on pointer down
+rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: an option to select on pointer up
+rac/Table.test.js::Table > supports removing a column and adding it back static	n/a	React column removal
+rac/Table.test.js::Table > supports removing a column and adding it back dynamic	n/a	React column removal
+rac/Table.test.js::Table > should support table footer	gap	missing: a table footer exposed as its own row group
+rac/Table.test.js::Table > should support table footer with virtualizer	n/a	virtualizer with a footer
+rac/Table.test.js::Table > should support multiple table bodies	gap	missing: several table bodies exposed as row groups
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > Tab from a focused cell moves focus to the first tabbable child	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > Tab from a cell with no tabbable children or from the last child in a cell exits the table	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > Shift+Tab from a child returns focus to the cell	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not navigate to next cell when arrow keys are pressed while a text input child has focus	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger typeahead when typing in a text input child	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger selection when pressing Space or Enter in a text input child	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger selection when clicking on a tabbable child element	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger row selection when clicking a TagGroup tag nested inside a cell	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should still trigger selection when clicking on a row with no tabbable children	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > focusMode='child' > arrow navigating to a focusMode="child" cell focuses the child directly	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > focusMode='child' > allowsArrowNavigation allows arrow key row navigation when focused on child	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > focusMode='child' > Shift+Tab from a focusMode="child" child skips the cell and does not return to it	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > cells with focusable children in arrow navigation mode > default focusMode: ArrowRight crosses from last child to first child of next cell, ArrowLeft reverses	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > cells with focusable children in arrow navigation mode > focusMode='cell' > arrow navigation with focusMode="cell": cell element stays focused on navigate, arrows enter/exit children within cell	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Treeble.test.js::Treeble > renders a treegrid	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > should support defaultExpandedKeys	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > should support expandedKeys	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > supports keyboard navigation of flattened rows	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > supports keyboard navigation of cells	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > supports selection	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > should support drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Treeble.test.js::Treeble > should properly walk through nested levels of drop positioning	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)

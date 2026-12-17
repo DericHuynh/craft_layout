@@ -1,0 +1,95 @@
+menu/useMenu.test.tsx::useMenuTrigger > calls an onAction passed directly to useMenuItem	ported	tests/kit.rs::item_click_fires_once_from_rows_without_an_id
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-posinset (1-based) for virtualized menu items	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-setsize for virtualized menu items	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets global aria-posinset across sections	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > labels a section group via aria-label when the section has no heading	gap	untested: an untitled menu section is a group named by an explicit label
+menu/useMenuTrigger.test.js::useMenuTrigger > should return default props for menu and menu trigger	gap	missing: aria-haspopup on a menu trigger
+menu/useMenuTrigger.test.js::useMenuTrigger > should return proper aria props for menu and menu trigger if menu is open	gap	missing: an open menu labelled by its trigger and the trigger pointing at it (aria-controls)
+menu/useMenuTrigger.test.js::useMenuTrigger > returns the proper aria-haspopup based on the menu's type	gap	missing: aria-haspopup by popup type (menu, listbox, dialog)
+menu/useMenuTrigger.test.js::useMenuTrigger > returns a onPress for the menuTrigger	n/a	hook return value
+menu/useMenuTrigger.test.js::useMenuTrigger > doesn't toggle the menu if isDisabled	gap	untested: a disabled menu trigger does not open its menu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > has default behavior (button renders, menu is closed)	gap	untested: a menu trigger is a button exposed collapsed while closed
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > toggles the menu display on button click	gap	untested: a click on a dropdown menu's trigger toggles it open and closed
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > will not close the menu when mousing over the trigger again without lifting press	gap	missing: press-drag-release on a menu (press the trigger, release over an item to choose it)
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > closes the menu on click outside	ported	tests/gk_elements_c.rs::clicking_away_closes_the_menu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > can open the menu display via Enter key	ported	tests/kit.rs::action_bubbles_from_trigger_and_focus_restores_on_dismiss
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > can open the menu display via ArrowDown key	ported	tests/kit.rs::arrows_skip_disabled_items_and_enter_chooses
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > can open the menu display via ArrowUp key	gap	untested: Up on a menu trigger opens the menu with its last item focused
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > moves focus up and down with the arrow keys	ported	tests/kit.rs::arrows_skip_disabled_items_and_enter_chooses
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > closes regardless of Space or Enter to activate an option	ported	tests/kit.rs::arrows_skip_disabled_items_and_enter_chooses
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > has hidden dismiss buttons for screen readers	gap	missing: visually hidden Dismiss buttons in a menu's popover for screen-reader users
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > single selection > selects an option via mouse	gap	missing: single-selection menus whose items are menuitemradio with aria-checked
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > single selection > selects an option via keyboard and autoFocuses it next time the menu is opened via keyboard, does not clear if menu is closed with Esc	gap	missing: a selection menu reopened from the keyboard focuses its selected item; Escape keeps the selection
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > single selection > selects an option via keyboard and does not close if it was selected with Space	gap	missing: Space on a selectable menu item selects without closing, Enter selects and closes
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > single selection > ignores keyboard repeat events	gap	untested: auto-repeated keys do not toggle a menu item again
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > multiple selection > selects options via mouse, autofocuses the last selected option when menu is reopened	gap	missing: multiple-selection menus whose items are menuitemcheckbox (craft_ui exposes a checked menuitem); reopening focuses the last selected
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > multiple selection > selects options via keyboard and autoFocuses next time the menu is opened via keyboard, does not clear if menu is closed with Esc	gap	missing: a multiple-selection menu reopened from the keyboard focuses its selected item; Escape keeps the selection
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > multiple selection > selects options via keyboard and immediately closes on selection if Enter was used	gap	missing: Enter on a multiple-selection menu item selects it and closes the menu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > multiple selection > ignores keyboard repeat events	gap	untested: auto-repeated keys do not toggle a menu item again
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > disabled trigger > does not trigger	gap	untested: a disabled menu trigger does not open its menu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > multiple menus > two menus can not be open at the same time	gap	untested: opening one menu closes any other open menu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > should support a submenu trigger	ported	tests/feedback_layout.rs::row36_a_long_submenu_at_the_bottom_right_corner_stays_usable
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > should support nested submenu triggers	gap	untested: submenus nested two levels open and focus by keyboard and pointer
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > doesnt open a submenu if its trigger is disabled	gap	untested: a disabled submenu item does not open its submenu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > submenu specific interaction tests > should close all submenus if interacting outside root submenu	gap	untested: a press outside the root menu closes every open submenu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > submenu specific interaction tests > should close current submenu with Escape	gap	untested: Escape closes only the innermost submenu and focuses its item in the parent
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > submenu specific interaction tests > should close the submenu if another item in the same menu is focused	gap	untested: focusing (hovering) another item of the parent closes an open submenu
+rac/AriaMenu.test-util.tsx::prefix ? prefix + 'AriaMenuTrigger' : 'AriaMenuTrigger' > submenu specific interaction tests > should retain focus on the submenu trigger when hovering it	gap	untested: hovering a submenu item keeps focus on it while the submenu opens
+rac/Menu.test.tsx::Menu > should have the base set of aria and data attributes	ported	tests/kit.rs::checked_items_report_their_state
+rac/Menu.test.tsx::Menu > should render with default classes	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should render with custom classes	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should support DOM props	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should support custom render function	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should support custom render function as a link	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should support the slot prop	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should support refs	n/a	class names, DOM props, render functions, slots and refs
+rac/Menu.test.tsx::Menu > should support hover	n/a	hover render-state data attributes
+rac/Menu.test.tsx::Menu > should not show hover state when item is not interactive	n/a	hover render-state data attributes
+rac/Menu.test.tsx::Menu > should support slots	n/a	slots
+rac/Menu.test.tsx::Menu > should support separators	gap	untested: separators in a menu are exposed as separators
+rac/Menu.test.tsx::Menu > should support separators with custom class names	n/a	class names
+rac/Menu.test.tsx::Menu > should support sections	gap	untested: menu sections are exposed as groups named by their headers
+rac/Menu.test.tsx::Menu > should support dynamic collections	n/a	React dynamic collections
+rac/Menu.test.tsx::Menu > should support focus ring	gap	untested: the keyboard-focused menu item shows a focus ring, a pointer-focused one does not
+rac/Menu.test.tsx::Menu > should support press state	n/a	press render-state data attribute
+rac/Menu.test.tsx::Menu > should support selection state	gap	missing: menuitemradio/menuitemcheckbox roles for selected menu items (craft_ui reports checked on a plain menuitem)
+rac/Menu.test.tsx::Menu > should support section-level selection	gap	missing: per-section selection in a menu (a radio group and a checkbox group in one menu)
+rac/Menu.test.tsx::Menu > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a menu's selection, with an option not to
+rac/Menu.test.tsx::Menu > should support disabled state	ported	tests/kit.rs::checked_items_report_their_state
+rac/Menu.test.tsx::Menu > should support isDisabled prop on items	ported	tests/kit.rs::checked_items_report_their_state
+rac/Menu.test.tsx::Menu > should support onAction on items	ported	tests/kit.rs::item_click_fires_once_from_rows_without_an_id
+rac/Menu.test.tsx::Menu > should support onAction on menu and menu items	n/a	React handler placement (on the menu or on items)
+rac/Menu.test.tsx::Menu > should support menu trigger	ported	tests/kit.rs::action_bubbles_from_trigger_and_focus_restores_on_dismiss
+rac/Menu.test.tsx::Menu > should support a context menu trigger	ported	tests/gk_elements_c.rs::right_click_opens_the_menu_and_enter_chooses
+rac/Menu.test.tsx::Menu > should close a context menu when right clicking outside	gap	untested: a right click outside an open context menu closes it
+rac/Menu.test.tsx::Menu > should support onScroll	n/a	DOM scroll event
+rac/Menu.test.tsx::Menu > should support empty state	gap	untested: an empty menu exposes its empty state to assistive technology
+rac/Menu.test.tsx::Menu > should not close the menu when shouldCloseOnSelect is false	gap	missing: menu items that keep the menu open when chosen (per menu, item or section)
+rac/Menu.test.tsx::Menu > should not close individual menu item when shouldCloseOnSelect=false	gap	missing: menu items that keep the menu open when chosen (per menu, item or section)
+rac/Menu.test.tsx::Menu > should not close menu items within a section when shouldCloseOnSelect=false	gap	missing: menu items that keep the menu open when chosen (per menu, item or section)
+rac/Menu.test.tsx::Menu > supports links > %s [each] > with selectionMode = %s	gap	missing: menu items that are links, in every selection mode
+rac/Menu.test.tsx::Menu > Submenus > should support a submenu trigger	ported	tests/feedback_layout.rs::row36_a_long_submenu_at_the_bottom_right_corner_stays_usable
+rac/Menu.test.tsx::Menu > Submenus > should support nested submenu triggers	gap	untested: submenus nested two levels open and focus by keyboard and pointer
+rac/Menu.test.tsx::Menu > Submenus > should close all submenus if interacting outside root submenu	gap	untested: a press outside the root menu closes every open submenu
+rac/Menu.test.tsx::Menu > Submenus > should restore focus to menu trigger if submenu is closed with Escape key	gap	untested: Escape in a submenu returns focus to its item in the parent menu
+rac/Menu.test.tsx::Menu > Submenus > should restore focus to nested submenu trigger if nested submenu is closed with Escape key	gap	untested: Escape in a nested submenu returns focus to its item in the submenu above
+rac/Menu.test.tsx::Menu > Submenus > should not close the menu when clicking on a element within the submenu tree	gap	untested: a press inside any submenu does not close the menu tree
+rac/Menu.test.tsx::Menu > Submenus > should support sections	gap	untested: submenus with sections expose their groups
+rac/Menu.test.tsx::Menu > Subdialog > should contain focus for subdialogs	gap	missing: a menu item that opens a dialog (subdialog) which contains focus
+rac/Menu.test.tsx::Menu > Subdialog > should support nested subdialogs	gap	missing: nested subdialogs from menu items
+rac/Menu.test.tsx::Menu > Subdialog > should close all subdialogs if interacting outside the root menu	gap	missing: a press outside the root menu closes every subdialog
+rac/Menu.test.tsx::Menu > portalContainer > should render the menu in the portal container	n/a	portal container and custom pressable trigger
+rac/Menu.test.tsx::Menu > should support custom Pressable trigger	n/a	portal container and custom pressable trigger
+rac/Menu.test.tsx::Menu > contains focus within the menu	gap	untested: focus stays within an open menu while it is open (arrows never leave it)
+rac/Menu.test.tsx::Menu > should support press events on menu items	n/a	React press-event callbacks on items
+rac/Menu.test.tsx::Menu > should support press events on menu items with closeOnSelect: false	n/a	React press-event callbacks on items
+rac/Menu.test.tsx::Menu > should support press events on menu items when dragging and releasing	gap	missing: press-drag-release on menu items
+rac/Menu.test.tsx::Menu > should support press events on menu items when using keyboard	n/a	React press-event callbacks on items
+rac/Menu.test.tsx::Menu > should support press events on menu items when using keyboard and closeOnSelect: false	n/a	React press-event callbacks on items
+rac/Menu.test.tsx::Menu > submenutrigger non menu content > opens popover and does not call onAction	gap	missing: a submenu trigger whose content is a popover dialog, not a menu
+rac/Menu.test.tsx::Menu > submenutrigger non menu content > should auto focus the Popover if in keyboard modality	gap	missing: such a popover takes focus when opened from the keyboard
+rac/Menu.test.tsx::Menu > async loading > should render the loading element when isLoading is true	gap	missing: a loading row in a menu, exposed to assistive technology while more items load
+rac/Menu.test.tsx::Menu > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
+rac/Menu.test.tsx::Menu > async loading > should properly render the renderEmptyState if menu is empty	gap	untested: an empty menu exposes its empty state to assistive technology
+rac/Menu.test.tsx::Menu > async loading > should only fire onLoadMore when intersection is detected regardless of loading state	n/a	intersection observer
+rac/VirtualizedMenu.test.tsx::virtualized menu > should support virtualized menu	gap	missing: virtualized menus whose items announce their place in the whole set

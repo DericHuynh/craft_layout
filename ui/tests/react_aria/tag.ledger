@@ -1,0 +1,42 @@
+tag/useTagGroup.test.js::useTagGroup > should support selection	todo
+tag/useTagGroup.test.js::useTagGroup > should support tabbing to tags and arrow navigation between tags	todo
+tag/useTagGroup.test.js::useTagGroup > should support tabbing to remove buttons	todo
+tag/useTagGroup.test.js::useTagGroup > should support keyboard selection while navigating between tags	todo
+rac/TagGroup.ssr.test.js::TagGroup SSR > should render without errors	todo
+rac/TagGroup.test.js::TagGroup > should render with default classes	todo
+rac/TagGroup.test.js::TagGroup > should render with custom classes	todo
+rac/TagGroup.test.js::TagGroup > should support DOM props	todo
+rac/TagGroup.test.js::TagGroup > should support custom render function	todo
+rac/TagGroup.test.js::TagGroup > should support refs	todo
+rac/TagGroup.test.js::TagGroup > provides slots for description and error message	todo
+rac/TagGroup.test.js::TagGroup > keeps a tag description and merges it with the remove hint	todo
+rac/TagGroup.test.js::TagGroup > links a description slot inside a tag to the row	todo
+rac/TagGroup.test.js::TagGroup > preserves a custom label alongside the description slot without exposing description props	todo
+rac/TagGroup.test.js::TagGroup > should support hover	todo
+rac/TagGroup.test.js::TagGroup > should not show hover state when item is not interactive	todo
+rac/TagGroup.test.js::TagGroup > should show hover state when tag has an href even without selectionMode	todo
+rac/TagGroup.test.js::TagGroup > should support focus ring	todo
+rac/TagGroup.test.js::TagGroup > should support press state	todo
+rac/TagGroup.test.js::TagGroup > should not show press state when not interactive	todo
+rac/TagGroup.test.js::TagGroup > should support selection state	todo
+rac/TagGroup.test.js::TagGroup > should support disabled state	todo
+rac/TagGroup.test.js::TagGroup > should support isDisabled prop on items	todo
+rac/TagGroup.test.js::TagGroup > should support removing items	todo
+rac/TagGroup.test.js::TagGroup > should support repeat keydown events when holding the remove key	todo
+rac/TagGroup.test.js::TagGroup > should disable the remove button if the tag is disabled	todo
+rac/TagGroup.test.js::TagGroup > should support empty state	todo
+rac/TagGroup.test.js::TagGroup > supports tooltips	todo
+rac/TagGroup.test.js::TagGroup > preserves the tag description when a tooltip opens	todo
+rac/TagGroup.test.js::TagGroup > supports links > %s [each] > with selectionMode = %s	todo
+rac/TagGroup.test.js::TagGroup > supports links > %s [each] > should work with RouterProvider	todo
+rac/TagGroup.test.js::TagGroup > if we cannot restore focus to next, then restore to previous but do not try focusing next again	todo
+rac/TagGroup.test.js::TagGroup > disabled tags should not be deletable	todo
+rac/TagGroup.test.js::TagGroup > should support tabbing to remove buttons	todo
+rac/TagGroup.test.js::TagGroup > should maintain item order when adding new items	todo
+rac/TagGroup.test.js::TagGroup > should support onAction	todo
+rac/TagGroup.test.js::TagGroup > should support onAction on the items	todo
+rac/TagGroup.test.js::TagGroup > should support onAction with selectionMode = single, behaviour = replace	todo
+rac/TagGroup.test.js::TagGroup > should support onAction with selectionMode = multiple, behaviour = replace	todo
+rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	todo
+rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	todo
+rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	todo

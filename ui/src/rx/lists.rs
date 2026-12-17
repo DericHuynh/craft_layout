@@ -118,6 +118,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selecti
     pub fn len<'c>(&self, cx: &Ctx<'c>) -> usize where 'b: 'c { self.sorted(cx, |s| s.len()) }
     /// Whether it keeps none.
     pub fn is_empty<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.len(cx) == 0 }
+    /// Each kept entry's rank, per entry: what an outline follows
+    /// (`collection::Outline::follow_selection`).
+    pub(crate) fn ranks(&self) -> Projection<'b, K, S> { self.ranks }
     /// `n` of its keys from the `start`th, in order.
     pub fn range<'c>(&self, cx: &Ctx<'c>, start: usize, n: usize) -> Vec<K> where 'b: 'c { self.sorted(cx, |s| s.iter_from(start).take(n).map(|(_, k)| k.clone()).collect()) }
 }
@@ -296,6 +299,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
     pub fn keys_in(&self, cx: &Ctx<'b>, group: &G) -> Vec<K> { self.read(cx, |g| g.get(group).map(|s| s.iter().map(|(_, k)| k.clone()).collect()).unwrap_or_default()) }
     /// How many entries `group` has.
     pub fn len_in(&self, cx: &Ctx<'b>, group: &G) -> usize { self.read(cx, |g| g.get(group).map_or(0, |s| s.len())) }
+    /// Each kept entry's group and rank, per entry: what an outline
+    /// follows (`collection::Outline::follow`).
+    pub(crate) fn placed(&self) -> Projection<'b, K, (G, R)> { self.of }
     /// One group, to show ([`for_each_in`](super::for_each_in), [`Table`](super::components::Table)).
     pub fn group(&'b self, group: G) -> Group<'b, K, V, G, R> { Group { groups: self, group } }
 }

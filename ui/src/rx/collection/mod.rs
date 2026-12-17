@@ -1,0 +1,20 @@
+//! The core that listboxes, selects, comboboxes, menus, trees and tables
+//! share (`docs/design/COLLECTIONS.md` §7): a collection's items as a list
+//! shows them ([`Outline`]: headers, items, separators, the empty and
+//! loader slots, each placed in O(log n)), and which of them are selected
+//! ([`SelectionLogic`] over a [`Picked`], React Aria's `SelectionManager`
+//! rule for rule).
+//!
+//! The selection logic is pure: no cells, no rules, for any order that
+//! can place a key ([`OrderOf`]). The outline follows a [`Groups`] or a
+//! [`Selection`] per changed entry, or takes a caller's changes one item
+//! at a time.
+//!
+//! [`Groups`]: super::Groups
+//! [`Selection`]: super::Selection
+
+pub mod outline;
+pub mod selection;
+
+pub use outline::{Outline, Slot};
+pub use selection::{Behavior, DisabledBehavior, Mode, OrderOf, Picked, Pointer, Press, SelectionLogic};

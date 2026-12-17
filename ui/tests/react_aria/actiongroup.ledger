@@ -1,0 +1,6 @@
+actiongroup/useActionGroup.test.ts::useActionGroup > handles defaults	ported	tests/kit.rs::snapshot_reports_the_toolbar_role_label_and_focus
+actiongroup/useActionGroup.test.ts::useActionGroup > handles vertical orientation	gap	untested: a vertical action group exposes aria-orientation vertical
+actiongroup/useActionGroup.test.ts::useActionGroup > handles selection mode none	ported	tests/kit.rs::snapshot_reports_the_toolbar_role_label_and_focus
+actiongroup/useActionGroup.test.ts::useActionGroup > handles selection mode single	gap	missing: a single-selection action group exposed as a radiogroup of radios with aria-checked
+actiongroup/useActionGroup.test.ts::useActionGroup > handles selection mode multiple	gap	untested: a multiple-selection action group's items expose aria-pressed (tests/kit.rs::toggles_in_a_toolbar_are_a_toggle_group checks the values only)
+actiongroup/useActionGroup.test.ts::useActionGroup > handles isDisabled	gap	untested: a disabled action group exposes every item disabled and takes no focus

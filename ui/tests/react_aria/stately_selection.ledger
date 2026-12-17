@@ -1,0 +1,3 @@
+stately/selection/SelectionManager.test.js::SelectionManager > returns collection boundaries when all items are selected	n/a	internal first/last-selected-key bookkeeping of the selection manager
+stately/selection/SelectionManager.test.js::SelectionManager > skips disabled items when all items are selected	ported	tests/collection_core.rs::select_all_and_disabled_keys
+stately/selection/SelectionManager.test.js::SelectionManager > preserves collection order for explicit selections	gap	untested: an explicit multiple selection reads back in collection order, not click order

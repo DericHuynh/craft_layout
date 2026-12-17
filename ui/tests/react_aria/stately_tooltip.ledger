@@ -1,0 +1,8 @@
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > custom close delay > closes with a custom close delay less than the default	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > custom close delay > closes with a custom close delay more than the default	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > custom close delay > closes immediately with a close delay less than zero	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > custom close delay > closes immediately with a close delay of zero	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > warmup delay > clears previous warmup timeout when open is called multiple times rapidly	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > warmup delay > does not open immediately when open() is called twice during warmup	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > instant warmup > animates the first, swaps subsequent instantly, and animates out the last	todo
+stately/tooltip/useTooltipTriggerState.test.js::useTooltipTriggerState > multiple controlled tooltips > closes previus tooltip when opening a new one	todo

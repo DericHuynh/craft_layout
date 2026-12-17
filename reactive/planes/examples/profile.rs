@@ -50,6 +50,12 @@ fn main() {
         "mapfold" | "mapsum" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let ws: Vec<_> = (0..100u64).map(|i| cx.input(i)).collect(); let w2 = ws.clone(); let m = cx.map(c, move |cx, k: &u32, v: &u64| v * cx[w2[*k as usize % 100]]); let s = if which == "mapfold" { m.iter().sum(cx) } else { cx.derive(move |cx| cx.map_iter(m).map(|(_, v)| *v).sum::<u64>()) }; black_box(cx[s]); for r in 0..200u64 { cx[ws[(r % 100) as usize]] = r + 1000; black_box(cx[s]); } }
         "sum" => { let c = cx.keyed::<u32, u64>(); for k in 0..1000 { cx.insert(c, k, k as u64); } let s = c.iter().sum(cx); black_box(cx[s]); for i in 0..200_000u32 { let k = i % 1000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx[s]); } }
         "msum" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let a = cx.input(1u64); let s = c.iter().map(move |cx: &craft_planes::Cx, _: &u32, v: &u64| v * cx[a]).sum(cx); for r in 0..20 { cx[a] = r + 2; black_box(cx[s]); } for i in 0..100_000u32 { let k = i % 10_000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx[s]); } }
+        // A selection asked by 1,000 rows: `which` moving its one key, a
+        // `members` set toggling one key (each row runs only when its
+        // answer moves), and `members` switching between all and some.
+        "which" => { let c = cx.input(0u32); let w = cx.which(move |cx| cx[c]); let rows: Vec<_> = (0..1000u32).map(|k| cx.derive(move |cx| w.is(cx, &k))).collect(); for i in 0..100_000u32 { cx[c] = i % 1000; black_box(cx[rows[(i % 1000) as usize]]); } }
+        "select" => { let c = cx.input(craft_planes::KeySet::<u32>::default()); let m = cx.members(move |cx| cx[c].clone()); let rows: Vec<_> = (0..1000u32).map(|k| cx.derive(move |cx| m.is(cx, &k))).collect(); for &r in &rows { black_box(cx[r]); } for i in 0..100_000u32 { let k = i % 1000; if let craft_planes::KeySet::Keys(ks) = &mut cx[c] { if !ks.remove(&k) { ks.insert(k); } } black_box(cx[rows[k as usize]]); } }
+        "selectall" => { let c = cx.input(craft_planes::KeySet::<u32>::Keys((0..500).collect())); let m = cx.members(move |cx| cx[c].clone()); let rows: Vec<_> = (0..1000u32).map(|k| cx.derive(move |cx| m.is(cx, &k))).collect(); for i in 0..200u32 { cx[c] = if i % 2 == 0 { craft_planes::KeySet::All } else { craft_planes::KeySet::Keys((0..500).collect()) }; for &r in &rows { black_box(cx[r]); } } }
         _ => panic!("PROFILE"),
     });
 }

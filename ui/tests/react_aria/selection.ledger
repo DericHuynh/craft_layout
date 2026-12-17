@@ -1,0 +1,7 @@
+selection/useSelectableCollection.test.js::useSelectableCollection > selects the first item it focuses if selectOnFocus	gap	untested: a collection that selects on focus selects the first item when it first takes focus
+selection/useSelectableCollection.test.js::useSelectableCollection > does not change the selection when autofocusing an already selected collection	gap	untested: auto-focusing a collection that already has a selection leaves the selection alone
+selection/useSelectableCollection.test.js::useSelectableCollection > can navigate without replacing the selection in multiple selection selectOnFocus	gap	untested: in multiple selection with select-on-focus, Ctrl+arrows move focus without replacing the selection
+selection/useSelectableCollection.test.js::useSelectableCollection > wraps focus with ArrowUp and ArrowDown when shouldFocusWrap is set	ported	tests/gk_elements_b.rs::the_highlight_wraps_at_both_ends
+selection/useSelectableCollection.test.js::useSelectableCollection > navigates by page with PageDown and PageUp	gap	missing: PageUp/PageDown move focus by a page in lists and listboxes
+selection/useSelectableCollection.test.js::useSelectableCollection > uses toggle mode when the interaction is touch	ported	tests/collection_core.rs::multiple_replace_by_pointer_and_modifier
+selection/useSelectableCollection.test.js::useSelectableCollection > focuses first/last selected item on focus enter and does not change the selection	gap	untested: Tab into a collection focuses its first selected item (Shift+Tab: its last) without changing the selection

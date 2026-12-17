@@ -127,6 +127,8 @@ pub(crate) use shared::pull as pull_shared;
 use mount::*;
 
 pub mod components;
+/// The collection core the list-like components share: outline and selection.
+pub mod collection;
 /// The text field on the new API.
 pub(crate) mod text_input;
 pub(crate) mod virtual_list;
@@ -316,6 +318,10 @@ impl<'b> Ui<'b> {
     /// each row asks `selected.is(cx, &id)`, and a new choice runs the old
     /// and the new row's rules, not every row's.
     pub fn which<K: Ord + Clone + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> K + 'b) -> Which<'b, K> { self.0.which(rule(source)) }
+    /// The set `source` chooses, read per key ([`which`](Self::which) for
+    /// a set: a selection): each row asks `selected.is(cx, &id)`, and a new
+    /// set runs the rules of the rows whose answer changed, not every row's.
+    pub fn members<K: Ord + Clone + 'static, S: craft_planes::MemberSet<K> + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> S + 'b) -> craft_planes::Members<K, S, Brand<'b>> { self.0.members(rule(source)) }
     /// Runs `apply` with each new value `compute` gives.
     /// `apply` runs in this scope: it may start tasks and make cells here.
     pub fn effect<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {

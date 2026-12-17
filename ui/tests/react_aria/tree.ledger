@@ -1,0 +1,120 @@
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > should have the base set of aria and data attributes	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree): role treegrid, aria-multiselectable (craft_ui exposes a named tree: tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items)
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > should have the expected attributes on the rows	gap	untested: tree items expose aria-level, aria-posinset/aria-setsize and aria-selected (aria-expanded is tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items)
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > single selection > can select items	ported	tests/kit.rs::a_click_selects_and_opens_or_closes_a_folder
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > all interactions disabled > should not be able to interact with the tree	gap	untested: a disabled tree takes no focus, selection or expansion
+rac/NavigationTree.test.tsx::NavigationTree > renders a treegrid with default classes and nested items	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > expands and collapses a level with the chevron	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > exposes row render props via NavigationTreeItem className function	n/a	render props
+rac/NavigationTree.test.tsx::NavigationTree > marks the link matching selectedRoute with aria-current and data-current on the row	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > exposes isCurrent through NavigationTreeItemContent render props	n/a	render props
+rac/NavigationTree.test.tsx::NavigationTree > initial focus moves to the selected route	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded): initial focus goes to the current route's row
+rac/NavigationTree.test.tsx::NavigationTree > falls back to the closest visible ancestor when selectedRoute is under a collapsed parent	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > skips an expanded-but-hidden (by something higher up) ancestor and lands on the closest rendered ancestor	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > exposes isCurrentAncestor (render prop + data-current-ancestor) for every ancestor of the current item, regardless of expanded state	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > expands/collapses with ArrowRight/ArrowLeft on the link	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded): Right/Left on a row's link expand and collapse
+rac/NavigationTree.test.tsx::NavigationTree > takes one tab to leave the NavigationTree from a link	gap	untested: one Tab (or Shift+Tab) leaves a tree whose items hold links
+rac/NavigationTree.test.tsx::NavigationTree > takes one shift+tab to leave the NavigationTree from a link	gap	untested: one Tab (or Shift+Tab) leaves a tree whose items hold links
+rac/NavigationTree.test.tsx::NavigationTree > keeps focus on the row (not a secondary action) for an item with no href/link	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > toggles expansion when pressing the label (a no-href Link) of a parent row	gap	missing: a navigation tree (rows that are links, the current route marked aria-current, its ancestors expanded)
+rac/NavigationTree.test.tsx::NavigationTree > arrow left from a deep leaf steps to parent, collapses it, then moves to the grandparent	gap	untested: Left from a deep leaf goes to its parent, collapses it, then goes to the grandparent (one level is tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items)
+rac/NavigationTree.test.tsx::NavigationTree > should render a NavigationTree with default classes, including sections and headers	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should support custom classes on NavigationTree and NavigationTreeItem	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should support DOM props on NavigationTree and NavigationTreeItem	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should support style on NavigationTree	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should have the base set of data attributes	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should set data-current, data-expanded, data-has-child-items, data-level, and data-current-ancestor	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > sets data-focus-visible (and isFocusVisible) on the row for the link, not other children	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > exposes isCurrent on the NavigationTreeItem className render props	n/a	class names, DOM props, styles and data attributes
+rac/Tree.browser.test.tsx::virtualizer inside shadow DOM updates visible items on scroll	n/a	shadow DOM
+rac/Tree.ssr.test.js::Tree SSR > should render without errors	n/a	SSR
+rac/Tree.test.tsx::Tree > should render a Tree with default classes	n/a	class names
+rac/Tree.test.tsx::Tree > descriptions > includes the description in the row name	gap	untested: a tree item's description reaches assistive technology alongside its name
+rac/Tree.test.tsx::Tree > descriptions > includes the description with an explicit item aria-label	gap	untested: a tree item's description reaches assistive technology alongside its name
+rac/Tree.test.tsx::Tree > descriptions > keeps the row name when there is no description	gap	untested: a tree item's description reaches assistive technology alongside its name
+rac/Tree.test.tsx::Tree > should render a Tree with custom classes	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should support DOM props	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should support custom render function	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should support style	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should have the base set of data attributes	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should have the expected attributes on the rows	gap	untested: tree items expose aria-level, aria-posinset/aria-setsize and aria-selected
+rac/Tree.test.tsx::Tree > should include the row as part of the expand/collapse button accessible label	gap	missing: a per-row expand/collapse button named with its row
+rac/Tree.test.tsx::Tree > should not label an expandable row as having an action if it supports selection	n/a	React Aria's own action-hint wording on rows
+rac/Tree.test.tsx::Tree > should support dynamic trees	n/a	React dynamic collections and falsy keys
+rac/Tree.test.tsx::Tree > should support items with falsy keys	n/a	React dynamic collections and falsy keys
+rac/Tree.test.tsx::Tree > should render checkboxes for selection using %s	gap	missing: selection checkboxes in tree rows (multiple selection)
+rac/Tree.test.tsx::Tree > should allow unslotted checkboxes in item content	n/a	unslotted checkbox in item content
+rac/Tree.test.tsx::Tree > should not render checkboxes for selection with selectionBehavior=replace	gap	missing: replace-behavior multiple selection in a tree without checkboxes
+rac/Tree.test.tsx::Tree > should support virtualizer	gap	missing: virtualized tree rows that announce their place in the whole set
+rac/Tree.test.tsx::Tree > general interactions > should support hover on rows	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should show hover state on draggable rows even when not selectable/actionable	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should not update the hover state if the row is not interactive	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should support press on rows	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should not update the press state if the row is not interactive	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should support focus	gap	untested: the keyboard-focused tree row shows a focus ring
+rac/Tree.test.tsx::Tree > general interactions > should support actions on rows	ported	tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items
+rac/Tree.test.tsx::Tree > general interactions > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a tree's selection, with an option not to
+rac/Tree.test.tsx::Tree > general interactions > should support onScroll	n/a	DOM scroll event
+rac/Tree.test.tsx::Tree > general interactions > links > %s [each] > should support links with selectionMode="none"	gap	missing: tree rows that are links, in every selection mode
+rac/Tree.test.tsx::Tree > general interactions > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	gap	missing: tree rows that are links, in every selection mode
+rac/Tree.test.tsx::Tree > general interactions > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	gap	missing: tree rows that are links, in every selection mode
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > left and right arrows should navigate between interactive elements in the row	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should support type ahead	gap	missing: typeahead in a tree (a letter moves to the next matching row)
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should support collapse key to navigate to parent	ported	tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should navigate between visible rows when using Arrow Up/Down	ported	tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should navigate between visible rows when using Home/End	gap	untested: Home and End move to the first and last visible rows of a tree
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should expand/collapse a row when clicking/using Enter on the row itself and there arent any other primary actions	ported	tests/kit.rs::a_click_selects_and_opens_or_closes_a_folder
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row is selectable	gap	missing: in a selectable tree a click selects without expanding (craft_ui's click does both)
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has an action	gap	missing: rows with an action or a link expand only by their chevron or arrows
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has a link	gap	missing: rows with an action or a link expand only by their chevron or arrows
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should expand a row with hasChildItems even if it has no child rows	gap	missing: a row that says it has children before they load expands
+rac/Tree.test.tsx::Tree > expanding and collapsing > should render and navigate into children that are added to the collection on expand	gap	untested: children added on expansion are navigable at once
+rac/Tree.test.tsx::Tree > expanding and collapsing > should apply the proper attributes to the chevron	gap	missing: a per-row expand/collapse button with aria-expanded
+rac/Tree.test.tsx::Tree > empty state > should tab through interactive empty state (shift=%s)	gap	untested: an interactive empty state in a tree is reachable by Tab and Shift+Tab
+rac/Tree.test.tsx::Tree > empty state > should navigate to rows that arrive while the empty tree is focused	gap	untested: rows arriving while an empty tree has focus are navigable
+rac/Tree.test.tsx::Tree > empty state > should allow the user to tab to the empty tree	gap	untested: Tab reaches an empty tree
+rac/Tree.test.tsx::Tree > load more > should render the load more element with the expected attributes	gap	missing: a load-more row exposed to assistive technology
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using ArrowDown/ArrowUp	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using End	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using PageDown	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
+rac/Tree.test.tsx::Tree > load more > should not render no results state and the loader at the same time	gap	missing: a loading row and an empty state are never shown together
+rac/Tree.test.tsx::Tree > loading sentinels > should render the loading elements when loading	gap	missing: a loading row exposed to assistive technology while more rows load
+rac/Tree.test.tsx::Tree > loading sentinels > should render the sentinel but not the loading indicator when not loading	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should restore focus to the tree if the loader is keyboard focused when loading finishes	n/a	skipped upstream
+rac/Tree.test.tsx::Tree > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	untested: a tree row is selected on pointer down
+rac/Tree.test.tsx::Tree > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	untested: a tree row is selected on pointer down
+rac/Tree.test.tsx::Tree > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: an option to select on pointer up
+rac/Tree.test.tsx::Tree > drag and drop > should support drag button slot	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should allow dragging from anywhere on the item by default	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should only allow pointer dragging from the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should support keyboard dragging via the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should render drop indicators	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should not skip drop positions before/after a disabled item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should support dropping on items	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should support dropping on the root	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should automatically focus the newly added dropped item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should support disabled drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should allow selection even when drag and drop is disabled	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should filter out selected child keys in getItems if a parent is also selected	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should select the parent and all its children when dropped	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should focus the parent row when dropped on if it isnt expanded	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should focus the dropped row when dropped on a parent that is expanded	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should support drag and drop with sections	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > item focus events > should report item focus transitions using %s	n/a	React item focus callbacks
+rac/Tree.test.tsx::Tree > item focus events > should not report focus changes when expanding, collapsing, or rerendering a focused item	n/a	React item focus callbacks
+rac/Tree.test.tsx::Tree > item focus events > should not report descendant focus as item focus	n/a	React item focus callbacks
+rac/Tree.test.tsx::Tree > sections > should support sections	gap	missing: tree sections exposed as groups named by their headers
+rac/Tree.test.tsx::Tree > should have the expected attributes on the rows in sections	gap	missing: tree sections exposed as groups named by their headers
+rac/Tree.test.tsx::Tree > should support dynamic trees with sections	n/a	React dynamic collections
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should not navigate rows when arrow keys are pressed while a text input child has focus	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should not trigger typeahead when typing in a text input child	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should not trigger selection when pressing Space in a text input child of a leaf row	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should allow typing space in the text input child of a parent row	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="child" auto-focuses first child when item receives focus	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > allowsArrowNavigation allows arrow key navigation when focused on child	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowDown from child navigates to first child of next item	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowUp from child navigates to first child of previous item	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="row" (default) with tab navigation > Tab into tree focuses row, Tab from row enters child, Shift+Tab returns to row	gap	missing: treegrid semantics (rows holding interactive children reached with Left/Right; craft_ui has a plain tree)
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="row" (default) with tab navigation > ArrowRight expands collapsed parent item in tab mode	ported	tests/kit.rs::arrows_move_open_and_close_skipping_disabled_items

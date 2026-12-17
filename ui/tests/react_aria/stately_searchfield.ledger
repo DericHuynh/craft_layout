@@ -1,0 +1,7 @@
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should be controlled if props.value is defined	todo
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should start with value = props.defaultValue if props.value is not defined and props.defaultValue is defined	todo
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should default to uncontrolled with value = "" if defaultValue and value aren't defined	todo
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should convert numeric values to strings (uncontrolled)	todo
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should convert an array of string values to a string (uncontrolled)	todo
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should convert numeric values to strings (controlled)	todo
+stately/searchfield/useSearchFieldState.test.js::useSearchFieldState > should convert an array of string values to a string (controlled)	todo
