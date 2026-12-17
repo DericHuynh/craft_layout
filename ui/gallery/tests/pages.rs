@@ -138,13 +138,8 @@ fn no_text_overlaps_other_text_on_any_page() {
     assert!(problems.is_empty(), "{} overlaps:\n{}", problems.len(), problems.join("\n"));
 }
 
-/// Opens `page` as a user would: from the sidebar, or on a phone from the
-/// tab bar or, for a page it does not hold, from Browse.
+/// Opens `page` as a user would: from the sidebar (on a phone, its rail).
 fn open(app: &mut WebApp, page: craft_ui_gallery::Page) {
-    if !app.harness().exists(page) {
-        app.harness().click("#Ids::Browse");
-        app.harness().advance(400.0);
-    }
     app.harness().click(page);
 }
 
@@ -431,29 +426,28 @@ fn the_design_editor_drags_selects_deletes_and_undoes_in_scopes() {
     assert!(rect.x >= frame.x && rect.y >= frame.y, "inside the frame: {rect:?} {frame:?}");
 }
 
-/// On a phone, Browse's sheet scrolls under a finger, and a quick swipe
-/// coasts on after the finger lifts, or after the browser takes the touch
-/// away mid-swipe; with frames as a browser times them (16.7 ms, not whole
-/// steps of the fling's).
+/// On a phone, the sidebar opened over the content scrolls under a finger,
+/// and a quick swipe coasts on after the finger lifts, or after the browser
+/// takes the touch away mid-swipe; with frames as a browser times them
+/// (16.7 ms, not whole steps of the fling's).
 #[test]
-fn the_browse_sheet_scrolls_and_flings_under_a_finger() {
+fn the_phone_sidebar_scrolls_and_flings_under_a_finger() {
     use craft_ui_gallery::Page;
     let mut app = WebApp::rx(390.0, 700.0, gallery);
     app.check_frames();
     app.frame(0.0);
-    app.harness().click("#Ids::Browse");
+    app.harness().click("#Ids::BarMenu");
     let mut now = 0.0;
-    for _ in 0..8 { now += 50.0; app.frame(now); }
     let top = |app: &mut WebApp| app.harness().bounds(Page::Design).y;
-    // A swipe up over the sheet: 30 px every 10 ms, then lifted (kind 2)
+    // A swipe up over the sidebar: 30 px every 10 ms, then lifted (kind 2)
     // or taken away (kind 3).
     for lift in [2, 3] {
         let start = top(&mut app);
-        let (x, mut y, mut t) = (200.0, 600.0, now);
+        let (x, mut y, mut t) = (150.0, 600.0, now);
         app.touch(1, x, y, t);
         for _ in 0..8 { y -= 30.0; t += 10.0; app.touch(0, x, y, t); }
         let panned = top(&mut app);
-        assert!(panned < start - 100.0, "kind {lift}: the sheet's content follows the finger ({start} to {panned})");
+        assert!(panned < start - 100.0, "kind {lift}: the sidebar's list follows the finger ({start} to {panned})");
         app.touch(lift, x, y, t);
         now = t;
         for _ in 0..10 { now += 16.7; app.frame(now); }
@@ -510,4 +504,70 @@ fn the_ticket_table_windows_ten_thousand_rows() {
     step(&mut app, 32.0);
     let shown = tickets(&mut app);
     assert!(shown[0] == "#00001" && !shown.contains(&"#10000".into()), "{shown:?}");
+}
+
+/// On a phone the sidebar is a rail of icons beside the content; its
+/// button in the app bar opens it over the content (which stays where it
+/// is), with its settings folded behind a heading; choosing a page, Escape
+/// or a tap on the content folds it back.
+/// On a wide window the same button folds it to the rail and the content
+/// takes the room.
+#[test]
+fn the_sidebar_folds_to_a_rail_and_opens_over_a_phone() {
+    use craft_ui::prelude::Key;
+    use craft_ui_gallery::Page;
+    let mut app = WebApp::rx(390.0, 800.0, gallery);
+    app.check_frames();
+    let mut now = 0.0;
+    app.frame(now);
+    let mut wait = |app: &mut WebApp| for _ in 0..4 { now += 50.0; app.frame(now); };
+    wait(&mut app);
+    let width = |app: &mut WebApp| app.harness().bounds("#Ids::Sidebar").width;
+    let content = |app: &mut WebApp| app.harness().bounds("#Ids::Content").x;
+    assert_eq!(width(&mut app), 56.0, "a phone opens with the rail");
+    assert_eq!(content(&mut app), 56.0, "the content is right of the rail");
+    assert!(!app.harness().exists("#Ids::Search"), "the search is folded away");
+    // A page from the rail.
+    app.harness().click(Page::Lists);
+    wait(&mut app);
+    assert!(app.harness().exists("#Ids::Tickets"), "the rail's chips open pages");
+    // Opened over the content: the content stays, the settings show.
+    for close in 0..3 {
+        app.harness().click("#Ids::BarMenu");
+        wait(&mut app);
+        assert_eq!(width(&mut app), 272.0, "opened ({close})");
+        assert_eq!(content(&mut app), 56.0, "the content stays under it ({close})");
+        assert!(app.harness().exists("#Ids::Search"), "the search shows ({close})");
+        if close == 0 {
+            // A phone's settings fold behind their heading.
+            assert!(!app.harness().exists("#Ids::Theme"), "the settings are folded");
+            app.harness().click("#Ids::SettingsHeading");
+            wait(&mut app);
+            assert!(app.harness().exists("#Ids::Theme"), "and unfold");
+        }
+        match close {
+            0 => { app.harness().click(Page::Tasks); }
+            1 => { app.harness().focus("#Ids::Search").press(Key::Escape); }
+            _ => { app.harness().pointer_down((340.0, 500.0)).pointer_up((340.0, 500.0)); }
+        }
+        wait(&mut app);
+        assert_eq!(width(&mut app), 56.0, "folded again ({close})");
+    }
+    assert!(app.harness().exists("#Ids::NewTask"), "choosing a page opened it");
+    // A wide window: open beside the content; its button folds it.
+    let mut app = WebApp::rx(1280.0, 800.0, gallery);
+    app.check_frames();
+    app.frame(0.0);
+    assert_eq!(width(&mut app), 272.0);
+    assert_eq!(content(&mut app), 272.0);
+    app.harness().click("#Ids::Menu");
+    app.frame(100.0);
+    assert_eq!(width(&mut app), 56.0, "folded to the rail");
+    assert_eq!(content(&mut app), 56.0, "the content takes the room");
+    app.harness().click(Page::Controls);
+    app.frame(200.0);
+    assert_eq!(width(&mut app), 56.0, "choosing a page keeps a wide window's rail");
+    app.harness().click("#Ids::Menu");
+    app.frame(300.0);
+    assert_eq!(width(&mut app), 272.0, "and the button opens it again");
 }

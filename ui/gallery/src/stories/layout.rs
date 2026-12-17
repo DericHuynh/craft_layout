@@ -288,21 +288,23 @@ pub(super) const RESIZABLE: Spec = Spec {
 fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let vertical = cx.input(false);
     let resized = cx.input(0usize);
-    let canvas = rx::column().gap_3().w_full().max_w(px(480.0))
+    // At least room for the navigator a step wider and the editor at its
+    // default minimum (three control heights), beside the handle.
+    let canvas = rx::column().gap_3().w_full().min_w(px(272.0)).max_w(px(480.0))
         .child(live(move |cx| cx[vertical], move |_, vertical| {
             let group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
             // Stacked, the group is taller: each panel keeps room for the
             // other's default minimum (three control heights).
             rx::div().id(Ids::Subject).w_full().h(px(if vertical { 280.0 } else { 200.0 })).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(group
-                    .panel(ResizablePanel::new(pane(M::Navigator)).size(px(140.0)).range(80.0, 260.0))
+                    .panel(ResizablePanel::new(pane(M::Navigator)).size(px(112.0)).range(80.0, 240.0))
                     .panel(ResizablePanel::new(pane(M::Editor)))
                     .on_resize(move |cx, _| cx[resized] += 1))
                 .into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::Resizes(cx[resized]))))
         .into();
-    let code = cx.derive(move |cx| format!("Resizable::{}()\n    .panel(ResizablePanel::new(navigator).size(px(140.0)).range(80.0, 260.0))\n    .panel(ResizablePanel::new(editor))\n    .on_resize(|cx, sizes| …)",
+    let code = cx.derive(move |cx| format!("Resizable::{}()\n    .panel(ResizablePanel::new(navigator).size(px(112.0)).range(80.0, 240.0))\n    .panel(ResizablePanel::new(editor))\n    .on_resize(|cx, sizes| …)",
         if cx[vertical] { "vertical" } else { "horizontal" }));
     Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical)] }
 }

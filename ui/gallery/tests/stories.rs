@@ -1,4 +1,4 @@
-//! The storybook: every component story opens on a phone (from Browse) and
+//! The storybook: every component story opens on a phone (from the rail) and
 //! on a desktop (from the sidebar), with no text over other text and each
 //! frame checked against a full repaint; a control rebuilds the component
 //! and its code; the search narrows the explorer. Every story's tests pass
@@ -29,12 +29,6 @@ fn every_story_opens_on_a_phone_and_a_desktop() {
         app.frame(0.0);
         let mut now = 0.0;
         for &story in Story::ALL {
-            if !app.harness().exists(story) {
-                app.harness().click("#Ids::Browse");
-                app.harness().advance(400.0);
-                now += 400.0;
-                app.frame(now);
-            }
             app.harness().click(story);
             app.harness().advance(600.0);
             now += 600.0;

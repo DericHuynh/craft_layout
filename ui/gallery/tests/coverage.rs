@@ -41,10 +41,6 @@ impl Page {
     }
 
     fn open(&mut self, story: Story) {
-        if !self.app.harness().exists(story) {
-            self.app.harness().click("#Ids::Browse");
-            self.wait(400.0);
-        }
         self.app.harness().click(story);
         self.wait(600.0);
     }

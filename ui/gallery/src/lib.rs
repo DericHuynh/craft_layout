@@ -30,7 +30,7 @@ mod themes;
 mod ui;
 pub mod tests;
 
-pub use app::{GalleryMessage, Page, ShellMsg, TAB_PAGES, app};
+pub use app::{GalleryMessage, Page, ShellMsg, app};
 pub use stories::{Story, StoryMsg, Arg, scripts, all_scripts, component_tests, component_test_patterns};
 pub use themes::{FlashScope, Preset, Scope, ThemeIds, ThemeMsg};
 pub use pages::controls::ControlsMsg;
