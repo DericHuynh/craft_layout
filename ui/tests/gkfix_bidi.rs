@@ -458,4 +458,21 @@ mod layout {
         assert!(hebrew.1 - english.1 > bounds.width / 2.0, "English starts at the left, Hebrew at the right: {shown:?} in {bounds:?}");
         assert!(english.2 < hebrew.1, "{shown:?}");
     }
+
+    /// Markdown takes each paragraph's direction from its words (HTML's
+    /// `dir=auto`): a Hebrew paragraph stands at the right of an English
+    /// document, an English one at the left, and one with nothing strong
+    /// in it follows the document.
+    #[test]
+    fn markdown_paragraphs_take_their_own_direction() {
+        let app = Harness::rx(400.0, 300.0, |_| rx::div().w(px(300.0)).id(Ids::Doc)
+            .child(Markdown::new(Binding::Own(String::from("Hello world\n\nשלום עולם\n\n123")))).into());
+        let doc = app.bounds(Ids::Doc);
+        let shown = lines(&app, Ids::Doc);
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        let (english, hebrew, number) = (shown[0], shown[1], shown[2]);
+        assert!(english.1 - doc.x < 2.0, "English at the left: {shown:?} in {doc:?}");
+        assert!(hebrew.1 > doc.x + doc.width / 2.0 && hebrew.2 < doc.x + doc.width, "Hebrew at the right: {shown:?} in {doc:?}");
+        assert!(number.1 - doc.x < 2.0, "nothing strong: the document's direction: {shown:?} in {doc:?}");
+    }
 }

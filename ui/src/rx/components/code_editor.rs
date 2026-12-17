@@ -111,10 +111,11 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             let anchor = cx.input(len);
             let colors = crate::theme::colors();
             // Code is highlighted as `CodeHighlighting` says here (provided
-            // above, else the window's), as Markdown's code blocks are.
+            // above, else the window's, followed as it changes), as
+            // Markdown's code blocks are.
             let provided = crate::env::EnvKey::subtree(&CodeHighlighting, cx);
             let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
-                .highlight(move |text| highlighted_as(provided.unwrap_or_else(|| crate::env::window(CodeHighlighting)), language, text))
+                .highlight_with(move |cx, text| highlighted_as(provided.unwrap_or_else(|| crate::env::get(cx, CodeHighlighting)), language, text))
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
             if let Some(f) = read_only { field = field.read_only_with(f); }
             if let Some(row) = scroll_row { field = field.scroll_row(row); }

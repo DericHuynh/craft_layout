@@ -544,6 +544,7 @@ mod markdown {
         play(Story::Markdown, vec![
             see("A quote marked [!NOTE] is a note").check(C::shows("Note")).check(C::shows("Alerts are quotes with a kind.")),
             see("And [!WARNING] a warning").check(C::shows("Warning")).check(C::shows("Old themes need a new token.")),
+                see("A Hebrew paragraph, read right to left").check(C::shows("עברית נקראת מימין לשמאל, וכל פסקה בכיוון שלה.")),
             see("And [!CAUTION] a caution").check(C::shows("Caution")).check(C::shows("Back up before you upgrade.")),
             see("A footnote's mark, and the note at the end").check(C::contains("#Ids::Subject", "[spec]")).check(C::contains("#Ids::Subject", "CommonMark 0.31, with GitHub's extensions.")),
             see("One tilde strikes, as two do").check(C::contains("#Ids::Subject", "one tilde")).check(C::hides("~one tilde~")),

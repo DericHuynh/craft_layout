@@ -278,3 +278,25 @@ fn a_role_target_reads_as_its_role_and_name() {
     });
     assert_eq!(actions(&test)[1], r#"click:button "More""#);
 }
+
+/// While recorded (a gallery runs the test in its page, where a panic
+/// stops the page), a target nothing matches is the test's failed check,
+/// saying what is there instead, and the test goes on; outside a
+/// recording it panics as before.
+#[test]
+fn a_missed_target_fails_the_recorded_test_instead_of_panicking() {
+    let ((), test) = trace::record(|| {
+        let mut app = counter();
+        app.click("#Ids::Nowhere");
+        assert_eq!(app.bounds("No such text"), Bounds::default());
+        assert_eq!(app.text("#Ids::Nowhere"), "");
+        app.click("#Ids::More");
+    });
+    assert_eq!(test.status, Status::Failed);
+    let failed: Vec<&str> = test.steps.iter().filter(|s| s.status == Status::Failed).map(|s| s.name.as_str()).collect();
+    assert_eq!(failed.len(), 3, "{failed:?}");
+    assert!(failed[0].starts_with("no element matches") && failed[0].contains("ids"), "{failed:?}");
+    assert!(actions(&test).contains(&"click:#Ids::More"), "and it went on");
+    let outside = std::panic::catch_unwind(|| { counter().click("#Ids::Nowhere"); });
+    assert!(outside.is_err(), "a panic in cargo test");
+}

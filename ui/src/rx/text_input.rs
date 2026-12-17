@@ -76,7 +76,7 @@ struct Options<'b> {
     /// Tab types a tab (code, or `tab_types`).
     tab_types: bool,
     /// Its text drawn in styled runs (syntax colors).
-    highlight: Option<Box<dyn Fn(&str) -> crate::rx::Text + 'b>>,
+    highlight: Option<Box<dyn Fn(&Ctx<'b>, &str) -> crate::rx::Text + 'b>>,
     /// The first row shown (several lines), the app's to read and write.
     scroll_row: Option<crate::rx::components::Binding<'b, usize>>,
     /// One line: Up and Down are left to what is around the field (a
@@ -136,7 +136,11 @@ impl<'b> TextInput<'b> {
     /// Draws its text as `f` styles it: runs of the same words in their own
     /// weights and colors (`crate::highlight` for syntax colors). `f` must
     /// keep every byte, in order.
-    pub fn highlight(mut self, f: impl Fn(&str) -> crate::rx::Text + 'b) -> Self { self.options.highlight = Some(Box::new(f)); self }
+    pub fn highlight(self, f: impl Fn(&str) -> crate::rx::Text + 'b) -> Self { self.highlight_with(move |_, text| f(text)) }
+    /// [`highlight`](Self::highlight) by a rule: the text is styled again
+    /// when what `f` reads changes (a theme, `CodeHighlighting`), not only
+    /// when the text does.
+    pub fn highlight_with(mut self, f: impl Fn(&Ctx<'b>, &str) -> crate::rx::Text + 'b) -> Self { self.options.highlight = Some(Box::new(f)); self }
     /// Several lines: the first row shown, kept where the app says. The
     /// field's scrolling writes it; a write scrolls the field there (code
     /// as far as its last line at the top).
@@ -482,7 +486,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
     let leave_up_down = options.leave_up_down;
-    let highlight: Option<&'b dyn Fn(&str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let highlight: Option<&'b dyn Fn(&Ctx<'b>, &str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let known = RefCell::new(cx[value].clone());
@@ -768,7 +772,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // Each paragraph runs the way its first strong character says (a
         // field typed in Hebrew or Arabic starts at the right), the
         // field's own direction for one with none (`Dir::Auto`).
-        }.dir(crate::style::Dir::Auto).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| match highlight { Some(f) => f(&shown(cx)), None => Text::data(shown(cx)) })))
+        }.dir(crate::style::Dir::Auto).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| match highlight { Some(f) => f(cx, &shown(cx)), None => Text::data(shown(cx)) })))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))

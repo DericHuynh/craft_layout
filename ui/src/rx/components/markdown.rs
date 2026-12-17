@@ -213,14 +213,28 @@ fn run<'c>(cx: &mut Ui<'c>, words: &str, content: crate::rx::Element<'c>, select
 /// own over its words: in the tab order, a link to assistive technology,
 /// opened by a click or Enter. A click on a link's words past a line break
 /// finds the link by the byte under the pointer.
-fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx::Element<'c> {
-    let open = env.open;
+///
+/// Its direction is its words' (their first strong character's, as
+/// HTML's `dir=auto` takes it: the document is `Dir::Auto`). A paragraph
+/// read right to left spans the column, so its lines stand at the right;
+/// any other is as wide as its words.
+///
+/// `dress` styles the text's own box (its type, its role).
+fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>, dress: impl FnOnce(crate::rx::Element<'c>) -> crate::rx::Element<'c>) -> crate::rx::Element<'c> {
     let (text, links) = text_of(inlines);
     let words = text.words();
+    let rtl = crate::intl::direction(&words) == Some(crate::style::Dir::Rtl);
+    let text = prose_box(cx, text, links, words, env);
+    dress(if rtl { text.w_full() } else { text.self_start() })
+}
+
+/// [`prose`]'s box: as wide as its words, with its links over them.
+fn prose_box<'c>(cx: &mut Ui<'c>, text: Text, links: Links, words: String, env: Env<'c>) -> crate::rx::Element<'c> {
+    let open = env.open;
     let (body, at, bounds) = run(cx, &words, text.element(), env.select);
-    // As wide as its words (and no wider than the column), so what is
-    // under a click is a word of it.
-    let mut el = div().self_start().max_w_full().child(body);
+    // No wider than the column; as wide as its words unless it reads
+    // right to left ([`prose`]), so what is under a click is a word of it.
+    let mut el = div().max_w_full().child(body);
     if links.is_empty() { return el; }
     let ends: Vec<usize> = links.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
     let asked = cx.derive(move |_| ends.clone());
@@ -262,15 +276,18 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
     let colors = crate::theme::colors();
     match node {
         Block::Heading { level, inlines } => {
-            let text = prose(cx, inlines, env).role(Role::Heading(*level));
-            match level {
-                1 => text.look(&typography(TextKind::H1)),
-                2 => text.look(&typography(TextKind::H2)),
-                3 => text.look(&typography(TextKind::H3)),
-                4 => text.look(&typography(TextKind::H4)),
-                // The smallest are the body's size, set apart by weight.
-                _ => text.look(&typography(TextKind::Paragraph)).font_semibold(),
-            }
+            let level = *level;
+            prose(cx, inlines, env, move |text| {
+                let text = text.role(Role::Heading(level));
+                match level {
+                    1 => text.look(&typography(TextKind::H1)),
+                    2 => text.look(&typography(TextKind::H2)),
+                    3 => text.look(&typography(TextKind::H3)),
+                    4 => text.look(&typography(TextKind::H4)),
+                    // The smallest are the body's size, set apart by weight.
+                    _ => text.look(&typography(TextKind::Paragraph)).font_semibold(),
+                }
+            })
         }
         Block::Paragraph(inlines) => paragraph(cx, inlines, env),
         Block::Code { language, text, closed } => {
@@ -336,7 +353,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
             let row = |cx: &mut Ui<'c>, cells: &[Vec<Inline>], role: Role, strong: bool| {
                 let mut r = crate::rx::row().role(Role::Row).border_b_1().border_color(crate::style::Sides::ALL, colors.border);
                 for (c, cell) in cells.iter().enumerate() {
-                    let mut el = prose(cx, cell, env).flex_1().min_w(crate::style::px(0.0)).px_2().py_1p5().role(role);
+                    let mut el = prose(cx, cell, env, |t| t).flex_1().min_w(crate::style::px(0.0)).px_2().py_1p5().role(role);
                     el = match align.get(c) { Some(Align::Center) => el.text_center(), Some(Align::Right) => el.text_right(), _ => el };
                     if strong { el = el.font_semibold(); }
                     r = r.child(el);
@@ -354,7 +371,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
 /// picture, between the paragraph's words before and after it.
 fn paragraph<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx::Element<'c> {
     use crate::components::TextKind;
-    let words = |cx: &mut Ui<'c>, part: &[Inline]| prose(cx, part, env).look(&typography(TextKind::Paragraph));
+    let words = |cx: &mut Ui<'c>, part: &[Inline]| prose(cx, part, env, |t| t.look(&typography(TextKind::Paragraph)));
     let picture = |inline: &Inline| match inline {
         Inline::Image { url, alt } => env.images.and_then(|f| f(url)).filter(|&id| crate::image::size(id).is_some()).map(|id| (id, alt.clone())),
         _ => None,
@@ -365,7 +382,7 @@ fn paragraph<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx
     // one number).
     if let Some(select) = env.select { select.next.set(select.next.get() + 1); }
     let env = Env { select: None, ..env };
-    let words = |cx: &mut Ui<'c>, part: &[Inline]| prose(cx, part, env).look(&typography(TextKind::Paragraph));
+    let words = |cx: &mut Ui<'c>, part: &[Inline]| prose(cx, part, env, |t| t.look(&typography(TextKind::Paragraph)));
     let mut column = crate::rx::column().gap_3().w_full();
     let mut from = 0;
     for (at, inline) in inlines.iter().enumerate() {
@@ -483,7 +500,7 @@ impl<'b> From<Markdown<'b>> for View<'b> {
                     let env = Env { open: opener(row.cx, on_link, this), images, select: Some(select) };
                     block(row.cx, &b, env).into()
                 });
-            let mut root = crate::rx::column().gap_3().w_full().child(blocks);
+            let mut root = crate::rx::column().gap_3().w_full().dir(crate::style::Dir::Auto).child(blocks);
             if let Some(name) = name { root = root.role(Role::Region).aria_label(name); }
             root.id = id;
             root

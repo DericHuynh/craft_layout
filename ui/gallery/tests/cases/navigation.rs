@@ -81,10 +81,11 @@ mod sidebar {
     /// A disabled trigger
     #[test]
     fn a_disabled_trigger() {
-        play(Story::Sidebar, [
+        // Open on a desktop, a closed drawer on a phone: as it was after.
+        play_sized(Story::Sidebar, |open| [
             vec![
-                s("click:#Arg::Disabled", "Disable the trigger").check(C::checked("#Arg::Disabled", true)),
-                s("click:@Toggle sidebar", "A press flips nothing"),
+                s("click:#Arg::Disabled", "Disable the trigger").check(C::checked("#Arg::Disabled", true)).check(C::expanded("Toggle sidebar", open)),
+                s("click:@Toggle sidebar", "A press flips nothing").check(C::expanded("Toggle sidebar", open)),
             ],
             code_says(&[".disabled(move |cx| cx[locked])"]),
         ].concat());

@@ -2973,25 +2973,40 @@ mod title_bar {
     use super::*;
     use craft_ui::platform::{self, WindowControls, WindowOp};
 
-    fn bar() -> Harness {
-        craft_ui::env::set(craft_ui::env::Platform, None);
-        Harness::rx(600.0, 200.0, |_| {
+    /// What a host was asked of the window, oldest first.
+    type Ops = Rc<std::cell::RefCell<Vec<WindowOp>>>;
+
+    /// A desktop host that draws the window's buttons in the app (as Linux
+    /// and Windows do) whatever this is built for (the web draws none, macOS
+    /// the system's), and keeps what is asked of the window.
+    struct Desktop(Ops);
+    impl platform::Platform for Desktop {
+        fn open_url(&self, _: &craft_ui::url::Url<'_>) {}
+        fn window_controls(&self) -> WindowControls { WindowControls::Drawn }
+        fn window(&self, op: WindowOp) { self.0.borrow_mut().push(op) }
+    }
+
+    /// The bar on such a host, and what the host is asked.
+    fn bar() -> (Harness, Ops) {
+        let asked = Ops::default();
+        craft_ui::env::set(craft_ui::env::Platform, Some(Rc::new(Desktop(asked.clone()))));
+        (Harness::rx(600.0, 200.0, |_| {
             column().child(TitleBar::new().id(Ids::Bar)
                 .child(text(|_| Text::untranslated("Untitled")))
                 .child(Button::new(Text::untranslated("Search")).id(Ids::Search))).into()
-        })
+        }), asked)
     }
 
-    fn ops() -> Vec<WindowOp> { platform::take_window_ops() }
+    fn ops(asked: &Ops) -> Vec<WindowOp> { core::mem::take(&mut *asked.borrow_mut()) }
 
     #[test]
     fn its_buttons_minimize_maximize_and_close() {
-        let mut app = bar();
-        ops();
+        let (mut app, asked) = bar();
+        ops(&asked);
         app.click(Role::Button.named(craft_ui::strings::KitMessage::Minimize));
         app.click(Role::Button.named(craft_ui::strings::KitMessage::Maximize));
         app.click(Role::Button.named(craft_ui::strings::KitMessage::CloseWindow));
-        assert_eq!(ops(), [WindowOp::Minimize, WindowOp::ToggleMaximize, WindowOp::Close], "and none moves the window");
+        assert_eq!(ops(&asked), [WindowOp::Minimize, WindowOp::ToggleMaximize, WindowOp::Close], "and none moves the window");
         // Maximized, the host says: the middle button restores.
         craft_ui::env::set(craft_ui::env::Maximized, true);
         app.advance(0.0);
@@ -3002,17 +3017,17 @@ mod title_bar {
 
     #[test]
     fn a_press_moves_the_window_and_a_double_press_maximizes_it() {
-        let mut app = bar();
+        let (mut app, asked) = bar();
         let at = app.bounds(Ids::Bar);
         let empty = (at.x + at.width / 2.0, at.y + at.height / 2.0);
-        ops();
+        ops(&asked);
         app.click(Target::Point(empty.0, empty.1));
-        assert_eq!(ops(), [WindowOp::Move]);
+        assert_eq!(ops(&asked), [WindowOp::Move]);
         app.click(Target::Point(empty.0, empty.1));
-        assert_eq!(ops(), [WindowOp::ToggleMaximize], "a second press soon after");
+        assert_eq!(ops(&asked), [WindowOp::ToggleMaximize], "a second press soon after");
         app.click(Ids::Search);
         app.click("Untitled");
-        assert_eq!(ops(), [], "what it holds takes its own presses");
+        assert_eq!(ops(&asked), [], "what it holds takes its own presses");
     }
 
     #[test]

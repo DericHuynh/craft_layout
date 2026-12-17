@@ -595,13 +595,14 @@ mod code_editor_highlighting {
         assert_eq!(highlighted_code(Language::Rust, code), craft_ui::highlight::styled(Language::Rust, code, &SyntaxColors::app()));
         let mut app = editor(code);
         assert!(glyph_colors(&app.paint_of(code)).len() > 1, "in syntax colors by default");
-        // Turned off for the window: the code is drawn plain from its next
-        // change on.
+        // Turned off for the window: the code is drawn plain at once, and
+        // in its colors again when turned back on.
         env::set(CodeHighlighting, SyntaxTheme::Off);
-        app.press(Key::Tab).press(Key::End).type_text(" ");
-        let edited = format!("{code} ");
-        let plain = glyph_colors(&app.paint_of(edited.as_str())).len();
+        app.advance(16.0);
+        let plain = glyph_colors(&app.paint_of(code)).len();
         env::set(CodeHighlighting, SyntaxTheme::FollowApp);
+        app.advance(16.0);
+        assert!(glyph_colors(&app.paint_of(code)).len() > 1, "in syntax colors again");
         assert_eq!(plain, 1, "plain when highlighting is off");
         let provided = Harness::rx(600.0, 300.0, move |cx| {
             let value = cx.input(String::from(code));

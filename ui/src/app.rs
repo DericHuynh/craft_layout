@@ -297,6 +297,21 @@ impl Harness {
         if why.is_empty() { alloc::format!("no element matches {target:?}") } else { alloc::format!("no element matches {target:?}: {why}") }
     }
 
+    /// A test's mistake, `why`: in `cargo test` a panic at the caller's
+    /// line. While the test is recorded (the gallery runs it in its page,
+    /// where a panic would stop the page) it is the test's failed check
+    /// instead, and the harness goes on with `fallback`.
+    #[track_caller]
+    fn failed<T>(why: String, fallback: T) -> T {
+        if !crate::trace::recording() { panic!("{why}") }
+        crate::trace::check(&why, Some(why.clone()));
+        fallback
+    }
+
+    /// [`failed`](Self::failed) for a target nothing matches.
+    #[track_caller]
+    fn missed<T>(target: &Target<'_>, fallback: T) -> T { Self::failed(Self::miss(target), fallback) }
+
     fn diagnose(graph: &mut graph::Graph, target: &Target<'_>) -> String {
         fn listed(items: impl Iterator<Item = String>) -> String {
             let items: Vec<String> = items.take(12).collect();
@@ -347,7 +362,8 @@ impl Harness {
 
     fn point<'t>(&self, target: impl Into<Target<'t>>) -> (f32, f32) {
         let target = target.into();
-        let (el, bounds) = Self::find_in(&target, None).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        // Missed while recorded: a point off the window, which no input reaches.
+        let Some((el, bounds)) = Self::find_in(&target, None) else { return Self::missed(&target, (-1.0e6, -1.0e6)) };
         // As a person would, and as browser test drivers do: scroll the
         // element into view first, so a pointer can reach it.
         let bounds = match el {
@@ -373,7 +389,7 @@ impl Harness {
     pub fn focus<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
         self.window.enter();
         let target = target.into();
-        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("{}", Self::miss(&target)) };
+        let Some((Some(el), _)) = Self::find_in(&target, None) else { return Self::missed(&target, self) };
         crate::events::focus(Some(el));
         settle();
         self
@@ -392,8 +408,8 @@ impl Harness {
     pub fn computed_style<'t>(&self, target: impl Into<Target<'t>>) -> crate::style::Style {
         self.window.enter();
         let target = target.into();
-        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("{}", Self::miss(&target)) };
-        graph::with(|graph| graph.data(el).map(|data| crate::style::Style::clone(&data.style))).flatten().unwrap_or_else(|| panic!("{}", Self::miss(&target)))
+        let Some((Some(el), _)) = Self::find_in(&target, None) else { return Self::missed(&target, Default::default()) };
+        graph::with(|graph| graph.data(el).map(|data| crate::style::Style::clone(&data.style))).flatten().unwrap_or_else(|| Self::missed(&target, Default::default()))
     }
 
     /// Whether an element matches `target`.
@@ -407,7 +423,7 @@ impl Harness {
     pub fn bounds<'t>(&self, target: impl Into<Target<'t>>) -> Bounds {
         self.window.enter();
         let target = target.into();
-        self.locate(&target).unwrap_or_else(|| panic!("{}", Self::miss(&target)))
+        self.locate(&target).unwrap_or_else(|| Self::missed(&target, Bounds::default()))
     }
 
     /// Every visible text run in the window, in reading order: in the
@@ -455,7 +471,7 @@ impl Harness {
     #[track_caller]
     pub fn text<'t>(&self, target: impl Into<Target<'t>>) -> String {
         let target = target.into();
-        self.try_text(target.clone()).unwrap_or_else(|| panic!("{}", Self::miss(&target)))
+        self.try_text(target.clone()).unwrap_or_else(|| Self::missed(&target, String::new()))
     }
 
     /// The text of the element `target` names, if there is one.
@@ -474,9 +490,9 @@ impl Harness {
     pub fn value<'t>(&self, target: impl Into<Target<'t>>) -> String {
         self.window.enter();
         let target = target.into();
-        let el = Self::find_in(&target, None).and_then(|f| f.0).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        let Some(el) = Self::find_in(&target, None).and_then(|f| f.0) else { return Self::missed(&target, String::new()) };
         self.accessibility().into_iter().find(|n| n.element == el).and_then(|n| n.value_text)
-            .unwrap_or_else(|| panic!("{target:?} has no value: it is not a field"))
+            .unwrap_or_else(|| Self::failed(alloc::format!("{target:?} has no value: it is not a field"), String::new()))
     }
 
     /// Move the pointer over `target`.
@@ -601,7 +617,7 @@ impl Harness {
     /// element (a test's mistake).
     #[track_caller]
     fn sent(&mut self, input: crate::input::Input<'_>) -> &mut Self {
-        if let Err(error) = self.send_traced(input) { panic!("{error}"); }
+        if let Err(error) = self.send_traced(input) { Self::failed(error, ()); }
         self
     }
 
@@ -731,7 +747,7 @@ impl Harness {
         self.window.enter();
         settle();
         let target = target.into();
-        let el = Self::find_in(&target, None).and_then(|f| f.0).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        let Some(el) = Self::find_in(&target, None).and_then(|f| f.0) else { return Self::missed(&target, Scene::default()) };
         graph::with(|graph| graph.paint_subtree(el).resolved(graph.scale)).unwrap_or_default()
     }
 
@@ -741,7 +757,7 @@ impl Harness {
     pub fn theme_at<'t>(&self, target: impl Into<Target<'t>>) -> alloc::rc::Rc<crate::theme::Theme> {
         self.window.enter();
         let target = target.into();
-        let el = Self::find_in(&target, None).and_then(|f| f.0).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        let Some(el) = Self::find_in(&target, None).and_then(|f| f.0) else { return Self::missed(&target, crate::theme::current_theme()) };
         graph::with(|graph| graph.theme_of(el)).unwrap_or_else(crate::theme::current_theme)
     }
 
@@ -859,7 +875,7 @@ impl Harness {
     #[track_caller]
     pub fn assert_aria_snapshot(&self, template: &str) {
         if let Err(why) = crate::a11y::aria::matches(&self.accessibility(), template) {
-            panic!("{why}");
+            Self::failed(why, ());
         }
     }
 
@@ -877,7 +893,10 @@ impl Harness {
         self.window.enter();
         let id = id.into();
         settle();
-        let root = graph::with(|graph| graph.find_id(id)).flatten().unwrap_or_else(|| panic!("no element has the id {id}"));
+        // Missed while recorded: the whole window is the scope.
+        let root = graph::with(|graph| graph.find_id(id)
+            .unwrap_or_else(|| Self::failed(alloc::format!("no element has the id {id}"), graph.elements().root())))
+            .expect("a harness has a window");
         Within { harness: self, root }
     }
 
@@ -907,7 +926,7 @@ pub struct Within<'h> {
 impl Within<'_> {
     fn point<'t>(&self, target: impl Into<Target<'t>>) -> (f32, f32) {
         let target = target.into();
-        let bounds = Harness::locate_in(&target, Some(self.root)).unwrap_or_else(|| panic!("no element under the scope matches {target:?}"));
+        let Some(bounds) = Harness::locate_in(&target, Some(self.root)) else { return Harness::failed(alloc::format!("no element under the scope matches {target:?}"), (-1.0e6, -1.0e6)) };
         bounds.center()
     }
 
@@ -919,7 +938,7 @@ impl Within<'_> {
     /// Where the element under the scope matching `target` is drawn.
     pub fn bounds<'t>(&self, target: impl Into<Target<'t>>) -> Bounds {
         let target = target.into();
-        Harness::locate_in(&target, Some(self.root)).unwrap_or_else(|| panic!("no element under the scope matches {target:?}"))
+        Harness::locate_in(&target, Some(self.root)).unwrap_or_else(|| Harness::failed(alloc::format!("no element under the scope matches {target:?}"), Bounds::default()))
     }
 
     /// Click the element under the scope matching `target`.

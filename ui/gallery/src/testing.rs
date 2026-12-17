@@ -52,10 +52,15 @@ pub fn story_page(story: Story) -> impl for<'b> FnOnce(&mut rx::Ui<'b>) -> rx::V
 /// section of the recording. A step that fails ends the test: in `cargo
 /// test` it panics with the step and what was found; recorded (in the
 /// gallery) the failed check is the test's outcome.
-pub fn play(story: Story, steps: Vec<Step>) {
-    let script = Script::new(story.name(), steps);
+pub fn play(story: Story, steps: Vec<Step>) { play_sized(story, |_| steps.clone()) }
+
+/// [`play`] with steps that depend on the window: `steps(wide)` for each
+/// of [`SIZES`], `wide` when the storybook lays it out as a desktop's
+/// (a sidebar open, not a drawer).
+pub fn play_sized(story: Story, steps: impl Fn(bool) -> Vec<Step>) {
     for (name, width, height) in SIZES {
         trace::section(0, name);
+        let script = Script::new(story.name(), steps(width >= crate::app::NARROW));
         let mut harness = Harness::rx(width, height, story_page(story));
         if let Err(why) = harness.play(&script) {
             if trace::recording() { return }
