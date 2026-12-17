@@ -1,38 +1,38 @@
-stately/color/Color.test.tsx::Color > hex > should parse a short hex color	todo
-stately/color/Color.test.tsx::Color > hex > should parse a short hexa color	todo
-stately/color/Color.test.tsx::Color > hex > should parse a long hex color	todo
-stately/color/Color.test.tsx::Color > hex > should parse a long hexa color	todo
-stately/color/Color.test.tsx::Color > hex > should throw on invalid hex value	todo
-stately/color/Color.test.tsx::Color > should convert a color to its equivalent hex value in decimal format	todo
-stately/color/Color.test.tsx::Color > rgb > should parse a rgb color	todo
-stately/color/Color.test.tsx::Color > rgb > should parse a rgba color	todo
-stately/color/Color.test.tsx::Color > rgb > normalizes rgba value by clamping	todo
-stately/color/Color.test.tsx::Color > rgb > should throw on non-numeric rgb channels	todo
-stately/color/Color.test.tsx::Color > rgb > should throw on a non-numeric rgba alpha	todo
-stately/color/Color.test.tsx::Color > rgb > should throw on empty rgb channels	todo
-stately/color/Color.test.tsx::Color > hsl > should parse a hsl color	todo
-stately/color/Color.test.tsx::Color > hsl > should parse a hsla color	todo
-stately/color/Color.test.tsx::Color > hsl > normalizes hsla value by clamping	todo
-stately/color/Color.test.tsx::Color > hsl > should allow 360 as a hue value	todo
-stately/color/Color.test.tsx::Color > withChannelValue	todo
-stately/color/Color.test.tsx::Color > hsb > should parse a hsb color	todo
-stately/color/Color.test.tsx::Color > hsb > should parse a hsba color	todo
-stately/color/Color.test.tsx::Color > hsb > normalizes hsba value by clamping	todo
-stately/color/Color.test.tsx::Color > hsb > should allow 360 as a hue value	todo
-stately/color/Color.test.tsx::Color > conversions > can perform round trips	todo
-stately/color/Color.test.tsx::Color > conversions > hsl to rgb	todo
-stately/color/Color.test.tsx::Color > conversions > hsb to rgb	todo
-stately/color/Color.test.tsx::Color > conversions > rgb to hsl	todo
-stately/color/Color.test.tsx::Color > conversions > rgb to hsb	todo
-stately/color/Color.test.tsx::Color > conversions > hsl to hsb	todo
-stately/color/Color.test.tsx::Color > conversions > hsb to hsl	todo
-stately/color/Color.test.tsx::Color > #getColorName > should return localized color name	todo
-stately/color/useColor.test.js::useColor tests > should accept string value	todo
-stately/color/useColor.test.js::useColor tests > should return the same Color object if provided as argument	todo
-stately/color/useColor.test.js::useColor tests > should return undefined color and colorInt for invalid color value	todo
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should revert to last valid input value	todo
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should not accept invalid characters	todo
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should update colorValue (uncontrolled)	todo
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should not update colorValue (controlled)	todo
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should call onChange when input is cleared	todo
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should not call onChange when new value has the same color value	todo
+stately/color/Color.test.tsx::Color > hex > should parse a short hex color	ported	src/rx/components/color_picker.rs::every_hex_width_parses
+stately/color/Color.test.tsx::Color > hex > should parse a short hexa color	ported	src/rx/components/color_picker.rs::every_hex_width_parses
+stately/color/Color.test.tsx::Color > hex > should parse a long hex color	ported	src/rx/components/color_picker.rs::every_hex_width_parses
+stately/color/Color.test.tsx::Color > hex > should parse a long hexa color	ported	src/rx/components/color_picker.rs::every_hex_width_parses
+stately/color/Color.test.tsx::Color > hex > should throw on invalid hex value	ported	src/rx/components/color_picker.rs::malformed_hex_does_not_parse
+stately/color/Color.test.tsx::Color > should convert a color to its equivalent hex value in decimal format	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > rgb > should parse a rgb color	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > rgb > should parse a rgba color	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > rgb > normalizes rgba value by clamping	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > rgb > should throw on non-numeric rgb channels	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > rgb > should throw on a non-numeric rgba alpha	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > rgb > should throw on empty rgb channels	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsl > should parse a hsl color	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsl > should parse a hsla color	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsl > normalizes hsla value by clamping	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsl > should allow 360 as a hue value	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > withChannelValue	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsb > should parse a hsb color	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsb > should parse a hsba color	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsb > normalizes hsba value by clamping	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > hsb > should allow 360 as a hue value	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > conversions > can perform round trips	ported	src/rx/components/color_picker.rs::hue_saturation_and_lightness_round_trip
+stately/color/Color.test.tsx::Color > conversions > hsl to rgb	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > conversions > hsb to rgb	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > conversions > rgb to hsl	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > conversions > rgb to hsb	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > conversions > hsl to hsb	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > conversions > hsb to hsl	n/a	color-string parsing and color-space math, not accessibility
+stately/color/Color.test.tsx::Color > #getColorName > should return localized color name	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes
+stately/color/useColor.test.js::useColor tests > should accept string value	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+stately/color/useColor.test.js::useColor tests > should return the same Color object if provided as argument	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+stately/color/useColor.test.js::useColor tests > should return undefined color and colorInt for invalid color value	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should revert to last valid input value	gap	missing: an unparsable code in the hex field is put back to the last valid one on commit
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should not accept invalid characters	gap	missing: the hex field refuses characters that cannot be in a color code
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should update colorValue (uncontrolled)	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should not update colorValue (controlled)	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should call onChange when input is cleared	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should not call onChange when new value has the same color value	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component

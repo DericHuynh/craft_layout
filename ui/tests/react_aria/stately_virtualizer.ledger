@@ -1,57 +1,57 @@
-stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "before" when dropping to the left of an item in LTR	todo
-stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "after" when dropping to the right of an item in LTR	todo
-stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "before" when dropping to the right of an item in RTL	todo
-stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "after" when dropping to the left of an item in RTL	todo
-stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns root drop target for empty layout	todo
-stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > single column layout is unaffected by direction	todo
-stately/virtualizer/LayoutInfo.test.tsx::LayoutInfo > should return a copy of the current LayoutInfo after calling copy()	todo
-stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "before" when dropping to the top of an item in vertical orientation	todo
-stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "after" when dropping to the bottom of an item in vertical orientation	todo
-stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "before" when dropping to the left of an item in horizontal orientation	todo
-stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "after" when dropping to the right of an item in horizontal orientation	todo
-stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns root drop target for empty layout in vertical orientation	todo
-stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns root drop target for empty layout in horizontal orientation	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > prefers an item with a visible top over a clipped sliver	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > falls back to a one-pixel sliver when it is the only visible candidate	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > picks the item with the smallest offset among multiple substantially-visible candidates	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > does not anchor to a substantially-visible item clipped at the leading edge	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > anchors along the x axis by the left edge when anchoring to end	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > falls back to a clipped item when it is the only substantial candidate	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > prefers a tiny fully-visible item over a clipped item	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > falls back to a clipped sliver when no item has a visible top	todo
-stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > does not anchor to items outside or only touching the viewport	todo
-stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > returns null when the anchored item can no longer be found	todo
-stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > returns null when the anchored item has not moved relative to the viewport	todo
-stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > returns the new viewport coordinate needed to preserve the anchor offset	todo
-stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > clamps the target to 0 when the naive computation would be negative	todo
-stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > clamps the target to the max scroll offset when it would exceed the content size	todo
-stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > supports the x axis	todo
-stately/virtualizer/ScrollAnchor.test.ts::getEdgeSnapTarget > returns 0 for the start edge regardless of sizes	todo
-stately/virtualizer/ScrollAnchor.test.ts::getEdgeSnapTarget > returns the max scroll offset for the end edge	todo
-stately/virtualizer/ScrollAnchor.test.ts::getEdgeSnapTarget > clamps the end edge target to 0 when content is smaller than the viewport	todo
-stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is true for the start edge when within the threshold	todo
-stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is false for the start edge when beyond the threshold	todo
-stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is true for the end edge when within the threshold	todo
-stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is false for the end edge when beyond the threshold	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns the anchor-based target when the anchor resolves	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > keeps the anchor when the user has scrolled away from the edge, even as items resize	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > follows the edge over the anchor while items settle near the edge	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > follows the edge over the anchor while items settle smaller near the edge	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > preserves the anchor over the edge when the change was not at the edge	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > does not snap to the edge when the change was not at the edge and no anchor resolves	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > falls back to snapping to the edge when there is no anchor and near the edge	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > falls back to snapping to the edge when item sizes changed but content grew	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns null when the edge-snap target is already the current position	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns null when not near the edge and there is no anchor	todo
-stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns null when items are still resizing and content did not grow	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > captureBeforeLayout returns null when there is no anchor info	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > captureBeforeLayout delegates to captureScrollAnchor using the anchor info	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > resolveAfterLayout returns null when there is no anchor info	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > resolveAfterLayout returns null when the previous visible rect has no area	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > always snaps to the edge on the first anchored layout, even if far from it	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > skips recomputing on later passes when nothing relevant changed	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > recomputes on later passes when the content size changed	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > preserves the anchor offset when content is prepended near the edge without an item resize	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > follows the edge to the real bottom as estimated items measure on initial render	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > preserves the reading position when a change not at the edge settles after the first pass	todo
-stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > reset() clears tracked state so the next call behaves like a first pass again	todo
+stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "before" when dropping to the left of an item in LTR	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "after" when dropping to the right of an item in LTR	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "before" when dropping to the right of an item in RTL	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns "after" when dropping to the left of an item in RTL	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > returns root drop target for empty layout	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/GridLayout.test.ts::GridLayout > getDropTargetFromPoint > single column layout is unaffected by direction	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/LayoutInfo.test.tsx::LayoutInfo > should return a copy of the current LayoutInfo after calling copy()	n/a	layout record copy
+stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "before" when dropping to the top of an item in vertical orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "after" when dropping to the bottom of an item in vertical orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "before" when dropping to the left of an item in horizontal orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns "after" when dropping to the right of an item in horizontal orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns root drop target for empty layout in vertical orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/ListLayout.test.ts::ListLayout > getDropTargetFromPoint > returns root drop target for empty layout in horizontal orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > prefers an item with a visible top over a clipped sliver	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > falls back to a one-pixel sliver when it is the only visible candidate	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > picks the item with the smallest offset among multiple substantially-visible candidates	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > does not anchor to a substantially-visible item clipped at the leading edge	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > anchors along the x axis by the left edge when anchoring to end	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > falls back to a clipped item when it is the only substantial candidate	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > prefers a tiny fully-visible item over a clipped item	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > falls back to a clipped sliver when no item has a visible top	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::captureScrollAnchor > does not anchor to items outside or only touching the viewport	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > returns null when the anchored item can no longer be found	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > returns null when the anchored item has not moved relative to the viewport	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > returns the new viewport coordinate needed to preserve the anchor offset	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > clamps the target to 0 when the naive computation would be negative	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > clamps the target to the max scroll offset when it would exceed the content size	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::computeScrollAnchorTarget > supports the x axis	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::getEdgeSnapTarget > returns 0 for the start edge regardless of sizes	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::getEdgeSnapTarget > returns the max scroll offset for the end edge	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::getEdgeSnapTarget > clamps the end edge target to 0 when content is smaller than the viewport	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is true for the start edge when within the threshold	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is false for the start edge when beyond the threshold	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is true for the end edge when within the threshold	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::isNearEdge > is false for the end edge when beyond the threshold	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns the anchor-based target when the anchor resolves	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > keeps the anchor when the user has scrolled away from the edge, even as items resize	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > follows the edge over the anchor while items settle near the edge	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > follows the edge over the anchor while items settle smaller near the edge	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > preserves the anchor over the edge when the change was not at the edge	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > does not snap to the edge when the change was not at the edge and no anchor resolves	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > falls back to snapping to the edge when there is no anchor and near the edge	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > falls back to snapping to the edge when item sizes changed but content grew	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns null when the edge-snap target is already the current position	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns null when not near the edge and there is no anchor	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::resolveScrollAdjustment > returns null when items are still resizing and content did not grow	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > captureBeforeLayout returns null when there is no anchor info	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > captureBeforeLayout delegates to captureScrollAnchor using the anchor info	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > resolveAfterLayout returns null when there is no anchor info	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > resolveAfterLayout returns null when the previous visible rect has no area	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > always snaps to the edge on the first anchored layout, even if far from it	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > skips recomputing on later passes when nothing relevant changed	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > recomputes on later passes when the content size changed	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > preserves the anchor offset when content is prepended near the edge without an item resize	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > follows the edge to the real bottom as estimated items measure on initial render	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > preserves the reading position when a change not at the edge settles after the first pass	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)
+stately/virtualizer/ScrollAnchor.test.ts::ScrollAnchorTracker > reset() clears tracked state so the next call behaves like a first pass again	n/a	virtualizer scroll anchoring math (keeping the reading position as rows resize or are prepended)

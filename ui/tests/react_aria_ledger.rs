@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// How many lines may still say `gap` or `todo`: lower it as they close.
-const OPEN_AT_MOST: usize = 2441;
+const OPEN_AT_MOST: usize = 1303;
 
 #[test]
 fn every_react_aria_case_is_accounted_for() {

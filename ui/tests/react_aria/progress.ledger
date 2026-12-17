@@ -1,30 +1,30 @@
-progress/useProgressBar.test.js::useProgressBar > with default props if no props are provided	todo
-progress/useProgressBar.test.js::useProgressBar > supports labeling	todo
-progress/useProgressBar.test.js::useProgressBar > with value of 25%	todo
-progress/useProgressBar.test.js::useProgressBar > with indeterminate prop	todo
-progress/useProgressBar.test.js::useProgressBar > with custom text value	todo
-progress/useProgressBar.test.js::useProgressBar > with custom label	todo
-rac/ProgressBar.test.js::ProgressBar > renders	todo
-rac/ProgressBar.test.js::ProgressBar > supports a custom range	todo
-rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range	todo
-rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range with a non-zero bound	todo
-rac/ProgressBar.test.js::ProgressBar > supports indeterminate state	todo
-rac/ProgressBar.test.js::ProgressBar > should support slot	todo
-rac/ProgressBar.test.js::ProgressBar > should support custom render function	todo
-rac/ProgressList.test.js::ProgressList > should render with default classes	todo
-rac/ProgressList.test.js::ProgressList > should render with custom classes	todo
-rac/ProgressList.test.js::ProgressList > should mark earlier steps as completed and the selected step as current	todo
-rac/ProgressList.test.js::ProgressList > should update the completed and current steps when selectedKey changes	todo
-rac/ProgressList.test.js::ProgressList > should mark no step as completed or current when selectedKey isn't in the collection	todo
-rac/ProgressList.test.js::ProgressList > should provide isCurrent, isCompleted and the step number to render props	todo
-rac/ProgressList.test.js::ProgressList > should support DOM props	todo
-rac/ProgressList.test.js::ProgressList > should not forward the step id to the DOM	todo
-rac/ProgressList.test.js::ProgressList > should support custom render function	todo
-rac/ProgressList.test.js::ProgressList > should support refs	todo
-rac/ProgressList.test.js::ProgressList > should support slots	todo
-rac/ProgressList.test.js::ProgressList > should expose each ProgressListItemContent as a non-focusable image labelled with its step state	todo
-rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent with the step state and %j	todo
-rac/ProgressList.test.js::ProgressList > should preserve the ProgressListItemContent id when labelling with its contents	todo
-rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent outside an item with %j	todo
-rac/ProgressList.test.js::ProgressList > should apply the default class, replaced by a custom className, and style to ProgressListItemContent	todo
-rac/ProgressList.test.js::ProgressList > should support custom render function on ProgressListItemContent	todo
+progress/useProgressBar.test.js::useProgressBar > with default props if no props are provided	ported	tests/kit.rs::clamps_and_projects_numeric_accessibility
+progress/useProgressBar.test.js::useProgressBar > supports labeling	ported	tests/kit.rs::progress_projects_its_accessible_name
+progress/useProgressBar.test.js::useProgressBar > with value of 25%	gap	missing: a progress bar's value announced as formatted text (aria-valuetext "25%", localized, or the app's own text such as "¥25")
+progress/useProgressBar.test.js::useProgressBar > with indeterminate prop	ported	tests/kit.rs::indeterminate_progress_omits_numeric_value
+progress/useProgressBar.test.js::useProgressBar > with custom text value	gap	missing: a progress bar's value announced as formatted text (aria-valuetext "25%", localized, or the app's own text such as "¥25")
+progress/useProgressBar.test.js::useProgressBar > with custom label	ported	tests/kit.rs::progress_projects_its_accessible_name
+rac/ProgressBar.test.js::ProgressBar > renders	gap	missing: a progress bar's value announced as formatted text (aria-valuetext "25%", localized, or the app's own text such as "¥25")
+rac/ProgressBar.test.js::ProgressBar > supports a custom range	gap	missing: a progress bar over a custom range (min and max other than 0 and 100; an empty range reads 0%)
+rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range	gap	missing: a progress bar over a custom range (min and max other than 0 and 100; an empty range reads 0%)
+rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range with a non-zero bound	gap	missing: a progress bar over a custom range (min and max other than 0 and 100; an empty range reads 0%)
+rac/ProgressBar.test.js::ProgressBar > supports indeterminate state	ported	tests/kit.rs::indeterminate_progress_omits_numeric_value
+rac/ProgressBar.test.js::ProgressBar > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ProgressBar.test.js::ProgressBar > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ProgressList.test.js::ProgressList > should render with default classes	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should render with custom classes	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should mark earlier steps as completed and the selected step as current	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should update the completed and current steps when selectedKey changes	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should mark no step as completed or current when selectedKey isn't in the collection	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should provide isCurrent, isCompleted and the step number to render props	n/a	render props
+rac/ProgressList.test.js::ProgressList > should support DOM props	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should not forward the step id to the DOM	n/a	DOM prop filtering
+rac/ProgressList.test.js::ProgressList > should support custom render function	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should support refs	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should support slots	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should expose each ProgressListItemContent as a non-focusable image labelled with its step state	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent with the step state and %j	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should preserve the ProgressListItemContent id when labelling with its contents	n/a	DOM id preservation
+rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent outside an item with %j	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should apply the default class, replaced by a custom className, and style to ProgressListItemContent	n/a	class names and styles
+rac/ProgressList.test.js::ProgressList > should support custom render function on ProgressListItemContent	n/a	class names, DOM props, render functions, refs and slots

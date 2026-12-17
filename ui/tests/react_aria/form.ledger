@@ -1,15 +1,15 @@
-rac/FieldError.test.js::FieldError > supports data attributes passed as props	todo
-rac/FieldError.test.js::FieldError > renders as span by default	todo
-rac/FieldError.test.js::FieldError > supports elementType prop	todo
-rac/FieldError.test.js::FieldError > does not warn when render prop returns element matching elementType	todo
-rac/FieldError.test.js::FieldError > warns when render prop returns element that does not match elementType	todo
-rac/Form.browser.test.tsx::shows the focus ring on the first invalid field when submitting with the mouse	todo
-rac/Form.test.js::Form > supports server validation errors	todo
-rac/Form.test.js::Form > should use validationBehavior="native" by default	todo
-rac/Form.test.js::Form > supports validationBehavior="aria"	todo
-rac/Form.test.js::Form > Form element's validationBehavior="aria" should override Form's default validationBehavior="native"	todo
-rac/Form.test.js::Form > Form element's validationBehavior="native" should override Form's validationBehavior="aria"	todo
-rac/Form.test.js::Form > should support custom render function	todo
-rac/Form.test.js::Form > should not throw when form contains elements without validity property	todo
-rac/Form.test.js::Form > should not inherit props from a parent Form	todo
-rac/Form.test.js::Form > should merge props from FormContext not provided by a Form	todo
+rac/FieldError.test.js::FieldError > supports data attributes passed as props	n/a	DOM element type, data attributes and React warnings
+rac/FieldError.test.js::FieldError > renders as span by default	n/a	DOM element type, data attributes and React warnings
+rac/FieldError.test.js::FieldError > supports elementType prop	n/a	DOM element type, data attributes and React warnings
+rac/FieldError.test.js::FieldError > does not warn when render prop returns element matching elementType	n/a	DOM element type, data attributes and React warnings
+rac/FieldError.test.js::FieldError > warns when render prop returns element that does not match elementType	n/a	DOM element type, data attributes and React warnings
+rac/Form.browser.test.tsx::shows the focus ring on the first invalid field when submitting with the mouse	gap	missing: a form whose submit moves focus to the first invalid field
+rac/Form.test.js::Form > supports server validation errors	gap	missing: form-level (server) validation errors shown on and announced by the fields they name
+rac/Form.test.js::Form > should use validationBehavior="native" by default	n/a	HTML constraint-validation mode; craft_ui fields validate live through Field::error
+rac/Form.test.js::Form > supports validationBehavior="aria"	ported	tests/form_options.rs::a_field_says_what_is_wrong_and_marks_its_control
+rac/Form.test.js::Form > Form element's validationBehavior="aria" should override Form's default validationBehavior="native"	n/a	HTML constraint-validation mode precedence
+rac/Form.test.js::Form > Form element's validationBehavior="native" should override Form's validationBehavior="aria"	n/a	HTML constraint-validation mode precedence
+rac/Form.test.js::Form > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/Form.test.js::Form > should not throw when form contains elements without validity property	n/a	DOM validity API guard
+rac/Form.test.js::Form > should not inherit props from a parent Form	n/a	React context isolation
+rac/Form.test.js::Form > should merge props from FormContext not provided by a Form	n/a	React context prop merging

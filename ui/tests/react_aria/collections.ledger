@@ -1,5 +1,5 @@
-collections/CollectionBuilder.test.js::CollectionBuilder > should be frozen even in case of empty initial collection	todo
-collections/CollectionBuilder.test.js::CollectionBuilder > should have correct firstKey, lastKey and should be frozen after all items are deleted	todo
-collections/CollectionBuilder.test.js::CollectionBuilder > should throw when two items share a key	todo
-collections/CollectionBuilder.test.js::CollectionBuilder > should allow a new item to reuse the key of an item removed in the same render	todo
-collections/CollectionBuilder.test.js::CollectionBuilder > should still support using strings for the collection node class in createLeafComponent/createBranchComponent	todo
+collections/CollectionBuilder.test.js::CollectionBuilder > should be frozen even in case of empty initial collection	n/a	React collection builder internals (frozen nodes, keys, node classes)
+collections/CollectionBuilder.test.js::CollectionBuilder > should have correct firstKey, lastKey and should be frozen after all items are deleted	n/a	React collection builder internals (frozen nodes, keys, node classes)
+collections/CollectionBuilder.test.js::CollectionBuilder > should throw when two items share a key	n/a	React collection builder internals (frozen nodes, keys, node classes)
+collections/CollectionBuilder.test.js::CollectionBuilder > should allow a new item to reuse the key of an item removed in the same render	n/a	React collection builder internals (frozen nodes, keys, node classes)
+collections/CollectionBuilder.test.js::CollectionBuilder > should still support using strings for the collection node class in createLeafComponent/createBranchComponent	n/a	React collection builder internals (frozen nodes, keys, node classes)

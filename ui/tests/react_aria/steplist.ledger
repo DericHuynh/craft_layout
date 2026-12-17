@@ -1,35 +1,35 @@
-rac/Wizard.test.js::Wizard > should validate each story form before advancing and preserve values when going back	todo
-rac/Wizard.test.js::Wizard > should render a step list and the panel of the selected step	todo
-rac/Wizard.test.js::Wizard > should render with default classes	todo
-rac/Wizard.test.js::Wizard > should pass the default class name to className functions	todo
-rac/Wizard.test.js::Wizard > should support uncontrolled selection	todo
-rac/Wizard.test.js::Wizard > should support controlled selection	todo
-rac/Wizard.test.js::Wizard > should identify only the selected step as the current step for assistive technology	todo
-rac/Wizard.test.js::Wizard > should move focus with arrow keys without selecting, stop at the last navigable step, and select on Enter	todo
-rac/Wizard.test.js::Wizard > should base completion on the selected step by default, so going back marks later steps as not completed	todo
-rac/Wizard.test.js::Wizard > should provide the step state as render props	todo
-rac/Wizard.test.js::Wizard > should support refs	todo
-rac/Wizard.test.js::Wizard > should support slot	todo
-rac/Wizard.test.js::Wizard > should use the default class names when className functions return undefined	todo
-rac/Wizard.test.js::Wizard > should select the first enabled step by default when the first step is disabled with %s	todo
-rac/Wizard.test.js::Wizard > should provide the step state to steps without an id	todo
-rac/Wizard.test.js::Wizard > should announce whether a step labelled with %s is completed	todo
-rac/Wizard.test.js::Wizard > should select another step when the selected step is removed	todo
-rac/Wizard.test.js::Wizard > should skip disabled steps with the previous and next buttons	todo
-rac/Wizard.test.js::Wizard > should disable the previous and next buttons when there is no previous or next step	todo
-rac/Wizard.test.js::Wizard > should disable the previous and next buttons when the wizard is disabled	todo
-rac/Wizard.test.js::Wizard > should move focus to the current step when the focused previous or next button becomes disabled	todo
-rac/Wizard.test.js::Wizard > should keep focus on %s with autoFocus in the new step when the focused previous button becomes disabled	todo
-rac/Wizard.test.js::Wizard > should keep the button slots of its parent, like the close slot of a Dialog	todo
-rac/Wizard.test.js::Wizard > step navigation > should only allow navigating to the first step when %s	todo
-rac/Wizard.test.js::Wizard > step navigation > should allow navigating up to and including the step after the last completed step, without completing the steps before it	todo
-rac/Wizard.test.js::Wizard > step navigation > should enable the next button once the application completes the current step, and leave completion to the application	todo
-rac/Wizard.test.js::Wizard > step navigation > should keep the selected step navigable when it is beyond the step after the last completed step	todo
-rac/Wizard.test.js::Wizard > step navigation > should treat a step with key 0 as completed, making the next step navigable	todo
-rac/Wizard.test.js::Wizard > step navigation > should allow navigating to any step without completing steps with allowsSelectingIncompleteSteps	todo
-rac/Wizard.test.js::Wizard > step navigation > should mark the completed steps with allowsSelectingIncompleteSteps, and move to the next step without completing the current one	todo
-rac/Wizard.test.js::Wizard > step navigation > should never allow navigating to steps disabled with %s	todo
-rac/Wizard.test.js::Wizard > step navigation > should allow navigating past a step disabled with %s after the last completed step	todo
-rac/Wizard.test.js::Wizard > docs examples > should advance on form submit only when the current step's fields are valid	todo
-rac/Wizard.test.js::Wizard > docs examples > should update the navigable steps and the next button as the application changes completedKeys	todo
-rac/Wizard.test.js::Wizard > docs examples > should let users fill in steps in any order with allowsSelectingIncompleteSteps	todo
+rac/Wizard.test.js::Wizard > should validate each story form before advancing and preserve values when going back	gap	missing: a wizard whose next button advances only when the current step's form is valid, keeping entered values when going back
+rac/Wizard.test.js::Wizard > should render a step list and the panel of the selected step	gap	missing: a step list exposed as a named tablist whose tabs control a tabpanel showing the selected step (Stepper is a toolbar of buttons with no panel)
+rac/Wizard.test.js::Wizard > should render with default classes	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should pass the default class name to className functions	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should support uncontrolled selection	ported	tests/kit.rs::clicking_a_step_moves_to_it_and_arrows_move_between_steps
+rac/Wizard.test.js::Wizard > should support controlled selection	n/a	React controlled selection
+rac/Wizard.test.js::Wizard > should identify only the selected step as the current step for assistive technology	gap	missing: the current step is exposed with aria-current="step" (Stepper reports it selected on a button, which ARIA ignores)
+rac/Wizard.test.js::Wizard > should move focus with arrow keys without selecting, stop at the last navigable step, and select on Enter	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > should base completion on the selected step by default, so going back marks later steps as not completed	gap	untested: going back to an earlier step shows the later steps as not done again
+rac/Wizard.test.js::Wizard > should provide the step state as render props	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should support refs	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should support slot	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should use the default class names when className functions return undefined	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should select the first enabled step by default when the first step is disabled with %s	n/a	the current step is the app's cell, which craft_ui does not change on its own
+rac/Wizard.test.js::Wizard > should provide the step state to steps without an id	n/a	React collection ids; how a step's state is named is judged by the announce line
+rac/Wizard.test.js::Wizard > should announce whether a step labelled with %s is completed	gap	missing: each step's accessible name says whether it is completed ("Completed Domain", "Not completed Advanced")
+rac/Wizard.test.js::Wizard > should select another step when the selected step is removed	n/a	the current step is the app's cell, which craft_ui does not change on its own
+rac/Wizard.test.js::Wizard > should skip disabled steps with the previous and next buttons	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps
+rac/Wizard.test.js::Wizard > should disable the previous and next buttons when there is no previous or next step	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps
+rac/Wizard.test.js::Wizard > should disable the previous and next buttons when the wizard is disabled	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps
+rac/Wizard.test.js::Wizard > should move focus to the current step when the focused previous or next button becomes disabled	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps
+rac/Wizard.test.js::Wizard > should keep focus on %s with autoFocus in the new step when the focused previous button becomes disabled	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps
+rac/Wizard.test.js::Wizard > should keep the button slots of its parent, like the close slot of a Dialog	n/a	slots
+rac/Wizard.test.js::Wizard > step navigation > should only allow navigating to the first step when %s	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > step navigation > should allow navigating up to and including the step after the last completed step, without completing the steps before it	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > step navigation > should enable the next button once the application completes the current step, and leave completion to the application	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > step navigation > should keep the selected step navigable when it is beyond the step after the last completed step	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > step navigation > should treat a step with key 0 as completed, making the next step navigable	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > step navigation > should allow navigating to any step without completing steps with allowsSelectingIncompleteSteps	ported	tests/kit.rs::clicking_a_step_moves_to_it_and_arrows_move_between_steps
+rac/Wizard.test.js::Wizard > step navigation > should mark the completed steps with allowsSelectingIncompleteSteps, and move to the next step without completing the current one	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > step navigation > should never allow navigating to steps disabled with %s	ported	tests/kit.rs::a_disabled_step_cannot_be_chosen
+rac/Wizard.test.js::Wizard > step navigation > should allow navigating past a step disabled with %s after the last completed step	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps
+rac/Wizard.test.js::Wizard > docs examples > should advance on form submit only when the current step's fields are valid	gap	missing: a wizard whose next button advances only when the current step's form is valid, keeping entered values when going back
+rac/Wizard.test.js::Wizard > docs examples > should update the navigable steps and the next button as the application changes completedKeys	gap	missing: navigation limited by completion (steps past the one after the last completed step are not navigable, arrows stop there, the app sets completed steps); Stepper lets any enabled step be chosen
+rac/Wizard.test.js::Wizard > docs examples > should let users fill in steps in any order with allowsSelectingIncompleteSteps	gap	missing: a wizard's previous and next buttons (move between steps skipping disabled ones, disabled at the ends and while the wizard is disabled, focus handed to the current step when the focused one disables); Stepper has only its steps

@@ -1,5 +1,5 @@
-rac/Meter.test.js::Meter > renders	todo
-rac/Meter.test.js::Meter > supports a custom range	todo
-rac/Meter.test.js::Meter > renders 0 percent for an empty range	todo
-rac/Meter.test.js::Meter > should support slot	todo
-rac/Meter.test.js::Meter > should support custom render function	todo
+rac/Meter.test.js::Meter > renders	gap	missing: a meter (role meter, distinct from a progress bar) with its value, a custom range and a formatted value text; an empty range reads 0%
+rac/Meter.test.js::Meter > supports a custom range	gap	missing: a meter (role meter, distinct from a progress bar) with its value, a custom range and a formatted value text; an empty range reads 0%
+rac/Meter.test.js::Meter > renders 0 percent for an empty range	gap	missing: a meter (role meter, distinct from a progress bar) with its value, a custom range and a formatted value text; an empty range reads 0%
+rac/Meter.test.js::Meter > should support slot	n/a	class names, DOM props, render functions and slots
+rac/Meter.test.js::Meter > should support custom render function	n/a	class names, DOM props, render functions and slots

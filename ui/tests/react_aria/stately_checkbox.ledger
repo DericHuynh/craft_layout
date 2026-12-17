@@ -1,17 +1,17 @@
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should return basic interface when no props are provided	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should return the same `isDisabled` that has been provided	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should return the same `isReadOnly` that has been provided	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to provide the initial value	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to provide a default value	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should support isSelected to determine if a value is selected	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to control the value	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to have the value uncontrolled	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should call the provided `onChange` callback whenever value changes	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to add a value using `addValue`	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should not add the same value multiple times when using `addValue`	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to remove a value using `removeValue`	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to add & remove value based on it being or not in the stored value using `toggleValue`	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should go back to the initial value after `toggleState` being called twice with the same value synchronously	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should not update state for readonly group	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should not update state for disabled group	todo
-stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should remove multiple values in the same update	todo
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should return basic interface when no props are provided	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should return the same `isDisabled` that has been provided	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should return the same `isReadOnly` that has been provided	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to provide the initial value	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to provide a default value	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should support isSelected to determine if a value is selected	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to control the value	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to have the value uncontrolled	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should call the provided `onChange` callback whenever value changes	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to add a value using `addValue`	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should not add the same value multiple times when using `addValue`	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to remove a value using `removeValue`	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should be possible to add & remove value based on it being or not in the stored value using `toggleValue`	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should go back to the initial value after `toggleState` being called twice with the same value synchronously	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should not update state for readonly group	gap	untested: a read-only checkbox group exposes aria-readonly on each checkbox and does not change
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should not update state for disabled group	ported	tests/gk_elements_e.rs::a_group_disables_a_checkbox_that_says_nothing_about_it
+stately/checkbox/useCheckboxGroupState.test.tsx::useCheckboxGroupState > should remove multiple values in the same update	n/a	state-hook API for a group's array value; craft_ui binds each checkbox to its own cell

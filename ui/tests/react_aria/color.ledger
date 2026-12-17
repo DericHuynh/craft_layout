@@ -1,88 +1,88 @@
-color/useColorField.test.js::useColorField > handles defaults	todo
-color/useColorField.test.js::useColorField > should return props for colorValue provided	todo
-color/useColorField.test.js::useColorField > should return props for label	todo
-color/useColorField.test.js::useColorField > should return prop for invalid	todo
-color/useColorField.test.js::useColorField > should return prop for required	todo
-color/useColorField.test.js::useColorField > should return prop for readonly	todo
-color/useColorField.test.js::useColorField > should return prop for disabled	todo
-color/useColorWheel.test.tsx::useColorWheel > sets input props	todo
-color/useColorWheel.test.tsx::useColorWheel > the slider is focusable	todo
-color/useColorWheel.test.tsx::useColorWheel > disabled	todo
-color/useColorWheel.test.tsx::useColorWheel > keyboard events > left/right works	todo
-color/useColorWheel.test.tsx::useColorWheel > keyboard events > up/down works	todo
-color/useColorWheel.test.tsx::useColorWheel > keyboard events > doesn't work when disabled	todo
-color/useColorWheel.test.tsx::useColorWheel > keyboard events > wraps around	todo
-color/useColorWheel.test.tsx::useColorWheel > keyboard events > steps with page up/down	todo
-color/useColorWheel.test.tsx::useColorWheel > dragging the thumb works	todo
-color/useColorWheel.test.tsx::useColorWheel > dragging the thumb doesn't work when disabled	todo
-color/useColorWheel.test.tsx::useColorWheel > clicking and dragging on the track works	todo
-color/useColorWheel.test.tsx::useColorWheel > clicking and dragging on the track doesn't work when disabled	todo
-rac/ColorArea.test.js::ColorArea > should render a color area with default class	todo
-rac/ColorArea.test.js::ColorArea > should render a slider with custom class	todo
-rac/ColorArea.test.js::ColorArea > should support DOM props	todo
-rac/ColorArea.test.js::ColorArea > should support custom render function	todo
-rac/ColorArea.test.js::ColorArea > should support render props	todo
-rac/ColorArea.test.js::ColorArea > should support slot	todo
-rac/ColorArea.test.js::ColorArea > should support focus ring	todo
-rac/ColorArea.test.js::ColorArea > should support dragging state	todo
-rac/ColorArea.test.js::ColorArea > should support hover state	todo
-rac/ColorArea.test.js::ColorArea > should support disabled state	todo
-rac/ColorArea.test.js::ColorArea > should support repeat keydown events when holding Page Up/Page Down	todo
-rac/ColorArea.test.js::ColorArea > should support form prop	todo
-rac/ColorField.test.js::ColorField > provides slots	todo
-rac/ColorField.test.js::ColorField > should support slot	todo
-rac/ColorField.test.js::ColorField > should support render props	todo
-rac/ColorField.test.js::ColorField > should support custom render function	todo
-rac/ColorField.test.js::ColorField > should support form value	todo
-rac/ColorField.test.js::ColorField > should support read-only state	todo
-rac/ColorField.test.js::ColorField > should support required state	todo
-rac/ColorField.test.js::ColorField > should render data- attributes only on the outer element	todo
-rac/ColorField.test.js::ColorField > should commit the typed value on Enter	todo
-rac/ColorField.test.js::ColorField > should restore the previous value on Enter if the typed value cannot be parsed	todo
-rac/ColorField.test.js::ColorField > should call a user onKeyDown handler exactly once per key press	todo
-rac/ColorField.test.js::ColorField > inherits validationBehavior from Form	todo
-rac/ColorField.test.js::ColorField > supports validation errors	todo
-rac/ColorField.test.js::ColorField > should support the channel prop	todo
-rac/ColorField.test.js::ColorField > should support form prop	todo
-rac/ColorPicker.test.js::ColorPicker > renders	todo
-rac/ColorSlider.test.js::ColorSlider > should render a slider with default class	todo
-rac/ColorSlider.test.js::ColorSlider > should render a slider with custom class	todo
-rac/ColorSlider.test.js::ColorSlider > should support DOM props	todo
-rac/ColorSlider.test.js::ColorSlider > should support custom render function	todo
-rac/ColorSlider.test.js::ColorSlider > should support render props	todo
-rac/ColorSlider.test.js::ColorSlider > should support slot	todo
-rac/ColorSlider.test.js::ColorSlider > should support focus ring	todo
-rac/ColorSlider.test.js::ColorSlider > should support dragging state	todo
-rac/ColorSlider.test.js::ColorSlider > should support hover state	todo
-rac/ColorSlider.test.js::ColorSlider > should support disabled state	todo
-rac/ColorSlider.test.js::ColorSlider > should support orientation	todo
-rac/ColorSlider.test.js::ColorSlider > should support form prop	todo
-rac/ColorSwatch.test.js::ColorSwatch > should render a swatch with default class	todo
-rac/ColorSwatch.test.js::ColorSwatch > should render a swatch with custom class	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support DOM props	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support custom render function	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support render props	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support slot	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-label	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-labelledby	todo
-rac/ColorSwatch.test.js::ColorSwatch > should support custom colorName	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > renders a listbox	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom class	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-label	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-labelledby	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports defaultValue	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > handles keyboard input	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > item focus events > should report item focus transitions using %s	todo
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > item focus events > should not report focus changes when a focused item rerenders	todo
-rac/ColorWheel.test.js::ColorWheel > should render a color wheel with default class	todo
-rac/ColorWheel.test.js::ColorWheel > should render a color wheel with custom class	todo
-rac/ColorWheel.test.js::ColorWheel > should support DOM props	todo
-rac/ColorWheel.test.js::ColorWheel > should support custom render function	todo
-rac/ColorWheel.test.js::ColorWheel > should support render props	todo
-rac/ColorWheel.test.js::ColorWheel > should support slot	todo
-rac/ColorWheel.test.js::ColorWheel > should support focus ring	todo
-rac/ColorWheel.test.js::ColorWheel > should support dragging state	todo
-rac/ColorWheel.test.js::ColorWheel > should support hover state	todo
-rac/ColorWheel.test.js::ColorWheel > should support disabled state	todo
-rac/ColorWheel.test.js::ColorWheel > should support repeat keydown events when holding Page Up/Page Down	todo
-rac/ColorWheel.test.js::ColorWheel > should support form prop	todo
+color/useColorField.test.js::useColorField > handles defaults	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > should return props for colorValue provided	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > should return props for label	ported	tests/kit.rs::a_valid_hex_code_commits_and_closes_an_invalid_one_changes_nothing
+color/useColorField.test.js::useColorField > should return prop for invalid	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > should return prop for required	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > should return prop for readonly	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > should return prop for disabled	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorWheel.test.tsx::useColorWheel > sets input props	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > the slider is focusable	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > disabled	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > keyboard events > left/right works	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > keyboard events > up/down works	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > keyboard events > doesn't work when disabled	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > keyboard events > wraps around	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > keyboard events > steps with page up/down	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > dragging the thumb works	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > dragging the thumb doesn't work when disabled	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > clicking and dragging on the track works	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+color/useColorWheel.test.tsx::useColorWheel > clicking and dragging on the track doesn't work when disabled	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+rac/ColorArea.test.js::ColorArea > should render a color area with default class	n/a	class names, DOM props, render functions and slots
+rac/ColorArea.test.js::ColorArea > should render a slider with custom class	n/a	class names, DOM props, render functions and slots
+rac/ColorArea.test.js::ColorArea > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/ColorArea.test.js::ColorArea > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ColorArea.test.js::ColorArea > should support render props	n/a	class names, DOM props, render functions and slots
+rac/ColorArea.test.js::ColorArea > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ColorArea.test.js::ColorArea > should support focus ring	gap	missing: a color area (a two-dimensional color slider pair, keyboard and pointer)
+rac/ColorArea.test.js::ColorArea > should support dragging state	n/a	render-state data attributes
+rac/ColorArea.test.js::ColorArea > should support hover state	n/a	hover render-state data attribute
+rac/ColorArea.test.js::ColorArea > should support disabled state	gap	missing: a color area (a two-dimensional color slider pair, keyboard and pointer)
+rac/ColorArea.test.js::ColorArea > should support repeat keydown events when holding Page Up/Page Down	gap	missing: a color area (a two-dimensional color slider pair, keyboard and pointer)
+rac/ColorArea.test.js::ColorArea > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
+rac/ColorField.test.js::ColorField > provides slots	n/a	class names, DOM props, render functions and slots
+rac/ColorField.test.js::ColorField > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ColorField.test.js::ColorField > should support render props	n/a	class names, DOM props, render functions and slots
+rac/ColorField.test.js::ColorField > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ColorField.test.js::ColorField > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)
+rac/ColorField.test.js::ColorField > should support read-only state	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > should support required state	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
+rac/ColorField.test.js::ColorField > should commit the typed value on Enter	ported	tests/kit.rs::a_valid_hex_code_commits_and_closes_an_invalid_one_changes_nothing
+rac/ColorField.test.js::ColorField > should restore the previous value on Enter if the typed value cannot be parsed	gap	missing: an unparsable code in the hex field is put back to the last valid one (craft_ui keeps the value but leaves the typed text, tests/kit.rs)
+rac/ColorField.test.js::ColorField > should call a user onKeyDown handler exactly once per key press	n/a	DOM key handler plumbing
+rac/ColorField.test.js::ColorField > inherits validationBehavior from Form	n/a	HTML constraint-validation mode inherited from a form
+rac/ColorField.test.js::ColorField > supports validation errors	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > should support the channel prop	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
+rac/ColorPicker.test.js::ColorPicker > renders	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes; the sliders and field following a code typed then tabbed away from (craft_ui commits on Enter)
+rac/ColorSlider.test.js::ColorSlider > should render a slider with default class	n/a	class names, DOM props, render functions and slots
+rac/ColorSlider.test.js::ColorSlider > should render a slider with custom class	n/a	class names, DOM props, render functions and slots
+rac/ColorSlider.test.js::ColorSlider > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/ColorSlider.test.js::ColorSlider > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ColorSlider.test.js::ColorSlider > should support render props	n/a	class names, DOM props, render functions and slots
+rac/ColorSlider.test.js::ColorSlider > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ColorSlider.test.js::ColorSlider > should support focus ring	gap	missing: a standalone color channel slider (ColorSlider), across or down; the picker's channel sliders are plain horizontal Sliders
+rac/ColorSlider.test.js::ColorSlider > should support dragging state	n/a	render-state data attributes
+rac/ColorSlider.test.js::ColorSlider > should support hover state	n/a	hover render-state data attribute
+rac/ColorSlider.test.js::ColorSlider > should support disabled state	gap	missing: a standalone color channel slider (ColorSlider), across or down; the picker's channel sliders are plain horizontal Sliders; a disabled color picker
+rac/ColorSlider.test.js::ColorSlider > should support orientation	gap	missing: a standalone color channel slider (ColorSlider), across or down; the picker's channel sliders are plain horizontal Sliders
+rac/ColorSlider.test.js::ColorSlider > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
+rac/ColorSwatch.test.js::ColorSwatch > should render a swatch with default class	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatch.test.js::ColorSwatch > should render a swatch with custom class	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatch.test.js::ColorSwatch > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatch.test.js::ColorSwatch > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatch.test.js::ColorSwatch > should support render props	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatch.test.js::ColorSwatch > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-label	gap	untested: a color picker named by the app's label instead of 'Pick a color'
+rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-labelledby	gap	missing: naming a control by another element (aria-labelledby)
+rac/ColorSwatch.test.js::ColorSwatch > should support custom colorName	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > renders a listbox	gap	missing: the palette as a listbox of options: arrow keys move between swatches, one tab stop, the current one selected
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom class	n/a	class names, DOM props, render functions and slots
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-label	gap	missing: a palette named by the app
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-labelledby	gap	missing: a palette named by the app
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports defaultValue	gap	untested: the palette marks the current color selected
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > handles keyboard input	gap	missing: the palette as a listbox of options: arrow keys move between swatches, one tab stop, the current one selected
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > item focus events > should report item focus transitions using %s	n/a	React focus callbacks
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > item focus events > should not report focus changes when a focused item rerenders	n/a	React focus callbacks
+rac/ColorWheel.test.js::ColorWheel > should render a color wheel with default class	n/a	class names, DOM props, render functions and slots
+rac/ColorWheel.test.js::ColorWheel > should render a color wheel with custom class	n/a	class names, DOM props, render functions and slots
+rac/ColorWheel.test.js::ColorWheel > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/ColorWheel.test.js::ColorWheel > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ColorWheel.test.js::ColorWheel > should support render props	n/a	class names, DOM props, render functions and slots
+rac/ColorWheel.test.js::ColorWheel > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ColorWheel.test.js::ColorWheel > should support focus ring	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+rac/ColorWheel.test.js::ColorWheel > should support dragging state	n/a	render-state data attributes
+rac/ColorWheel.test.js::ColorWheel > should support hover state	n/a	hover render-state data attribute
+rac/ColorWheel.test.js::ColorWheel > should support disabled state	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+rac/ColorWheel.test.js::ColorWheel > should support repeat keydown events when holding Page Up/Page Down	gap	missing: a color wheel (a circular hue slider: arrows and Page keys step, hue wraps around, pointer drags the thumb or the track)
+rac/ColorWheel.test.js::ColorWheel > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)

@@ -1,22 +1,22 @@
-tooltip/useTooltip.test.js::useTooltip > opens tooltip on hover after delay	todo
-tooltip/useTooltip.test.js::useTooltip > opens tooltip immediately on hover with `delay: 0`	todo
-tooltip/useTooltip.test.js::useTooltip > hides tooltip when hover leaves the trigger	todo
-tooltip/useTooltip.test.js::useTooltip > keeps tooltip open when it gets hovered	todo
-tooltip/useTooltip.test.js::useTooltip > hides tooltip when hover leaves	todo
-tooltip/useTooltip.test.js::useTooltip > keeps tooltip open when hover returns to trigger from the tooltip	todo
-rac/Tooltip.browser.test.tsx::does not warn when a Focusable trigger mounts behind an open popover	todo
-rac/Tooltip.test.js::Tooltip > shows on hover	todo
-rac/Tooltip.test.js::Tooltip > shows on hover when button has isPending	todo
-rac/Tooltip.test.js::Tooltip > shows on focus	todo
-rac/Tooltip.test.js::Tooltip > should support render props	todo
-rac/Tooltip.test.js::Tooltip > positions an arrow supplied by the custom render function	todo
-rac/Tooltip.test.js::Tooltip > supports isEntering and isExiting props	todo
-rac/Tooltip.test.js::Tooltip > supports overriding styles	todo
-rac/Tooltip.test.js::Tooltip > should hide tooltip on scroll	todo
-rac/Tooltip.test.js::Tooltip > portalProvider > should render the tooltip in the portal container provided by the PortalProvider	todo
-rac/Tooltip.test.js::Tooltip > portalContainer > should render the tooltip in the portal container	todo
-rac/Tooltip.test.js::Tooltip > should support custom Focusable trigger on focus	todo
-rac/Tooltip.test.js::Tooltip > should support custom Focusable trigger on hover	todo
-rac/Tooltip.test.js::Tooltip > should support custom Pressable trigger	todo
-rac/Tooltip.test.js::Tooltip > should not override child properties for excludeFromTabOrder	todo
-rac/Tooltip.test.js::Tooltip > should not override child properties	todo
+tooltip/useTooltip.test.js::useTooltip > opens tooltip on hover after delay	ported	tests/rx_components.rs::a_tooltip_waits_then_shows_above_and_a_slider_moves
+tooltip/useTooltip.test.js::useTooltip > opens tooltip immediately on hover with `delay: 0`	gap	missing: a tooltip's own open delay (0 opens at once); craft_ui has one theme-wide delay
+tooltip/useTooltip.test.js::useTooltip > hides tooltip when hover leaves the trigger	ported	tests/rx_components.rs::a_tooltip_waits_then_shows_above_and_a_slider_moves
+tooltip/useTooltip.test.js::useTooltip > keeps tooltip open when it gets hovered	gap	missing: a tooltip the pointer can move onto and stays open over (WCAG 1.4.13 hoverable), closing when the pointer leaves both; craft_ui's tooltip takes no pointer and hides as the trigger is left
+tooltip/useTooltip.test.js::useTooltip > hides tooltip when hover leaves	gap	missing: a tooltip the pointer can move onto and stays open over (WCAG 1.4.13 hoverable), closing when the pointer leaves both; craft_ui's tooltip takes no pointer and hides as the trigger is left
+tooltip/useTooltip.test.js::useTooltip > keeps tooltip open when hover returns to trigger from the tooltip	gap	missing: a tooltip the pointer can move onto and stays open over (WCAG 1.4.13 hoverable), closing when the pointer leaves both; craft_ui's tooltip takes no pointer and hides as the trigger is left
+rac/Tooltip.browser.test.tsx::does not warn when a Focusable trigger mounts behind an open popover	n/a	React warnings
+rac/Tooltip.test.js::Tooltip > shows on hover	ported	tests/rx_components.rs::a_tooltip_waits_then_shows_above_and_a_slider_moves
+rac/Tooltip.test.js::Tooltip > shows on hover when button has isPending	gap	untested: a loading (pending) button still shows its tooltip on hover
+rac/Tooltip.test.js::Tooltip > shows on focus	gap	missing: a tooltip shown when its trigger gets keyboard focus, exposed as role tooltip and describing its trigger (aria-describedby); craft_ui's opens on hover only and is not related to its trigger
+rac/Tooltip.test.js::Tooltip > should support render props	n/a	render props
+rac/Tooltip.test.js::Tooltip > positions an arrow supplied by the custom render function	n/a	positioning math
+rac/Tooltip.test.js::Tooltip > supports isEntering and isExiting props	n/a	entering/exiting animation states
+rac/Tooltip.test.js::Tooltip > supports overriding styles	n/a	styles
+rac/Tooltip.test.js::Tooltip > should hide tooltip on scroll	gap	missing: an open tooltip hides when the page scrolls
+rac/Tooltip.test.js::Tooltip > portalProvider > should render the tooltip in the portal container provided by the PortalProvider	n/a	portals
+rac/Tooltip.test.js::Tooltip > portalContainer > should render the tooltip in the portal container	n/a	portals
+rac/Tooltip.test.js::Tooltip > should support custom Focusable trigger on focus	gap	missing: a tooltip shown when its trigger gets keyboard focus, exposed as role tooltip and describing its trigger (aria-describedby); craft_ui's opens on hover only and is not related to its trigger
+rac/Tooltip.test.js::Tooltip > should support custom Focusable trigger on hover	ported	tests/rx_components.rs::a_tooltip_waits_then_shows_above_and_a_slider_moves
+rac/Tooltip.test.js::Tooltip > should support custom Pressable trigger	ported	tests/rx_components.rs::a_tooltip_waits_then_shows_above_and_a_slider_moves
+rac/Tooltip.test.js::Tooltip > should not override child properties for excludeFromTabOrder	n/a	React prop merging between trigger and child (tab index)
+rac/Tooltip.test.js::Tooltip > should not override child properties	n/a	React prop merging between trigger and child (tab index)

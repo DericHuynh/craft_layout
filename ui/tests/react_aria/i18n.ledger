@@ -1,11 +1,11 @@
-i18n/languagechange.test.js::useLocale languagechange > should update locale when languagechange event is triggered	todo
-i18n/languagechange.test.js::useLocale languagechange > should update locale direction when changing from LTR to RTL language	todo
-i18n/languagechange.test.js::useLocale languagechange > should not change displayed locale when explicit locale is provided via I18nProvider	todo
-i18n/server.test.js::i18n server > should generate a script with localized strings	todo
-i18n/useListFormatter.test.js::useListFormatter > reuses the formatter when options are shallowly equal	todo
-i18n/useListFormatter.test.js::useListFormatter > reuses the formatter when options are omitted	todo
-i18n/useLocale.test.js::should not re-render after hydration inside an I18nProvider with a locale	todo
-i18n/useLocale.test.js::should follow the browser locale after hydration without an I18nProvider	todo
-i18n/useLocale.test.js::should follow the browser locale after hydration inside an I18nProvider without a locale	todo
-i18n/useNumberFormatter.test.js::useNumberFormatter > reuses the formatter when options are shallowly equal	todo
-i18n/useNumberFormatter.test.js::useNumberFormatter > reuses the formatter when options are omitted	todo
+i18n/languagechange.test.js::useLocale languagechange > should update locale when languagechange event is triggered	ported	tests/holes.rs::a_locale_change_reaches_a_plain_label
+i18n/languagechange.test.js::useLocale languagechange > should update locale direction when changing from LTR to RTL language	gap	untested: a change of the system language to a right-to-left one lays the app out right to left (a provided RTL translation is tested, tests/translations.rs)
+i18n/languagechange.test.js::useLocale languagechange > should not change displayed locale when explicit locale is provided via I18nProvider	gap	untested: a subtree given its own translation keeps it when the system language changes
+i18n/server.test.js::i18n server > should generate a script with localized strings	n/a	SSR
+i18n/useListFormatter.test.js::useListFormatter > reuses the formatter when options are shallowly equal	n/a	formatter memoization
+i18n/useListFormatter.test.js::useListFormatter > reuses the formatter when options are omitted	n/a	formatter memoization
+i18n/useLocale.test.js::should not re-render after hydration inside an I18nProvider with a locale	n/a	SSR hydration
+i18n/useLocale.test.js::should follow the browser locale after hydration without an I18nProvider	n/a	SSR hydration
+i18n/useLocale.test.js::should follow the browser locale after hydration inside an I18nProvider without a locale	n/a	SSR hydration
+i18n/useNumberFormatter.test.js::useNumberFormatter > reuses the formatter when options are shallowly equal	n/a	formatter memoization
+i18n/useNumberFormatter.test.js::useNumberFormatter > reuses the formatter when options are omitted	n/a	formatter memoization

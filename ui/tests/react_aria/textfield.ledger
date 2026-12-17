@@ -1,25 +1,25 @@
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with default textfield props if no props are provided	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if type is defined	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if isDisabled is defined	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if isRequired is defined	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if isReadOnly is defined	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if validationState is defined	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if autoCapitalize is defined	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with an onChange that calls user specified onChange with appropriate values	todo
-textfield/useTextField.test.js::useTextField hook > should return textFieldProps > without type prop if inputElementType is textarea	todo
-rac/TextField.browser.test.tsx::focuses the input when clicking a label supplied by a custom TextField root	todo
-rac/TextField.test.js::TextField > $name [each] > provides slots	todo
-rac/TextField.test.js::TextField > $name [each] > should support slot	todo
-rac/TextField.test.js::TextField > $name [each] > should support custom render function	todo
-rac/TextField.test.js::TextField > $name [each] > should support hover state	todo
-rac/TextField.test.js::TextField > $name [each] > should support focus visible state	todo
-rac/TextField.test.js::TextField > $name [each] > should support read-only state	todo
-rac/TextField.test.js::TextField > $name [each] > should support required state	todo
-rac/TextField.test.js::TextField > $name [each] > should render data- attributes only on the outer element	todo
-rac/TextField.test.js::TextField > $name [each] > supports validation errors	todo
-rac/TextField.test.js::TextField > $name [each] > should not render the field error div if no error is provided and isInvalid is true	todo
-rac/TextField.test.js::TextField > $name [each] > supports customizing validation errors	todo
-rac/TextField.test.js::TextField > $name [each] > should render the id attribute only on the input element	todo
-rac/TextField.test.js::TextField > $name [each] > should link an id on the input to the label htmlFor	todo
-rac/TextField.test.js::TextField > $name [each] > should support form prop	todo
-rac/TextField.test.js::TextField > $name [each] > resets to defaultValue when submitting form action	todo
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with default textfield props if no props are provided	n/a	DOM input attributes (type="text")
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if type is defined	n/a	HTML input type attribute
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if isDisabled is defined	ported	tests/gk_elements_e.rs::an_empty_stack_reads_as_nothing
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if isRequired is defined	ported	tests/form_options.rs::a_field_says_what_is_wrong_and_marks_its_control
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if isReadOnly is defined	ported	tests/form_options.rs::a_read_only_field_can_be_selected_not_changed
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if validationState is defined	ported	tests/form_options.rs::a_field_says_what_is_wrong_and_marks_its_control
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with appropriate props if autoCapitalize is defined	n/a	DOM autocapitalize attribute (an on-screen keyboard hint)
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > with an onChange that calls user specified onChange with appropriate values	n/a	change callback plumbing
+textfield/useTextField.test.js::useTextField hook > should return textFieldProps > without type prop if inputElementType is textarea	n/a	HTML input type attribute
+rac/TextField.browser.test.tsx::focuses the input when clicking a label supplied by a custom TextField root	ported	tests/display_options.rs::a_required_label_marks_itself_and_focuses_its_control
+rac/TextField.test.js::TextField > $name [each] > provides slots	n/a	class names, DOM props, render functions and slots
+rac/TextField.test.js::TextField > $name [each] > should support slot	n/a	class names, DOM props, render functions and slots
+rac/TextField.test.js::TextField > $name [each] > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/TextField.test.js::TextField > $name [each] > should support hover state	n/a	hover render-state data attribute
+rac/TextField.test.js::TextField > $name [each] > should support focus visible state	gap	untested: a keyboard-focused text field shows a focus ring, a pointer-focused one does not
+rac/TextField.test.js::TextField > $name [each] > should support read-only state	ported	tests/form_options.rs::a_read_only_field_can_be_selected_not_changed
+rac/TextField.test.js::TextField > $name [each] > should support required state	ported	tests/form_options.rs::a_field_says_what_is_wrong_and_marks_its_control
+rac/TextField.test.js::TextField > $name [each] > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
+rac/TextField.test.js::TextField > $name [each] > supports validation errors	gap	missing: a field's error text is not the control's description (craft_ui announces it live and marks the control invalid, tests/form_options.rs)
+rac/TextField.test.js::TextField > $name [each] > should not render the field error div if no error is provided and isInvalid is true	n/a	DOM element emitted for an empty error
+rac/TextField.test.js::TextField > $name [each] > supports customizing validation errors	n/a	render function for error text; craft_ui's Field::error is already a rule the app writes
+rac/TextField.test.js::TextField > $name [each] > should render the id attribute only on the input element	n/a	DOM id placement
+rac/TextField.test.js::TextField > $name [each] > should link an id on the input to the label htmlFor	ported	tests/gk_elements_e.rs::a_field_publishes_its_label_as_the_ambient_name
+rac/TextField.test.js::TextField > $name [each] > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
+rac/TextField.test.js::TextField > $name [each] > resets to defaultValue when submitting form action	n/a	HTML form submission (hidden input, form attribute, name/value)

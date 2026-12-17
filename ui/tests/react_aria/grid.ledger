@@ -1,7 +1,7 @@
-grid/useGrid.test.js::useGrid > gridFocusMode = row, cellFocusMode = cell	todo
-grid/useGrid.test.js::useGrid > gridFocusMode = row, cellFocusMode = child	todo
-grid/useGrid.test.js::useGrid > gridFocusMode = cell, cellFocusMode = child	todo
-grid/useGrid.test.js::useGrid > gridFocusMode = cell, cellFocusMode = cell	todo
-grid/useGrid.test.js::useGrid > should restore focus to the child that was last focused within a cell, not the first child	todo
-grid/useGrid.test.js::useGrid > should cycle through matching rows on repeated character typeahead in row focus mode	todo
-grid/useGrid.test.js::useGrid > should cycle through matching rows on repeated character typeahead in cell focus mode	todo
+grid/useGrid.test.js::useGrid > gridFocusMode = row, cellFocusMode = cell	gap	missing: a grid (role grid of rows and cells; focus moves to a row, its cells and the controls in them with Left/Right; craft_ui has no grid role)
+grid/useGrid.test.js::useGrid > gridFocusMode = row, cellFocusMode = child	gap	missing: a grid (role grid of rows and cells; focus moves to a row, its cells and the controls in them with Left/Right; craft_ui has no grid role)
+grid/useGrid.test.js::useGrid > gridFocusMode = cell, cellFocusMode = child	gap	missing: a grid (role grid of rows and cells; focus moves to a row, its cells and the controls in them with Left/Right; craft_ui has no grid role)
+grid/useGrid.test.js::useGrid > gridFocusMode = cell, cellFocusMode = cell	gap	missing: a grid (role grid of rows and cells; focus moves to a row, its cells and the controls in them with Left/Right; craft_ui has no grid role)
+grid/useGrid.test.js::useGrid > should restore focus to the child that was last focused within a cell, not the first child	gap	missing: a grid (role grid of rows and cells; focus moves to a row, its cells and the controls in them with Left/Right; craft_ui has no grid role): focus coming back to a cell returns to the child last focused in it
+grid/useGrid.test.js::useGrid > should cycle through matching rows on repeated character typeahead in row focus mode	gap	missing: typeahead in a grid (repeated letters cycle through matching rows, or cells in cell focus mode)
+grid/useGrid.test.js::useGrid > should cycle through matching rows on repeated character typeahead in cell focus mode	gap	missing: typeahead in a grid (repeated letters cycle through matching rows, or cells in cell focus mode)
