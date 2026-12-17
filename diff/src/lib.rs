@@ -18,6 +18,9 @@
 //!   a craft_planes context.
 //! - **Output** (`rows.rs`, `render.rs`, `osc.rs`): rows for a view, a
 //!   headless text renderer (stacked and side by side), OSC 1717 v1.
+//! - **Structure** (`syntax/`, feature `syntax`): a tree diff on
+//!   craft_syntax inside the line diff's changed regions: which tokens
+//!   truly changed or moved, kept through edits as `Members`.
 //!
 //! The core is `no_std` with `alloc`; the `craft-diff` command (feature
 //! `std`) adds files, git and the terminal (`cli.rs`).
@@ -45,6 +48,8 @@ pub mod rows;
 pub mod set;
 #[cfg(feature = "std")]
 pub mod cli;
+#[cfg(feature = "syntax")]
+pub mod syntax;
 
 pub use atoms::{Atom, Atoms, Words};
 pub use engine::{Edit, Engine, Line, Side, Work};
@@ -53,7 +58,7 @@ pub use lines::{Hunk, LineDiff};
 pub use live::LiveDiff;
 pub use order::{Order, Splice};
 pub use patch::{Ident, Kind, PatchMap};
-pub use rows::{layout, side_by_side, Region, Row, RowKind, SideRow};
+pub use rows::{layout, layout_with, side_by_side, Finer, LineSpans, Region, Row, RowKind, SideRow};
 pub use set::LineSet;
 
 /// Diffs two texts from scratch: their lines interned, then

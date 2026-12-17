@@ -177,6 +177,33 @@ impl Engine {
         LineDiff { pairs, lens: [self.sides[0].len(), self.sides[1].len()], moved }
     }
 
+    /// The runs of changed lines, in order, as [`LineDiff::hunks`] gives
+    /// them: found from the changed sets and the partners around each run,
+    /// O(changed lines · log n), not by walking the documents.
+    pub fn hunks(&self) -> Vec<lines::Hunk> {
+        let mut out: Vec<lines::Hunk> = Vec::new();
+        for s in 0..2 {
+            let o = 1 - s;
+            let mut places: Vec<usize> = self.changed[s].iter().map(|&k| self.pos(s, k)).collect();
+            places.sort_unstable();
+            let mut i = 0;
+            while i < places.len() {
+                let mut j = i + 1;
+                while j < places.len() && places[j] == places[j - 1] + 1 { j += 1; }
+                let (lo, hi) = (places[i], places[j - 1] + 1);
+                // The matched lines around the run, and where their partners stand.
+                let partner_place = |p: usize| { let (_, l) = self.sides[s].at(p).unwrap(); self.pos(o, l.partner) };
+                let olo = if lo == 0 { 0 } else { partner_place(lo - 1) + 1 };
+                let ohi = if hi == self.sides[s].len() { self.sides[o].len() } else { partner_place(hi) };
+                out.push(if s == 0 { lines::Hunk { before: lo..hi, after: olo..ohi } } else { lines::Hunk { before: olo..ohi, after: lo..hi } });
+                i = j;
+            }
+        }
+        out.sort_unstable_by_key(|h| (h.before.start, h.after.start));
+        out.dedup();
+        out
+    }
+
     // ------------------------------------------------------------ edits
 
     /// Replaces the lines of `side` at places `at..at + remove` by `insert`

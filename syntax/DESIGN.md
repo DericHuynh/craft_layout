@@ -176,6 +176,7 @@ So a family keyed by `NodeId` needs no dependencies at all. Its value is a pure 
 ### 2.5 Interfaces for consumers
 
 - **craft_diff's `Tokens`/`Atoms` trait.** It needs leaves (`Tree::leaves`, each a `Node` with text, kind and byte range), node paths (`Node::path`: kinds from the root), and stable ids (`Node::id`). Atoms keyed by `NodeId` make a re-diff after an edit touch only new leaves.
+- **craft_diff's structural diff** (`wt/diff/src/syntax/`). It walks down to a byte range with `Node::children_from(at)`, which binary-searches a node's children by their offsets rather than walking them from the first. It caches each changed region's diff by the ids of the region's largest nodes, which is exact because an id names an immutable subtree.
 - **CodeEditor.** `highlight::Highlighter::spans(&tree, text)` returns `Vec<Span>` (a byte range and a capture index) with no overlaps, in order; `spans_parallel` does the same on a `Pool`. `Highlighter::classes` returns `Vec<(Range<usize>, Class)>`, the shape of `ui::highlight::tokens`: a capture name maps to `highlight::Class` (`Comment`, `String`, `Number`, `Keyword`, `Type`, `Function`) through `highlight::class_of`.
 - **Markdown.** Code blocks are parsed per block (each its own `Document`), keyed by the block's node id in the Markdown tree. Injections (§6) do the same automatically.
 

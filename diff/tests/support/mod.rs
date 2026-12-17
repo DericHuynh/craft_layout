@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod lazygit;
+pub mod corpus;
 
 pub struct Rng(pub u64);
 impl Rng {

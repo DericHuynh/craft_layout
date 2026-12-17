@@ -3,10 +3,10 @@
 //!
 //! The source is pluggable ([`Atoms`]). The fallback, [`Words`], knows no
 //! language: runs of word characters, runs of whitespace, and every other
-//! character alone. A syntax engine (craft_syntax, being built beside this
-//! crate) will give its leaves instead, each with the path of nodes above
-//! it; the intra-line diff compares atoms by text today, and a structural
-//! diff will compare by path too (see the README, "Where syntax attaches").
+//! character alone. With the `syntax` feature, `syntax::SyntaxAtoms`
+//! gives craft_syntax's leaves instead, each with the path of nodes above
+//! it. The intra-line diff compares atoms by text; the structural diff
+//! (`syntax/`) matches whole subtrees and decides spans on its own.
 
 use alloc::vec::Vec;
 use core::ops::Range;

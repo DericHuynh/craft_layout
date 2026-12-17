@@ -7,10 +7,17 @@
 //! shows them (deletions before additions); [`side_by_side`] pairs them
 //! into two columns. A changed line paired with its new version carries
 //! the byte ranges that changed (`intraline.rs`).
+//!
+//! A finer diff than lines can say instead what changed in each changed
+//! line ([`LineSpans`]; the structural diff, `syntax/`, does): then every
+//! changed line it answers for carries its spans, paired or not, and a line
+//! with none (only reindented, say) shows as changed with nothing marked.
+//! The rows themselves, and so the lines shown, are the same either way.
 
 use crate::atoms::Atoms;
 use crate::intern::display;
 use crate::lines::LineDiff;
+use crate::Side;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -19,16 +26,32 @@ use core::ops::Range;
 pub enum RowKind { Same, Deleted, Added }
 
 /// A row: its kind, its before and after line (places from 0), whether the
-/// line moved, and, for a changed line paired with its other version, the
-/// byte ranges of its display text that changed (`None`: unpaired, the
-/// whole line changed; or unchanged).
+/// line moved, whether it is paired with its other version (a deletion
+/// with the addition it became), and the byte ranges of its display text
+/// that changed (`None`: the whole line changed; or unchanged).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub kind: RowKind,
     pub old: Option<u32>,
     pub new: Option<u32>,
     pub moved: bool,
+    pub paired: bool,
     pub spans: Option<Vec<Range<usize>>>,
+}
+
+/// What a finer diff says about one changed line: the byte ranges of its
+/// display text that truly changed (empty: none did), and whether all it
+/// holds that is not unchanged moved.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Finer {
+    pub spans: Vec<Range<usize>>,
+    pub moved: bool,
+}
+
+/// A finer diff than lines, asked about changed lines (places from 0):
+/// `None` where it has no answer (the atoms decide).
+pub trait LineSpans {
+    fn line(&self, side: Side, line: usize) -> Option<Finer>;
 }
 
 /// A shown region: its rows, how many unchanged lines were hidden before
@@ -55,6 +78,11 @@ enum Step { Same(u32, u32), Del(u32), Add(u32) }
 /// lines with their newlines; `force` the before and after lines that must
 /// be shown.
 pub fn layout(diff: &LineDiff, lines: [&[&[u8]]; 2], context: usize, force: [&[usize]; 2], atoms: &dyn Atoms) -> Vec<Region> {
+    layout_with(diff, lines, context, force, atoms, None)
+}
+
+/// [`layout`], with a finer diff deciding each changed line's spans.
+pub fn layout_with(diff: &LineDiff, lines: [&[&[u8]]; 2], context: usize, force: [&[usize]; 2], atoms: &dyn Atoms, finer: Option<&dyn LineSpans>) -> Vec<Region> {
     // The alignment: every line once, in order, deletions before additions.
     let mut steps = Vec::with_capacity(diff.lens[0].max(diff.lens[1]) + 8);
     let (mut i, mut j) = (0u32, 0u32);
@@ -91,11 +119,12 @@ pub fn layout(diff: &LineDiff, lines: [&[&[u8]]; 2], context: usize, force: [&[u
         let start = t;
         while t < steps.len() && shown[t] { t += 1; }
         let mut rows: Vec<Row> = steps[start..t].iter().map(|&s| match s {
-            Step::Same(o, n) => Row { kind: RowKind::Same, old: Some(o), new: Some(n), moved: false, spans: None },
-            Step::Del(o) => Row { kind: RowKind::Deleted, old: Some(o), new: None, moved: diff.moved[0][o as usize], spans: None },
-            Step::Add(n) => Row { kind: RowKind::Added, old: None, new: Some(n), moved: diff.moved[1][n as usize], spans: None },
+            Step::Same(o, n) => Row { kind: RowKind::Same, old: Some(o), new: Some(n), moved: false, paired: false, spans: None },
+            Step::Del(o) => Row { kind: RowKind::Deleted, old: Some(o), new: None, moved: diff.moved[0][o as usize], paired: false, spans: None },
+            Step::Add(n) => Row { kind: RowKind::Added, old: None, new: Some(n), moved: diff.moved[1][n as usize], paired: false, spans: None },
         }).collect();
         paint(&mut rows, lines, atoms);
+        if let Some(finer) = finer { refine(&mut rows, finer); }
         let region = Region { rows, skipped, before: seen };
         let [r0, r1] = region.ranges();
         seen = [r0.end, r1.end];
@@ -123,6 +152,23 @@ fn paint(rows: &mut [Row], lines: [&[&[u8]]; 2], atoms: &dyn Atoms) {
         for (i, j, p) in crate::intraline::pair_lines(atoms, &dels, &adds) {
             rows[start + i].spans = Some(p.before);
             rows[mid + j].spans = Some(p.after);
+            rows[start + i].paired = true;
+            rows[mid + j].paired = true;
+        }
+    }
+}
+
+/// Gives each changed row the spans a finer diff has for its line.
+fn refine(rows: &mut [Row], finer: &dyn LineSpans) {
+    for row in rows {
+        let answer = match row.kind {
+            RowKind::Same => continue,
+            RowKind::Deleted => finer.line(Side::Before, row.old.unwrap() as usize),
+            RowKind::Added => finer.line(Side::After, row.new.unwrap() as usize),
+        };
+        if let Some(f) = answer {
+            row.spans = Some(f.spans);
+            row.moved |= f.moved;
         }
     }
 }
@@ -143,13 +189,13 @@ pub fn side_by_side(rows: &[Row]) -> Vec<SideRow> {
         while t < rows.len() && rows[t].kind == RowKind::Deleted { t += 1; }
         let mid = t;
         while t < rows.len() && rows[t].kind == RowKind::Added { t += 1; }
-        // Pairs are the rows with spans, in order on both sides.
+        // Pairs are the paired rows, in order on both sides.
         let dels: Vec<usize> = (start..mid).collect();
         let adds: Vec<usize> = (mid..t).collect();
         let (mut i, mut j) = (0, 0);
         while i < dels.len() || j < adds.len() {
-            let di = dels[i..].iter().position(|&r| rows[r].spans.is_some()).map_or(dels.len(), |p| i + p);
-            let aj = adds[j..].iter().position(|&r| rows[r].spans.is_some()).map_or(adds.len(), |p| j + p);
+            let di = dels[i..].iter().position(|&r| rows[r].paired).map_or(dels.len(), |p| i + p);
+            let aj = adds[j..].iter().position(|&r| rows[r].paired).map_or(adds.len(), |p| j + p);
             // Unpaired rows before the next pair, side by side.
             while i < di || j < aj {
                 out.push(SideRow { left: (i < di).then(|| dels[i]), right: (j < aj).then(|| adds[j]) });

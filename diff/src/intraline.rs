@@ -15,7 +15,7 @@ use core::ops::Range;
 /// Pairs considered at most by the dynamic program.
 const PAIRING_LIMIT: usize = 4096;
 /// Least share of bytes kept for two lines to count as one line changed.
-const MIN_SIMILAR: f32 = 0.4;
+pub(crate) const MIN_SIMILAR: f32 = 0.4;
 
 /// The changed byte ranges of two versions of a line, and the share of
 /// bytes kept (0 to 1).

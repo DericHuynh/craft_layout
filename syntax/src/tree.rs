@@ -424,6 +424,21 @@ impl<'t> Node<'t> {
     pub fn children(&self) -> Children<'t> {
         Children { tree: self.tree, kids: self.tree.arena.kids_of(self.slot), fields: self.tree.arena.fields_of(self.slot), at: self.at, i: 0 }
     }
+    /// Its children from the first that ends past byte `at` (its padding
+    /// counted as its own), found by binary search over the children's
+    /// offsets: for walking down to a byte range without visiting the
+    /// children before it.
+    pub fn children_from(&self, at: usize) -> Children<'t> {
+        let a = &self.tree.arena;
+        let kids = a.kids_of(self.slot);
+        let fields = a.fields_of(self.slot);
+        let i = kids.partition_point(|&k| {
+            let r = a.rec(k);
+            (self.at + r.offset + r.total()) as usize <= at
+        });
+        let start = kids.get(i).map_or(self.at + self.rec().total(), |&k| self.at + a.rec(k).offset);
+        Children { tree: self.tree, kids: &kids[i..], fields: &fields[i..], at: start, i: 0 }
+    }
     /// Its named children.
     pub fn named_children(&self) -> impl Iterator<Item = Node<'t>> { self.children().map(|(n, _)| n).filter(|n| n.is_named()) }
     /// Its first child under `field`.

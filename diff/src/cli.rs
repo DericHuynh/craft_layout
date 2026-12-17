@@ -9,8 +9,12 @@
 //! The second form is how git calls an external diff (`GIT_EXTERNAL_DIFF`,
 //! `diff.external`): seven arguments, nine for a rename (the eighth is the
 //! new path). Options: `--side-by-side` (`-s`), `--width N`, `--color`
-//! (`--color=always|never|auto`, `--no-color`), `-U N` (`--context N`).
-//! Colour is on by default when standard output is a terminal.
+//! (`--color=always|never|auto`, `--no-color`), `-U N` (`--context N`),
+//! `--syntax` and `--no-syntax`. Colour is on by default when standard
+//! output is a terminal. Built with the `syntax` feature, the structural
+//! diff marks the changed tokens of `.rs` and `.json` files (by the name
+//! git gives, else the after path) unless `--no-syntax`; the rows, and so
+//! the OSC 1717 records, are the same either way.
 //!
 //! With `OSC1717` naming `V1`, the output carries OSC 1717 records
 //! (`osc.rs`), each line's taken from git's own `-U0` patch of the pair.
@@ -37,7 +41,7 @@ const PROBE: &str = "CRAFT_DIFF_GIT_PROBE";
 /// Lines of context around changes.
 const CONTEXT: usize = 3;
 
-const USAGE: &str = "usage: craft-diff [--side-by-side] [--width N] [--color[=WHEN]] [-U N] BEFORE AFTER\n       craft-diff [options] PATH OLD-FILE OLD-HEX OLD-MODE NEW-FILE NEW-HEX NEW-MODE [NEW-PATH INFO]\n       craft-diff git configure [--write] [--local]\n";
+const USAGE: &str = "usage: craft-diff [--side-by-side] [--width N] [--color[=WHEN]] [-U N] [--[no-]syntax] BEFORE AFTER\n       craft-diff [options] PATH OLD-FILE OLD-HEX OLD-MODE NEW-FILE NEW-HEX NEW-MODE [NEW-PATH INFO]\n       craft-diff git configure [--write] [--local]\n";
 
 /// Runs the command with the process's arguments and environment, writes
 /// its output, and returns its exit status.
@@ -98,6 +102,8 @@ struct Job {
     header: String,
     style: Style,
     context: usize,
+    /// `--syntax` (`Some(true)`), `--no-syntax`, or by the file's name.
+    syntax: Option<bool>,
 }
 
 enum Task { Diff(Job), Configure { write: bool, local: bool }, Unmerged(OsString) }
@@ -107,6 +113,7 @@ fn parse(args: &[OsString], env: &Env) -> Result<Task, String> {
     let mut width: Option<usize> = None;
     let mut color: Option<bool> = None;
     let mut context = CONTEXT;
+    let mut syntax: Option<bool> = None;
     let mut write = false;
     let mut local = false;
     let mut pos: Vec<OsString> = Vec::new();
@@ -124,6 +131,8 @@ fn parse(args: &[OsString], env: &Env) -> Result<Task, String> {
             "--no-color" | "--color=never" => color = Some(false),
             "--color=auto" => color = None,
             "-U" | "--context" | "--unified" => context = number(it.next(), "-U")?,
+            "--syntax" => syntax = Some(true),
+            "--no-syntax" => syntax = Some(false),
             "--write" => write = true,
             "--local" => local = true,
             "-h" | "--help" => return Err("help".into()),
@@ -134,7 +143,7 @@ fn parse(args: &[OsString], env: &Env) -> Result<Task, String> {
         }
     }
     let style = Style { side_by_side: side, width: width.or(env.columns).or_else(|| if env.tty { terminal_width() } else { None }).unwrap_or(120), color: color.unwrap_or(env.tty) };
-    let job = |before: &OsString, after: &OsString, file: &OsString, header: String| Task::Diff(Job { before: before.clone(), after: after.clone(), file: file.clone(), header, style, context });
+    let job = |before: &OsString, after: &OsString, file: &OsString, header: String| Task::Diff(Job { before: before.clone(), after: after.clone(), file: file.clone(), header, style, context, syntax });
     let show = |p: &OsStr| p.to_string_lossy().into_owned();
     match pos.as_slice() {
         [g, c] if g == "git" && c == "configure" => Ok(Task::Configure { write, local }),
@@ -166,10 +175,39 @@ fn diff(job: &Job, negotiated: bool, out: &mut Output) {
     // Git's patch, when records are to be written.
     let patch = file.and_then(|_| git_patch(Path::new(&job.before), Path::new(&job.after))).and_then(|h| PatchMap::new(h, [lines[0].len(), lines[1].len()]));
     let (force_b, force_a) = patch.as_ref().map(PatchMap::changed).unwrap_or_default();
-    let regions = layout(&d, [&lines[0], &lines[1]], job.context, [&force_b, &force_a], &Words);
+    let regions = regions(job, &d, [&before, &after], [&lines[0], &lines[1]], [&force_b, &force_a], out);
     let rec = Records { file, patch: patch.as_ref() };
     render::file_header(&mut out.stdout, &job.header, &job.style, &rec);
     render::regions(&mut out.stdout, &regions, [&lines[0], &lines[1]], &job.style, &rec);
+}
+
+/// The rows: with the structural diff deciding each changed line's spans
+/// when the language is known (and `--no-syntax` is not given). Only the
+/// spans differ from the rows without it, and the moved marks.
+#[cfg(feature = "syntax")]
+fn regions(job: &Job, d: &crate::LineDiff, text: [&[u8]; 2], lines: [&[&[u8]]; 2], force: [&[usize]; 2], _out: &mut Output) -> Vec<crate::Region> {
+    use crate::syntax;
+    let lang = match job.syntax {
+        Some(false) => None,
+        _ => syntax::language_for(&job.file.to_string_lossy()).or_else(|| syntax::language_for(&job.after.to_string_lossy())),
+    };
+    let texts = (std::str::from_utf8(text[0]), std::str::from_utf8(text[1]));
+    let (Some(lang), (Ok(b), Ok(a))) = (lang, texts) else { return layout(d, lines, job.context, force, &Words) };
+    let docs = [craft_syntax::Document::parse(lang.clone(), b), craft_syntax::Document::parse(lang, a)];
+    let structure = syntax::structure(&docs[0], &docs[1], d);
+    let starts = [syntax::line_starts(text[0]), syntax::line_starts(text[1])];
+    let finer = structure.lines(text, [&starts[0], &starts[1]]);
+    // Lines are still paired by words, so the rows (and the side-by-side
+    // columns their records sit in) are exactly those without syntax.
+    crate::layout_with(d, lines, job.context, force, &Words, Some(&finer))
+}
+
+/// The rows (built without the structural diff: `--syntax` is noted and
+/// ignored).
+#[cfg(not(feature = "syntax"))]
+fn regions(job: &Job, d: &crate::LineDiff, _text: [&[u8]; 2], lines: [&[&[u8]]; 2], force: [&[usize]; 2], out: &mut Output) -> Vec<crate::Region> {
+    if job.syntax == Some(true) { out.stderr.extend_from_slice(b"craft-diff: built without the syntax feature; --syntax ignored\n"); }
+    layout(d, lines, job.context, force, &Words)
 }
 
 /// Git's `-U0` patch of two files: its hunks, or `None` when git is
