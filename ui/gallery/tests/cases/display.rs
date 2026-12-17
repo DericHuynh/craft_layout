@@ -799,6 +799,190 @@ mod table {
             s("key:Down", "Hobby is after it now").check(C::text("#Ids::Value", "On Hobby")),
         ]);
     }
+
+    /// RA Table: should support select all with Mod+A; should not select
+    /// all with Mod+A when selection mode is single
+    #[test]
+    fn ctrl_a_checks_every_row() {
+        play(Story::Table, [
+            vec![
+                s("click:Pro", "Check Pro").check(C::text("#Ids::Subject", "1 checked")),
+                s("key:ctrl-a", "Ctrl+A checks every row").check(C::text("#Ids::Subject", "4 checked")),
+                s("key:Escape", "Escape clears them").check(C::text("#Ids::Subject", "0 checked")),
+                s("click:#Arg::Checkboxes", "One row selected: the focused one"),
+                s("click:Team", "Team").check(C::text("#Ids::Value", "On Team")),
+                s("key:ctrl-a", "Ctrl+A selects no more than the one").check(C::text("#Ids::Value", "On Team")),
+            ],
+        ].concat());
+    }
+
+    /// RA Table: should prevent Esc from clearing selection if
+    /// escapeKeyBehavior is "none"
+    #[test]
+    fn escape_can_keep_the_checked_rows() {
+        play(Story::Table, [
+            vec![
+                s("click:Pro", "Check Pro").check(C::text("#Ids::Subject", "1 checked")),
+                s("key:Escape", "Escape clears it").check(C::text("#Ids::Subject", "0 checked")),
+                s("click:#Arg::EscapeKeeps", "Escape keeps the rows"),
+                s("click:Team", "Check Team").check(C::text("#Ids::Subject", "1 checked")),
+                s("key:Escape", "Escape leaves it checked").check(C::text("#Ids::Subject", "1 checked")),
+            ],
+            code_says(&[".escape(Escape::Keep)"]),
+        ].concat());
+    }
+
+    /// RA useGrid: gridFocusMode = row, cellFocusMode = child
+    #[test]
+    fn past_the_last_control_the_row_and_back() {
+        play(Story::Table, vec![
+            s("click:#Arg::Checkboxes", "No checkboxes"),
+            s("click:arrows go in", "A column of controls the arrows go into"),
+            s("click:$20", "Pro's price"),
+            s("key:Right", "Right: the notes cell's first control").check(C::focused("@Edit Pro")),
+            s("key:Right", "Its last").check(C::focused("@Details for Pro")),
+            s("key:Right", "Past it, the row").check(C::focused("@Plans")).check(C::text("#Ids::Value", "On Pro")),
+            s("key:Left", "Left from the row: the last cell's last control").check(C::focused("@Details for Pro")),
+            s("key:Left", "Its first").check(C::focused("@Edit Pro")),
+            s("key:Left", "The cell before").check(C::active("$20")),
+        ]);
+    }
+
+    /// RA useGrid: gridFocusMode = cell, cellFocusMode = child
+    #[test]
+    fn in_cell_focus_the_arrows_still_go_through_controls() {
+        play(Story::Table, vec![
+            s("click:#Arg::Checkboxes", "No checkboxes"),
+            s("click:#Arg::CellFocus", "Focus cells, never rows"),
+            s("click:arrows go in", "A column of controls the arrows go into"),
+            s("click:$20", "Pro's price"),
+            s("key:Right", "Right: the first control").check(C::focused("@Edit Pro")),
+            s("key:Right", "The next").check(C::focused("@Details for Pro")),
+            s("key:Right", "The end of the row keeps it").check(C::focused("@Details for Pro")),
+            s("key:Left", "Left goes back").check(C::focused("@Edit Pro")),
+            s("key:Down", "Down: Team's notes cell, into its controls").check(C::focused("@Edit Team")),
+        ]);
+    }
+
+    /// RA Table: cells with focusable children in arrow navigation mode >
+    /// default focusMode: ArrowRight crosses from last child to first
+    /// child of next cell, ArrowLeft reverses
+    #[test]
+    fn the_arrows_go_through_a_cells_controls() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Checkboxes", "No checkboxes"),
+                s("click:arrows go in", "A column of controls the arrows go into"),
+                s("click:$20", "Pro's price").check(C::active("$20")),
+                s("key:Right", "Right goes on into the next cell's first control").check(C::focused("@Edit Pro")),
+                s("key:Right", "Then its next").check(C::focused("@Details for Pro")),
+                s("key:Left", "Left goes back").check(C::focused("@Edit Pro")),
+                s("key:Left", "And out to the cell before").check(C::active("$20")),
+                s("key:Down", "Down to Team's price").check(C::active("$50")),
+                s("key:Right", "Into Team's controls").check(C::focused("@Edit Team")),
+            ],
+            code_says(&[".column(|c| c.view_with_row(\"Notes\""]),
+        ].concat());
+    }
+
+    /// RA Table: cells with focusable children in arrow navigation mode >
+    /// focusMode='cell' > arrow navigation with focusMode="cell": cell
+    /// element stays focused on navigate, arrows enter/exit children within
+    /// cell
+    #[test]
+    fn a_cell_that_keeps_focus_is_entered_by_right() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Checkboxes", "No checkboxes"),
+                s("click:cells keep focus", "Cells keep focus"),
+                s("click:$20", "Pro's price"),
+                s("key:Right", "Right goes to the cell, which keeps focus").check(C::focused("@Plans")).check(C::unfocused("@Edit Pro")),
+                s("key:Right", "Right goes into it").check(C::focused("@Edit Pro")),
+                s("key:Right", "And along").check(C::focused("@Details for Pro")),
+                s("key:Left", "Left goes back").check(C::focused("@Edit Pro")),
+                s("key:Left", "And out to the cell").check(C::focused("@Plans")),
+                s("key:Left", "And the cell before").check(C::active("$20")),
+            ],
+            code_says(&[".focus_children(false)"]),
+        ].concat());
+    }
+
+    /// RA Table: keyboardNavigationBehavior='tab' and textfields in row >
+    /// Tab from a focused cell moves focus to the first tabbable child;
+    /// Shift+Tab from a child returns focus to the cell; should not navigate
+    /// to next cell when arrow keys are pressed while a text input child has
+    /// focus; should not trigger typeahead when typing in a text input
+    /// child; should not trigger selection when pressing Space or Enter in a
+    /// text input child
+    #[test]
+    fn tab_goes_into_a_cells_controls() {
+        play(Story::Table, [
+            vec![
+                s("click:Tab goes in", "Tab reaches the cells' controls"),
+                s("click:Pro", "Pro").check(C::text("#Ids::Subject", "1 checked")),
+                s("key:Right", "Its next cells"),
+                s("key:Right", "On"),
+                s("key:Right", "The notes cell").check(C::focused("@Plans")),
+                s("key:Tab", "Tab goes to its first control").check(C::focused("@Pro notes")),
+                s("key:Down", "The field keeps Down").check(C::focused("@Pro notes")),
+                s("key:Left", "And Left").check(C::focused("@Pro notes")),
+                s("type:Te", "Typing writes in it, it does not find Team").check(C::focused("@Pro notes")).check(C::shows("Te")),
+                s("key:Space", "Space writes too").check(C::text("#Ids::Subject", "1 checked")),
+                s("key:Enter", "Enter selects nothing").check(C::text("#Ids::Subject", "1 checked")).check(C::focused("@Pro notes")),
+                s("key:Tab", "Tab goes to the next control").check(C::focused("@Details for Pro")),
+                s("key:shift-Tab", "Shift+Tab back").check(C::focused("@Pro notes")),
+                s("key:shift-Tab", "And to the cell").check(C::focused("@Plans")),
+                s("key:Tab", "Tab goes in again").check(C::focused("@Pro notes")),
+                s("key:Tab", "On").check(C::focused("@Details for Pro")),
+                s("key:Tab", "And from the last control out of the table").check(C::unfocused("@Details for Pro")).check(C::unfocused("@Plans")),
+            ],
+            code_says(&[".tab_keys()"]),
+        ].concat());
+    }
+
+    /// RA Table: keyboardNavigationBehavior='tab' and textfields in row >
+    /// should not trigger selection when clicking on a tabbable child
+    /// element; should still trigger selection when clicking on a row with
+    /// no tabbable children
+    #[test]
+    fn a_click_on_a_cells_control_is_the_controls() {
+        // The notes column is past a phone's edge: the phone clicks a row.
+        play_sized(Story::Table, |wide| [
+            vec![s("click:Tab goes in", "Tab reaches the cells' controls")],
+            if wide { vec![
+                s("click:@Hobby notes", "Click Hobby's field").check(C::focused("@Hobby notes")).check(C::text("#Ids::Subject", "0 checked")),
+                s("click:@Details for Team", "Click Team's button").check(C::shows("shown")).check(C::text("#Ids::Subject", "0 checked")),
+            ] } else { vec![] },
+            vec![s("click:Pro", "A click on the row's text checks it").check(C::text("#Ids::Subject", "1 checked"))],
+        ].concat());
+    }
+
+    /// RA Table: focusMode='child' > arrow navigating to a
+    /// focusMode="child" cell focuses the child directly; Shift+Tab from a
+    /// focusMode="child" child skips the cell and does not return to it;
+    /// allowsArrowNavigation allows arrow key row navigation when focused on
+    /// child
+    #[test]
+    fn with_tab_keys_a_cell_can_send_focus_straight_to_its_controls() {
+        play(Story::Table, [
+            vec![
+                s("click:#Arg::Checkboxes", "No checkboxes"),
+                s("click:Tab, straight to them", "Its cells send focus to their controls"),
+                s("click:$20", "Pro's price"),
+                s("key:Right", "Right goes straight to the first control").check(C::focused("@Pro notes")),
+                s("key:Tab", "Tab to the next").check(C::focused("@Details for Pro")),
+                s("key:Down", "Down is the button's").check(C::focused("@Details for Pro")),
+                s("key:shift-Tab", "Shift+Tab back").check(C::focused("@Pro notes")),
+                s("key:shift-Tab", "And past the cell, out of the table").check(C::unfocused("@Pro notes")).check(C::unfocused("@Plans")),
+                s("click:Tab, arrows move rows", "And the arrows move rows from them"),
+                s("click:$20", "Pro's price again"),
+                s("key:Right", "Into its controls").check(C::focused("@Pro notes")),
+                s("key:Tab", "The button"),
+                s("key:Down", "Down goes to Team's").check(C::focused("@Team notes")),
+            ],
+            code_says(&[".focus_children(true).arrows_from_controls()"]),
+        ].concat());
+    }
 }
 
 mod badge {

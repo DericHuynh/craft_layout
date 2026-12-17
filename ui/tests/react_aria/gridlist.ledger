@@ -18,7 +18,7 @@ rac/GridList.test.js::GridList > autoFocus with selectOnFocus (selectionBehavior
 rac/GridList.test.js::GridList > should support hover	n/a	hover render-state data attributes
 rac/GridList.test.js::GridList > should show hover state on draggable rows even when not selectable/actionable	n/a	hover render-state data attributes
 rac/GridList.test.js::GridList > should not show hover state when item is not interactive	n/a	hover render-state data attributes
-rac/GridList.test.js::GridList > should support focus ring	gap	missing in GridList: focus ring on the keyboard-focused row
+rac/GridList.test.js::GridList > should support focus ring	ported	gallery/tests/cases/inputs.rs::a_row_focused_by_keys_shows_a_ring
 rac/GridList.test.js::GridList > should support press state	n/a	press render-state data attributes
 rac/GridList.test.js::GridList > should not show press state when not interactive	n/a	press render-state data attributes
 rac/GridList.test.js::GridList > should support selection state with %s	ported	gallery/tests/cases/inputs.rs::checkboxes_show_and_toggle_the_selection

@@ -1581,6 +1581,19 @@ mod listbox {
         ].concat());
     }
 
+    /// RA ListBox: should support focus ring
+    #[test]
+    fn an_option_focused_by_keys_shows_a_ring() {
+        play(Story::Listbox, [
+            tab_in(),
+            vec![
+                see("Tab's focus shows a ring").check(C::ring("@Cat", true)),
+                s("key:Down", "As do the arrows'").check(C::ring("@Dog", true)),
+                s("click:Kangaroo", "A click's does not").check(C::ring("@Kangaroo", false)),
+            ],
+        ].concat());
+    }
+
     /// RA ListBox: should support grid layout; should support keyboard
     /// navigation across grid layout via the test util
     #[test]
@@ -2083,6 +2096,19 @@ mod grid_list {
                 see("Cat has focus").check(C::focused("@Cat")),
                 s("key:End", "End goes to the last").check(C::active("Snake")),
                 s("key:Up", "Up passes Panda").check(C::active("Kangaroo")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support focus ring
+    #[test]
+    fn a_row_focused_by_keys_shows_a_ring() {
+        play(Story::GridList, [
+            tab_in(),
+            vec![
+                see("Tab's focus shows a ring").check(C::ring("@Cat", true)),
+                s("key:Down", "As do the arrows'").check(C::ring("@Dog", true)),
+                s("click:Kangaroo", "A click's does not").check(C::focused("@Kangaroo")).check(C::ring("@Kangaroo", false)),
             ],
         ].concat());
     }

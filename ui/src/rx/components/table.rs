@@ -98,6 +98,12 @@ pub struct Column<'b, K: 'static, V: 'static> {
     align: Align,
     /// Its text wraps onto more lines rather than being cut off.
     wrap: bool,
+    /// Whether focus coming to one of its cells goes on to the cell's
+    /// first control (by default, unless Tab reaches the controls).
+    children: Option<bool>,
+    /// Up and Down from a control in its cells move between rows even when
+    /// Tab reaches the controls.
+    arrows: bool,
 }
 
 /// What [`Table::column`] makes a column from: it knows the table's row
@@ -106,7 +112,7 @@ pub struct Columns<'b, K, V>(core::marker::PhantomData<(&'b (), fn() -> (K, V))>
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     fn column(name: Text, text: Option<CellText<'b, K, V>>, view: Option<CellView<'b, K, V>>, natural: Option<Sorter<'b, K, V>>) -> Column<'b, K, V> {
-        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start, wrap: false }
+        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start, wrap: false, children: None, arrows: false }
     }
     /// A column named `name` whose cells are `text` of each row's value
     /// (`|_, issue| Text::data(issue.title.clone())`): a cell follows its
@@ -168,6 +174,15 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     /// column's width, rather than keeping to one line cut off with an
     /// ellipsis; a row grows to its tallest cell.
     pub fn wrap(mut self) -> Self { self.wrap = true; self }
+    /// Whether focus coming to one of its cells goes on into the cell's
+    /// first control (`true`, React Aria's `focusMode="child"`) or stays
+    /// on the cell until Right or Tab enters it (`false`, `"cell"`). By
+    /// default it goes on, unless Tab reaches the controls
+    /// ([`Table::tab_keys`]).
+    pub fn focus_children(mut self, on: bool) -> Self { self.children = Some(on); self }
+    /// With [`Table::tab_keys`], Up and Down from a control in its cells
+    /// still move between rows (React Aria's `allowsArrowNavigation`).
+    pub fn arrows_from_controls(mut self) -> Self { self.arrows = true; self }
 }
 
 type Reads<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
@@ -234,6 +249,7 @@ pub struct Table<'b, K: 'static, V: 'static> {
     dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     load_more: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    tab_keys: bool,
     style: StyleRefinement,
 }
 
@@ -251,7 +267,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
             on_activate: None, on_row_click: None, checked: None, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
             focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, page: None, mac: None,
-            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, style: StyleRefinement::default(),
+            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, style: StyleRefinement::default(),
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
@@ -319,6 +335,11 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn escape(mut self, escape: Escape) -> Self { self.escape = Some(escape); self }
     /// Laid out right to left: Left goes on along a row.
     pub fn rtl(mut self, rtl: bool) -> Self { self.rtl = rtl; self }
+    /// Tab goes from the focused cell into its controls, from one to the
+    /// next, and from the last out of the table; Shift+Tab comes back to
+    /// the cell (React Aria's `keyboardNavigationBehavior="tab"`). Else
+    /// the arrows reach a cell's controls, and Tab leaves the table.
+    pub fn tab_keys(mut self) -> Self { self.tab_keys = true; self }
     /// Typing letters does not search.
     pub fn no_typeahead(mut self) -> Self { self.typeahead = false; self }
     /// Page Up and Down move `rows` rows; by default a page of the view.
@@ -406,6 +427,10 @@ struct Shared<'b, K: 'static, V: 'static> {
     toggle: &'b dyn Fn(&mut Ui<'b>, K),
     this: Option<crate::rx::Scope<'b>>,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
+    child_modes: &'b [bool],
+    steer: &'b core::cell::Cell<Option<bool>>,
+    root_ref: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
+    set_focus: &'b dyn Fn(&mut Ui<'b>, GridKey<K>),
 }
 
 /// A cell of column `i`: its width (the least, for one that grows) and
@@ -431,7 +456,7 @@ fn check_box<'c>() -> crate::rx::Element<'c> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, dnd, loading, load_more, style: _ } = table;
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, style: _ } = table;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -457,6 +482,15 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let widths = cx.input(columns.iter().map(|c| c.width).collect::<Vec<_>>());
     let bounds: &'b [(f32, f32)] = cx.alloc(columns.iter().map(|c| (c.min, c.max)).collect::<Vec<_>>());
     let wraps: &'b [bool] = cx.alloc(columns.iter().map(|c| c.wrap).collect::<Vec<_>>());
+    // Per column: whether focus coming to a cell goes on into its controls,
+    // and whether Up and Down from a control move rows in Tab's mode.
+    let child_modes: &'b [bool] = cx.alloc(columns.iter().map(|c| c.children.unwrap_or(!tab_keys)).collect::<Vec<_>>());
+    let arrow_cols: &'b [bool] = cx.alloc(columns.iter().map(|c| c.arrows).collect::<Vec<_>>());
+    let root_ref = cx.node_ref();
+    // A key moved focus to a cell: it goes on into the cell's first
+    // control (`Some(true)`) or last (`Some(false)`) where the cell's
+    // column says so, else back to the table (an effect of the cell's).
+    let steer: &'b core::cell::Cell<Option<bool>> = cx.alloc(core::cell::Cell::new(None));
     let (names, aligns, sorters, texts, views, grows): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>) = {
         let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); out.5.push(c.grow); }
@@ -606,7 +640,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         };
         crate::rx::drag::zone(cx, cfg, w)
     });
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone });
+    let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
@@ -694,12 +729,59 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let first_text = texts.iter().position(Option::is_some);
     let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 && !loading.is_some_and(|f| f(cx)) };
 
-    let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden()
+    let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden().node_ref(root_ref)
+        // The cells' controls are reached by the keys below, not by Tab's
+        // own order: Tab leaves the table.
+        .state(State::ArrowsOnly, |_| true)
         .aria_structure_with(move |cx| { rows.follow(cx); Structure { row_count: Some(rows.len(cx) + 1), col_count: Some(columns_n + lead), ..Structure::default() } })
         .on(crate::rx::KeyDown, move |cx, event| {
             // A drag's keys first, and Enter starting one.
             if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
             let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
+            steer.set(None);
+            // A cell's controls (React Aria's grid with focusable children).
+            let root_el = cx[root_ref];
+            let inside = root_el.and_then(|r| r.focused_inside());
+            let cell_at = match focus_of(cx) { Some(GridKey::Cell(_, c)) if c < columns_n => Some(c), _ => None };
+            let cell_el = cell_at.and_then(|_| root_el.and_then(|r| r.active_item()));
+            // Tab from the cell into its controls, along them, and out.
+            if event.key == Key::Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform {
+                let back = event.modifiers.shift;
+                let (Some(cell), Some(c), Some(root)) = (cell_el, cell_at, root_el) else { return };
+                match inside {
+                    None if tab_keys && !back => if let Some(first) = super::end_control(cell, true) { first.focus(); event.stop_propagation(); },
+                    None => {}
+                    Some(_) => {
+                        if tab_keys && let Some(next) = super::next_control(cell, !back) { next.focus(); }
+                        else if back && tab_keys && !child_modes[c] { root.focus(); }
+                        else { root.tab_past(!back); }
+                        event.stop_propagation();
+                    }
+                }
+                return;
+            }
+            if let Some(now) = inside {
+                // A text field keeps its keys; another control, all but the
+                // arrows that leave it.
+                if now.edits_text() || !bare { return; }
+                let (Some(cell), Some(c), Some(root)) = (cell_el, cell_at, root_el) else { return };
+                let vertical = matches!(event.key, Key::Up | Key::Down);
+                if tab_keys && !(vertical && arrow_cols[c]) { return; }
+                let side = match event.key { Key::Right => Some(!rtl), Key::Left => Some(rtl), _ => None };
+                if let Some(on) = side {
+                    if let Some(next) = super::next_control(cell, on) { next.focus(); event.stop_propagation(); return; }
+                    // Back from its first control to a cell that keeps focus.
+                    if !on && !child_modes[c] { root.focus(); event.stop_propagation(); return; }
+                } else if !vertical { return; }
+                // On from the cell, as from the cell itself.
+            } else if bare && !tab_keys && let (Some(cell), Some(c)) = (cell_el, cell_at) && !child_modes[c]
+                && event.key == (if rtl { Key::Left } else { Key::Right })
+                && let Some(first) = super::end_control(cell, true) {
+                // Right on a cell that keeps focus goes into its controls.
+                first.focus();
+                event.stop_propagation();
+                return;
+            }
             let at = focus_of(cx).filter(|g| match g { GridKey::Column(c) => *c < columns_n, _ => g.row().is_some_and(|k| rows.place(cx, k).is_some()) });
             // Enter or Space on a sortable heading sorts by it.
             if let Some(GridKey::Column(c)) = at && bare && matches!(event.key, Key::Enter | Key::Space) {
@@ -736,6 +818,11 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             if picked != before { write(cx, &picked.unmap_keys()); }
             if let Some(g) = outcome.focus {
                 if let Some(k) = g.row() { handle.scroll_to(cx, k, crate::rx::Align::Nearest); }
+                // Into a cell: on into its first control (its last, going
+                // back) where its column says so.
+                let back = matches!(event.key, Key::Left) != rtl && matches!(event.key, Key::Left | Key::Right);
+                if matches!(g, GridKey::Cell(..)) { steer.set(Some(!back)); }
+                else if inside.is_some() && let Some(root) = root_el { root.focus(); }
                 set_focus(cx, g);
             }
             if let Some(g) = outcome.action && let Some(k) = g.row().cloned() && let Some(f) = on_activate {
@@ -764,7 +851,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 
 /// A body row, for its key.
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) -> View<'c> {
-    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone } = *s;
+    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off };
@@ -808,14 +895,32 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     }
     for i in 0..texts.len() {
         let me = GridKey::Cell(k.clone(), i);
-        let mut cell = cell_box(i, widths, aligns, grows).role(Role::Cell).text_sm()
+        let cell_ref = cx.node_ref();
+        let mut cell = cell_box(i, widths, aligns, grows).role(Role::Cell).text_sm().node_ref(cell_ref)
             .aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() })
             .aria_active_descendant({ let me = me.clone(); move |cx| focus.is(cx, &Some(me.clone())) })
-            .on(crate::rx::Click, move |cx, event| {
+            .on(crate::rx::Click, { let me = me.clone(); move |cx, event| {
                 event.stop_propagation();
+                // A click on a control in the cell is the control's.
+                if cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
                 let (g, m) = (me.clone(), event.modifiers);
                 crate::rx::enter(cx, this, move |cx| press(cx, g, m));
-            });
+            } })
+            // Focus going into a control of the cell: the cell is where focus is.
+            .on(crate::rx::FocusWithin, { let me = me.clone(); move |cx, on| if *on {
+                let g = me.clone();
+                crate::rx::enter(cx, this, move |cx| set_focus(cx, g));
+            } });
+        // A key brought focus here: on into the cell's controls, where its
+        // column says so; else back to the table from a control it left.
+        let at = me.clone();
+        cx.effect(move |cx| focus.is(cx, &Some(at.clone())) && cx[cell_ref].is_some(), move |cx, now| {
+            if !now { return; }
+            let Some(first) = steer.take() else { return };
+            let Some(el) = cx[cell_ref] else { return };
+            if child_modes[i] && let Some(c) = super::end_control(el, first) { c.focus(); return; }
+            if let Some(root) = crate::rx::outer(cx)[root_ref] && root.focused_inside().is_some() { root.focus(); }
+        });
         if let Some(f) = &texts[i] {
             // Following this row's entry alone.
             let k = k.clone();

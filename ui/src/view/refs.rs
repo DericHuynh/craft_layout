@@ -73,6 +73,21 @@ impl ElementRef {
         }).flatten()
     }
 
+    /// Focus the Tab stop just before this element (`forward` false), or
+    /// the first after everything in it: Tab leaving a composite from a
+    /// control inside it. Whether there was one.
+    pub fn tab_past(&self, forward: bool) -> bool {
+        let target = graph::with(|graph| {
+            let (order, _) = graph.tab_order_from(None);
+            let at = order.iter().position(|&el| el == self.0)?;
+            // On round the order, as Tab wraps.
+            let outside = |el: &El| !graph.contains(self.0, *el);
+            if forward { order[at + 1..].iter().chain(&order[..at]).copied().find(outside) } else { order[..at].iter().rev().chain(order[at + 1..].iter().rev()).copied().find(outside) }
+        }).flatten();
+        if let Some(target) = target { crate::events::focus(Some(target)); }
+        target.is_some()
+    }
+
     /// Whether `other` is this element or inside it.
     pub fn contains(&self, other: ElementRef) -> bool {
         graph::with(|graph| graph.contains(self.0, other.0)).unwrap_or(false)

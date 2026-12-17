@@ -525,6 +525,18 @@ pub enum StoryMsg {
     #[text("drag into folders")] ArgMoveInto,
     #[text("On {0}")] OnRow(String),
     #[text("On no row")] OnNoRow,
+    #[text("Notes")] NotesCol,
+    #[text("{0} notes")] NotesFor(String),
+    #[text("Details for {0}")] DetailsFor(String),
+    #[text("Edit {0}")] EditFor(String),
+    #[text("shown")] DetailsShown,
+    #[text("cell controls")] ArgCellControls,
+    #[text("none")] ControlsNone,
+    #[text("arrows go in")] ControlsArrows,
+    #[text("cells keep focus")] ControlsCell,
+    #[text("Tab goes in")] ControlsTab,
+    #[text("Tab, straight to them")] ControlsTabChild,
+    #[text("Tab, arrows move rows")] ControlsTabArrows,
     #[text("Word wrap")] WordWrap,
     #[text("Sort by")] SortBy,
     #[text("Name")] SortName,
@@ -791,7 +803,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, Removable, OnRelease, AllowsEmpty, Closing }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls }
 
 impl Names<kind::Id> for Arg {}
 
@@ -818,6 +830,7 @@ impl Arg {
             Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
             Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,
             Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
+            Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections, Arg::CellControls => M::ArgCellControls,
         }
     }
 }

@@ -315,6 +315,16 @@ pub(crate) fn around_controls(item: crate::view::ElementRef, on: bool) -> Option
     Some(next.checked_sub(1).map(|i| usable[i]))
 }
 
+/// The control inside `item` after the focused one (before it, with
+/// `on` false), if any: Tab or an arrow along a cell's controls.
+pub(crate) fn next_control(item: crate::view::ElementRef, on: bool) -> Option<crate::view::ElementRef> {
+    let (stops, here) = item.focus_stops();
+    let usable: Vec<crate::view::ElementRef> = stops.iter().filter(|(_, usable)| *usable).map(|(el, _)| *el).collect();
+    let here = stops[here?].0;
+    let at = usable.iter().position(|el| *el == here)?;
+    if on { usable.get(at + 1).copied() } else { at.checked_sub(1).map(|i| usable[i]) }
+}
+
 /// The first (or last) control inside `item` that takes focus.
 pub(crate) fn end_control(item: crate::view::ElementRef, first: bool) -> Option<crate::view::ElementRef> {
     let (stops, _) = item.focus_stops();

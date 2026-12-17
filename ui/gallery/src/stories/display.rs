@@ -1,5 +1,6 @@
 //! The display stories.
 
+use craft_ui::rx::IntoView;
 use alloc::format;
 use alloc::string::String;
 use craft_ui::prelude::*;
@@ -347,18 +348,39 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let drag = cx.input(false);
     let ranks = cx.input(alloc::vec![1u32, 2, 3, 4]);
     let ordered = cx.sort_by(plans, move |cx, p: &Plan| cx[ranks].iter().position(|id| *id == p.id));
-    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag]);
+    // A column of controls: a note field and a button in each cell.
+    let controls = cx.input(0u8);
+    let keep = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag)| {
+        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep)| {
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
             table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
                 .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
                 .column(move |c| { let c = c.text(M::BestForCol, |_, p: &Plan| Text::data(p.best_for)).width(px(96.0)).flex(1.0); if wrap { c.wrap() } else { c } })
                 .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(64.0)).align(Align::End).sort_by_key(|p: &Plan| p.price))
                 .rtl(rtl);
+            if controls > 0 {
+                table = table.column(move |c| {
+                    let c = c.view_with_row(M::NotesCol, move |cx, _, row| {
+                        let id = *row.key();
+                        let name = String::from(PLANS.iter().find(|p| p.id == id).map_or("", |p| p.name));
+                        let notes = cx.input(String::new());
+                        let open = cx.input(false);
+                        rx::row().gap_1().items_center()
+                            .child(if controls <= 2 { Button::new(M::EditFor(name.clone())).ghost().on_click(move |cx| cx[open] = true).into_view() } else { TextInput::new(notes).label(M::NotesFor(name.clone())).w(px(96.0)).into_view() })
+                            .child(Button::new(M::DetailsFor(name.clone())).ghost().on_click(move |cx| cx[open] = true))
+                            .child(rx::show(move |cx| cx[open]).then(move |_| rx::div().text_xs().child(rx::label(M::DetailsShown)).into()))
+                            .into()
+                    }).width(px(260.0));
+                    match controls { 2 => c.focus_children(false), 4 => c.focus_children(true), 5 => c.focus_children(true).arrows_from_controls(), _ => c }
+                });
+                if controls >= 3 { table = table.tab_keys(); }
+            }
             if checkboxes { table = table.checked(checked); }
             if cells { table = table.focus_mode(FocusMode::Cell); }
             if disabled { table = table.disabled(|_, k| *k == 4); }
+            if keep { table = table.escape(craft_ui::rx::collection::Escape::Keep); }
             if drag {
                 table = table.on_reorder(move |cx, e| { let next = e.apply(&cx[ranks]); cx[ranks] = next; });
             }
@@ -369,6 +391,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             Some(p) => M::OnRow(String::from(p.name)),
             None => M::OnNoRow,
         })))
+
         .into();
     let code = cx.derive(move |cx| {
         let mut code = format!(
@@ -381,12 +404,20 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
         if cx[rtl] { code += "\n    .rtl(true)"; }
         if cx[disabled] { code += "\n    .disabled(|_, plan| *plan == ENTERPRISE)"; }
+        if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
         if cx[drag] { code += "\n    .on_reorder(|cx, e| cx[ranks] = e.apply(&cx[ranks]))"; }
+        if cx[controls] > 0 {
+            code += "\n    .column(|c| c.view_with_row(\"Notes\", |cx, _, row| notes_and_details(cx, row))";
+            code += ["", "", ".focus_children(false)", "", ".focus_children(true)", ".focus_children(true).arrows_from_controls()"][cx[controls] as usize];
+            code += ")";
+            if cx[controls] >= 3 { code += "\n    .tab_keys()"; }
+        }
         code
     });
     Parts { canvas, code, controls: alloc::vec![
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
-        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder),
+        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps),
+        choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
     ] }
 }
 

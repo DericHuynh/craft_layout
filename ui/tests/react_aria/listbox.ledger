@@ -22,7 +22,7 @@ rac/ListBox.test.js::ListBox > should support autoFocus	gap	untested: a listbox 
 rac/ListBox.test.js::ListBox > should support hover	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
 rac/ListBox.test.js::ListBox > should show hover state on draggable options even when not selectable/actionable	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
 rac/ListBox.test.js::ListBox > should not show hover state when item is not interactive	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
-rac/ListBox.test.js::ListBox > should support focus ring	gap	untested: the keyboard-focused option shows a focus ring, a pointer-focused one does not
+rac/ListBox.test.js::ListBox > should support focus ring	ported	gallery/tests/cases/inputs.rs::an_option_focused_by_keys_shows_a_ring
 rac/ListBox.test.js::ListBox > should support press state	n/a	press render-state data attributes
 rac/ListBox.test.js::ListBox > should not show press state when not interactive	n/a	press render-state data attributes
 rac/ListBox.test.js::ListBox > should support selection state	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected

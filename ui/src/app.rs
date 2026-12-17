@@ -289,9 +289,19 @@ impl Harness {
                         && inside(graph, node.element)
                 })
                 .map(|node| (Some(node.element), node.bounds)),
-            Target::Named(name) => graph.accessibility().into_iter()
-                .find(|node| node.name == *name && inside(graph, node.element))
-                .map(|node| (Some(node.element), node.bounds)),
+            // The first so named; or, when that takes no focus, a control
+            // inside it named the same (a cell named by its one button:
+            // the button).
+            Target::Named(name) => {
+                let all = graph.accessibility();
+                let mut matches = all.iter().filter(|node| node.name == *name && inside(graph, node.element));
+                let first = matches.next()?;
+                let takes = |el| graph.data(el).is_some_and(|d| d.focusable);
+                let pick = if takes(first.element) { first } else {
+                    matches.filter(|node| takes(node.element) && graph.path(node.element).contains(&first.element)).last().unwrap_or(first)
+                };
+                Some((Some(pick.element), pick.bounds))
+            }
             Target::Text(text) => {
                 let mut best: Option<(f32, graph::El, Bounds)> = None;
                 for el in graph.all() {
