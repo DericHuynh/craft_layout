@@ -127,15 +127,17 @@ pub(super) const CONTEXT_MENU: Spec = Spec {
 
 fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<M>);
+    let mac = super::mac_keys(cx);
     let item = move |label: M, icon: IconName| { let pick = label.clone(); MenuItem::new(label).icon(icon).on_click(move |cx| cx[chosen] = Some(pick.clone())) };
     let canvas = rx::column().gap_3().items_start()
         .child(ContextMenu::new().id(Ids::Subject)
-            .child(rx::div().p_6().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::RightClickHere)))
+            // A card that takes focus, so its menu opens from the keyboard too.
+            .child(rx::div().role(craft_ui::a11y::Role::Button).aria_haspopup(craft_ui::a11y::Popup::Menu).aria_label(M::RightClickHere).focusable().p_6().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::RightClickHere)))
             .menu(move |menu| menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy)).separator().entry(item(M::DeleteIt, IconName::Trash).destructive())))
         .child(said(move |cx| match &cx[chosen] { Some(m) => M::Chosen(craft_ui::strings::text(m)), None => M::NothingChosen }))
         .into();
     let code = cx.derive(|_| String::from("ContextMenu::new()\n    .child(card)\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\"))\n        .entry(MenuItem::new(\"Duplicate\"))\n        .separator()\n        .entry(MenuItem::new(\"Delete\").destructive()))"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(mac, Arg::Mac)] }
 }
 
 pub(super) const COMMAND: Spec = Spec {

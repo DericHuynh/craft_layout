@@ -3,9 +3,9 @@ label/useField.test.js::useField > should return props for description and error
 label/useField.test.js::useField > should not return an id for description and error message if they are not passed in	n/a	DOM ids
 label/useField.test.js::useField > can render and label both the description and error message at the same time	gap	missing: a field's error text is not the control's description (craft_ui announces it live and marks the control invalid, tests/form_options.rs)
 label/useLabel.test.js::useLabel hook > should return props for visible label	ported	tests/gk_elements_e.rs::a_field_publishes_its_label_as_the_ambient_name
-label/useLabel.test.js::useLabel hook > should combine aria-labelledby if visible label is also provided	gap	missing: a name joined from a visible label and another element (aria-labelledby); craft_ui's nearer name replaces the outer one
-label/useLabel.test.js::useLabel hook > should combine aria-labelledby if visible label and aria-label is also provided	gap	missing: a name joined from a visible label and another element (aria-labelledby); craft_ui's nearer name replaces the outer one
+label/useLabel.test.js::useLabel hook > should combine aria-labelledby if visible label is also provided	ported	gallery/tests/cases/inputs.rs::named_by_a_heading_and_its_label
+label/useLabel.test.js::useLabel hook > should combine aria-labelledby if visible label and aria-label is also provided	ported	gallery/tests/cases/inputs.rs::named_by_a_heading_and_its_label
 label/useLabel.test.js::useLabel hook > should work without a visisble label	ported	tests/kit.rs::at_rest_it_shows_the_value_with_its_digits
-label/useLabel.test.js::useLabel hook > should work without a visible label and both aria-label and aria-labelledby	gap	missing: a name joined from a visible label and another element (aria-labelledby); craft_ui's nearer name replaces the outer one
+label/useLabel.test.js::useLabel hook > should work without a visible label and both aria-label and aria-labelledby	ported	gallery/tests/cases/inputs.rs::named_by_a_heading_and_its_label
 label/useLabel.test.js::useLabel hook > should warn if no visible label or aria labels are provided	ported	tests/gkfix_a11y.rs::the_name_rule_covers_the_roles_that_are_nothing_without_one
 label/useLabel.test.js::useLabel hook > should not return a `for` attribute when the label element type is not <label>	n/a	DOM label for attribute

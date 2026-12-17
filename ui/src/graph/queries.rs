@@ -296,14 +296,18 @@ impl Graph<'_> {
 
 
 
-    /// Whether Enter (and, with `space`, Space) activates `el` as a click:
-    /// buttons, checkboxes and switches; links on Enter only.
+    /// Whether Enter (or, with `space`, Space) activates `el` as a click:
+    /// buttons and items on either; links on Enter only; checkboxes,
+    /// switches and radios on Space only.
     pub(crate) fn activates(&self, el: El, space: bool) -> bool {
         use crate::a11y::Role;
         let role = self.data(el).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).and_then(|semantics| semantics.role);
         match role {
-            Some(Role::Button | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem) => true,
+            Some(Role::Button | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem) => true,
             Some(Role::Link) => !space,
+            // Space toggles a box, a switch or a radio; Enter is the
+            // form's, as a native one's (its implicit submission).
+            Some(Role::Checkbox | Role::Switch | Role::Radio) => space,
             _ => false,
         }
     }

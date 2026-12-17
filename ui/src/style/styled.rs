@@ -92,6 +92,18 @@ pub trait Styled: Sized {
     /// The stacking order among siblings: higher draws on top.
     #[inline(always)]
     fn z_order(self, z: i32) -> Self { self.op(Op::Z(z)) }
+    /// Read by assistive technology but not drawn (React Aria's
+    /// `VisuallyHidden`, CSS's "screen reader only"): one pixel, clipped
+    /// and transparent, its words still in the accessibility tree.
+    fn visually_hidden(self) -> Self {
+        self.op(Op::Width(Length::Px(1.0))).op(Op::Height(Length::Px(1.0))).op(Op::Clip(true)).op(Op::Opacity(0.0))
+    }
+    /// Visually hidden until it, or something in it, has focus, then
+    /// drawn as it is: a "skip to content" link (React Aria's
+    /// `VisuallyHidden isFocusable`).
+    fn visually_hidden_until_focus(self) -> Self {
+        self.visually_hidden().when(crate::a11y::State::FocusWithin, |s| s.op(Op::Width(Length::Auto)).op(Op::Height(Length::Auto)).op(Op::Clip(false)).op(Op::Opacity(1.0)))
+    }
     /// Take pointer events `px` logical pixels past the painted shape on
     /// every side (React Native's `hitSlop`): a small control's touch
     /// target grows without changing how it looks or lays out. Rounded

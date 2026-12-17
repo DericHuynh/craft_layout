@@ -39,6 +39,8 @@ struct Options<'b> {
     /// Its hint, read after its name (else the placeholder's, when it has
     /// a label of its own).
     description: Option<crate::rx::Text>,
+    /// The element whose words come before its name (`aria-labelledby`).
+    labelled_by: Option<crate::name::NameId>,
     /// Its text can be selected and copied, not edited, while this holds.
     read_only: Option<crate::rx::components::Prop<'b, bool>>,
     /// Bare text, without a field's frame (`selectable_text`).
@@ -191,6 +193,9 @@ impl<'b> TextInput<'b> {
     pub fn spellcheck(mut self, on: bool) -> Self { self.options.spellcheck = Some(on); self }
     /// Whether it says yet when its value is not accepted.
     pub(crate) fn has_invalid(&self) -> bool { self.options.invalid.is_some() }
+    /// Named first by the words of the element with id `key` (a section's
+    /// heading), then by its own label (`aria-labelledby`).
+    pub fn labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.options.labelled_by = Some(crate::name::intern(&key)); self }
     /// Runs `f` on Enter in the field: a form's submit.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).
@@ -1075,6 +1080,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             }).place(crate::rx::At::overlay(|at| at)));
     }
     if let Some(name) = name { root = root.aria_label(name.clone()); }
+    if let Some(by) = options.labelled_by { root.semantics_part().declared.labelled_by = Some(by); }
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.
     let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));

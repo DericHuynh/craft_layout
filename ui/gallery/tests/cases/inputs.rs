@@ -24,6 +24,49 @@ mod switch {
             code_says(&["cx.input(false)"]),
         ].concat());
     }
+
+    /// RAC Switch: should support read only state
+    #[test]
+    fn read_only_it_stays() {
+        play(Story::Switch, [
+            vec![
+                s("click:#Arg::ReadOnly", "Make it read only").check(C::says("Wi-Fi", "read only")),
+                s("click:#Ids::Subject", "A press: still on, but focused").check(C::checked("Wi-Fi", true)).check(C::focused("#Ids::Subject")),
+                s("key:Space", "Space: still on").check(C::checked("Wi-Fi", true)),
+            ],
+            code_says(&[".read_only(|_| true)"]),
+        ].concat());
+    }
+
+    /// RAC Switch: should support implicit form submission from a focused
+    /// switch on Enter
+    #[test]
+    fn enter_submits_its_form() {
+        play(Story::Switch, vec![
+            s("click:#Ids::Subject", "Focus it: off now").check(C::checked("Wi-Fi", false)),
+            s("key:Enter", "Enter submits, and leaves it off").check(C::text("#Ids::Count", "Submitted 1 times")).check(C::checked("Wi-Fi", false)),
+        ]);
+    }
+
+    /// RAC Switch: should support required state
+    #[test]
+    fn required_and_invalid() {
+        play(Story::Switch, vec![
+            see("Neither").check(C::never_says("Wi-Fi", "required")).check(C::never_says("Wi-Fi", "invalid")),
+            s("click:#Arg::Required", "Required").check(C::says("Wi-Fi", "required")),
+            s("click:#Arg::Invalid", "Invalid").check(C::says("Wi-Fi", "invalid")),
+        ]);
+    }
+
+    /// RAC Switch: should support description, and follow its changes
+    #[test]
+    fn its_description_is_read() {
+        play(Story::Switch, vec![
+            see("No description").check(C::never_says("Wi-Fi", "described")),
+            s("click:#Arg::Description", "Describe it").check(C::says("Wi-Fi", "described \"Uses more battery.\"")).check(C::shows("Uses more battery.")),
+            s("click:#Arg::Description", "Take it away").check(C::never_says("Wi-Fi", "described")),
+        ]);
+    }
 }
 
 mod checkbox {
@@ -56,6 +99,53 @@ mod checkbox {
             vec![s("click:#Arg::Mixed", "Show it mixed").check(C::checked("#Arg::Mixed", true))],
             code_says(&[".indeterminate("]),
         ].concat());
+    }
+
+    /// RAC Checkbox: should support read only state
+    #[test]
+    fn read_only_it_stays() {
+        play(Story::Checkbox, [
+            vec![
+                s("click:#Arg::ReadOnly", "Make it read only").check(C::says("I agree to the terms", "read only")),
+                s("click:I agree to the terms", "A press: unchecked still").check(C::checked("I agree to the terms", false)).check(C::focused("#Ids::Subject")),
+                s("key:Space", "Space: unchecked still").check(C::checked("I agree to the terms", false)),
+                s("click:#Arg::ReadOnly", "Not read only"),
+                s("click:I agree to the terms", "Now a press checks it").check(C::checked("I agree to the terms", true)),
+            ],
+            code_says(&["cx.input(true)"]),
+        ].concat());
+    }
+
+    /// RAC Checkbox: should support implicit form submission from a
+    /// focused checkbox on Enter
+    #[test]
+    fn enter_submits_its_form() {
+        play(Story::Checkbox, vec![
+            s("click:I agree to the terms", "Check it"),
+            s("key:Enter", "Enter submits, and leaves it checked").check(C::text("#Ids::Count", "Submitted 1 times")).check(C::checked("I agree to the terms", true)),
+            s("key:Space", "Space still toggles").check(C::checked("I agree to the terms", false)).check(C::text("#Ids::Count", "Submitted 1 times")),
+        ]);
+    }
+
+    /// RAC Checkbox: should support invalid and required state
+    #[test]
+    fn required_and_invalid() {
+        play(Story::Checkbox, vec![
+            see("Neither").check(C::never_says("I agree to the terms", "required")).check(C::never_says("I agree to the terms", "invalid")),
+            s("click:#Arg::Required", "Required").check(C::says("I agree to the terms", "required")),
+            s("click:#Arg::Invalid", "Invalid").check(C::says("I agree to the terms", "invalid")),
+            s("click:#Arg::Invalid", "Valid again").check(C::never_says("I agree to the terms", "invalid")),
+        ]);
+    }
+
+    /// RAC Checkbox: should support description, and follow its changes
+    #[test]
+    fn its_description_is_read() {
+        play(Story::Checkbox, vec![
+            see("No description").check(C::never_says("I agree to the terms", "described")),
+            s("click:#Arg::Description", "Describe it").check(C::says("I agree to the terms", "described \"You can read them any time.\"")).check(C::shows("You can read them any time.")),
+            s("click:#Arg::Description", "Take it away").check(C::never_says("I agree to the terms", "described")).check(C::hides("You can read them any time.")),
+        ]);
     }
 }
 
@@ -140,6 +230,31 @@ mod rating {
 
 mod text_field {
     use super::*;
+
+    /// RA useLabel: should combine aria-labelledby if visible label is
+    /// also provided (the other element's words, then its own label)
+    #[test]
+    fn named_by_a_heading_and_its_label() {
+        play(Story::TextField, [
+            vec![
+                see("Named by its label").check(C::aria("textbox \"Text field\"")),
+                s("click:#Arg::LabelledBy", "Named by the heading too").check(C::aria("textbox \"Billing Text field\"")),
+            ],
+            code_says(&[".labelled_by("]),
+        ].concat());
+    }
+
+    /// RA useFocusVisibleListener: emits on modality change (text input):
+    /// keys typed after a click make focus visible; a press makes it not
+    #[test]
+    fn typing_shows_the_ring_a_click_hides_it() {
+        play(Story::TextField, vec![
+            s("click:#Ids::Subject", "Click into the field: no ring").check(C::focused("#Ids::Subject")).check(C::ring("#Ids::Subject", false)),
+            s("key:a", "A key: the keyboard is in use, a ring").check(C::ring("#Ids::Subject", true)),
+            s("key:Escape", "Escape keeps it").check(C::ring("#Ids::Subject", true)),
+            s("click:#Ids::Subject", "A click: no ring again").check(C::ring("#Ids::Subject", false)),
+        ]);
+    }
 
     /// A finger's selection: a long press takes a word, the bar of actions
     /// cuts it, a tap elsewhere puts the handles away
@@ -510,6 +625,48 @@ mod radio_group {
             code_says(&[".horizontal()", "Dir::Rtl"]),
         ].concat());
     }
+
+    /// RAC RadioGroup: should not change the selection with arrow keys
+    /// when read only
+    #[test]
+    fn read_only_the_arrows_only_move() {
+        play(Story::RadioGroup, [
+            vec![
+                s("click:#Arg::ReadOnly", "Make it read only").check(C::says("#Ids::Subject", "read only")),
+                s("click:Enterprise", "A press does not choose").check(C::checked("Free", true)).check(C::focused("@Enterprise")),
+                s("key:Up", "Up moves focus, not the choice").check(C::focused("@Free")).check(C::checked("Free", true)),
+            ],
+            code_says(&[".read_only(|_| true)"]),
+        ].concat());
+    }
+
+    /// RAC RadioGroup: should support implicit form submission from a
+    /// focused radio on Enter
+    #[test]
+    fn enter_submits_its_form() {
+        play(Story::RadioGroup, vec![
+            s("click:Enterprise", "Choose Enterprise"),
+            s("key:Enter", "Enter submits").check(C::text("#Ids::Count", "Submitted 1 times")).check(C::checked("Enterprise", true)),
+        ]);
+    }
+
+    /// RAC RadioGroup: should support invalid and required state
+    #[test]
+    fn required_and_invalid() {
+        play(Story::RadioGroup, vec![
+            see("Neither").check(C::never_says("#Ids::Subject", "required")).check(C::never_says("#Ids::Subject", "invalid")),
+            s("click:#Arg::Required", "Required").check(C::says("#Ids::Subject", "required")),
+            s("click:#Arg::Invalid", "Invalid").check(C::says("#Ids::Subject", "invalid")),
+        ]);
+    }
+
+    /// RAC RadioGroup: supports help text
+    #[test]
+    fn its_help_text_is_read() {
+        play(Story::RadioGroup, vec![
+            s("click:#Arg::Description", "Describe it").check(C::says("#Ids::Subject", "described \"You can change plans later.\"")).check(C::shows("You can change plans later.")),
+        ]);
+    }
 }
 
 mod fieldset {
@@ -535,6 +692,29 @@ mod fieldset {
             ],
             code_says(&[".disabled(|_| true)"]),
         ].concat());
+    }
+
+    /// RAC CheckboxGroup: should support read only state
+    #[test]
+    fn read_only_together() {
+        play(Story::Fieldset, [
+            vec![
+                s("click:#Arg::ReadOnly", "Make the group read only").check(C::says("Notifications", "read only")).check(C::says("Email", "read only")).check(C::says("Text message", "read only")),
+                s("click:Email", "Its boxes don't change").check(C::checked("Email", true)),
+                s("click:Text message", "Not this one either").check(C::checked("Text message", false)),
+            ],
+            code_says(&[".read_only(|_| true)"]),
+        ].concat());
+    }
+
+    /// RAC CheckboxGroup: should support required and validation state
+    #[test]
+    fn required_and_invalid_together() {
+        play(Story::Fieldset, vec![
+            see("A group named by its legend, its help text read").check(C::aria("group \"Notifications\"")).check(C::says("Notifications", "described \"Where we reach you about your account.\"")),
+            s("click:#Arg::Required", "Required").check(C::says("Notifications", "required")),
+            s("click:Email", "Leave none chosen: invalid").check(C::says("Notifications", "invalid")),
+        ]);
     }
 }
 

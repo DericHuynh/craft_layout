@@ -95,7 +95,7 @@ fn kbd<'b>(k: Kbd, from_scope: Option<Size>) -> View<'b> {
 
 /// A line between content, horizontal unless `vertical`, optionally
 /// labeled, after the kit's `Separator`.
-pub struct Separator { label: Option<crate::rx::Text>, vertical: bool, dashed: bool, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Separator { label: Option<crate::rx::Text>, vertical: bool, dashed: bool, decorative: bool, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Separator {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -103,11 +103,14 @@ impl Styled for Separator {
 
 impl Separator {
     /// A horizontal line.
-    pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, id: None, style: StyleRefinement::default() } }
+    pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, decorative: false, id: None, style: StyleRefinement::default() } }
     /// A vertical line.
     pub fn vertical() -> Self { Separator { vertical: true, ..Self::horizontal() } }
     /// A dashed line instead of a solid one.
     pub fn dashed(mut self) -> Self { self.dashed = true; self }
+    /// Only drawn: no separator to assistive technology (ARIA
+    /// `presentation`), where the line is decoration.
+    pub fn decorative(mut self) -> Self { self.decorative = true; self }
 }
 
 impl<'b> From<Separator> for View<'b> {
@@ -130,9 +133,14 @@ impl<'b> From<Separator> for View<'b> {
                 if s.vertical { line } else { line.w_full() }
             }
         };
-        // A separator to assistive technology (ARIA `separator`), not a
-        // stray box.
-        root = root.role(crate::a11y::Role::Separator);
+        // A separator to assistive technology (ARIA `separator`, which
+        // way it runs), not a stray box; or, decorative, nothing.
+        if s.decorative {
+            root = root.role(crate::a11y::Role::Presentation);
+        } else {
+            root = root.role(crate::a11y::Role::Separator);
+            if s.vertical { root = root.aria_orientation(crate::a11y::Orientation::Vertical); }
+        }
         root.id = s.id;
         root.style.refine(&s.style);
         root.into()
@@ -381,7 +389,17 @@ impl<'b> From<Alert<'b>> for View<'b> {
 
 /// A link, after the kit's `Link`: opens its address (a checked
 /// [`crate::url::Url`]), or runs a handler.
-pub struct Link<'b> { text: crate::rx::Text, href: Option<crate::url::Url<'b>>, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, style: StyleRefinement }
+pub struct Link<'b> {
+    text: crate::rx::Text,
+    href: Option<crate::url::Url<'b>>,
+    on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    /// Disabled while it holds: shown dimmed, out of Tab's order, and a
+    /// press does nothing.
+    disabled: Option<alloc::rc::Rc<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    /// The current page's link while it holds (`aria-current="page"`).
+    current: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    style: StyleRefinement,
+}
 
 impl Styled for Link<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -389,19 +407,30 @@ impl Styled for Link<'_> {
 
 impl<'b> Link<'b> {
     /// A link showing `text`.
-    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Link { text: text.into(), href: None, on_click: None, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Link { text: text.into(), href: None, on_click: None, disabled: None, current: None, style: StyleRefinement::default() } }
     /// The address the link opens.
     pub fn href(mut self, href: crate::url::Url<'b>) -> Self { self.href = Some(href); self }
     /// Runs `f` when the link is clicked.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
+    /// Disabled while `f` holds: dimmed, skipped by Tab, and it neither
+    /// opens nor runs anything.
+    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(alloc::rc::Rc::new(f)); self }
+    /// The link to the page shown while `f` holds (`aria-current="page"`).
+    pub fn current(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.current = Some(Box::new(f)); self }
 }
 
 impl<'b> From<Link<'b>> for View<'b> {
     fn from(l: Link<'b>) -> View<'b> {
-        let Link { text, href, on_click, style } = l;
+        let Link { text, href, on_click, disabled, current, style } = l;
         let mut root = div().role(Role::Link).focusable().w_fit().h_fit().look(&kit::<crate::looks::Link>(&())).child(text.element());
         if let Some(href) = &href { root = root.href(&href.text()); }
+        if let Some(off) = disabled.clone() {
+            let dim = off.clone();
+            root = root.state(crate::a11y::State::Disabled, move |cx| off(cx)).style_with(move |cx, s| if dim(cx) { s.opacity(0.5) } else { s });
+        }
+        if let Some(current) = current { root = root.state(crate::a11y::State::Current, move |cx| current(cx)); }
         root = root.on(crate::rx::Click, move |cx, _| {
+            if disabled.as_ref().is_some_and(|off| off(cx)) { return; }
             if let Some(href) = &href { crate::platform::platform().open_url(href); }
             if let Some(f) = &on_click { f(cx); }
         });

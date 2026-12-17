@@ -365,6 +365,11 @@ impl Id {
         names
     }
 
+    /// The last segment, whatever its type.
+    pub(crate) fn last_name(self) -> NameId {
+        self.node().1
+    }
+
     /// The last segment, if it is a `K`.
     pub fn last<K: Names<kind::Id>>(self) -> Option<K> {
         name_as::<K>(self.node().1)

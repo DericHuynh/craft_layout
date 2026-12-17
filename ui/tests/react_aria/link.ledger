@@ -1,11 +1,11 @@
 link/useLink.test.js::useLink > handles defaults	ported	tests/kit.rs::links_are_reached_and_opened_by_keyboard
 link/useLink.test.js::useLink > handles custom element type	ported	tests/kit.rs::links_are_reached_and_opened_by_keyboard
-link/useLink.test.js::useLink > handles isDisabled	gap	missing: a disabled link (exposed disabled, out of the tab order, does not navigate); craft_ui's Link has no disabled state
+link/useLink.test.js::useLink > handles isDisabled	ported	gallery/tests/cases/navigation.rs::a_disabled_link_does_nothing
 rac/Link.test.js::Link > should render a link with default class	n/a	class names, DOM props, render functions and slots
 rac/Link.test.js::Link > should render a link with custom class	n/a	class names, DOM props, render functions and slots
 rac/Link.test.js::Link > should support DOM props	n/a	class names, DOM props, render functions and slots
 rac/Link.test.js::Link > should support id prop	n/a	DOM id
-rac/Link.test.js::Link > should support accessibility props	gap	missing: a link marked as the current page (aria-current="page"); craft_ui has no current state
+rac/Link.test.js::Link > should support accessibility props	ported	gallery/tests/cases/navigation.rs::the_current_page_link_says_so
 rac/Link.test.js::Link > should support render props	n/a	render props
 rac/Link.test.js::Link > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/Link.test.js::Link > should support custom render function without href	n/a	class names, DOM props, render functions and slots
@@ -14,6 +14,6 @@ rac/Link.test.js::Link > should render a link with <a> element	n/a	DOM element c
 rac/Link.test.js::Link > should support hover	n/a	hover render-state data attribute
 rac/Link.test.js::Link > should support focus ring	ported	gallery/tests/cases/navigation.rs::the_keyboard_rings_it
 rac/Link.test.js::Link > should support press state	n/a	press render-state data attributes
-rac/Link.test.js::Link > should support disabled state	gap	missing: a disabled link (exposed disabled, out of the tab order, does not navigate); craft_ui's Link has no disabled state
+rac/Link.test.js::Link > should support disabled state	ported	gallery/tests/cases/navigation.rs::a_disabled_link_does_nothing
 rac/Link.test.js::Link > should work with RouterProvider	ported	tests/kit.rs::pointer_runs_injected_open_strategy_and_activation_once
-rac/Link.test.js::Link > should not navigate if disabled	gap	missing: a disabled link (exposed disabled, out of the tab order, does not navigate); craft_ui's Link has no disabled state
+rac/Link.test.js::Link > should not navigate if disabled	ported	gallery/tests/cases/navigation.rs::a_disabled_link_does_nothing

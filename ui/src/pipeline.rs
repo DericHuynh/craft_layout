@@ -51,6 +51,17 @@ pub fn settle() {
 
 /// Phase 1.
 fn focus() {
+    // An element that mounted asking for focus takes it.
+    if let Some(el) = graph::with(|graph| graph.focus.auto_focus.take().filter(|&el| graph.data(el).is_some())).flatten() {
+        crate::events::focus_with(Some(el), true);
+    }
+    // The focused control turned disabled loses focus, as a disabled
+    // control does in the DOM (React Aria's `onBlur`); a busy one (a
+    // pending button) keeps it, and so does an item of a composite (a
+    // menu's, a list's), which the arrows still move on from.
+    let off = graph::with(|graph| graph.focus.focused.is_some_and(|el| graph.data(el).is_some_and(|d| d.state & graph::BUSY == 0
+        && d.extra().and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.disabled && s.role.is_some_and(|r| r.operated_by_keyboard()))))).unwrap_or(false);
+    if off { crate::events::focus_with(None, false); }
     // Focus that was inside an overlay which closed goes back to what
     // opened it.
     if let Some((el, visible)) = graph::with(|graph| graph.focus.focus_return.take()).flatten() {

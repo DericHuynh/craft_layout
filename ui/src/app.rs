@@ -1148,6 +1148,12 @@ impl crate::input::Host for Harness {
             }
             Input::Cancel => events::pointer_cancel(),
             Input::Repeat(key, modifiers) => events::key_repeat(key, modifiers),
+            Input::Composing(key, modifiers) => events::key_composing(key, modifiers),
+            Input::Contact(w, h) => events::set_contact(w, h),
+            Input::TouchMove(target) => {
+                let (x, y) = at(self, &target)?;
+                events::touch_move(x, y, crate::tasks::now());
+            }
             Input::Window(active) => { crate::rx::set_window_active(active); settle(); }
             Input::Blur => { events::focus_with(None, false); settle(); }
             Input::Release => {

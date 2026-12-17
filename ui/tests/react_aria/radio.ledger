@@ -15,12 +15,12 @@ rac/RadioGroup.test.js::%s [each] > should support selected state	ported	tests/k
 rac/RadioGroup.test.js::%s [each] > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::a_held_arrow_goes_on
 rac/RadioGroup.test.js::%s [each] > should notify an ancestor form onChange when a radio is clicked	n/a	HTML form change events
 rac/RadioGroup.test.js::%s [each] > should notify an ancestor form onChange when the selection moves with arrow keys	n/a	HTML form change events
-rac/RadioGroup.test.js::%s [each] > should not change the selection with arrow keys when read only	gap	missing: a read-only radio group (arrows move focus but do not change the choice)
-rac/RadioGroup.test.js::%s [each] > should support read only state	gap	missing: aria-readonly on a read-only radio group
-rac/RadioGroup.test.js::%s [each] > should support invalid state	gap	untested: an invalid radio group exposes aria-invalid
-rac/RadioGroup.test.js::%s [each] > should support required state	gap	untested: a required radio group exposes aria-required
+rac/RadioGroup.test.js::%s [each] > should not change the selection with arrow keys when read only	ported	gallery/tests/cases/inputs.rs::read_only_the_arrows_only_move
+rac/RadioGroup.test.js::%s [each] > should support read only state	ported	gallery/tests/cases/inputs.rs::read_only_the_arrows_only_move
+rac/RadioGroup.test.js::%s [each] > should support invalid state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
+rac/RadioGroup.test.js::%s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
 rac/RadioGroup.test.js::%s [each] > should support orientation	ported	gallery/tests/cases/inputs.rs::across_and_right_to_left
-rac/RadioGroup.test.js::%s [each] > supports help text	gap	missing: help text linked to a radio group as its description
+rac/RadioGroup.test.js::%s [each] > supports help text	ported	gallery/tests/cases/inputs.rs::its_help_text_is_read
 rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab	ported	tests/kit.rs::a_group_has_one_tab_stop_and_arrows_move_focus
 rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab in Dialog	gap	untested: Tab inside a dialog stops only at a radio group's chosen radio
 rac/RadioGroup.test.js::%s [each] > should support aria-describedby on a radio	gap	untested: a radio's own description reaches assistive technology
@@ -37,4 +37,4 @@ rac/RadioGroup.test.js::%s [each] > should support form prop	n/a	HTML form attri
 rac/RadioGroup.test.js::%s [each] > should update the name of the radios when the name prop changes	n/a	HTML form attribute and name
 rac/RadioGroup.test.js::%s [each] > should not trigger onBlur/onFocus on sequential presses of a Radio	n/a	React focus callbacks
 rac/RadioGroup.test.js::%s [each] > should trigger onBlur when moving focus between different Radio buttons	n/a	React focus callbacks
-rac/RadioGroup.test.js::%s [each] > should support implicit form submission from a focused radio on Enter	gap	untested: Enter on a radio in a form submits the form (implicit submission)
+rac/RadioGroup.test.js::%s [each] > should support implicit form submission from a focused radio on Enter	ported	gallery/tests/cases/inputs.rs::enter_submits_its_form

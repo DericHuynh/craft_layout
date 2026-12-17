@@ -95,6 +95,10 @@ pub struct Shortcut {
     command: bool,
     /// It runs again while its key is held (auto-repeat).
     repeats: bool,
+    /// It runs while an input method is composing.
+    composes: bool,
+    /// Only where the primary modifier is Command (Apple platforms).
+    apple: bool,
 }
 
 /// Why text is not a shortcut.
@@ -126,7 +130,7 @@ impl core::hash::Hash for Shortcut {
 impl Shortcut {
     /// `key` alone.
     pub const fn new(key: Key) -> Self {
-        Shortcut { key, primary: false, shift: false, alt: false, control: false, command: false, repeats: false }
+        Shortcut { key, primary: false, shift: false, alt: false, control: false, command: false, repeats: false, composes: false, apple: false }
     }
 
     /// `key` with the primary modifier (Command on macOS, Control elsewhere).
@@ -167,6 +171,23 @@ impl Shortcut {
 
     /// Whether it runs again while its key is held ([`repeating`](Self::repeating)).
     pub const fn repeats(&self) -> bool { self.repeats }
+
+    /// Runs even while an input method is composing text (its key is
+    /// otherwise the input method's).
+    pub const fn while_composing(mut self) -> Self {
+        self.composes = true;
+        self
+    }
+
+    /// Whether it runs while an input method composes ([`while_composing`](Self::while_composing)).
+    pub const fn composes(&self) -> bool { self.composes }
+
+    /// Only on platforms whose primary modifier is Command (macOS, iOS):
+    /// a key that means something else elsewhere.
+    pub const fn apple_only(mut self) -> Self {
+        self.apple = true;
+        self
+    }
 
     /// The key pressed, without its modifiers.
     pub const fn key(&self) -> &Key {
@@ -235,7 +256,7 @@ impl Shortcut {
             (true, false) => (self.command, true),
             (false, _) => (self.command, self.control),
         };
-        same_key(&self.key, key) && modifiers.shift == self.shift && modifiers.alt == self.alt && modifiers.control == control && modifiers.platform == command
+        (!self.apple || primary_is_command) && same_key(&self.key, key) && modifiers.shift == self.shift && modifiers.alt == self.alt && modifiers.control == control && modifiers.platform == command
     }
 
     /// The shortcut as the platform writes it: key-cap symbols on Apple
@@ -458,6 +479,9 @@ impl Keymap {
         bindings.push(kit(Shortcut::new(Key::End), KitAction::Last));
         bindings.push(kit(Shortcut::new(Key::ContextMenu), KitAction::ContextMenu));
         bindings.push(kit(Shortcut::new(Key::F(10)).shift(), KitAction::ContextMenu));
+        // Control+Enter on macOS, where Shift+F10 is unusual (React Aria's
+        // `useContextMenu`); elsewhere it is free for the app.
+        bindings.push(kit(Shortcut::new(Key::Enter).control().apple_only(), KitAction::ContextMenu));
         bindings.push(kit(Shortcut::new(Key::F(6)), KitAction::NextLandmark));
         bindings.push(kit(Shortcut::new(Key::F(6)).shift(), KitAction::PreviousLandmark));
         bindings.push(kit(Shortcut::new(Key::F(6)).alt(), KitAction::MainLandmark));

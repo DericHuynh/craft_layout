@@ -176,6 +176,12 @@ pub enum Input<'a> {
     Cancel,
     /// A key held down repeating, with modifiers held.
     Repeat(Key, Modifiers),
+    /// A key down while an input method composes text.
+    Composing(Key, Modifiers),
+    /// The pointer's contact area for what follows, width and height.
+    Contact(f32, f32),
+    /// The finger held moves to the element at a target.
+    TouchMove(Target<'a>),
     /// The window is deactivated (`false`: another tab or window is
     /// in front) or activated again.
     Window(bool),
@@ -286,7 +292,10 @@ impl<'a> Input<'a> {
 ///   `touch-drag:TARGET:DX,DY`, `touch-hold:TARGET` (resting until
 ///   `release`); the mouse's held: `press:TARGET`; the press held lifted
 ///   off a target's edge, `lift-near:TARGET`, or taken away, `cancel`;
-/// - `key-repeat:NAME`, a held key repeating; `deactivate` and `activate`,
+/// - `key-repeat:NAME`, a held key repeating; `key-composing:NAME`, a key
+///   an input method composes with; `contact:W,H`, the pointer's contact
+///   area; `touch-move:TARGET`, the finger held moving there;
+///   `deactivate` and `activate`,
 ///   the window; `blur`, focus leaving the app;
 /// - a drag between targets: `drag:FROM -> TO`, `TO @top` or `TO @bottom`
 ///   for its edge, `long-press-drag:FROM -> TO` by a finger, `drag-hold:FROM -> TO`
@@ -306,10 +315,15 @@ impl<'a> Input<'a> {
             "right-click" => Input::RightClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
             "type" => Input::Type(Cow::Borrowed(rest)),
-            "key" | "key-repeat" => {
+            "key" | "key-repeat" | "key-composing" => {
                 let (key, modifiers) = key(rest).ok_or_else(|| format!("unknown key {rest:?}"))?;
-                if verb == "key" { Input::Press(key, modifiers) } else { Input::Repeat(key, modifiers) }
+                match verb { "key" => Input::Press(key, modifiers), "key-repeat" => Input::Repeat(key, modifiers), _ => Input::Composing(key, modifiers) }
             }
+            "contact" => {
+                let (w, h) = rest.split_once(',').ok_or("contact:W,H")?;
+                Input::Contact(w.parse().map_err(|_| "contact:W,H")?, h.parse().map_err(|_| "contact:W,H")?)
+            }
+            "touch-move" => Input::TouchMove(target(rest)),
             "press" => Input::Hold(target(rest)),
             "touch-hold" => Input::TouchHold(target(rest)),
             "lift-near" => Input::LiftNear(target(rest)),
@@ -494,8 +508,10 @@ impl fmt::Display for Input<'_> {
                 f.write_str("hover:")?;
                 target(f, at)
             }
-            Input::Press(key, modifiers) | Input::Repeat(key, modifiers) => {
-                f.write_str(if matches!(self, Input::Repeat(..)) { "key-repeat:" } else { "key:" })?;
+            Input::Contact(w, h) => write!(f, "contact:{w},{h}"),
+            Input::TouchMove(at) => { f.write_str("touch-move:")?; target(f, at) }
+            Input::Press(key, modifiers) | Input::Repeat(key, modifiers) | Input::Composing(key, modifiers) => {
+                f.write_str(match self { Input::Repeat(..) => "key-repeat:", Input::Composing(..) => "key-composing:", _ => "key:" })?;
                 for (held, name) in [(modifiers.platform, "cmd-"), (modifiers.control, "ctrl-"), (modifiers.alt, "alt-"), (modifiers.shift, "shift-")] {
                     if held {
                         f.write_str(name)?;
@@ -602,7 +618,7 @@ mod tests {
 
     #[test]
     fn inputs_read_and_write_their_text_form() {
-        for text in ["press:Save", "touch-hold:Save", "lift-near:Save", "cancel", "key-repeat:Down", "deactivate", "activate", "blur", "click:#Page::Tasks", "hover:Save", "click:12,30", "key:shift-Tab", "key:F2", "key:ctrl-s", "type:Hello", "scroll:#Ids::List:400", "wait:250", "resize:800x600", "right-click:5,6"] {
+        for text in ["press:Save", "touch-hold:Save", "key-composing:a", "contact:20,20", "touch-move:Save", "lift-near:Save", "cancel", "key-repeat:Down", "deactivate", "activate", "blur", "click:#Page::Tasks", "hover:Save", "click:12,30", "key:shift-Tab", "key:F2", "key:ctrl-s", "type:Hello", "scroll:#Ids::List:400", "wait:250", "resize:800x600", "right-click:5,6"] {
             let input = Input::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
             assert_eq!(input.to_string(), text, "{input:?}");
         }

@@ -313,6 +313,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 }).unwrap_or((false, false));
                 if has { for handler in &bound.focus { handler(true); } }
                 if within { for handler in &bound.focus_within { handler(true); } }
+                if bound.auto_focus { graph::with(|graph| graph.focus.auto_focus = Some(el)); }
                 // The graph owns the table: it holds only handler ids.
                 let table = graph::Held::Owned(alloc::rc::Rc::new(bound));
                 graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().handlers = Some(table) });

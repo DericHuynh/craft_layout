@@ -91,6 +91,8 @@ pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) 
         3 => app.pointer_leave(),
         4 => app.pointer_move_held(x, y, false, modifiers),
         5 => app.pointer_cancel(),
+        // The contact area (`x` wide, `y` high) of the presses that follow.
+        6 => app.pointer_contact(x, y),
         _ => app.pointer_up(x, y, button, modifiers),
     });
 }
@@ -109,8 +111,8 @@ pub fn wheel(x: f32, y: f32, dx: f32, dy: f32, modifier_bits: u32) {
 /// Modifier bit 16 marks a held key's auto-repeat.
 pub fn key_down(code: u32, modifier_bits: u32) {
     if let Some(key) = key(code) {
-        let repeat = modifier_bits & 16 != 0;
-        with_app(|app| if repeat { app.key_repeat(key, modifiers(modifier_bits)) } else { app.key_down(key, modifiers(modifier_bits)) });
+        let (repeat, composing) = (modifier_bits & 16 != 0, modifier_bits & 32 != 0);
+        with_app(|app| if composing { app.key_composing(key, modifiers(modifier_bits)) } else if repeat { app.key_repeat(key, modifiers(modifier_bits)) } else { app.key_down(key, modifiers(modifier_bits)) });
     }
 }
 

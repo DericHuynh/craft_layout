@@ -39,7 +39,7 @@ macro_rules! stories {
 }
 
 stories! {
-    Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
+    Button => actions::BUTTON, Shortcuts => actions::SHORTCUTS, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
     Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, GridList => inputs::GRID_LIST, CodeEditor => inputs::CODE_EDITOR,
@@ -646,6 +646,25 @@ pub enum StoryMsg {
     #[text("keeps focus")] ArgKeepsFocus,
     #[text("cancel on exit")] ArgCancelOnExit,
     #[text("Presses: {0}")] PressedTimes(u64),
+    #[text("Keyboard shortcuts")] ShortcutsStory,
+    #[text("Keys bound in one part of the app: while focus is inside it, the shortcut runs its action. The primary modifier is Command on a Mac and Control elsewhere; a held key repeats only a shortcut that asks, and an input method's keys run only those that ask.")] ShortcutsAbout,
+    #[text("Keyboard area")] KeyArea,
+    #[text("Focus here and press the keys")] FocusAndPress,
+    #[text("Ran {0} times")] RanTimes(u64),
+    #[text("Submitted {0} times")] Submitted(u64),
+    #[text("Mac keys")] ArgMac,
+    #[text("repeats")] ArgRepeats,
+    #[text("while composing")] ArgComposing,
+    #[text("disable once pressed")] ArgDisableOnPress,
+    #[text("auto focus")] ArgAutoFocus,
+    #[text("only the main landmark")] ArgOnlyMain,
+    #[text("decorative")] ArgDecorative,
+    #[text("invalid")] ArgInvalid,
+    #[text("named by a heading too")] ArgLabelledBy,
+    #[text("Billing")] Billing,
+    #[text("Uses more battery.")] WifiHint,
+    #[text("You can read them any time.")] AgreeHint,
+    #[text("You can change plans later.")] PlanHint,
     #[text("Presses: {0}, Shift held")] PressedWithShift(u64),
     #[text("Long presses: {0}")] LongPressedTimes(u64),
     #[text("Long press for more ways to save")] LongPressHint,
@@ -670,6 +689,7 @@ pub enum StoryMsg {
     #[text("Next landmark")] NextLandmark,
     #[text("Previous landmark")] PreviousLandmark,
     #[text("Main landmark")] MainLandmark,
+    #[text("Skip to content")] SkipToContent,
     #[text("Focus group")] FocusGroupStory,
     #[text("Controls the arrow keys move focus between, by the app's own keys: on, back, to the first and the last, round or not, past what Tab skips or not.")] FocusGroupAbout,
     #[text("One")] ItemOne,
@@ -721,14 +741,14 @@ struct Spec {
 /// `Value`, what it reports; `Count`, a second thing it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, Value, Count, Control }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, Value, Count, Control, Group }
 
 impl Names<kind::Id> for Ids {}
 
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy }
 
 impl Names<kind::Id> for Arg {}
 
@@ -754,6 +774,7 @@ impl Arg {
             Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto, Arg::Search => M::ArgSearch,
             Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
             Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,
+            Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
         }
     }
 }
@@ -781,6 +802,29 @@ fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg,
     let mut tabs = rx::components::TabBar::new(value).pill().wrap().id(arg);
     for (i, option) in options.iter().enumerate() { tabs = tabs.tab(i as u8, option.clone()); }
     (arg, tabs.into())
+}
+
+/// Whether the story's keys are a Mac's (the primary modifier Command):
+/// a control's cell, given back to the host when the story goes.
+/// `view` in a form whose submit counts: Enter that nothing inside used
+/// (in a field, or on a box, a switch or a radio) submits it.
+pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) -> rx::View<'b> {
+    let sent = cx.input(0u64);
+    rx::column().gap_3().items_start().on(rx::Submit, move |cx, _| cx[sent] += 1)
+        .child(view)
+        .child(rx::div().id(Ids::Count).text_xs().text_color(craft_ui::theme::colors().muted_foreground).child(rx::text(move |cx| M::Submitted(cx[sent]))))
+        .into()
+}
+
+pub(super) fn mac_keys<'b>(cx: &mut rx::Ui<'b>) -> rx::Input<'b, bool> {
+    struct HostKeys;
+    impl Drop for HostKeys {
+        fn drop(&mut self) { craft_ui::env::set(craft_ui::env::PrimaryIsCommand, None); }
+    }
+    let mac = cx.input(false);
+    cx.effect(move |cx| cx[mac], |_, mac| craft_ui::env::set(craft_ui::env::PrimaryIsCommand, Some(mac)));
+    cx.alloc(HostKeys);
+    mac
 }
 
 fn text_arg<'b>(value: rx::Input<'b, String>, arg: Arg) -> (Arg, rx::View<'b>) {

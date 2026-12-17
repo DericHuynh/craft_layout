@@ -1,2 +1,2 @@
-visually-hidden/VisuallyHidden.test.tsx::VisuallyHidden > hides element	gap	missing: content exposed to assistive technology but not drawn (visually hidden text)
-visually-hidden/VisuallyHidden.test.tsx::VisuallyHidden > unhides element if focused and isFocusable	gap	missing: visually hidden content that shows while it has focus (a skip link)
+visually-hidden/VisuallyHidden.test.tsx::VisuallyHidden > hides element	ported	gallery/tests/cases/navigation.rs::a_skip_link_shows_only_while_focused
+visually-hidden/VisuallyHidden.test.tsx::VisuallyHidden > unhides element if focused and isFocusable	ported	gallery/tests/cases/navigation.rs::a_skip_link_shows_only_while_focused

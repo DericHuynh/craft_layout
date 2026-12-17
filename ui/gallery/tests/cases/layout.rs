@@ -116,7 +116,7 @@ mod control_sizes {
         play(Story::ControlSizes, vec![
             s("click:Large", "Make the row large").check(C::selected("Large")),
             s("click:I agree to the terms", "Tick the checkbox").check(C::checked("I agree to the terms", true)),
-            s("click:Italic", "Choose in the group").check(C::selected("Italic")),
+            s("click:Italic", "Choose in the group").check(C::checked("Italic", true)),
             s("click:Activity", "Choose a tab").check(C::selected("Activity")),
         ]);
     }

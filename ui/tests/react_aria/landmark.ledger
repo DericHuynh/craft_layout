@@ -22,7 +22,7 @@ landmark/useLandmark.test.tsx::LandmarkManager > Should navigate to a landmark t
 landmark/useLandmark.test.tsx::LandmarkManager > Should navigate to a landmark that has been added as a parent to an existing landmark.	ported	gallery/tests/cases/navigation.rs::a_landmark_around_another
 landmark/useLandmark.test.tsx::LandmarkManager > can alt+F6 to main landmark	ported	gallery/tests/cases/navigation.rs::alt_f6_goes_to_the_main_landmark
 landmark/useLandmark.test.tsx::LandmarkManager > alt+F6 does nothing if no main landmark	ported	gallery/tests/cases/navigation.rs::alt_f6_goes_to_the_main_landmark
-landmark/useLandmark.test.tsx::LandmarkManager > can alt+F6 to main landmark if main is the only landmark	gap	missing: Alt+F6 focuses main when it is the only landmark
+landmark/useLandmark.test.tsx::LandmarkManager > can alt+F6 to main landmark if main is the only landmark	ported	gallery/tests/cases/navigation.rs::alt_f6_with_the_main_landmark_alone
 landmark/useLandmark.test.tsx::LandmarkManager > landmark has tabIndex="-1" when focused	n/a	DOM tabIndex juggling for focusing a container
 landmark/useLandmark.test.tsx::LandmarkManager > cannot focus landmark with mouse	ported	gallery/tests/cases/navigation.rs::a_click_does_not_focus_a_landmark
 landmark/useLandmark.test.tsx::LandmarkManager > focuses the landmark again after toggling browser tabs	ported	gallery/tests/cases/navigation.rs::the_landmark_keeps_focus_while_the_window_is_away

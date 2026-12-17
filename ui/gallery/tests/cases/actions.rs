@@ -258,6 +258,96 @@ mod button {
         ]);
     }
 
+    /// RA useFocus: should fire onBlur when a focused element is disabled;
+    /// useFocusWithin: should fire onBlur when a focused element is
+    /// disabled
+    #[test]
+    fn a_focused_button_disabled_loses_focus() {
+        play(Story::Button, [
+            vec![
+                s("click:#Arg::DisableOnPress", "Disable it once pressed").check(C::checked("#Arg::DisableOnPress", true)),
+                s("press:@Save changes", "Press it and hold: it has focus").check(C::focused(B)).check(C::within("#Ids::Group", true)),
+                s("release", "Let go: pressed, it turns disabled and loses focus").check(C::says("Save changes", "disabled")).check(C::unfocused(B)).check(C::within("#Ids::Group", false)),
+            ],
+            code_says(&["cx[disabled] = true"]),
+        ].concat());
+    }
+
+    /// RA Focusable: supports autoFocus
+    #[test]
+    fn a_button_that_takes_focus_as_it_shows() {
+        play(Story::Button, [
+            vec![
+                see("It does not take focus").check(C::unfocused(B)),
+                s("click:#Arg::AutoFocus", "Make it take focus as it shows: it does, with a ring").check(C::focused(B)).check(C::ring(B, true)),
+            ],
+            code_says(&[".auto_focus()"]),
+        ].concat());
+    }
+
+    /// RA usePress: keyboard events: should handle when focus moves between
+    /// keydown and keyup (each key press ends its press)
+    #[test]
+    fn each_key_press_ends_its_press() {
+        play(Story::Button, vec![
+            s("click:@Save changes", "Press it").check(C::text("#Ids::Value", "Presses: 1")),
+            s("key:Space", "Space presses it, and the press ends").check(C::text("#Ids::Value", "Presses: 2")).check(C::pressed(B, false)),
+            s("key:Space", "Again").check(C::text("#Ids::Value", "Presses: 3")).check(C::pressed(B, false)),
+        ]);
+    }
+
+    /// RA usePress: touch events: should fire press change events when
+    /// moving touch outside target
+    #[test]
+    fn the_press_follows_a_finger_out_and_back() {
+        play(Story::Button, vec![
+            s("touch-hold:@Save changes", "A finger on it").check(C::pressed(B, true)),
+            s("touch-move:#Ids::Count", "Slide off it, where nothing scrolls: not pressed").check(C::pressed(B, false)),
+            s("touch-move:@Save changes", "Back on it: pressed").check(C::pressed(B, true)),
+            s("release", "Lift it on it: it presses").check(C::text("#Ids::Value", "Presses: 1")),
+            s("touch-hold:@Save changes", "Again"),
+            s("touch-move:#Ids::Count", "Slide off"),
+            s("release", "Lift it off: no press").check(C::text("#Ids::Value", "Presses: 1")),
+        ]);
+    }
+
+    /// RA usePress: touch events: should cancel press when moving outside
+    /// and the shouldCancelOnPointerExit option is set
+    #[test]
+    fn a_finger_that_leaves_ends_the_press() {
+        play(Story::Button, vec![
+            s("click:#Arg::CancelOnExit", "End the press when it leaves"),
+            s("touch-hold:@Save changes", "A finger on it").check(C::pressed(B, true)),
+            s("touch-move:#Ids::Count", "Slide off").check(C::pressed(B, false)),
+            s("touch-move:@Save changes", "Back on: the press is over").check(C::pressed(B, false)),
+            s("release", "Lift it: no press").check(C::text("#Ids::Value", "Presses: 0")),
+        ]);
+    }
+
+    /// RA usePress: touch events: should not cancel press after scroll
+    /// events in unrelated scrollable regions
+    #[test]
+    fn scrolling_elsewhere_keeps_the_press() {
+        play(Story::Button, vec![
+            s("touch-hold:@Save changes", "A finger on it").check(C::pressed(B, true)),
+            s("scroll:#Arg::Label:40", "Something else scrolls"),
+            s("lift-near:@Save changes", "Lift it: it presses").check(C::text("#Ids::Value", "Presses: 1")),
+        ]);
+    }
+
+    /// RA usePress: pointer events: should fire press event when pointerup
+    /// close to the target (the pointer's contact area still over it)
+    #[test]
+    fn a_release_whose_contact_still_covers_it_presses() {
+        play(Story::Button, vec![
+            s("press:@Save changes", "A mouse presses it"),
+            s("lift-near:@Save changes", "And lets go just off it: no press").check(C::text("#Ids::Value", "Presses: 0")),
+            s("contact:20,20", "A pen, its tip 20 pixels across"),
+            s("press:@Save changes", "Presses it"),
+            s("lift-near:@Save changes", "And lifts just off it: its tip still covers it, so it presses").check(C::text("#Ids::Value", "Presses: 1")),
+        ]);
+    }
+
     /// RAC Button: should support accessibility props (aria-current)
     #[test]
     fn the_current_button() {
@@ -283,6 +373,133 @@ mod button {
             s("key:Enter", "Enter: nothing").check(C::text("#Ids::Value", "Presses: 1")),
             s("key:Space", "Nor Space").check(C::text("#Ids::Value", "Presses: 1")),
         ]);
+    }
+}
+
+mod shortcuts {
+    //! React Aria's `useKeyboard` shortcuts, as an element's own keys.
+    use super::*;
+
+
+    /// The keys to bind: the field emptied and `keys` typed.
+    fn keys(select_all: &'static str, keys: &'static str) -> Vec<Step> {
+        vec![s("click:#Arg::Keys", "Into the keys"), s(select_all, "Select them"), s(keys, "Type the shortcut")]
+    }
+
+    /// RA useKeyboard: shortcuts: ignores repeated keydown events by
+    /// default (allowRepeats: false); handles repeated keydown events when
+    /// allowRepeats is true
+    #[test]
+    fn a_held_key_repeats_only_when_asked() {
+        play(Story::Shortcuts, [
+            vec![
+                s("click:@Keyboard area", "Focus the area"),
+                s("key:ctrl-s", "Control+S runs it").check(C::text("#Ids::Value", "Ran 1 times")),
+                s("key-repeat:ctrl-s", "Held, it does not run again").check(C::text("#Ids::Value", "Ran 1 times")),
+                s("click:#Arg::Repeats", "Let it repeat"),
+                s("click:@Keyboard area", "Back to the area"),
+                s("key-repeat:ctrl-s", "Held, it runs again").check(C::text("#Ids::Value", "Ran 2 times")),
+            ],
+            code_says(&[".repeating()"]),
+        ].concat());
+    }
+
+    /// RA useKeyboard: shortcuts: ignores composing keydown events by
+    /// default (allowComposing: false); handles composing keydown events
+    /// when allowComposing is true
+    #[test]
+    fn an_input_methods_keys_run_only_what_asks() {
+        play(Story::Shortcuts, [
+            vec![
+                s("click:@Keyboard area", "Focus the area"),
+                s("key-composing:ctrl-s", "Composing: the input method's, it does not run").check(C::text("#Ids::Value", "Ran 0 times")),
+                s("click:#Arg::Composing", "Let it run while composing"),
+                s("click:@Keyboard area", "Back to the area"),
+                s("key-composing:ctrl-s", "Now it runs").check(C::text("#Ids::Value", "Ran 1 times")),
+            ],
+            code_says(&[".while_composing()"]),
+        ].concat());
+    }
+
+    /// RA useKeyboard: shortcuts: Mac (Mod = Meta): plain key ignores meta
+    #[test]
+    fn a_plain_key_is_not_one_with_command() {
+        play(Story::Shortcuts, [
+            vec![s("click:#Arg::Keys", "Into the keys"), s("key:ctrl-a", "Select them"), s("type:s", "Bind the plain S")],
+            vec![
+                s("click:#Arg::Mac", "Mac keys"),
+                s("click:@Keyboard area", "Focus the area"),
+                s("key:cmd-s", "Command+S: not the plain S").check(C::text("#Ids::Value", "Ran 0 times")),
+                s("key:s", "S runs it").check(C::text(AREA_VALUE, "Ran 1 times")),
+            ],
+        ].concat());
+    }
+
+    const AREA_VALUE: &str = "#Ids::Value";
+
+    /// RA useKeyboard: shortcuts: Mac (Mod = Meta): Control+Shift distinct
+    /// from Mod+Shift
+    #[test]
+    fn control_is_not_command_on_a_mac() {
+        play(Story::Shortcuts, [
+            keys("key:ctrl-a", "type:mod-shift-a"),
+            vec![
+                s("click:#Arg::Mac", "Mac keys"),
+                s("click:@Keyboard area", "Focus the area"),
+                s("key:cmd-shift-a", "Command+Shift+A is Mod+Shift+A").check(C::text(AREA_VALUE, "Ran 1 times")),
+                s("key:ctrl-shift-a", "Control+Shift+A is not").check(C::text(AREA_VALUE, "Ran 1 times")),
+            ],
+            keys("key:cmd-a", "type:ctrl-shift-a"),
+            vec![
+                s("click:@Keyboard area", "Back to the area"),
+                s("key:ctrl-shift-a", "Control+Shift+A runs the Control one").check(C::text(AREA_VALUE, "Ran 2 times")),
+                s("key:cmd-shift-a", "Command+Shift+A does not").check(C::text(AREA_VALUE, "Ran 2 times")),
+            ],
+        ].concat());
+    }
+
+    /// RA useKeyboard: shortcuts: Mac (Mod = Meta): Meta+Control+Alt
+    /// combination
+    #[test]
+    fn three_modifiers_match_exactly() {
+        play(Story::Shortcuts, [
+            keys("key:ctrl-a", "type:cmd-ctrl-alt-z"),
+            vec![
+                s("click:#Arg::Mac", "Mac keys"),
+                s("click:@Keyboard area", "Focus the area"),
+                s("key:cmd-ctrl-alt-z", "All three and Z").check(C::text(AREA_VALUE, "Ran 1 times")),
+                s("key:cmd-ctrl-z", "Two of them: no").check(C::text(AREA_VALUE, "Ran 1 times")),
+            ],
+        ].concat());
+    }
+
+    /// RA useKeyboard: shortcuts: Mac (Mod = Meta): Shift+Alt and key
+    /// aliases
+    #[test]
+    fn shift_alt_and_a_key_by_another_name() {
+        play(Story::Shortcuts, [
+            keys("key:ctrl-a", "type:shift-alt-down"),
+            vec![
+                s("click:#Arg::Mac", "Mac keys"),
+                s("click:@Keyboard area", "Focus the area"),
+                s("key:shift-alt-Down", "Shift+Option+Down, written \"down\"").check(C::text(AREA_VALUE, "Ran 1 times")),
+            ],
+        ].concat());
+    }
+
+    /// RA useKeyboard: shortcuts: Mac (Mod = Meta): Mod+Shift+a matches
+    /// only that binding, not Mod+a
+    #[test]
+    fn shift_makes_another_shortcut() {
+        play(Story::Shortcuts, [
+            keys("key:ctrl-a", "type:mod-a"),
+            vec![
+                s("click:#Arg::Mac", "Mac keys"),
+                s("click:@Keyboard area", "Focus the area"),
+                s("key:cmd-shift-a", "Command+Shift+A is not Mod+A").check(C::text(AREA_VALUE, "Ran 0 times")),
+                s("key:cmd-a", "Command+A is").check(C::text(AREA_VALUE, "Ran 1 times")),
+            ],
+        ].concat());
     }
 }
 
@@ -412,7 +629,7 @@ mod toggle_group {
     fn any_number() {
         play(Story::ToggleGroup, vec![
             see("Nothing is on").check(C::text("#Ids::Subject", "Plain")),
-            s("click:@Bold", "Turn bold on").check(C::selected("Bold")).check(C::text("#Ids::Subject", "Bold")),
+            s("click:@Bold", "Turn bold on").check(C::checked("Bold", true)).check(C::text("#Ids::Subject", "Bold")),
             s("click:@Underline", "And underline").check(C::text("#Ids::Subject", "Bold, Underline")),
             s("click:@Italic", "And italic: kept in the buttons' order").check(C::text("#Ids::Subject", "Bold, Italic, Underline")),
             s("click:@Bold", "Turn bold off again").check(C::text("#Ids::Subject", "Italic, Underline")),
@@ -425,7 +642,7 @@ mod toggle_group {
         play(Story::ToggleGroup, [
             vec![
                 s("click:One", "Choose one at a time").check(C::selected("One")).check(C::text("#Ids::Subject", "Bold")),
-                s("click:@Italic", "Choose italic").check(C::selected("Italic")).check(C::text("#Ids::Subject", "Italic")),
+                s("click:@Italic", "Choose italic").check(C::checked("Italic", true)).check(C::text("#Ids::Subject", "Italic")),
                 s("click:@Underline", "Choose underline: italic goes").check(C::text("#Ids::Subject", "Underline")),
             ],
             code_says(&[".selected(format)"]),
@@ -438,6 +655,54 @@ mod toggle_group {
         play(Story::ToggleGroup, [
             vec![s("click:#Arg::Vertical", "Stack them").check(C::checked("#Arg::Vertical", true))],
             code_says(&[".vertical()"]),
+        ].concat());
+    }
+
+    /// RAC ToggleButtonGroup: should support uncontrolled multiple
+    /// selection (a toolbar of toggle buttons, each pressed or not)
+    #[test]
+    fn any_number_is_a_toolbar_of_toggles() {
+        play(Story::ToggleGroup, vec![
+            see("A named toolbar of buttons, none pressed").check(C::aria("toolbar \"Text style\"")).check(C::aria("button \"Bold\"")).check(C::checked("Bold", false)),
+            s("click:@Italic", "Press italic").check(C::aria("button \"Italic\" [pressed]")).check(C::checked("Bold", false)),
+            s("click:@Bold", "And bold").check(C::aria("button \"Bold\" [pressed]")).check(C::checked("Italic", true)),
+        ]);
+    }
+
+    /// RAC ToggleButtonGroup: should support uncontrolled single selection
+    /// (a radio group of radios, the chosen one checked)
+    #[test]
+    fn one_at_a_time_is_a_radio_group() {
+        play(Story::ToggleGroup, vec![
+            s("click:One", "One at a time").check(C::aria("radiogroup \"Text style\"")).check(C::aria("radio \"Bold\" [checked]")).check(C::checked("Italic", false)),
+            s("click:@Italic", "Choose italic").check(C::aria("radio \"Italic\" [checked]")).check(C::checked("Bold", false)),
+        ]);
+    }
+
+    /// RAC ToggleButtonGroup: should support horizontal and vertical
+    /// keyboard navigation
+    #[test]
+    fn arrows_move_between_them() {
+        play(Story::ToggleGroup, vec![
+            s("click:@Bold", "Press bold: focus on it").check(C::focused("@Bold")),
+            s("key:Right", "Right: italic, nothing else changes").check(C::focused("@Italic")).check(C::text("#Ids::Subject", "Bold")),
+            s("key:Left", "Left: back to bold").check(C::focused("@Bold")),
+            s("click:#Arg::Vertical", "Stack them"),
+            s("click:@Bold", "Bold again").check(C::focused("@Bold")),
+            s("key:Down", "Down: italic").check(C::focused("@Italic")),
+            s("key:Up", "Up: bold").check(C::focused("@Bold")),
+        ]);
+    }
+
+    /// RAC ToggleButtonGroup: should support disabled state
+    #[test]
+    fn disabled_with_all_its_buttons() {
+        play(Story::ToggleGroup, [
+            vec![
+                s("click:#Arg::Disabled", "Disable the group").check(C::says("Text style", "disabled")).check(C::says("Bold", "disabled")).check(C::says("Underline", "disabled")),
+                s("click:@Bold", "A press does nothing").check(C::text("#Ids::Subject", "Plain")),
+            ],
+            code_says(&[".disabled(|_| true)"]),
         ].concat());
     }
 }

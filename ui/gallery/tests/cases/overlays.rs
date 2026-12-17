@@ -155,6 +155,17 @@ mod popover {
         ]);
     }
 
+    /// RA useInteractOutside: should only listen for the left mouse button
+    /// (pointer and mouse events)
+    #[test]
+    fn only_a_primary_press_outside_closes_it() {
+        play(Story::Popover, vec![
+            s("click:Filters", "Open it").check(C::shows("Only unread")),
+            s("right-click:#Ids::CodeTab", "A right press outside: it stays open").check(C::shows("Only unread")),
+            s("click:#Ids::CodeTab", "A primary press closes it").check(C::hides("Only unread")),
+        ]);
+    }
+
 }
 
 mod tooltip {
@@ -242,6 +253,40 @@ mod context_menu {
         play(Story::ContextMenu, vec![
             s("right-click:Right-click this card", "Right-click the card").check(C::shows("Rename")),
             s("key:Escape", "Escape closes it").check(C::hides("Rename")).check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
+    /// RA useContextMenu: macOS keyboard shortcut (Ctrl + Enter): triggers
+    /// onContextMenu via Ctrl+Enter on macOS; does not trigger on
+    /// Ctrl+Enter on non-macOS; does not trigger on Enter without Ctrl on
+    /// macOS
+    #[test]
+    fn control_enter_opens_it_on_a_mac() {
+        play(Story::ContextMenu, [
+            vec![
+                s("click:@Right-click this card", "Focus the card").check(C::focused("@Right-click this card")),
+                s("key:ctrl-Enter", "Not a Mac: Control+Enter does nothing").check(C::hides("Rename")),
+                s("click:#Arg::Mac", "Mac keys").check(C::checked("#Arg::Mac", true)),
+                s("click:@Right-click this card", "Back to the card"),
+                s("key:Enter", "Enter alone does nothing").check(C::hides("Rename")),
+                s("key:ctrl-Enter", "Control+Enter opens the menu").check(C::shows("Rename")),
+                s("key:Escape", "Close it").check(C::hides("Rename")),
+                s("key:shift-F10", "Shift+F10 still opens it").check(C::shows("Rename")),
+            ],
+            code_says(&["ContextMenu::new()"]),
+        ].concat());
+    }
+
+    /// RA useContextMenu: iOS long press: triggers onContextMenu via long
+    /// press; does not trigger if the press is cancelled before the long
+    /// press threshold
+    #[test]
+    fn a_long_touch_opens_it() {
+        play(Story::ContextMenu, vec![
+            s("touch-hold:Right-click this card", "A finger on the card, not yet long"),
+            s("release", "Lifted before the threshold: no menu").check(C::hides("Rename")),
+            s("long-press:Right-click this card", "Held past it: the menu").check(C::shows("Rename")),
+            s("click:Duplicate", "Choose an item").check(C::text("#Ids::Value", "Chosen: Duplicate")),
         ]);
     }
 }

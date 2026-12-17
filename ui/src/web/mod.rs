@@ -530,6 +530,13 @@ impl WebApp {
     /// The browser took the press held away (`pointercancel`).
     pub fn pointer_cancel(&mut self) { self.device(Input::Cancel) }
 
+    /// The pointer's contact area for the presses that follow (a pen's or
+    /// a finger's `width` and `height`).
+    pub fn pointer_contact(&mut self, width: f32, height: f32) { self.device(Input::Contact(width, height)) }
+
+    /// A key down while the input method composes text.
+    pub fn key_composing(&mut self, key: Key, modifiers: Modifiers) { self.device(Input::Composing(key, modifiers)) }
+
     /// Text typed into the focused element.
     pub fn type_text(&mut self, text: &str) { self.device(Input::Type(text.into())) }
 

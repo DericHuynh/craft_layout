@@ -17,9 +17,69 @@ pub(super) const SWITCH: Spec = Spec {
 
 fn switch<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let on = cx.input(true);
-    let canvas = rx::row().items_center().gap_3().child(Switch::new(on).accessibility_label(M::Wifi).id(Ids::Subject)).child(rx::div().text_sm().font_medium().child(rx::label(M::Wifi))).into();
-    let code = cx.derive(move |cx| format!("let on = cx.input({});\nSwitch::new(on).accessibility_label(\"Wi-Fi\")", cx[on]));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(on, Arg::Checked)] }
+    let states = States::new(cx);
+    let canvas = rx::row().items_start().gap_3()
+        .child(live(move |cx| states.get(cx), move |_, st| states.apply(Switch::new(on).accessibility_label(M::Wifi).id(Ids::Subject), st, M::WifiHint).into()))
+        .child(rx::div().text_sm().font_medium().child(rx::label(M::Wifi)));
+    let canvas = super::in_form(cx, canvas);
+    let code = cx.derive(move |cx| format!("let on = cx.input({});\nSwitch::new(on).accessibility_label(\"Wi-Fi\"){}", cx[on], states.code(cx, "Uses more battery.")));
+    Parts { canvas, code, controls: { let mut c = alloc::vec![bool_arg(on, Arg::Checked)]; c.extend(states.controls()); c } }
+}
+
+/// A choice control's read-only, required, invalid and described states,
+/// as story controls.
+#[derive(Clone, Copy)]
+struct States<'b> { read_only: rx::Input<'b, bool>, required: rx::Input<'b, bool>, invalid: rx::Input<'b, bool>, described: rx::Input<'b, bool> }
+
+impl<'b> States<'b> {
+    fn new(cx: &mut rx::Ui<'b>) -> Self { States { read_only: cx.input(false), required: cx.input(false), invalid: cx.input(false), described: cx.input(false) } }
+    fn get(self, cx: &rx::Ctx<'b>) -> (bool, bool, bool) { (cx[self.read_only], cx[self.required], cx[self.described]) }
+    fn controls(self) -> alloc::vec::Vec<(Arg, rx::View<'b>)> {
+        alloc::vec![bool_arg(self.read_only, Arg::ReadOnly), bool_arg(self.required, Arg::Required), bool_arg(self.invalid, Arg::Invalid), bool_arg(self.described, Arg::Description)]
+    }
+    fn code(self, cx: &rx::Ctx<'b>, hint: &str) -> String {
+        let mut out = String::new();
+        if cx[self.read_only] { out.push_str("\n    .read_only(|_| true)"); }
+        if cx[self.required] { out.push_str("\n    .required()"); }
+        if cx[self.invalid] { out.push_str("\n    .invalid(|_| true)"); }
+        if cx[self.described] { out.push_str(&format!("\n    .description(\"{hint}\")")); }
+        out
+    }
+}
+
+trait Choosing<'b>: Sized {
+    fn read_only(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self;
+    fn required(self) -> Self;
+    fn invalid(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self;
+    fn described(self, m: M) -> Self;
+}
+impl<'b> Choosing<'b> for Switch<'b> {
+    fn read_only(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { Switch::read_only(self, f) }
+    fn required(self) -> Self { Switch::required(self) }
+    fn invalid(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { Switch::invalid(self, f) }
+    fn described(self, m: M) -> Self { craft_ui::rx::components::Described::description(self, m) }
+}
+impl<'b> Choosing<'b> for Checkbox<'b> {
+    fn read_only(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { Checkbox::read_only(self, f) }
+    fn required(self) -> Self { Checkbox::required(self) }
+    fn invalid(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { Checkbox::invalid(self, f) }
+    fn described(self, m: M) -> Self { craft_ui::rx::components::Described::description(self, m) }
+}
+impl<'b> Choosing<'b> for RadioGroup<'b, u8> {
+    fn read_only(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { RadioGroup::read_only(self, f) }
+    fn required(self) -> Self { RadioGroup::required(self) }
+    fn invalid(self, f: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { RadioGroup::invalid(self, f) }
+    fn described(self, m: M) -> Self { craft_ui::rx::components::Described::description(self, m) }
+}
+
+impl<'b> States<'b> {
+    fn apply<'c, C: Choosing<'c>>(self, c: C, (read_only, required, described): (bool, bool, bool), hint: M) -> C where 'b: 'c {
+        let (fixed, wrong) = (self.read_only, self.invalid);
+        let c = if read_only { c.read_only(move |cx| cx[fixed]) } else { c };
+        let c = if required { c.required() } else { c };
+        let c = c.invalid(move |cx| cx[wrong]);
+        if described { c.described(hint) } else { c }
+    }
 }
 
 pub(super) const CHECKBOX: Spec = Spec {
@@ -30,12 +90,14 @@ pub(super) const CHECKBOX: Spec = Spec {
 fn checkbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let checked = cx.input(false);
     let mixed = cx.input(false);
-    let canvas = live(move |cx| cx[mixed], move |_, mixed| {
-        let c = Checkbox::new(checked).label(M::Agree);
+    let states = States::new(cx);
+    let canvas = live(move |cx| (cx[mixed], states.get(cx)), move |_, (mixed, st)| {
+        let c = states.apply(Checkbox::new(checked).label(M::Agree).id(Ids::Subject), st, M::AgreeHint);
         if mixed { c.indeterminate(|_| true).into() } else { c.into() }
     });
-    let code = cx.derive(move |cx| format!("let checked = cx.input({});\nCheckbox::new(checked).label(\"I agree to the terms\"){}", cx[checked], if cx[mixed] { "\n    .indeterminate(|cx| some_but_not_all(cx))" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(checked, Arg::Checked), bool_arg(mixed, Arg::Mixed)] }
+    let canvas = super::in_form(cx, canvas);
+    let code = cx.derive(move |cx| format!("let checked = cx.input({});\nCheckbox::new(checked).label(\"I agree to the terms\"){}{}", cx[checked], if cx[mixed] { "\n    .indeterminate(|cx| some_but_not_all(cx))" } else { "" }, states.code(cx, "You can read them any time.")));
+    Parts { canvas, code, controls: { let mut c = alloc::vec![bool_arg(checked, Arg::Checked), bool_arg(mixed, Arg::Mixed)]; c.extend(states.controls()); c } }
 }
 
 pub(super) const SLIDER: Spec = Spec {
@@ -93,20 +155,23 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // A text area: the same field, several lines tall.
     let multiline = cx.input(false);
     let tab_types = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types]);
-    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(args, move |_, (p, affixes, multiline, tab_types)| {
+    let labelled = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types], cx[labelled]);
+    let canvas = rx::div().w_full().max_w(px(360.0)).gap_2().child(live(args, move |_, (p, affixes, multiline, tab_types, labelled)| {
         let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).read_only_with(move |cx| cx[read_only]);
+        if labelled { field = field.labelled_by(Ids::Value); }
         if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
         if multiline { field = field.multiline(4); }
         if tab_types { field = field.tab_types(); }
-        field.into()
+        let head = rx::div().id(Ids::Value).text_sm().font_semibold().child(rx::label(M::Billing));
+        if labelled { rx::column().gap_2().child(head).child(field).into() } else { field.into() }
     })).into();
     let code = cx.derive(move |cx| {
-        let (p, affixes, multiline, tab_types) = args(cx);
-        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
-            if multiline { "\n    .multiline(4)" } else { "" }, if tab_types { "\n    .tab_types()" } else { "" })
+        let (p, affixes, multiline, tab_types, labelled) = args(cx);
+        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
+            if multiline { "\n    .multiline(4)" } else { "" }, if tab_types { "\n    .tab_types()" } else { "" }, if labelled { "\n    .labelled_by(Section::Billing)" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes), bool_arg(labelled, Arg::LabelledBy)] }
 }
 
 pub(super) const COMBOBOX: Spec = Spec {
@@ -214,20 +279,22 @@ pub(super) const RADIO_GROUP: Spec = Spec {
 fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let plan = cx.input(Some(0u8));
     let (blocked, horizontal, rtl) = (cx.input(true), cx.input(false), cx.input(false));
+    let states = States::new(cx);
     let canvas = rx::div().gap_3()
-        .child(live(move |cx| (cx[blocked], cx[horizontal], cx[rtl]), move |_, (blocked, horizontal, rtl)| {
+        .child(live(move |cx| (cx[blocked], cx[horizontal], cx[rtl], states.get(cx)), move |_, (blocked, horizontal, rtl, st)| {
             let group = RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise).id(Ids::Subject)
                 .disabled_options(move |&v| blocked && v == 1);
+            let group = states.apply(group, st, M::PlanHint);
             super::directed(rtl, if horizontal { group.horizontal().into() } else { group.into() })
         }))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).id(Ids::Value).child(rx::text(move |cx| match cx[plan] {
             Some(v) => M::Chosen(craft_ui::strings::text(&[M::Free, M::TeamPlan, M::Enterprise][v as usize])),
             None => M::NothingChosen,
-        })))
-        .into();
+        })));
+    let canvas = super::in_form(cx, canvas);
     let code = cx.derive(move |cx| super::directed_code(cx[rtl], format!("RadioGroup::new(plan)\n    .option(Plan::Free, \"Free\")\n    .option(Plan::Team, \"Team\")\n    .option(Plan::Enterprise, \"Enterprise\"){}{}",
-        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" })));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical), bool_arg(rtl, Arg::Rtl)] }
+        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" })) + &states.code(cx, "You can change plans later."));
+    Parts { canvas, code, controls: { let mut c = alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical), bool_arg(rtl, Arg::Rtl)]; c.extend(states.controls()); c } }
 }
 
 pub(super) const FIELDSET: Spec = Spec {
@@ -237,15 +304,19 @@ pub(super) const FIELDSET: Spec = Spec {
 
 fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (email, sms) = (cx.input(true), cx.input(false));
-    let disabled = cx.input(false);
-    let canvas = rx::div().w_full().max_w(px(420.0)).id(Ids::Subject).child(
-        Fieldset::new(M::Notifications).description(M::WhereWeReach)
+    let (disabled, read_only, required) = (cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(420.0)).id(Ids::Subject).child(live(move |cx| cx[required], move |_, required| {
+        let set = Fieldset::new(M::Notifications).description(M::WhereWeReach);
+        let set = if required { set.required() } else { set };
+        set
             .error(move |cx| (!cx[email] && !cx[sms]).then_some(M::ChooseOne))
             .disabled(move |cx| cx[disabled])
+            .read_only(move |cx| cx[read_only])
             .child(Checkbox::new(email).label(M::EmailChannel))
-            .child(Checkbox::new(sms).label(M::TextMessage))).into();
-    let code = cx.derive(move |cx| format!("Fieldset::new(\"Notifications\")\n    .description(\"Where we reach you about your account.\")\n    .error(move |cx| (!cx[email] && !cx[sms])\n        .then_some(\"Choose at least one\"))\n    .disabled(|_| {})\n    .child(Checkbox::new(email).label(\"Email\"))\n    .child(Checkbox::new(sms).label(\"Text message\"))", cx[disabled]));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled)] }
+            .child(Checkbox::new(sms).label(M::TextMessage)).into()
+    })).into();
+    let code = cx.derive(move |cx| format!("Fieldset::new(\"Notifications\")\n    .description(\"Where we reach you about your account.\")\n    .error(move |cx| (!cx[email] && !cx[sms])\n        .then_some(\"Choose at least one\"))\n    .disabled(|_| {})\n    .read_only(|_| {}){}\n    .child(Checkbox::new(email).label(\"Email\"))\n    .child(Checkbox::new(sms).label(\"Text message\"))", cx[disabled], cx[read_only], if cx[required] { "\n    .required()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), bool_arg(read_only, Arg::ReadOnly), bool_arg(required, Arg::Required)] }
 }
 
 pub(super) const CALENDAR: Spec = Spec {

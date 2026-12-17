@@ -26,29 +26,31 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let long = cx.input(0u8);
     let keeps = cx.input(false);
     let cancel = cx.input(false);
+    let (once, auto) = (cx.input(false), cx.input(false));
     // What the presses did: how many, Shift on the last, and long ones.
     let presses = cx.input(0u64);
     let shift = cx.input(false);
     let long_presses = cx.input(0u64);
-    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel]);
-    let canvas = rx::column().gap_3().items_center()
-        .child(live(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel)| {
+    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel], cx[auto]);
+    let canvas = rx::column().gap_3().items_center().id(Ids::Group)
+        .child(live(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel, auto)| {
             let mut b = Button::new(Text::data(label)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
                 .disabled(move |cx| cx[disabled]).current(move |cx| cx[current])
-                .on_click_event(move |cx, e| { cx[presses] += 1; cx[shift] = e.modifiers.shift; });
+                .on_click_event(move |cx, e| { cx[presses] += 1; cx[shift] = e.modifiers.shift; if cx[once] { cx[disabled] = true; } });
             b = match variant { 0 => b.primary(), 2 => b.ghost(), 3 => b.danger(), _ => b };
             if icon { b = b.icon(IconName::Check); }
             if loading { b = b.loading(|_| true); }
             if long > 0 { b = b.on_long_press(move |cx| cx[long_presses] += 1).long_press_threshold([0.0, 500.0, 1000.0][long as usize]).long_press_description(M::LongPressHint); }
             if keeps { b = b.keeps_focus(); }
             if cancel { b = b.cancel_press_on_exit(); }
+            if auto { b = b.auto_focus(); }
             b.into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[shift] { M::PressedWithShift(cx[presses]) } else { M::PressedTimes(cx[presses]) })))
         .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::LongPressedTimes(cx[long_presses]))))
         .into();
     let code = cx.derive(move |cx| {
-        let (label, variant, size, icon, loading, long, keeps, cancel) = args(cx);
+        let (label, variant, size, icon, loading, long, keeps, cancel, auto) = args(cx);
         let mut s = format!("Button::new({})", quoted(&label));
         s += [".primary()", "", ".ghost()", ".danger()"][variant as usize];
         if size != 1 { s += [".with_size(Size::Small)", "", ".with_size(Size::Large)"][size as usize]; }
@@ -59,7 +61,8 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if long > 0 { s += &format!("\n    .on_long_press(move |cx| more(cx))\n    .long_press_threshold({}.0)\n    .long_press_description(\"Long press for more ways to save\")", [0, 500, 1000][long as usize]); }
         if keeps { s += "\n    .keeps_focus()"; }
         if cancel { s += "\n    .cancel_press_on_exit()"; }
-        s + "\n    .on_click(move |cx| save(cx))"
+        if auto { s += "\n    .auto_focus()"; }
+        s + if cx[once] { "\n    .on_click(move |cx| { save(cx); cx[disabled] = true; })" } else { "\n    .on_click(move |cx| save(cx))" }
     });
     Parts { canvas, code, controls: alloc::vec![
         text_arg(label, Arg::Label),
@@ -72,6 +75,45 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(long, Arg::LongPress, &[M::Off, M::HalfSecond, M::OneSecond]),
         bool_arg(keeps, Arg::KeepsFocus),
         bool_arg(cancel, Arg::CancelOnExit),
+        bool_arg(once, Arg::DisableOnPress),
+        bool_arg(auto, Arg::AutoFocus),
+    ] }
+}
+
+pub(super) const SHORTCUTS: Spec = Spec {
+    group: Group::Actions, title: M::ShortcutsStory, name: "Keyboard shortcuts", key: "keyboard shortcut keys keymap mod command repeat compose", icon: IconName::Keyboard, about: M::ShortcutsAbout,
+    parts: shortcuts,
+};
+
+/// What the story's shortcut runs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Run { It }
+impl craft_ui::keymap::Action for Run {}
+
+fn shortcuts<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let keys = cx.input(String::from("mod-s"));
+    let (mac, repeats, composing) = (super::mac_keys(cx), cx.input(false), cx.input(false));
+    let ran = cx.input(0u64);
+    let canvas = rx::column().gap_3().items_start()
+        .child(live(move |cx| (cx[keys].clone(), cx[repeats], cx[composing]), move |_, (keys, repeats, composing)| {
+            let mut area = rx::div().id(Ids::Subject).role(craft_ui::a11y::Role::Region).aria_label(M::KeyArea).focusable()
+                .p_4().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::FocusAndPress))
+                .on(Run::It, move |cx, _| cx[ran] += 1);
+            if let Ok(shortcut) = craft_ui::keymap::Shortcut::parse(&keys) {
+                let shortcut = if repeats { shortcut.repeating() } else { shortcut };
+                area = area.shortcut(if composing { shortcut.while_composing() } else { shortcut }, Run::It);
+            }
+            area.into()
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::RanTimes(cx[ran]))))
+        .into();
+    let code = cx.derive(move |cx| format!("div().focusable()\n    .shortcut(shortcut!({}){}{}, Run::It)\n    .on(Run::It, |cx, _| run(cx))",
+        quoted(&cx[keys]), if cx[repeats] { ".repeating()" } else { "" }, if cx[composing] { ".while_composing()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![
+        text_arg(keys, Arg::Keys),
+        bool_arg(mac, Arg::Mac),
+        bool_arg(repeats, Arg::Repeats),
+        bool_arg(composing, Arg::Composing),
     ] }
 }
 
@@ -132,9 +174,10 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let one = cx.input(Format::Bold);
     let choose = cx.input(0u8);
     let vertical = cx.input(false);
+    let disabled = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[choose], cx[vertical]);
     let group = live(args, move |_, (choose, vertical)| {
-        let mut g = ButtonGroup::new().outline()
+        let mut g = ButtonGroup::new().outline().label(M::TextStyle).disabled(move |cx| cx[disabled])
             .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(M::Bold))
             .option(Format::Italic, Button::blank().icon(IconName::Italic).tooltip(M::Italic))
             .option(Format::Underline, Button::blank().icon(IconName::Underline).tooltip(M::Underline));
@@ -151,12 +194,13 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         let (choose, vertical) = args(cx);
-        format!("ButtonGroup::new().outline(){}{}\n    .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(\"Bold\"))\n    .option(Format::Italic, ..)\n    .option(Format::Underline, ..)",
-            if choose == 0 { "\n    .selected_all(formats)" } else { "\n    .selected(format)" }, if vertical { "\n    .vertical()" } else { "" })
+        format!("ButtonGroup::new().outline().label(\"Text style\"){}{}{}\n    .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(\"Bold\"))\n    .option(Format::Italic, ..)\n    .option(Format::Underline, ..)",
+            if choose == 0 { "\n    .selected_all(formats)" } else { "\n    .selected(format)" }, if vertical { "\n    .vertical()" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(choose, Arg::Choose, &[M::AnyNumber, M::OneOf]),
         bool_arg(vertical, Arg::Vertical),
+        bool_arg(disabled, Arg::Disabled),
     ] }
 }
 

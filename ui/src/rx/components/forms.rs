@@ -120,6 +120,10 @@ pub struct Fieldset<'b> {
     error: Option<Rule<'b, Option<crate::rx::Text>>>,
     children: Vec<View<'b>>,
     disabled: Option<super::Prop<'b, bool>>,
+    /// Every choice control in it shown but not changed while it holds.
+    read_only: Option<Rule<'b, bool>>,
+    /// Read as needing a value (`aria-required`).
+    required: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -130,7 +134,12 @@ impl Styled for Fieldset<'_> {
 
 impl<'b> Fieldset<'b> {
     /// A fieldset under `legend`, holding nothing yet.
-    pub fn new(legend: impl Into<crate::rx::Text>) -> Self { Fieldset { legend: legend.into(), description: None, error: None, children: Vec::new(), disabled: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(legend: impl Into<crate::rx::Text>) -> Self { Fieldset { legend: legend.into(), description: None, error: None, children: Vec::new(), disabled: None, read_only: None, required: false, id: None, style: StyleRefinement::default() } }
+    /// Every checkbox, switch and radio in it shown but not changed while
+    /// `f` holds (each read as read-only; `env::ReadOnly` below).
+    pub fn read_only(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(Box::new(f)); self }
+    /// Read as needing a value (`aria-required` on the group).
+    pub fn required(mut self) -> Self { self.required = true; self }
     /// What its fields are for, under the legend.
     pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
     /// What is wrong with its fields together while `error` says something:
@@ -142,10 +151,10 @@ impl<'b> Fieldset<'b> {
 
 impl<'b> From<Fieldset<'b>> for View<'b> {
     fn from(f: Fieldset<'b>) -> View<'b> {
-        let Fieldset { legend, description, error, children, disabled, id, style } = f;
+        let Fieldset { legend, description, error, children, disabled, read_only, required, id, style } = f;
         let view = crate::rx::view(move |cx| {
             // What disables it disables everything in it: the scope below.
-            let off = cx.disabled_flag(None);
+            let (off, fixed) = (cx.disabled_flag(None), cx.read_only_flag(None));
             let error = error.map(|rule| cx.derive(rule));
             let c = crate::theme::colors();
             // The legend names the group: read once, through it.
@@ -154,8 +163,10 @@ impl<'b> From<Fieldset<'b>> for View<'b> {
             if let Some(d) = &description { head = head.child(div().text_sm().text_color(c.muted_foreground).child(d.element())); }
             let mut root = crate::rx::column().gap_4().role(Role::Group).aria_label(legend.clone())
                 .state(State::Disabled, move |cx| off.holds(cx))
+                .state(State::ReadOnly, move |cx| fixed.holds(cx))
                 .state(State::Invalid, move |cx| error.is_some_and(|e| cx[e].is_some()))
                 .child(head);
+            if required { root = root.state(State::Required, |_| true); }
             if let Some(d) = description { root = root.aria_description(d); }
             for child in children { root = root.child(child); }
             if let Some(error) = error {
@@ -167,6 +178,11 @@ impl<'b> From<Fieldset<'b>> for View<'b> {
             root.id = id;
             root
         });
+        // Read-only, every choice control in it is (`env::ReadOnly`).
+        let view = match read_only {
+            None => view,
+            Some(rule) => crate::env::provide_rule(crate::env::ReadOnly, rule, move |_| view),
+        };
         // Disabled, every control in it is (`env::Disabled` below).
         match disabled {
             None => view,
@@ -188,6 +204,14 @@ pub struct Checkbox<'b> {
     /// What assistive technology reads instead of the visible label.
     accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     disabled: Option<super::Prop<'b, bool>>,
+    /// Shown but not changed while it holds (`aria-readonly`).
+    read_only: Option<super::Prop<'b, bool>>,
+    /// Read as needing a value (`aria-required`).
+    required: bool,
+    /// Read as wrong while it holds (`aria-invalid`).
+    invalid: Option<super::Prop<'b, bool>>,
+    /// Read after its name (`aria-describedby`).
+    description: Option<crate::rx::Text>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -204,9 +228,17 @@ impl<'b> Checkbox<'b> {
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self {
         Checkbox {
             value: checked.into_binding(), indeterminate: None, label: None, label_with: None, accessibility_label: None,
-            disabled: None, size: None, id: None, style: StyleRefinement::default(),
+            disabled: None, read_only: None, required: false, invalid: None, description: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
+    /// Shown but not changed while `f` holds: read as read-only, and a
+    /// press leaves it as it is (it still takes focus).
+    pub fn read_only(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
+    /// Read as needing a value (`aria-required`).
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// Read as wrong while `f` holds (`aria-invalid`), and drawn in the
+    /// danger color.
+    pub fn invalid(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.invalid = Some(super::Prop::Rule(Box::new(f))); self }
     /// Neither on nor off while `mixed` holds (some of its group): a dash,
     /// and announced as mixed.
     pub fn indeterminate(mut self, mixed: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.indeterminate = Some(super::Prop::Rule(Box::new(mixed))); self }
@@ -222,7 +254,7 @@ impl<'b> Checkbox<'b> {
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
     fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, indeterminate, disabled, size, id, style } = c;
+        let Checkbox { value, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, size, id, style } = c;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -232,6 +264,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
             use crate::looks::ChoicePart;
             // One cell each, read from every place that shows it.
             let (on, mixed, disabled) = (cx.derive(checked), cx.flag(indeterminate), cx.disabled_flag(disabled));
+            let (fixed, wrong) = (cx.read_only_flag(read_only), cx.flag(invalid));
             let (row_look, box_look) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Box));
             let (row_disabled, box_checked) = (row_look.disabled.clone(), box_look.selected.clone());
             let mut root = div()
@@ -243,20 +276,40 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                 .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx))
                 .state(State::Indeterminate, move |cx| mixed.holds(cx))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
-                .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { let next = !cx[on]; toggle(cx, next) })
+                .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !fixed.holds(cx) { let next = !cx[on]; toggle(cx, next) })
                 .child(sized::maybe(div().look(&box_look), size, sized::indicator)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
                     .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
-            if let Some(f) = label_with { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))); }
-            else if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
+            let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
+                else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
+            let (root, under) = choice_states(root, caption, fixed, required, wrong, description);
             let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
-            root
+            with_description(root, under)
         })
     }
+}
+
+/// A choice control's read-only, required and invalid states and its
+/// label; and its description, read after its name, and drawn under it
+/// (outside the control, so its words are not part of the name).
+fn choice_states<'b>(root: Element<'b>, caption: Option<Element<'b>>, fixed: super::Flag<'b>, required: bool, wrong: super::Flag<'b>, description: Option<crate::rx::Text>) -> (Element<'b>, Option<Element<'b>>) {
+    let mut root = match caption { Some(c) => root.child(c), None => root }
+        .state(State::ReadOnly, move |cx| fixed.holds(cx))
+        .state(State::Invalid, move |cx| wrong.holds(cx))
+        .style_with(move |cx, s| if wrong.holds(cx) { s.text_color(crate::theme::colors().danger) } else { s });
+    if required { root = root.state(State::Required, |_| true); }
+    let under = description.as_ref().map(|d| div().pl_6().text_xs().text_color(crate::theme::colors().muted_foreground).child(d.element()));
+    if let Some(d) = description { root = root.aria_description(d); }
+    (root, under)
+}
+
+/// A choice control, with its description under it when it has one.
+fn with_description<'b>(root: Element<'b>, under: Option<Element<'b>>) -> Element<'b> {
+    match under { Some(d) => crate::rx::column().gap_0p5().child(root).child(d), None => root }
 }
 
 /// A switch bound to a writable cell, after the kit's `Switch`: a track
@@ -277,11 +330,17 @@ impl<'b> Switch<'b> {
     pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.inner = self.inner.accessibility_label_with(name); self }
     /// A label that follows cells.
     pub fn label_with<W: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.inner = self.inner.label_with(label); self }
+    /// Shown but not changed while `f` holds (`aria-readonly`).
+    pub fn read_only(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.inner = self.inner.read_only(f); self }
+    /// Read as needing a value (`aria-required`).
+    pub fn required(mut self) -> Self { self.inner = self.inner.required(); self }
+    /// Read as wrong while `f` holds (`aria-invalid`).
+    pub fn invalid(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.inner = self.inner.invalid(f); self }
 }
 
 impl<'b> From<Switch<'b>> for View<'b> {
     fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, disabled, size, id, style, indeterminate: _ } = s.inner;
+        let Checkbox { value, label: text, label_with, accessibility_label, disabled, read_only, required, invalid, description, size, id, style, indeterminate: _ } = s.inner;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -290,6 +349,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
             
             use crate::looks::ChoicePart;
             let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
+            let (fixed, wrong) = (cx.read_only_flag(read_only), cx.flag(invalid));
             let (row_look, track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
             let (row_disabled, track_on, thumb_on) = (row_look.disabled.clone(), track.selected.clone(), thumb.selected.clone());
             let mut root = div()
@@ -302,17 +362,18 @@ impl<'b> From<Switch<'b>> for View<'b> {
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 // Disabled, it swallows the press (GPUI-Kit's switch blocks its
                 // parent; its checkbox lets the press through).
-                .on(crate::rx::Click, move |cx, event| if disabled.holds(cx) { event.stop_propagation() } else { let next = !cx[on]; toggle(cx, next) })
+                .on(crate::rx::Click, move |cx, event| if disabled.holds(cx) { event.stop_propagation() } else if !fixed.holds(cx) { let next = !cx[on]; toggle(cx, next) })
                 .child(sized::maybe(div().look(&track), size, |t, size| { let i = size.indicator(); t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0)) })
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
                     .child(sized::maybe(div().look(&thumb), size, sized::indicator).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
-            if let Some(f) = label_with { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))); }
-            else if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
+            let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
+                else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
+            let (root, under) = choice_states(root, caption, fixed, required, wrong, description);
             let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
-            root
+            with_description(root, under)
         })
     }
 }
@@ -331,6 +392,14 @@ pub struct RadioGroup<'b, V: 'static> {
     /// Options shown but not choosable.
     disabled_options: Option<Box<dyn Fn(&V) -> bool + 'b>>,
     disabled: Option<super::Prop<'b, bool>>,
+    /// Shown but not changed while it holds: the arrows move focus only.
+    read_only: Option<super::Prop<'b, bool>>,
+    /// Read as needing a choice (`aria-required`).
+    required: bool,
+    /// Read as wrong while it holds (`aria-invalid`).
+    invalid: Option<super::Prop<'b, bool>>,
+    /// Read after its name, and drawn under the radios.
+    description: Option<crate::rx::Text>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -346,7 +415,7 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
         RadioGroup {
             options: Vec::new(),
             value: value.into_binding(),
-            vertical: true, disabled_options: None, disabled: None, size: None, id: None, style: StyleRefinement::default(),
+            vertical: true, disabled_options: None, disabled: None, read_only: None, required: false, invalid: None, description: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// A radio choosing `value`, labelled `label`.
@@ -358,6 +427,13 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
     /// Options shown, dimmed, but not choosable while `f` holds for their
     /// value: a press does nothing, and the arrows pass over them.
     pub fn disabled_options(mut self, f: impl Fn(&V) -> bool + 'b) -> Self { self.disabled_options = Some(Box::new(f)); self }
+    /// Shown but not changed while `f` holds: read as read-only; a press
+    /// does nothing, and the arrows move focus without choosing.
+    pub fn read_only(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
+    /// Read as needing a choice (`aria-required`).
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// Read as wrong while `f` holds (`aria-invalid`).
+    pub fn invalid(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.invalid = Some(super::Prop::Rule(Box::new(f))); self }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
@@ -369,14 +445,14 @@ impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
 
 fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
     use crate::looks::ChoicePart;
-    let RadioGroup { options, value, vertical, disabled_options, disabled, size, id, style } = g;
+    let RadioGroup { options, value, vertical, disabled_options, disabled, read_only, required, invalid, description, size, id, style } = g;
     let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v);
     
-    let disabled = cx.disabled_flag(disabled);
-    let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| if !disabled.holds(cx) { set(cx, v) });
+    let (disabled, fixed, wrong) = (cx.disabled_flag(disabled), cx.read_only_flag(read_only), cx.flag(invalid));
+    let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| if !disabled.holds(cx) && !fixed.holds(cx) { set(cx, v) });
     let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
     let values: &'b [V] = cx.alloc(options.iter().map(|(v, _)| v.clone()).collect::<Vec<V>>());
     let refs: Vec<_> = options.iter().map(|_| cx.node_ref()).collect();
@@ -391,6 +467,8 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let rtl = super::rtl_here();
     let orientation = if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal };
     let mut group = div().role(Role::RadioGroup).aria_orientation(orientation).gap_3()
+        .state(State::ReadOnly, move |cx| fixed.holds(cx))
+        .state(State::Invalid, move |cx| wrong.holds(cx))
         .on(crate::rx::KeyDown, move |cx, event| {
             if disabled.holds(cx) { return; }
             // Every arrow moves, round past the ends (a native radio
@@ -427,9 +505,12 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
         if off { radio = radio.style_with(move |_, s| { let mut s = s; s.refine(&off_look); s }); }
         group = group.child(radio);
     }
+    if required { group = group.state(State::Required, |_| true); }
+    let under = description.as_ref().map(|d| div().text_xs().text_color(crate::theme::colors().muted_foreground).child(d.element()));
+    if let Some(d) = description { group = group.aria_description(d); }
     group.take_app_style(&style);
     group.id = id;
-    group.into()
+    with_description(group, under).into()
 }
 
 /// One radio, after the kit's `Radio`: checked while `checked` holds,
@@ -1100,9 +1181,9 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
 controls! {
     { ['b] Field<'b> => id: id; description: description }
     { ['b] Fieldset<'b> => id: id; disabled: disabled }
-    { ['b] Checkbox<'b> => value(bool): value; id: id; disabled: disabled; label: label; size: size }
-    { ['b] Switch<'b> => value(bool): inner.value; id: inner.id; disabled: inner.disabled; label: inner.label; size: inner.size }
-    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => value(Option<V>): value; id: id; disabled: disabled; size: size }
+    { ['b] Checkbox<'b> => value(bool): value; id: id; disabled: disabled; label: label; size: size; description: description }
+    { ['b] Switch<'b> => value(bool): inner.value; id: inner.id; disabled: inner.disabled; label: inner.label; size: inner.size; description: inner.description }
+    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => value(Option<V>): value; id: id; disabled: disabled; size: size; description: description }
     { ['b] Radio<'b> => id: id; disabled: disabled; label: label; size: size }
     { ['b] Slider<'b> => value(f32): value; id: id; disabled: disabled; label: name; size: size }
     { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => value(V): value; id: id; disabled: disabled; size: size }

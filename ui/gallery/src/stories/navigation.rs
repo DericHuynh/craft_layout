@@ -126,13 +126,13 @@ pub(super) const LINK: Spec = Spec {
 };
 
 fn link<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let opened = cx.input(false);
+    let (opened, disabled, current) = (cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::column().gap_3().items_start()
-        .child(Link::new(M::ReadDocs).on_click(move |cx| cx[opened] = true))
+        .child(Link::new(M::ReadDocs).on_click(move |cx| cx[opened] = true).disabled(move |cx| cx[disabled]).current(move |cx| cx[current]))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[opened] { M::Opened } else { M::NotOpened })))
         .into();
-    let code = cx.derive(|_| String::from("Link::new(\"Read the docs\").on_click(|cx| open_docs(cx))\n// or to a page: .href(url)"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    let code = cx.derive(move |cx| format!("Link::new(\"Read the docs\").on_click(|cx| open_docs(cx)){}{}\n// or to a page: .href(url)", if cx[disabled] { "\n    .disabled(|_| true)" } else { "" }, if cx[current] { "\n    .current(|_| true)" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), bool_arg(current, Arg::Current)] }
 }
 
 pub(super) const MENU_BAR: Spec = Spec {
@@ -303,6 +303,7 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let aside = cx.input(false);
     let search = cx.input(false);
     let second = cx.input(0u8);
+    let only = cx.input(false);
     let (first, plan, subscribe, open) = (cx.input(String::new()), cx.input(Some(0u8)), cx.input(false), cx.input(false));
     fn links<'c>() -> rx::Element<'c> {
         rx::row().gap_2()
@@ -317,15 +318,19 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(Button::new(M::NextLandmark).outline().on_click(|_| { craft_ui::focus::landmark(true); }))
             .child(Button::new(M::PreviousLandmark).outline().on_click(|_| { craft_ui::focus::landmark(false); }))
             .child(Button::new(M::MainLandmark).outline().on_click(|_| { craft_ui::focus::main_landmark(); })))
-        .child(live(move |cx| (cx[main], cx[aside], cx[search], cx[second]), move |_, (main, aside, search, second)| {
+        .child(live(move |cx| (cx[main], cx[aside], cx[search], cx[second], cx[only]), move |_, (main, aside, search, second, only)| {
             let nav = rx::div().role(Role::Navigation).aria_label_with(move |cx| Text::data(cx[name].clone())).child(links());
             let nav = if search { rx::div().role(Role::Search).aria_label(M::FindLandmark).p_1().child(nav) } else { nav };
             let mut content = rx::column().gap_2().role(if main { Role::Main } else { Role::Region }).aria_label(M::ContentLandmark)
                 .child(TextInput::new(first).label(M::FirstName))
                 .child(RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise))
-                .child(rx::div().role(Role::Region).aria_label(M::DetailsLandmark).child(Checkbox::new(subscribe).label(M::Subscribe)));
+                .child(if only { rx::div() } else { rx::div().role(Role::Region).aria_label(M::DetailsLandmark) }.child(Checkbox::new(subscribe).label(M::Subscribe)));
             if aside { content = content.child(rx::div().role(Role::Complementary).aria_label(M::RelatedLandmark).child(Button::new(M::ReadMore).ghost())); }
-            let mut page = rx::column().gap_3().child(nav).child(content);
+            // Drawn only while it has focus: the first Tab stop of a page.
+            let skip = Button::new(M::SkipToContent).outline().visually_hidden_until_focus().on_click(|_| { craft_ui::focus::main_landmark(); });
+            let mut page = rx::column().gap_3().child(skip);
+            if !only { page = page.child(nav); }
+            page = page.child(content);
             if second > 0 {
                 let footer = rx::div().role(Role::Navigation).child(Button::new(M::TermsPage).ghost());
                 page = page.child(match second { 1 => footer.aria_label(M::FooterLandmark), 2 => footer, _ => footer.aria_label_with(move |cx| Text::data(cx[name].clone())) });
@@ -336,18 +341,19 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .content(move |_| rx::div().role(Role::Region).aria_label(M::DialogChoices).child(Button::new(M::DoneStep).on_click(move |cx| cx[open] = false)).into()))
         .into();
     let code = cx.derive(move |cx| {
-        let nav = format!("div().role(Role::Navigation).aria_label({:?})\n    .child(links)", cx[name]);
+        let nav = if cx[only] { String::from("// only the main landmark") } else { format!("div().role(Role::Navigation).aria_label({:?})\n    .child(links)", cx[name]) };
         let nav = if cx[search] { format!("div().role(Role::Search).aria_label(\"Find\").child(\n    {nav})") } else { nav };
         let main = if cx[main] { "Role::Main" } else { "Role::Region" };
         let aside = if cx[aside] { "\n    .child(div().role(Role::Complementary).aria_label(\"Related\")\n        .child(read_more))" } else { "" };
         let footer = match cx[second] { 0 => String::new(), 1 => String::from("\ndiv().role(Role::Navigation).aria_label(\"Footer\")\n    .child(terms)"), 2 => String::from("\ndiv().role(Role::Navigation)\n    .child(terms)"), _ => format!("\ndiv().role(Role::Navigation).aria_label({:?})\n    .child(terms)", cx[name]) };
-        format!("{nav}\ndiv().role({main}).aria_label(\"Content\")\n    .child(TextInput::new(first).label(\"First name\"))\n    .child(RadioGroup::new(plan)..)\n    .child(div().role(Role::Region).aria_label(\"Details\")\n        .child(Checkbox::new(subscribe).label(\"Subscribe\"))){aside}{footer}\n// F6 and Shift+F6 move between them, Alt+F6 to the main one\n// (craft_ui::focus::landmark, focus::main_landmark)")
+        format!("Button::new(\"Skip to content\").visually_hidden_until_focus()\n    .on_click(|_| focus::main_landmark())\n{nav}\ndiv().role({main}).aria_label(\"Content\")\n    .child(TextInput::new(first).label(\"First name\"))\n    .child(RadioGroup::new(plan)..)\n    .child(div().role(Role::Region).aria_label(\"Details\")\n        .child(Checkbox::new(subscribe).label(\"Subscribe\"))){aside}{footer}\n// F6 and Shift+F6 move between them, Alt+F6 to the main one\n// (craft_ui::focus::landmark, focus::main_landmark)")
     });
     Parts { canvas, code, controls: alloc::vec![
         text_arg(name, Arg::Label),
         bool_arg(main, Arg::Main),
         bool_arg(aside, Arg::Aside),
         bool_arg(search, Arg::Search),
+        bool_arg(only, Arg::OnlyMain),
         choice(second, Arg::SecondNav, &[M::NoneOf, M::NamedOne, M::UnnamedOne, M::SameName]),
     ] }
 }

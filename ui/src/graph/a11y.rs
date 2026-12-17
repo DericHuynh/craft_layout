@@ -4,6 +4,28 @@
 use super::*;
 
 impl Graph<'_> {
+    /// The words of the element `el` is named by first (its
+    /// `aria-labelledby`): of those whose id ends in `by`, the nearest to
+    /// `el` in the tree; its own label, else its text.
+    fn labelled_by(&self, el: El, by: crate::name::NameId) -> Option<String> {
+        let mine = self.ancestors_and_self(el);
+        let by_el = self.ids.iter().flatten().copied()
+            .filter(|&other| other != el && self.data(other).and_then(Node::id).is_some_and(|id| id.last_name() == by))
+            // Nearest: the one whose common ancestor with `el` is deepest.
+            .max_by_key(|&other| { let theirs = self.ancestors_and_self(other); mine.iter().rev().zip(theirs.iter().rev()).take_while(|(a, b)| a == b).count() })?;
+        let data = self.data(by_el)?;
+        let label = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.label.as_ref()).map(|l| l.as_str().to_string());
+        let words = label.unwrap_or_else(|| self.text_content(by_el));
+        (!words.is_empty()).then_some(words)
+    }
+
+    /// `el` and its ancestors, `el` first.
+    fn ancestors_and_self(&self, el: El) -> Vec<El> {
+        let mut out = alloc::vec![el];
+        while let Some(parent) = out.last().and_then(|&e| self.parent(e)) { out.push(parent); }
+        out
+    }
+
     /// The accessibility tree: every shown element with meaning, in tree
     /// order, under its nearest exposed ancestor (see `crate::a11y`).
     pub(crate) fn accessibility(&mut self) -> Vec<crate::a11y::A11yNode> {
@@ -75,6 +97,12 @@ impl Graph<'_> {
                 let Some(data) = self.data(el) else { continue };
                 let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
                 let declared = semantics.map(|s| s.declared).unwrap_or_default();
+                // Named by another element's words, then its own.
+                let name = match declared.labelled_by.and_then(|by| self.labelled_by(el, by)) {
+                    Some(first) if name.is_empty() => first,
+                    Some(first) => alloc::format!("{first} {name}"),
+                    None => name,
+                };
                 out.push(A11yNode {
                     id,
                     parent,
@@ -281,7 +309,8 @@ impl Graph<'_> {
     /// its ancestors' solid backgrounds composited over `page`, with the
     /// ancestors' opacity applied to both. Gradients count by their average
     /// stop. Overlapping siblings (a popover over a page) are not modeled:
-    /// a text's background is its own ancestors'.
+    /// a text's background is its own ancestors'. A text drawn fully
+    /// transparent (visually hidden) is left out.
     pub(crate) fn text_contrasts(&self, page: Rgba) -> Vec<TextContrast> {
         let mut out = Vec::new();
         for el in self.all() {
@@ -317,6 +346,8 @@ impl Graph<'_> {
                 };
                 if let Some(fill) = fill { under = fill.with_alpha(opacity).over(under); }
             }
+            // Not drawn at all (visually hidden): nothing to read by eye.
+            if opacity <= 0.0 { continue; }
             let resolved = data.text_style();
             let color = resolved.color.with_alpha(opacity).over(under);
             // WCAG's large text: 18pt, or 14pt bold (24 and 18.67 px).

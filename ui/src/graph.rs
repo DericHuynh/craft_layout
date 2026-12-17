@@ -679,6 +679,8 @@ pub(crate) struct Focus {
     /// Each landmark focus was in, with the element it was last on there:
     /// where F6 takes focus back to (`crate::focus`).
     pub(crate) landmark_last: Vec<(El, El)>,
+    /// An element that mounted asking for focus (`Element::auto_focus`).
+    pub(crate) auto_focus: Option<El>,
 }
 
 /// Overlays: anchored elements, what a press outside or Escape dismisses, elements sized to the window.

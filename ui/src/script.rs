@@ -77,6 +77,11 @@ pub enum Check {
     /// The window's ARIA snapshot (Playwright's form) has a line with this
     /// in it: `option "Two" [selected]`, `button "Bold" [pressed]`.
     Aria(&'static str),
+    /// No line of the ARIA snapshot has this in it.
+    NoAria(&'static str),
+    /// Whether the target is drawn bigger than a pixel (`false`: visually
+    /// hidden, though still in the accessibility tree).
+    Drawn(&'static str, bool),
     /// The control named this is this place of this many in its set
     /// ("2 of 3"), as assistive technology reads it.
     Position(&'static str, usize, usize),
@@ -160,6 +165,11 @@ impl Check {
     pub const fn icons(target: &'static str, count: usize) -> Check { Check::Icons(target, count) }
     /// The ARIA snapshot has a line with `line` in it.
     pub const fn aria(line: &'static str) -> Check { Check::Aria(line) }
+    /// No line of the ARIA snapshot has `line` in it.
+    pub const fn no_aria(line: &'static str) -> Check { Check::NoAria(line) }
+    /// The target is drawn (`true`), or is visually hidden: there, but no
+    /// bigger than a pixel.
+    pub const fn drawn(target: &'static str, on: bool) -> Check { Check::Drawn(target, on) }
     /// The control named `name` is `place` of `of` in its set.
     pub const fn position(name: &'static str, place: usize, of: usize) -> Check { Check::Position(name, place, of) }
     /// The item named `name` is the active one (focused, or the focused
@@ -180,6 +190,8 @@ impl Check {
     /// The target shows a focus ring (`true`: focus came from the keyboard)
     /// or not.
     pub const fn ring(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::FocusVisible, on) }
+    /// Whether focus is inside the element at `target` (`State::FocusWithin`).
+    pub const fn within(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::FocusWithin, on) }
     /// What the control named `name` tells assistive technology has a fact
     /// starting with `fact` ([`facts`]).
     pub const fn says(name: &'static str, fact: &'static str) -> Check { Check::Says(name, fact, true) }
@@ -265,6 +277,15 @@ impl Check {
                 let snapshot = harness.aria_snapshot();
                 if snapshot.lines().any(|l| l.contains(line)) { Ok(()) } else { Err(alloc::format!("no line of the ARIA snapshot has {line:?}:\n{snapshot}")) }
             }
+            Check::Drawn(target, want) => {
+                if !harness.exists(target_of(target)) { return Err(missing(harness, target)); }
+                let b = harness.bounds(target_of(target));
+                if (b.width > 1.5 && b.height > 1.5) == want { Ok(()) } else { Err(alloc::format!("{target} is {} by {}", b.width, b.height)) }
+            }
+            Check::NoAria(line) => {
+                let snapshot = harness.aria_snapshot();
+                if snapshot.lines().any(|l| l.contains(line)) { Err(alloc::format!("a line of the ARIA snapshot has {line:?}:\n{snapshot}")) } else { Ok(()) }
+            }
             Check::Position(name, place, of) => {
                 let n = named(name, |n| n.pos_in_set.is_some())?;
                 if (n.pos_in_set, n.size_of_set) == (Some(place), Some(of)) { Ok(()) } else { Err(alloc::format!("{name:?} is {:?} of {:?}, not {place} of {of}", n.pos_in_set, n.size_of_set)) }
@@ -330,6 +351,9 @@ impl core::fmt::Display for Check {
             Check::Near(target, side) => write!(f, "{target} is toward {}", side.name()),
             Check::Icons(target, count) => write!(f, "{target} draws {count} icon{}", if count == 1 { "" } else { "s" }),
             Check::Aria(line) => write!(f, "the accessibility tree has {line}"),
+            Check::NoAria(line) => write!(f, "the accessibility tree has no {line}"),
+            Check::Drawn(target, true) => write!(f, "{target} is drawn"),
+            Check::Drawn(target, false) => write!(f, "{target} is visually hidden"),
             Check::Position(name, place, of) => write!(f, "{name} is {place} of {of}"),
             Check::Active(name) => write!(f, "{name} is the active item"),
             Check::Announced(text) => write!(f, "{text:?} is announced"),

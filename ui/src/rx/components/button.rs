@@ -77,6 +77,11 @@ struct More<'b> {
     keeps_focus: bool,
     /// A press ends when the pointer leaves it.
     cancel_on_exit: bool,
+    /// It takes focus as it mounts.
+    auto_focus: bool,
+    /// Another role than a button's: a radio of a toggle group that
+    /// chooses one (its pressed state then `aria-checked`).
+    role: Option<Role>,
 }
 
 impl Styled for Button<'_> {
@@ -159,6 +164,8 @@ impl<'b> Button<'b> {
     /// A press on it ends, without a click, when the pointer leaves it
     /// (React Aria's `shouldCancelOnPointerExit`).
     pub fn cancel_press_on_exit(mut self) -> Self { self.more.cancel_on_exit = true; self }
+    /// It takes focus as it mounts (React Aria's `autoFocus`).
+    pub fn auto_focus(mut self) -> Self { self.more.auto_focus = true; self }
     /// Selected while `f` holds (a toggle group's chosen button).
     pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     /// Runs `f` when it is clicked.
@@ -185,7 +192,7 @@ impl<'b> Button<'b> {
 impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = button;
-        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit } = more;
+        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role } = more;
         crate::rx::view(move |cx| {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
@@ -201,7 +208,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             let off = move |cx: &Ctx<'b>| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
             let mut root: Element<'b> = div()
                 .made_at(made_at)
-                .role(Role::Button)
+                .role(role.unwrap_or(Role::Button))
                 .focusable()
                 .look(&look)
                 .live_look(make_look, &style)
@@ -217,6 +224,10 @@ impl<'b> From<Button<'b>> for View<'b> {
             if current.0.is_some() { root = root.state(State::Current, move |cx| current.holds(cx)); }
             if keeps_focus { root = root.keeps_focus_on_press(); }
             if cancel_on_exit { root = root.cancel_press_on_exit(); }
+            if auto_focus { root = root.auto_focus(); }
+            // A pending button is busy: disabled to presses, but it keeps
+            // focus (React Aria's `isPending`).
+            if loading.0.is_some() { root = root.state(State::Busy, move |cx| loading.holds(cx)); }
             if let Some((threshold, f)) = long_press {
                 root = root.on_long_press(threshold, move |cx| if !off(cx) { f(cx) });
                 if let Some(text) = long_press_description {
@@ -284,13 +295,19 @@ impl<'b> From<Toggle<'b>> for View<'b> {
 }
 
 /// Buttons joined edge to edge, after the kit's `ButtonGroup`. With
-/// `options`, a choice held in a cell, each chosen button selected: of one
-/// value of the app's type `V` ([`selected`](Self::selected)), or of any
-/// number of them, as GPUI-Kit's `ToggleGroup` in its multiple mode
-/// ([`selected_all`](Self::selected_all)).
+/// `options`, a choice held in a cell (React Aria's `ToggleButtonGroup`):
+/// of one value of the app's type `V` ([`selected`](Self::selected)), a
+/// radio group of radios, the chosen one checked; or of any number of
+/// them ([`selected_all`](Self::selected_all)), a toolbar of toggle
+/// buttons, each chosen one pressed. Either way the arrow keys move focus
+/// between its buttons (a toolbar's, [`Toolbar`](super::Toolbar)), and
+/// disabled, every button in it is.
 pub struct ButtonGroup<'b, V: 'static> {
     buttons: Vec<(Option<V>, Button<'b>)>,
     choosing: Option<Choosing<'b, V>>,
+    /// What assistive technology calls the group.
+    label: Option<crate::rx::Text>,
+    disabled: Option<super::Prop<'b, bool>>,
     variant: Option<ButtonVariant>,
     outline: bool,
     compact: bool,
@@ -315,7 +332,7 @@ impl<V: 'static> Styled for ButtonGroup<'_, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     /// An empty group.
-    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), choosing: None, variant: None, outline: false, compact: false, vertical: false, size: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), choosing: None, label: None, disabled: None, variant: None, outline: false, compact: false, vertical: false, size: None, id: None, style: StyleRefinement::default() } }
     /// A plain button, not one of the options.
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     /// A button that chooses `value`.
@@ -344,8 +361,10 @@ impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
     fn from(g: ButtonGroup<'b, V>) -> View<'b> {
-        let ButtonGroup { buttons, choosing, variant, outline, compact, vertical, size, id, style } = g;
-        crate::rx::view(move |cx| {
+        let ButtonGroup { buttons, choosing, label, disabled, variant, outline, compact, vertical, size, id, style } = g;
+        let one = matches!(choosing, Some(Choosing::One(_)));
+        let toggles = choosing.is_some();
+        let view = crate::rx::view(move |cx| {
             // Whether an option is chosen, read by its button; and what
             // pressing it does.
             type Chosen<'b, V> = &'b dyn Fn(&Ctx<'b>, &V) -> bool;
@@ -377,7 +396,9 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
                 if let (Some(value), Some((chosen, press))) = (value, choosing) {
                     let inner = button.on_click.take();
                     let value: &'b V = cx.alloc(value);
-                    button = button.selected(move |cx| chosen(cx, value)).on_click_event(move |cx, event| {
+                    // A radio checked, or a toggle pressed, while chosen.
+                    if one { button.more.role = Some(Role::Radio); }
+                    button = button.pressed(move |cx| chosen(cx, value)).on_click_event(move |cx, event| {
                         press(cx, value);
                         if let Some(inner) = &inner { inner(cx, event); }
                     });
@@ -395,15 +416,28 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
                     if first { group.child(button) } else { group.child(div().child(button).ml_neg_px()) }
                 };
             }
+            // Choosing, a radio group or a toolbar whose arrows move focus.
+            if toggles {
+                let off = cx.disabled_flag(None);
+                group = super::bars::roving(cx, group.role(if one { Role::RadioGroup } else { Role::Toolbar }), vertical, off)
+                    .state(State::Disabled, move |cx| off.holds(cx));
+            }
+            if let Some(label) = &label { group = group.aria_label(label.clone()); }
             group.take_app_style(&style);
             group.id = id;
             group
-        })
+        });
+        // Disabled, every button in it is (`env::Disabled`).
+        match disabled {
+            None => view,
+            Some(super::Prop::Const(on)) => crate::env::provide(crate::env::Disabled, on, move |_| view),
+            Some(super::Prop::Rule(rule)) => crate::env::provide_rule(crate::env::Disabled, rule, move |_| view),
+        }
     }
 }
 
 controls! {
     { ['b] Button<'b> => id: id; disabled: disabled; label: label; size: size }
     { ['b] Toggle<'b> => value(bool): checked; id: button.id; disabled: button.disabled; label: button.label; size: button.size }
-    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id; size: size }
+    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id; size: size; label: label; disabled: disabled }
 }

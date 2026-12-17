@@ -136,6 +136,26 @@ mod link {
             s("key:Tab", "Come back: a ring").check(C::focused("@Read the docs")).check(C::ring("@Read the docs", true)),
         ]);
     }
+
+    /// RAC Link: should support disabled state
+    #[test]
+    fn a_disabled_link_does_nothing() {
+        play(Story::Link, vec![
+            s("click:#Arg::Disabled", "Disable it").check(C::says("Read the docs", "disabled")).check(C::never_says("Read the docs", "tab stop")),
+            s("click:Read the docs", "Click it: nothing opens").check(C::text("#Ids::Value", "Not opened")),
+            s("click:#Arg::Disabled", "Enable it"),
+            s("click:Read the docs", "Click it: it opens").check(C::text("#Ids::Value", "Opened")),
+        ]);
+    }
+
+    /// RAC Link: should support aria-current
+    #[test]
+    fn the_current_page_link_says_so() {
+        play(Story::Link, vec![
+            see("Not the current page").check(C::never_says("Read the docs", "current")),
+            s("click:#Arg::Current", "Mark it current").check(C::says("Read the docs", "current")),
+        ]);
+    }
 }
 
 mod menu_bar {
@@ -416,6 +436,21 @@ mod landmarks {
         ]);
     }
 
+    /// RA VisuallyHidden: hides element; unhides element if focused and
+    /// isFocusable
+    #[test]
+    fn a_skip_link_shows_only_while_focused() {
+        play(Story::Landmarks, vec![
+            see("Read, but not drawn").check(C::aria("button \"Skip to content\"")).check(C::drawn("@Skip to content", false)),
+            s("click:@First name", "Into the field"),
+            s("key:shift-Tab", "Back to Contact").check(C::focused("@Contact")),
+            s("key:shift-Tab", "About"),
+            s("key:shift-Tab", "Home").check(C::focused("@Home")),
+            s("key:shift-Tab", "The skip link: drawn now").check(C::focused("@Skip to content")).check(C::drawn("@Skip to content", true)),
+            s("key:Enter", "It skips to the main landmark, back to the field focused there last, and hides again").check(C::focused("@First name")).check(C::drawn("@Skip to content", false)),
+        ]);
+    }
+
     /// RA LandmarkManager: can F6 to a landmark region; can F6 to the next
     /// landmark region; can F6 to a nested landmark region that is last;
     /// landmark navigation forward wraps; can shift+F6 to a landmark
@@ -557,6 +592,21 @@ mod landmarks {
             s("key:shift-Home", "Select it"),
             s("key:Backspace", "Unname it: two unnamed navigations are flagged").check(C::flagged("landmark-unique", true)),
         ]);
+    }
+
+    /// RA LandmarkManager: can alt+F6 to main landmark if main is the only
+    /// landmark
+    #[test]
+    fn alt_f6_with_the_main_landmark_alone() {
+        play(Story::Landmarks, [
+            vec![
+                s("click:#Arg::OnlyMain", "Only the main landmark").check(C::checked("#Arg::OnlyMain", true)),
+                s("key:alt-F6", "Alt+F6 goes to it").check(C::focused("@Content")),
+                s("key:alt-F6", "And again stays").check(C::focused("@Content")),
+                s("key:F6", "F6 too: it is the only one").check(C::focused("@Content")),
+            ],
+            code_says(&["only the main landmark"]),
+        ].concat());
     }
 
     /// RA LandmarkController: should navigate forward; should navigate

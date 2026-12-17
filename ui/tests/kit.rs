@@ -191,13 +191,15 @@ mod checkbox {
     }
 
     #[test]
-    fn facade_supports_tab_enter_and_space() {
+    fn facade_supports_tab_and_space_but_not_enter() {
         let Choice { checked, toggles, mut app, .. } = harness(false);
         app.press(Key::Tab);
         assert_eq!(focused(&app).as_deref(), Some("Accept terms"));
+        // Enter is the form's (a native checkbox's implicit submission),
+        // not the box's.
         app.press(Key::Enter);
         app.press(Key::Space);
-        assert_eq!((toggles.get(), checked.get()), (2, false));
+        assert_eq!((toggles.get(), checked.get()), (1, true));
     }
 
     #[test]
@@ -262,13 +264,14 @@ mod switch {
     }
 
     #[test]
-    fn canonical_switch_supports_tab_enter_and_space() {
+    fn canonical_switch_supports_tab_and_space_but_not_enter() {
         let Choice { toggles, mut app, .. } = harness(false);
         app.press(Key::Tab);
+        // Enter is the form's, as on a native switch (a checkbox input).
         app.press(Key::Enter);
         app.press(Key::Space);
-        assert_eq!(toggles.get(), 2);
-        assert_eq!(node(&app, Role::Switch).checked, Some(false));
+        assert_eq!(toggles.get(), 1);
+        assert_eq!(node(&app, Role::Switch).checked, Some(true));
     }
 
     #[test]
@@ -662,9 +665,10 @@ mod radio_group {
         let c = clicks.clone();
         let mut app = Harness::rx(300.0, 100.0, move |_| Radio::new(|_| false).id(Ids::A).label(Text::untranslated("Pick")).on_click(move |_| bump(&c)).into());
         app.click("Pick");
+        // Enter is the form's, as on a native radio; Space chooses.
         app.press(Key::Enter);
         app.press(Key::Space);
-        assert_eq!(clicks.get(), 3);
+        assert_eq!(clicks.get(), 2);
     }
 }
 

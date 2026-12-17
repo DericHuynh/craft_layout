@@ -14,12 +14,12 @@ rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should render a toggle button
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should render a toggle button group with a custom class	n/a	class names, DOM props, render functions and slots
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support render props	n/a	render props
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support custom render function	n/a	class names, DOM props, render functions and slots
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support disabled state	gap	missing: a disabled toggle button group, exposed disabled with every button in it disabled (ButtonGroup has no disabled state)
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support disabled state	ported	gallery/tests/cases/actions.rs::disabled_with_all_its_buttons
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should not show hover state when disabled	n/a	hover render-state data attribute
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support uncontrolled single selection	gap	missing: a single-choice toggle button group exposed as a radiogroup of radios (aria-checked); craft_ui's ButtonGroup is plain buttons reported selected
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support controlled single selection	gap	missing: a single-choice toggle button group exposed as a radiogroup of radios (aria-checked); craft_ui's ButtonGroup is plain buttons reported selected
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support uncontrolled multiple selection	gap	missing: a multiple-choice toggle button group exposed as a toolbar of buttons with aria-pressed; craft_ui's ButtonGroup is plain buttons reported selected
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support controlled multiple selection	gap	missing: a multiple-choice toggle button group exposed as a toolbar of buttons with aria-pressed; craft_ui's ButtonGroup is plain buttons reported selected
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support horizontal keyboard navigation	gap	missing: a toggle button group is one tab stop whose arrow keys move focus between its buttons, with aria-orientation (ButtonGroup is a tab stop per button)
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support vertical keyboard navigation	gap	missing: a toggle button group is one tab stop whose arrow keys move focus between its buttons, with aria-orientation (ButtonGroup is a tab stop per button)
-rac/ToggleButtonGroup.test.js::ToggleButtonGroup > supports aria labeling	gap	missing: a toggle button group named for assistive technology (ButtonGroup has no role or label)
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support uncontrolled single selection	ported	gallery/tests/cases/actions.rs::one_at_a_time_is_a_radio_group
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support controlled single selection	ported	gallery/tests/cases/actions.rs::one_at_a_time_is_a_radio_group
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support uncontrolled multiple selection	ported	gallery/tests/cases/actions.rs::any_number_is_a_toolbar_of_toggles
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support controlled multiple selection	ported	gallery/tests/cases/actions.rs::any_number_is_a_toolbar_of_toggles
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support horizontal keyboard navigation	ported	gallery/tests/cases/actions.rs::arrows_move_between_them
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support vertical keyboard navigation	ported	gallery/tests/cases/actions.rs::arrows_move_between_them
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > supports aria labeling	ported	gallery/tests/cases/actions.rs::any_number_is_a_toolbar_of_toggles

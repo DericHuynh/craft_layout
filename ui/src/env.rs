@@ -186,6 +186,18 @@ impl EnvKey for Disabled {
     fn default() -> bool { false }
 }
 
+/// Whether the controls in a subtree are read-only: a group of boxes
+/// shown but not changed. Every kit choice control (checkbox, switch,
+/// radio) built below a scope that provides `true` (or a rule while it
+/// holds) reads as read-only and keeps its value, whatever its own rule
+/// says. For subtrees: [`provide`] it, [`provide_rule`] it, or use a
+/// [`Fieldset`](crate::rx::components::Fieldset)'s `read_only`.
+pub struct ReadOnly;
+impl EnvKey for ReadOnly {
+    type Value = bool;
+    fn default() -> bool { false }
+}
+
 /// The size of the kit's controls in a subtree: a toolbar of small
 /// controls, or a large form. A control's own `with_size` wins over it;
 /// where neither is set, a control keeps its kit look (buttons at
@@ -227,8 +239,14 @@ impl DisabledHere {
 
 /// How [`Disabled`] stands where controls are being built: none where no
 /// scope disables, so controls outside one read nothing more.
-pub(crate) fn disabled_here() -> Option<DisabledHere> {
-    let p = crate::rx::context::<Provided<Disabled>>()?;
+pub(crate) fn disabled_here() -> Option<DisabledHere> { scope_here::<Disabled>() }
+
+/// How [`ReadOnly`] stands where controls are being built.
+pub(crate) fn read_only_here() -> Option<DisabledHere> { scope_here::<ReadOnly>() }
+
+/// How a yes-or-no key a scope provides stands where controls are built.
+fn scope_here<K: EnvKey<Value = bool>>() -> Option<DisabledHere> {
+    let p = crate::rx::context::<Provided<K>>()?;
     match &*p {
         Provided::Value(true) => Some(DisabledHere::Always),
         Provided::Value(false) => None,

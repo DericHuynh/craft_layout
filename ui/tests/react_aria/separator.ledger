@@ -6,6 +6,6 @@ rac/Separator.test.js::Separator > should support slot	n/a	class names, DOM prop
 rac/Separator.test.js::Separator > should support accessibility props	ported	tests/kit.rs::it_is_a_separator_to_assistive_technology_named_by_its_label
 rac/Separator.test.js::Separator > should not add a redundant role to the default hr element	n/a	native hr element's implicit role
 rac/Separator.test.js::Separator > should add role to a horizontal div element	ported	tests/kit.rs::it_is_a_separator_to_assistive_technology_named_by_its_label
-rac/Separator.test.js::Separator > should expose role and orientation for a vertical separator (%s element)	gap	missing: a vertical separator exposes aria-orientation="vertical" (Separator::vertical sets no orientation)
-rac/Separator.test.js::Separator > should support role="presentation" (%s)	gap	missing: a decorative Separator hidden from assistive technology (role presentation); craft_ui's is always a separator
+rac/Separator.test.js::Separator > should expose role and orientation for a vertical separator (%s element)	ported	gallery/tests/cases/display.rs::down_it_says_vertical
+rac/Separator.test.js::Separator > should support role="presentation" (%s)	ported	gallery/tests/cases/display.rs::a_decorative_line_is_not_a_separator
 rac/Separator.test.js::Separator > should support role from context	n/a	React context

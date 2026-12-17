@@ -340,15 +340,16 @@ pub(super) const SEPARATOR: Spec = Spec {
 };
 
 fn separator<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let (vertical, dashed) = (cx.input(false), cx.input(false));
-    let canvas = rx::div().w_full().max_w(px(320.0)).child(live(move |cx| (cx[vertical], cx[dashed]), move |_, (vertical, dashed)| {
-        let line = if vertical { Separator::vertical() } else { Separator::horizontal() };
+    let (vertical, dashed, decorative) = (cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(320.0)).child(live(move |cx| (cx[vertical], cx[dashed], cx[decorative]), move |_, (vertical, dashed, decorative)| {
+        let line = if vertical { Separator::vertical() } else { Separator::horizontal() }.id(Ids::Subject);
         let line = if dashed { line.dashed() } else { line };
+        let line = if decorative { line.decorative() } else { line };
         let (a, b) = (rx::div().text_sm().child(rx::label(M::Above)), rx::div().text_sm().child(rx::label(M::Below)));
         if vertical { rx::row().gap_3().h(px(40.0)).items_center().child(a).child(line).child(b).into() } else { rx::column().gap_3().child(a).child(line).child(b).into() }
     })).into();
-    let code = cx.derive(move |cx| format!("Separator::{}(){}", if cx[vertical] { "vertical" } else { "horizontal" }, if cx[dashed] { ".dashed()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(dashed, Arg::Dashed)] }
+    let code = cx.derive(move |cx| format!("Separator::{}(){}{}", if cx[vertical] { "vertical" } else { "horizontal" }, if cx[dashed] { ".dashed()" } else { "" }, if cx[decorative] { ".decorative()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(dashed, Arg::Dashed), bool_arg(decorative, Arg::Decorative)] }
 }
 
 pub(super) const SKELETON: Spec = Spec {

@@ -479,6 +479,20 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                     cx[open] = true;
                     event.stop_propagation();
                 })
+                // A finger resting on it past the long-press threshold opens
+                // the menu where it rests (iOS has no right click); lifted
+                // sooner, it is an ordinary tap.
+                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+                    if empty || !crate::events::pressed_by_touch() { return; }
+                    let (press, at) = (crate::events::current_press(), event.position);
+                    cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
+                        if press.is_none() || crate::events::current_press() != press { return; }
+                        crate::events::press_dragged();
+                        placed.set(true);
+                        cx[point] = at;
+                        cx[open] = true;
+                    });
+                })
                 .on(crate::rx::KeyDown, move |cx, event| {
                     if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) && !empty {
                         let b = cx[area].map(|el| el.bounds()).unwrap_or_default();

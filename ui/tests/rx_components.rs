@@ -700,10 +700,11 @@ fn a_button_group_chooses_a_toggle_toggles_and_both_match_the_old_ones() {
         frozen(&format!("group {n:?} size"), (nb.width, nb.height));
     }
     let area = app.bounds(Grp::NewGroup);
-    let open = app.accessibility().into_iter().find(|n| n.role == Role::Button && n.name == "Open" && n.bounds.y >= area.y && n.bounds.y < area.bottom()).unwrap().bounds;
+    // Choosing one, a radio group of radios (React Aria's ToggleButtonGroup).
+    let open = app.accessibility().into_iter().find(|n| n.role == Role::Radio && n.name == "Open" && n.bounds.y >= area.y && n.bounds.y < area.bottom()).unwrap().bounds;
     app.click(open.center());
     assert_eq!(app.text(Grp::State), "Open false");
-    assert!(app.accessibility().iter().any(|n| n.name == "Open" && n.bounds.y >= area.y && n.selected == Some(true)), "the chosen one selected");
+    assert!(app.accessibility().iter().any(|n| n.name == "Open" && n.bounds.y >= area.y && n.checked == Some(true)), "the chosen one checked");
     app.click(Grp::NewToggle);
     assert_eq!(app.text(Grp::State), "Open true");
     app.click(Grp::NewToggle);
@@ -728,7 +729,7 @@ fn a_button_group_chooses_many_in_the_options_order_and_stacks_when_vertical() {
     app.click(done.center());
     app.click(all.center());
     assert_eq!(app.text(Grp::State), "[All, Done]", "in the options' order");
-    assert!(button(&app, "All").selected == Some(true) && button(&app, "Open").selected != Some(true));
+    assert!(button(&app, "All").checked == Some(true) && button(&app, "Open").checked != Some(true), "pressed");
     app.click(all.center());
     assert_eq!(app.text(Grp::State), "[Done]", "pressed again, taken away");
 }

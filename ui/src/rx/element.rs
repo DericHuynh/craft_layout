@@ -769,6 +769,11 @@ impl<'b> Element<'b> {
         self.semantics_part().label = Some(label.into_words());
         self
     }
+    /// Named first by the words of the element with id `key` (the nearest
+    /// such), then by its own name (`aria-labelledby` naming another
+    /// element and itself): a field in a section named by the section's
+    /// heading and its own label.
+    pub fn aria_labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.semantics_part().declared.labelled_by = Some(crate::name::intern(&key)); self }
     /// Its accessible name following cells: an element whose content
     /// stands for something that changes (a calendar's day as the month
     /// turns).
@@ -949,6 +954,9 @@ impl<'b> Element<'b> {
     /// rest, from inside it): React Aria's `FocusScope` with its
     /// `useFocusManager`. It changes nothing else about focus.
     pub fn focus_group(self) -> Self { self.bind(|h, _| h.focus_group = true) }
+    /// It takes focus as it mounts, with a ring (React Aria's
+    /// `autoFocus`): the field a page opens on.
+    pub fn auto_focus(self) -> Self { self.bind(|h, _| h.auto_focus = true) }
     /// Runs `f` when a press on it (the mouse's main button or a finger)
     /// is held `threshold_ms` without leaving it or being let go: a long
     /// press. The press then clicks nothing. A keyboard never makes one.

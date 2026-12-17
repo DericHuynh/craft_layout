@@ -2,13 +2,13 @@ checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > handles defaults	ported	t
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > can have a default value	n/a	default value and controlled form name
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > name can be controlled	n/a	default value and controlled form name
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > supports labeling	ported	tests/gk_elements_e.rs::a_fieldset_announces_its_legend_as_a_group
-checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > supports aria-label	gap	untested: a checkbox group named by an explicit label
+checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > supports aria-label	ported	gallery/tests/cases/inputs.rs::required_and_invalid_together
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > supports custom props	n/a	DOM props
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > sets aria-disabled and makes checkboxes disabled when isDisabled is true	ported	tests/gk_elements_e.rs::a_group_disables_a_checkbox_that_says_nothing_about_it
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > doesn't set aria-disabled or make checkboxes disabled by default	n/a	default prop values
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > doesn't set aria-disabled or make checkboxes disabled when isDisabled is false	n/a	default prop values
-checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > sets aria-readonly="true" on each checkbox	gap	untested: a read-only checkbox group exposes aria-readonly on each checkbox and does not change
-checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > should not update state for readonly checkbox	gap	untested: a read-only checkbox group exposes aria-readonly on each checkbox and does not change
+checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > sets aria-readonly="true" on each checkbox	ported	gallery/tests/cases/inputs.rs::read_only_together
+checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > should not update state for readonly checkbox	ported	gallery/tests/cases/inputs.rs::read_only_together
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > should re-validate in realtime	gap	missing: validation that re-runs as the value changes, exposed through aria-invalid
 rac/Checkbox.sr-focus.browser.test.tsx::Checkbox: the hidden input covers the component via anchor positioning	n/a	DOM hidden-input placement for screen-reader focus outlines; craft_ui's mirror places each node at its drawn bounds (tests/a11y.rs)
 rac/Checkbox.sr-focus.browser.test.tsx::Radio: the hidden input covers the component via anchor positioning	n/a	DOM hidden-input placement for screen-reader focus outlines; craft_ui's mirror places each node at its drawn bounds (tests/a11y.rs)
@@ -29,11 +29,11 @@ rac/Checkbox.test.js::%s [each] > should support press state with keyboard	n/a	p
 rac/Checkbox.test.js::%s [each] > should support disabled state	ported	tests/kit.rs::accessibility_exposes_role_label_and_all_toggle_states
 rac/Checkbox.test.js::%s [each] > should support selected state	ported	tests/kit.rs::accessibility_exposes_role_label_and_all_toggle_states
 rac/Checkbox.test.js::%s [each] > should support indeterminate state	ported	tests/kit.rs::indeterminate_activation_becomes_checked
-rac/Checkbox.test.js::%s [each] > should support read only state	gap	untested: a read-only checkbox exposes aria-readonly and does not toggle
-rac/Checkbox.test.js::%s [each] > should support invalid state	gap	untested: an invalid checkbox exposes aria-invalid
-rac/Checkbox.test.js::%s [each] > should support description	gap	untested: a checkbox's description reaches assistive technology and follows changes
-rac/Checkbox.test.js::%s [each] > should update aria-describedby when changing description prop	gap	untested: a checkbox's description reaches assistive technology and follows changes
-rac/Checkbox.test.js::%s [each] > should support required state	gap	untested: a required checkbox exposes aria-required
+rac/Checkbox.test.js::%s [each] > should support read only state	ported	gallery/tests/cases/inputs.rs::read_only_it_stays
+rac/Checkbox.test.js::%s [each] > should support invalid state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
+rac/Checkbox.test.js::%s [each] > should support description	ported	gallery/tests/cases/inputs.rs::its_description_is_read
+rac/Checkbox.test.js::%s [each] > should update aria-describedby when changing description prop	ported	gallery/tests/cases/inputs.rs::its_description_is_read
+rac/Checkbox.test.js::%s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
 rac/Checkbox.test.js::%s [each] > should inherit %s validation from Form without a group	gap	missing: form-level validation that checkboxes inherit (native or aria behavior)
 rac/Checkbox.test.js::%s [each] > should support render props	n/a	render props, refs and form attribute
 rac/Checkbox.test.js::%s [each] > should support refs	n/a	render props, refs and form attribute
@@ -42,7 +42,7 @@ rac/Checkbox.test.js::%s [each] > should support callback ref	n/a	render props, 
 rac/Checkbox.test.js::%s [each] > should support and merge input ref on context	n/a	render props, refs and form attribute
 rac/Checkbox.test.js::%s [each] > should support form prop	n/a	render props, refs and form attribute
 rac/Checkbox.test.js::%s [each] > should not trigger onBlur/onFocus on sequential presses	n/a	React focus callbacks
-rac/Checkbox.test.js::%s [each] > should support implicit form submission from a focused checkbox on Enter	gap	untested: Enter on a checkbox in a form submits the form (implicit submission)
+rac/Checkbox.test.js::%s [each] > should support implicit form submission from a focused checkbox on Enter	ported	gallery/tests/cases/inputs.rs::enter_submits_its_form
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > clears all selected checkboxes when the form resets	n/a	HTML form reset
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should render a checkbox group with default classes	n/a	class names, DOM props, render functions and slots
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should render a checkbox group with custom classes	n/a	class names, DOM props, render functions and slots
@@ -52,10 +52,10 @@ rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support slot	n/
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support disabled state on checkbox	ported	tests/kit.rs::accessibility_exposes_role_label_and_all_toggle_states
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support disabled state on group	ported	tests/gk_elements_e.rs::a_group_disables_a_checkbox_that_says_nothing_about_it
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support selected state	ported	tests/kit.rs::accessibility_exposes_role_label_and_all_toggle_states
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support read only state	gap	untested: a read-only checkbox group exposes aria-readonly and does not change
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support validation state	gap	untested: an invalid checkbox group exposes aria-invalid
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support required state	gap	untested: a required checkbox group exposes aria-required
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > supports help text	gap	missing: help text linked to a checkbox group as its description
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support read only state	ported	gallery/tests/cases/inputs.rs::read_only_together
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support validation state	ported	gallery/tests/cases/inputs.rs::required_and_invalid_together
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid_together
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > supports help text	ported	gallery/tests/cases/inputs.rs::required_and_invalid_together
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support render props	n/a	render props
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support aria-describedby on a checkbox	gap	untested: a checkbox's own description inside a group reaches assistive technology
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support validation errors	gap	missing: a validation error linked to its checkbox group (aria-invalid with the message as its description/errormessage)

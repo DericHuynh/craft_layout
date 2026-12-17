@@ -365,6 +365,10 @@ pub struct Declared {
     pub lends: bool,
     /// Where it stands in a tree or a grid (`Element::aria_structure_with`).
     pub structure: Structure,
+    /// The element whose words come first in its name, before its own
+    /// (`aria-labelledby` naming another element and itself): the last
+    /// segment of that element's id.
+    pub labelled_by: Option<crate::name::NameId>,
 }
 
 /// Which way a column's rows are sorted (`aria-sort`).

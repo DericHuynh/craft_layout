@@ -6,7 +6,7 @@
 //   memory
 //   craft_start(width, height)            craft_resize(width, height)
 //   craft_pixel_scale(devicePixelRatio)   (optional: snap edges to device pixels)
-//   craft_pointer(kind, x, y, button, modifiers)   kind 0 move, 1 down, 2 up, 3 leave
+//   craft_pointer(kind, x, y, button, modifiers)   kind 0 move, 1 down, 2 up, 3 leave, 4 move with no button, 5 cancel, 6 contact area (x wide, y high)
 //   craft_wheel(x, y, dx, dy, modifiers)  craft_key(code, modifiers)
 //   craft_touch(kind, x, y, time_ms)      kind 0 move, 1 down, 2 up, 3 cancel
 //   craft_frame(now) -> words (0 when nothing changed), craft_frame_ptr()
@@ -380,6 +380,9 @@ export async function run(canvas, source, options = {}) {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
     canvas.focus();
     if (touch(e)) { if (e.isPrimary) k.craft_touch(1, ...point(e), e.timeStamp); return; }
+    // A pen's contact area (a mouse's is zero): a release whose area still
+    // covers what it pressed presses it.
+    k.craft_pointer(6, e.pointerType === 'mouse' ? 0 : e.width || 0, e.pointerType === 'mouse' ? 0 : e.height || 0, 0, 0);
     k.craft_pointer(1, ...point(e), button(e), modifiers(e));
   });
   canvas.addEventListener('pointerup', (e) => {
@@ -407,7 +410,13 @@ export async function run(canvas, source, options = {}) {
   canvas.addEventListener('keydown', (e) => {
     // A key the input method is handling (confirming a word with Enter,
     // moving within its candidates) is the input method's.
-    if (e.isComposing || e.keyCode === 229) return;
+    if (e.isComposing || e.keyCode === 229) {
+      // The app hears it as composing (bit 32): only the shortcuts that ask
+      // run; the input method keeps the key.
+      const key = NAMED_KEYS[e.key] || ([...e.key].length === 1 ? CHAR_KEY | e.key.codePointAt(0) : 0);
+      if (key) k.craft_key(key, modifiers(e) | 32);
+      return;
+    }
     const named = NAMED_KEYS[e.key];
     if (named) {
       // A composition the input method left open (a phone keyboard

@@ -563,6 +563,24 @@ mod separator {
             code_says(&["Separator::vertical().dashed()"]),
         ].concat());
     }
+
+    /// RSP Separator: should render a vertical separator
+    #[test]
+    fn down_it_says_vertical() {
+        play(Story::Separator, vec![
+            see("Across: no orientation said").check(C::aria("separator")).check(C::never_says("#Ids::Subject", "vertical")),
+            s("click:#Arg::Vertical", "Down: it says vertical").check(C::says("#Ids::Subject", "vertical")),
+        ]);
+    }
+
+    /// RSP Separator: should render a presentation separator
+    #[test]
+    fn a_decorative_line_is_not_a_separator() {
+        play(Story::Separator, vec![
+            see("A separator").check(C::aria("- separator")),
+            s("click:#Arg::Decorative", "Decorative: drawn, but no separator").check(C::no_aria("- separator")).check(C::shows("Above the line")),
+        ]);
+    }
 }
 
 mod skeleton {

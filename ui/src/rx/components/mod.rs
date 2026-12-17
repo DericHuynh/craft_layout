@@ -167,6 +167,9 @@ impl<'b> Ui<'b> {
     /// A control's disabled `prop` as a [`Flag`]: it, or a scope around
     /// the control that disables ([`env::Disabled`](crate::env::Disabled)).
     pub(crate) fn disabled_flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p)), crate::env::disabled_here()) }
+    /// A control's read-only `prop` as a [`Flag`]: it, or a scope around
+    /// the control that makes it read-only ([`env::ReadOnly`](crate::env::ReadOnly)).
+    pub(crate) fn read_only_flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p)), crate::env::read_only_here()) }
 }
 
 /// Where a component keeps a value it shows and changes (a checkbox's

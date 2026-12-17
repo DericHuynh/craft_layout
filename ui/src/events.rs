@@ -299,6 +299,8 @@ pub struct Handlers<'a> {
     pub(crate) keeps_focus: bool,
     /// The group a focus manager moves in (`Element::focus_group`).
     pub(crate) focus_group: bool,
+    /// It takes focus as it mounts (`Element::auto_focus`).
+    pub(crate) auto_focus: bool,
 }
 
 impl Handlers<'_> {
@@ -730,8 +732,10 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     DRAGGED.with(|d| d.set(false));
     settle();
     let Some(hit) = graph::with(|graph| graph.hit(x, y)) else { return };
-    // An overlay with a dismiss handler closes when the press is outside it.
-    dismiss_outside(hit);
+    // An overlay with a dismiss handler closes when a primary press is
+    // outside it (React Aria's `useInteractOutside`: a right or middle
+    // press is not an interaction with the page).
+    if button == MouseButton::Left { dismiss_outside(hit); }
     let Some(hit) = graph::with(|graph| graph.hit(x, y)).flatten() else { return };
     let path = graph::with(|graph| graph.path(hit)).unwrap_or_default();
     // Focus the nearest focusable element.
@@ -826,10 +830,13 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     }
     // The clicked elements: those pressed and still under the pointer,
     // deepest first (`routing::clicks_are_pressed_and_released`).
-    // A finger lifted just off what it pressed, within the slop around
-    // it, still presses it: a fingertip is no point.
-    let near = TOUCHING.with(Cell::get) && pressed.first().is_some_and(|el| !path.contains(el)) && pressed.iter().any(|&el| !path.contains(&el)
-        && graph::with(|graph| graph.bounds(el)).flatten().is_some_and(|b| x >= b.x - TOUCH_SLOP && x <= b.right() + TOUCH_SLOP && y >= b.y - TOUCH_SLOP && y <= b.bottom() + TOUCH_SLOP));
+    // A pointer lifted just off what it pressed, its contact area still
+    // over it, presses it: a fingertip (the touch slop around it) or a
+    // pen's tip is no point.
+    let (cw, ch) = CONTACT.with(Cell::get);
+    let (sx, sy) = if TOUCHING.with(Cell::get) { (TOUCH_SLOP.max(cw / 2.0), TOUCH_SLOP.max(ch / 2.0)) } else { (cw / 2.0, ch / 2.0) };
+    let near = (sx > 0.0 || sy > 0.0) && pressed.first().is_some_and(|el| !path.contains(el)) && pressed.iter().any(|&el| !path.contains(&el)
+        && graph::with(|graph| graph.bounds(el)).flatten().is_some_and(|b| x >= b.x - sx && x <= b.right() + sx && y >= b.y - sy && y <= b.bottom() + sy));
     let path = if near { pressed.clone() } else { path };
     let stopped = Cell::new(false);
     let clicked = crate::routing::click_targets::<crate::memory::Heap, El>(&pressed, &path);
@@ -905,6 +912,15 @@ fn scroll_path(path: &[El], (x, y): (f32, f32), delta: (f32, f32), modifiers: Mo
         });
     }
     settle();
+}
+
+/// Whether a finger moving content by `delta` from over `path` pans
+/// something: a scroll container on it that can move that way, or an
+/// element that takes wheel input. Over nothing that pans, the finger
+/// moves as a pointer does, and the press follows it out and back in.
+fn pans(path: &[El], delta: (f32, f32)) -> bool {
+    let wheel = path.iter().any(|&el| handlers_unplaced(el).is_some_and(|h| !h.wheel.is_empty()));
+    wheel || graph::with(|graph| path.iter().any(|&el| scroll_next(graph, el, delta).is_some())).unwrap_or(false)
 }
 
 /// Scroll `el` by `delta` if it is a scroll container that can move.
@@ -1024,6 +1040,28 @@ fn dismiss_outside(hit: Option<El>) {
 crate::local::window_local! {
     // The key going down is an auto-repeat of one held.
     static REPEAT: Cell<bool> = const { Cell::new(false) };
+    // The key going down is one an input method is composing with.
+    static COMPOSING: Cell<bool> = const { Cell::new(false) };
+    // The pointer's contact area (width, height) as its host reports it;
+    // zero for a mouse.
+    static CONTACT: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
+}
+
+/// The pointer's contact area for the presses and releases that follow,
+/// `(width, height)` in logical pixels, as a host reports it (a pen's or
+/// a finger's; a mouse's is zero). A release whose area still covers what
+/// it pressed presses it.
+pub fn set_contact(width: f32, height: f32) {
+    CONTACT.with(|c| c.set((width.max(0.0), height.max(0.0))));
+}
+
+/// A key went down while an input method composes text: it is the input
+/// method's, so only the shortcuts that ask ([`Shortcut::while_composing`](crate::keymap::Shortcut::while_composing))
+/// run.
+pub fn key_composing(key: Key, modifiers: Modifiers) {
+    COMPOSING.with(|c| c.set(true));
+    key_down(key, modifiers);
+    COMPOSING.with(|c| c.set(false));
 }
 
 /// A key held down repeated: as [`key_down`], but what presses a button
@@ -1043,6 +1081,21 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     let repeat = REPEAT.with(Cell::get);
     settle();
     let path = graph::with(|graph| graph.focus.focused.map(|el| graph.path(el)).unwrap_or_else(|| vec![graph.body])).unwrap_or_default();
+    let primary_is_command = crate::platform::platform().primary_is_command();
+    if COMPOSING.with(Cell::get) {
+        let mut bound: Vec<crate::name::NameId> = Vec::new();
+        for &el in &path {
+            let Some((handlers, _)) = handlers(el) else { continue };
+            bound.extend(handlers.shortcuts.iter().rev().filter(|(shortcut, _)| shortcut.composes() && shortcut.matches(&key, modifiers, primary_is_command) && (!repeat || shortcut.repeats())).map(|(_, action)| *action));
+        }
+        if !bound.is_empty() && run_actions(&bound) { settle(); }
+        return;
+    }
+    // A key (not a shortcut chord) after a pointer focused the element:
+    // the keyboard is in use, so it shows its ring (React Aria's modality).
+    if !modifiers.control && !modifiers.platform && !(modifiers.alt && !primary_is_command) {
+        graph::with(|graph| if let Some(el) = graph.focus.focused { graph.set_state_bit(el, FOCUS_VISIBLE, true); });
+    }
     let stopped = Cell::new(false);
     dispatch(&path, |el| {
         if let Some((handlers, _)) = handlers(el) {
@@ -1060,7 +1113,6 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     // focused one up bind (nearest first, newest first on each), then the
     // app's keymap. Each runs from the focused element up (with nothing
     // focused, from the window's content).
-    let primary_is_command = crate::platform::platform().primary_is_command();
     let mut bound: Vec<crate::name::NameId> = Vec::new();
     for &el in &path {
         let Some((handlers, _)) = handlers(el) else { continue };
@@ -1259,7 +1311,7 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
         let mut touch = touch.borrow_mut();
         let touch = touch.as_mut()?;
         let far = libm::hypotf(x - touch.start.0, y - touch.start.1) > TOUCH_SLOP;
-        let starts = !touch.panning && !touch.keeps && far;
+        let starts = !touch.panning && !touch.keeps && far && pans(&path_at(touch.start.0, touch.start.1), (touch.start.0 - x, touch.start.1 - y));
         if starts {
             touch.panning = true;
             touch.path = path_at(touch.start.0, touch.start.1);
