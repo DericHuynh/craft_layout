@@ -141,8 +141,9 @@ macro_rules! every_page {
             #[test] fn reactive() { page(Page::Reactive) }
             #[test] fn overlays() { page(Page::Overlays) }
             #[test] fn lists() { page(Page::Lists) }
+            #[test] fn tests() { page(Page::Tests) }
             #[test]
-            fn covers_every_page() { assert_eq!(Page::ALL.len(), 9, "add the new page's test above"); }
+            fn covers_every_page() { assert_eq!(Page::ALL.len(), 10, "add the new page's test above"); }
         }
     };
 }

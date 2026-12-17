@@ -7,12 +7,12 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
-use alloc::vec;
+use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+
 
 pub(super) const SWITCH: Spec = Spec {
     group: Group::Inputs, title: M::Switch, name: "Switch", key: "switch", icon: IconName::Settings, about: M::SwitchAbout,
-    parts: switch, cases: SWITCH_CASES,
+    parts: switch,
 };
 
 fn switch<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -22,21 +22,9 @@ fn switch<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(on, Arg::Checked)] }
 }
 
-const SWITCH_CASES: &[Case] = &[
-    Case { name: "Press and Space", steps: || vec![
-        see("It starts on").check(C::checked("Wi-Fi", true)),
-        s("click:#Ids::Subject", "Turn it off").check(C::checked("Wi-Fi", false)),
-        s("key:Space", "Space turns it back on").check(C::checked("Wi-Fi", true)),
-    ] },
-    Case { name: "From the control", steps: || [
-        vec![s("click:#Arg::Checked", "Turn the control off").check(C::checked("#Arg::Checked", false)).check(C::checked("Wi-Fi", false))],
-        code_says(&["cx.input(false)"]),
-    ].concat() },
-];
-
 pub(super) const CHECKBOX: Spec = Spec {
     group: Group::Inputs, title: M::Checkbox, name: "Checkbox", key: "checkbox", icon: IconName::CircleCheck, about: M::CheckboxAbout,
-    parts: checkbox, cases: CHECKBOX_CASES,
+    parts: checkbox,
 };
 
 fn checkbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -50,21 +38,9 @@ fn checkbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(checked, Arg::Checked), bool_arg(mixed, Arg::Mixed)] }
 }
 
-const CHECKBOX_CASES: &[Case] = &[
-    Case { name: "Press and Space", steps: || vec![
-        see("It starts unchecked").check(C::checked("I agree to the terms", false)),
-        s("click:I agree to the terms", "Press its label").check(C::checked("I agree to the terms", true)),
-        s("key:Space", "Space unchecks it").check(C::checked("I agree to the terms", false)),
-    ] },
-    Case { name: "Mixed", steps: || [
-        vec![s("click:#Arg::Mixed", "Show it mixed").check(C::checked("#Arg::Mixed", true))],
-        code_says(&[".indeterminate("]),
-    ].concat() },
-];
-
 pub(super) const SLIDER: Spec = Spec {
     group: Group::Inputs, title: M::Slider, name: "Slider", key: "slider", icon: IconName::Filter, about: M::SliderAbout,
-    parts: slider, cases: SLIDER_CASES,
+    parts: slider,
 };
 
 fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -86,39 +62,9 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const SLIDER_CASES: &[Case] = &[
-    Case { name: "Pointer and keys", steps: || vec![
-        see("It starts at 40").check(C::shows("40 of 100")),
-        s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
-        s("key:Right", "The arrow key steps it").check(C::shows("51 of 100")),
-        s("key:End", "End goes to the most").check(C::shows("100 of 100")),
-        s("key:Home", "Home goes to the least").check(C::shows("0 of 100")),
-    ] },
-    Case { name: "Step", steps: || [
-        vec![
-            s("click:10%", "Step by ten").check(C::selected("10%")),
-            s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
-            s("key:Right", "The arrow key steps ten").check(C::shows("60 of 100")),
-        ],
-        code_says(&[".step(10.0)"]),
-    ].concat() },
-    Case { name: "Quarters", steps: || [
-        vec![
-            s("click:25%", "Step by quarters").check(C::selected("25%")),
-            s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
-            s("key:Right", "The arrow key steps a quarter").check(C::shows("75 of 100")).check(C::value("Volume", 75.0)),
-        ],
-        code_says(&[".step(25.0)"]),
-    ].concat() },
-    Case { name: "Its value beside it", steps: || [
-        vec![s("click:#Arg::ShowValue", "Show the value").check(C::shows("40"))],
-        code_says(&[".show_value()"]),
-    ].concat() },
-];
-
 pub(super) const RATING: Spec = Spec {
     group: Group::Inputs, title: M::Rating, name: "Rating", key: "rating", icon: IconName::Star, about: M::RatingAbout,
-    parts: rating, cases: RATING_CASES,
+    parts: rating,
 };
 
 fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -132,26 +78,9 @@ fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![(Arg::Stars, Slider::new(stars).range(3.0, 10.0).step(1.0).label(Arg::Stars.label()).id(Arg::Stars).into())] }
 }
 
-const RATING_CASES: &[Case] = &[
-    Case { name: "Keys", steps: || vec![
-        see("Three stars of five").check(C::shows("3 of 5")),
-        s("click:#Ids::Subject", "Press a star").check(C::focused("#Ids::Subject")),
-        s("key:End", "End gives every star").check(C::shows("5 of 5")),
-        s("key:Left", "The arrow key takes one away").check(C::shows("4 of 5")),
-        s("key:Right", "And adds it back").check(C::shows("5 of 5")),
-    ] },
-    Case { name: "More stars", steps: || [
-        vec![
-            s("click:#Arg::Stars", "Take the stars slider"),
-            s("key:End", "As many as it goes").check(C::shows("3 of 10")),
-        ],
-        code_says(&[".max(10)"]),
-    ].concat() },
-];
-
 pub(super) const TEXT_FIELD: Spec = Spec {
     group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field input textarea multiline", icon: IconName::Pencil, about: M::TextFieldAbout,
-    parts: text_field, cases: TEXT_FIELD_CASES,
+    parts: text_field,
 };
 
 fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -180,73 +109,9 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes)] }
 }
 
-const TEXT_FIELD_CASES: &[Case] = &[
-    Case { name: "Type and delete", steps: || vec![
-        s("click:#Ids::Subject", "Focus the field").check(C::focused("#Ids::Subject")),
-        s("type:ada@example.com", "Type an address").check(C::shows("ada@example.com")),
-        s("key:Backspace", "Delete a letter").check(C::shows("ada@example.co")),
-        s("key:Home", "Go to the start"),
-        s("key:Delete", "Delete forward").check(C::shows("da@example.co")),
-        s("key:shift-End", "Select the rest"),
-        s("key:Backspace", "Delete it all").check(C::shows("you@example.com")),
-    ] },
-    Case { name: "Placeholder", steps: || [
-        vec![
-            s("click:#Arg::Placeholder", "Put the caret in the placeholder").check(C::focused("#Arg::Placeholder")),
-            s("key:End", "Go to its end"),
-            s("key:shift-Home", "Select all of it"),
-            s("type:name@work.com", "Type a new one").check(C::text("#Arg::Placeholder", "name@work.com")),
-        ],
-        code_says(&[".placeholder(\"name@work.com\")"]),
-    ].concat() },
-    Case { name: "Read only", steps: || [
-        vec![
-            s("click:#Ids::Subject", "Press the field"),
-            s("type:ada", "Type a name").check(C::shows("ada")),
-            s("click:#Arg::ReadOnly", "Make it read-only").check(C::checked("#Arg::ReadOnly", true)),
-            s("click:#Ids::Subject", "Press the field"),
-            s("type:xyz", "Typing changes nothing").check(C::shows("ada")).check(C::hides("adaxyz")),
-            s("click:#Arg::ReadOnly", "Unlock it: the same field, its text kept").check(C::checked("#Arg::ReadOnly", false)),
-            s("click:#Ids::Subject", "Press the field"),
-            s("key:End", "To the end"),
-            s("type:!", "It takes edits again").check(C::shows("ada!")),
-        ],
-        code_says(&["let locked = cx.input(false);", ".read_only_with(move |cx| cx[locked])"]),
-    ].concat() },
-    Case { name: "Prefix and suffix", steps: || [
-        vec![
-            s("click:#Arg::Affixes", "An icon before, a domain after").check(C::shows(".com")),
-            s("click:#Ids::Subject", "Press the field"),
-            s("type:ada", "What is typed goes between them").check(C::shows("ada")),
-        ],
-        code_says(&[".prefix(", ".suffix("]),
-    ].concat() },
-    Case { name: "Several lines", steps: || [
-        vec![
-            s("click:#Arg::Multiline", "Make it a text area, four lines tall").check(C::checked("#Arg::Multiline", true)),
-            s("click:#Ids::Subject", "Press the field"),
-            s("type:First line", "Type a line"),
-            s("key:Enter", "Enter starts a new line, not a submit"),
-            s("type:Second line", "Type another").check(C::contains("#Ids::Subject", "First line\nSecond line")),
-        ],
-        code_says(&[".multiline(4)"]),
-    ].concat() },
-    Case { name: "Tab types a tab", steps: || [
-        vec![
-            s("click:#Arg::Multiline", "Make it a text area").check(C::checked("#Arg::Multiline", true)),
-            s("click:#Arg::TabTypes", "Let Tab type").check(C::checked("#Arg::TabTypes", true)),
-            s("click:#Ids::Subject", "Press the field"),
-            s("type:name", "Type a word"),
-            s("key:Tab", "Tab types a tab, and the focus stays").check(C::focused("#Ids::Subject")),
-            s("type:value", "Type another").check(C::contains("#Ids::Subject", "name\tvalue")),
-        ],
-        code_says(&[".multiline(4)", ".tab_types()"]),
-    ].concat() },
-];
-
 pub(super) const COMBOBOX: Spec = Spec {
     group: Group::Inputs, title: M::Combobox, name: "Combobox", key: "combobox autocomplete search filter", icon: IconName::Search, about: M::ComboboxAbout,
-    parts: combobox, cases: COMBOBOX_CASES,
+    parts: combobox,
 };
 
 const LANGUAGES: [&str; 6] = ["Rust", "Ruby", "Python", "Go", "Haskell", "TypeScript"];
@@ -275,63 +140,9 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled)] }
 }
 
-const COMBOBOX_CASES: &[Case] = &[
-    Case { name: "Type to filter and choose", steps: || vec![
-        see("Nothing is chosen").check(C::text("#Ids::Value", "Chosen: nothing")).check(C::expanded("Language", false)),
-        s("click:#Ids::Subject", "Focus the field"),
-        s("type:ru", "Type part of a name").check(C::expanded("Language", true)).check(C::shows("Rust")).check(C::shows("Ruby")).check(C::hides("Python")).check(C::selected("Rust")),
-        s("key:Down", "Move to the next match").check(C::selected("Ruby")),
-        s("key:Enter", "Choose it").check(C::text("#Ids::Value", "Chosen: Ruby")).check(C::expanded("Language", false)),
-    ] },
-    Case { name: "Arrow keys open the whole list", steps: || vec![
-        s("click:#Ids::Subject", "Focus the field"),
-        s("key:Down", "Down opens the list").check(C::expanded("Language", true)).check(C::shows("TypeScript")).check(C::selected("Rust")),
-        s("key:Up", "Up wraps to the last").check(C::selected("TypeScript")),
-        s("key:Enter", "Choose it").check(C::text("#Ids::Value", "Chosen: TypeScript")),
-        s("key:Backspace", "Typing clears the choice").check(C::text("#Ids::Value", "Chosen: nothing")),
-    ] },
-    Case { name: "A press on an option", steps: || vec![
-        s("click:@Show options", "Open the list").check(C::expanded("Language", true)),
-        s("click:Haskell", "Press an option").check(C::text("#Ids::Value", "Chosen: Haskell")).check(C::expanded("Language", false)),
-    ] },
-    Case { name: "Escape, then leave with no match", steps: || vec![
-        s("click:#Ids::Subject", "Focus the field"),
-        s("type:zz", "Type what matches nothing").check(C::shows("No matches")),
-        s("key:Escape", "Escape closes the list").check(C::expanded("Language", false)),
-        s("key:Tab", "Tab out of the field").check(C::hides("zz")).check(C::text("#Ids::Value", "Chosen: nothing")),
-    ] },
-    Case { name: "An exact name on leaving", steps: || vec![
-        s("click:#Ids::Subject", "Focus the field"),
-        s("type:python", "Type a whole name in lower case"),
-        s("key:Tab", "Tab out of the field").check(C::text("#Ids::Value", "Chosen: Python")),
-    ] },
-    Case { name: "Create", steps: || [
-        vec![
-            s("click:Create", "Make unmatched text create an option").check(C::selected("Create")),
-            s("click:#Ids::Subject", "Focus the field"),
-            s("type:Zig", "Type a new language"),
-            s("key:Tab", "Tab out of the field").check(C::text("#Ids::Value", "Chosen: Zig")),
-            s("click:@Show options", "Open the list").check(C::shows("Zig")),
-            s("key:Escape", "Close it").check(C::expanded("Language", false)),
-        ],
-        code_says(&[".on_create("]),
-    ].concat() },
-    Case { name: "Keep", steps: || vec![
-        s("click:Keep", "Keep unmatched text").check(C::selected("Keep")),
-        s("click:#Ids::Subject", "Focus the field"),
-        s("type:Kotlin", "Type a language not listed"),
-        s("key:Tab", "Tab out of the field").check(C::shows("Kotlin")).check(C::text("#Ids::Value", "Chosen: nothing")),
-    ] },
-    Case { name: "Disabled", steps: || vec![
-        s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
-        s("click:#Ids::Subject", "Press the field"),
-        s("key:Down", "Down does nothing").check(C::expanded("Language", false)),
-    ] },
-];
-
 pub(super) const LABEL: Spec = Spec {
     group: Group::Inputs, title: M::LabelStory, name: "Label", key: "label caption required", icon: IconName::Pencil, about: M::LabelAbout,
-    parts: label, cases: LABEL_CASES,
+    parts: label,
 };
 
 fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -356,26 +167,9 @@ fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(text, Arg::Text), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
 }
 
-const LABEL_CASES: &[Case] = &[
-    Case { name: "A press focuses the field", steps: || vec![
-        see("Marked required").check(C::shows("@required")),
-        s("click:#Ids::Subject", "Press the label").check(C::focused("#Ids::Value")),
-    ] },
-    Case { name: "Not required", steps: || [
-        vec![s("click:#Arg::Required", "Make it optional").check(C::hides("@required"))],
-        code_says(&["Label::new(\"Email\")\n"]),
-    ].concat() },
-    Case { name: "Disabled", steps: || [
-        vec![
-            s("click:#Arg::Disabled", "Disable the field and its label").check(C::checked("#Arg::Disabled", true)),
-        ],
-        code_says(&[".disabled(|_| true)"]),
-    ].concat() },
-];
-
 pub(super) const FIELD: Spec = Spec {
     group: Group::Inputs, title: M::FieldStory, name: "Field", key: "field form label error required", icon: IconName::Pencil, about: M::FieldAbout,
-    parts: field, cases: FIELD_CASES,
+    parts: field,
 };
 
 fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -400,30 +194,9 @@ fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(required, Arg::Required), bool_arg(check, Arg::Error), bool_arg(beside, Arg::Beside)] }
 }
 
-const FIELD_CASES: &[Case] = &[
-    Case { name: "An error until it is filled", steps: || vec![
-        see("Empty, it says what is wrong").check(C::shows("Say what to call you")),
-        s("click:Display name", "A press on the label focuses the field").check(C::focused("#Ids::Subject")),
-        s("type:Ada", "Give a name").check(C::hides("Say what to call you")),
-        s("key:shift-Home", "Select it"),
-        s("key:Backspace", "Delete it: the error is back").check(C::shows("Say what to call you")),
-    ] },
-    Case { name: "Label beside", steps: || [
-        vec![s("click:#Arg::Beside", "Put the label beside the field").check(C::checked("#Arg::Beside", true))],
-        code_says(&[".beside()"]),
-    ].concat() },
-    Case { name: "No checks", steps: || [
-        vec![
-            s("click:#Arg::Error", "Stop checking the value").check(C::hides("Say what to call you")),
-            s("click:#Arg::Required", "Make it optional"),
-        ],
-        code_says(&["you work with.\")"]),
-    ].concat() },
-];
-
 pub(super) const RADIO_GROUP: Spec = Spec {
     group: Group::Inputs, title: M::RadioGroupStory, name: "Radio group", key: "radio group choice option", icon: IconName::Circle, about: M::RadioGroupAbout,
-    parts: radio_group, cases: RADIO_GROUP_CASES,
+    parts: radio_group,
 };
 
 fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -445,23 +218,9 @@ fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical)] }
 }
 
-const RADIO_GROUP_CASES: &[Case] = &[
-    Case { name: "Arrows pass over what can't be chosen", steps: || vec![
-        see("Free is chosen").check(C::checked("Free", true)),
-        s("click:Team", "Team can't be chosen").check(C::checked("Free", true)),
-        s("click:Free", "Back on Free"),
-        s("key:Down", "Down goes past Team").check(C::checked("Enterprise", true)).check(C::text("#Ids::Value", "Chosen: Enterprise")),
-        s("key:Up", "Up comes back past it").check(C::checked("Free", true)),
-    ] },
-    Case { name: "Every option", steps: || vec![
-        s("click:#Arg::Disabled", "Let Team be chosen"),
-        s("click:Team", "Choose Team").check(C::checked("Team", true)),
-    ] },
-];
-
 pub(super) const FIELDSET: Spec = Spec {
     group: Group::Inputs, title: M::FieldsetStory, name: "Fieldset", key: "fieldset group legend form", icon: IconName::Inbox, about: M::FieldsetAbout,
-    parts: fieldset, cases: FIELDSET_CASES,
+    parts: fieldset,
 };
 
 fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -477,24 +236,9 @@ fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled)] }
 }
 
-const FIELDSET_CASES: &[Case] = &[
-    Case { name: "An error for the group", steps: || vec![
-        see("One way is chosen").check(C::hides("Choose at least one")),
-        s("click:Email", "Turn off the last one").check(C::checked("Email", false)).check(C::shows("Choose at least one")),
-        s("click:Text message", "Choose another").check(C::hides("Choose at least one")),
-    ] },
-    Case { name: "Disabled together", steps: || [
-        vec![
-            s("click:#Arg::Disabled", "Disable the fieldset"),
-            s("click:Email", "Its boxes don't change").check(C::checked("Email", true)),
-        ],
-        code_says(&[".disabled(|_| true)"]),
-    ].concat() },
-];
-
 pub(super) const CALENDAR: Spec = Spec {
     group: Group::Inputs, title: M::CalendarStory, name: "Calendar", key: "calendar date picker month day", icon: IconName::Calendar, about: M::CalendarAbout,
-    parts: calendar, cases: CALENDAR_CASES,
+    parts: calendar,
 };
 
 fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -528,34 +272,9 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday])] }
 }
 
-const CALENDAR_CASES: &[Case] = &[
-    Case { name: "Pick a day", steps: || vec![
-        see("It opens on today's month").check(C::shows("September 2026")).check(C::text("#Ids::Value", "Showing September 2026, turned 0 times")),
-        s("click:24", "Pick the 24th").check(C::contains("#Ids::Subject", "24")),
-    ] },
-    Case { name: "From the keyboard", steps: || vec![
-        s("click:24", "Pick the 24th"),
-        s("key:Right", "On a day"),
-        s("key:Enter", "Pick it").check(C::contains("#Ids::Subject", "25")),
-    ] },
-    Case { name: "The month it shows", steps: || [
-        vec![
-            s("click:@Next", "Turn to the next month").check(C::shows("October 2026")).check(C::text("#Ids::Value", "Showing October 2026, turned 1 times")),
-            s("click:@Next", "And the next").check(C::text("#Ids::Value", "Showing November 2026, turned 2 times")),
-            s("click:Today", "The app turns it back").check(C::shows("September 2026")).check(C::text("#Ids::Value", "Showing September 2026, turned 3 times")),
-            s("click:@Previous", "Back a month").check(C::text("#Ids::Value", "Showing August 2026, turned 4 times")),
-        ],
-        code_says(&[".visible_month(month)", ".on_month_change("]),
-    ].concat() },
-    Case { name: "Weeks from Sunday", steps: || [
-        vec![s("click:Week from Sunday", "Start the weeks on Sunday").check(C::selected("Week from Sunday"))],
-        code_says(&["Weekday::Sunday"]),
-    ].concat() },
-];
-
 pub(super) const SELECT: Spec = Spec {
     group: Group::Inputs, title: M::SelectStory, name: "Select", key: "select dropdown picker options", icon: IconName::ChevronsUpDown, about: M::SelectAbout,
-    parts: select, cases: SELECT_CASES,
+    parts: select,
 };
 
 fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -581,60 +300,9 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled)] }
 }
 
-const SELECT_CASES: &[Case] = &[
-    Case { name: "Open and choose", steps: || vec![
-        see("Nothing is chosen").check(C::text("#Ids::Value", "Chosen: nothing")).check(C::expanded("Language", false)),
-        s("click:#Ids::Subject", "Open it").check(C::expanded("Language", true)).check(C::shows("Haskell")),
-        s("click:Go", "Choose an option").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("Language", false)),
-    ] },
-    Case { name: "Clear the choice", steps: || [
-        vec![
-            s("click:#Arg::Clearable", "Let it be cleared").check(C::checked("#Arg::Clearable", true)),
-            s("click:#Ids::Subject", "Open it"),
-            s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
-            s("click:@Clear", "Clear it").check(C::text("#Ids::Value", "Chosen: nothing")),
-        ],
-        code_says(&[".clearable()"]),
-    ].concat() },
-    Case { name: "Type a letter to choose", steps: || vec![
-        s("click:#Ids::Subject", "Open it"),
-        s("click:Go", "Choose Go; the list closes, the select keeps the focus").check(C::text("#Ids::Value", "Chosen: Go")),
-        s("key:h", "Closed, a letter chooses the option it starts").check(C::text("#Ids::Value", "Chosen: Haskell")).check(C::expanded("Language", false)),
-        s("key:r", "R: Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
-        s("key:r", "R again: the next that starts with it").check(C::text("#Ids::Value", "Chosen: Ruby")),
-        s("key:Enter", "Open it").check(C::expanded("Language", true)),
-        s("key:p", "Open, a letter moves to the option it starts"),
-        s("key:Enter", "Enter chooses it").check(C::text("#Ids::Value", "Chosen: Python")),
-    ] },
-    Case { name: "Backspace clears it", steps: || [
-        vec![
-            s("click:#Arg::Clearable", "Let it be cleared").check(C::checked("#Arg::Clearable", true)),
-            s("click:#Ids::Subject", "Open it"),
-            s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
-            s("key:Backspace", "Backspace on the select clears it").check(C::text("#Ids::Value", "Chosen: nothing")),
-            s("key:t", "A letter chooses again").check(C::text("#Ids::Value", "Chosen: TypeScript")),
-            s("key:Delete", "And Delete clears it too").check(C::text("#Ids::Value", "Chosen: nothing")),
-        ],
-        code_says(&[".clearable()"]),
-    ].concat() },
-    Case { name: "Search the options", steps: || [
-        vec![
-            s("click:#Arg::Searchable", "Let it be searched").check(C::checked("#Arg::Searchable", true)),
-            s("click:#Ids::Subject", "Open it").check(C::shows("Go")),
-            s("type:has", "Type part of a name").check(C::shows("Haskell")).check(C::hides("Go")),
-            s("key:Enter", "Choose the match").check(C::text("#Ids::Value", "Chosen: Haskell")),
-        ],
-        code_says(&[".searchable(true)"]),
-    ].concat() },
-    Case { name: "Disabled", steps: || vec![
-        s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
-        s("click:#Ids::Subject", "A press does nothing").check(C::expanded("Language", false)),
-    ] },
-];
-
 pub(super) const NUMBER_INPUT: Spec = Spec {
     group: Group::Inputs, title: M::NumberInputStory, name: "Number input", key: "number numeric amount decimal", icon: IconName::Keyboard, about: M::NumberInputAbout,
-    parts: number_input, cases: NUMBER_INPUT_CASES,
+    parts: number_input,
 };
 
 fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -648,25 +316,9 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals])] }
 }
 
-const NUMBER_INPUT_CASES: &[Case] = &[
-    Case { name: "Type a number", steps: || vec![
-        see("It shows its value the region's way").check(C::text("#Ids::Value", "Chosen: 12.5")).check(C::shows("12.50")),
-        s("click:@Amount", "Put the caret in it"),
-        s("key:shift-Home", "Select what it holds"),
-        s("type:42", "Type a number").check(C::text("#Ids::Value", "Chosen: 42")),
-        s("key:Tab", "Leave it").check(C::shows("42.00")),
-    ] },
-    Case { name: "Letters are not numbers", steps: || vec![
-        s("click:@Amount", "Put the caret in it"),
-        s("key:shift-Home", "Select what it holds"),
-        s("type:7x", "Type a digit and a letter: the value stays").check(C::text("#Ids::Value", "Chosen: 12.5")),
-        s("key:Backspace", "Take the letter back").check(C::text("#Ids::Value", "Chosen: 7")),
-    ] },
-];
-
 pub(super) const OTP_INPUT: Spec = Spec {
     group: Group::Inputs, title: M::OtpStory, name: "One-time code", key: "otp one-time code verification pin", icon: IconName::Mail, about: M::OtpAbout,
-    parts: otp_input, cases: OTP_INPUT_CASES,
+    parts: otp_input,
 };
 
 fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -683,26 +335,9 @@ fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(length, Arg::Length, &[M::Four, M::Six]), bool_arg(masked, Arg::Masked)] }
 }
 
-const OTP_INPUT_CASES: &[Case] = &[
-    Case { name: "Type the digits", steps: || vec![
-        s("click:#Ids::Subject", "Focus it"),
-        s("type:12", "Type two digits").check(C::text("#Ids::Value", "Chosen: 12")),
-        s("key:Backspace", "Take one back").check(C::text("#Ids::Value", "Chosen: 1")),
-        s("type:a345", "A letter is dropped, and it stops at four").check(C::text("#Ids::Value", "Chosen: 1345")),
-    ] },
-    Case { name: "Masked", steps: || [
-        vec![
-            s("click:#Arg::Masked", "Hide the digits").check(C::checked("#Arg::Masked", true)),
-            s("click:#Ids::Subject", "Focus it"),
-            s("type:9", "Type a digit").check(C::text("#Ids::Value", "Chosen: 9")).check(C::shows("•")),
-        ],
-        code_says(&[".masked()"]),
-    ].concat() },
-];
-
 pub(super) const TIME_FIELD: Spec = Spec {
     group: Group::Inputs, title: M::TimeFieldStory, name: "Time field", key: "time clock hour minute", icon: IconName::Clock, about: M::TimeFieldAbout,
-    parts: time_field, cases: TIME_FIELD_CASES,
+    parts: time_field,
 };
 
 fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -722,27 +357,9 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24])] }
 }
 
-const TIME_FIELD_CASES: &[Case] = &[
-    Case { name: "Type a time", steps: || vec![
-        see("No time yet").check(C::text("#Ids::Value", "Chosen: nothing")),
-        s("click:@Hour", "Go to the hours").check(C::focused("@Hour")),
-        s("type:1430", "Type the hours and minutes").check(C::text("#Ids::Value", "Chosen: 14:30:00")),
-        s("key:Up", "Step the minutes up").check(C::text("#Ids::Value", "Chosen: 14:31:00")),
-    ] },
-    Case { name: "Seconds", steps: || [
-        vec![
-            s("click:Seconds", "Show the seconds").check(C::selected("Seconds")),
-            s("click:@Hour", "Go to the hours"),
-            s("type:0915", "Type the hours and minutes").check(C::focused("@Second")),
-            s("type:45", "And the seconds").check(C::text("#Ids::Value", "Chosen: 09:15:45")),
-        ],
-        code_says(&["TimePrecision::Second"]),
-    ].concat() },
-];
-
 pub(super) const DATE_PICKER: Spec = Spec {
     group: Group::Inputs, title: M::DatePickerStory, name: "Date picker", key: "date picker calendar range", icon: IconName::Calendar, about: M::DatePickerAbout,
-    parts: date_picker, cases: DATE_PICKER_CASES,
+    parts: date_picker,
 };
 
 fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -761,26 +378,9 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range)] }
 }
 
-const DATE_PICKER_CASES: &[Case] = &[
-    Case { name: "Pick a day", steps: || vec![
-        see("Nothing is picked").check(C::shows("Pick a date")),
-        s("click:#Ids::Subject", "Open the calendar").check(C::shows("September 2026")),
-        s("click:@Monday, September 7, 2026", "Pick a day").check(C::shows("Sep 7, 2026")).check(C::hides("September 2026")),
-    ] },
-    Case { name: "Pick a range", steps: || [
-        vec![
-            s("click:#Arg::Range", "Pick a range instead").check(C::checked("#Arg::Range", true)),
-            s("click:#Ids::Subject", "Open the calendar"),
-            s("click:@Monday, September 7, 2026", "Pick its start").check(C::shows("September 2026")),
-            s("click:@Friday, September 11, 2026", "And its end").check(C::shows("Sep 7, 2026 – Sep 11, 2026")).check(C::hides("September 2026")),
-        ],
-        code_says(&["DateRange"]),
-    ].concat() },
-];
-
 pub(super) const COLOR_PICKER: Spec = Spec {
     group: Group::Inputs, title: M::ColorPickerStory, name: "Color picker", key: "color colour picker hex palette", icon: IconName::Palette, about: M::ColorPickerAbout,
-    parts: color_picker, cases: COLOR_PICKER_CASES,
+    parts: color_picker,
 };
 
 fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -796,24 +396,9 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const COLOR_PICKER_CASES: &[Case] = &[
-    Case { name: "Pick from the palette", steps: || vec![
-        see("It starts red").check(C::text("#Ids::Value", "Chosen: #FF0000")),
-        s("click:@Pick a color", "Open it").check(C::shows("@Hex code")).check(C::shows("@Lightness")),
-        s("click:@#3B82F6", "Pick a color from the palette").check(C::text("#Ids::Value", "Chosen: #3B82F6")),
-    ] },
-    Case { name: "Type a hex code", steps: || vec![
-        s("click:@Pick a color", "Open it"),
-        s("click:@Hex code", "Go to the hex field"),
-        s("key:shift-Home", "Select it"),
-        s("type:#00ff00", "Type a code"),
-        s("key:Enter", "Commit it").check(C::text("#Ids::Value", "Chosen: #00FF00")),
-    ] },
-];
-
 pub(super) const LIST: Spec = Spec {
     group: Group::Inputs, title: M::ListStory, name: "List", key: "list listbox sections search choose", icon: IconName::Menu, about: M::ListAbout,
-    parts: list, cases: LIST_CASES,
+    parts: list,
 };
 
 /// The list's items, by section.
@@ -845,39 +430,9 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(several, Arg::Checkboxes)] }
 }
 
-const LIST_CASES: &[Case] = &[
-    Case { name: "Choose and confirm", steps: || vec![
-        see("Two sections").check(C::shows("Fruit")).check(C::shows("Vegetables")).check(C::text("#Ids::Value", "Nothing confirmed")),
-        s("click:Banana", "Choose one").check(C::selected("Banana")),
-        s("key:Down", "The arrows move the choice past a disabled one").check(C::selected("Carrot")),
-        s("key:Enter", "Enter confirms it").check(C::text("#Ids::Value", "Carrot")),
-    ] },
-    Case { name: "Search", steps: || vec![
-        s("click:#Ids::Subject / Part::Search", "Put the caret in the search"),
-        s("type:pe", "Type part of a name").check(C::shows("Pea")).check(C::hides("Banana")).check(C::hides("Apple")),
-        s("key:Backspace", "Take a letter back").check(C::shows("Apple")),
-    ] },
-    Case { name: "Without a search", steps: || [
-        vec![s("click:#Arg::Searchable", "Turn the search off").check(C::checked("#Arg::Searchable", false)).check(C::hides("#Ids::Subject / Part::Search"))],
-        code_says(&["List::labeled"]),
-    ].concat() },
-    Case { name: "Check several", steps: || [
-        vec![
-            s("click:#Arg::Searchable", "No search, so Space checks").check(C::checked("#Arg::Searchable", false)),
-            s("click:#Arg::Checkboxes", "Check several").check(C::checked("#Arg::Checkboxes", true)).check(C::text("#Ids::Count", "0 checked")),
-            s("click:Apple", "Select Apple"),
-            s("key:Space", "Check it").check(C::text("#Ids::Count", "1 checked")),
-            s("key:Down", "Down to Banana"),
-            s("key:Space", "Check it too").check(C::text("#Ids::Count", "2 checked")),
-            s("key:Space", "Space again unchecks it").check(C::text("#Ids::Count", "1 checked")),
-        ],
-        code_says(&[".checked_items(checked)"]),
-    ].concat() },
-];
-
 pub(super) const CODE_EDITOR: Spec = Spec {
     group: Group::Inputs, title: M::CodeEditorStory, name: "CodeEditor", key: "code editor source syntax highlight gutter line numbers textarea", icon: IconName::File, about: M::CodeEditorAbout,
-    parts: code_editor, cases: CODE_EDITOR_CASES,
+    parts: code_editor,
 };
 
 /// The code each language starts with.
@@ -916,46 +471,3 @@ fn code_editor<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(language, Arg::Language, &[M::LangRust, M::LangPython, M::LangJson, M::LangPlain]), choice(rows, Arg::Rows, &[M::FourRows, M::NineRows]), bool_arg(read_only, Arg::ReadOnly)] }
 }
 
-const CODE_EDITOR_CASES: &[Case] = &[
-    Case { name: "The status line follows the caret", steps: || vec![
-        s("click:@Snippet", "Into the code").check(C::focused("@Snippet")),
-        s("key:ctrl-Home", "To the start").check(C::shows("Ln 1, Col 1")).check(C::shows("Rust")),
-        s("key:Down", "A line down").check(C::shows("Ln 2, Col 1")),
-        s("key:shift-End", "Select the line").check(C::shows("11 selected")),
-        s("key:shift-Down", "And the next").check(C::shows("2 lines, 24 characters selected")).check(C::shows("Ln 3, Col 13")),
-    ] },
-    Case { name: "Typing edits the code", steps: || vec![
-        s("click:@Snippet", "Into the code"),
-        s("key:ctrl-End", "To the end").check(C::shows("Ln 8, Col 2")),
-        s("key:Enter", "A new line").check(C::shows("Ln 9, Col 1")),
-        s("type:// the end", "Add a comment").check(C::shows("Ln 9, Col 11")),
-        s("key:ctrl-z", "Undo it").check(C::shows("Ln 9, Col 1")),
-    ] },
-    Case { name: "Other languages", steps: || [
-        vec![
-            s("click:Python", "Python: the caret at the end").check(C::shows("Ln 6, Col 24")),
-            s("click:JSON", "JSON").check(C::shows("Ln 6, Col 2")),
-        ],
-        code_says(&[".language(Language::Json)"]),
-    ].concat() },
-    Case { name: "Scrolling shows other lines", steps: || [
-        vec![
-            see("Nine rows show all eight lines").check(C::text("#Ids::Value", "Lines 1 to 8 of 8")),
-            s("click:4 rows", "Four rows tall").check(C::selected("4 rows")),
-            s("click:@Snippet", "Into the code"),
-            s("key:ctrl-Home", "To the start: the top rows").check(C::text("#Ids::Value", "Lines 1 to 4 of 8")),
-            s("key:ctrl-End", "To the end: it scrolls to the caret").check(C::text("#Ids::Value", "Lines 5 to 8 of 8")),
-            s("key:Up", "Up a line stays in view").check(C::text("#Ids::Value", "Lines 5 to 8 of 8")),
-        ],
-        code_says(&[".rows(4)", ".scroll_row(top)"]),
-    ].concat() },
-    Case { name: "Read only", steps: || [
-        vec![
-            s("click:#Arg::ReadOnly", "Make it read only").check(C::checked("#Arg::ReadOnly", true)),
-            s("click:@Snippet", "Into the code"),
-            s("key:ctrl-End", "To the end").check(C::shows("Ln 8, Col 2")),
-            s("type:xyz", "Typing changes nothing").check(C::shows("Ln 8, Col 2")),
-        ],
-        code_says(&[".read_only()"]),
-    ].concat() },
-];

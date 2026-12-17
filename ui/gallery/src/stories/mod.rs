@@ -10,7 +10,6 @@ use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::script::{self, Check as C, Outcome, Playing, Results, Script, Side, Step as ScriptStep};
 
 mod actions;
 mod display;
@@ -18,8 +17,6 @@ mod inputs;
 mod layout;
 mod navigation;
 mod overlays;
-pub(crate) mod unit;
-pub use unit::{of as component_tests, patterns as component_test_patterns};
 
 /// The stories, in the explorer's order, each with its spec in the file of
 /// its group: one table, so a new story is one line here.
@@ -174,17 +171,8 @@ pub enum StoryMsg {
     #[text("One size for a row of controls: every button, field, switch and tab on it is that size's height.")] ControlSizesAbout,
     #[text("Controls")] Controls,
     #[text("Code")] Code,
-    #[text("Test")] Test,
-    #[text("Run")] Run,
-    #[text("Run all")] RunAll,
-    #[text("Each test acts on the canvas as a person would, then checks what it shows, starting from the story as it opens. The same tests run in the test suite and over the script protocol.")] TestAbout,
-    #[text("{0} tests")] Tests(usize),
-    #[text("{0} of {1} passed")] PassedOf(usize, usize),
-    #[text("After step {0}")] AfterStep(usize),
+    #[text("Tests")] Test,
     #[text("{0} laid out")] LaidOut(u64),
-    #[text("Choose the step again to hide it")] ShotHint,
-    #[text("Passed")] Passed,
-    #[text("Failed")] Failed,
     #[text("Canvas")] Canvas,
     #[text("Full width")] FullWidth,
     #[text("Phone")] Phone,
@@ -532,8 +520,6 @@ pub enum StoryMsg {
     #[text("A page's top bar: something at its start, a title, and actions at its end.")] HeaderAbout,
     #[text("Back")] Back,
     #[text("Went back")] WentBack,
-    #[text("Component tests")] ComponentTests,
-    #[text("craft_ui's own tests of this component, run here in the page. Open one to step through what it did, the window as each action left it, and what it checked.")] ComponentTestsAbout,
     #[text("{0} checks · {1}")] ChecksIn(usize, String),
     #[text("Markdown")] MarkdownStory,
     #[text("No link opened yet")] NoLinkYet,
@@ -618,21 +604,13 @@ struct Spec {
     about: StoryMsg,
     /// The canvas, its controls and its code.
     parts: for<'b> fn(&mut rx::Ui<'b>) -> Parts<'b>,
-    /// Its tests, each from the story as it opens.
-    cases: &'static [Case],
-}
-
-/// One test of a story: its name (unique in the story) and its steps.
-struct Case {
-    name: &'static str,
-    steps: fn() -> Vec<ScriptStep>,
 }
 
 /// The ids this file names. In a story's canvas: `Subject`, the component;
 /// `Value`, what it reports; `Count`, a second thing it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value, Count, Control, Unit(u16), UnitRun(u16), UnitRunAll, UnitStep(u16, u16), UnitCode }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, Value, Count, Control }
 
 impl Names<kind::Id> for Ids {}
 
@@ -673,7 +651,7 @@ struct Parts<'b> {
 
 /// The component built by `build` from the arguments `args` reads, built
 /// again whenever they change.
-fn live<'b, A: Ord + Clone + 'static>(args: impl Fn(&rx::Ctx<'b>) -> A + 'b, build: impl for<'a, 'c> Fn(&'a mut rx::Sub<'c, 'b>, A) -> rx::View<'c> + 'b) -> rx::View<'b> {
+pub(crate) fn live<'b, A: Ord + Clone + 'static>(args: impl Fn(&rx::Ctx<'b>) -> A + 'b, build: impl for<'a, 'c> Fn(&'a mut rx::Sub<'c, 'b>, A) -> rx::View<'c> + 'b) -> rx::View<'b> {
     rx::for_each(move |cx| [args(cx)]).key(|a: &A| a.clone()).row(move |rx::Row { cx, item, .. }| {
         let a = cx.untracked(item).clone();
         build(cx, a)
@@ -738,14 +716,10 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
             .child(TabBar::new(panel).tab(0u8, M::Controls).tab_id(Ids::ControlsTab).tab(1, M::Code).tab_id(Ids::CodeTab)))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 0 { s } else { s.hidden() }).child(rows))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block));
-    let test = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
+    // Its tests: its own and its component's, run here.
+    let tests = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::Test)))
-        .child(test_panel(story));
-    // craft_ui's own tests of the component, where it has some.
-    let unit = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
-        .style_with(move |_, s| if unit::of(story).is_empty() { s.hidden() } else { s })
-        .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::ComponentTests)))
-        .child(unit::card(story));
+        .child(crate::explorer::card(story));
     rx::div().gap_5()
         .child(rx::div().gap_2()
             .child(rx::row().items_center().gap_1p5().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground)
@@ -759,192 +733,6 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
             .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(story.about()))))
         .child(stage)
         .child(addons)
-        .child(test)
-        .child(unit)
+        .child(tests)
         .into()
 }
-
-/// A story's tests, each a script in the story's suite (its name): the
-/// suite runs them (`tests/stories.rs`), and the Test card plays them live,
-/// the window following each step (`craft_ui::script::follow`).
-pub fn scripts(story: Story) -> Vec<Script> {
-    story.spec().cases.iter().map(|case| Script::new(case.name, (case.steps)()).in_suite(story.name())).collect()
-}
-
-/// Every story's tests, in the explorer's order: what Run all plays, and
-/// what the script protocol lists (`tests.list`).
-pub fn all_scripts() -> Vec<Script> { Story::ALL.iter().copied().flat_map(scripts).collect() }
-
-/// A step that acts on the canvas: an input in the harness's text form,
-/// and what it does in words.
-fn s(input: &'static str, say: &'static str) -> ScriptStep { ScriptStep::new(input, say) }
-
-/// A step that only looks.
-fn see(say: &'static str) -> ScriptStep { ScriptStep::see(say) }
-
-/// Opens the code, checks that it says each of `says`, and goes back to
-/// the controls: the end of a test that changed an argument.
-fn code_says(says: &[&'static str]) -> Vec<ScriptStep> {
-    let mut open = s("click:#Ids::CodeTab", "Open the code");
-    for say in says { open = open.check(C::contains("#Ids::CodeBlock", say)); }
-    alloc::vec![open, s("click:#Ids::ControlsTab", "Back to the controls").check(C::selected("#Ids::ControlsTab"))]
-}
-
-/// How a test went: live while it plays, else as the last run left it.
-fn outcome<'b>(cx: &rx::Ctx<'b>, suite: &'static str, name: &'static str) -> Outcome {
-    if let Some(p) = env::get(cx, Playing).filter(|p| p.suite == suite && p.name == name) {
-        if !p.done { return Outcome::Running; }
-    }
-    ran(cx, suite, name).map(|r| r.outcome).unwrap_or(Outcome::Waiting)
-}
-
-/// The last run's record of a test, if it was in it.
-fn ran<'b>(cx: &rx::Ctx<'b>, suite: &'static str, name: &'static str) -> Option<script::Ran> {
-    env::get(cx, Results).into_iter().find(|r| r.suite == suite && r.name == name)
-}
-
-/// How a story's tests went in the last run, as the explorer marks it:
-/// `Running` while one plays, `Failed` if any failed, `Passed` if all
-/// ran and passed, else `Waiting` (none ran).
-pub fn status<'b>(cx: &rx::Ctx<'b>, story: Story) -> Outcome {
-    let suite = story.name();
-    if env::get(cx, Playing).is_some_and(|p| p.suite == suite && !p.done) { return Outcome::Running; }
-    let ran: Vec<Outcome> = env::get(cx, Results).into_iter().filter(|r| r.suite == suite).map(|r| r.outcome).collect();
-    if let Some(why) = ran.iter().find_map(|o| match o { Outcome::Failed(why) => Some(why.clone()), _ => None }) { return Outcome::Failed(why); }
-    if !ran.is_empty() && ran.iter().all(|o| *o == Outcome::Passed) { return Outcome::Passed; }
-    if ran.iter().any(|o| *o == Outcome::Running) { return Outcome::Running; }
-    Outcome::Waiting
-}
-
-/// A step's or a test's mark: its number while waiting, ✓ or ✗.
-pub fn mark<'b>(label: String, outcome: impl Fn(&rx::Ctx<'b>) -> Outcome + Copy + 'b) -> rx::Element<'b> {
-    rx::div().size_5().rounded_full().items_center().justify_center().text_xs().font_semibold().flex_shrink_0()
-        .style_with(move |cx, s| match outcome(cx) {
-            Outcome::Passed => s.bg(rgb(0x15803d)).text_color(rgb(0xffffff)),
-            Outcome::Failed(_) => s.bg(rgb(0xdc2626)).text_color(rgb(0xffffff)),
-            Outcome::Running => s.bg(colors().primary).text_color(colors().primary_foreground),
-            Outcome::Waiting => s.bg(colors().muted).text_color(colors().muted_foreground),
-        })
-        .child(rx::text(move |cx| Text::data(match outcome(cx) { Outcome::Passed => "✓".into(), Outcome::Failed(_) => "✗".into(), _ => label.clone() })))
-}
-
-/// A duration as a test runner says it: `850 ms`, `2.4 s`.
-pub fn duration(ms: f64) -> String {
-    if ms < 1000.0 { format!("{} ms", ms as u32) } else { format!("{:.1} s", ms / 1000.0) }
-}
-
-/// What a step does, as an action list shows it: its input, then each
-/// check (`expect #Ids::Count has text "1"`).
-fn action(step: &ScriptStep) -> String {
-    let mut lines: Vec<String> = step.input.map(|i| i.replacen(':', " ", 1)).into_iter().collect();
-    lines.extend(step.checks.iter().map(|c| format!("expect {c}")));
-    lines.join("\n")
-}
-
-/// How step `i` of a test went: live while it plays, else as the last run
-/// left it (the steps it took passed but its last, which went as the test
-/// did).
-fn step_outcome(cx: &rx::Ctx<'_>, suite: &'static str, name: &'static str, i: usize) -> Outcome {
-    match env::get(cx, Playing).filter(|p| p.suite == suite && p.name == name) {
-        Some(p) => p.steps[i].1.clone(),
-        None => match ran(cx, suite, name) {
-            Some(r) if i < r.shots.len() => if i + 1 == r.shots.len() { r.outcome } else { Outcome::Passed },
-            _ => Outcome::Waiting,
-        },
-    }
-}
-
-/// The picture step `i` of a test left, if the last run took it.
-fn shot(cx: &rx::Ctx<'_>, suite: &'static str, name: &'static str, i: usize) -> Option<script::Shot> {
-    ran(cx, suite, name).and_then(|r| r.shots.get(i).cloned())
-}
-
-/// The Test card: Run all, then each test with its own Run, its outcome
-/// and time, and its steps, each marked as it goes with what it does and
-/// checks. A step that ran opens the canvas as it left it.
-fn test_panel<'b>(story: Story) -> rx::View<'b> {
-    rx::view(move |cx| test_card(cx, story))
-}
-
-fn test_card<'b>(cx: &mut rx::Ui<'b>, story: Story) -> rx::Element<'b> {
-    use rx::components::Button;
-    let suite = story.name();
-    let all = scripts(story);
-    // The step whose picture shows: (test, step).
-    let shown = cx.input(None::<(u8, u8)>);
-    let mut list = rx::div().gap_3();
-    for (n, script) in all.iter().enumerate() {
-        let name = script.name;
-        let mut steps = rx::div().gap_0p5();
-        for (i, st) in script.steps.iter().enumerate() {
-            let say = st.say;
-            let here = (n as u8, i as u8);
-            steps = steps.child(rx::button().id(Ids::Step(here.0, here.1)).role(craft_ui::a11y::Role::Button).focusable()
-                .aria_label(Text::data(format!("{}. {say}", i + 1)))
-                .flex_row().items_start().gap_3().px_2().py_1p5().rounded_md().text_left()
-                .style_with(move |cx, s| {
-                    let s = match step_outcome(cx, suite, name, i) { Outcome::Running => s.bg(colors().accent), _ if cx[shown] == Some(here) => s.bg(colors().muted), _ => s };
-                    if shot(cx, suite, name, i).is_some() { s.cursor_pointer() } else { s }
-                })
-                .when(State::Hover, |s| s.bg(colors().muted))
-                .on(Click, move |cx, _| if shot(cx, suite, name, i).is_some() { cx[shown] = if cx[shown] == Some(here) { None } else { Some(here) } })
-                .child(mark(format!("{}", i + 1), move |cx| step_outcome(cx, suite, name, i)))
-                .child(rx::div().gap_0p5().min_w_0().flex_1()
-                    .child(rx::div().text_sm().child(rx::label(Text::data(say))))
-                    .child(rx::div().text_xs().font_mono().text_color(colors().muted_foreground).child(rx::label(Text::data(action(st)))))
-                    .child(rx::div().text_xs().text_color(rgb(0xef4444))
-                        .style_with(move |cx, s| if matches!(step_outcome(cx, suite, name, i), Outcome::Failed(_)) { s } else { s.hidden() })
-                        .child(rx::text(move |cx| match step_outcome(cx, suite, name, i) { Outcome::Failed(why) => Text::data(why), _ => Text::default() })))));
-        }
-        // The picture of this test's step that is shown, if one is.
-        let picture = rx::show(move |cx| cx[shown].filter(|(t, _)| *t == n as u8).map(|(_, i)| i))
-            .then(move |rx::Row { item, .. }| shot_view(suite, name, item).into());
-        let one = script.clone();
-        list = list.child(rx::div().id(Ids::Case(n as u8)).gap_1().rounded_lg().border_1().border_color(Sides::ALL, colors().border).p_2()
-            .style_with(move |cx, s| match outcome(cx, suite, name) { Outcome::Failed(_) => s.border_color(Sides::ALL, rgb(0xef4444)), _ => s })
-            .child(rx::row().items_center().gap_3().px_1()
-                .child(mark(String::from("·"), move |cx| outcome(cx, suite, name)))
-                .child(rx::div().text_sm().font_semibold().min_w_0().flex_1().child(rx::label(Text::data(name))))
-                .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| match (outcome(cx, suite, name), ran(cx, suite, name)) {
-                    (Outcome::Passed | Outcome::Failed(_), Some(r)) => Text::data(duration(r.ms)),
-                    _ => Text::default(),
-                })))
-                .child(Button::new(M::Run).ghost().with_size(craft_ui::components::Size::Small).icon(IconName::Play).id(Ids::Run(n as u8))
-                    .on_click(move |_| script::play(one.clone()))))
-            .child(steps)
-            .child(picture));
-    }
-    let count = all.len();
-    rx::div().p_4().gap_4()
-        .child(rx::row().items_center().justify_between().gap_4().flex_wrap()
-            .child(rx::div().text_sm().text_color(colors().muted_foreground).min_w(px(200.0)).max_w(px(560.0)).flex_1().child(rx::label(M::TestAbout)))
-            .child(rx::row().items_center().gap_3()
-                .child(rx::div().text_sm().font_semibold().child(rx::text(move |cx| {
-                    let ran: Vec<Outcome> = all_names(story).map(|n| outcome(cx, suite, n)).collect();
-                    let passed = ran.iter().filter(|o| **o == Outcome::Passed).count();
-                    if ran.iter().any(|o| matches!(o, Outcome::Passed | Outcome::Failed(_))) { Text::from(M::PassedOf(passed, count)) } else { Text::from(M::Tests(count)) }
-                })))
-                .child(Button::new(M::RunAll).primary().icon(IconName::Play).id(Ids::RunAll).on_click(move |_| script::play_all(scripts(story))))))
-        .child(list)
-}
-
-/// The canvas as step `step` of test `name` left it, drawn again at the
-/// card's width: what a person steps back through.
-fn shot_view<'c>(suite: &'static str, name: &'static str, step: rx::Input<'c, u8>) -> rx::Element<'c> {
-    rx::div().gap_2().mt_1().p_2().rounded_md().bg(colors().muted)
-        .child(rx::row().items_center().gap_2()
-            .child(rx::icon(IconName::Image).size(Axes::BOTH, px(14.0)).text_color(colors().muted_foreground))
-            .child(rx::div().text_xs().font_semibold().flex_1().child(rx::text(move |cx| Text::from(M::AfterStep(cx[step] as usize + 1)))))
-            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(M::ShotHint))))
-        .child(rx::div().id(Ids::Shot).w_full().overflow_hidden().rounded_md().border_1().border_color(Sides::ALL, colors().border)
-            .role(craft_ui::a11y::Role::Image)
-            .aria_label_with(move |cx| Text::from(M::AfterStep(cx[step] as usize + 1)))
-            .style_with(move |cx, s| match shot(cx, suite, name, cx[step] as usize) { Some(shot) => s.aspect_ratio(shot.size.0 / shot.size.1.max(1.0)), None => s.h(px(0.0)) })
-            .paint(move |cx, canvas, bounds| if let Some(shot) = shot(cx, suite, name, cx[step] as usize) {
-                canvas.rect(bounds.x, bounds.y, bounds.width, bounds.height).fill(shot.background);
-                canvas.scene(shot.scene.clone(), bounds.x, bounds.y, bounds.width / shot.size.0.max(1.0));
-            }))
-}
-
-/// The names of `story`'s tests.
-fn all_names(story: Story) -> impl Iterator<Item = &'static str> { story.spec().cases.iter().map(|c| c.name) }

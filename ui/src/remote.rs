@@ -18,16 +18,13 @@
 //! - `locale` `{locale}`: switch the tool locale, `identity`, `pseudo`,
 //!   `pseudo-rtl` or `translated` (text already shown keeps its text; set
 //!   it before the app mounts).
-//! - `tests.list`: the app's test scripts (`script::catalog`), each
-//!   `{suite, name, steps}`;
-//! - `tests.run` `{suite?, name?}`: plays the scripts that match (all if
-//!   neither is given) live, one after another, as a person would watch
-//!   them; answers how many started;
-//! - `tests.results`: the last run as a CTRF report (`pending` for scripts
-//!   still to run), with `running` and `paused` beside it;
-//! - `tests.control` `{action}`: `pause` the run before its next step,
-//!   `step` it a step on, `resume` it or `stop` it; answers `{running,
-//!   paused}`.
+//! - `tests.list`: the tests the app offers (`trace::offer`), each
+//!   `{suite, name}`;
+//! - `tests.run` `{suite?, name?}`: runs the tests that match (all if
+//!   neither is given; `suite` matches a test's suites joined by `::` from
+//!   the start, `name` its name), each recorded in a window of its own;
+//!   answers how many ran, passed and failed;
+//! - `tests.results`: the last run as a CTRF report, every step with it.
 //!
 //! Params are an object or an array in that order. A batch (an array of
 //! requests) is answered with an array; a notification (no `id`) is not
@@ -45,6 +42,11 @@
 use crate::alloc_prelude::*;
 use crate::app::Harness;
 use crate::json::Value;
+
+crate::local::ui_local! {
+    /// The tests `tests.run` ran last.
+    static LAST_RUN: core::cell::RefCell<Vec<crate::trace::Test>> = core::cell::RefCell::new(Vec::new());
+}
 
 /// JSON-RPC's error codes.
 pub mod code {
@@ -142,35 +144,24 @@ fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
             crate::env::set(crate::env::Locale, locale);
             Ok(Value::Null)
         }
-        "tests.list" => Ok(Value::Array(crate::script::scripts().iter().map(|s| Value::object([
-            ("suite", Value::str(s.suite)),
-            ("name", Value::str(s.name)),
-            ("steps", Value::Array(s.steps.iter().map(|step| Value::str(step.say)).collect())),
+        "tests.list" => Ok(Value::Array(crate::trace::offered().iter().map(|t| Value::object([
+            ("suite", Value::String(t.suite.join("::"))),
+            ("name", Value::String(t.name.clone())),
         ])).collect())),
         "tests.run" => {
             let (suite, name) = (optional(params, "suite", 0), optional(params, "name", 1));
-            let chosen: Vec<_> = crate::script::scripts().into_iter()
-                .filter(|s| suite.is_none_or(|x| s.suite == x) && name.is_none_or(|x| s.name == x))
+            let chosen: Vec<_> = crate::trace::offered().into_iter()
+                .filter(|t| suite.is_none_or(|x| t.suite.join("::").starts_with(x)) && name.is_none_or(|x| t.name == x))
                 .collect();
             if chosen.is_empty() { return Err((code::INVALID_PARAMS, String::from("no test matches"))); }
-            let started = chosen.len();
-            crate::script::play_all(chosen);
-            Ok(Value::object([("started", Value::Number(started as f64))]))
-        }
-        "tests.control" => {
-            match param(params, "action", 0)? {
-                "pause" => crate::script::pause(),
-                "resume" => crate::script::resume(),
-                "step" => crate::script::step(),
-                "stop" => crate::script::stop(),
-                other => return Err((code::INVALID_PARAMS, alloc::format!("no action {other:?}: pause, resume, step or stop"))),
-            }
-            Ok(Value::object([("running", Value::Bool(crate::script::running())), ("paused", Value::Bool(crate::script::paused()))]))
+            let ran: Vec<crate::trace::Test> = chosen.iter().map(crate::trace::Offered::run).collect();
+            let passed = ran.iter().filter(|t| t.passed()).count();
+            let answer = Value::object([("ran", Value::Number(ran.len() as f64)), ("passed", Value::Number(passed as f64)), ("failed", Value::Number((ran.len() - passed) as f64))]);
+            LAST_RUN.with(|last| *last.borrow_mut() = ran);
+            Ok(answer)
         }
         "tests.results" => Ok(Value::object([
-            ("running", Value::Bool(crate::script::running())),
-            ("paused", Value::Bool(crate::script::paused())),
-            ("report", Value::Raw(crate::script::results_ctrf(&crate::script::results()))),
+            ("report", Value::Raw(LAST_RUN.with(|last| crate::trace::Report::new(last.borrow().clone()).to_json()))),
         ])),
         "initialize" => {
             let asked = params.get("protocolVersion").and_then(Value::as_str);
@@ -205,7 +196,7 @@ fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
 
 const INSTRUCTIONS: &str = "A craft_ui app. Read the screen with aria_snapshot (the accessibility tree as Playwright's ARIA \
 snapshot YAML); act with input (click:<text or #id>, key:<key>, type:<text>, scroll:<target>:<dy>); check with aria_match and audit; \
-run the app's own tests with tests_list, tests_run and tests_results, pausing or stepping them with tests_control.";
+run the app's own tests with tests_list, tests_run and tests_results.";
 
 /// A method offered as an MCP tool.
 struct Tool {
@@ -268,29 +259,22 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tests_list",
         method: "tests.list",
-        description: "The app's test scripts: each one's suite, name and steps.",
+        description: "The tests the app offers: each one's suite and name.",
         arguments: &[],
         optional: &[],
     },
     Tool {
         name: "tests_run",
         method: "tests.run",
-        description: "Play test scripts live in the app, one after another (all, a suite's, or one). Read how they went with tests_results.",
+        description: "Run the app's tests (all, a suite's, or one), each recorded in a window of its own. Read how they went with tests_results.",
         arguments: &[],
-        optional: &[("suite", "only this suite's scripts"), ("name", "only the script with this name")],
+        optional: &[("suite", "only tests in this suite (its start, `file::module`)"), ("name", "only the test with this name")],
     },
     Tool {
         name: "tests_results",
         method: "tests.results",
-        description: "The last test run as a CTRF report, and whether it is still running or paused.",
+        description: "The last test run as a CTRF report: each test's status, its steps and checks.",
         arguments: &[],
-        optional: &[],
-    },
-    Tool {
-        name: "tests_control",
-        method: "tests.control",
-        description: "Pause the test run before its next step, do one step, resume it, or stop it.",
-        arguments: &[("action", "pause, step, resume or stop")],
         optional: &[],
     },
 ];

@@ -7,12 +7,12 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{AlertVariant, IconName, Size};
 use crate::round;
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, Side, s, see};
-use alloc::vec;
+use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+
 
 pub(super) const TAG: Spec = Spec {
     group: Group::Display, title: M::Tag, name: "Tag", key: "tag", icon: IconName::Info, about: M::TagAbout,
-    parts: tag, cases: TAG_CASES,
+    parts: tag,
 };
 
 fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -30,29 +30,9 @@ fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const TAG_CASES: &[Case] = &[
-    Case { name: "Variant", steps: || [
-        vec![
-            see("The tag shows its label").check(C::shows("Beta")),
-            s("click:Success", "Make it a success").check(C::selected("Success")),
-            s("click:Danger", "Then a danger").check(C::selected("Danger")),
-        ],
-        code_says(&[".danger()"]),
-    ].concat() },
-    Case { name: "Edit the label", steps: || [
-        vec![
-            s("click:#Arg::Label", "Put the caret in the label"),
-            s("key:End", "Go to its end"),
-            s("key:Backspace", "Delete a letter").check(C::shows("Bet")),
-            s("type:a 2", "Type more").check(C::shows("Beta 2")),
-        ],
-        code_says(&["Tag::new(\"Beta 2\")"]),
-    ].concat() },
-];
-
 pub(super) const PROGRESS: Spec = Spec {
     group: Group::Display, title: M::Progress, name: "Progress", key: "progress", icon: IconName::Loader, about: M::ProgressAbout,
-    parts: progress, cases: PROGRESS_CASES,
+    parts: progress,
 };
 
 /// The progress variants, by the order of the variant control.
@@ -75,28 +55,9 @@ fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const PROGRESS_CASES: &[Case] = &[
-    Case { name: "Value", steps: || [
-        vec![
-            see("Done as far as 64%").check(C::shows("64%")),
-            s("click:#Arg::Value", "Take the value's slider"),
-            s("key:End", "Finish it").check(C::shows("100%")),
-            s("key:Home", "Start over").check(C::shows("0%")),
-        ],
-        code_says(&["cx[done]).label(M::Progress) // 0"]),
-    ].concat() },
-    Case { name: "Variant", steps: || [
-        vec![
-            s("click:Success", "Done well").check(C::selected("Success")),
-            s("click:Danger", "Running out").check(C::selected("Danger")).check(C::shows("64%")),
-        ],
-        code_says(&[".variant(ProgressVariant::Danger)"]),
-    ].concat() },
-];
-
 pub(super) const SPINNER: Spec = Spec {
     group: Group::Display, title: M::Spinner, name: "Spinner", key: "spinner loading busy", icon: IconName::Loader, about: M::SpinnerAbout,
-    parts: spinner, cases: SPINNER_CASES,
+    parts: spinner,
 };
 
 /// The spinner variants, by the order of the variant control.
@@ -115,28 +76,9 @@ fn spinner<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const SPINNER_CASES: &[Case] = &[
-    Case { name: "Variant", steps: || [
-        vec![
-            see("A busy arc, read as loading").check(C::shows("@Loading")),
-            s("click:Braille", "Text frames").check(C::selected("Braille")),
-            s("click:Dots", "Three dots").check(C::selected("Dots")).check(C::shows("@Loading")),
-        ],
-        code_says(&["SpinnerVariant::Dots"]),
-    ].concat() },
-    Case { name: "Braille counter", steps: || [
-        vec![s("click:Braille counter", "A braille cell counting through its patterns").check(C::selected("Braille counter")).check(C::shows("@Loading"))],
-        code_says(&["SpinnerVariant::BrailleCounter"]),
-    ].concat() },
-    Case { name: "Pause", steps: || [
-        vec![s("click:#Arg::Paused", "Hold it still").check(C::checked("#Arg::Paused", true))],
-        code_says(&[".paused(|_| true)"]),
-    ].concat() },
-];
-
 pub(super) const ALERT: Spec = Spec {
     group: Group::Display, title: M::Alert, name: "Alert", key: "alert", icon: IconName::TriangleAlert, about: M::AlertAbout,
-    parts: alert, cases: ALERT_CASES,
+    parts: alert,
 };
 
 fn alert<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -164,34 +106,9 @@ fn alert<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const ALERT_CASES: &[Case] = &[
-    Case { name: "Variant", steps: || vec![
-        see("The alert shows its title").check(C::shows("Heads up")),
-        s("click:Error", "Make it an error").check(C::selected("Error")),
-        s("click:Success", "Then a success").check(C::selected("Success")),
-    ] },
-    Case { name: "Edit the title", steps: || vec![
-        s("click:#Arg::Title", "Put the caret in the title"),
-        s("key:End", "Go to its end"),
-        s("type:!", "Type more").check(C::shows("Heads up!")),
-        s("key:Backspace", "Delete it again").check(C::shows("Heads up")),
-    ] },
-    Case { name: "Close", steps: || vec![
-        s("click:#Arg::Dismissible", "Let it be closed").check(C::shows("@Dismiss")),
-        s("click:@Dismiss", "Close it").check(C::hides("@Dismiss")),
-    ] },
-    Case { name: "Neutral, without its icon", steps: || [
-        vec![
-            s("click:Neutral", "A plain note").check(C::selected("Neutral")),
-            s("click:#Arg::Icon", "Drop its icon"),
-        ],
-        code_says(&["AlertVariant::Neutral", ".no_icon()"]),
-    ].concat() },
-];
-
 pub(super) const AVATAR: Spec = Spec {
     group: Group::Display, title: M::Avatar, name: "Avatar", key: "avatar", icon: IconName::User, about: M::AvatarAbout,
-    parts: avatar, cases: AVATAR_CASES,
+    parts: avatar,
 };
 
 fn avatar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -203,24 +120,9 @@ fn avatar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(name, Arg::Name), choice(size, Arg::Size, &[M::Small, M::Medium, M::Large])] }
 }
 
-const AVATAR_CASES: &[Case] = &[
-    Case { name: "Initials", steps: || vec![
-        see("Initials from the name").check(C::text("#Ids::Subject", "AL")),
-        s("click:#Arg::Name", "Put the caret in the name"),
-        s("key:End", "Go to its end"),
-        s("key:shift-Home", "Select all of it"),
-        s("type:Grace Hopper", "Type a new name").check(C::text("#Ids::Subject", "GH")),
-        s("key:Backspace", "Delete a letter: the initials stay").check(C::text("#Ids::Subject", "GH")),
-    ] },
-    Case { name: "Size", steps: || vec![
-        s("click:Large", "Make it large").check(C::selected("Large")),
-        s("click:Small", "Then small").check(C::selected("Small")),
-    ] },
-];
-
 pub(super) const KBD: Spec = Spec {
     group: Group::Display, title: M::Kbd, name: "Keyboard key", key: "keyboard key kbd", icon: IconName::Keyboard, about: M::KbdAbout,
-    parts: kbd, cases: KBD_CASES,
+    parts: kbd,
 };
 
 fn kbd<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -242,23 +144,9 @@ fn kbd<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(keys, Arg::Keys), bool_arg(combo, Arg::Combo)] }
 }
 
-const KBD_CASES: &[Case] = &[
-    Case { name: "Edit the keys", steps: || vec![
-        see("The keys of the shortcut").check(C::contains("#Ids::Subject", "P")),
-        s("click:#Arg::Keys", "Put the caret in the keys"),
-        s("key:End", "Go to their end"),
-        s("key:Backspace", "Take off the last key"),
-        s("type:k", "Type another").check(C::contains("#Ids::Subject", "K")),
-    ] },
-    Case { name: "Keys one by one", steps: || [
-        vec![s("click:#Arg::Combo", "A cap for each key").check(C::checked("#Arg::Combo", true)).check(C::contains("#Ids::Subject", "P"))],
-        code_says(&["Kbd::combo(", ".caps())"]),
-    ].concat() },
-];
-
 pub(super) const TYPOGRAPHY: Spec = Spec {
     group: Group::Display, title: M::Typography, name: "Typography", key: "typography heading text paragraph quote", icon: IconName::Bold, about: M::TypographyAbout,
-    parts: typography, cases: TYPOGRAPHY_CASES,
+    parts: typography,
 };
 
 /// The kinds, by the order of the kind control: each one's constructor.
@@ -293,39 +181,9 @@ fn typography<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const TYPOGRAPHY_CASES: &[Case] = &[
-    Case { name: "Kind and tone", steps: || [
-        vec![
-            see("A section's heading").check(C::shows("The quick brown fox jumps over the lazy dog")),
-            s("click:H1", "Make it the page's title").check(C::selected("H1")),
-            s("click:Danger", "In the danger tone").check(C::selected("Danger")).check(C::painted("#Ids::Subject", ColorToken::Danger)),
-            s("click:Quote", "Set it as a quote").check(C::selected("Quote")),
-        ],
-        code_says(&["Typography::blockquote(", ".danger()"]),
-    ].concat() },
-    Case { name: "Muted and accent tones", steps: || vec![
-        see("In the text's own color").check(C::unpainted("#Ids::Subject", ColorToken::MutedForeground)),
-        s("click:Muted", "In the muted tone").check(C::painted("#Ids::Subject", ColorToken::MutedForeground)),
-        s("click:Accent", "In the accent tone").check(C::painted("#Ids::Subject", ColorToken::LinkForeground)).check(C::unpainted("#Ids::Subject", ColorToken::MutedForeground)),
-    ] },
-    Case { name: "Edit the text", steps: || vec![
-        s("click:#Arg::Text", "Put the caret in the text"),
-        s("key:End", "Go to its end"),
-        s("type:!", "Type more").check(C::shows("The quick brown fox jumps over the lazy dog!")),
-        s("key:Backspace", "Delete it again").check(C::shows("The quick brown fox jumps over the lazy dog")),
-    ] },
-    Case { name: "Code, in bold", steps: || [
-        vec![
-            s("click:Inline code", "Set it as code").check(C::selected("Inline code")),
-            s("click:#Arg::Bold", "In bold").check(C::checked("#Arg::Bold", true)),
-        ],
-        code_says(&["Typography::code(", ".bold()"]),
-    ].concat() },
-];
-
 pub(super) const TOAST: Spec = Spec {
     group: Group::Display, title: M::ToastStory, name: "Toast", key: "toast notification snackbar", icon: IconName::Bell, about: M::ToastAbout,
-    parts: toast, cases: TOAST_CASES,
+    parts: toast,
 };
 
 /// What the toast's button asks for: the canvas undoes.
@@ -375,47 +233,10 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 /// The first toast shown since the corner was last picked.
-const FIRST_TOAST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(1)";
-
-const TOAST_CASES: &[Case] = &[
-    Case { name: "Show and undo", steps: || vec![
-        s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")),
-        s("click:Undo", "Undo from it").check(C::text("#Ids::Subject", "Undone: 1")).check(C::hides("Moved to trash")),
-    ] },
-    Case { name: "Corner", steps: || [
-        vec![
-            s("click:Show toast", "At the bottom right first").check(C::near(FIRST_TOAST, Side::Bottom)).check(C::near(FIRST_TOAST, Side::Right)),
-            s("click:Top left", "Show toasts at the top left").check(C::selected("Top left")),
-            s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Top)).check(C::near(FIRST_TOAST, Side::Left)),
-        ],
-        code_says(&["ToastPosition::TopLeft"]),
-    ].concat() },
-    Case { name: "Other corners", steps: || [
-        vec![
-            s("click:Bottom left", "At the bottom left").check(C::selected("Bottom left")),
-            s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Bottom)).check(C::near(FIRST_TOAST, Side::Left)),
-            s("click:Top right", "At the top right").check(C::selected("Top right")),
-            s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Top)).check(C::near(FIRST_TOAST, Side::Right)),
-        ],
-        code_says(&["ToastPosition::TopRight"]),
-    ].concat() },
-    Case { name: "Without its icon", steps: || [
-        vec![
-            s("click:Show toast", "With its icon, in the success color").check(C::painted(FIRST_TOAST, ColorToken::Success)),
-            s("click:#Arg::Icon", "No icon").check(C::checked("#Arg::Icon", false)),
-            s("click:Show toast", "Show one without").check(C::unpainted("#Ids::Stage / Part::Toaster / ToastId::Auto(2)", ColorToken::Success)),
-        ],
-        code_says(&[".no_icon()"]),
-    ].concat() },
-    Case { name: "Without its button", steps: || vec![
-        s("click:#Arg::Action", "No undo button").check(C::checked("#Arg::Action", false)),
-        s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")).check(C::hides("Undo")),
-    ] },
-];
 
 pub(super) const TABLE: Spec = Spec {
     group: Group::Display, title: M::TableStory, name: "Table", key: "table data grid rows columns checkbox", icon: IconName::LayoutDashboard, about: M::TableAbout,
-    parts: table, cases: TABLE_CASES,
+    parts: table,
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -458,40 +279,9 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty)] }
 }
 
-const TABLE_CASES: &[Case] = &[
-    Case { name: "Check every row", steps: || vec![
-        see("Nothing is checked").check(C::text("#Ids::Subject", "0 checked")),
-        s("click:@Select all rows", "Check them all").check(C::text("#Ids::Subject", "4 checked")).check(C::checked("Select all rows", true)),
-        s("click:@Select all rows", "And none").check(C::text("#Ids::Subject", "0 checked")),
-    ] },
-    Case { name: "Space checks a row", steps: || vec![
-        s("click:Team", "Select Team"),
-        s("key:Space", "Check it").check(C::text("#Ids::Subject", "1 checked")),
-        s("key:Down", "Down to Enterprise"),
-        s("key:Space", "Check it too").check(C::text("#Ids::Subject", "2 checked")),
-    ] },
-    Case { name: "Shift checks a run", steps: || vec![
-        s("click:Hobby", "Select Hobby: the run starts there"),
-        s("key:shift-Down", "Shift+Down checks Hobby and Pro").check(C::text("#Ids::Subject", "2 checked")),
-        s("key:shift-Down", "And on to Team").check(C::text("#Ids::Subject", "3 checked")),
-        s("key:shift-Up", "Back up: the run is Hobby and Pro again").check(C::text("#Ids::Subject", "2 checked")),
-    ] },
-    Case { name: "Wrap a column", steps: || [
-        vec![
-            see("Long words are cut short").check(C::shows("Side projects and trying things out")),
-            s("click:#Arg::Wrap", "Wrap them onto more lines").check(C::checked("#Arg::Wrap", true)).check(C::shows("Side projects and trying things out")),
-        ],
-        code_says(&[".wrap()"]),
-    ].concat() },
-    Case { name: "No rows", steps: || vec![
-        s("click:#Arg::Empty", "Take the rows away").check(C::shows("No plans yet")).check(C::hides("Hobby")),
-        s("click:#Arg::Empty", "Bring them back").check(C::hides("No plans yet")).check(C::shows("Hobby")),
-    ] },
-];
-
 pub(super) const BADGE: Spec = Spec {
     group: Group::Display, title: M::BadgeStory, name: "Badge", key: "badge count notification dot", icon: IconName::Bell, about: M::BadgeAbout,
-    parts: badge, cases: BADGE_CASES,
+    parts: badge,
 };
 
 fn badge<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -508,24 +298,9 @@ fn badge<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(dot, Arg::Dot)] }
 }
 
-const BADGE_CASES: &[Case] = &[
-    Case { name: "Count and cap", steps: || vec![
-        see("It shows the count").check(C::shows("3")),
-        s("click:Add a message", "Add more").check(C::shows("7")),
-        s("click:Add a message", "Past its cap").check(C::shows("9+")).check(C::hides("11")),
-    ] },
-    Case { name: "Just a dot", steps: || [
-        vec![
-            s("click:Add a message", "Add more").check(C::shows("7")),
-            s("click:#Arg::Dot", "Show only a dot").check(C::hides("7")),
-        ],
-        code_says(&[".dot()"]),
-    ].concat() },
-];
-
 pub(super) const SEPARATOR: Spec = Spec {
     group: Group::Display, title: M::SeparatorStory, name: "Separator", key: "separator divider rule line", icon: IconName::Minus, about: M::SeparatorAbout,
-    parts: separator, cases: SEPARATOR_CASES,
+    parts: separator,
 };
 
 fn separator<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -540,20 +315,9 @@ fn separator<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(dashed, Arg::Dashed)] }
 }
 
-const SEPARATOR_CASES: &[Case] = &[
-    Case { name: "Across and down", steps: || [
-        vec![
-            see("A line between two blocks").check(C::shows("Above the line")).check(C::shows("Below the line")),
-            s("click:#Arg::Vertical", "Draw it down").check(C::checked("#Arg::Vertical", true)),
-            s("click:#Arg::Dashed", "Dash it").check(C::checked("#Arg::Dashed", true)),
-        ],
-        code_says(&["Separator::vertical().dashed()"]),
-    ].concat() },
-];
-
 pub(super) const SKELETON: Spec = Spec {
     group: Group::Display, title: M::SkeletonStory, name: "Skeleton", key: "skeleton loading placeholder shimmer", icon: IconName::Loader, about: M::SkeletonAbout,
-    parts: skeleton_story, cases: SKELETON_CASES,
+    parts: skeleton_story,
 };
 
 fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -569,16 +333,9 @@ fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(loading, Arg::Loading)] }
 }
 
-const SKELETON_CASES: &[Case] = &[
-    Case { name: "Loads", steps: || vec![
-        see("Blocks stand in for the content").check(C::hides("Ada Lovelace, mathematician")),
-        s("click:#Arg::Loading", "Finish loading").check(C::shows("Ada Lovelace, mathematician")),
-    ] },
-];
-
 pub(super) const EMPTY: Spec = Spec {
     group: Group::Display, title: M::EmptyStory, name: "Empty", key: "empty state nothing placeholder", icon: IconName::Inbox, about: M::EmptyAbout,
-    parts: empty, cases: EMPTY_CASES,
+    parts: empty,
 };
 
 fn empty<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -592,16 +349,9 @@ fn empty<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const EMPTY_CASES: &[Case] = &[
-    Case { name: "Says what to do", steps: || vec![
-        see("It says why it is empty").check(C::shows("No messages")).check(C::shows("When someone writes to you, it shows here.")),
-        s("click:Compose", "Do what it offers").check(C::text("#Ids::Value", "Composing")),
-    ] },
-];
-
 pub(super) const DESCRIPTION_LIST: Spec = Spec {
     group: Group::Display, title: M::DescriptionListStory, name: "Description list", key: "description list details key value", icon: IconName::BookOpen, about: M::DescriptionListAbout,
-    parts: description_list, cases: DESCRIPTION_LIST_CASES,
+    parts: description_list,
 };
 
 fn description_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -616,20 +366,9 @@ fn description_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(columns, Arg::Columns, &[M::One, M::Two, M::Three]), bool_arg(vertical, Arg::Vertical), bool_arg(bordered, Arg::Bordered)] }
 }
 
-const DESCRIPTION_LIST_CASES: &[Case] = &[
-    Case { name: "Labels and values", steps: || [
-        vec![
-            see("Each label with its value").check(C::shows("Born")).check(C::shows("1815")),
-            s("click:#Arg::Vertical", "Values under their labels").check(C::checked("#Arg::Vertical", true)).check(C::shows("The first program")),
-            s("click:1", "One column").check(C::selected("1")),
-        ],
-        code_says(&[".columns(1)", ".vertical()"]),
-    ].concat() },
-];
-
 pub(super) const CAROUSEL: Spec = Spec {
     group: Group::Display, title: M::CarouselStory, name: "Carousel", key: "carousel slides slideshow gallery swipe", icon: IconName::Image, about: M::CarouselAbout,
-    parts: carousel, cases: CAROUSEL_CASES,
+    parts: carousel,
 };
 
 fn carousel<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -655,34 +394,9 @@ fn slide<'b>(name: M, color: u32) -> rx::Element<'b> {
     rx::div().size_full().items_center().justify_center().rounded_lg().bg(rgb(color)).text_color(rgb(0xffffff)).text_xl().font_semibold().child(rx::label(name))
 }
 
-const CAROUSEL_CASES: &[Case] = &[
-    Case { name: "Arrows move and stop at the ends", steps: || vec![
-        see("The first slide").check(C::text("#Ids::Value", "Slide 1")).check(C::shows("Mountains")),
-        s("click:@Next", "Go to the next").check(C::text("#Ids::Value", "Slide 2")),
-        s("click:@Next", "And the last").check(C::text("#Ids::Value", "Slide 3")),
-        s("click:@Next", "At the end it stops").check(C::text("#Ids::Value", "Slide 3")),
-        s("click:@Previous", "Back one").check(C::text("#Ids::Value", "Slide 2")),
-    ] },
-    Case { name: "Looping goes around", steps: || [
-        vec![
-            s("click:#Arg::Looping", "Let it loop").check(C::checked("#Arg::Looping", true)),
-            s("click:@Previous", "Back from the first: the last").check(C::text("#Ids::Value", "Slide 3")),
-            s("click:@Next", "On from the last: the first").check(C::text("#Ids::Value", "Slide 1")),
-        ],
-        code_says(&[".looping()"]),
-    ].concat() },
-    Case { name: "Vertical", steps: || [
-        vec![
-            s("click:#Arg::Vertical", "Stack the slides").check(C::checked("#Arg::Vertical", true)),
-            s("click:@Next", "Its arrows still move").check(C::text("#Ids::Value", "Slide 2")),
-        ],
-        code_says(&[".vertical()"]),
-    ].concat() },
-];
-
 pub(super) const CHART: Spec = Spec {
     group: Group::Display, title: M::ChartStory, name: "Chart", key: "chart graph bar line area pie radar sankey plot", icon: IconName::ChartBar, about: M::ChartAbout,
-    parts: chart, cases: CHART_CASES,
+    parts: chart,
 };
 
 /// A week's visits, by day.
@@ -706,23 +420,9 @@ fn chart<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(kind, Arg::Kind, &[M::Bars, M::Lines, M::Areas, M::Pie, M::Radar, M::Flow])] }
 }
 
-const CHART_CASES: &[Case] = &[
-    Case { name: "Every kind draws", steps: || [
-        vec![
-            see("Bars, named for a reader").check(C::shows("@Chart")),
-            s("click:Lines", "Lines").check(C::selected("Lines")).check(C::shows("@Chart")),
-            s("click:Areas", "Areas").check(C::shows("@Chart")),
-            s("click:Pie", "A pie").check(C::shows("@Chart")),
-            s("click:Radar", "A radar").check(C::shows("@Chart")),
-            s("click:Flow", "A flow between stages").check(C::selected("Flow")),
-        ],
-        code_says(&["Sankey::new"]),
-    ].concat() },
-];
-
 pub(super) const MARKDOWN: Spec = Spec {
     group: Group::Display, title: M::MarkdownStory, name: "Markdown", key: "markdown commonmark gfm rich text document prose readme", icon: IconName::File, about: M::MarkdownAbout,
-    parts: markdown, cases: MARKDOWN_CASES,
+    parts: markdown,
 };
 
 fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -776,43 +476,3 @@ fn gradient(w: u32, h: u32) -> craft_ui::image::ImageId {
     craft_ui::image::add(w, h, rgba)
 }
 
-const MARKDOWN_CASES: &[Case] = &[
-    Case { name: "Blocks are what they are", steps: || vec![
-        see("Headings, marks, lists, a quote, a table and code").check(C::shows("Release notes")).check(C::shows("What is new"))
-            .check(C::shows("nested lists too")).check(C::shows("Quotes, set off by a rule.")).check(C::shows("600 lines")),
-        see("An image the app has is a picture, named by its words").check(C::shows("@A gradient from blue to violet")),
-        see("Task items show their boxes").check(C::checked("Write the parser", true)).check(C::checked("Color the syntax", false)),
-    ] },
-    Case { name: "A link reports its address", steps: || vec![
-        s("click:Read the guide", "Click the link").check(C::text("#Ids::Value", "Opened https://example.com/guide")),
-    ] },
-    Case { name: "Alerts, footnotes and strikes", steps: || vec![
-        see("A quote marked [!NOTE] is a note").check(C::shows("Note")).check(C::shows("Alerts are quotes with a kind.")),
-        see("And [!WARNING] a warning").check(C::shows("Warning")).check(C::shows("Old themes need a new token.")),
-        see("And [!CAUTION] a caution").check(C::shows("Caution")).check(C::shows("Back up before you upgrade.")),
-        see("A footnote's mark, and the note at the end").check(C::contains("#Ids::Subject", "[spec]")).check(C::contains("#Ids::Subject", "CommonMark 0.31, with GitHub's extensions.")),
-        see("One tilde strikes, as two do").check(C::contains("#Ids::Subject", "one tilde")).check(C::hides("~one tilde~")),
-    ] },
-    Case { name: "Streaming in", steps: || [
-        vec![
-            s("click:#Arg::Cut", "Cut the source mid-way, as a stream arriving").check(C::checked("#Arg::Cut", true))
-                .check(C::shows("Release notes")).check(C::hides("600 lines")),
-            s("click:#Arg::Cut", "All of it again").check(C::shows("600 lines")),
-            s("click:#Arg::Source", "Into the source"),
-            s("key:ctrl-End", "To its end"),
-            s("type:\n\nStill **arriv", "A bold that has not closed yet: shown bold already").check(C::contains("#Ids::Subject", "Still arriv")),
-            s("click:#Arg::ClosePartial", "Leave the marks open").check(C::checked("#Arg::ClosePartial", false)).check(C::contains("#Ids::Subject", "Still **arriv")),
-        ],
-        code_says(&[".close_partial(false)"]),
-    ].concat() },
-    Case { name: "Select its text", steps: || vec![
-        see("Nothing selected").check(C::text("#Ids::Count", "Nothing selected")),
-        s("click:Select the title", "The app selects the title's words").check(C::text("#Ids::Count", "Selected: Release notes")),
-        s("click:Alerts are quotes with a kind.", "A press on other words clears it").check(C::text("#Ids::Count", "Nothing selected")),
-    ] },
-    Case { name: "Edits show as typed", steps: || vec![
-        s("click:#Arg::Source", "Into the source").check(C::focused("#Arg::Source")),
-        s("key:ctrl-End", "To its end"),
-        s("type:\n\n## Typed heading", "Write a heading").check(C::shows("Typed heading")),
-    ] },
-];

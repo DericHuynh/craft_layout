@@ -21,7 +21,16 @@ fn literal(run: &str) -> Option<String> {
         rest = &rest[close..];
     }
     outside.push_str(rest);
-    outside.chars().any(char::is_alphabetic).then_some(outside)
+    (outside.chars().any(char::is_alphabetic) && !code(&outside)).then_some(outside)
+}
+
+/// A path or a name in code (`ui/tests`, `kit.rs › switch`,
+/// `kit::switch::toggles`): the Tests page's tree shows the repository's
+/// own names, which no language translates.
+fn code(text: &str) -> bool {
+    let text = text.trim();
+    (text.contains('/') || text.contains("::") || text.contains(".rs") || text.contains('_'))
+        && text.split(" › ").all(|part| !part.contains(' '))
 }
 
 #[test]

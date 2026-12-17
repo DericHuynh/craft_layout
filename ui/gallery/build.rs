@@ -1,6 +1,7 @@
 //! The component tests, for the gallery to run and replay: each file in
-//! [`FILES`] (craft_ui's own `tests/`) becomes a module of `tests.rs` in
-//! `OUT_DIR`, its `#[test]` functions listed in `ALL`.
+//! [`FILES`] (craft_ui's own `tests/`) and [`CASES`] (the stories' tests,
+//! this crate's `tests/cases/`) become modules of `tests.rs` in `OUT_DIR`,
+//! their `#[test]` functions listed in `ALL`.
 //!
 //! The tests are copied as they are, with three changes that keep them the
 //! same tests: `#[test]` goes (the functions and their modules become
@@ -8,12 +9,16 @@
 //! in the running trace instead of stopping at the first that fails, and
 //! `std::` paths go to a small stand-in (`crate::tests::shim`), as the page
 //! is built without `std`. A test marked `#[should_panic]` or `#[ignore]`
-//! is left out. `cargo test` runs the files themselves, untouched.
+//! is left out; `craft_ui_gallery::` paths are the crate's own. `cargo
+//! test` runs the files themselves, untouched.
 
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The test files, in `ui/tests/`.
+/// The stories' test files, in `tests/cases/`: a module per story.
+const CASES: &[&str] = &["actions", "inputs", "display", "layout", "navigation", "overlays"];
+
+/// craft_ui's test files, in `ui/tests/`.
 const FILES: &[&str] = &["kit", "rx_components", "textarea", "combobox", "control_sizes", "display_options", "form_options", "overlay_options", "select_parts", "dialog_retain_focus"];
 
 fn main() {
@@ -24,18 +29,26 @@ fn main() {
     let mut all = String::from("/// Every test, by file, module and name.\npub(crate) static ALL: &[Test] = &[\n");
     // Without the `component-tests` feature the page lists none (1.4 MB
     // less after wasm-opt).
-    let files: &[&str] = if std::env::var_os("CARGO_FEATURE_COMPONENT_TESTS").is_some() { FILES } else { &[] };
-    for file in files {
-        let path = tests.join(format!("{file}.rs"));
+    let on = std::env::var_os("CARGO_FEATURE_COMPONENT_TESTS").is_some();
+    // (directory, file, the module it becomes) for every file copied.
+    let mut sources: Vec<(std::path::PathBuf, &str, String, String)> = Vec::new();
+    if on {
+        for file in CASES { sources.push((Path::new(&manifest).join("tests/cases"), file, format!("cases/{file}"), format!("cases_{file}"))); }
+        for file in FILES { sources.push((tests.clone(), file, file.to_string(), file.to_string())); }
+    }
+    for (dir, file, shown, module) in &sources {
+        let path = dir.join(format!("{file}.rs"));
         println!("cargo:rerun-if-changed={}", path.display());
         let text = std::fs::read_to_string(&path).unwrap();
-        let (module, listed) = rewrite(&text, &ui.display().to_string());
-        writeln!(out, "#[allow(dead_code, unused_imports, unused_variables, unused_mut, clippy::all)]\npub(crate) mod {file} {{\n{PRELUDE}\n{module}\n}}\n").unwrap();
+        let (body, listed) = rewrite(&text, &ui.display().to_string());
+        writeln!(out, "#[allow(dead_code, unused_imports, unused_macros, unused_variables, unused_mut, clippy::all)]\npub(crate) mod {module} {{\n{PRELUDE}\n{body}\n}}\n").unwrap();
+        let in_gallery = dir.starts_with(&manifest);
+        let place = if in_gallery { "ui/gallery/tests" } else { "ui/tests" };
         for test in listed {
             let path = test.modules.iter().map(|m| format!("{m}::")).collect::<String>();
             writeln!(
                 all,
-                "    Test {{ file: {file:?}, module: {:?}, name: {:?}, line: {}, source: {:?}, run: {file}::{path}{} }},",
+                "    Test {{ dir: {place:?}, file: {shown:?}, module: {:?}, name: {:?}, line: {}, source: {:?}, run: {module}::{path}{} }},",
                 test.modules.join("::"), test.name, test.line, test.source, test.name
             ).unwrap();
         }
@@ -100,7 +113,7 @@ fn rewrite(text: &str, ui: &str) -> (String, Vec<Listed>) {
         if trimmed.starts_with("//!") || trimmed.starts_with("#![") { continue }
         if trimmed == "#[test]" { test = Some(false); continue }
         if test.is_some() && (trimmed.starts_with("#[should_panic") || trimmed.starts_with("#[ignore")) { test = Some(true) }
-        let mut line = std_paths(line).replace("env!(\"CARGO_MANIFEST_DIR\")", &format!("{ui:?}"));
+        let mut line = std_paths(line).replace("env!(\"CARGO_MANIFEST_DIR\")", &format!("{ui:?}")).replace("craft_ui_gallery::", "crate::");
         if let Some(skip) = test
             && let Some(rest) = trimmed.strip_prefix("fn ")
         {

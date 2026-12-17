@@ -1,0 +1,330 @@
+//! The Layout stories' tests: each opens its story on a desktop and a
+//! phone and plays its steps there (`craft_ui_gallery::testing::play`).
+
+use craft_ui_gallery::testing::*;
+
+mod card {
+    use super::*;
+
+    /// Actions
+    #[test]
+    fn actions() {
+        play(Story::Card, vec![
+            see("The card shows its title and description").check(C::shows("Pro plan")).check(C::shows("Billed monthly. Cancel at any time.")),
+            s("click:Upgrade", "Press its footer's action").check(C::shows("You're on Pro.")),
+            s("click:Not now", "And the other one").check(C::shows("Unlimited projects, and help within a day.")),
+        ]);
+    }
+
+    /// Title and description
+    #[test]
+    fn title_and_description() {
+        play(Story::Card, [
+            vec![
+                s("click:#Arg::Title", "Put the caret in the title"),
+                s("key:End", "Go to its end"),
+                s("type: (yearly)", "Type more").check(C::shows("Pro plan (yearly)")),
+                s("click:#Arg::Description", "Put the caret in the description").check(C::focused("#Arg::Description")),
+                s("key:End", "Go to its end"),
+                s("key:shift-Home", "Select all of it"),
+                s("type:Billed yearly.", "Type a new one").check(C::shows("Billed yearly.")).check(C::shows("Pro plan (yearly)")),
+            ],
+            code_says(&[".title(\"Pro plan (yearly)\")", ".description(\"Billed yearly.\")"]),
+        ].concat());
+    }
+
+    /// No footer
+    #[test]
+    fn no_footer() {
+        play(Story::Card, vec![
+            s("click:#Arg::Footer", "Turn the footer off").check(C::hides("Upgrade")),
+            s("click:#Arg::Footer", "And on again").check(C::shows("Upgrade")),
+        ]);
+    }
+}
+
+mod aspect_ratio {
+    use super::*;
+
+    /// Presets
+    #[test]
+    fn presets() {
+        play(Story::AspectRatio, [
+            vec![
+                see("Video: 16 by 9").check(C::aspect("#Ids::Subject", 16.0 / 9.0)),
+                s("click:Square", "Make it square").check(C::aspect("#Ids::Subject", 1.0)).check(C::shows("1 : 1")),
+                s("click:Portrait", "Stand it up").check(C::aspect("#Ids::Subject", 3.0 / 4.0)),
+                s("click:Ultrawide", "Make it as wide as cinema").check(C::aspect("#Ids::Subject", 21.0 / 9.0)),
+            ],
+            code_says(&["AspectRatio::ultrawide()"]),
+        ].concat());
+    }
+
+    /// Contain
+    #[test]
+    fn contain() {
+        play(Story::AspectRatio, [
+            vec![s("click:#Arg::Contain", "Keep the picture's own size").check(C::checked("#Arg::Contain", true))],
+            code_says(&[".contain()"]),
+        ].concat());
+    }
+}
+
+mod collapsible {
+    use super::*;
+
+    /// Open and close
+    #[test]
+    fn open_and_close() {
+        play(Story::Collapsible, vec![
+            see("Closed").check(C::expanded("Order details", false)).check(C::hides("#Ids::Subject")),
+            s("click:Order details", "Open it").check(C::expanded("Order details", true)).check(C::shows("#Ids::Subject")),
+            s("key:Enter", "Enter closes it").check(C::hides("#Ids::Subject")),
+            s("key:Space", "Space opens it").check(C::shows("#Ids::Subject")),
+        ]);
+    }
+
+    /// Without its chevron
+    #[test]
+    fn without_its_chevron() {
+        play(Story::Collapsible, [
+            vec![s("click:#Arg::Indicator", "Drop the chevron").check(C::checked("#Arg::Indicator", false))],
+            code_says(&[".show_indicator(false)"]),
+        ].concat());
+    }
+}
+
+mod control_sizes {
+    use super::*;
+
+    /// Choose a size
+    #[test]
+    fn choose_a_size() {
+        play(Story::ControlSizes, [
+            vec![
+                see("The row is medium").check(C::selected("Medium")),
+                s("click:Large", "Make the row large").check(C::selected("Large")),
+                s("click:Extra small", "And extra small").check(C::selected("Extra small")),
+            ],
+            code_says(&["Size::XSmall", "env::ControlSize"]),
+        ].concat());
+    }
+
+    /// Sized controls still work
+    #[test]
+    fn sized_controls_still_work() {
+        play(Story::ControlSizes, vec![
+            s("click:Large", "Make the row large").check(C::selected("Large")),
+            s("click:I agree to the terms", "Tick the checkbox").check(C::checked("I agree to the terms", true)),
+            s("click:Italic", "Choose in the group").check(C::selected("Italic")),
+            s("click:Activity", "Choose a tab").check(C::selected("Activity")),
+        ]);
+    }
+
+    /// A roomier scale
+    #[test]
+    fn a_roomier_scale() {
+        play(Story::ControlSizes, [
+            vec![
+                see("The kit's scale").check(C::selected("Kit")),
+                s("click:Roomy", "Every size taller and wider, through the theme").check(C::selected("Roomy")),
+                s("click:I agree to the terms", "Its controls still work").check(C::checked("I agree to the terms", true)),
+            ],
+            code_says(&["with_controls"]),
+        ].concat());
+    }
+}
+
+mod accordion {
+    use super::*;
+
+    /// One open at a time
+    #[test]
+    fn one_open_at_a_time() {
+        play(Story::Accordion, vec![
+            see("All closed").check(C::expanded("Shipping", false)).check(C::hides("We ship within two working days.")),
+            s("click:Shipping", "Open a section").check(C::expanded("Shipping", true)).check(C::shows("We ship within two working days.")),
+            s("click:Returns", "Open another: the first closes").check(C::shows("Send it back within thirty days.")).check(C::hides("We ship within two working days.")),
+            s("click:Warranty", "A disabled section stays closed").check(C::expanded("Warranty", false)),
+        ]);
+    }
+
+    /// Several open
+    #[test]
+    fn several_open() {
+        play(Story::Accordion, [
+            vec![
+                s("click:#Arg::Multiple", "Let several be open").check(C::checked("#Arg::Multiple", true)),
+                s("click:Shipping", "Open one"),
+                s("click:Returns", "And another").check(C::shows("We ship within two working days.")).check(C::shows("Send it back within thirty days.")),
+            ],
+            code_says(&[".multiple(true)"]),
+        ].concat());
+    }
+}
+
+mod group_box {
+    use super::*;
+
+    /// Holds its controls
+    #[test]
+    fn holds_its_controls() {
+        play(Story::GroupBox, [
+            vec![
+                see("Its title and controls").check(C::shows("Connectivity")).check(C::checked("Wi-Fi", true)),
+                s("click:Wi-Fi", "Its controls work").check(C::checked("Wi-Fi", false)),
+                s("click:Outline", "Outline it").check(C::selected("Outline")),
+            ],
+            code_says(&["GroupBoxVariant::Outline"]),
+        ].concat());
+    }
+}
+
+mod toolbar {
+    use super::*;
+
+    /// Arrow keys move between tools
+    #[test]
+    fn arrow_keys_move_between_tools() {
+        play(Story::Toolbar, vec![
+            s("click:@Bold", "Press a tool").check(C::selected("Bold")).check(C::focused("@Bold")),
+            s("key:Right", "Right moves to the next").check(C::focused("@Italic")),
+            s("key:Right", "And the next").check(C::focused("@Undo")),
+            s("key:Enter", "Use it").check(C::text("#Ids::Value", "Undone")),
+        ]);
+    }
+}
+
+mod resizable {
+    use super::*;
+
+    /// Keys move the handle
+    #[test]
+    fn keys_move_the_handle() {
+        play(Story::Resizable, vec![
+            see("Two panels and a handle").check(C::shows("Navigator")).check(C::shows("Editor")).check(C::shows("@Resize")),
+            s("click:@Resize", "Take the handle"),
+            s("key:Right", "Right widens the first panel").check(C::text("#Ids::Value", "Resized 1 times")),
+            s("key:Left", "Left narrows it").check(C::text("#Ids::Value", "Resized 2 times")),
+        ]);
+    }
+
+    /// Vertical
+    #[test]
+    fn vertical() {
+        play(Story::Resizable, [
+            vec![
+                s("click:#Arg::Vertical", "Stack the panels").check(C::checked("#Arg::Vertical", true)),
+                s("click:@Resize", "Take the handle"),
+                s("key:Down", "Down moves it").check(C::text("#Ids::Value", "Resized 1 times")),
+            ],
+            code_says(&["Resizable::vertical()"]),
+        ].concat());
+    }
+
+    /// An arrow moves it a control's height
+    #[test]
+    fn an_arrow_moves_it_a_controls_height() {
+        play(Story::Resizable, [
+            vec![
+                s("click:@Resize", "Take the handle"),
+                s("key:Right", "Medium: 32 pixels a step").check(C::text("#Ids::Count", "Navigator 144 px wide")),
+                s("click:Small", "Small controls").check(C::selected("Small")),
+                s("click:@Resize", "Take the handle"),
+                s("key:Right", "Small: 24 pixels a step").check(C::text("#Ids::Count", "Navigator 136 px wide")),
+                s("click:Extra small", "Extra small controls").check(C::selected("Extra small")),
+                s("click:@Resize", "Take the handle"),
+                s("key:Right", "Extra small: 20 pixels a step").check(C::text("#Ids::Count", "Navigator 132 px wide")),
+            ],
+            code_says(&[".with_size(Size::XSmall)"]),
+        ].concat());
+    }
+
+    /// Name the handle
+    #[test]
+    fn name_the_handle() {
+        play(Story::Resizable, [
+            vec![
+                s("click:#Arg::Label", "Into the label"),
+                s("type:Navigator width", "Name the group").check(C::shows("@Navigator width")).check(C::hides("@Resize")),
+                s("click:@Navigator width", "The handle has its name"),
+                s("key:Right", "And still moves").check(C::text("#Ids::Value", "Resized 1 times")),
+            ],
+            code_says(&[".label(\"Navigator width\")"]),
+        ].concat());
+    }
+}
+
+mod scroll_area {
+    use super::*;
+
+    /// Scrolls its content
+    #[test]
+    fn scrolls_its_content() {
+        play(Story::ScrollArea, vec![
+            see("At the top").check(C::text("#Ids::Value", "Scrolled 0 px")),
+            s("scroll:#Ids::Subject:120", "Scroll down").check(C::hides("Scrolled 0 px")),
+            s("scroll:#Ids::Subject:-1000", "And back to the top").check(C::text("#Ids::Value", "Scrolled 0 px")),
+        ]);
+    }
+
+    /// A scrollbar always shown
+    #[test]
+    fn a_scrollbar_always_shown() {
+        play(Story::ScrollArea, [
+            vec![s("click:Always", "Always show the bar").check(C::selected("Always"))],
+            code_says(&["ScrollbarShow::Always"]),
+        ].concat());
+    }
+}
+
+mod title_bar {
+    use super::*;
+
+    /// Holds a title
+    #[test]
+    fn holds_a_title() {
+        play(Story::TitleBar, [
+            vec![
+                see("Its title").check(C::shows("Untitled")),
+                s("click:#Arg::Title", "Put the caret in the title"),
+                s("key:End", "Go to its end"),
+                s("key:shift-Home", "Select all of it"),
+                s("type:Report.md", "Name the window").check(C::shows("Report.md")),
+            ],
+            code_says(&["\"Report.md\""]),
+        ].concat());
+    }
+}
+
+mod status_bar {
+    use super::*;
+
+    /// Items at both ends
+    #[test]
+    fn items_at_both_ends() {
+        play(Story::StatusBar, vec![
+            see("Its items").check(C::shows("Ready")).check(C::shows("Ln 4, Col 12")).check(C::shows("UTF-8")),
+            s("click:#Ids::Value", "Its controls work").check(C::shows("UTF-16")),
+        ]);
+    }
+}
+
+mod header {
+    use super::*;
+
+    /// Start, title and end
+    #[test]
+    fn start_title_and_end() {
+        play(Story::Header, [
+            vec![
+                see("Its title").check(C::shows("Inbox")),
+                s("click:Back", "Its start button works").check(C::shows("Went back")),
+                s("click:#Arg::Title", "Put the caret in the title"),
+                s("key:End", "Go to its end"),
+                s("type: (3)", "Change the title").check(C::shows("Inbox (3)")),
+            ],
+            code_says(&[".title(\"Inbox (3)\")"]),
+        ].concat());
+    }
+}

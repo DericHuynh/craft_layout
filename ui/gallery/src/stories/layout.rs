@@ -6,12 +6,12 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
-use alloc::vec;
+use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+
 
 pub(super) const CARD: Spec = Spec {
     group: Group::Layout, title: M::Card, name: "Card", key: "card panel", icon: IconName::LayoutDashboard, about: M::CardAbout,
-    parts: card, cases: CARD_CASES,
+    parts: card,
 };
 
 fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -42,33 +42,9 @@ fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const CARD_CASES: &[Case] = &[
-    Case { name: "Actions", steps: || vec![
-        see("The card shows its title and description").check(C::shows("Pro plan")).check(C::shows("Billed monthly. Cancel at any time.")),
-        s("click:Upgrade", "Press its footer's action").check(C::shows("You're on Pro.")),
-        s("click:Not now", "And the other one").check(C::shows("Unlimited projects, and help within a day.")),
-    ] },
-    Case { name: "Title and description", steps: || [
-        vec![
-            s("click:#Arg::Title", "Put the caret in the title"),
-            s("key:End", "Go to its end"),
-            s("type: (yearly)", "Type more").check(C::shows("Pro plan (yearly)")),
-            s("click:#Arg::Description", "Put the caret in the description").check(C::focused("#Arg::Description")),
-            s("key:End", "Go to its end"),
-            s("key:shift-Home", "Select all of it"),
-            s("type:Billed yearly.", "Type a new one").check(C::shows("Billed yearly.")).check(C::shows("Pro plan (yearly)")),
-        ],
-        code_says(&[".title(\"Pro plan (yearly)\")", ".description(\"Billed yearly.\")"]),
-    ].concat() },
-    Case { name: "No footer", steps: || vec![
-        s("click:#Arg::Footer", "Turn the footer off").check(C::hides("Upgrade")),
-        s("click:#Arg::Footer", "And on again").check(C::shows("Upgrade")),
-    ] },
-];
-
 pub(super) const ASPECT_RATIO: Spec = Spec {
     group: Group::Layout, title: M::AspectRatio, name: "Aspect ratio", key: "aspect ratio video image", icon: IconName::Image, about: M::AspectRatioAbout,
-    parts: aspect_ratio, cases: ASPECT_RATIO_CASES,
+    parts: aspect_ratio,
 };
 
 /// The presets, by the order of the ratio control: each one's sides, and
@@ -94,25 +70,9 @@ fn aspect_ratio<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const ASPECT_RATIO_CASES: &[Case] = &[
-    Case { name: "Presets", steps: || [
-        vec![
-            see("Video: 16 by 9").check(C::aspect("#Ids::Subject", 16.0 / 9.0)),
-            s("click:Square", "Make it square").check(C::aspect("#Ids::Subject", 1.0)).check(C::shows("1 : 1")),
-            s("click:Portrait", "Stand it up").check(C::aspect("#Ids::Subject", 3.0 / 4.0)),
-            s("click:Ultrawide", "Make it as wide as cinema").check(C::aspect("#Ids::Subject", 21.0 / 9.0)),
-        ],
-        code_says(&["AspectRatio::ultrawide()"]),
-    ].concat() },
-    Case { name: "Contain", steps: || [
-        vec![s("click:#Arg::Contain", "Keep the picture's own size").check(C::checked("#Arg::Contain", true))],
-        code_says(&[".contain()"]),
-    ].concat() },
-];
-
 pub(super) const COLLAPSIBLE: Spec = Spec {
     group: Group::Layout, title: M::CollapsibleStory, name: "Collapsible", key: "collapsible disclosure expand", icon: IconName::ChevronDown, about: M::CollapsibleAbout,
-    parts: collapsible, cases: COLLAPSIBLE_CASES,
+    parts: collapsible,
 };
 
 fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -127,22 +87,9 @@ fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(open, Arg::Checked), bool_arg(indicator, Arg::Indicator)] }
 }
 
-const COLLAPSIBLE_CASES: &[Case] = &[
-    Case { name: "Open and close", steps: || vec![
-        see("Closed").check(C::expanded("Order details", false)).check(C::hides("#Ids::Subject")),
-        s("click:Order details", "Open it").check(C::expanded("Order details", true)).check(C::shows("#Ids::Subject")),
-        s("key:Enter", "Enter closes it").check(C::hides("#Ids::Subject")),
-        s("key:Space", "Space opens it").check(C::shows("#Ids::Subject")),
-    ] },
-    Case { name: "Without its chevron", steps: || [
-        vec![s("click:#Arg::Indicator", "Drop the chevron").check(C::checked("#Arg::Indicator", false))],
-        code_says(&[".show_indicator(false)"]),
-    ].concat() },
-];
-
 pub(super) const CONTROL_SIZES: Spec = Spec {
     group: Group::Layout, title: M::ControlSizesStory, name: "Control sizes", key: "control size toolbar small large density", icon: IconName::Maximize, about: M::ControlSizesAbout,
-    parts: control_sizes, cases: CONTROL_SIZES_CASES,
+    parts: control_sizes,
 };
 
 const SIZES: [Size; 4] = [Size::XSmall, Size::Small, Size::Medium, Size::Large];
@@ -189,34 +136,9 @@ fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium, M::Large]), choice(scale, Arg::Scale, &[M::KitScale, M::RoomyScale])] }
 }
 
-const CONTROL_SIZES_CASES: &[Case] = &[
-    Case { name: "Choose a size", steps: || [
-        vec![
-            see("The row is medium").check(C::selected("Medium")),
-            s("click:Large", "Make the row large").check(C::selected("Large")),
-            s("click:Extra small", "And extra small").check(C::selected("Extra small")),
-        ],
-        code_says(&["Size::XSmall", "env::ControlSize"]),
-    ].concat() },
-    Case { name: "Sized controls still work", steps: || vec![
-        s("click:Large", "Make the row large").check(C::selected("Large")),
-        s("click:I agree to the terms", "Tick the checkbox").check(C::checked("I agree to the terms", true)),
-        s("click:Italic", "Choose in the group").check(C::selected("Italic")),
-        s("click:Activity", "Choose a tab").check(C::selected("Activity")),
-    ] },
-    Case { name: "A roomier scale", steps: || [
-        vec![
-            see("The kit's scale").check(C::selected("Kit")),
-            s("click:Roomy", "Every size taller and wider, through the theme").check(C::selected("Roomy")),
-            s("click:I agree to the terms", "Its controls still work").check(C::checked("I agree to the terms", true)),
-        ],
-        code_says(&["with_controls"]),
-    ].concat() },
-];
-
 pub(super) const ACCORDION: Spec = Spec {
     group: Group::Layout, title: M::AccordionStory, name: "Accordion", key: "accordion disclosure faq sections", icon: IconName::ChevronDown, about: M::AccordionAbout,
-    parts: accordion, cases: ACCORDION_CASES,
+    parts: accordion,
 };
 
 fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -232,26 +154,9 @@ fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(multiple, Arg::Multiple), bool_arg(bordered, Arg::Bordered)] }
 }
 
-const ACCORDION_CASES: &[Case] = &[
-    Case { name: "One open at a time", steps: || vec![
-        see("All closed").check(C::expanded("Shipping", false)).check(C::hides("We ship within two working days.")),
-        s("click:Shipping", "Open a section").check(C::expanded("Shipping", true)).check(C::shows("We ship within two working days.")),
-        s("click:Returns", "Open another: the first closes").check(C::shows("Send it back within thirty days.")).check(C::hides("We ship within two working days.")),
-        s("click:Warranty", "A disabled section stays closed").check(C::expanded("Warranty", false)),
-    ] },
-    Case { name: "Several open", steps: || [
-        vec![
-            s("click:#Arg::Multiple", "Let several be open").check(C::checked("#Arg::Multiple", true)),
-            s("click:Shipping", "Open one"),
-            s("click:Returns", "And another").check(C::shows("We ship within two working days.")).check(C::shows("Send it back within thirty days.")),
-        ],
-        code_says(&[".multiple(true)"]),
-    ].concat() },
-];
-
 pub(super) const GROUP_BOX: Spec = Spec {
     group: Group::Layout, title: M::GroupBoxStory, name: "Group box", key: "group box frame settings section", icon: IconName::Square, about: M::GroupBoxAbout,
-    parts: group_box, cases: GROUP_BOX_CASES,
+    parts: group_box,
 };
 
 fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -265,20 +170,9 @@ fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(variant, Arg::GroupVariant, &[M::Normal, M::Fill, M::Outline])] }
 }
 
-const GROUP_BOX_CASES: &[Case] = &[
-    Case { name: "Holds its controls", steps: || [
-        vec![
-            see("Its title and controls").check(C::shows("Connectivity")).check(C::checked("Wi-Fi", true)),
-            s("click:Wi-Fi", "Its controls work").check(C::checked("Wi-Fi", false)),
-            s("click:Outline", "Outline it").check(C::selected("Outline")),
-        ],
-        code_says(&["GroupBoxVariant::Outline"]),
-    ].concat() },
-];
-
 pub(super) const TOOLBAR: Spec = Spec {
     group: Group::Layout, title: M::ToolbarStory, name: "Toolbar", key: "toolbar tools roving arrows", icon: IconName::Pencil, about: M::ToolbarAbout,
-    parts: toolbar, cases: TOOLBAR_CASES,
+    parts: toolbar,
 };
 
 fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -297,18 +191,9 @@ fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const TOOLBAR_CASES: &[Case] = &[
-    Case { name: "Arrow keys move between tools", steps: || vec![
-        s("click:@Bold", "Press a tool").check(C::selected("Bold")).check(C::focused("@Bold")),
-        s("key:Right", "Right moves to the next").check(C::focused("@Italic")),
-        s("key:Right", "And the next").check(C::focused("@Undo")),
-        s("key:Enter", "Use it").check(C::text("#Ids::Value", "Undone")),
-    ] },
-];
-
 pub(super) const RESIZABLE: Spec = Spec {
     group: Group::Layout, title: M::ResizableStory, name: "Resizable", key: "resizable split panes panels splitter", icon: IconName::PanelLeft, about: M::ResizableAbout,
-    parts: resizable, cases: RESIZABLE_CASES,
+    parts: resizable,
 };
 
 /// The resizable story's sizes, by the order of the size control.
@@ -353,48 +238,9 @@ fn pane<'b>(name: M) -> rx::Element<'b> {
     rx::div().size_full().p_3().items_center().justify_center().bg(colors().muted).text_sm().child(rx::label(name))
 }
 
-const RESIZABLE_CASES: &[Case] = &[
-    Case { name: "Keys move the handle", steps: || vec![
-        see("Two panels and a handle").check(C::shows("Navigator")).check(C::shows("Editor")).check(C::shows("@Resize")),
-        s("click:@Resize", "Take the handle"),
-        s("key:Right", "Right widens the first panel").check(C::text("#Ids::Value", "Resized 1 times")),
-        s("key:Left", "Left narrows it").check(C::text("#Ids::Value", "Resized 2 times")),
-    ] },
-    Case { name: "Vertical", steps: || [
-        vec![
-            s("click:#Arg::Vertical", "Stack the panels").check(C::checked("#Arg::Vertical", true)),
-            s("click:@Resize", "Take the handle"),
-            s("key:Down", "Down moves it").check(C::text("#Ids::Value", "Resized 1 times")),
-        ],
-        code_says(&["Resizable::vertical()"]),
-    ].concat() },
-    Case { name: "An arrow moves it a control's height", steps: || [
-        vec![
-            s("click:@Resize", "Take the handle"),
-            s("key:Right", "Medium: 32 pixels a step").check(C::text("#Ids::Count", "Navigator 144 px wide")),
-            s("click:Small", "Small controls").check(C::selected("Small")),
-            s("click:@Resize", "Take the handle"),
-            s("key:Right", "Small: 24 pixels a step").check(C::text("#Ids::Count", "Navigator 136 px wide")),
-            s("click:Extra small", "Extra small controls").check(C::selected("Extra small")),
-            s("click:@Resize", "Take the handle"),
-            s("key:Right", "Extra small: 20 pixels a step").check(C::text("#Ids::Count", "Navigator 132 px wide")),
-        ],
-        code_says(&[".with_size(Size::XSmall)"]),
-    ].concat() },
-    Case { name: "Name the handle", steps: || [
-        vec![
-            s("click:#Arg::Label", "Into the label"),
-            s("type:Navigator width", "Name the group").check(C::shows("@Navigator width")).check(C::hides("@Resize")),
-            s("click:@Navigator width", "The handle has its name"),
-            s("key:Right", "And still moves").check(C::text("#Ids::Value", "Resized 1 times")),
-        ],
-        code_says(&[".label(\"Navigator width\")"]),
-    ].concat() },
-];
-
 pub(super) const SCROLL_AREA: Spec = Spec {
     group: Group::Layout, title: M::ScrollAreaStory, name: "Scroll area", key: "scroll area scrollbar overflow", icon: IconName::ChevronsUpDown, about: M::ScrollAreaAbout,
-    parts: scroll_area, cases: SCROLL_AREA_CASES,
+    parts: scroll_area,
 };
 
 fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -414,21 +260,9 @@ fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(always, Arg::Scrollbar, &[M::WhileScrolling, M::Always])] }
 }
 
-const SCROLL_AREA_CASES: &[Case] = &[
-    Case { name: "Scrolls its content", steps: || vec![
-        see("At the top").check(C::text("#Ids::Value", "Scrolled 0 px")),
-        s("scroll:#Ids::Subject:120", "Scroll down").check(C::hides("Scrolled 0 px")),
-        s("scroll:#Ids::Subject:-1000", "And back to the top").check(C::text("#Ids::Value", "Scrolled 0 px")),
-    ] },
-    Case { name: "A scrollbar always shown", steps: || [
-        vec![s("click:Always", "Always show the bar").check(C::selected("Always"))],
-        code_says(&["ScrollbarShow::Always"]),
-    ].concat() },
-];
-
 pub(super) const TITLE_BAR: Spec = Spec {
     group: Group::Layout, title: M::TitleBarStory, name: "Title bar", key: "title bar window chrome frame", icon: IconName::Maximize, about: M::TitleBarAbout,
-    parts: title_bar, cases: TITLE_BAR_CASES,
+    parts: title_bar,
 };
 
 fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -441,22 +275,9 @@ fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(title, Arg::Title)] }
 }
 
-const TITLE_BAR_CASES: &[Case] = &[
-    Case { name: "Holds a title", steps: || [
-        vec![
-            see("Its title").check(C::shows("Untitled")),
-            s("click:#Arg::Title", "Put the caret in the title"),
-            s("key:End", "Go to its end"),
-            s("key:shift-Home", "Select all of it"),
-            s("type:Report.md", "Name the window").check(C::shows("Report.md")),
-        ],
-        code_says(&["\"Report.md\""]),
-    ].concat() },
-];
-
 pub(super) const STATUS_BAR: Spec = Spec {
     group: Group::Layout, title: M::StatusBarStory, name: "Status bar", key: "status bar footer editor", icon: IconName::PanelBottom, about: M::StatusBarAbout,
-    parts: status_bar, cases: STATUS_BAR_CASES,
+    parts: status_bar,
 };
 
 fn status_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -474,16 +295,9 @@ fn status_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const STATUS_BAR_CASES: &[Case] = &[
-    Case { name: "Items at both ends", steps: || vec![
-        see("Its items").check(C::shows("Ready")).check(C::shows("Ln 4, Col 12")).check(C::shows("UTF-8")),
-        s("click:#Ids::Value", "Its controls work").check(C::shows("UTF-16")),
-    ] },
-];
-
 pub(super) const HEADER: Spec = Spec {
     group: Group::Layout, title: M::HeaderStory, name: "Header", key: "header app bar top bar navigation", icon: IconName::PanelRight, about: M::HeaderAbout,
-    parts: header, cases: HEADER_CASES,
+    parts: header,
 };
 
 fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -502,15 +316,3 @@ fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(title, Arg::Title)] }
 }
 
-const HEADER_CASES: &[Case] = &[
-    Case { name: "Start, title and end", steps: || [
-        vec![
-            see("Its title").check(C::shows("Inbox")),
-            s("click:Back", "Its start button works").check(C::shows("Went back")),
-            s("click:#Arg::Title", "Put the caret in the title"),
-            s("key:End", "Go to its end"),
-            s("type: (3)", "Change the title").check(C::shows("Inbox (3)")),
-        ],
-        code_says(&[".title(\"Inbox (3)\")"]),
-    ].concat() },
-];

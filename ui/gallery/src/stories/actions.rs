@@ -7,12 +7,12 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
-use alloc::vec;
+use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+
 
 pub(super) const BUTTON: Spec = Spec {
     group: Group::Actions, title: M::Button, name: "Button", key: "button", icon: IconName::Square, about: M::ButtonAbout,
-    parts: button, cases: BUTTON_CASES,
+    parts: button,
 };
 
 fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -47,41 +47,9 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const BUTTON_CASES: &[Case] = &[
-    Case { name: "Shows its label", steps: || vec![see("The button shows its label").check(C::shows("Save changes")).check(C::selected("Primary"))] },
-    Case { name: "Variant and size", steps: || [
-        vec![
-            s("click:Danger", "Choose the danger variant").check(C::selected("Danger")),
-            s("click:Large", "Make it large").check(C::selected("Large")),
-        ],
-        code_says(&[".danger()", "Size::Large"]),
-    ].concat() },
-    Case { name: "Edit the label", steps: || [
-        vec![
-            s("click:#Arg::Label", "Put the caret in the label").check(C::focused("#Arg::Label")),
-            s("key:End", "Go to its end"),
-            s("type: now", "Type more of it").check(C::shows("Save changes now")),
-            s("key:Backspace", "Delete a letter").check(C::shows("Save changes no")),
-            s("key:Backspace", "And another"),
-            s("key:Backspace", "And another"),
-            s("key:Backspace", "And the space").check(C::shows("Save changes")),
-            s("key:shift-Home", "Select all of it"),
-            s("type:Send", "Type over it").check(C::shows("Send")).check(C::hides("Save changes")),
-        ],
-        code_says(&["Button::new(\"Send\")"]),
-    ].concat() },
-    Case { name: "Icon and busy", steps: || [
-        vec![
-            s("click:#Arg::Icon", "Take the icon off").check(C::checked("#Arg::Icon", false)),
-            s("click:#Arg::Loading", "Make it busy").check(C::checked("#Arg::Loading", true)),
-        ],
-        code_says(&[".loading("]),
-    ].concat() },
-];
-
 pub(super) const TABS: Spec = Spec {
     group: Group::Actions, title: M::Tabs, name: "Tabs", key: "tabs", icon: IconName::Folder, about: M::TabsAbout,
-    parts: tabs, cases: TABS_CASES,
+    parts: tabs,
 };
 
 fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -95,27 +63,9 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented])] }
 }
 
-const TABS_CASES: &[Case] = &[
-    Case { name: "Choose a tab", steps: || vec![
-        see("The first tab is chosen").check(C::selected("Overview")),
-        s("click:Activity", "Choose a tab").check(C::selected("Activity")),
-        s("key:Right", "The arrow key moves to the next").check(C::selected("Settings")),
-        s("key:Right", "And from the last, round to the first").check(C::selected("Overview")),
-        s("key:End", "End goes to the last").check(C::selected("Settings")),
-    ] },
-    Case { name: "Style", steps: || [
-        vec![
-            s("click:Pill", "Show them as pills").check(C::selected("Pill")),
-            s("click:Overview", "The tabs still choose").check(C::selected("Overview")),
-            s("click:Segmented", "Show them segmented").check(C::selected("Segmented")),
-        ],
-        code_says(&[".segmented()"]),
-    ].concat() },
-];
-
 pub(super) const TOGGLE_GROUP: Spec = Spec {
     group: Group::Actions, title: M::ToggleGroup, name: "Toggle group", key: "toggle group button group segmented", icon: IconName::Bold, about: M::ToggleGroupAbout,
-    parts: toggle_group, cases: TOGGLE_GROUP_CASES,
+    parts: toggle_group,
 };
 
 /// A format the toggle group turns on.
@@ -155,31 +105,9 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
-const TOGGLE_GROUP_CASES: &[Case] = &[
-    Case { name: "Any number", steps: || vec![
-        see("Nothing is on").check(C::text("#Ids::Subject", "Plain")),
-        s("click:@Bold", "Turn bold on").check(C::selected("Bold")).check(C::text("#Ids::Subject", "Bold")),
-        s("click:@Underline", "And underline").check(C::text("#Ids::Subject", "Bold, Underline")),
-        s("click:@Italic", "And italic: kept in the buttons' order").check(C::text("#Ids::Subject", "Bold, Italic, Underline")),
-        s("click:@Bold", "Turn bold off again").check(C::text("#Ids::Subject", "Italic, Underline")),
-    ] },
-    Case { name: "One at a time", steps: || [
-        vec![
-            s("click:One", "Choose one at a time").check(C::selected("One")).check(C::text("#Ids::Subject", "Bold")),
-            s("click:@Italic", "Choose italic").check(C::selected("Italic")).check(C::text("#Ids::Subject", "Italic")),
-            s("click:@Underline", "Choose underline: italic goes").check(C::text("#Ids::Subject", "Underline")),
-        ],
-        code_says(&[".selected(format)"]),
-    ].concat() },
-    Case { name: "Stacked", steps: || [
-        vec![s("click:#Arg::Vertical", "Stack them").check(C::checked("#Arg::Vertical", true))],
-        code_says(&[".vertical()"]),
-    ].concat() },
-];
-
 pub(super) const MENU: Spec = Spec {
     group: Group::Actions, title: M::MenuStory, name: "Menu", key: "menu dropdown actions destructive", icon: IconName::Menu, about: M::MenuAbout,
-    parts: menu, cases: MENU_CASES,
+    parts: menu,
 };
 
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -214,38 +142,9 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon)] }
 }
 
-const MENU_CASES: &[Case] = &[
-    Case { name: "Choose an item", steps: || vec![
-        s("click:File", "Open the menu").check(C::shows("Rename")).check(C::focused("@Rename"))
-            .check(C::painted("@Delete", ColorToken::Danger)).check(C::unpainted("@Rename", ColorToken::Danger)).check(C::icons("@Rename", 1)),
-        s("click:Delete", "Choose Delete").check(C::text("#Ids::Subject", "Chosen: Delete")).check(C::hides("Rename")),
-    ] },
-    Case { name: "From the keyboard", steps: || vec![
-        s("click:File", "Open the menu").check(C::focused("@Rename")),
-        s("key:Down", "Down to Duplicate").check(C::focused("@Duplicate")),
-        s("key:Enter", "Choose it").check(C::text("#Ids::Subject", "Chosen: Duplicate")),
-    ] },
-    Case { name: "Not destructive", steps: || [
-        vec![
-            s("click:#Arg::Destructive", "Draw Delete as the others").check(C::checked("#Arg::Destructive", false)),
-            s("click:File", "Open the menu").check(C::unpainted("@Delete", ColorToken::Danger)),
-            s("key:Escape", "Close it").check(C::hides("Rename")),
-        ],
-        code_says(&["MenuItem::new(\"Delete\").icon(IconName::Trash))"]),
-    ].concat() },
-    Case { name: "Without icons", steps: || [
-        vec![
-            s("click:#Arg::Icon", "Take the icons off").check(C::checked("#Arg::Icon", false)),
-            s("click:File", "Open the menu").check(C::icons("@Rename", 0)).check(C::icons("@Delete", 0)),
-            s("key:Escape", "Close it").check(C::hides("Rename")),
-        ],
-        code_says(&["MenuItem::new(\"Rename\"))"]),
-    ].concat() },
-];
-
 pub(super) const TOGGLE: Spec = Spec {
     group: Group::Actions, title: M::ToggleStory, name: "Toggle", key: "toggle pressed button", icon: IconName::Bold, about: M::ToggleAbout,
-    parts: toggle, cases: TOGGLE_CASES,
+    parts: toggle,
 };
 
 fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -262,9 +161,3 @@ fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(outline, Arg::Bordered)] }
 }
 
-const TOGGLE_CASES: &[Case] = &[
-    Case { name: "Press and release", steps: || vec![
-        s("click:@Bold", "Press it").check(C::selected("Bold")).check(C::text("#Ids::Value", "on")),
-        s("key:Space", "Space presses it again").check(C::text("#Ids::Value", "off")),
-    ] },
-];

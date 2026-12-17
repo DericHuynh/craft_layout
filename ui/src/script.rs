@@ -1,14 +1,11 @@
-//! Test scripts a person can watch: a component's test as steps, each an
-//! input in its text form ([`Input`](crate::input::Input)'s, `click:#Id`,
-//! `key:Down`, `type:hello`) with what it shows and what must hold after
-//! it. The same script runs two ways:
-//!
-//! - in a test, [`Harness::play`](crate::app::Harness::play) does each step
-//!   and checks it at once, failing with the step that went wrong;
-//! - in a running app, [`play`] replays it live, a step at a time, on the
-//!   app's own clock: the host does each input as the window's pointer and
-//!   keyboard would, and [`follow`] shows where it acts, what it says and
-//!   how each check went.
+//! Test scripts: a test as steps, each an input in its text form
+//! ([`Input`](crate::input::Input)'s, `click:#Id`, `key:Down`,
+//! `type:hello`) with what it does in words and what must hold after it.
+//! [`Harness::play`](crate::app::Harness::play) does each step and checks
+//! it at once, failing with the step that went wrong. While a trace is
+//! recorded ([`trace`](crate::trace)), each step is a section named by its
+//! words, with its action and its checks under it: what a test viewer
+//! shows a step at a time.
 //!
 //! ```
 //! use craft_ui::prelude::*;
@@ -32,19 +29,12 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::app::{Harness, Target};
-use crate::env::EnvKey;
-use crate::paint::Bounds;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 
 /// How long a step's input has to take effect before its check (an
-/// animation, a menu opening): the same in a test and live.
+/// animation, a menu opening).
 pub const SETTLE_MS: f64 = 400.0;
-/// Live, how long the place a step acts on shows before it acts.
-pub const AIM_MS: f64 = 500.0;
-/// Live, how long a step's outcome shows before the next.
-pub const READ_MS: f64 = 450.0;
 
 /// What must hold after a step. Targets are in the text form (`#Ids::Row(3)`
 /// for an id, else an element's exact text).
@@ -316,462 +306,39 @@ impl Script {
 }
 
 /// Does `step` in `harness`: its input, time to settle, its checks.
+/// Recorded, the input and the settling are one action (`look` for a step
+/// that only checks), its frame the window settled.
 pub(crate) fn run(harness: &mut Harness, step: &Step) -> Result<(), String> {
-    if let Some(input) = step.input {
-        let input = crate::input::Input::parse(input).map_err(|e| alloc::format!("{input}: {e}"))?;
-        crate::input::Host::send(harness, input)?;
-    }
-    harness.advance(SETTLE_MS);
+    let input = match step.input {
+        Some(text) => Some(crate::input::Input::parse(text).map_err(|e| alloc::format!("{text}: {e}"))?),
+        None => None,
+    };
+    harness.settled_step(input, SETTLE_MS)?;
     check(harness, step)
 }
 
+/// Each of `step`'s checks, recorded; the first that fails stops it.
 fn check(harness: &Harness, step: &Step) -> Result<(), String> {
-    for c in &step.checks { c.holds(harness)?; }
+    for c in &step.checks {
+        let held = c.holds(harness);
+        crate::trace::check(&alloc::format!("{c}"), held.clone().err());
+        held?;
+    }
     Ok(())
 }
 
 impl Harness {
     /// Runs `script`: each step's input, then its checks. The first that
-    /// fails stops it: `Err` names the step and what was found.
+    /// fails stops it: `Err` names the step and what was found. Recorded,
+    /// each step is a section of its words ([`trace::section`]), each check
+    /// a check.
+    ///
+    /// [`trace::section`]: crate::trace::section
     pub fn play(&mut self, script: &Script) -> Result<(), String> {
         for (i, step) in script.steps.iter().enumerate() {
+            crate::trace::section(1, step.say);
             run(self, step).map_err(|e| alloc::format!("{} step {} ({}): {e}", script.name, i + 1, step.say))?;
         }
         Ok(())
     }
-}
-
-impl Harness {
-    /// Plays `scripts` live, as a run in the app does ([`play_all`]), on
-    /// the harness's clock until the run ends; how each went. Unlike
-    /// [`play`](Harness::play), each script starts the way a live run's
-    /// does (the app sees [`Playing`] name it first), and a failure moves
-    /// on to the next.
-    pub fn play_live(&mut self, scripts: Vec<Script>) -> Vec<Ran> {
-        play_all(scripts);
-        self.finish_run();
-        results()
-    }
-
-    /// Advances the clock, a live step at a time, until the run playing
-    /// ([`play_all`], or one the app started) ends.
-    pub fn finish_run(&mut self) -> &mut Self {
-        while running() {
-            let wait = due().map_or(SETTLE_MS, |at| at - crate::tasks::now());
-            self.advance(wait.max(1.0));
-        }
-        self
-    }
-}
-
-/// How a step went, live.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Outcome {
-    /// Not reached yet.
-    Waiting,
-    /// Being done now.
-    Running,
-    /// Done, its checks held.
-    Passed,
-    /// Done, a check failed: what was found.
-    Failed(String),
-}
-
-/// A script being played live, as [`follow`] shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Progress {
-    /// The script's name.
-    pub name: &'static str,
-    /// Its suite.
-    pub suite: &'static str,
-    /// Its place in the run: which of how many scripts ([`play_all`]).
-    pub run: (usize, usize),
-    /// Each step's words and outcome.
-    pub steps: Vec<(&'static str, Outcome)>,
-    /// The step being done (`steps.len()` when finished).
-    pub at: usize,
-    /// Where the step acts, in window pixels.
-    pub target: Option<Bounds>,
-    /// It ran to its end (or stopped at a failure).
-    pub done: bool,
-    /// The run waits before step `at` ([`pause`]) until it is resumed or
-    /// stepped.
-    pub paused: bool,
-}
-
-impl Progress {
-    /// Whether every step passed.
-    pub fn passed(&self) -> bool { self.done && self.steps.iter().all(|(_, o)| *o == Outcome::Passed) }
-}
-
-/// The script playing live, if any: window-wide.
-pub struct Playing;
-impl EnvKey for Playing {
-    const SUBTREE: bool = false;
-    type Value = Option<Progress>;
-    fn default() -> Option<Progress> { None }
-}
-
-/// How one script of a run went.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Ran {
-    /// Its suite.
-    pub suite: &'static str,
-    /// Its name.
-    pub name: &'static str,
-    /// Waiting its turn, running, passed, or failed and why.
-    pub outcome: Outcome,
-    /// The step it failed at (0-based), or how many it did.
-    pub step: usize,
-    /// How long it took, in milliseconds (live, so with the pauses a
-    /// person watches).
-    pub ms: f64,
-    /// The window after each step it did, the failed one included: what
-    /// a person steps back through.
-    pub shots: Vec<Shot>,
-}
-
-/// The window as a step left it: its frame, to draw again
-/// ([`Canvas::scene`](crate::render::Canvas::scene)), inset and scaled.
-#[derive(Clone, Debug)]
-pub struct Shot {
-    /// The frame, every operation where it lands (logical pixels).
-    pub scene: alloc::rc::Rc<crate::paint::Scene>,
-    /// The window's size then.
-    pub size: (f32, f32),
-    /// What a renderer clears to before the scene.
-    pub background: crate::style::Rgba,
-}
-
-/// The same picture: shots are taken once and shared, never changed.
-impl PartialEq for Shot {
-    fn eq(&self, other: &Shot) -> bool { alloc::rc::Rc::ptr_eq(&self.scene, &other.scene) }
-}
-
-impl Shot {
-    /// The window `harness` shows now.
-    fn take(harness: &Harness) -> Shot {
-        let size = crate::graph::viewport();
-        Shot { scene: alloc::rc::Rc::new(harness.paint()), size: (size.x, size.y), background: harness.background() }
-    }
-}
-
-/// The last run's scripts, each with how it went (the run playing, or the
-/// one that finished): window-wide. A new run replaces it.
-pub struct Results;
-impl EnvKey for Results {
-    const SUBTREE: bool = false;
-    type Value = Vec<Ran>;
-    fn default() -> Vec<Ran> { Vec::new() }
-}
-
-/// The scripts an app offers to run (a storybook's every case), as the
-/// protocol's `tests.list` lists them and `tests.run` finds them. Set once,
-/// at the app's start.
-pub fn catalog(scripts: fn() -> Vec<Script>) {
-    CATALOG.with(|c| *c.borrow_mut() = Some(scripts));
-}
-
-/// The app's scripts ([`catalog`]); none if it offers none.
-pub fn scripts() -> Vec<Script> { CATALOG.with(|c| *c.borrow()).map(|f| f()).unwrap_or_default() }
-
-/// The last run's results ([`Results`]), outside a rule.
-pub fn results() -> Vec<Ran> { crate::env::window_value::<Results>().unwrap_or_default() }
-
-/// The last run as a [CTRF](https://ctrf.io) report: each script a test in
-/// its suite, `pending` until it has run.
-pub fn results_ctrf(results: &[Ran]) -> String {
-    use crate::json::Value;
-    let status = |o: &Outcome| match o { Outcome::Passed => "passed", Outcome::Failed(_) => "failed", Outcome::Running => "other", Outcome::Waiting => "pending" };
-    let count = |s: &str| Value::Number(results.iter().filter(|r| status(&r.outcome) == s).count() as f64);
-    let tests = results.iter().map(|r| {
-        let mut fields = vec![
-            ("name", Value::str(r.name)),
-            ("status", Value::str(status(&r.outcome))),
-            ("duration", Value::Number(libm::round(r.ms))),
-            ("suite", Value::Array(if r.suite.is_empty() { Vec::new() } else { vec![Value::str(r.suite)] })),
-        ];
-        if let Outcome::Failed(why) = &r.outcome { fields.push(("message", Value::String(alloc::format!("step {}: {why}", r.step + 1)))); }
-        Value::Object(fields.into_iter().map(|(k, v)| (String::from(k), v)).collect())
-    }).collect();
-    let summary = Value::object([
-        ("tests", Value::Number(results.len() as f64)), ("passed", count("passed")), ("failed", count("failed")),
-        ("pending", count("pending")), ("skipped", Value::Number(0.0)), ("other", count("other")),
-        ("start", Value::Number(0.0)), ("stop", Value::Number(0.0)),
-    ]);
-    Value::object([
-        ("reportFormat", Value::str("CTRF")), ("specVersion", Value::str("0.0.0")),
-        ("results", Value::object([("tool", Value::object([("name", Value::str("craft_ui"))])), ("summary", summary), ("tests", Value::Array(tests))])),
-    ]).to_json()
-}
-
-/// Where a live script is in a step.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Phase { Aim, Act, Check, Next(usize) }
-
-/// A run being played: its scripts, the one playing (`index`) and where it
-/// is in it.
-struct Player { scripts: Vec<Script>, index: usize, at: usize, phase: Phase, next: f64, started: f64, progress: Progress, results: Vec<Ran> }
-
-impl Player {
-    fn script(&self) -> &Script { &self.scripts[self.index] }
-
-    /// Its last script ended (no next one waits).
-    fn finished(&self) -> bool { self.progress.done && !matches!(self.phase, Phase::Next(_)) }
-
-    /// Paused at the start of a step: nothing is due.
-    fn waits(&self) -> bool { self.phase == Phase::Aim && !self.progress.done && HOLD.with(|h| h.get()) == Hold::Wait }
-
-    /// Begins script `index` at `now`, the app given time to build what it
-    /// tests (a storybook opens the story afresh when `Playing` names it).
-    fn begin(&mut self, index: usize, now: f64) {
-        self.index = index;
-        self.at = 0;
-        self.phase = Phase::Aim;
-        self.next = now + SETTLE_MS;
-        self.started = now;
-        let script = &self.scripts[index];
-        self.progress = Progress {
-            name: script.name, suite: script.suite, run: (index, self.scripts.len()),
-            steps: script.steps.iter().map(|s| (s.say, Outcome::Waiting)).collect(), at: 0, target: None, done: false, paused: false,
-        };
-        self.results[index].outcome = Outcome::Running;
-        if script.steps.is_empty() { self.end(now, Ok(())); }
-    }
-
-    /// Ends the script playing: recorded, and the next begins, or the run
-    /// is done.
-    fn end(&mut self, now: f64, outcome: Result<(), String>) {
-        let ran = &mut self.results[self.index];
-        ran.ms = now - self.started;
-        ran.step = self.at;
-        ran.outcome = match outcome { Ok(()) => Outcome::Passed, Err(e) => Outcome::Failed(e) };
-        self.progress.target = None;
-        self.progress.done = true;
-        if self.index + 1 < self.scripts.len() {
-            // The outcome shows a moment before the next script begins.
-            let index = self.index + 1;
-            self.next = now + READ_MS;
-            self.phase = Phase::Next(index);
-        }
-    }
-}
-
-crate::local::window_local! {
-    static PLAYER: RefCell<Option<Player>> = RefCell::new(None);
-    /// A run asked for by the app, started by the host at its next turn.
-    static ASKED: RefCell<Option<Vec<Script>>> = RefCell::new(None);
-    /// The app's scripts (`catalog`).
-    static CATALOG: RefCell<Option<fn() -> Vec<Script>>> = RefCell::new(None);
-    /// Whether the run waits before each step ([`pause`]).
-    static HOLD: core::cell::Cell<Hold> = core::cell::Cell::new(Hold::Go);
-}
-
-/// How a run goes on at the start of a step.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Hold {
-    /// On through every step.
-    Go,
-    /// Waits.
-    Wait,
-    /// Does one step, then waits.
-    One,
-}
-
-/// Plays `script` live in the running window: the host does a step at a
-/// time on the app's clock, and [`Playing`] says how it goes. Replaces a
-/// run playing.
-pub fn play(script: Script) { play_all(vec![script]); }
-
-/// Plays `scripts` live, one after another, each from its start: a
-/// failure is recorded ([`Results`]) and the run goes on to the next.
-/// Replaces a run playing.
-pub fn play_all(scripts: Vec<Script>) {
-    ASKED.with(|a| *a.borrow_mut() = Some(scripts));
-}
-
-/// The script playing live, as the window has it now (outside a rule;
-/// a rule reads [`Playing`] with [`env::get`](crate::env::get)).
-pub fn progress() -> Option<Progress> { crate::env::window_value::<Playing>().flatten() }
-
-/// Pauses the run playing before its next step: it waits there,
-/// [`Progress::paused`], until [`resume`] or [`step`].
-pub fn pause() { set_hold(Hold::Wait); }
-
-/// Goes on with a paused run.
-pub fn resume() { set_hold(Hold::Go); }
-
-/// Does the paused run's next step, then pauses again.
-pub fn step() { set_hold(Hold::One); }
-
-/// Whether a run is paused, or will pause before its next step.
-pub fn paused() -> bool { HOLD.with(|h| h.get()) == Hold::Wait }
-
-fn set_hold(hold: Hold) {
-    HOLD.with(|h| h.set(hold));
-    // A waiting run goes on now, or shows that it waits.
-    PLAYER.with(|p| if let Some(player) = p.borrow_mut().as_mut() {
-        player.next = player.next.min(crate::tasks::now());
-        player.progress.paused = player.waits();
-        if player.progress.paused { player.progress.at = player.at; }
-        publish(player);
-    });
-}
-
-/// Stops the script playing live.
-pub fn stop() {
-    ASKED.with(|a| *a.borrow_mut() = None);
-    PLAYER.with(|p| *p.borrow_mut() = None);
-    HOLD.with(|h| h.set(Hold::Go));
-    crate::env::set(Playing, None);
-}
-
-/// Whether a run is asked for or playing.
-pub fn running() -> bool {
-    ASKED.with(|a| a.borrow().is_some()) || PLAYER.with(|p| p.borrow().as_ref().is_some_and(|p| !p.finished()))
-}
-
-/// When the host should next call [`tick`]: a script is asked for or
-/// playing.
-pub(crate) fn due() -> Option<f64> {
-    if ASKED.with(|a| a.borrow().is_some()) { return Some(crate::tasks::now()); }
-    PLAYER.with(|p| p.borrow().as_ref().filter(|p| !p.waits()).map(|p| p.next))
-}
-
-/// The host's turn: starts a script asked for, and does what is due of the
-/// one playing.
-pub(crate) fn tick(harness: &mut Harness) {
-    let now = crate::tasks::now();
-    if let Some(scripts) = ASKED.with(|a| a.borrow_mut().take()) {
-        if scripts.is_empty() { return stop(); }
-        let results = scripts.iter().map(|s| Ran { suite: s.suite, name: s.name, outcome: Outcome::Waiting, step: 0, ms: 0.0, shots: Vec::new() }).collect();
-        let empty = Progress { name: "", suite: "", run: (0, 0), steps: Vec::new(), at: 0, target: None, done: false, paused: false };
-        let mut player = Player { scripts, index: 0, at: 0, phase: Phase::Aim, next: now, started: now, progress: empty, results };
-        player.begin(0, now);
-        publish(&player);
-        PLAYER.with(|p| *p.borrow_mut() = Some(player));
-    }
-    loop {
-        let Some(mut player) = PLAYER.with(|p| p.borrow_mut().take()) else { return };
-        let finished = player.finished();
-        if player.waits() && !player.progress.paused {
-            // Waiting before step `at`: that is the one it shows.
-            player.progress.paused = true;
-            player.progress.at = player.at;
-            publish(&player);
-        }
-        if player.next > now || finished || player.waits() {
-            // A finished run stays, for what it shows, until the next.
-            if !finished { PLAYER.with(|p| *p.borrow_mut() = Some(player)); }
-            return;
-        }
-        match player.phase {
-            Phase::Next(index) => player.begin(index, now),
-            Phase::Aim => {
-                // One step asked for: this one, then a wait.
-                if HOLD.with(|h| h.get()) == Hold::One { HOLD.with(|h| h.set(Hold::Wait)); }
-                player.progress.paused = false;
-                // Shown where it acts, brought into view as a person's
-                // pointer would need it.
-                let target = player.script().steps[player.at].target();
-                player.progress.at = player.at;
-                player.progress.steps[player.at].1 = Outcome::Running;
-                player.progress.target = target.and_then(|t| harness.reveal(target_of(t)));
-                player.phase = Phase::Act;
-                player.next = now + if player.progress.target.is_some() { AIM_MS } else { AIM_MS / 2.0 };
-            }
-            Phase::Act => {
-                let sent = match player.script().steps[player.at].input.map(crate::input::Input::parse) {
-                    Some(Ok(input)) => crate::input::Host::send(harness, input),
-                    Some(Err(e)) => Err(alloc::format!("{e}")),
-                    None => Ok(()),
-                };
-                match sent {
-                    Ok(()) => { player.phase = Phase::Check; player.next = crate::tasks::now() + SETTLE_MS; }
-                    Err(e) => { player.results[player.index].shots.push(Shot::take(harness)); fail(&mut player, now, e) }
-                }
-            }
-            Phase::Check => {
-                let step = player.script().steps[player.at].clone();
-                match check(harness, &step) {
-                    Ok(()) => {
-                        player.results[player.index].shots.push(Shot::take(harness));
-                        player.progress.steps[player.at].1 = Outcome::Passed;
-                        player.at += 1;
-                        player.phase = Phase::Aim;
-                        player.next = now + READ_MS;
-                        if player.at == player.script().steps.len() {
-                            player.progress.at = player.at;
-                            player.end(now, Ok(()));
-                        }
-                    }
-                    Err(e) => { player.results[player.index].shots.push(Shot::take(harness)); fail(&mut player, now, e) }
-                }
-            }
-        }
-        publish(&player);
-        PLAYER.with(|p| *p.borrow_mut() = Some(player));
-    }
-}
-
-/// Says how the run goes: the script playing, and every script's outcome.
-fn publish(player: &Player) {
-    crate::env::set(Playing, Some(player.progress.clone()));
-    crate::env::set(Results, player.results.clone());
-}
-
-fn fail(player: &mut Player, now: f64, e: String) {
-    player.progress.steps[player.at].1 = Outcome::Failed(e.clone());
-    player.end(now, Err(e));
-}
-
-/// The widest a step's caption gets, and about how tall it is on one line.
-const CAPTION_W: f32 = 280.0;
-const CAPTION_H: f32 = 40.0;
-
-/// What a live script shows over the window: a ring where the step acts,
-/// and a caption saying the step and how it went. Put it once in the app.
-pub fn follow<'b>() -> crate::rx::View<'b> {
-    use crate::rx::{div, portal, text, At, Text};
-    use crate::style::{px, Styled};
-    let colors = crate::theme::colors();
-    let ring = div()
-        .pointer_events_none()
-        .rounded_md()
-        .border_2()
-        .border_color(crate::style::Sides::ALL, colors.ring)
-        .style_with(move |cx, s| match crate::env::get(cx, Playing).and_then(|p| p.target) {
-            Some(b) => s.w(px(b.width + 8.0)).h(px(b.height + 8.0)).opacity(1.0),
-            None => s.w(px(0.0)).h(px(0.0)).opacity(0.0),
-        })
-        .place(At::overlay_with(|cx, at| match crate::env::get(cx, Playing).and_then(|p| p.target) {
-            Some(b) => at.left(px(b.x - 4.0)).top(px(b.y - 4.0)),
-            None => at.left(px(0.0)).top(px(0.0)),
-        }));
-    let caption = div()
-        .pointer_events_none()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .text_sm()
-        .bg(colors.foreground)
-        .text_color(colors.background)
-        .max_w(px(CAPTION_W))
-        .style_with(move |cx, s| if crate::env::get(cx, Playing).is_some_and(|p| p.target.is_some()) { s.opacity(1.0) } else { s.opacity(0.0) })
-        // Inside the window: from the target's right edge where it would
-        // run off on the right, above it where it would below.
-        .place(At::overlay_with(|cx, at| match crate::env::get(cx, Playing).and_then(|p| p.target) {
-            Some(b) => {
-                let _ = crate::rx::env::track(cx, crate::rx::env::Env::Window);
-                let window = crate::graph::window_size();
-                let at = if b.x + CAPTION_W > window.x - 8.0 { at.right(px((window.x - b.x - b.width).max(8.0))) } else { at.left(px(b.x)) };
-                if b.y + b.height + 10.0 + CAPTION_H > window.y { at.bottom(px(window.y - b.y + 10.0)) } else { at.top(px(b.y + b.height + 10.0)) }
-            }
-            None => at.left(px(0.0)).top(px(0.0)),
-        }))
-        .child(text(|cx| match crate::env::get(cx, Playing) {
-            Some(p) if p.at < p.steps.len() => Text::data(alloc::format!("{}. {}", p.at + 1, p.steps[p.at].0)),
-            _ => Text::default(),
-        }));
-    portal(div().pointer_events_none().child(ring).child(caption))
 }

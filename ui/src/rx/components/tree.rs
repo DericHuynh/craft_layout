@@ -22,13 +22,24 @@ pub struct TreeItem<K> {
     pub expanded: bool,
     /// Neither selected nor opened by the pointer or the keyboard.
     pub disabled: bool,
+    /// An icon before its label, in a color of its own if given (a test's
+    /// outcome, a file's kind).
+    pub icon: Option<(crate::components::IconName, Option<crate::style::Color>)>,
+    /// A note after its label, muted (a count, a duration).
+    pub detail: Option<Text>,
 }
 
 impl<K> TreeItem<K> {
     /// An item with no children.
     pub fn new(key: K, label: impl Into<Text>) -> Self {
-        TreeItem { key, label: label.into(), children: Vec::new(), expanded: false, disabled: false }
+        TreeItem { key, label: label.into(), children: Vec::new(), expanded: false, disabled: false, icon: None, detail: None }
     }
+    /// With `icon` before its label.
+    pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some((icon, None)); self }
+    /// With `icon` before its label, in `color`.
+    pub fn icon_colored(mut self, icon: crate::components::IconName, color: impl Into<crate::style::Color>) -> Self { self.icon = Some((icon, Some(color.into()))); self }
+    /// With `detail` after its label, muted.
+    pub fn detail(mut self, detail: impl Into<Text>) -> Self { self.detail = Some(detail.into()); self }
     /// With `child` under it.
     pub fn child(mut self, child: TreeItem<K>) -> Self { self.children.push(child); self }
     /// With `children` under it.
@@ -50,6 +61,8 @@ pub(crate) struct Entry<K> {
     pub folder: bool,
     pub expanded: bool,
     pub disabled: bool,
+    pub icon: Option<(crate::components::IconName, Option<crate::style::Color>)>,
+    pub detail: Option<Text>,
     /// The key of the folder it is in.
     pub parent: Option<K>,
 }
@@ -60,7 +73,7 @@ pub(crate) fn flatten<K: Ord + Clone>(items: &[TreeItem<K>], open: &BTreeSet<K>)
     fn go<K: Ord + Clone>(items: &[TreeItem<K>], open: &BTreeSet<K>, depth: usize, parent: Option<&K>, out: &mut Vec<Entry<K>>) {
         for item in items {
             let expanded = item.is_folder() && open.contains(&item.key);
-            out.push(Entry { key: item.key.clone(), label: item.label.clone(), depth, folder: item.is_folder(), expanded, disabled: item.disabled, parent: parent.cloned() });
+            out.push(Entry { key: item.key.clone(), label: item.label.clone(), depth, folder: item.is_folder(), expanded, disabled: item.disabled, icon: item.icon, detail: item.detail.clone(), parent: parent.cloned() });
             if expanded { go(&item.children, open, depth + 1, Some(&item.key), out); }
         }
     }
@@ -215,8 +228,19 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                 let chevron = div().size_4()
                     .child(crate::rx::show(move |cx| cx[entry].folder && cx[entry].expanded).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into()))
                     .child(crate::rx::show(move |cx| cx[entry].folder && !cx[entry].expanded).then(|_| crate::rx::icon(crate::components::IconName::ChevronRight).into()));
+                // An icon, in its own color if it has one.
+                let icon = crate::rx::show(move |cx| cx[entry].icon.is_some()).then(move |_| div().size_4().mr_1p5().flex_shrink_0()
+                    .style_with(move |cx, s| match cx[entry].icon.and_then(|(_, c)| c) { Some(c) => s.text_color(c), None => s })
+                    .child(crate::rx::for_each(move |cx| cx[entry].icon.map(|(i, _)| i).into_iter().collect::<Vec<_>>()).key(|i| alloc::format!("{i:?}"))
+                        .row(|row| { let i = *row.cx.untracked(row.item); crate::rx::icon(i).into() }))
+                    .into());
+                let detail = crate::rx::show(move |cx| cx[entry].detail.is_some()).then(move |_| div().pl_2().flex_shrink_0().text_xs()
+                    .text_color(crate::theme::colors().muted_foreground)
+                    .child(crate::rx::text(move |cx| cx[entry].detail.clone().unwrap_or_default())).into());
                 item.child(chevron)
-                    .child(div().text_no_wrap().child(crate::rx::text(move |cx| cx[entry].label.clone())).flex_1())
+                    .child(icon)
+                    .child(div().truncate().min_w_0().child(crate::rx::text(move |cx| cx[entry].label.clone())).flex_1())
+                    .child(detail)
                     .into()
             });
             root = root.child(rows);

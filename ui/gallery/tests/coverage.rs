@@ -11,7 +11,7 @@
 //!   story uses it and checks what it does. A control that does neither is
 //!   a broken or an untested option.
 //! - **Functionality**: every story has its own runnable cases and the
-//!   component's unit tests (`stories.rs` plays the cases).
+//!   component's unit tests (`tests/cases/`).
 //!
 //! The findings are also written as SARIF (`target/tmp/stories.sarif`).
 
@@ -101,8 +101,17 @@ fn audited(page: &mut Page, at: &str, out: &mut Vec<Finding>) {
 
 /// Tab from the page's top reaches every control on the stage.
 fn tab_reaches_the_stage(page: &mut Page, at: &str, out: &mut Vec<Finding>) {
-    let stage = page.bounds("#Ids::Stage");
-    let stops: Vec<u64> = page.nodes().iter().filter(|n| audit::tab_stop(n) && inside(&n.bounds, &stage)).map(|n| n.id).collect();
+    let nodes = page.nodes();
+    // In the stage's subtree (not only over it: a bar above can overlap it).
+    let in_stage = |n: &A11yNode| {
+        let mut at = Some(n);
+        while let Some(node) = at {
+            if node.key().as_deref() == Some("Ids::Stage") { return true }
+            at = node.parent.and_then(|p| nodes.iter().find(|m| m.id == p));
+        }
+        false
+    };
+    let stops: Vec<u64> = nodes.iter().filter(|n| audit::tab_stop(n) && in_stage(n)).map(|n| n.id).collect();
     if stops.is_empty() { return }
     let all = page.nodes().iter().filter(|n| audit::tab_stop(n)).count();
     let mut seen = Vec::new();
@@ -157,11 +166,11 @@ fn arg_of(n: &A11yNode, nodes: &[A11yNode]) -> Option<String> {
 /// or, for an option pill, clicks its words.
 fn exercised(story: Story, n: &A11yNode, nodes: &[A11yNode]) -> bool {
     let arg = arg_of(n, nodes).map(|a| format!("#{a}"));
-    craft_ui_gallery::scripts(story).iter().flat_map(|s| s.steps.iter()).filter_map(|st| st.input).any(|input| {
+    craft_ui_gallery::explorer::of(story).iter().filter(|t| t.is_case()).any(|t| {
         // A pill is used when its words are clicked; any other control,
-        // when its id is named (`click:#Arg::Combo`, `drag:#Arg::Value`).
-        if n.role == Role::Tab { !n.name.is_empty() && input == format!("click:{}", n.name) }
-        else { arg.as_ref().is_some_and(|a| names(input, a)) }
+        // when its id is named (`"click:#Arg::Combo"`, `"drag:#Arg::Value"`).
+        if n.role == Role::Tab { !n.name.is_empty() && t.source.contains(&format!("\"click:{}\"", n.name)) }
+        else { arg.as_ref().is_some_and(|a| names(t.source, a)) }
     })
 }
 
@@ -237,8 +246,9 @@ fn every_story_control_changes_the_stage() {
 #[test]
 fn every_story_has_cases_and_unit_tests() {
     let missing: Vec<String> = Story::ALL.iter()
-        .filter(|&&s| craft_ui_gallery::scripts(s).is_empty() || craft_ui_gallery::component_tests(s).is_empty())
-        .map(|s| format!("{s:?}: {} cases, {} unit tests", craft_ui_gallery::scripts(*s).len(), craft_ui_gallery::component_tests(*s).len()))
+        .map(|&s| { let all = craft_ui_gallery::explorer::of(s); let cases = all.iter().filter(|t| t.is_case()).count(); (s, cases, all.len() - cases) })
+        .filter(|&(_, cases, unit)| cases == 0 || unit == 0)
+        .map(|(s, cases, unit)| format!("{s:?}: {cases} cases, {unit} unit tests"))
         .collect();
     assert!(missing.is_empty(), "{} stories without both:\n{}", missing.len(), missing.join("\n"));
 }

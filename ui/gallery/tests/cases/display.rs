@@ -1,0 +1,589 @@
+//! The Display stories' tests: each opens its story on a desktop and a
+//! phone and plays its steps there (`craft_ui_gallery::testing::play`).
+
+use craft_ui_gallery::testing::*;
+
+/// The first toast the Toast story shows.
+const FIRST_TOAST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(1)";
+
+mod tag {
+    use super::*;
+
+    /// Variant
+    #[test]
+    fn variant() {
+        play(Story::Tag, [
+            vec![
+                see("The tag shows its label").check(C::shows("Beta")),
+                s("click:Success", "Make it a success").check(C::selected("Success")),
+                s("click:Danger", "Then a danger").check(C::selected("Danger")),
+            ],
+            code_says(&[".danger()"]),
+        ].concat());
+    }
+
+    /// Edit the label
+    #[test]
+    fn edit_the_label() {
+        play(Story::Tag, [
+            vec![
+                s("click:#Arg::Label", "Put the caret in the label"),
+                s("key:End", "Go to its end"),
+                s("key:Backspace", "Delete a letter").check(C::shows("Bet")),
+                s("type:a 2", "Type more").check(C::shows("Beta 2")),
+            ],
+            code_says(&["Tag::new(\"Beta 2\")"]),
+        ].concat());
+    }
+}
+
+mod progress {
+    use super::*;
+
+    /// Value
+    #[test]
+    fn value() {
+        play(Story::Progress, [
+            vec![
+                see("Done as far as 64%").check(C::shows("64%")),
+                s("click:#Arg::Value", "Take the value's slider"),
+                s("key:End", "Finish it").check(C::shows("100%")),
+                s("key:Home", "Start over").check(C::shows("0%")),
+            ],
+            code_says(&["cx[done]).label(M::Progress) // 0"]),
+        ].concat());
+    }
+
+    /// Variant
+    #[test]
+    fn variant() {
+        play(Story::Progress, [
+            vec![
+                s("click:Success", "Done well").check(C::selected("Success")),
+                s("click:Danger", "Running out").check(C::selected("Danger")).check(C::shows("64%")),
+            ],
+            code_says(&[".variant(ProgressVariant::Danger)"]),
+        ].concat());
+    }
+}
+
+mod spinner {
+    use super::*;
+
+    /// Variant
+    #[test]
+    fn variant() {
+        play(Story::Spinner, [
+            vec![
+                see("A busy arc, read as loading").check(C::shows("@Loading")),
+                s("click:Braille", "Text frames").check(C::selected("Braille")),
+                s("click:Dots", "Three dots").check(C::selected("Dots")).check(C::shows("@Loading")),
+            ],
+            code_says(&["SpinnerVariant::Dots"]),
+        ].concat());
+    }
+
+    /// Braille counter
+    #[test]
+    fn braille_counter() {
+        play(Story::Spinner, [
+            vec![s("click:Braille counter", "A braille cell counting through its patterns").check(C::selected("Braille counter")).check(C::shows("@Loading"))],
+            code_says(&["SpinnerVariant::BrailleCounter"]),
+        ].concat());
+    }
+
+    /// Pause
+    #[test]
+    fn pause() {
+        play(Story::Spinner, [
+            vec![s("click:#Arg::Paused", "Hold it still").check(C::checked("#Arg::Paused", true))],
+            code_says(&[".paused(|_| true)"]),
+        ].concat());
+    }
+}
+
+mod alert {
+    use super::*;
+
+    /// Variant
+    #[test]
+    fn variant() {
+        play(Story::Alert, vec![
+            see("The alert shows its title").check(C::shows("Heads up")),
+            s("click:Error", "Make it an error").check(C::selected("Error")),
+            s("click:Success", "Then a success").check(C::selected("Success")),
+        ]);
+    }
+
+    /// Edit the title
+    #[test]
+    fn edit_the_title() {
+        play(Story::Alert, vec![
+            s("click:#Arg::Title", "Put the caret in the title"),
+            s("key:End", "Go to its end"),
+            s("type:!", "Type more").check(C::shows("Heads up!")),
+            s("key:Backspace", "Delete it again").check(C::shows("Heads up")),
+        ]);
+    }
+
+    /// Close
+    #[test]
+    fn close() {
+        play(Story::Alert, vec![
+            s("click:#Arg::Dismissible", "Let it be closed").check(C::shows("@Dismiss")),
+            s("click:@Dismiss", "Close it").check(C::hides("@Dismiss")),
+        ]);
+    }
+
+    /// Neutral, without its icon
+    #[test]
+    fn neutral_without_its_icon() {
+        play(Story::Alert, [
+            vec![
+                s("click:Neutral", "A plain note").check(C::selected("Neutral")),
+                s("click:#Arg::Icon", "Drop its icon"),
+            ],
+            code_says(&["AlertVariant::Neutral", ".no_icon()"]),
+        ].concat());
+    }
+}
+
+mod avatar {
+    use super::*;
+
+    /// Initials
+    #[test]
+    fn initials() {
+        play(Story::Avatar, vec![
+            see("Initials from the name").check(C::text("#Ids::Subject", "AL")),
+            s("click:#Arg::Name", "Put the caret in the name"),
+            s("key:End", "Go to its end"),
+            s("key:shift-Home", "Select all of it"),
+            s("type:Grace Hopper", "Type a new name").check(C::text("#Ids::Subject", "GH")),
+            s("key:Backspace", "Delete a letter: the initials stay").check(C::text("#Ids::Subject", "GH")),
+        ]);
+    }
+
+    /// Size
+    #[test]
+    fn size() {
+        play(Story::Avatar, vec![
+            s("click:Large", "Make it large").check(C::selected("Large")),
+            s("click:Small", "Then small").check(C::selected("Small")),
+        ]);
+    }
+}
+
+mod kbd {
+    use super::*;
+
+    /// Edit the keys
+    #[test]
+    fn edit_the_keys() {
+        play(Story::Kbd, vec![
+            see("The keys of the shortcut").check(C::contains("#Ids::Subject", "P")),
+            s("click:#Arg::Keys", "Put the caret in the keys"),
+            s("key:End", "Go to their end"),
+            s("key:Backspace", "Take off the last key"),
+            s("type:k", "Type another").check(C::contains("#Ids::Subject", "K")),
+        ]);
+    }
+
+    /// Keys one by one
+    #[test]
+    fn keys_one_by_one() {
+        play(Story::Kbd, [
+            vec![s("click:#Arg::Combo", "A cap for each key").check(C::checked("#Arg::Combo", true)).check(C::contains("#Ids::Subject", "P"))],
+            code_says(&["Kbd::combo(", ".caps())"]),
+        ].concat());
+    }
+}
+
+mod typography {
+    use super::*;
+
+    /// Kind and tone
+    #[test]
+    fn kind_and_tone() {
+        play(Story::Typography, [
+            vec![
+                see("A section's heading").check(C::shows("The quick brown fox jumps over the lazy dog")),
+                s("click:H1", "Make it the page's title").check(C::selected("H1")),
+                s("click:Danger", "In the danger tone").check(C::selected("Danger")).check(C::painted("#Ids::Subject", ColorToken::Danger)),
+                s("click:Quote", "Set it as a quote").check(C::selected("Quote")),
+            ],
+            code_says(&["Typography::blockquote(", ".danger()"]),
+        ].concat());
+    }
+
+    /// Muted and accent tones
+    #[test]
+    fn muted_and_accent_tones() {
+        play(Story::Typography, vec![
+            see("In the text's own color").check(C::unpainted("#Ids::Subject", ColorToken::MutedForeground)),
+            s("click:Muted", "In the muted tone").check(C::painted("#Ids::Subject", ColorToken::MutedForeground)),
+            s("click:Accent", "In the accent tone").check(C::painted("#Ids::Subject", ColorToken::LinkForeground)).check(C::unpainted("#Ids::Subject", ColorToken::MutedForeground)),
+        ]);
+    }
+
+    /// Edit the text
+    #[test]
+    fn edit_the_text() {
+        play(Story::Typography, vec![
+            s("click:#Arg::Text", "Put the caret in the text"),
+            s("key:End", "Go to its end"),
+            s("type:!", "Type more").check(C::shows("The quick brown fox jumps over the lazy dog!")),
+            s("key:Backspace", "Delete it again").check(C::shows("The quick brown fox jumps over the lazy dog")),
+        ]);
+    }
+
+    /// Code, in bold
+    #[test]
+    fn code_in_bold() {
+        play(Story::Typography, [
+            vec![
+                s("click:Inline code", "Set it as code").check(C::selected("Inline code")),
+                s("click:#Arg::Bold", "In bold").check(C::checked("#Arg::Bold", true)),
+            ],
+            code_says(&["Typography::code(", ".bold()"]),
+        ].concat());
+    }
+}
+
+mod toast {
+    use super::*;
+
+    /// Show and undo
+    #[test]
+    fn show_and_undo() {
+        play(Story::Toast, vec![
+            s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")),
+            s("click:Undo", "Undo from it").check(C::text("#Ids::Subject", "Undone: 1")).check(C::hides("Moved to trash")),
+        ]);
+    }
+
+    /// Corner
+    #[test]
+    fn corner() {
+        play(Story::Toast, [
+            vec![
+                s("click:Show toast", "At the bottom right first").check(C::near(FIRST_TOAST, Side::Bottom)).check(C::near(FIRST_TOAST, Side::Right)),
+                s("click:Top left", "Show toasts at the top left").check(C::selected("Top left")),
+                s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Top)).check(C::near(FIRST_TOAST, Side::Left)),
+            ],
+            code_says(&["ToastPosition::TopLeft"]),
+        ].concat());
+    }
+
+    /// Other corners
+    #[test]
+    fn other_corners() {
+        play(Story::Toast, [
+            vec![
+                s("click:Bottom left", "At the bottom left").check(C::selected("Bottom left")),
+                s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Bottom)).check(C::near(FIRST_TOAST, Side::Left)),
+                s("click:Top right", "At the top right").check(C::selected("Top right")),
+                s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Top)).check(C::near(FIRST_TOAST, Side::Right)),
+            ],
+            code_says(&["ToastPosition::TopRight"]),
+        ].concat());
+    }
+
+    /// Without its icon
+    #[test]
+    fn without_its_icon() {
+        play(Story::Toast, [
+            vec![
+                s("click:Show toast", "With its icon, in the success color").check(C::painted(FIRST_TOAST, ColorToken::Success)),
+                s("click:#Arg::Icon", "No icon").check(C::checked("#Arg::Icon", false)),
+                s("click:Show toast", "Show one without").check(C::unpainted("#Ids::Stage / Part::Toaster / ToastId::Auto(2)", ColorToken::Success)),
+            ],
+            code_says(&[".no_icon()"]),
+        ].concat());
+    }
+
+    /// Without its button
+    #[test]
+    fn without_its_button() {
+        play(Story::Toast, vec![
+            s("click:#Arg::Action", "No undo button").check(C::checked("#Arg::Action", false)),
+            s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")).check(C::hides("Undo")),
+        ]);
+    }
+}
+
+mod table {
+    use super::*;
+
+    /// Check every row
+    #[test]
+    fn check_every_row() {
+        play(Story::Table, vec![
+            see("Nothing is checked").check(C::text("#Ids::Subject", "0 checked")),
+            s("click:@Select all rows", "Check them all").check(C::text("#Ids::Subject", "4 checked")).check(C::checked("Select all rows", true)),
+            s("click:@Select all rows", "And none").check(C::text("#Ids::Subject", "0 checked")),
+        ]);
+    }
+
+    /// Space checks a row
+    #[test]
+    fn space_checks_a_row() {
+        play(Story::Table, vec![
+            s("click:Team", "Select Team"),
+            s("key:Space", "Check it").check(C::text("#Ids::Subject", "1 checked")),
+            s("key:Down", "Down to Enterprise"),
+            s("key:Space", "Check it too").check(C::text("#Ids::Subject", "2 checked")),
+        ]);
+    }
+
+    /// Shift checks a run
+    #[test]
+    fn shift_checks_a_run() {
+        play(Story::Table, vec![
+            s("click:Hobby", "Select Hobby: the run starts there"),
+            s("key:shift-Down", "Shift+Down checks Hobby and Pro").check(C::text("#Ids::Subject", "2 checked")),
+            s("key:shift-Down", "And on to Team").check(C::text("#Ids::Subject", "3 checked")),
+            s("key:shift-Up", "Back up: the run is Hobby and Pro again").check(C::text("#Ids::Subject", "2 checked")),
+        ]);
+    }
+
+    /// Wrap a column
+    #[test]
+    fn wrap_a_column() {
+        play(Story::Table, [
+            vec![
+                see("Long words are cut short").check(C::shows("Side projects and trying things out")),
+                s("click:#Arg::Wrap", "Wrap them onto more lines").check(C::checked("#Arg::Wrap", true)).check(C::shows("Side projects and trying things out")),
+            ],
+            code_says(&[".wrap()"]),
+        ].concat());
+    }
+
+    /// No rows
+    #[test]
+    fn no_rows() {
+        play(Story::Table, vec![
+            s("click:#Arg::Empty", "Take the rows away").check(C::shows("No plans yet")).check(C::hides("Hobby")),
+            s("click:#Arg::Empty", "Bring them back").check(C::hides("No plans yet")).check(C::shows("Hobby")),
+        ]);
+    }
+}
+
+mod badge {
+    use super::*;
+
+    /// Count and cap
+    #[test]
+    fn count_and_cap() {
+        play(Story::Badge, vec![
+            see("It shows the count").check(C::shows("3")),
+            s("click:Add a message", "Add more").check(C::shows("7")),
+            s("click:Add a message", "Past its cap").check(C::shows("9+")).check(C::hides("11")),
+        ]);
+    }
+
+    /// Just a dot
+    #[test]
+    fn just_a_dot() {
+        play(Story::Badge, [
+            vec![
+                s("click:Add a message", "Add more").check(C::shows("7")),
+                s("click:#Arg::Dot", "Show only a dot").check(C::hides("7")),
+            ],
+            code_says(&[".dot()"]),
+        ].concat());
+    }
+}
+
+mod separator {
+    use super::*;
+
+    /// Across and down
+    #[test]
+    fn across_and_down() {
+        play(Story::Separator, [
+            vec![
+                see("A line between two blocks").check(C::shows("Above the line")).check(C::shows("Below the line")),
+                s("click:#Arg::Vertical", "Draw it down").check(C::checked("#Arg::Vertical", true)),
+                s("click:#Arg::Dashed", "Dash it").check(C::checked("#Arg::Dashed", true)),
+            ],
+            code_says(&["Separator::vertical().dashed()"]),
+        ].concat());
+    }
+}
+
+mod skeleton {
+    use super::*;
+
+    /// Loads
+    #[test]
+    fn loads() {
+        play(Story::Skeleton, vec![
+            see("Blocks stand in for the content").check(C::hides("Ada Lovelace, mathematician")),
+            s("click:#Arg::Loading", "Finish loading").check(C::shows("Ada Lovelace, mathematician")),
+        ]);
+    }
+}
+
+mod empty {
+    use super::*;
+
+    /// Says what to do
+    #[test]
+    fn says_what_to_do() {
+        play(Story::Empty, vec![
+            see("It says why it is empty").check(C::shows("No messages")).check(C::shows("When someone writes to you, it shows here.")),
+            s("click:Compose", "Do what it offers").check(C::text("#Ids::Value", "Composing")),
+        ]);
+    }
+}
+
+mod description_list {
+    use super::*;
+
+    /// Labels and values
+    #[test]
+    fn labels_and_values() {
+        play(Story::DescriptionList, [
+            vec![
+                see("Each label with its value").check(C::shows("Born")).check(C::shows("1815")),
+                s("click:#Arg::Vertical", "Values under their labels").check(C::checked("#Arg::Vertical", true)).check(C::shows("The first program")),
+                s("click:1", "One column").check(C::selected("1")),
+            ],
+            code_says(&[".columns(1)", ".vertical()"]),
+        ].concat());
+    }
+}
+
+mod carousel {
+    use super::*;
+
+    /// Arrows move and stop at the ends
+    #[test]
+    fn arrows_move_and_stop_at_the_ends() {
+        play(Story::Carousel, vec![
+            see("The first slide").check(C::text("#Ids::Value", "Slide 1")).check(C::shows("Mountains")),
+            s("click:@Next", "Go to the next").check(C::text("#Ids::Value", "Slide 2")),
+            s("click:@Next", "And the last").check(C::text("#Ids::Value", "Slide 3")),
+            s("click:@Next", "At the end it stops").check(C::text("#Ids::Value", "Slide 3")),
+            s("click:@Previous", "Back one").check(C::text("#Ids::Value", "Slide 2")),
+        ]);
+    }
+
+    /// Looping goes around
+    #[test]
+    fn looping_goes_around() {
+        play(Story::Carousel, [
+            vec![
+                s("click:#Arg::Looping", "Let it loop").check(C::checked("#Arg::Looping", true)),
+                s("click:@Previous", "Back from the first: the last").check(C::text("#Ids::Value", "Slide 3")),
+                s("click:@Next", "On from the last: the first").check(C::text("#Ids::Value", "Slide 1")),
+            ],
+            code_says(&[".looping()"]),
+        ].concat());
+    }
+
+    /// Vertical
+    #[test]
+    fn vertical() {
+        play(Story::Carousel, [
+            vec![
+                s("click:#Arg::Vertical", "Stack the slides").check(C::checked("#Arg::Vertical", true)),
+                s("click:@Next", "Its arrows still move").check(C::text("#Ids::Value", "Slide 2")),
+            ],
+            code_says(&[".vertical()"]),
+        ].concat());
+    }
+}
+
+mod chart {
+    use super::*;
+
+    /// Every kind draws
+    #[test]
+    fn every_kind_draws() {
+        play(Story::Chart, [
+            vec![
+                see("Bars, named for a reader").check(C::shows("@Chart")),
+                s("click:Lines", "Lines").check(C::selected("Lines")).check(C::shows("@Chart")),
+                s("click:Areas", "Areas").check(C::shows("@Chart")),
+                s("click:Pie", "A pie").check(C::shows("@Chart")),
+                s("click:Radar", "A radar").check(C::shows("@Chart")),
+                s("click:Flow", "A flow between stages").check(C::selected("Flow")),
+            ],
+            code_says(&["Sankey::new"]),
+        ].concat());
+    }
+}
+
+mod markdown {
+    use super::*;
+
+    /// Blocks are what they are
+    #[test]
+    fn blocks_are_what_they_are() {
+        play(Story::Markdown, vec![
+            see("Headings, marks, lists, a quote, a table and code").check(C::shows("Release notes")).check(C::shows("What is new"))
+                .check(C::shows("nested lists too")).check(C::shows("Quotes, set off by a rule.")).check(C::shows("600 lines")),
+            see("An image the app has is a picture, named by its words").check(C::shows("@A gradient from blue to violet")),
+            see("Task items show their boxes").check(C::checked("Write the parser", true)).check(C::checked("Color the syntax", false)),
+        ]);
+    }
+
+    /// A link reports its address
+    #[test]
+    fn a_link_reports_its_address() {
+        play(Story::Markdown, vec![
+            s("click:Read the guide", "Click the link").check(C::text("#Ids::Value", "Opened https://example.com/guide")),
+        ]);
+    }
+
+    /// Alerts, footnotes and strikes
+    #[test]
+    fn alerts_footnotes_and_strikes() {
+        play(Story::Markdown, vec![
+            see("A quote marked [!NOTE] is a note").check(C::shows("Note")).check(C::shows("Alerts are quotes with a kind.")),
+            see("And [!WARNING] a warning").check(C::shows("Warning")).check(C::shows("Old themes need a new token.")),
+            see("And [!CAUTION] a caution").check(C::shows("Caution")).check(C::shows("Back up before you upgrade.")),
+            see("A footnote's mark, and the note at the end").check(C::contains("#Ids::Subject", "[spec]")).check(C::contains("#Ids::Subject", "CommonMark 0.31, with GitHub's extensions.")),
+            see("One tilde strikes, as two do").check(C::contains("#Ids::Subject", "one tilde")).check(C::hides("~one tilde~")),
+        ]);
+    }
+
+    /// Streaming in
+    #[test]
+    fn streaming_in() {
+        play(Story::Markdown, [
+            vec![
+                s("click:#Arg::Cut", "Cut the source mid-way, as a stream arriving").check(C::checked("#Arg::Cut", true))
+                    .check(C::shows("Release notes")).check(C::hides("600 lines")),
+                s("click:#Arg::Cut", "All of it again").check(C::shows("600 lines")),
+                s("click:#Arg::Source", "Into the source"),
+                s("key:ctrl-End", "To its end"),
+                s("type:\n\nStill **arriv", "A bold that has not closed yet: shown bold already").check(C::contains("#Ids::Subject", "Still arriv")),
+                s("click:#Arg::ClosePartial", "Leave the marks open").check(C::checked("#Arg::ClosePartial", false)).check(C::contains("#Ids::Subject", "Still **arriv")),
+            ],
+            code_says(&[".close_partial(false)"]),
+        ].concat());
+    }
+
+    /// Select its text
+    #[test]
+    fn select_its_text() {
+        play(Story::Markdown, vec![
+            see("Nothing selected").check(C::text("#Ids::Count", "Nothing selected")),
+            s("click:Select the title", "The app selects the title's words").check(C::text("#Ids::Count", "Selected: Release notes")),
+            s("click:Alerts are quotes with a kind.", "A press on other words clears it").check(C::text("#Ids::Count", "Nothing selected")),
+        ]);
+    }
+
+    /// Edits show as typed
+    #[test]
+    fn edits_show_as_typed() {
+        play(Story::Markdown, vec![
+            s("click:#Arg::Source", "Into the source").check(C::focused("#Arg::Source")),
+            s("key:ctrl-End", "To its end"),
+            s("type:\n\n## Typed heading", "Write a heading").check(C::shows("Typed heading")),
+        ]);
+    }
+}

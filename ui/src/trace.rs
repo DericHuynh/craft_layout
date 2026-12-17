@@ -133,6 +133,14 @@ pub enum Kind {
         /// What was found instead.
         found: Option<String>,
     },
+    /// A heading over the steps after it, up to the next heading of its
+    /// level or an outer one: level 0 a part of the test (the same steps
+    /// on another window size), 1 a step in words with its action and
+    /// checks ([`Harness::play`](crate::app::Harness::play)'s).
+    Section {
+        /// How deep: 0 outermost.
+        level: u8,
+    },
 }
 
 /// An action's window, target and frame.
@@ -193,7 +201,7 @@ impl Test {
 
     /// Its actions, in order.
     pub fn actions(&self) -> impl Iterator<Item = (&Step, &Action)> {
-        self.steps.iter().filter_map(|s| match &s.kind { Kind::Action(a) => Some((s, a)), Kind::Check { .. } => None })
+        self.steps.iter().filter_map(|s| match &s.kind { Kind::Action(a) => Some((s, a)), _ => None })
     }
 
     /// The checks made after action `i` (counted among actions), before
@@ -204,6 +212,7 @@ impl Test {
         self.steps.iter().filter(move |s| match s.kind {
             Kind::Action(_) => { if seen { action += 1 } seen = true; false }
             Kind::Check { .. } => action == i,
+            Kind::Section { .. } => false,
         })
     }
 
@@ -311,6 +320,58 @@ pub fn check(said: &str, failed: Option<String>) {
         test.steps.push(Step { name: said.into(), status, kind: Kind::Check { found: failed }, at_us });
     });
 }
+
+/// Records a heading over the steps that follow ([`Kind::Section`]).
+/// Does nothing when not recording.
+pub fn section(level: u8, name: &str) {
+    if !recording() { return }
+    RECORDING.with(|r| if let Some((test, _)) = r.borrow_mut().as_mut() {
+        let at_us = micros().saturating_sub(test.origin_us);
+        test.steps.push(Step { name: name.into(), status: Status::Passed, kind: Kind::Section { level }, at_us });
+    });
+}
+
+/// A test an app offers to run: what the script protocol's `tests.list`
+/// lists and `tests.run` runs ([`offer`]), and what a test viewer shows.
+#[derive(Clone, Debug)]
+pub struct Offered {
+    /// Its suites, outermost first: its file, then its modules.
+    pub suite: Vec<String>,
+    /// Its name: the test function's.
+    pub name: String,
+    /// Its file and line.
+    pub file: Option<(String, u32)>,
+    /// The test function: a check that fails is recorded, not a stop,
+    /// while it is recorded.
+    pub test: fn(),
+}
+
+impl Offered {
+    /// Where it is: its suites and name, joined by `::`.
+    pub fn path(&self) -> String {
+        let mut path = self.suite.join("::");
+        if !path.is_empty() { path.push_str("::") }
+        path + &self.name
+    }
+
+    /// Runs it, recorded, as on a thread of its own: the app's settings
+    /// (theme, locale, reduced motion) at their defaults for it, and back
+    /// after ([`window::apart`](crate::window::apart)).
+    pub fn run(&self) -> Test {
+        let test = crate::window::apart(|| record(self.test).1).named(self.name.clone()).in_suite(self.suite.iter().cloned());
+        match &self.file { Some((file, line)) => test.at(file.clone(), *line), None => test }
+    }
+}
+
+crate::local::ui_local! {
+    static OFFERS: Cell<Option<fn() -> Vec<Offered>>> = Cell::new(None);
+}
+
+/// The tests the app offers ([`Offered`]). Set once, at its start.
+pub fn offer(tests: fn() -> Vec<Offered>) { OFFERS.with(|o| o.set(Some(tests))) }
+
+/// The tests the app offers; none unless it [`offer`]s some.
+pub fn offered() -> Vec<Offered> { OFFERS.with(|o| o.get()).map(|f| f()).unwrap_or_default() }
 
 /// A number for a window opening now, while recording.
 pub(crate) fn opened() -> usize { WINDOWS.with(|w| { let n = w.get(); w.set(n + 1); n }) }
@@ -432,7 +493,7 @@ impl Report {
             // Where each step starts and how long it lasts, in microseconds.
             let spans: Vec<(u64, u64)> = t.steps.iter().enumerate().map(|(n, s)| match (&s.kind, timed) {
                 (Kind::Action(a), true) => (s.at_us, a.duration_us.max(1)),
-                (Kind::Check { .. }, true) => (s.at_us, 0),
+                (Kind::Check { .. } | Kind::Section { .. }, true) => (s.at_us, 0),
                 (_, false) => (n as u64 * 1000, if matches!(s.kind, Kind::Action(_)) { 1000 } else { 0 }),
             }).collect();
             let length = spans.iter().map(|&(at, d)| at + d).max().unwrap_or(0).max(t.duration * 1000).max(1);
@@ -464,6 +525,9 @@ impl Report {
                         let mut f = String::new();
                         if let Some(found) = found { f.push_str(",\"found\":"); str(&mut f, found); }
                         event(&mut o, format_args!("{{\"ph\":\"i\",\"s\":\"t\",\"cat\":\"check\",\"name\":{s},\"pid\":{pid},\"tid\":0,\"ts\":{ts},\"args\":{{\"status\":\"{}\"{f}}}}}", step.status.as_str()));
+                    }
+                    Kind::Section { level } => {
+                        event(&mut o, format_args!("{{\"ph\":\"i\",\"s\":\"p\",\"cat\":\"section\",\"name\":{s},\"pid\":{pid},\"tid\":0,\"ts\":{ts},\"args\":{{\"level\":{level}}}}}"));
                     }
                 }
             }
@@ -518,7 +582,7 @@ impl Report {
                 if !t.steps.is_empty() {
                     o.push_str("      <system-out>");
                     for s in &t.steps {
-                        let mark = match (&s.kind, s.status) { (Kind::Action(_), _) => "", (_, Status::Failed) => "✗ ", _ => "✓ " };
+                        let mark = match (&s.kind, s.status) { (Kind::Action(_), _) => "", (Kind::Section { .. }, _) => "§ ", (_, Status::Failed) => "✗ ", _ => "✓ " };
                         let _ = writeln!(o, "{mark}{}", xml(&s.name));
                     }
                     o.push_str("</system-out>\n");
@@ -598,6 +662,7 @@ fn test_json(o: &mut String, t: &Test) {
                     o.push_str("\"craft_ui.kind\":\"check\"");
                     if let Some(f) = found { o.push_str(",\"craft_ui.found\":"); str(o, f) }
                 }
+                Kind::Section { level } => { let _ = write!(o, "\"craft_ui.kind\":\"section\",\"craft_ui.level\":{level}"); }
             }
             o.push_str("}}");
         }

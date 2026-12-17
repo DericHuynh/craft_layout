@@ -6,8 +6,8 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{Edge, IconName};
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, Side, s, see};
-use alloc::vec;
+use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, bool_arg};
+
 
 /// What the last action did, under the canvas.
 fn said<'b>(text: impl Fn(&rx::Ctx<'b>) -> M + 'b) -> rx::Element<'b> {
@@ -16,7 +16,7 @@ fn said<'b>(text: impl Fn(&rx::Ctx<'b>) -> M + 'b) -> rx::Element<'b> {
 
 pub(super) const DIALOG: Spec = Spec {
     group: Group::Overlays, title: M::DialogStory, name: "Dialog", key: "dialog modal window", icon: IconName::Square, about: M::DialogAbout,
-    parts: dialog, cases: DIALOG_CASES,
+    parts: dialog,
 };
 
 fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -41,34 +41,9 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(centered, Arg::Centered)] }
 }
 
-const DIALOG_CASES: &[Case] = &[
-    Case { name: "Edit and save", steps: || vec![
-        s("click:Edit profile", "Open the dialog").check(C::shows("Profile")).check(C::focused("@Display name")),
-        s("key:End", "Go to the end of the name"),
-        s("type: Lovelace", "Type more of it"),
-        s("click:Save", "Save").check(C::hides("Profile")).check(C::text("#Ids::Value", "Saved: Ada Lovelace")),
-    ] },
-    Case { name: "Escape and Cancel close it", steps: || vec![
-        s("click:Edit profile", "Open the dialog").check(C::shows("Profile")),
-        s("key:Escape", "Escape closes it").check(C::hides("Profile")),
-        s("click:Edit profile", "Open it again").check(C::shows("Profile")),
-        s("click:Cancel", "Cancel closes it too").check(C::hides("Profile")).check(C::text("#Ids::Value", "Chosen: nothing")),
-    ] },
-    Case { name: "Near the top, or centered", steps: || [
-        vec![
-            s("click:Edit profile", "Open the dialog").check(C::near("@Profile", Side::Top)),
-            s("key:Escape", "Close it").check(C::hides("Profile")),
-            s("click:#Arg::Centered", "Center it").check(C::checked("#Arg::Centered", true)),
-            s("click:Edit profile", "Open it again").check(C::near("@Profile", Side::Middle)),
-            s("key:Escape", "Close it").check(C::hides("Profile")),
-        ],
-        code_says(&[".centered()"]),
-    ].concat() },
-];
-
 pub(super) const ALERT_DIALOG: Spec = Spec {
     group: Group::Overlays, title: M::AlertDialogStory, name: "Alert dialog", key: "alert dialog confirm destructive", icon: IconName::TriangleAlert, about: M::AlertDialogAbout,
-    parts: alert_dialog, cases: ALERT_DIALOG_CASES,
+    parts: alert_dialog,
 };
 
 fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -89,30 +64,9 @@ fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(danger, Arg::Danger)] }
 }
 
-const ALERT_DIALOG_CASES: &[Case] = &[
-    Case { name: "Cancel", steps: || vec![
-        s("click:Delete project", "Ask to delete").check(C::shows("Delete this project?")),
-        s("click:Cancel", "Cancel").check(C::hides("Delete this project?")).check(C::text("#Ids::Value", "Not deleted")),
-    ] },
-    Case { name: "Confirm", steps: || vec![
-        s("click:Delete project", "Ask to delete").check(C::shows("Delete this project?")),
-        s("click:Delete", "Confirm").check(C::hides("Delete this project?")).check(C::text("#Ids::Value", "Deleted")),
-    ] },
-    Case { name: "Danger, or not", steps: || [
-        vec![
-            s("click:Delete project", "Ask to delete").check(C::painted("@Delete", ColorToken::Danger)),
-            s("key:Escape", "Close it").check(C::hides("Delete this project?")),
-            s("click:#Arg::Danger", "Not a dangerous action").check(C::checked("#Arg::Danger", false)),
-            s("click:Delete project", "Ask again").check(C::unpainted("@Delete", ColorToken::Danger)),
-            s("key:Escape", "Close it").check(C::hides("Delete this project?")),
-        ],
-        code_says(&[".ok_text(\"Delete\")\n"]),
-    ].concat() },
-];
-
 pub(super) const POPOVER: Spec = Spec {
     group: Group::Overlays, title: M::PopoverStory, name: "Popover", key: "popover popup panel", icon: IconName::Filter, about: M::PopoverAbout,
-    parts: popover, cases: POPOVER_CASES,
+    parts: popover,
 };
 
 fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -126,17 +80,9 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const POPOVER_CASES: &[Case] = &[
-    Case { name: "Open, use and close", steps: || vec![
-        s("click:Filters", "Open it").check(C::shows("Only unread")),
-        s("click:Only unread", "Use what it holds").check(C::checked("Only unread", true)).check(C::shows("Only unread")),
-        s("key:Escape", "Escape closes it").check(C::hides("Only unread")).check(C::text("#Ids::Value", "on")),
-    ] },
-];
-
 pub(super) const TOOLTIP: Spec = Spec {
     group: Group::Overlays, title: M::TooltipStory, name: "Tooltip", key: "tooltip hint", icon: IconName::Info, about: M::TooltipAbout,
-    parts: tooltip, cases: TOOLTIP_CASES,
+    parts: tooltip,
 };
 
 fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -145,17 +91,9 @@ fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const TOOLTIP_CASES: &[Case] = &[
-    Case { name: "Shown after a rest", steps: || vec![
-        s("hover:Copy link", "Rest the pointer on the button"),
-        see("After a moment, its hint shows").check(C::shows("Copies the page's address")),
-        s("hover:#Ids::Panel", "Move away").check(C::hides("Copies the page's address")),
-    ] },
-];
-
 pub(super) const HOVER_CARD: Spec = Spec {
     group: Group::Overlays, title: M::HoverCardStory, name: "Hover card", key: "hover card preview profile", icon: IconName::User, about: M::HoverCardAbout,
-    parts: hover_card, cases: HOVER_CARD_CASES,
+    parts: hover_card,
 };
 
 fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -165,17 +103,9 @@ fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const HOVER_CARD_CASES: &[Case] = &[
-    Case { name: "Shown after a rest", steps: || vec![
-        s("hover:#Ids::Subject", "Rest the pointer on the name"),
-        see("After a moment, the card shows").check(C::shows("Wrote the first program, in 1843.")),
-        s("hover:#Ids::Panel", "Move away").check(C::hides("Wrote the first program, in 1843.")),
-    ] },
-];
-
 pub(super) const SHEET: Spec = Spec {
     group: Group::Overlays, title: M::SheetStory, name: "Sheet", key: "sheet drawer panel slide", icon: IconName::PanelRight, about: M::SheetAbout,
-    parts: sheet, cases: SHEET_CASES,
+    parts: sheet,
 };
 
 fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -190,32 +120,9 @@ fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge])] }
 }
 
-const SHEET_CASES: &[Case] = &[
-    Case { name: "Open and close", steps: || vec![
-        s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::shows("Two items, ready to order.")).check(C::near("@Your cart", Side::Right)),
-        s("key:Escape", "Escape closes it").check(C::hides("Two items, ready to order.")),
-    ] },
-    Case { name: "From another edge", steps: || [
-        vec![
-            s("click:Bottom", "Slide it up from the bottom").check(C::selected("Bottom")),
-            s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::near("@Your cart", Side::Bottom)),
-            s("key:Escape", "Close it").check(C::hides("Your cart")),
-        ],
-        code_says(&["Edge::Bottom"]),
-    ].concat() },
-    Case { name: "From the left", steps: || [
-        vec![
-            s("click:Left", "Slide it in from the left").check(C::selected("Left")),
-            s("click:Show cart", "Open the sheet").check(C::near("@Your cart", Side::Left)),
-            s("key:Escape", "Close it").check(C::hides("Your cart")),
-        ],
-        code_says(&["Edge::Left"]),
-    ].concat() },
-];
-
 pub(super) const CONTEXT_MENU: Spec = Spec {
     group: Group::Overlays, title: M::ContextMenuStory, name: "Context menu", key: "context menu right click", icon: IconName::EllipsisVertical, about: M::ContextMenuAbout,
-    parts: context_menu, cases: CONTEXT_MENU_CASES,
+    parts: context_menu,
 };
 
 fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -231,20 +138,9 @@ fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const CONTEXT_MENU_CASES: &[Case] = &[
-    Case { name: "Right-click and choose", steps: || vec![
-        s("right-click:Right-click this card", "Right-click the card").check(C::shows("Duplicate")),
-        s("click:Duplicate", "Choose an item").check(C::hides("Rename")).check(C::text("#Ids::Value", "Chosen: Duplicate")),
-    ] },
-    Case { name: "Escape closes it", steps: || vec![
-        s("right-click:Right-click this card", "Right-click the card").check(C::shows("Rename")),
-        s("key:Escape", "Escape closes it").check(C::hides("Rename")).check(C::text("#Ids::Value", "Chosen: nothing")),
-    ] },
-];
-
 pub(super) const COMMAND: Spec = Spec {
     group: Group::Overlays, title: M::CommandStory, name: "Command palette", key: "command palette search actions", icon: IconName::Terminal, about: M::CommandAbout,
-    parts: command, cases: COMMAND_CASES,
+    parts: command,
 };
 
 fn command<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -261,14 +157,3 @@ fn command<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const COMMAND_CASES: &[Case] = &[
-    Case { name: "Search and run", steps: || vec![
-        s("click:Search commands", "Open the palette").check(C::shows("Open recent")),
-        s("type:theme", "Type part of a command").check(C::shows("Toggle theme")).check(C::hides("New file")),
-        s("key:Enter", "Run the first match").check(C::text("#Ids::Value", "Ran: Toggle theme")).check(C::hides("Toggle theme")),
-    ] },
-    Case { name: "Escape closes it", steps: || vec![
-        s("click:Search commands", "Open the palette").check(C::shows("New file")),
-        s("key:Escape", "Escape closes it").check(C::hides("New file")).check(C::text("#Ids::Value", "Ran: nothing")),
-    ] },
-];

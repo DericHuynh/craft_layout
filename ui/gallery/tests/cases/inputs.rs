@@ -1,0 +1,827 @@
+//! The Inputs stories' tests: each opens its story on a desktop and a
+//! phone and plays its steps there (`craft_ui_gallery::testing::play`).
+
+use craft_ui_gallery::testing::*;
+
+mod switch {
+    use super::*;
+
+    /// Press and Space
+    #[test]
+    fn press_and_space() {
+        play(Story::Switch, vec![
+            see("It starts on").check(C::checked("Wi-Fi", true)),
+            s("click:#Ids::Subject", "Turn it off").check(C::checked("Wi-Fi", false)),
+            s("key:Space", "Space turns it back on").check(C::checked("Wi-Fi", true)),
+        ]);
+    }
+
+    /// From the control
+    #[test]
+    fn from_the_control() {
+        play(Story::Switch, [
+            vec![s("click:#Arg::Checked", "Turn the control off").check(C::checked("#Arg::Checked", false)).check(C::checked("Wi-Fi", false))],
+            code_says(&["cx.input(false)"]),
+        ].concat());
+    }
+}
+
+mod checkbox {
+    use super::*;
+
+    /// Press and Space
+    #[test]
+    fn press_and_space() {
+        play(Story::Checkbox, vec![
+            see("It starts unchecked").check(C::checked("I agree to the terms", false)),
+            s("click:I agree to the terms", "Press its label").check(C::checked("I agree to the terms", true)),
+            s("key:Space", "Space unchecks it").check(C::checked("I agree to the terms", false)),
+        ]);
+    }
+
+    /// Mixed
+    #[test]
+    fn mixed() {
+        play(Story::Checkbox, [
+            vec![s("click:#Arg::Mixed", "Show it mixed").check(C::checked("#Arg::Mixed", true))],
+            code_says(&[".indeterminate("]),
+        ].concat());
+    }
+}
+
+mod slider {
+    use super::*;
+
+    /// Pointer and keys
+    #[test]
+    fn pointer_and_keys() {
+        play(Story::Slider, vec![
+            see("It starts at 40").check(C::shows("40 of 100")),
+            s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
+            s("key:Right", "The arrow key steps it").check(C::shows("51 of 100")),
+            s("key:End", "End goes to the most").check(C::shows("100 of 100")),
+            s("key:Home", "Home goes to the least").check(C::shows("0 of 100")),
+        ]);
+    }
+
+    /// Step
+    #[test]
+    fn step() {
+        play(Story::Slider, [
+            vec![
+                s("click:10%", "Step by ten").check(C::selected("10%")),
+                s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
+                s("key:Right", "The arrow key steps ten").check(C::shows("60 of 100")),
+            ],
+            code_says(&[".step(10.0)"]),
+        ].concat());
+    }
+
+    /// Quarters
+    #[test]
+    fn quarters() {
+        play(Story::Slider, [
+            vec![
+                s("click:25%", "Step by quarters").check(C::selected("25%")),
+                s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
+                s("key:Right", "The arrow key steps a quarter").check(C::shows("75 of 100")).check(C::value("Volume", 75.0)),
+            ],
+            code_says(&[".step(25.0)"]),
+        ].concat());
+    }
+
+    /// Its value beside it
+    #[test]
+    fn its_value_beside_it() {
+        play(Story::Slider, [
+            vec![s("click:#Arg::ShowValue", "Show the value").check(C::shows("40"))],
+            code_says(&[".show_value()"]),
+        ].concat());
+    }
+}
+
+mod rating {
+    use super::*;
+
+    /// Keys
+    #[test]
+    fn keys() {
+        play(Story::Rating, vec![
+            see("Three stars of five").check(C::shows("3 of 5")),
+            s("click:#Ids::Subject", "Press a star").check(C::focused("#Ids::Subject")),
+            s("key:End", "End gives every star").check(C::shows("5 of 5")),
+            s("key:Left", "The arrow key takes one away").check(C::shows("4 of 5")),
+            s("key:Right", "And adds it back").check(C::shows("5 of 5")),
+        ]);
+    }
+
+    /// More stars
+    #[test]
+    fn more_stars() {
+        play(Story::Rating, [
+            vec![
+                s("click:#Arg::Stars", "Take the stars slider"),
+                s("key:End", "As many as it goes").check(C::shows("3 of 10")),
+            ],
+            code_says(&[".max(10)"]),
+        ].concat());
+    }
+}
+
+mod text_field {
+    use super::*;
+
+    /// Type and delete
+    #[test]
+    fn type_and_delete() {
+        play(Story::TextField, vec![
+            s("click:#Ids::Subject", "Focus the field").check(C::focused("#Ids::Subject")),
+            s("type:ada@example.com", "Type an address").check(C::shows("ada@example.com")),
+            s("key:Backspace", "Delete a letter").check(C::shows("ada@example.co")),
+            s("key:Home", "Go to the start"),
+            s("key:Delete", "Delete forward").check(C::shows("da@example.co")),
+            s("key:shift-End", "Select the rest"),
+            s("key:Backspace", "Delete it all").check(C::shows("you@example.com")),
+        ]);
+    }
+
+    /// Placeholder
+    #[test]
+    fn placeholder() {
+        play(Story::TextField, [
+            vec![
+                s("click:#Arg::Placeholder", "Put the caret in the placeholder").check(C::focused("#Arg::Placeholder")),
+                s("key:End", "Go to its end"),
+                s("key:shift-Home", "Select all of it"),
+                s("type:name@work.com", "Type a new one").check(C::text("#Arg::Placeholder", "name@work.com")),
+            ],
+            code_says(&[".placeholder(\"name@work.com\")"]),
+        ].concat());
+    }
+
+    /// Read only
+    #[test]
+    fn read_only() {
+        play(Story::TextField, [
+            vec![
+                s("click:#Ids::Subject", "Press the field"),
+                s("type:ada", "Type a name").check(C::shows("ada")),
+                s("click:#Arg::ReadOnly", "Make it read-only").check(C::checked("#Arg::ReadOnly", true)),
+                s("click:#Ids::Subject", "Press the field"),
+                s("type:xyz", "Typing changes nothing").check(C::shows("ada")).check(C::hides("adaxyz")),
+                s("click:#Arg::ReadOnly", "Unlock it: the same field, its text kept").check(C::checked("#Arg::ReadOnly", false)),
+                s("click:#Ids::Subject", "Press the field"),
+                s("key:End", "To the end"),
+                s("type:!", "It takes edits again").check(C::shows("ada!")),
+            ],
+            code_says(&["let locked = cx.input(false);", ".read_only_with(move |cx| cx[locked])"]),
+        ].concat());
+    }
+
+    /// Prefix and suffix
+    #[test]
+    fn prefix_and_suffix() {
+        play(Story::TextField, [
+            vec![
+                s("click:#Arg::Affixes", "An icon before, a domain after").check(C::shows(".com")),
+                s("click:#Ids::Subject", "Press the field"),
+                s("type:ada", "What is typed goes between them").check(C::shows("ada")),
+            ],
+            code_says(&[".prefix(", ".suffix("]),
+        ].concat());
+    }
+
+    /// Several lines
+    #[test]
+    fn several_lines() {
+        play(Story::TextField, [
+            vec![
+                s("click:#Arg::Multiline", "Make it a text area, four lines tall").check(C::checked("#Arg::Multiline", true)),
+                s("click:#Ids::Subject", "Press the field"),
+                s("type:First line", "Type a line"),
+                s("key:Enter", "Enter starts a new line, not a submit"),
+                s("type:Second line", "Type another").check(C::contains("#Ids::Subject", "First line\nSecond line")),
+            ],
+            code_says(&[".multiline(4)"]),
+        ].concat());
+    }
+
+    /// Tab types a tab
+    #[test]
+    fn tab_types_a_tab() {
+        play(Story::TextField, [
+            vec![
+                s("click:#Arg::Multiline", "Make it a text area").check(C::checked("#Arg::Multiline", true)),
+                s("click:#Arg::TabTypes", "Let Tab type").check(C::checked("#Arg::TabTypes", true)),
+                s("click:#Ids::Subject", "Press the field"),
+                s("type:name", "Type a word"),
+                s("key:Tab", "Tab types a tab, and the focus stays").check(C::focused("#Ids::Subject")),
+                s("type:value", "Type another").check(C::contains("#Ids::Subject", "name\tvalue")),
+            ],
+            code_says(&[".multiline(4)", ".tab_types()"]),
+        ].concat());
+    }
+}
+
+mod combobox {
+    use super::*;
+
+    /// Type to filter and choose
+    #[test]
+    fn type_to_filter_and_choose() {
+        play(Story::Combobox, vec![
+            see("Nothing is chosen").check(C::text("#Ids::Value", "Chosen: nothing")).check(C::expanded("Language", false)),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:ru", "Type part of a name").check(C::expanded("Language", true)).check(C::shows("Rust")).check(C::shows("Ruby")).check(C::hides("Python")).check(C::selected("Rust")),
+            s("key:Down", "Move to the next match").check(C::selected("Ruby")),
+            s("key:Enter", "Choose it").check(C::text("#Ids::Value", "Chosen: Ruby")).check(C::expanded("Language", false)),
+        ]);
+    }
+
+    /// Arrow keys open the whole list
+    #[test]
+    fn arrow_keys_open_the_whole_list() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Down", "Down opens the list").check(C::expanded("Language", true)).check(C::shows("TypeScript")).check(C::selected("Rust")),
+            s("key:Up", "Up wraps to the last").check(C::selected("TypeScript")),
+            s("key:Enter", "Choose it").check(C::text("#Ids::Value", "Chosen: TypeScript")),
+            s("key:Backspace", "Typing clears the choice").check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
+    /// A press on an option
+    #[test]
+    fn a_press_on_an_option() {
+        play(Story::Combobox, vec![
+            s("click:@Show options", "Open the list").check(C::expanded("Language", true)),
+            s("click:Haskell", "Press an option").check(C::text("#Ids::Value", "Chosen: Haskell")).check(C::expanded("Language", false)),
+        ]);
+    }
+
+    /// Escape, then leave with no match
+    #[test]
+    fn escape_then_leave_with_no_match() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:zz", "Type what matches nothing").check(C::shows("No matches")),
+            s("key:Escape", "Escape closes the list").check(C::expanded("Language", false)),
+            s("key:Tab", "Tab out of the field").check(C::hides("zz")).check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
+    /// An exact name on leaving
+    #[test]
+    fn an_exact_name_on_leaving() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:python", "Type a whole name in lower case"),
+            s("key:Tab", "Tab out of the field").check(C::text("#Ids::Value", "Chosen: Python")),
+        ]);
+    }
+
+    /// Create
+    #[test]
+    fn create() {
+        play(Story::Combobox, [
+            vec![
+                s("click:Create", "Make unmatched text create an option").check(C::selected("Create")),
+                s("click:#Ids::Subject", "Focus the field"),
+                s("type:Zig", "Type a new language"),
+                s("key:Tab", "Tab out of the field").check(C::text("#Ids::Value", "Chosen: Zig")),
+                s("click:@Show options", "Open the list").check(C::shows("Zig")),
+                s("key:Escape", "Close it").check(C::expanded("Language", false)),
+            ],
+            code_says(&[".on_create("]),
+        ].concat());
+    }
+
+    /// Keep
+    #[test]
+    fn keep() {
+        play(Story::Combobox, vec![
+            s("click:Keep", "Keep unmatched text").check(C::selected("Keep")),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:Kotlin", "Type a language not listed"),
+            s("key:Tab", "Tab out of the field").check(C::shows("Kotlin")).check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
+    /// Disabled
+    #[test]
+    fn disabled() {
+        play(Story::Combobox, vec![
+            s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
+            s("click:#Ids::Subject", "Press the field"),
+            s("key:Down", "Down does nothing").check(C::expanded("Language", false)),
+        ]);
+    }
+}
+
+mod label {
+    use super::*;
+
+    /// A press focuses the field
+    #[test]
+    fn a_press_focuses_the_field() {
+        play(Story::Label, vec![
+            see("Marked required").check(C::shows("@required")),
+            s("click:#Ids::Subject", "Press the label").check(C::focused("#Ids::Value")),
+        ]);
+    }
+
+    /// Not required
+    #[test]
+    fn not_required() {
+        play(Story::Label, [
+            vec![s("click:#Arg::Required", "Make it optional").check(C::hides("@required"))],
+            code_says(&["Label::new(\"Email\")\n"]),
+        ].concat());
+    }
+
+    /// Disabled
+    #[test]
+    fn disabled() {
+        play(Story::Label, [
+            vec![
+                s("click:#Arg::Disabled", "Disable the field and its label").check(C::checked("#Arg::Disabled", true)),
+            ],
+            code_says(&[".disabled(|_| true)"]),
+        ].concat());
+    }
+}
+
+mod field {
+    use super::*;
+
+    /// An error until it is filled
+    #[test]
+    fn an_error_until_it_is_filled() {
+        play(Story::Field, vec![
+            see("Empty, it says what is wrong").check(C::shows("Say what to call you")),
+            s("click:Display name", "A press on the label focuses the field").check(C::focused("#Ids::Subject")),
+            s("type:Ada", "Give a name").check(C::hides("Say what to call you")),
+            s("key:shift-Home", "Select it"),
+            s("key:Backspace", "Delete it: the error is back").check(C::shows("Say what to call you")),
+        ]);
+    }
+
+    /// Label beside
+    #[test]
+    fn label_beside() {
+        play(Story::Field, [
+            vec![s("click:#Arg::Beside", "Put the label beside the field").check(C::checked("#Arg::Beside", true))],
+            code_says(&[".beside()"]),
+        ].concat());
+    }
+
+    /// No checks
+    #[test]
+    fn no_checks() {
+        play(Story::Field, [
+            vec![
+                s("click:#Arg::Error", "Stop checking the value").check(C::hides("Say what to call you")),
+                s("click:#Arg::Required", "Make it optional"),
+            ],
+            code_says(&["you work with.\")"]),
+        ].concat());
+    }
+}
+
+mod radio_group {
+    use super::*;
+
+    /// Arrows pass over what can't be chosen
+    #[test]
+    fn arrows_pass_over_what_cant_be_chosen() {
+        play(Story::RadioGroup, vec![
+            see("Free is chosen").check(C::checked("Free", true)),
+            s("click:Team", "Team can't be chosen").check(C::checked("Free", true)),
+            s("click:Free", "Back on Free"),
+            s("key:Down", "Down goes past Team").check(C::checked("Enterprise", true)).check(C::text("#Ids::Value", "Chosen: Enterprise")),
+            s("key:Up", "Up comes back past it").check(C::checked("Free", true)),
+        ]);
+    }
+
+    /// Every option
+    #[test]
+    fn every_option() {
+        play(Story::RadioGroup, vec![
+            s("click:#Arg::Disabled", "Let Team be chosen"),
+            s("click:Team", "Choose Team").check(C::checked("Team", true)),
+        ]);
+    }
+}
+
+mod fieldset {
+    use super::*;
+
+    /// An error for the group
+    #[test]
+    fn an_error_for_the_group() {
+        play(Story::Fieldset, vec![
+            see("One way is chosen").check(C::hides("Choose at least one")),
+            s("click:Email", "Turn off the last one").check(C::checked("Email", false)).check(C::shows("Choose at least one")),
+            s("click:Text message", "Choose another").check(C::hides("Choose at least one")),
+        ]);
+    }
+
+    /// Disabled together
+    #[test]
+    fn disabled_together() {
+        play(Story::Fieldset, [
+            vec![
+                s("click:#Arg::Disabled", "Disable the fieldset"),
+                s("click:Email", "Its boxes don't change").check(C::checked("Email", true)),
+            ],
+            code_says(&[".disabled(|_| true)"]),
+        ].concat());
+    }
+}
+
+mod calendar {
+    use super::*;
+
+    /// Pick a day
+    #[test]
+    fn pick_a_day() {
+        play(Story::Calendar, vec![
+            see("It opens on today's month").check(C::shows("September 2026")).check(C::text("#Ids::Value", "Showing September 2026, turned 0 times")),
+            s("click:24", "Pick the 24th").check(C::contains("#Ids::Subject", "24")),
+        ]);
+    }
+
+    /// From the keyboard
+    #[test]
+    fn from_the_keyboard() {
+        play(Story::Calendar, vec![
+            s("click:24", "Pick the 24th"),
+            s("key:Right", "On a day"),
+            s("key:Enter", "Pick it").check(C::contains("#Ids::Subject", "25")),
+        ]);
+    }
+
+    /// The month it shows
+    #[test]
+    fn the_month_it_shows() {
+        play(Story::Calendar, [
+            vec![
+                s("click:@Next", "Turn to the next month").check(C::shows("October 2026")).check(C::text("#Ids::Value", "Showing October 2026, turned 1 times")),
+                s("click:@Next", "And the next").check(C::text("#Ids::Value", "Showing November 2026, turned 2 times")),
+                s("click:Today", "The app turns it back").check(C::shows("September 2026")).check(C::text("#Ids::Value", "Showing September 2026, turned 3 times")),
+                s("click:@Previous", "Back a month").check(C::text("#Ids::Value", "Showing August 2026, turned 4 times")),
+            ],
+            code_says(&[".visible_month(month)", ".on_month_change("]),
+        ].concat());
+    }
+
+    /// Weeks from Sunday
+    #[test]
+    fn weeks_from_sunday() {
+        play(Story::Calendar, [
+            vec![s("click:Week from Sunday", "Start the weeks on Sunday").check(C::selected("Week from Sunday"))],
+            code_says(&["Weekday::Sunday"]),
+        ].concat());
+    }
+}
+
+mod select {
+    use super::*;
+
+    /// Open and choose
+    #[test]
+    fn open_and_choose() {
+        play(Story::Select, vec![
+            see("Nothing is chosen").check(C::text("#Ids::Value", "Chosen: nothing")).check(C::expanded("Language", false)),
+            s("click:#Ids::Subject", "Open it").check(C::expanded("Language", true)).check(C::shows("Haskell")),
+            s("click:Go", "Choose an option").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("Language", false)),
+        ]);
+    }
+
+    /// Clear the choice
+    #[test]
+    fn clear_the_choice() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::Clearable", "Let it be cleared").check(C::checked("#Arg::Clearable", true)),
+                s("click:#Ids::Subject", "Open it"),
+                s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
+                s("click:@Clear", "Clear it").check(C::text("#Ids::Value", "Chosen: nothing")),
+            ],
+            code_says(&[".clearable()"]),
+        ].concat());
+    }
+
+    /// Type a letter to choose
+    #[test]
+    fn type_a_letter_to_choose() {
+        play(Story::Select, vec![
+            s("click:#Ids::Subject", "Open it"),
+            s("click:Go", "Choose Go; the list closes, the select keeps the focus").check(C::text("#Ids::Value", "Chosen: Go")),
+            s("key:h", "Closed, a letter chooses the option it starts").check(C::text("#Ids::Value", "Chosen: Haskell")).check(C::expanded("Language", false)),
+            s("key:r", "R: Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("key:r", "R again: the next that starts with it").check(C::text("#Ids::Value", "Chosen: Ruby")),
+            s("key:Enter", "Open it").check(C::expanded("Language", true)),
+            s("key:p", "Open, a letter moves to the option it starts"),
+            s("key:Enter", "Enter chooses it").check(C::text("#Ids::Value", "Chosen: Python")),
+        ]);
+    }
+
+    /// Backspace clears it
+    #[test]
+    fn backspace_clears_it() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::Clearable", "Let it be cleared").check(C::checked("#Arg::Clearable", true)),
+                s("click:#Ids::Subject", "Open it"),
+                s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
+                s("key:Backspace", "Backspace on the select clears it").check(C::text("#Ids::Value", "Chosen: nothing")),
+                s("key:t", "A letter chooses again").check(C::text("#Ids::Value", "Chosen: TypeScript")),
+                s("key:Delete", "And Delete clears it too").check(C::text("#Ids::Value", "Chosen: nothing")),
+            ],
+            code_says(&[".clearable()"]),
+        ].concat());
+    }
+
+    /// Search the options
+    #[test]
+    fn search_the_options() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::Searchable", "Let it be searched").check(C::checked("#Arg::Searchable", true)),
+                s("click:#Ids::Subject", "Open it").check(C::shows("Go")),
+                s("type:has", "Type part of a name").check(C::shows("Haskell")).check(C::hides("Go")),
+                s("key:Enter", "Choose the match").check(C::text("#Ids::Value", "Chosen: Haskell")),
+            ],
+            code_says(&[".searchable(true)"]),
+        ].concat());
+    }
+
+    /// Disabled
+    #[test]
+    fn disabled() {
+        play(Story::Select, vec![
+            s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
+            s("click:#Ids::Subject", "A press does nothing").check(C::expanded("Language", false)),
+        ]);
+    }
+}
+
+mod number_input {
+    use super::*;
+
+    /// Type a number
+    #[test]
+    fn type_a_number() {
+        play(Story::NumberInput, vec![
+            see("It shows its value the region's way").check(C::text("#Ids::Value", "Chosen: 12.5")).check(C::shows("12.50")),
+            s("click:@Amount", "Put the caret in it"),
+            s("key:shift-Home", "Select what it holds"),
+            s("type:42", "Type a number").check(C::text("#Ids::Value", "Chosen: 42")),
+            s("key:Tab", "Leave it").check(C::shows("42.00")),
+        ]);
+    }
+
+    /// Letters are not numbers
+    #[test]
+    fn letters_are_not_numbers() {
+        play(Story::NumberInput, vec![
+            s("click:@Amount", "Put the caret in it"),
+            s("key:shift-Home", "Select what it holds"),
+            s("type:7x", "Type a digit and a letter: the value stays").check(C::text("#Ids::Value", "Chosen: 12.5")),
+            s("key:Backspace", "Take the letter back").check(C::text("#Ids::Value", "Chosen: 7")),
+        ]);
+    }
+}
+
+mod otp_input {
+    use super::*;
+
+    /// Type the digits
+    #[test]
+    fn type_the_digits() {
+        play(Story::OtpInput, vec![
+            s("click:#Ids::Subject", "Focus it"),
+            s("type:12", "Type two digits").check(C::text("#Ids::Value", "Chosen: 12")),
+            s("key:Backspace", "Take one back").check(C::text("#Ids::Value", "Chosen: 1")),
+            s("type:a345", "A letter is dropped, and it stops at four").check(C::text("#Ids::Value", "Chosen: 1345")),
+        ]);
+    }
+
+    /// Masked
+    #[test]
+    fn masked() {
+        play(Story::OtpInput, [
+            vec![
+                s("click:#Arg::Masked", "Hide the digits").check(C::checked("#Arg::Masked", true)),
+                s("click:#Ids::Subject", "Focus it"),
+                s("type:9", "Type a digit").check(C::text("#Ids::Value", "Chosen: 9")).check(C::shows("•")),
+            ],
+            code_says(&[".masked()"]),
+        ].concat());
+    }
+}
+
+mod time_field {
+    use super::*;
+
+    /// Type a time
+    #[test]
+    fn type_a_time() {
+        play(Story::TimeField, vec![
+            see("No time yet").check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("click:@Hour", "Go to the hours").check(C::focused("@Hour")),
+            s("type:1430", "Type the hours and minutes").check(C::text("#Ids::Value", "Chosen: 14:30:00")),
+            s("key:Up", "Step the minutes up").check(C::text("#Ids::Value", "Chosen: 14:31:00")),
+        ]);
+    }
+
+    /// Seconds
+    #[test]
+    fn seconds() {
+        play(Story::TimeField, [
+            vec![
+                s("click:Seconds", "Show the seconds").check(C::selected("Seconds")),
+                s("click:@Hour", "Go to the hours"),
+                s("type:0915", "Type the hours and minutes").check(C::focused("@Second")),
+                s("type:45", "And the seconds").check(C::text("#Ids::Value", "Chosen: 09:15:45")),
+            ],
+            code_says(&["TimePrecision::Second"]),
+        ].concat());
+    }
+}
+
+mod date_picker {
+    use super::*;
+
+    /// Pick a day
+    #[test]
+    fn pick_a_day() {
+        play(Story::DatePicker, vec![
+            see("Nothing is picked").check(C::shows("Pick a date")),
+            s("click:#Ids::Subject", "Open the calendar").check(C::shows("September 2026")),
+            s("click:@Monday, September 7, 2026", "Pick a day").check(C::shows("Sep 7, 2026")).check(C::hides("September 2026")),
+        ]);
+    }
+
+    /// Pick a range
+    #[test]
+    fn pick_a_range() {
+        play(Story::DatePicker, [
+            vec![
+                s("click:#Arg::Range", "Pick a range instead").check(C::checked("#Arg::Range", true)),
+                s("click:#Ids::Subject", "Open the calendar"),
+                s("click:@Monday, September 7, 2026", "Pick its start").check(C::shows("September 2026")),
+                s("click:@Friday, September 11, 2026", "And its end").check(C::shows("Sep 7, 2026 – Sep 11, 2026")).check(C::hides("September 2026")),
+            ],
+            code_says(&["DateRange"]),
+        ].concat());
+    }
+}
+
+mod color_picker {
+    use super::*;
+
+    /// Pick from the palette
+    #[test]
+    fn pick_from_the_palette() {
+        play(Story::ColorPicker, vec![
+            see("It starts red").check(C::text("#Ids::Value", "Chosen: #FF0000")),
+            s("click:@Pick a color", "Open it").check(C::shows("@Hex code")).check(C::shows("@Lightness")),
+            s("click:@#3B82F6", "Pick a color from the palette").check(C::text("#Ids::Value", "Chosen: #3B82F6")),
+        ]);
+    }
+
+    /// Type a hex code
+    #[test]
+    fn type_a_hex_code() {
+        play(Story::ColorPicker, vec![
+            s("click:@Pick a color", "Open it"),
+            s("click:@Hex code", "Go to the hex field"),
+            s("key:shift-Home", "Select it"),
+            s("type:#00ff00", "Type a code"),
+            s("key:Enter", "Commit it").check(C::text("#Ids::Value", "Chosen: #00FF00")),
+        ]);
+    }
+}
+
+mod list {
+    use super::*;
+
+    /// Choose and confirm
+    #[test]
+    fn choose_and_confirm() {
+        play(Story::List, vec![
+            see("Two sections").check(C::shows("Fruit")).check(C::shows("Vegetables")).check(C::text("#Ids::Value", "Nothing confirmed")),
+            s("click:Banana", "Choose one").check(C::selected("Banana")),
+            s("key:Down", "The arrows move the choice past a disabled one").check(C::selected("Carrot")),
+            s("key:Enter", "Enter confirms it").check(C::text("#Ids::Value", "Carrot")),
+        ]);
+    }
+
+    /// Search
+    #[test]
+    fn search() {
+        play(Story::List, vec![
+            s("click:#Ids::Subject / Part::Search", "Put the caret in the search"),
+            s("type:pe", "Type part of a name").check(C::shows("Pea")).check(C::hides("Banana")).check(C::hides("Apple")),
+            s("key:Backspace", "Take a letter back").check(C::shows("Apple")),
+        ]);
+    }
+
+    /// Without a search
+    #[test]
+    fn without_a_search() {
+        play(Story::List, [
+            vec![s("click:#Arg::Searchable", "Turn the search off").check(C::checked("#Arg::Searchable", false)).check(C::hides("#Ids::Subject / Part::Search"))],
+            code_says(&["List::labeled"]),
+        ].concat());
+    }
+
+    /// Check several
+    #[test]
+    fn check_several() {
+        play(Story::List, [
+            vec![
+                s("click:#Arg::Searchable", "No search, so Space checks").check(C::checked("#Arg::Searchable", false)),
+                s("click:#Arg::Checkboxes", "Check several").check(C::checked("#Arg::Checkboxes", true)).check(C::text("#Ids::Count", "0 checked")),
+                s("click:Apple", "Select Apple"),
+                s("key:Space", "Check it").check(C::text("#Ids::Count", "1 checked")),
+                s("key:Down", "Down to Banana"),
+                s("key:Space", "Check it too").check(C::text("#Ids::Count", "2 checked")),
+                s("key:Space", "Space again unchecks it").check(C::text("#Ids::Count", "1 checked")),
+            ],
+            code_says(&[".checked_items(checked)"]),
+        ].concat());
+    }
+}
+
+mod code_editor {
+    use super::*;
+
+    /// The status line follows the caret
+    #[test]
+    fn the_status_line_follows_the_caret() {
+        play(Story::CodeEditor, vec![
+            s("click:@Snippet", "Into the code").check(C::focused("@Snippet")),
+            s("key:ctrl-Home", "To the start").check(C::shows("Ln 1, Col 1")).check(C::shows("Rust")),
+            s("key:Down", "A line down").check(C::shows("Ln 2, Col 1")),
+            s("key:shift-End", "Select the line").check(C::shows("11 selected")),
+            s("key:shift-Down", "And the next").check(C::shows("2 lines, 24 characters selected")).check(C::shows("Ln 3, Col 13")),
+        ]);
+    }
+
+    /// Typing edits the code
+    #[test]
+    fn typing_edits_the_code() {
+        play(Story::CodeEditor, vec![
+            s("click:@Snippet", "Into the code"),
+            s("key:ctrl-End", "To the end").check(C::shows("Ln 8, Col 2")),
+            s("key:Enter", "A new line").check(C::shows("Ln 9, Col 1")),
+            s("type:// the end", "Add a comment").check(C::shows("Ln 9, Col 11")),
+            s("key:ctrl-z", "Undo it").check(C::shows("Ln 9, Col 1")),
+        ]);
+    }
+
+    /// Other languages
+    #[test]
+    fn other_languages() {
+        play(Story::CodeEditor, [
+            vec![
+                s("click:Python", "Python: the caret at the end").check(C::shows("Ln 6, Col 24")),
+                s("click:JSON", "JSON").check(C::shows("Ln 6, Col 2")),
+            ],
+            code_says(&[".language(Language::Json)"]),
+        ].concat());
+    }
+
+    /// Scrolling shows other lines
+    #[test]
+    fn scrolling_shows_other_lines() {
+        play(Story::CodeEditor, [
+            vec![
+                see("Nine rows show all eight lines").check(C::text("#Ids::Value", "Lines 1 to 8 of 8")),
+                s("click:4 rows", "Four rows tall").check(C::selected("4 rows")),
+                s("click:@Snippet", "Into the code"),
+                s("key:ctrl-Home", "To the start: the top rows").check(C::text("#Ids::Value", "Lines 1 to 4 of 8")),
+                s("key:ctrl-End", "To the end: it scrolls to the caret").check(C::text("#Ids::Value", "Lines 5 to 8 of 8")),
+                s("key:Up", "Up a line stays in view").check(C::text("#Ids::Value", "Lines 5 to 8 of 8")),
+            ],
+            code_says(&[".rows(4)", ".scroll_row(top)"]),
+        ].concat());
+    }
+
+    /// Read only
+    #[test]
+    fn read_only() {
+        play(Story::CodeEditor, [
+            vec![
+                s("click:#Arg::ReadOnly", "Make it read only").check(C::checked("#Arg::ReadOnly", true)),
+                s("click:@Snippet", "Into the code"),
+                s("key:ctrl-End", "To the end").check(C::shows("Ln 8, Col 2")),
+                s("type:xyz", "Typing changes nothing").check(C::shows("Ln 8, Col 2")),
+            ],
+            code_says(&[".read_only()"]),
+        ].concat());
+    }
+}

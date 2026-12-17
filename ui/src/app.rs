@@ -16,9 +16,6 @@ use crate::paint::{Bounds, Scene, to_svg};
 
 crate::local::window_local! {
     static CLOCK: core::cell::Cell<f64> = core::cell::Cell::new(0.0);
-    /// A live script's step is being done (its input advances the clock
-    /// too: no step within a step).
-    static PLAYING: core::cell::Cell<bool> = core::cell::Cell::new(false);
     /// Work asked for with [`outside`], to run once the input is handled.
     static OUTSIDE: core::cell::RefCell<Vec<Box<dyn FnOnce() -> Box<dyn FnOnce()>>>> = core::cell::RefCell::new(Vec::new());
 }
@@ -604,9 +601,35 @@ impl Harness {
     /// element (a test's mistake).
     #[track_caller]
     fn sent(&mut self, input: crate::input::Input<'_>) -> &mut Self {
+        if let Err(error) = self.send_traced(input) { panic!("{error}"); }
+        self
+    }
+
+    /// Does `input` (none: only waits), then waits `settle_ms` for it to
+    /// take effect; recorded as one action, named by the input (`look`
+    /// without one), its frame the window settled.
+    pub(crate) fn settled_step(&mut self, input: Option<crate::input::Input<'_>>, settle_ms: f64) -> Result<(), String> {
+        let traced = crate::trace::recording();
+        let mark = if traced { self.mark() } else { Default::default() };
+        let did = input.as_ref().map_or_else(|| String::from("look"), |i| alloc::format!("{i}"));
+        let target = match (&input, traced) {
+            (Some(crate::input::Input::Click(t) | crate::input::Input::RightClick(t) | crate::input::Input::Hover(t) | crate::input::Input::Scroll(t, _)), true) => self.locate(t),
+            _ => None,
+        };
+        crate::trace::quietly(|| -> Result<(), String> {
+            if let Some(input) = input { crate::input::Host::send(self, input)?; }
+            self.advance(settle_ms);
+            Ok(())
+        })?;
+        if traced { self.traced(did, target, mark); }
+        Ok(())
+    }
+
+    /// Does `input` as [`Host::send`](crate::input::Host::send) does,
+    /// recorded while a trace is: what it did, where its target was
+    /// before, the frame after (a wait records itself in `advance`).
+    pub(crate) fn send_traced(&mut self, input: crate::input::Input<'_>) -> Result<(), String> {
         use crate::input::Input;
-        // Recorded: what it did, where its target was before, the frame after
-        // (a wait records itself in `advance`).
         let traced = crate::trace::recording() && !matches!(input, Input::Wait(_));
         let mark = if traced { self.mark() } else { Default::default() };
         let (did, target) = if traced {
@@ -617,9 +640,9 @@ impl Harness {
             };
             (alloc::format!("{input}"), target)
         } else { (String::new(), None) };
-        if let Err(error) = crate::input::Host::send(self, input) { panic!("{error}"); }
+        crate::input::Host::send(self, input)?;
         if traced { self.traced(did, target, mark); }
-        self
+        Ok(())
     }
 
     /// Resize the window.
@@ -636,8 +659,7 @@ impl Harness {
         if dirty || crate::rx::animating() || crate::events::flinging() || crate::rx::due() {
             return Wakeup::Frame;
         }
-        // A timer, or a live script's next step, whichever is first.
-        match [crate::tasks::next_timer(), crate::script::due()].into_iter().flatten().reduce(f64::min) {
+        match crate::tasks::next_timer() {
             Some(deadline) => Wakeup::At(deadline),
             None => Wakeup::Idle,
         }
@@ -660,13 +682,6 @@ impl Harness {
         crate::tasks::advance_time(end);
         CLOCK.with(|c| c.set(end));
         settle();
-        // A live script's turn (`script::play`): its steps act as the host's
-        // own input, between frames.
-        if crate::script::due().is_some_and(|at| at <= end) && !PLAYING.with(|p| p.replace(true)) {
-            crate::script::tick(self);
-            PLAYING.with(|p| p.set(false));
-            settle();
-        }
         self.traced(alloc::format!("wait {ms}ms"), None, mark);
         self.run_outside();
         self

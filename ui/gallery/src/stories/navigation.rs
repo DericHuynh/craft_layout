@@ -7,12 +7,12 @@ use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
 use alloc::string::String;
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, s, see};
-use alloc::vec;
+use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, bool_arg};
+
 
 pub(super) const STEPPER: Spec = Spec {
     group: Group::Navigation, title: M::Stepper, name: "Stepper", key: "stepper", icon: IconName::ChevronsRight, about: M::StepperAbout,
-    parts: stepper, cases: STEPPER_CASES,
+    parts: stepper,
 };
 
 fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -28,28 +28,9 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()), bool_arg(vertical, Arg::Vertical)] }
 }
 
-const STEPPER_CASES: &[Case] = &[
-    Case { name: "Steps", steps: || [
-        vec![
-            s("click:#Arg::Step", "Take the step slider"),
-            s("key:End", "Go to the last step"),
-        ],
-        code_says(&["cx.input(3)"]),
-        vec![
-            s("click:#Arg::Step", "Take the slider again"),
-            s("key:Home", "Back to the first step"),
-        ],
-        code_says(&["cx.input(0)"]),
-    ].concat() },
-    Case { name: "Vertical", steps: || [
-        vec![s("click:#Arg::Vertical", "Stack the steps").check(C::checked("#Arg::Vertical", true))],
-        code_says(&[".vertical()"]),
-    ].concat() },
-];
-
 pub(super) const BREADCRUMB: Spec = Spec {
     group: Group::Navigation, title: M::Breadcrumb, name: "Breadcrumb", key: "breadcrumb path trail", icon: IconName::ChevronRight, about: M::BreadcrumbAbout,
-    parts: breadcrumb, cases: BREADCRUMB_CASES,
+    parts: breadcrumb,
 };
 
 /// The separators, by the order of the separator control.
@@ -78,20 +59,9 @@ fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(separator, Arg::Separator, &[M::Chevron, M::Slash, M::Arrow, M::DotSep])] }
 }
 
-const BREADCRUMB_CASES: &[Case] = &[
-    Case { name: "Go back a step", steps: || vec![
-        s("click:Library", "Back to the library").check(C::text("#Ids::Subject", "Back to: Library")),
-        s("click:Home", "Back to the top").check(C::text("#Ids::Subject", "Back to: Home")),
-    ] },
-    Case { name: "Separator", steps: || [
-        vec![s("click:Slash", "Slashes between the steps").check(C::selected("Slash"))],
-        code_says(&["BreadcrumbSeparator::Slash"]),
-    ].concat() },
-];
-
 pub(super) const SIDEBAR: Spec = Spec {
     group: Group::Navigation, title: M::SidebarStory, name: "Sidebar", key: "sidebar navigation drawer rail", icon: IconName::PanelLeft, about: M::SidebarAbout,
-    parts: sidebar, cases: SIDEBAR_CASES,
+    parts: sidebar,
 };
 
 fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -131,33 +101,9 @@ fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(right, Arg::Edge), bool_arg(locked, Arg::Disabled)] }
 }
 
-const SIDEBAR_CASES: &[Case] = &[
-    Case { name: "Choose a page", steps: || vec![
-        see("Inbox is open").check(C::text("#Ids::Subject", "Inbox")),
-        s("click:@Sent", "Go to Sent").check(C::text("#Ids::Subject", "Sent")).check(C::selected("Sent")),
-    ] },
-    Case { name: "Collapse and open", steps: || vec![
-        // On a desktop it closes, then opens; on a phone, where it starts
-        // closed, the drawer opens and stays over the trigger.
-        s("click:@Toggle sidebar", "Collapse it (a phone: open the drawer)"),
-        s("click:@Toggle sidebar", "Open it again").check(C::expanded("Toggle sidebar", true)),
-    ] },
-    Case { name: "A disabled trigger", steps: || [
-        vec![
-            s("click:#Arg::Disabled", "Disable the trigger").check(C::checked("#Arg::Disabled", true)),
-            s("click:@Toggle sidebar", "A press flips nothing"),
-        ],
-        code_says(&[".disabled(move |cx| cx[locked])"]),
-    ].concat() },
-    Case { name: "Right edge", steps: || [
-        vec![s("click:#Arg::Edge", "Dock it to the right").check(C::checked("#Arg::Edge", true))],
-        code_says(&[".right()"]),
-    ].concat() },
-];
-
 pub(super) const PAGINATION: Spec = Spec {
     group: Group::Navigation, title: M::PaginationStory, name: "Pagination", key: "pagination pages pager", icon: IconName::ChevronsRight, about: M::PaginationAbout,
-    parts: pagination, cases: PAGINATION_CASES,
+    parts: pagination,
 };
 
 fn pagination<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -174,18 +120,9 @@ fn pagination<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(pages, Arg::Pages, &[M::Ten, M::Fifty]), bool_arg(compact, Arg::Compact)] }
 }
 
-const PAGINATION_CASES: &[Case] = &[
-    Case { name: "Next, previous and a page", steps: || vec![
-        see("On the first page").check(C::text("#Ids::Value", "Page 1")).check(C::selected("1")),
-        s("click:Next", "Go to the next").check(C::text("#Ids::Value", "Page 2")).check(C::selected("2")),
-        s("click:10", "Jump to the last").check(C::text("#Ids::Value", "Page 10")),
-        s("click:Previous", "Back one").check(C::text("#Ids::Value", "Page 9")),
-    ] },
-];
-
 pub(super) const LINK: Spec = Spec {
     group: Group::Navigation, title: M::LinkStory, name: "Link", key: "link anchor href", icon: IconName::ExternalLink, about: M::LinkAbout,
-    parts: link, cases: LINK_CASES,
+    parts: link,
 };
 
 fn link<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -198,15 +135,9 @@ fn link<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const LINK_CASES: &[Case] = &[
-    Case { name: "Follow it", steps: || vec![
-        s("click:Read the docs", "Follow the link").check(C::text("#Ids::Value", "Opened")),
-    ] },
-];
-
 pub(super) const MENU_BAR: Spec = Spec {
     group: Group::Navigation, title: M::MenuBarStory, name: "Menu bar", key: "menu bar menubar file edit", icon: IconName::Menu, about: M::MenuBarAbout,
-    parts: menu_bar, cases: MENU_BAR_CASES,
+    parts: menu_bar,
 };
 
 fn menu_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -222,21 +153,9 @@ fn menu_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const MENU_BAR_CASES: &[Case] = &[
-    Case { name: "Open a menu and choose", steps: || vec![
-        s("click:File", "Open the File menu").check(C::shows("Open")).check(C::expanded("File", true)),
-        s("click:Open", "Choose an item").check(C::text("#Ids::Value", "Chosen: Open")).check(C::hides("New")),
-    ] },
-    Case { name: "Move between menus", steps: || vec![
-        s("click:File", "Open the File menu").check(C::shows("New")),
-        s("key:Right", "Right opens the next menu").check(C::shows("Redo")).check(C::hides("New")),
-        s("key:Escape", "Escape closes it").check(C::hides("Redo")),
-    ] },
-];
-
 pub(super) const TREE: Spec = Spec {
     group: Group::Navigation, title: M::TreeStory, name: "Tree", key: "tree file explorer folders outline", icon: IconName::Folder, about: M::TreeAbout,
-    parts: tree, cases: TREE_CASES,
+    parts: tree,
 };
 
 fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -255,25 +174,9 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const TREE_CASES: &[Case] = &[
-    Case { name: "Open folders", steps: || vec![
-        see("Folders closed").check(C::expanded("src", false)).check(C::hides("main.rs")),
-        s("click:src", "Open a folder").check(C::expanded("src", true)).check(C::shows("main.rs")).check(C::selected("src")),
-        s("click:ui", "And one inside it").check(C::shows("view.rs")),
-        s("click:src", "Close the outer one").check(C::hides("main.rs")).check(C::hides("view.rs")),
-    ] },
-    Case { name: "Keys move and open", steps: || vec![
-        s("click:README.md", "Choose a file").check(C::selected("README.md")),
-        s("key:Enter", "Enter opens it").check(C::text("#Ids::Value", "Opened README.md")),
-        s("key:Home", "Home goes to the first").check(C::selected("src")),
-        s("key:Right", "Right opens a folder").check(C::expanded("src", true)),
-        s("key:Down", "Down goes into it").check(C::selected("main.rs")),
-    ] },
-];
-
 pub(super) const SETTINGS: Spec = Spec {
     group: Group::Navigation, title: M::SettingsStory, name: "Settings", key: "settings preferences pages search", icon: IconName::Settings, about: M::SettingsAbout,
-    parts: settings, cases: SETTINGS_CASES,
+    parts: settings,
 };
 
 fn settings<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -294,15 +197,3 @@ fn settings<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
-const SETTINGS_CASES: &[Case] = &[
-    Case { name: "Pages", steps: || vec![
-        see("The first page").check(C::text("#Ids::Value", "Page 1")).check(C::shows("@Notifications")),
-        s("click:@Appearance", "Go to another page").check(C::text("#Ids::Value", "Page 2")).check(C::shows("@Dark mode")),
-        s("click:#Ids::Control", "Its controls work").check(C::checked("Dark mode", true)),
-    ] },
-    Case { name: "Search every page", steps: || vec![
-        s("click:#Ids::Subject / Part::Search", "Put the caret in the search"),
-        s("type:night", "Search a keyword: its page shows only what matches").check(C::shows("@Dark mode")).check(C::hides("@Tight spacing")).check(C::text("#Ids::Value", "Page 2")),
-        s("key:Escape", "Escape clears it").check(C::shows("@Tight spacing")),
-    ] },
-];
