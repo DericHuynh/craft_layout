@@ -131,6 +131,43 @@ impl Role {
         )
     }
 
+    /// Whether a keyboard operates it, so it must take focus or say why not
+    /// (`Element::not_focusable`): a keystroke reaches only the focused
+    /// element. The audit's [`KeyboardFocus`](audit::Rule::KeyboardFocus)
+    /// rule asks it of every such node that is not disabled.
+    ///
+    /// Not on the list, on purpose: the items of a composite (tabs, menu
+    /// items, options, tree items), which arrow keys reach inside the one
+    /// tab stop their composite owns, so a tab stop on each would be the
+    /// mistake the ARIA authoring practices warn of; containers and
+    /// landmarks, which are read, not operated; and the separator, which is
+    /// a control (a splitter) only when it takes focus.
+    pub fn operated_by_keyboard(self) -> bool {
+        matches!(
+            self,
+            Role::Button | Role::Link | Role::Checkbox | Role::Switch | Role::Radio | Role::Slider | Role::SpinButton | Role::Combobox | Role::TextInput
+        )
+    }
+
+    /// Whether it is one of a set its siblings of the same role make, and
+    /// announces its place in it ("2 of 3"): an option, a menu item, a tab,
+    /// a list item, a row, a radio. The tree counts the place as browsers
+    /// do (`A11yNode::pos_in_set`), unless the element declares it
+    /// (`Element::aria_set_position`).
+    pub fn in_a_set(self) -> bool {
+        matches!(self, Role::Option | Role::MenuItem | Role::Tab | Role::ListItem | Role::Row | Role::Radio)
+    }
+
+    /// Whether it is a composite that can own an active descendant
+    /// (`aria-activedescendant`): its highlighted item is announced while
+    /// focus stays where it is.
+    pub fn owns_active_descendant(self) -> bool {
+        matches!(
+            self,
+            Role::Combobox | Role::Listbox | Role::Menu | Role::MenuBar | Role::Tree | Role::Table | Role::TabList | Role::RadioGroup | Role::Toolbar
+        )
+    }
+
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
@@ -192,6 +229,49 @@ impl Role {
     }
 }
 
+/// Which way a control or a set runs (`aria-orientation`): a slider's
+/// track, a separator, a tab list, a toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Orientation {
+    /// Left to right (or right to left).
+    Horizontal,
+    /// Top to bottom.
+    Vertical,
+}
+
+impl Orientation {
+    /// Its ARIA value: `horizontal` or `vertical`.
+    pub fn aria(self) -> &'static str {
+        match self {
+            Orientation::Horizontal => "horizontal",
+            Orientation::Vertical => "vertical",
+        }
+    }
+}
+
+/// What an element declares about itself once, when it is built, beyond
+/// its role and name: which way it runs, its level, its value's step, its
+/// place in its set, and why it declines focus. Each is `None` until a
+/// builder sets it (`Element::aria_orientation`, `aria_level`,
+/// `aria_value_step`, `aria_set_position`, `not_focusable`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Declared {
+    /// Which way it runs (`aria-orientation`).
+    pub orientation: Option<Orientation>,
+    /// Its level in a hierarchy (`aria-level`): a tree item's depth, a
+    /// nested list's; a heading's is its role's.
+    pub level: Option<usize>,
+    /// How far one step moves its value (a slider's arrow key).
+    pub value_step: Option<f32>,
+    /// Its place in its set and the set's size, counted from 1
+    /// (`aria-posinset`, `aria-setsize`), when the tree cannot count them
+    /// from its siblings (a virtualized list shows a window of its rows).
+    pub set_position: Option<(usize, usize)>,
+    /// Why a control a keyboard operates does not take focus
+    /// (`Element::not_focusable`): a decision, not an omission.
+    pub focus_declined: Option<&'static str>,
+}
+
 /// An element's declared semantics.
 #[derive(Debug, Default, PartialEq)]
 pub struct Semantics {
@@ -223,6 +303,17 @@ pub struct Semantics {
     pub(crate) value_text: Option<crate::graph::ElementText>,
     /// A description beyond the name (`aria-description`).
     pub(crate) description: Option<crate::graph::ElementText>,
+    /// Neither checked nor unchecked (`aria-checked="mixed"`): some of a
+    /// group (`State::Indeterminate`).
+    pub mixed: bool,
+    /// A text field that takes several lines (`aria-multiline`,
+    /// `State::Multiline`).
+    pub multiline: bool,
+    /// It is its composite's active descendant (`State::ActiveDescendant`).
+    pub active_descendant: bool,
+    /// What it declares once: orientation, level, step, place in its set,
+    /// why it declines focus.
+    pub declared: Declared,
 }
 
 pub use crate::graph::TextContrast;
@@ -250,6 +341,9 @@ pub struct A11yNode {
     pub focused: bool,
     /// Checked or not; `None` when it cannot be checked.
     pub checked: Option<bool>,
+    /// Neither checked nor unchecked (`aria-checked="mixed"`, AccessKit's
+    /// `Toggled::Mixed`): some of a group. It overrides `checked`.
+    pub mixed: bool,
     /// The chosen tab, option or row; `None` when it cannot be selected.
     pub selected: Option<bool>,
     /// Whether what it controls is shown; `None` when it controls nothing.
@@ -262,10 +356,40 @@ pub struct A11yNode {
     pub read_only: bool,
     /// A form needs its value.
     pub required: bool,
+    /// A text field that takes several lines (`aria-multiline`).
+    pub multiline: bool,
     /// Value, minimum, maximum.
     pub value: Option<[f32; 3]>,
+    /// How far one step moves the value; `None` when it does not say.
+    pub value_step: Option<f32>,
     /// The value as text, as a select's chosen option.
     pub value_text: Option<String>,
+    /// Which way it runs (`aria-orientation`); `None` when it does not say.
+    pub orientation: Option<Orientation>,
+    /// Its level in a hierarchy (`aria-level`): a heading's (its role's),
+    /// a tree item's or a nested list item's when declared.
+    pub level: Option<usize>,
+    /// Its place in its set, counted from 1 (`aria-posinset`): counted
+    /// among its siblings of the same role for the roles that make sets
+    /// ([`Role::in_a_set`]), as browsers count it, unless declared
+    /// (`Element::aria_set_position`).
+    pub pos_in_set: Option<usize>,
+    /// The size of its set (`aria-setsize`), with `pos_in_set`.
+    pub size_of_set: Option<usize>,
+    /// It is its composite's active descendant: the option a combobox
+    /// highlights while focus stays in its field (`State::ActiveDescendant`).
+    pub is_active_descendant: bool,
+    /// The node that is its active descendant (`aria-activedescendant`),
+    /// on the node that holds focus when the claimant is in a composite with
+    /// it, else on the claimant's nearest composite
+    /// ([`Role::owns_active_descendant`]).
+    pub active_descendant: Option<u64>,
+    /// It has a click listener of its own: activating it (AccessKit's
+    /// `Click`, `WebApp::a11y_action(id, 0)`) does something.
+    pub clickable: bool,
+    /// Why it does not take focus, when it is a control a keyboard operates
+    /// that declined it (`Element::not_focusable`).
+    pub focus_declined: Option<&'static str>,
     /// A link's target.
     pub href: Option<String>,
     /// The element, its id, and the message its name came from.
@@ -286,9 +410,61 @@ impl A11yNode {
     pub fn key(&self) -> Option<alloc::string::String> { self.element_id.map(|id| alloc::format!("{id}")) }
 }
 
+/// What the tree works out from relations between its nodes, once they are
+/// all there (`nodes` parents first): each set item's place in its set, and
+/// where each active descendant is declared.
+///
+/// A set is the siblings (children of one node) of one role that makes
+/// sets ([`Role::in_a_set`]), counted in reading order, as browsers count
+/// `aria-posinset` and `aria-setsize`; a node that declared its place keeps
+/// it. An item that claims to be its composite's active descendant is
+/// pointed at from the node that holds focus, when both are in one
+/// composite ([`Role::owns_active_descendant`]): a combobox's field points at
+/// its highlighted option. With focus outside, its nearest composite
+/// points at it.
+pub(crate) fn relate(nodes: &mut [A11yNode]) {
+    let mut sets: hashbrown::HashMap<(Option<u64>, &'static str), usize> = hashbrown::HashMap::new();
+    let mut places = Vec::with_capacity(nodes.len());
+    for node in nodes.iter() {
+        places.push(node.role.in_a_set().then(|| {
+            let count = sets.entry((node.parent, node.role.aria())).or_insert(0);
+            *count += 1;
+            *count
+        }));
+    }
+    for (node, place) in nodes.iter_mut().zip(places) {
+        if let (Some(place), None) = (place, node.pos_in_set) {
+            node.pos_in_set = Some(place);
+            node.size_of_set = sets.get(&(node.parent, node.role.aria())).copied();
+        }
+    }
+    let index: hashbrown::HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, node)| (node.id, i)).collect();
+    // `i`'s ancestors, nearest first.
+    let ancestors = |nodes: &[A11yNode], i: usize| -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut at = nodes[i].parent.and_then(|p| index.get(&p).copied());
+        while let Some(here) = at {
+            out.push(here);
+            at = nodes[here].parent.and_then(|p| index.get(&p).copied());
+        }
+        out
+    };
+    let focused = nodes.iter().position(|node| node.focused);
+    let around_focus = focused.map(|f| ancestors(nodes, f)).unwrap_or_default();
+    let claims: Vec<usize> = (0..nodes.len()).filter(|&i| nodes[i].is_active_descendant && !nodes[i].focused).collect();
+    for claim in claims {
+        let composites: Vec<usize> = ancestors(nodes, claim).into_iter().filter(|&a| nodes[a].role.owns_active_descendant()).collect();
+        let holder = focused.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c))).or(composites.first().copied());
+        if let Some(holder) = holder {
+            nodes[holder].active_descendant = Some(nodes[claim].id);
+        }
+    }
+}
+
 /// A state an element is in: what styles ask about (`.when(state, ..)`), and,
-/// for checked, selected, expanded and disabled, what assistive technology
-/// reads. The pointer and focus states are the graph's; the others are set
+/// for checked, indeterminate, selected, expanded, disabled, invalid, read
+/// only, required, multiline and active descendant, what assistive
+/// technology reads. The pointer and focus states are the graph's; the others are set
 /// on the element (`.checked(…)`, `.state(State::Invalid, …)`).
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -311,7 +487,8 @@ pub enum State {
     FocusVisible,
     /// Focus is on it or inside it.
     FocusWithin,
-    /// Neither on nor off (some of a group).
+    /// Neither on nor off (some of a group): assistive technology reads
+    /// it as mixed (`aria-checked="mixed"`).
     Indeterminate,
     /// A popup it controls is open.
     Open,
@@ -326,6 +503,12 @@ pub enum State {
     ReadOnly,
     /// A form can't be sent without its value (`aria-required`).
     Required,
+    /// A text field that takes several lines (`aria-multiline`).
+    Multiline,
+    /// The item its composite announces as highlighted while focus stays
+    /// elsewhere in it (`aria-activedescendant`): a combobox's highlighted
+    /// option. One item of a composite holds it at a time.
+    ActiveDescendant,
 }
 
 impl State {
@@ -349,12 +532,26 @@ impl State {
             state_views::Owned::Dragging => g::DRAGGING,
             state_views::Owned::ReadOnly => g::READ_ONLY,
             state_views::Owned::Required => g::REQUIRED,
+            state_views::Owned::Multiline => g::MULTILINE,
+            state_views::Owned::ActiveDescendant => g::ACTIVE_DESCENDANT,
         }
     }
 
     /// Whether assistive technology reads it.
     pub(crate) fn is_semantic(self) -> bool {
-        matches!(self, State::Checked | State::Selected | State::Expanded | State::Disabled | State::Invalid | State::ReadOnly | State::Required)
+        matches!(
+            self,
+            State::Checked
+                | State::Indeterminate
+                | State::Selected
+                | State::Expanded
+                | State::Disabled
+                | State::Invalid
+                | State::ReadOnly
+                | State::Required
+                | State::Multiline
+                | State::ActiveDescendant
+        )
     }
 }
 
@@ -370,6 +567,9 @@ impl Semantics {
             State::Invalid => self.invalid = on,
             State::ReadOnly => self.read_only = on,
             State::Required => self.required = on,
+            State::Indeterminate => self.mixed = on,
+            State::Multiline => self.multiline = on,
+            State::ActiveDescendant => self.active_descendant = on,
             _ => {}
         }
     }
@@ -390,7 +590,11 @@ pub(crate) fn escape(out: &mut String, s: &str) {
 }
 
 /// The tree as JSON, for the web host and test tools: every node, bounds
-/// in window coordinates.
+/// in window coordinates. Besides role, name and bounds a node carries what
+/// it has of `level`, `checked` (`true`, `false` or `"mixed"`), `selected`,
+/// `expanded`, `value`, `valueStep`, `valueText`, `orientation`,
+/// `posInSet` with `setSize`, `activeDescendant` (a node id), `multiline`,
+/// `disabled`, `invalid`, `readOnly`, `required`, `href` and `scroll`.
 pub fn to_json(nodes: &[A11yNode]) -> String {
     let mut out = String::from("[");
     for (i, node) in nodes.iter().enumerate() {
@@ -413,7 +617,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     out.push_str(",\"role\":");
     escape(out, node.role.aria());
-    if let Role::Heading(level) = node.role {
+    if let Some(level) = node.level {
         out.push_str(&alloc::format!(",\"level\":{level}"));
     }
     out.push_str(",\"name\":");
@@ -428,7 +632,9 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     if node.live {
         out.push_str(",\"live\":\"polite\"");
     }
-    if let Some(checked) = node.checked {
+    if node.mixed {
+        out.push_str(",\"checked\":\"mixed\"");
+    } else if let Some(checked) = node.checked {
         out.push_str(&alloc::format!(",\"checked\":{checked}"));
     }
     if let Some(selected) = node.selected {
@@ -440,9 +646,25 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     if let Some([now, min, max]) = node.value {
         out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));
     }
+    if let Some(step) = node.value_step {
+        out.push_str(&alloc::format!(",\"valueStep\":{step}"));
+    }
     if let Some(text) = &node.value_text {
         out.push_str(",\"valueText\":");
         escape(out, text);
+    }
+    if let Some(orientation) = node.orientation {
+        out.push_str(",\"orientation\":");
+        escape(out, orientation.aria());
+    }
+    if let (Some(pos), Some(size)) = (node.pos_in_set, node.size_of_set) {
+        out.push_str(&alloc::format!(",\"posInSet\":{pos},\"setSize\":{size}"));
+    }
+    if let Some(id) = node.active_descendant {
+        out.push_str(&alloc::format!(",\"activeDescendant\":{id}"));
+    }
+    if node.multiline {
+        out.push_str(",\"multiline\":true");
     }
     if node.skip_tab {
         out.push_str(",\"skipTab\":true");
@@ -647,6 +869,8 @@ pub struct States {
     pub focused: bool,
     /// Checked or not; `None` when it cannot be checked.
     pub checked: Option<bool>,
+    /// Neither checked nor unchecked: some of a group.
+    pub mixed: bool,
     /// The chosen tab, option or row; `None` when it cannot be selected.
     pub selected: Option<bool>,
     /// Whether what it controls is shown; `None` when it controls nothing.
@@ -659,10 +883,22 @@ pub struct States {
     pub read_only: bool,
     /// A form needs its value.
     pub required: bool,
+    /// A text field that takes several lines.
+    pub multiline: bool,
     /// Value, minimum, maximum.
     pub value: Option<[f32; 3]>,
+    /// How far one step moves the value.
+    pub value_step: Option<f32>,
     /// The value as text, as a select's chosen option.
     pub value_text: Option<String>,
+    /// Which way it runs.
+    pub orientation: Option<Orientation>,
+    /// Its level in a hierarchy.
+    pub level: Option<usize>,
+    /// Its place in its set and the set's size, counted from 1.
+    pub set_position: Option<(usize, usize)>,
+    /// It is its composite's active descendant.
+    pub active_descendant: bool,
     /// A description beyond the name.
     pub description: Option<String>,
     /// A link's target.
@@ -762,14 +998,21 @@ pub(crate) fn semantic_tree<M: crate::name::Message>(nodes: &[A11yNode]) -> Sema
                     focusable: node.focusable,
                     focused: node.focused,
                     checked: node.checked,
+                    mixed: node.mixed,
                     selected: node.selected,
                     expanded: node.expanded,
                     disabled: node.disabled,
                     invalid: node.invalid,
                     read_only: node.read_only,
                     required: node.required,
+                    multiline: node.multiline,
                     value: node.value,
+                    value_step: node.value_step,
                     value_text: node.value_text.clone(),
+                    orientation: node.orientation,
+                    level: node.level,
+                    set_position: node.pos_in_set.zip(node.size_of_set),
+                    active_descendant: node.is_active_descendant,
                     description: (!node.description.is_empty()).then(|| node.description.clone()),
                     href: node.href.clone(),
                 },

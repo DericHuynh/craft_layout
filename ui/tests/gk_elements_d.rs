@@ -154,14 +154,14 @@ mod splitter {
     }
 
     /// One arrow press moves the handle a fixed step of the usable space,
-    /// whatever the group's size: 10 pixels.
+    /// whatever the group's size: one control's height, 32 pixels.
     #[test]
     fn one_arrow_press_is_a_fraction_of_the_usable_space() {
         for extent in [401.0, 601.0] {
             let mut s = free(extent);
             let (a, b) = s.sizes();
             s.focus();
-            assert_eq!(s.press(Key::Right), (a + 10.0, b - 10.0), "in {extent}");
+            assert_eq!(s.press(Key::Right), (a + 32.0, b - 32.0), "in {extent}");
         }
     }
 
@@ -184,11 +184,11 @@ mod splitter {
     fn the_arrows_on_the_split_axis_move_the_divider_one_step() {
         let mut s = split(false, 401.0, (0.0, f32::INFINITY), (0.0, f32::INFINITY));
         s.focus();
-        assert_eq!(s.press(Key::Right), (210.0, 190.0));
+        assert_eq!(s.press(Key::Right), (232.0, 168.0));
         assert_eq!(s.press(Key::Left), (200.0, 200.0));
         let mut s = split(true, 401.0, (0.0, f32::INFINITY), (0.0, f32::INFINITY));
         s.focus();
-        assert_eq!(s.press(Key::Down), (210.0, 190.0));
+        assert_eq!(s.press(Key::Down), (232.0, 168.0));
         assert_eq!(s.press(Key::Up), (200.0, 200.0));
     }
 

@@ -9,7 +9,7 @@
 //! transforms stay as they were. The window node scales logical pixels to
 //! the physical ones AccessKit expects.
 
-use super::{ROOT, Role, TreeUpdate};
+use super::{Orientation, ROOT, Role, TreeUpdate};
 use accesskit::{Affine, Node, NodeId, Rect, Toggled, TreeId, TreeInfo};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -41,7 +41,7 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
     }
     for entry in &update.nodes {
         let n = &entry.node;
-        let mut node = Node::new(role(n.role));
+        let mut node = Node::new(if n.role == Role::TextInput && n.multiline { accesskit::Role::MultilineTextInput } else { role(n.role) });
         let (sx, sy) = n.scroll.unwrap_or((0.0, 0.0));
         let (x, y) = (f64::from(n.bounds.x - sx), f64::from(n.bounds.y - sy));
         if x != 0.0 || y != 0.0 {
@@ -63,11 +63,26 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if !n.description.is_empty() {
             node.set_description(n.description.as_str());
         }
-        if let Role::Heading(level) = n.role {
-            node.set_level(usize::from(level.max(1)));
+        if let Some(level) = n.level {
+            node.set_level(level.max(1));
         }
-        if let Some(checked) = n.checked {
+        if n.mixed {
+            node.set_toggled(Toggled::Mixed);
+        } else if let Some(checked) = n.checked {
             node.set_toggled(if checked { Toggled::True } else { Toggled::False });
+        }
+        if let Some(orientation) = n.orientation {
+            node.set_orientation(match orientation {
+                Orientation::Horizontal => accesskit::Orientation::Horizontal,
+                Orientation::Vertical => accesskit::Orientation::Vertical,
+            });
+        }
+        if let (Some(pos), Some(size)) = (n.pos_in_set, n.size_of_set) {
+            node.set_position_in_set(pos);
+            node.set_size_of_set(size);
+        }
+        if let Some(id) = n.active_descendant {
+            node.set_active_descendant(NodeId(id));
         }
         if let Some(selected) = n.selected {
             node.set_selected(selected);
@@ -92,6 +107,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
             node.set_min_numeric_value(f64::from(min));
             node.set_max_numeric_value(f64::from(max));
         }
+        if let Some(step) = n.value_step {
+            node.set_numeric_value_step(f64::from(step));
+        }
         if let Some(text) = &n.value_text {
             node.set_value(text.as_str());
         }
@@ -107,7 +125,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if n.focusable && !n.disabled {
             node.add_action(accesskit::Action::Focus);
         }
-        if activates(n.role) && !n.disabled {
+        // A click listener is what activation reaches: a role alone does
+        // nothing when activated.
+        if n.clickable && !n.disabled {
             node.add_action(accesskit::Action::Click);
         }
         nodes.push((NodeId(n.id), node));
@@ -122,15 +142,6 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         tree_id: TreeId::ROOT,
         focus: NodeId(update.focus.unwrap_or(ROOT)),
     }
-}
-
-/// Whether a node of `role` does something when activated (AccessKit's
-/// `Click`): what `WebApp::a11y_action(id, 0)` does.
-fn activates(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Button | Role::Link | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem | Role::Combobox
-    )
 }
 
 fn role(role: Role) -> accesskit::Role {

@@ -53,12 +53,29 @@ impl<'b> PopupMenu<'b> {
         self.entries.push(Entry::Item { label, on_click, disabled, checked: None, action: None, extra: ItemExtra { icon, shortcut, name, destructive } });
         self
     }
-    /// A line between groups of items.
-    pub fn separator(mut self) -> Self { self.entries.push(Entry::Separator); self }
-    /// A heading over the items after it; it cannot be chosen.
+    /// A line between groups of items. One that would lead the menu,
+    /// follow another or follow a heading is dropped, as is one left last
+    /// (see [`is_empty`](Self::is_empty)): a menu built from optional
+    /// groups need not track which of them ended up present.
+    pub fn separator(mut self) -> Self {
+        if !matches!(self.entries.last(), None | Some(Entry::Separator | Entry::Label(_))) { self.entries.push(Entry::Separator); }
+        self
+    }
+    /// A heading over the items after it; it cannot be chosen. One left
+    /// last, with no items after it (a trailing group that turned out
+    /// empty), is dropped.
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Label(text.into())); self }
     /// The menu's minimum width (default 160 pixels).
     pub fn min_width(mut self, width: crate::style::Px) -> Self { self.min_width = width.0; self }
+    /// Whether it has no items (headings and separators alone count as
+    /// none): such a menu does not open.
+    pub fn is_empty(&self) -> bool { self.shown().is_empty() }
+    /// The entries it shows: up to its last item, so the separators and
+    /// headings of a trailing group that turned out empty are dropped.
+    fn shown(&self) -> &[Entry<'b>] {
+        let end = self.entries.iter().rposition(|e| matches!(e, Entry::Item { .. } | Entry::Submenu { .. })).map_or(0, |at| at + 1);
+        &self.entries[..end]
+    }
 }
 
 /// What an item has beyond its label and click.
@@ -138,11 +155,14 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             let open = cx.bound_or(open, false);
             let dismissed_by = cx.input(None::<u64>);
             let anchor = cx.node_ref();
+            // A menu with no items does not open.
+            let empty = menu.is_empty();
             let menu = cx.alloc(menu);
             // The items' actions are this scope's: they run here, re-entered
             // from the panel's.
             let this = cx.this();
             let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
+                if empty { return; }
                 let press = crate::events::current_press();
                 if press.is_some() && cx[dismissed_by] == press { return; }
                 let now = !cx[open];
@@ -150,13 +170,13 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             })
             // Down or Up on the trigger opens it, as a native menu button.
             .on(crate::rx::KeyDown, move |cx, event| {
-                if matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) && !cx[open] {
+                if matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) && !cx[open] && !empty {
                     cx[open] = true;
                     event.stop_propagation();
                 }
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
-            root = root.child(crate::rx::show(move |cx| cx[open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
+            root = root.child(crate::rx::show(move |cx| cx[open] && !empty).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
                 crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), open, dismissed_by.within(), close, shown, None, None))
             }));
@@ -187,7 +207,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let row_look = look(ListPart::MenuItem);
     // The panel's items, kept in its scope: whether each takes focus, and
     // its element.
-    let enabled: Vec<bool> = menu.entries.iter().filter_map(|e| match e {
+    let enabled: Vec<bool> = menu.shown().iter().filter_map(|e| match e {
         Entry::Item { disabled, .. } => Some(!*disabled),
         Entry::Submenu { .. } => Some(true),
         _ => None,
@@ -245,14 +265,23 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     // stays reachable.
     panel = panel.max_h(crate::style::relative(1.0)).overflow_y_scroll();
     let mut index = 0;
-    for entry in &menu.entries {
+    for entry in menu.shown() {
         match entry {
-            Entry::Separator => panel = panel.child(div().look(&look(ListPart::Separator))),
+            // A separator in a menu, as WAI-ARIA's: read as one, not chosen.
+            Entry::Separator => panel = panel.child(div().role(Role::Separator).look(&look(ListPart::Separator))),
             Entry::Label(text) => panel = panel.child(div().look(&look(ListPart::Label)).child(text.element())),
             Entry::Item { label: text, on_click, disabled, checked, action, extra } => {
                 let at = index;
                 index += 1;
-                let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(refs[at]);
+                // The pointer over a row moves the highlight (focus) onto
+                // it, a disabled one's too, as WAI-ARIA's menu has it: Enter
+                // there runs nothing, where the row the pointer left would
+                // have run. The arrows still pass disabled rows over.
+                let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(refs[at])
+                    .on(crate::rx::Hover, move |cx, &over| if over {
+                        if let Some(el) = cx[refs[at]] { el.focus(); }
+                        for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
+                    });
                 row.style.refine(&row_look.base);
                 if let Some(checked) = checked {
                     row = row.state(State::Checked, move |cx| checked(crate::rx::outer(cx)))
@@ -263,10 +292,6 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     row.style.refine(&row_look.disabled);
                 } else {
                     row = row.focusable().tab_stop(|_| false).cursor_pointer().look(&row_look.interactions())
-                        .on(crate::rx::Hover, move |cx, &over| if over {
-                            if let Some(el) = cx[refs[at]] { el.focus(); }
-                            for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
-                        })
                         .on(crate::rx::Click, move |cx, _| {
                             if let Some((name, _)) = action && !crate::rx::enabled(cx, *name) { return; }
                             close(cx.nested());
@@ -390,6 +415,8 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
             let point = cx.input((0.0f32, 0.0f32));
             let dismissed_by = cx.input(None::<u64>);
             let area = cx.node_ref();
+            // A menu with no items does not open.
+            let empty = menu.is_empty();
             let menu = cx.alloc(menu);
             let this = cx.this();
             // Opened from outside (its `open` written by the app), it has no
@@ -406,13 +433,14 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
             });
             let mut root = div().node_ref(area)
                 .on(crate::rx::MouseDown(crate::events::MouseButton::Right), move |cx, event| {
+                    if empty { return; }
                     placed.set(true);
                     cx[point] = event.position;
                     cx[open] = true;
                     event.stop_propagation();
                 })
                 .on(crate::rx::KeyDown, move |cx, event| {
-                    if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) {
+                    if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) && !empty {
                         let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
                         placed.set(true);
                         cx[point] = (b.x + 8.0, b.y + 8.0);
@@ -421,7 +449,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                     }
                 });
             for child in children { root = root.child(child); }
-            root = root.child(crate::rx::show(move |cx| cx[open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
+            root = root.child(crate::rx::show(move |cx| cx[open] && !empty).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
                 crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None))
             }));
@@ -469,6 +497,8 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
             let mut root = crate::rx::row().role(Role::MenuBar).gap_1();
             for (i, (title, menu)) in menus.iter().enumerate() {
                 let anchor = cx.node_ref();
+                // A menu with no items does not open.
+                let empty = menu.is_empty();
                 let shown = cx.input(false);
                 let dismissed_by = cx.input(None::<u64>);
                 // This menu's open cell follows the bar's, both ways.
@@ -491,7 +521,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                         }
                     })
                     .child(title.element())
-                    .child(crate::rx::show(move |cx| cx[shown]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence, .. }| {
+                    .child(crate::rx::show(move |cx| cx[shown] && !empty).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence, .. }| {
                         let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = None));
                         let sideways: crate::rx::CallbackWith<'_, '_, isize> = cx.alloc(crate::rx::callback_with(move |cx, step: isize| {
                             cx[open] = Some((i as isize + step).rem_euclid(count as isize) as usize);

@@ -1,6 +1,8 @@
 //! Localization (`docs/history/STYLING.md` §5, phase K): languages, plural categories,
-//! a formatting region for numbers, dates and lists, and the chain of
-//! strings a user's requested languages make.
+//! a formatting region for numbers, dates and lists, the chain of
+//! strings a user's requested languages make, and which way a text reads
+//! by its first strong character ([`direction`], [`line_direction`],
+//! [`direction_at`]).
 //!
 //! Two things are kept apart, as ECMA-402 and Fluent keep them:
 //!
@@ -45,6 +47,7 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::name::Message;
+use crate::style::Dir;
 
 use crate::strings::{MessageArg, SharedStrings, Strings};
 use alloc::rc::Rc;
@@ -444,6 +447,92 @@ pub fn date_in(region: &Language, date: Date, style: DateStyle) -> String {
         DateStyle::Full => DateTimeFormatter::try_new(prefs, YMDE::long()).map(|f| f.format(&day).to_string()),
     };
     written.unwrap_or_else(|_| plain())
+}
+
+/// The direction `text` reads in, by its first strong character: HTML's
+/// `dir="auto"`, Unicode's rules P2 and P3 (UAX #9). A Latin, Greek,
+/// Cyrillic or CJK letter makes it left to right; a Hebrew, Arabic or
+/// other right-to-left letter, right to left. Digits, spaces and
+/// punctuation are neutral and skipped, as is text inside an isolate
+/// (U+2066 to U+2069), so `"123 שלום"` is right to left. `None` when
+/// nothing in it is strong (`""`, `"123"`, `"!?"`): the caller's direction
+/// stands.
+///
+/// ```
+/// use craft_ui::intl::direction;
+/// use craft_ui::style::Dir;
+///
+/// assert_eq!(direction("Hello مرحبا"), Some(Dir::Ltr));
+/// assert_eq!(direction("... مرحبا Hello"), Some(Dir::Rtl));
+/// assert_eq!(direction("12345"), None);
+/// ```
+pub fn direction(text: &str) -> Option<Dir> {
+    use unicode_bidi::BidiClass::{AL, FSI, L, LRI, PDI, R, RLI};
+    let mut isolated = 0u32;
+    for c in text.chars() {
+        match unicode_bidi::bidi_class(c) {
+            LRI | RLI | FSI => isolated += 1,
+            PDI => isolated = isolated.saturating_sub(1),
+            _ if isolated > 0 => {}
+            L => return Some(Dir::Ltr),
+            R | AL => return Some(Dir::Rtl),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Each paragraph of `text` (its lines between hard breaks, `\n`) with
+/// its byte range and its direction by [`direction`]. A paragraph with
+/// nothing strong in it, an empty one say, keeps the one before it, so a
+/// new line typed after Arabic starts on the right; the first falls back
+/// to `base`.
+fn paragraph_directions(text: &str, base: Dir) -> impl Iterator<Item = (core::ops::Range<usize>, Dir)> + '_ {
+    let mut start = 0;
+    let mut last = base;
+    text.split('\n').map(move |paragraph| {
+        let range = start..start + paragraph.len();
+        start = range.end + 1;
+        last = direction(paragraph).unwrap_or(last);
+        (range, last)
+    })
+}
+
+/// The direction of line `line` (counting from 0, between hard breaks
+/// `\n`) of `text`, an editor's content say, by its first strong
+/// character ([`direction`]). A line with none takes the direction of the
+/// line before it; the first line, and a line past the end, take `base`
+/// (the element's direction). An editor starts the line, and puts its
+/// caret, on that direction's side.
+///
+/// ```
+/// use craft_ui::intl::line_direction;
+/// use craft_ui::style::Dir;
+///
+/// let text = "مرحبا\n\nWorld";
+/// assert_eq!(line_direction(text, 0, Dir::Ltr), Dir::Rtl);
+/// assert_eq!(line_direction(text, 1, Dir::Ltr), Dir::Rtl, "empty: the line before's");
+/// assert_eq!(line_direction(text, 2, Dir::Ltr), Dir::Ltr);
+/// ```
+pub fn line_direction(text: &str, line: usize, base: Dir) -> Dir {
+    paragraph_directions(text, base).nth(line).map_or(base, |(_, dir)| dir)
+}
+
+/// The direction of the line of `text` that byte `byte` is on, as
+/// [`line_direction`] finds it: a `\n` belongs to the line it ends, and a
+/// byte past the end to the last line.
+///
+/// ```
+/// use craft_ui::intl::direction_at;
+/// use craft_ui::style::Dir;
+///
+/// let text = "Hello\nשלום";
+/// assert_eq!(direction_at(text, 5, Dir::Ltr), Dir::Ltr);
+/// assert_eq!(direction_at(text, 6, Dir::Ltr), Dir::Rtl);
+/// ```
+pub fn direction_at(text: &str, byte: usize, base: Dir) -> Dir {
+    let byte = byte.min(text.len());
+    paragraph_directions(text, base).find(|(range, _)| byte <= range.end).map_or(base, |(_, dir)| dir)
 }
 
 /// How a list's items are joined.

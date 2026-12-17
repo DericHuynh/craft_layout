@@ -62,6 +62,17 @@ pub enum KitAction {
     Last,
     /// Open the focused element's context menu (Menu, Shift-F10).
     ContextMenu,
+    /// In a text field, delete back to the start of the word (Ctrl- or
+    /// Alt-Backspace: Control's on Windows and Linux, Option's on macOS).
+    DeleteWordBackward,
+    /// In a text field, delete on to the end of the word (Ctrl- or
+    /// Alt-Delete).
+    DeleteWordForward,
+    /// In a text field, delete back to the start of the line
+    /// (Command-Backspace).
+    DeleteToLineStart,
+    /// In a text field, delete on to the end of the line (Command-Delete).
+    DeleteToLineEnd,
 }
 
 impl Action for KitAction {}
@@ -142,7 +153,7 @@ impl Shortcut {
     /// Parse `mod-shift-s`: modifiers (`mod`/`primary`, `cmd`, `ctrl`, `alt`,
     /// `shift`) then one key (a letter or digit, `enter`, `escape`, `tab`,
     /// `space`, `backspace`, `delete`, arrows, `home`, `end`, `pageup`,
-    /// `pagedown`, `menu`, `f1`–`f24`), joined by `-`. ASCII, any case.
+    /// `pagedown`, `menu`, `minus`, `f1`–`f24`), joined by `-`. ASCII, any case.
     pub const fn parse(text: &str) -> Result<Self, ShortcutError> {
         let bytes = text.as_bytes();
         let mut shortcut = Shortcut::new(Key::Escape);
@@ -321,6 +332,9 @@ const fn named_key(part: &[u8]) -> Option<Key> {
     if part.len() == 1 && part[0].is_ascii_punctuation() {
         return Some(Key::Char(part[0] as char));
     }
+    if eq(part, b"minus") {
+        return Some(Key::Char('-'));
+    }
     if eq(part, b"enter") || eq(part, b"return") {
         return Some(Key::Enter);
     }
@@ -394,6 +408,10 @@ impl Keymap {
         let mut bindings = Vec::new();
         let kit = |shortcut: Shortcut, action: KitAction| (shortcut, intern(&action));
         bindings.push(kit(Shortcut::new(Key::Escape), KitAction::Dismiss));
+        // Ctrl-Tab moves focus too, out of a field where Tab types a tab
+        // (bound before Tab, so Tab is the key shown).
+        bindings.push(kit(Shortcut::new(Key::Tab).control(), KitAction::FocusNext));
+        bindings.push(kit(Shortcut::new(Key::Tab).control().shift(), KitAction::FocusPrevious));
         bindings.push(kit(Shortcut::new(Key::Tab), KitAction::FocusNext));
         bindings.push(kit(Shortcut::new(Key::Tab).shift(), KitAction::FocusPrevious));
         bindings.push(kit(Shortcut::new(Key::Up), KitAction::Up));
@@ -404,6 +422,13 @@ impl Keymap {
         bindings.push(kit(Shortcut::new(Key::End), KitAction::Last));
         bindings.push(kit(Shortcut::new(Key::ContextMenu), KitAction::ContextMenu));
         bindings.push(kit(Shortcut::new(Key::F(10)).shift(), KitAction::ContextMenu));
+        // A word with Control (Windows, Linux) or Option (macOS), the line
+        // with Command.
+        for (key, word, line) in [(Key::Backspace, KitAction::DeleteWordBackward, KitAction::DeleteToLineStart), (Key::Delete, KitAction::DeleteWordForward, KitAction::DeleteToLineEnd)] {
+            bindings.push(kit(Shortcut::new(key).control(), word));
+            bindings.push(kit(Shortcut::new(key).alt(), word));
+            bindings.push(kit(Shortcut::new(key).command(), line));
+        }
         Keymap { bindings }
     }
 }
@@ -476,6 +501,262 @@ impl KeyEvent {
         ];
         let bound = actions_for(&self.key, self.modifiers);
         MOVES.into_iter().find(|action| bound.contains(&intern(action)))
+    }
+
+    /// Whether the keymap binds this key press to `action` (a text field's
+    /// [`KitAction::DeleteWordBackward`]), among whatever else it runs.
+    pub fn runs(&self, action: KitAction) -> bool {
+        actions_for(&self.key, self.modifiers).contains(&intern(&action))
+    }
+}
+
+// ------------------------------------------------------------ keymap files
+
+/// One keymap of a [`KeymapFile`]: shortcuts bound to actions by name, in
+/// an optional context.
+///
+/// In JSON, `{"context": "Editor", "bindings": {"mod-s": "Save"}}`: each
+/// key a shortcut as [`Shortcut::parse`] reads it, each value an action's
+/// name ([`register`]); no `context` for bindings that apply everywhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeymapSection {
+    /// Where the bindings apply (`"Editor"`), or everywhere.
+    pub context: Option<String>,
+    /// Shortcut text and action name, in the file's order.
+    pub bindings: Vec<(String, String)>,
+}
+
+impl KeymapSection {
+    /// A section that applies everywhere.
+    pub fn new(bindings: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
+        KeymapSection { context: None, bindings: bindings.into_iter().map(|(k, a)| (k.into(), a.into())).collect() }
+    }
+
+    /// A section for `context`.
+    pub fn with_context(context: impl Into<String>, bindings: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
+        KeymapSection { context: Some(context.into()), ..Self::new(bindings) }
+    }
+
+    /// The action name `shortcut` (as written) is bound to here.
+    pub fn get(&self, shortcut: &str) -> Option<&str> {
+        self.bindings.iter().find(|(k, _)| k == shortcut).map(|(_, action)| action.as_str())
+    }
+
+    fn from_value(value: &crate::json::Value) -> Result<Self, KeymapFileError> {
+        use crate::json::Value;
+        let context = match value.get("context") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(context)) => Some(context.clone()),
+            Some(_) => return Err(KeymapFileError::Format(String::from("a context is a string"))),
+        };
+        let Some(Value::Object(members)) = value.get("bindings") else {
+            return Err(KeymapFileError::Format(String::from("a keymap has an object of bindings")));
+        };
+        let bindings = members.iter().map(|(shortcut, action)| match action {
+            Value::String(action) => Ok((shortcut.clone(), action.clone())),
+            _ => Err(KeymapFileError::Format(alloc::format!("the action bound to {shortcut:?} is not a name"))),
+        });
+        Ok(KeymapSection { context, bindings: bindings.collect::<Result<_, _>>()? })
+    }
+
+    fn to_value(&self) -> crate::json::Value {
+        use crate::json::Value;
+        let mut members = Vec::new();
+        if let Some(context) = &self.context { members.push((String::from("context"), Value::str(context.as_str()))); }
+        members.push((String::from("bindings"), Value::Object(self.bindings.iter().map(|(k, a)| (k.clone(), Value::str(a.as_str()))).collect())));
+        Value::Object(members)
+    }
+}
+
+/// A binding of a [`KeymapFile`], listed with its context
+/// ([`KeymapFile::bindings`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BindingSpec {
+    /// The shortcut as written (`"mod-s"`).
+    pub keystrokes: String,
+    /// The action's name.
+    pub action_name: String,
+    /// The section's context, if any.
+    pub context: Option<String>,
+}
+
+/// Why a keymap file cannot be read or loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeymapFileError {
+    /// Not JSON, or not a keymap or list of keymaps: why.
+    Format(String),
+    /// A shortcut that does not parse ([`Shortcut::parse`]), and why.
+    Shortcut(String, ShortcutError),
+    /// An action name nothing [`register`]ed.
+    UnknownAction(String),
+}
+
+impl core::fmt::Display for KeymapFileError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            KeymapFileError::Format(why) => write!(f, "not a keymap: {why}"),
+            KeymapFileError::Shortcut(text, why) => write!(f, "{text:?} is not a shortcut ({why:?})"),
+            KeymapFileError::UnknownAction(name) => write!(f, "no action is named {name:?}"),
+        }
+    }
+}
+
+/// Keymaps as a file holds them: a collection of [`KeymapSection`]s, read
+/// from and written to JSON, either one keymap object or a list of them.
+/// Loading one ([`load`]) binds its actions by their registered names.
+///
+/// ```
+/// use craft_ui::keymap::KeymapFile;
+/// let file = KeymapFile::from_json(r#"[{"bindings": {"mod-s": "Save"}}, {"context": "Menu", "bindings": {"enter": "Select"}}]"#).unwrap();
+/// assert_eq!(file.keymaps()[1].context.as_deref(), Some("Menu"));
+/// assert_eq!(KeymapFile::from_json(&file.to_json()), Ok(file));
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeymapFile {
+    keymaps: Vec<KeymapSection>,
+}
+
+impl KeymapFile {
+    /// No keymaps.
+    pub fn new() -> Self { Self::default() }
+
+    /// The keymaps in `json`: one keymap object or a list of them.
+    pub fn from_json(json: &str) -> Result<Self, KeymapFileError> {
+        let mut file = Self::new();
+        file.load_json(json)?;
+        Ok(file)
+    }
+
+    /// Adds the keymaps in `json` (one keymap object or a list of them)
+    /// after those it has; nothing if it is not a keymap file.
+    pub fn load_json(&mut self, json: &str) -> Result<(), KeymapFileError> {
+        use crate::json::Value;
+        let value = crate::json::parse(json).map_err(KeymapFileError::Format)?;
+        let sections = match &value {
+            Value::Array(items) => items.iter().map(KeymapSection::from_value).collect::<Result<Vec<_>, _>>()?,
+            _ => alloc::vec![KeymapSection::from_value(&value)?],
+        };
+        self.keymaps.extend(sections);
+        Ok(())
+    }
+
+    /// The keymaps as JSON: a list of keymap objects.
+    pub fn to_json(&self) -> String {
+        crate::json::Value::Array(self.keymaps.iter().map(KeymapSection::to_value).collect()).to_json()
+    }
+
+    /// Its keymaps, in order.
+    pub fn keymaps(&self) -> &[KeymapSection] { &self.keymaps }
+
+    /// Adds `keymap` after those it has.
+    pub fn add(&mut self, keymap: KeymapSection) { self.keymaps.push(keymap); }
+
+    /// Every binding of every keymap, in order, with its context.
+    pub fn bindings(&self) -> Vec<BindingSpec> {
+        self.keymaps.iter().flat_map(|keymap| keymap.bindings.iter().map(|(keystrokes, action_name)| BindingSpec {
+            keystrokes: keystrokes.clone(),
+            action_name: action_name.clone(),
+            context: keymap.context.clone(),
+        })).collect()
+    }
+}
+
+crate::local::app_local! {
+    // Action names for keymap files, newest last.
+    static NAMES: RefCell<Vec<(String, NameId)>> = RefCell::new(Vec::new());
+}
+
+/// Names `action` `name` in keymap files ([`KeymapFile`], [`load`],
+/// [`save`]); a later registration of the name wins. The kit's actions are
+/// named by their variants (`"Dismiss"`, `"FocusNext"`, ...) unless
+/// registered otherwise.
+pub fn register(name: impl Into<String>, action: impl Action) {
+    let action = intern(&action);
+    NAMES.with(|names| names.borrow_mut().push((name.into(), action)));
+}
+
+/// The action registered as `name`, or the kit action of that name.
+fn action_named(name: &str) -> Option<NameId> {
+    NAMES.with(|names| names.borrow().iter().rev().find(|(n, _)| n == name).map(|(_, action)| *action))
+        .or_else(|| KIT_NAMES.iter().find(|(n, _)| *n == name).map(|(_, action)| intern(action)))
+}
+
+/// The name `action` has in keymap files.
+fn name_of(action: NameId) -> Option<String> {
+    NAMES.with(|names| names.borrow().iter().rev().find(|(_, a)| *a == action).map(|(n, _)| n.clone()))
+        .or_else(|| KIT_NAMES.iter().find(|(_, kit)| intern(kit) == action).map(|(n, _)| String::from(*n)))
+}
+
+const KIT_NAMES: [(&str, KitAction); 10] = [
+    ("Dismiss", KitAction::Dismiss),
+    ("FocusNext", KitAction::FocusNext),
+    ("FocusPrevious", KitAction::FocusPrevious),
+    ("Up", KitAction::Up),
+    ("Down", KitAction::Down),
+    ("Left", KitAction::Left),
+    ("Right", KitAction::Right),
+    ("First", KitAction::First),
+    ("Last", KitAction::Last),
+    ("ContextMenu", KitAction::ContextMenu),
+];
+
+/// Binds the keymaps of `file` that have no context, as [`bind`] does, in
+/// order: each action by its registered name ([`register`]). Nothing is
+/// bound if a shortcut or a name is wrong. A keymap with a context is for
+/// the subtree that is that context: craft_ui binds a subtree's keys on
+/// the subtree (`Element::shortcut`), which reads them from
+/// [`KeymapFile::bindings`].
+pub fn load(file: &KeymapFile) -> Result<(), KeymapFileError> {
+    let mut bound = Vec::new();
+    for keymap in file.keymaps.iter().filter(|keymap| keymap.context.is_none()) {
+        for (text, name) in &keymap.bindings {
+            let shortcut = Shortcut::parse(text).map_err(|why| KeymapFileError::Shortcut(text.clone(), why))?;
+            let action = action_named(name).ok_or_else(|| KeymapFileError::UnknownAction(name.clone()))?;
+            bound.push((shortcut, action));
+        }
+    }
+    KEYMAP.with(|keymap| keymap.borrow_mut().bindings.extend(bound));
+    Ok(())
+}
+
+/// The keymap's bindings as a file of one keymap with no context, oldest
+/// first, so that [`reset`] then [`load`] of it binds the same: those
+/// whose actions have a name ([`register`]).
+pub fn save() -> KeymapFile {
+    let bindings = KEYMAP.with(|keymap| keymap.borrow().bindings.iter().filter_map(|(shortcut, action)| Some((shortcut.text(), name_of(*action)?))).collect());
+    KeymapFile { keymaps: alloc::vec![KeymapSection { context: None, bindings }] }
+}
+
+impl Shortcut {
+    /// The shortcut as [`parse`](Self::parse) reads it (`mod-shift-s`,
+    /// `escape`, `f2`): for keymap files.
+    pub fn text(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        for (on, name) in [(self.primary, "mod"), (self.command, "cmd"), (self.control, "ctrl"), (self.alt, "alt"), (self.shift, "shift")] {
+            if on { parts.push(String::from(name)); }
+        }
+        parts.push(match self.key {
+            Key::Char(' ') | Key::Space => String::from("space"),
+            Key::Char('-') => String::from("minus"),
+            Key::Char(c) => c.to_lowercase().collect(),
+            Key::Enter => String::from("enter"),
+            Key::Escape => String::from("escape"),
+            Key::Tab => String::from("tab"),
+            Key::Backspace => String::from("backspace"),
+            Key::Delete => String::from("delete"),
+            Key::Left => String::from("left"),
+            Key::Right => String::from("right"),
+            Key::Up => String::from("up"),
+            Key::Down => String::from("down"),
+            Key::Home => String::from("home"),
+            Key::End => String::from("end"),
+            Key::PageUp => String::from("pageup"),
+            Key::PageDown => String::from("pagedown"),
+            Key::ContextMenu => String::from("menu"),
+            Key::F(n) => alloc::format!("f{n}"),
+        });
+        parts.join("-")
     }
 }
 

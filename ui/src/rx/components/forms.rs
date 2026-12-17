@@ -541,13 +541,22 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let put: &'b dyn Fn(&mut Ui<'b>, f32) = cx.alloc(move |cx: &mut Ui<'b>, v: f32| if !disabled.holds(cx) { set(cx, snap(v, min, max, step)) });
             let look = |part| kit::<crate::looks::Slider>(&part);
             let at = move |event: &crate::events::PointerEvent| if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 };
+            // Whether the thumb is held: from a press to its release (or a
+            // move with no button held, the release having gone elsewhere).
+            // The thumb shows it, so a press that leaves the value alone
+            // still changes what is on screen.
+            let dragging = cx.input(false);
             let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .tab_stop(move |cx| !disabled.holds(cx))
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
                 .aria_value(move |cx| Some([cx[value], min, max]))
-                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| put(cx, value_at(at(e), min, max, step)))
-                .on(crate::rx::MouseMove, move |cx, e| if e.pressed { put(cx, value_at(at(e), min, max, step)) })
+                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| {
+                    if !disabled.holds(cx) { cx[dragging] = true; }
+                    put(cx, value_at(at(e), min, max, step));
+                })
+                .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |cx, _| if cx[dragging] { cx[dragging] = false; })
+                .on(crate::rx::MouseMove, move |cx, e| if e.pressed { put(cx, value_at(at(e), min, max, step)) } else if cx[dragging] { cx[dragging] = false; })
                 .on(crate::rx::KeyDown, move |cx, event| {
                     let now = cx[value];
                     let by = if step > 0.0 { step } else { (max - min) / 100.0 };
@@ -566,7 +575,12 @@ impl<'b> From<Slider<'b>> for View<'b> {
             // Centered by layout (not a transform: an element with one
             // makes the window's first one repaint the whole canvas).
             let mut root = sized::maybe(root, size, |r, size| r.h(crate::style::px(size.height())));
-            let thumb = sized::maybe(div().look(&look(SliderPart::Thumb)), size, sized::indicator)
+            // Its pressed look while dragged, held or not over it.
+            let thumb_look = look(SliderPart::Thumb);
+            let held = thumb_look.active.clone();
+            let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
+                .state(State::Dragging, move |cx| cx[dragging]).when(State::Dragging, move |mut s| { s.refine(&held); s });
+            let thumb = sized::maybe(thumb, size, sized::indicator)
                 .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_x().translate_center_y())));
             if let Some(name) = name { root = root.aria_label(name); }
@@ -636,7 +650,10 @@ impl<T: Clone + PartialEq + 'static> Choice for Vec<T> {
 
 /// One of `items`, or several, after the kit's `Select` and `Combobox`: a
 /// trigger showing the choice (or a placeholder) that opens a listbox
-/// below it. Up, Down, Home and End move over enabled options. Bound to an
+/// below it. Up, Down, Home and End move over enabled options, and so
+/// does the pointer; a letter moves to the next option starting with it
+/// (the same letter again walks those that share it), and on the closed
+/// trigger of a single choice chooses it, as a native select does. Bound to an
 /// `Option<T>`, choosing closes it; bound to a `Vec<T>`, choosing adds or
 /// removes an item, the trigger shows each as a tag, and the list stays
 /// open. Escape, Tab and a press outside dismiss it.
@@ -686,7 +703,8 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
         Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
-    /// A button in the trigger, while something is chosen, that clears it.
+    /// A button in the trigger, while something is chosen, that clears it;
+    /// Backspace or Delete on the focused trigger clear it too.
     pub fn clearable(mut self) -> Self { self.clearable = true; self }
     /// Names items with `label` instead of their [`ItemText`](crate::rx::ItemText).
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
@@ -769,7 +787,9 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         let words: Vec<String> = cx[chosen].chosen().iter().map(|v| name(cx, v).words()).collect();
         crate::rx::Text::data(crate::intl::list(&words, crate::intl::ListKind::And))
     };
-    let trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_name(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())))
+    // Its name, which the trigger and the list it opens both take.
+    let accessible: &'b super::Prop<'b, crate::rx::Text> = cx.alloc(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())));
+    let trigger = named(crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox), accessible)
         .aria_value_text(value_text)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
@@ -781,6 +801,25 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             let opens = matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) || matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) || event.key == crate::events::Key::Char(' ');
             if opens {
                 if !cx[open] { cx[open] = true; }
+                event.stop_propagation();
+                return;
+            }
+            // A clearable select clears from its trigger: Backspace or
+            // Delete do what its clear button does.
+            if clearable && matches!(event.key, crate::events::Key::Backspace | crate::events::Key::Delete) && !cx[chosen].chosen().is_empty() {
+                cx[value].clear();
+                event.stop_propagation();
+                return;
+            }
+            // Closed, a letter chooses the next item that starts with it
+            // (one item only: several are chosen in the open list).
+            if let Some(c) = typed_letter(event) && !V::MANY && !cx[open] {
+                let all = cx[items].clone();
+                let from = cx[chosen].chosen().first().and_then(|v| all.iter().position(|i| i == v));
+                if let Some(at) = next_starting_with(all.len(), from, c, |i| usable(&all[i]), |i| name(cx, &all[i])) {
+                    let item = all[at].clone();
+                    cx[value].pick(item);
+                }
                 event.stop_propagation();
             }
         })
@@ -797,6 +836,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         }.flex_1())
         .child(crate::rx::show(move |cx| clearable && !cx[chosen].chosen().is_empty()).then(move |_| {
             div().look(&look(SelectPart::Chevron)).role(Role::Button).cursor_pointer().aria_label(crate::strings::KitMessage::Clear)
+                .not_focusable("Backspace or Delete on the select clears it")
                 .on(crate::rx::Click, move |cx, event| { cx[value].clear(); event.stop_propagation(); })
                 .child(crate::rx::icon(crate::components::IconName::Close)).into()
         }))
@@ -844,6 +884,14 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                     event.stop_propagation();
                     return;
                 }
+                // A letter moves to the next option shown that starts with
+                // it (the search field takes letters in a searchable list).
+                if !searchable && let Some(c) = typed_letter(event) {
+                    let target = next_starting_with(all.len(), current, c, |i| usable(&all[i]) && cx[refs[i]].is_some(), |i| name(crate::rx::outer(cx), &all[i]));
+                    if let Some(t) = target && let Some(el) = cx[refs[t]] { el.focus(); }
+                    event.stop_propagation();
+                    return;
+                }
                 let target = match event.kit_action() {
                     Some(crate::keymap::KitAction::Down) => next(cx, (current, 1)),
                     Some(crate::keymap::KitAction::Up) => next(cx, (current, -1)),
@@ -855,6 +903,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 if let Some(t) = target { if let Some(el) = cx[refs[t]] { el.focus(); } }
                 event.stop_propagation();
             });
+        list = named(list, accessible);
         if searchable {
             list = list.child(div().part(crate::name::Part::Search).child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search)));
         }
@@ -864,6 +913,13 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             let is_chosen = row.cx.reader(move |cx| cx[chosen].has(&all[at]));
             let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(refs[at].within()).state(State::Selected, is_chosen);
             option.style.refine(&option_look.base);
+            // The pointer moves the one highlight (focus), so the keys go on
+            // from where it left it; a disabled option takes it too, and
+            // Enter there chooses nothing. A searchable list's field keeps
+            // focus for typing.
+            if !searchable {
+                option = option.on(crate::rx::Hover, move |cx, &over| if over && let Some(el) = cx[refs[at]] { el.focus(); });
+            }
             if usable(item) {
                 option = option.focusable().tab_stop(|_| false).cursor_pointer().look(&option_look.interactions())
                     .on(crate::rx::Click, move |cx, _| choose(cx.nested(), all[at].clone()));
@@ -878,6 +934,34 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         list = list.child(options);
         crate::rx::portal(list)
     })).into()
+}
+
+/// `el` named `name` for assistive technology, in `name`'s scope or one
+/// inside it (a select's trigger, and the list it opens).
+fn named<'c, 'b: 'c>(el: crate::rx::Element<'c>, name: &'b super::Prop<'b, crate::rx::Text>) -> crate::rx::Element<'c> {
+    match name {
+        super::Prop::Const(text) => el.aria_label(text.clone()),
+        super::Prop::Rule(rule) => el.aria_label_with(move |cx| rule(crate::rx::outer(cx))),
+    }
+}
+
+/// The letter a key types, lowercased, for type-ahead: a printable
+/// character with no shortcut modifier, and not Space (which opens or
+/// chooses).
+fn typed_letter(event: &crate::events::KeyEvent) -> Option<char> {
+    match event.key {
+        crate::events::Key::Char(c) if event.is(event.key) && !c.is_whitespace() && !c.is_control() => c.to_lowercase().next(),
+        _ => None,
+    }
+}
+
+/// Type-ahead: of `count` options, the next after `from` (wrapping, from
+/// the first when `from` is `None`) that `usable` allows and whose `name`
+/// starts with `letter`. Searching after the current one lets the same
+/// letter again walk the options that share it.
+fn next_starting_with(count: usize, from: Option<usize>, letter: char, usable: impl Fn(usize) -> bool, name: impl Fn(usize) -> crate::rx::Text) -> Option<usize> {
+    let start = from.map_or(0, |at| at + 1);
+    (0..count).map(|i| (start + i) % count).find(|&i| usable(i) && name(i).words().chars().next().and_then(|f| f.to_lowercase().next()) == Some(letter))
 }
 
 /// A value a number field edits: a number (`f32`, `f64`, an integer), or

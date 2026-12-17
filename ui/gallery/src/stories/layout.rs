@@ -291,7 +291,9 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().w_full().max_w(px(480.0))
         .child(live(move |cx| cx[vertical], move |_, vertical| {
             let group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
-            rx::div().id(Ids::Subject).w_full().h(px(200.0)).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            // Stacked, the group is taller: each panel keeps room for the
+            // other's default minimum (three control heights).
+            rx::div().id(Ids::Subject).w_full().h(px(if vertical { 280.0 } else { 200.0 })).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(group
                     .panel(ResizablePanel::new(pane(M::Navigator)).size(px(140.0)).range(80.0, 260.0))
                     .panel(ResizablePanel::new(pane(M::Editor)))

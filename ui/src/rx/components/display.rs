@@ -794,6 +794,11 @@ pub fn spinner<'b>() -> Element<'b> {
 }
 
 /// How a [`Spinner`] turns.
+///
+/// [`Arc`](Self::Arc) and [`Dots`](Self::Dots) move smoothly, so they draw
+/// every display frame. The others step through [`frames`](Self::frames):
+/// each wakes the window only when its frame changes, a few times a second
+/// rather than at the display's rate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpinnerVariant {
     /// An arc going round a faint ring.
@@ -801,10 +806,96 @@ pub enum SpinnerVariant {
     Arc,
     /// Three dots that brighten in turn.
     Dots,
-    /// Braille dots running round a cell, as a terminal draws it.
+    /// A braille cell with one dark dot walking round its ring, as a
+    /// terminal draws `⣾⣽⣻⢿⡿⣟⣯⣷`: drawn as dots, so it needs no font with
+    /// braille in it.
     Braille,
-    /// An ellipsis that fills and empties.
+    /// A braille cell counting through all 255 of its lit patterns, drawn
+    /// as dots.
+    BrailleCounter,
+    /// An ellipsis that fills and empties (never blank).
     Ellipsis,
+}
+
+/// One frame of a stepped [`SpinnerVariant`]: characters, or lit dots on a
+/// grid. Text frames are ASCII, which every font has; a shape another
+/// script would type (braille) is drawn instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpinnerFrame {
+    /// ASCII characters, in the monospace font.
+    Text(&'static str),
+    /// Lit dots on a `cols` by `rows` grid, one bit per cell, row-major from
+    /// the top left: bit `row * cols + col`.
+    Dots {
+        /// Columns of the grid.
+        cols: u16,
+        /// Rows of the grid.
+        rows: u16,
+        /// The lit cells.
+        mask: u16,
+    },
+}
+
+/// A braille pattern's byte (U+2800 plus it) as lit cells of the 2 by 4
+/// grid it is drawn on, row-major ([`SpinnerFrame::Dots`]). Braille numbers
+/// its dots down the left column (bits 0–2), down the right (bits 3–5),
+/// then the bottom pair (bits 6, 7), so the byte is not itself row-major.
+pub const fn braille(byte: u8) -> u16 {
+    // (bit of the byte, cell of the grid).
+    const CELLS: [(u8, u16); 8] = [(0, 0), (1, 2), (2, 4), (3, 1), (4, 3), (5, 5), (6, 6), (7, 7)];
+    let mut mask = 0;
+    let mut i = 0;
+    while i < CELLS.len() {
+        if byte & (1 << CELLS[i].0) != 0 { mask |= 1 << CELLS[i].1; }
+        i += 1;
+    }
+    mask
+}
+
+/// A 2 by 4 dot frame from a braille byte.
+const fn braille_frame(byte: u8) -> SpinnerFrame { SpinnerFrame::Dots { cols: 2, rows: 4, mask: braille(byte) } }
+
+/// Seven of eight dots lit, the dark one walking round the cell.
+const BRAILLE_SPINNER: [SpinnerFrame; 8] = [
+    braille_frame(0xFE), braille_frame(0xFD), braille_frame(0xFB), braille_frame(0xBF),
+    braille_frame(0x7F), braille_frame(0xDF), braille_frame(0xEF), braille_frame(0xF7),
+];
+
+/// Every lit braille pattern in order: 255, since the empty one would read
+/// as a dropped frame.
+const BRAILLE_COUNTER: [SpinnerFrame; 255] = {
+    let mut frames = [braille_frame(1); 255];
+    let mut i = 0;
+    while i < frames.len() {
+        frames[i] = braille_frame(i as u8 + 1);
+        i += 1;
+    }
+    frames
+};
+
+impl SpinnerVariant {
+    /// The frames it steps through, in order; empty for the smooth
+    /// variants. None is blank.
+    pub fn frames(self) -> &'static [SpinnerFrame] {
+        match self {
+            SpinnerVariant::Arc | SpinnerVariant::Dots => &[],
+            SpinnerVariant::Braille => &BRAILLE_SPINNER,
+            SpinnerVariant::BrailleCounter => &BRAILLE_COUNTER,
+            SpinnerVariant::Ellipsis => &[SpinnerFrame::Text("."), SpinnerFrame::Text(".."), SpinnerFrame::Text("..."), SpinnerFrame::Text("..")],
+        }
+    }
+
+    /// How long each frame shows, in milliseconds: how often a spinner of
+    /// this variant wakes its window. `None` for the smooth variants, which
+    /// draw every display frame.
+    pub fn frame_period(self) -> Option<f64> {
+        match self {
+            SpinnerVariant::Arc | SpinnerVariant::Dots => None,
+            SpinnerVariant::Braille => Some(125.0),
+            SpinnerVariant::BrailleCounter => Some(100.0),
+            SpinnerVariant::Ellipsis => Some(300.0),
+        }
+    }
 }
 
 /// Something going on for an unknown time, after the kit's
@@ -831,12 +922,22 @@ impl Default for Spinner<'_> {
     fn default() -> Self { Self::new() }
 }
 
-/// The frames a text spinner steps through, and how long each shows.
-fn spinner_frames(variant: SpinnerVariant) -> (&'static [&'static str], f64) {
-    match variant {
-        SpinnerVariant::Braille => (&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 80.0),
-        _ => (&["", ".", "..", "..."], 300.0),
-    }
+/// The frame a stepped spinner shows at `ms` on the UI clock.
+fn frame_at(ms: f64, period: f64) -> u64 {
+    // At a boundary, the frame that starts there (the clock lands on it
+    // within rounding).
+    libm::floor(ms / period + 1e-6).max(0.0) as u64
+}
+
+/// Moves `frame` on at each of its boundaries, from a timer due at the
+/// next one, while `generation` is still `run`: a spinner's only wakeups.
+fn step_frames<'b>(cx: &mut crate::rx::Ui<'b>, frame: crate::rx::Input<'b, u64>, generation: &'b core::cell::Cell<u64>, run: u64, period: f64) {
+    let now = crate::tasks::now();
+    let next = (frame_at(now, period) + 1) as f64 * period;
+    cx.task(crate::tasks::sleep(next - now), move |cx, ()| if generation.get() == run {
+        cx[frame] = frame_at(crate::tasks::now(), period);
+        step_frames(cx, frame, generation, run, period);
+    });
 }
 
 impl<'b> From<Spinner<'b>> for View<'b> {
@@ -846,8 +947,8 @@ impl<'b> From<Spinner<'b>> for View<'b> {
             let paused = cx.flag(paused);
             // The clock, or a still frame while paused.
             let now = move |cx: &Ctx<'b>| if paused.holds(cx) { 0.0 } else { crate::rx::loop_time(cx) };
-            let mut root = match variant {
-                SpinnerVariant::Arc => {
+            let mut root = match (variant, variant.frame_period()) {
+                (SpinnerVariant::Arc, _) => {
                     div().size_4().paint(move |cx, canvas, bounds| {
                         let theme = crate::theme::theme();
                         let color = crate::theme::colors().muted_foreground.resolve(&theme);
@@ -861,7 +962,7 @@ impl<'b> From<Spinner<'b>> for View<'b> {
                             .stroke(color, 2.0);
                     })
                 }
-                SpinnerVariant::Dots => {
+                (_, None) => {
                     let dot = move |i: u32| div().size_1p5().rounded_full().bg(crate::theme::colors().muted_foreground).style_with(move |cx, s| {
                         // Each dot brightens a third of a cycle after the one before.
                         let x = now(cx) / 900.0 - f64::from(i) / 3.0;
@@ -870,12 +971,45 @@ impl<'b> From<Spinner<'b>> for View<'b> {
                     });
                     crate::rx::row().items_center().gap_1().h_4().child(dot(0)).child(dot(1)).child(dot(2))
                 }
-                SpinnerVariant::Braille | SpinnerVariant::Ellipsis => {
-                    let (frames, every) = spinner_frames(variant);
-                    let widest = frames.iter().map(|f| f.chars().count()).max().unwrap_or(1).max(1);
-                    crate::rx::row().items_center().h_4().font_mono().text_sm().text_color(crate::theme::colors().muted_foreground)
-                        .min_w(crate::style::px(widest as f32 * 8.0))
-                        .child(crate::rx::text(move |cx| crate::rx::Text::data(String::from(frames[(now(cx) / every) as usize % frames.len()]))))
+                (_, Some(period)) => {
+                    // Not the clock, which would draw every display frame:
+                    // a frame number a timer moves on at each boundary,
+                    // held while paused or while the window is inactive.
+                    let frame = cx.input(frame_at(crate::tasks::now(), period));
+                    let generation: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+                    cx.effect(move |cx| !paused.holds(cx) && crate::env::get(cx, crate::env::WindowActive), move |cx, running| {
+                        generation.set(generation.get() + 1);
+                        if running {
+                            cx[frame] = frame_at(crate::tasks::now(), period);
+                            step_frames(cx, frame, generation, generation.get(), period);
+                        }
+                    });
+                    let frames = variant.frames();
+                    let shown = move |cx: &Ctx<'b>| frames[if paused.holds(cx) { 0 } else { (cx[frame] % frames.len() as u64) as usize }];
+                    match frames[0] {
+                        SpinnerFrame::Text(_) => {
+                            let widest = frames.iter().map(|f| if let SpinnerFrame::Text(t) = f { t.len() } else { 1 }).max().unwrap_or(1);
+                            crate::rx::row().items_center().h_4().font_mono().text_sm().text_color(crate::theme::colors().muted_foreground)
+                                .min_w(crate::style::px(widest as f32 * 8.0))
+                                .child(crate::rx::text(move |cx| crate::rx::Text::data(String::from(match shown(cx) { SpinnerFrame::Text(t) => t, SpinnerFrame::Dots { .. } => "" }))))
+                        }
+                        SpinnerFrame::Dots { cols, rows, .. } => {
+                            // As wide as its columns are tall, in a 16px row.
+                            div().h_4().w(crate::style::px(16.0 * f32::from(cols) / f32::from(rows))).paint(move |cx, canvas, bounds| {
+                                let SpinnerFrame::Dots { cols, rows, mask } = shown(cx) else { return };
+                                let theme = crate::theme::theme();
+                                let color = crate::theme::colors().muted_foreground.resolve(&theme);
+                                let cell = (bounds.width / f32::from(cols)).min(bounds.height / f32::from(rows));
+                                let (left, top) = ((bounds.width - cell * f32::from(cols)) / 2.0, (bounds.height - cell * f32::from(rows)) / 2.0);
+                                for index in 0..cols * rows {
+                                    let (x, y) = (left + (f32::from(index % cols) + 0.5) * cell, top + (f32::from(index / cols) + 0.5) * cell);
+                                    let lit = mask & (1 << index) != 0;
+                                    // Dark dots stay faintly, so the cell keeps its shape.
+                                    canvas.circle(x, y, cell * 0.35).fill(if lit { color } else { color.with_alpha(0.15) });
+                                }
+                            })
+                        }
+                    }
                 }
             };
             root = root.role(Role::ProgressBar).aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Loading.into()));

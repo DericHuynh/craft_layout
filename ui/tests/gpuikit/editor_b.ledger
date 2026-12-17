@@ -18,7 +18,7 @@ editor/tests/editor.rs::test_select_word	ported	tests/gk_editor_b.rs::test_selec
 editor/tests/editor.rs::test_select_across_lines	ported	tests/gk_editor_b.rs::test_select_across_lines
 editor/tests/editor.rs::test_selection_replacement	ported	tests/gk_editor_b.rs::test_selection_replacement
 editor/tests/editor.rs::test_select_emoji	ported	tests/gk_editor_b.rs::test_select_emoji
-editor/tests/editor.rs::test_goal_column_maintains_on_shorter_line	gap	Up/Down keep no goal column: each move starts from the caret's current x, so after Down clamps col 10 to the end of a 5-char line, the next Down lands at col 5 of the long line below, not back at col 10
+editor/tests/editor.rs::test_goal_column_maintains_on_shorter_line	ported	tests/gkfix_text.rs::test_goal_column_maintains_on_shorter_line
 editor/tests/editor.rs::test_goal_column_resets_on_horizontal_movement	ported	tests/gk_editor_b.rs::test_goal_column_resets_on_horizontal_movement
 editor/tests/editor.rs::test_backspace_at_line_start_merges_lines	ported	tests/gk_editor_b.rs::test_backspace_at_line_start_merges_lines
 editor/tests/editor.rs::test_delete_at_line_end_merges_lines	ported	tests/gk_editor_b.rs::test_delete_at_line_end_merges_lines

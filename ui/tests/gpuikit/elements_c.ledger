@@ -1,9 +1,9 @@
 elements/context_menu.rs::each_menu_pops_up_under_its_own_id	ported	tests/gk_elements_c.rs::each_menu_pops_up_under_its_own_id
-elements/context_menu.rs::separators_never_lead_or_double_up	gap	PopupMenu draws every separator as given: a leading separator and two in a row are each drawn as a line
-elements/context_menu.rs::trailing_separators_are_dropped	gap	PopupMenu draws a trailing separator (left by an empty conditional group) instead of dropping it
-elements/context_menu.rs::an_empty_trailing_section_leaves_nothing_behind	gap	PopupMenu draws a trailing separator and header (label) whose section has no items
-elements/context_menu.rs::a_menu_that_reduces_to_nothing_is_empty	gap	PopupMenu with only a header (label) and no items still opens and shows the header; it is not reduced to an empty menu
-elements/context_menu.rs::a_separator_after_a_header_is_dropped	gap	PopupMenu draws a separator directly after a header (label) instead of dropping it
+elements/context_menu.rs::separators_never_lead_or_double_up	ported	tests/gkfix_menus.rs::separators_never_lead_or_double_up
+elements/context_menu.rs::trailing_separators_are_dropped	ported	tests/gkfix_menus.rs::trailing_separators_are_dropped
+elements/context_menu.rs::an_empty_trailing_section_leaves_nothing_behind	ported	tests/gkfix_menus.rs::an_empty_trailing_section_leaves_nothing_behind
+elements/context_menu.rs::a_menu_that_reduces_to_nothing_is_empty	ported	tests/gkfix_menus.rs::a_menu_that_reduces_to_nothing_is_empty
+elements/context_menu.rs::a_separator_after_a_header_is_dropped	ported	tests/gkfix_menus.rs::a_separator_after_a_header_is_dropped
 elements/context_menu.rs::keyboard_navigation_skips_headers_separators_and_disabled_items	ported	tests/gk_elements_c.rs::keyboard_navigation_skips_headers_separators_and_disabled_items
 elements/context_menu.rs::arrowing_into_a_fresh_menu_enters_from_the_end_it_moves_from	ported	tests/gk_elements_c.rs::arrowing_into_a_fresh_menu_enters_from_the_end_it_moves_from
 elements/context_menu.rs::focus_wraps_at_both_ends	ported	tests/gk_elements_c.rs::focus_wraps_at_both_ends
@@ -15,14 +15,14 @@ elements/context_menu.rs::escape_closes_the_menu_without_choosing	ported	tests/g
 elements/context_menu.rs::clicking_away_closes_the_menu	ported	tests/gk_elements_c.rs::clicking_away_closes_the_menu
 elements/context_menu.rs::clicking_an_item_chooses_it	ported	tests/gk_elements_c.rs::clicking_an_item_chooses_it
 elements/context_menu.rs::hovering_an_item_arms_enter_for_it	ported	tests/gk_elements_c.rs::hovering_an_item_arms_enter_for_it
-elements/context_menu.rs::hovering_a_disabled_item_clears_the_highlight	gap	a disabled menu row has no hover handler: hovering it leaves the previously hovered item focused/highlighted, so Enter runs that item
+elements/context_menu.rs::hovering_a_disabled_item_clears_the_highlight	ported	tests/gkfix_menus.rs::hovering_a_disabled_item_clears_the_highlight
 elements/context_menu.rs::clicking_a_disabled_item_does_nothing	ported	tests/gk_elements_c.rs::clicking_a_disabled_item_does_nothing
 elements/context_menu.rs::right_clicking_again_moves_the_open_menu	ported	tests/gk_elements_c.rs::right_clicking_again_moves_the_open_menu
-elements/dialog.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question	gap	a Dialog/AlertDialog description is drawn but not exposed as the dialog node's accessible description (A11yNode.description is empty)
+elements/dialog.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
 elements/dialog.rs::a_plain_dialog_is_not_announced	ported	tests/gk_elements_c.rs::a_plain_dialog_is_not_announced
 elements/dialog.rs::an_untitled_dialog_has_no_name_to_announce	ported	tests/gk_elements_c.rs::an_untitled_dialog_has_no_name_to_announce
 elements/dialog.rs::a_label_builder_does_not_conjure_a_confirmation	ported	tests/gk_elements_c.rs::a_label_builder_does_not_conjure_a_confirmation
-elements/dialog.rs::the_confirming_answer_is_destructive_unless_told_otherwise	gap	AlertDialog's OK button is not destructive by default; only .danger() makes it so (no destructive-by-default with an opt-out)
+elements/dialog.rs::the_confirming_answer_is_destructive_unless_told_otherwise	n/a	craft_ui keeps the danger style opt-in (.danger()): its AlertDialog is any confirmation (default "OK"), and red on every confirmation teaches that red means nothing, the cost GPUI-Kit's own docs name; platform HIGs reserve the destructive style for destructive actions
 elements/dialog.rs::a_destructive_button_reports_its_variant	ported	tests/gk_elements_c.rs::a_destructive_button_reports_its_variant
 elements/dialog.rs::escape_cancels_a_confirmation_and_never_confirms_it	ported	tests/gk_elements_c.rs::escape_cancels_a_confirmation_and_never_confirms_it
 elements/dialog.rs::dismissing_a_plain_dialog_just_closes_it	ported	tests/gk_elements_c.rs::dismissing_a_plain_dialog_just_closes_it

@@ -66,6 +66,37 @@ pub(crate) fn word_after(text: &str, at: usize) -> usize {
     at + start + rest.find(char::is_whitespace).unwrap_or(rest.len())
 }
 
+/// The word at `at` in `text` (UAX #29 words: letters and digits, not the
+/// spaces and punctuation between them), as the byte range a double click
+/// selects: `at` at either end of a word, or inside it, is in it. Between
+/// words, the empty range at `at`.
+///
+/// ```
+/// use craft_ui::editing::word_range_at;
+/// assert_eq!(word_range_at("hello world", 5), 0..5);
+/// assert_eq!(word_range_at("hello world", 8), 6..11);
+/// assert_eq!(word_range_at("a  b", 2), 2..2);
+/// ```
+pub fn word_range_at(text: &str, at: usize) -> core::ops::Range<usize> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let at = within(text, at);
+    text.unicode_word_indices()
+        .map(|(start, word)| start..start + word.len())
+        .find(|word| word.start <= at && at <= word.end)
+        .unwrap_or(at..at)
+}
+
+/// The start of the line `at` is on (after the line break before it).
+pub(crate) fn line_start(text: &str, at: usize) -> usize {
+    text[..within(text, at)].rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// The end of the line `at` is on (before the line break after it).
+pub(crate) fn line_end(text: &str, at: usize) -> usize {
+    let at = within(text, at);
+    text[at..].find('\n').map_or(text.len(), |i| at + i)
+}
+
 /// `at` inside `text`, on the character boundary at or before it.
 fn within(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
@@ -81,7 +112,9 @@ pub fn copy_text() -> Option<String> {
     match host(HostOp::Copy) { Some(HostOut::Text(text)) => text.filter(|t| !t.is_empty()), _ => None }
 }
 
-/// Copy and remove the focused field's selection (when it is editable).
+/// Copy and remove the focused field's selection (when it is editable);
+/// with nothing selected in a field of several lines, the caret's whole
+/// line with its line break, as code editors cut.
 pub fn cut_text() -> Option<String> {
     use crate::rx::text_input::{HostOp, HostOut, host};
     match host(HostOp::Cut) { Some(HostOut::Text(text)) => text, _ => None }

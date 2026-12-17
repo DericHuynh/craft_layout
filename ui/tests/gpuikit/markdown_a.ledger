@@ -1,4 +1,4 @@
-markdown/mod.rs::a_fence_carries_its_language_without_leaking_it	gap	a fence's info string is not normalized: ```rust,ignore names the language "rust,ignore" (caption and group name) and ```text names "text", where GPUI-Kit gives "rust" and no language (a fence's language does not leak to the next one, which holds)
+markdown/mod.rs::a_fence_carries_its_language_without_leaking_it	ported	tests/gkfix_markdown.rs::a_fence_carries_its_language_without_leaking_it
 markdown/mod.rs::two_documents_in_one_frame_get_disjoint_run_ids	ported	tests/gk_markdown_a.rs::two_documents_in_one_frame_get_disjoint_run_ids
 markdown/mod.rs::a_long_unordered_list_item_wraps	ported	tests/gk_markdown_a.rs::a_long_unordered_list_item_wraps
 markdown/mod.rs::a_long_ordered_list_item_wraps	ported	tests/gk_markdown_a.rs::a_long_ordered_list_item_wraps
@@ -37,19 +37,19 @@ markdown/mod.rs::the_old_parse_keeps_rendering_until_the_new_one_lands	n/a	about
 markdown/mod.rs::deltas_arriving_during_a_parse_coalesce	ported	tests/gk_markdown_a.rs::deltas_arriving_during_a_parse_coalesce
 markdown/mod.rs::a_long_stream_lands_on_the_final_source	ported	tests/gk_markdown_a.rs::a_long_stream_lands_on_the_final_source
 markdown/mod.rs::setting_the_same_source_does_not_reparse	ported	tests/gk_markdown_a.rs::setting_the_same_source_does_not_reparse
-markdown/mod.rs::append_keeps_the_selection	gap	Markdown has no text selection (no selection API or select-by-drag over its runs), so there is none to keep
-markdown/mod.rs::set_source_drops_the_selection	gap	Markdown has no text selection, so there is none to drop
+markdown/mod.rs::append_keeps_the_selection	ported	tests/gkfix_markdown.rs::append_keeps_the_selection
+markdown/mod.rs::set_source_drops_the_selection	ported	tests/gkfix_markdown.rs::set_source_drops_the_selection
 markdown/mod.rs::the_default_document_id_follows_the_entity	ported	tests/gk_markdown_a.rs::the_default_document_id_follows_the_entity
 markdown/mod.rs::every_run_kind_reports_a_role_and_its_text	ported	tests/gk_markdown_a.rs::every_run_kind_reports_a_role_and_its_text
 markdown/mod.rs::headings_report_their_level	ported	tests/gk_markdown_a.rs::headings_report_their_level
 markdown/mod.rs::heading_levels_are_numbered_one_through_six	ported	tests/gk_markdown_a.rs::heading_levels_are_numbered_one_through_six
 markdown/mod.rs::dropping_the_document_mid_parse_is_harmless	ported	tests/gk_markdown_a.rs::dropping_the_document_mid_parse_is_harmless
-markdown/mod.rs::partial_emphasis_renders_as_emphasis	gap	no partial-markup preprocessing for streaming: an unclosed `A **partially written` shows its asterisks literally rather than as strong text
-markdown/mod.rs::a_partial_link_is_not_a_link_yet	gap	no partial-markup preprocessing: `See [the docs](htt` is not a link (that holds) but shows its brackets and partial URL as text rather than reading "See the docs"
-markdown/mod.rs::a_complete_document_parses_the_same_either_way	gap	no switch for partial-markup preprocessing (GPUI-Kit's set_preprocess_partial); craft_ui has no such preprocessing
-markdown/mod.rs::preprocessing_can_be_turned_off	gap	no partial-markup preprocessing, so nothing to turn off (no preprocess_partial / set_preprocess_partial)
-markdown/mod.rs::an_unclosed_fence_is_drawn_plain	gap	a fence still open keeps its language and is highlighted (```rust\nfn main() {\n names "rust"); craft_ui does not draw an unclosed fence plain
+markdown/mod.rs::partial_emphasis_renders_as_emphasis	ported	tests/gkfix_markdown.rs::partial_emphasis_renders_as_emphasis
+markdown/mod.rs::a_partial_link_is_not_a_link_yet	ported	tests/gkfix_markdown.rs::a_partial_link_is_not_a_link_yet
+markdown/mod.rs::a_complete_document_parses_the_same_either_way	ported	tests/gkfix_markdown.rs::a_complete_document_parses_the_same_either_way
+markdown/mod.rs::preprocessing_can_be_turned_off	ported	tests/gkfix_markdown.rs::preprocessing_can_be_turned_off
+markdown/mod.rs::an_unclosed_fence_is_drawn_plain	ported	tests/gkfix_markdown.rs::an_unclosed_fence_is_drawn_plain
 markdown/mod.rs::a_closed_fence_keeps_its_language	ported	tests/gk_markdown_a.rs::a_closed_fence_keeps_its_language
-markdown/mod.rs::only_the_open_block_loses_its_language	gap	an open fence keeps its language (the trailing ```python block still names "python" and is highlighted); craft_ui does not draw only the open block plain
+markdown/mod.rs::only_the_open_block_loses_its_language	ported	tests/gkfix_markdown.rs::only_the_open_block_loses_its_language
 markdown/mod.rs::an_open_inline_marker_does_not_disturb_a_settled_fence	ported	tests/gk_markdown_a.rs::an_open_inline_marker_does_not_disturb_a_settled_fence
-markdown/mod.rs::a_streamed_fence_highlights_when_it_finishes	gap	a fence streaming in is highlighted with its language from the delta that names it, not only once its closer lands (no plain drawing for an open fence)
+markdown/mod.rs::a_streamed_fence_highlights_when_it_finishes	ported	tests/gkfix_markdown.rs::a_streamed_fence_highlights_when_it_finishes

@@ -8,6 +8,10 @@
 use crate::alloc_prelude::*;
 mod tokens;
 pub(crate) mod scale;
+mod control;
+mod extension;
+pub use control::{ControlMetrics, ControlScale};
+pub use extension::ThemeExtension;
 pub use scale::{FontStack, FontToken, RadiusToken, Scales, SpaceToken, TextToken, TypeStep, radius, space, text_step, font_token_views, radius_token_views, space_token_views, text_token_views};
 
 pub use tokens::{ColorToken, ThemeColors, color_token_views};
@@ -32,9 +36,14 @@ pub struct Theme {
     pub radius: f32,
     /// Durations and distances of transitions (`crate::motion`).
     pub motion: crate::motion::MotionTokens,
+    /// What controls measure at each size ([`ControlScale`]): `Size`'s
+    /// metrics read it, so a theme rescales every control at once.
+    pub controls: ControlScale,
     /// Spacing, radii, the type scale and fonts (`scale`).
     scales: scale::Scales,
     colors: Vec<Rgba>,
+    /// Values apps and libraries set on it, by type ([`ThemeExtension`]).
+    extensions: extension::Extensions,
 }
 
 fn table(entries: &[(u32, f32)]) -> Vec<Rgba> {
@@ -44,22 +53,23 @@ fn table(entries: &[(u32, f32)]) -> Vec<Rgba> {
 impl Theme {
     /// shadcn's neutral light theme.
     pub fn light() -> Self {
-        Self { name: "Default Light".into(), dark: false, radius: 6.0, motion: Default::default(), scales: Default::default(), colors: table(tokens::LIGHT) }
+        Self { name: "Default Light".into(), dark: false, radius: 6.0, motion: Default::default(), controls: Default::default(), scales: Default::default(), colors: table(tokens::LIGHT), extensions: Default::default() }
     }
 
     /// Ink on paper: a wireframe mode with no design opinion. Surfaces are
     /// white, and text, borders, rings and filled accents black (white text
     /// on them); hover, active and selection are light gray, so interaction
-    /// stays visible. No radius, no motion; the spacing and type scales stay
-    /// craft's, since zero would hide content.
+    /// stays visible. No radius (controls' corners too), no motion; the
+    /// spacing, type and control scales stay craft's, since zero would hide
+    /// content.
     pub fn wireframe() -> Self {
         let motion = crate::motion::MotionTokens { fast: 0.0, normal: 0.0, slow: 0.0, dialog: 0.0, toast_enter: 0.0, toast_exit: 0.0, ..Default::default() };
-        Self { name: "Wireframe".into(), dark: false, radius: 0.0, motion, scales: Default::default(), colors: table(tokens::WIREFRAME) }
+        Self { name: "Wireframe".into(), dark: false, radius: 0.0, motion, controls: ControlScale::default().with_radius(0.0), scales: Default::default(), colors: table(tokens::WIREFRAME), extensions: Default::default() }
     }
 
     /// shadcn's neutral dark theme.
     pub fn dark() -> Self {
-        Self { name: "Default Dark".into(), dark: true, radius: 6.0, motion: Default::default(), scales: Default::default(), colors: table(tokens::DARK) }
+        Self { name: "Default Dark".into(), dark: true, radius: 6.0, motion: Default::default(), controls: Default::default(), scales: Default::default(), colors: table(tokens::DARK), extensions: Default::default() }
     }
 
     /// The color of `token`.

@@ -63,11 +63,11 @@ fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let variant = cx.input(0u8);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_2()
         .child(rx::row().justify_between().text_sm().child(rx::label(M::Progress)).child(rx::div().font_semibold().child(rx::text(move |cx| M::Percent(round(cx[value]) as u32)))))
-        .child(live(move |cx| cx[variant], move |_, variant| Progress::new(move |cx| Some(cx[value])).variant(PROGRESS_VARIANTS[variant as usize].0).into()))
+        .child(live(move |cx| cx[variant], move |_, variant| Progress::new(move |cx| Some(cx[value])).label(M::Progress).variant(PROGRESS_VARIANTS[variant as usize].0).into()))
         .into();
     let code = cx.derive(move |cx| {
         let variant = match cx[variant] { 0 => String::new(), v => format!("\n    .variant(ProgressVariant::{})", PROGRESS_VARIANTS[v as usize].1) };
-        format!("Progress::new(move |cx| cx[done]){variant} // {:.0}", cx[value])
+        format!("Progress::new(move |cx| cx[done]).label(M::Progress){variant} // {:.0}", cx[value])
     });
     Parts { canvas, code, controls: alloc::vec![
         (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
@@ -83,7 +83,7 @@ const PROGRESS_CASES: &[Case] = &[
             s("key:End", "Finish it").check(C::shows("100%")),
             s("key:Home", "Start over").check(C::shows("0%")),
         ],
-        code_says(&["cx[done]) // 0"]),
+        code_says(&["cx[done]).label(M::Progress) // 0"]),
     ].concat() },
     Case { name: "Variant", steps: || [
         vec![

@@ -64,15 +64,18 @@ impl DateValue for Option<DateRange> {
     }
 }
 
+/// How many weeks the day grid shows: always six, so the grid keeps its
+/// height from month to month.
+const WEEKS: i32 = 6;
+
 /// The weeks that show `month` (a first of a month), each from
-/// `first_weekday` (0 for Monday): five or six of them, with days of the
-/// months around it to fill the first and last.
+/// `first_weekday` (0 for Monday): always six of them (42 days), starting
+/// on the first weekday on or before its first, with days of the months
+/// around it before and after.
 pub(crate) fn weeks(month: Date, first_weekday: u8) -> Vec<[Date; 7]> {
     let lead = (month.weekday() + 7 - first_weekday) % 7;
     let start = month.add_days(-(lead as i32));
-    let days = Date::days_in_month(month.year(), month.month()) as i32;
-    let rows = (lead as i32 + days + 6) / 7;
-    (0..rows).map(|w| core::array::from_fn(|d| start.add_days(w * 7 + d as i32))).collect()
+    (0..WEEKS).map(|w| core::array::from_fn(|d| start.add_days(w * 7 + d as i32))).collect()
 }
 
 /// The first year of the page of years that shows `year`, within `years`
@@ -97,7 +100,10 @@ pub enum CalendarView {
 /// A month to pick days from, after the kit's `Calendar`, and a field that
 /// opens one, after its `DatePicker`.
 ///
-/// The calendar shows a month's weeks from the region's first weekday. Its
+/// The calendar shows a month's weeks from the region's first weekday,
+/// always six of them so it keeps its height. The month shown is its own,
+/// or kept where the app says ([`Calendar::visible_month`]), and
+/// [`Calendar::on_month_change`] hears each change of it. Its
 /// heading opens a view of the year's months, and from there of a page of
 /// years; picking a year shows its months, picking a month its days. The
 /// arrows beside the heading go back and on a month (a year, a page of
@@ -116,8 +122,10 @@ pub struct Calendar<'b, V: DateValue> {
     disabled: Option<Box<dyn Fn(Date) -> bool + 'b>>,
     years: (i32, i32),
     on_select: Option<Box<dyn Fn(&mut Ui<'b>, &V) + 'b>>,
+    on_month_change: Option<Box<dyn Fn(&mut Ui<'b>, Date) + 'b>>,
     view: Option<Binding<'b, CalendarView>>,
     month: Option<Date>,
+    visible: Option<Binding<'b, Date>>,
     first_weekday: Option<u8>,
     today: Option<Date>,
     name: Option<crate::rx::Text>,
@@ -133,7 +141,7 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, view: None, month: None, first_weekday: None, today: None, name: None, id: None, style: StyleRefinement::default() }
+        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, today: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The day weeks start on (else the region's).
     pub fn first_day_of_week(mut self, day: crate::intl::Weekday) -> Self { self.first_weekday = Some(day as u8); self }
@@ -148,6 +156,15 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     pub fn on_select(mut self, f: impl Fn(&mut Ui<'b>, &V) + 'b) -> Self { self.on_select = Some(Box::new(f)); self }
     /// The month it opens on when nothing is picked (else today's).
     pub fn month(mut self, any_day: Date) -> Self { self.month = Some(any_day); self }
+    /// The month it shows, as any day of it, kept where the app says: the
+    /// app sets it to turn the calendar to that month, and the calendar
+    /// writes the first of each month its arrows, keys and picks turn to.
+    /// It opens on the month the place holds.
+    pub fn visible_month(mut self, any_day: impl IntoBinding<'b, Date>) -> Self { self.visible = Some(any_day.into_binding()); self }
+    /// Runs `f` with the first of the month shown each time it changes
+    /// (its arrows, a key, a pick, or the app's [`visible_month`](Self::visible_month)):
+    /// once per change, and not for the month it opens on.
+    pub fn on_month_change(mut self, f: impl Fn(&mut Ui<'b>, Date) + 'b) -> Self { self.on_month_change = Some(Box::new(f)); self }
     /// Which grid it shows, kept where the app says.
     pub fn view(mut self, view: impl IntoBinding<'b, CalendarView>) -> Self { self.view = Some(view.into_binding()); self }
 }
@@ -166,15 +183,27 @@ fn today() -> Date {
 }
 
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -> View<'b> {
-    let Calendar { value, disabled, years, on_select, view, month: opens, first_weekday, today: today_is, name, id, style: _ } = calendar;
+    let Calendar { value, disabled, years, on_select, on_month_change, view, month: opens, visible, first_weekday, today: today_is, name, id, style: _ } = calendar;
     let today = today_is.unwrap_or_else(today);
     let value: Bound<'b, V> = cx.place(value);
     let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
     let off: &'b dyn Fn(Date) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: Date| false };
     let on_select: Option<&'b dyn Fn(&mut Ui<'b>, &V)> = match on_select { Some(f) => Some(&**cx.alloc(f)), None => None };
     let start = cx[value].anchor().or(opens).unwrap_or(today);
-    // The month shown (its first), the day keys move, the years' page.
-    let month = cx.input(start.first_of_month());
+    // The month shown, as any day of it (the app's, or its own from the
+    // day it opens on); `month` reads its first, which the rest follow.
+    let showing: Bound<'b, Date> = cx.place(visible.unwrap_or_else(|| Binding::own(start.first_of_month())));
+    let start = if cx[showing].first_of_month() == start.first_of_month() { start } else { cx[showing] };
+    let month = cx.derive(move |cx| cx[showing].first_of_month());
+    // Each change of it heard once, not the month it opens on.
+    if let Some(f) = on_month_change {
+        let mut was: Option<Date> = None;
+        cx.effect(move |cx| cx[month], move |cx, now| {
+            if was.is_some_and(|was| was != now) { f(cx, now); }
+            was = Some(now);
+        });
+    }
+    // The day the keys move, the years' page.
     let cursor = cx.input(start);
     let page = cx.input(year_page(start.year(), years));
     let first_weekday = first_weekday.unwrap_or_else(crate::intl::first_weekday);
@@ -183,7 +212,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
     let pick = crate::rx::callback_with(move |cx, day: Date| {
         if off(day) || !in_years(day) { return; }
         cx[cursor] = day;
-        if day.first_of_month() != cx[month] { cx[month] = day.first_of_month(); }
+        if day.first_of_month() != cx[month] { cx[showing] = day.first_of_month(); }
         cx[value].pick(day);
         if cx[value].complete() && let Some(f) = on_select {
             let now = cx[value].clone();
@@ -198,8 +227,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
     let step = move |cx: &mut Ctx<'b>, forward: bool| {
         let sign = if forward { 1 } else { -1 };
         match cx[view] {
-            CalendarView::Day => { let to = cx[month].add_months(sign); if in_years(to) { cx[month] = to; } }
-            CalendarView::Month => { let to = cx[month].add_months(12 * sign); if in_years(to) { cx[month] = to; } }
+            CalendarView::Day => { let to = cx[month].add_months(sign); if in_years(to) { cx[showing] = to; } }
+            CalendarView::Month => { let to = cx[month].add_months(12 * sign); if in_years(to) { cx[showing] = to; } }
             CalendarView::Year => { let to = cx[page] + YEARS * sign; if to <= years.1 && to + YEARS - 1 >= years.0 { cx[page] = to; } }
         }
     };
@@ -295,7 +324,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
             };
             if !in_years(to) { return; }
             cx[cursor] = to;
-            if to.first_of_month() != cx[month] { cx[month] = to.first_of_month(); }
+            if to.first_of_month() != cx[month] { cx[showing] = to.first_of_month(); }
             event.stop_propagation();
         })
         .child(names).child(days);
@@ -310,7 +339,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                 .when(State::Hover, move |s| s.bg(colors.accent))
                 .state(State::Selected, move |cx| cx[month].month() == m)
                 .style_with(move |cx, s| if cx[month].month() == m { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s })
-                .on(crate::rx::Click, move |cx, _| if let Some(d) = date(cx) { cx[month] = d; cx[view] = CalendarView::Day; })
+                .on(crate::rx::Click, move |cx, _| if let Some(d) = date(cx) { cx[showing] = d; cx[view] = CalendarView::Day; })
                 .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(date(cx).map(|d| crate::intl::date_part(d, DatePart::Month { short: true })).unwrap_or_default())))).flex_1());
         }
         months = months.child(row);
@@ -331,7 +360,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                 })
                 .on(crate::rx::Click, move |cx, _| {
                     if !shown(cx) { return; }
-                    if let Some(d) = Date::new(year(cx), cx[month].month(), 1) { cx[month] = d; }
+                    if let Some(d) = Date::new(year(cx), cx[month].month(), 1) { cx[showing] = d; }
                     cx[view] = CalendarView::Month;
                 })
                 .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{}", year(cx))))).flex_1());
@@ -430,7 +459,7 @@ mod tests {
         assert_eq!(rows[0][0], day(2025, 7, 27), "the Sunday before");
         assert_eq!(rows[5][0], day(2025, 8, 31));
         let rows = weeks(day(2026, 2, 1), 6);
-        assert_eq!(rows.len(), 4, "February 2026 fills four weeks exactly");
+        assert_eq!(rows.len(), 6, "February 2026 fills four weeks exactly, and still shows six");
         let monday = weeks(day(2026, 12, 1), 0);
         assert_eq!(monday[0][0], day(2026, 11, 30), "a Monday");
     }

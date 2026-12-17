@@ -490,6 +490,18 @@ impl Harness {
     #[track_caller]
     pub fn click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self { self.sent(crate::input::Input::Click(target.into())) }
 
+    /// Click `target` while holding `modifiers` (a shift-click): move
+    /// there, press and release, each with them held.
+    #[track_caller]
+    pub fn click_with<'t>(&mut self, target: impl Into<Target<'t>>, modifiers: Modifiers) -> &mut Self {
+        use crate::input::Input;
+        self.window.enter();
+        let (x, y) = self.point(target);
+        self.sent(Input::PointerMove { x, y, modifiers });
+        self.sent(Input::PointerDown { x, y, button: MouseButton::Left, modifiers });
+        self.sent(Input::PointerUp { x, y, button: MouseButton::Left, modifiers })
+    }
+
     /// Right-click `target`.
     #[track_caller]
     pub fn right_click<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self { self.sent(crate::input::Input::RightClick(target.into())) }
@@ -511,6 +523,38 @@ impl Harness {
         self.window.enter();
         let (x, y) = self.point(from);
         self.drag_from((x, y), (x + by.0, y + by.1))
+    }
+
+    /// Press the left button at `at` (window coordinates) and hold it:
+    /// with [`pointer_move`](Self::pointer_move) and
+    /// [`pointer_up`](Self::pointer_up), a press, drag and release a step
+    /// at a time, where [`drag`](Self::drag) sends a whole one.
+    #[track_caller]
+    pub fn pointer_down(&mut self, at: (f32, f32)) -> &mut Self {
+        self.sent(crate::input::Input::PointerMove { x: at.0, y: at.1, modifiers: Modifiers::default() });
+        self.sent(crate::input::Input::PointerDown { x: at.0, y: at.1, button: MouseButton::Left, modifiers: Modifiers::default() })
+    }
+
+    /// Move the pointer to `to` (window coordinates), the left button
+    /// `held` or not, as a device reports a move. A move with no button
+    /// held while the window still holds a press is the release it never
+    /// saw (the button let go outside the window): the press is released
+    /// at `to` first, which ends its drag, and the pointer moves on with
+    /// no button held, so a later move does not carry the drag on.
+    #[track_caller]
+    pub fn pointer_move(&mut self, to: (f32, f32), held: bool) -> &mut Self {
+        use crate::input::Input;
+        self.window.enter();
+        if !held && events::current_press().is_some() {
+            self.sent(Input::PointerUp { x: to.0, y: to.1, button: MouseButton::Left, modifiers: Modifiers::default() });
+        }
+        self.sent(Input::PointerMove { x: to.0, y: to.1, modifiers: Modifiers::default() })
+    }
+
+    /// Let go of the left button at `at` (window coordinates).
+    #[track_caller]
+    pub fn pointer_up(&mut self, at: (f32, f32)) -> &mut Self {
+        self.sent(crate::input::Input::PointerUp { x: at.0, y: at.1, button: MouseButton::Left, modifiers: Modifiers::default() })
     }
 
     #[track_caller]

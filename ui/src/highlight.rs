@@ -6,6 +6,12 @@
 //! numbers, keywords and type names, which is what coloring needs. It runs
 //! over the whole text at once, so a block comment or a string spanning
 //! lines colors every line it covers, and nothing past where it ends.
+//! Text past [`MAX_HIGHLIGHT_BYTES`] is left plain.
+//!
+//! The colors are [`SyntaxColors`]: the app theme's by default, so code
+//! follows the light or dark surface it is drawn on, or colors pinned by
+//! the app ([`CodeHighlighting`], an environment key, which also turns
+//! highlighting off).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,26 +35,86 @@ pub enum Language {
     Toml,
     /// A shell script.
     Shell,
+    /// YAML.
+    Yaml,
+    /// HTML.
+    Html,
+    /// XML (and SVG).
+    Xml,
+    /// CSS.
+    Css,
+    /// C.
+    C,
+    /// C++.
+    Cpp,
+    /// Objective-C.
+    ObjectiveC,
+    /// Go.
+    Go,
+    /// Java.
+    Java,
+    /// Ruby.
+    Ruby,
+    /// PHP.
+    Php,
+    /// SQL.
+    Sql,
+    /// Markdown.
+    Markdown,
 }
+
+/// Each language's names, as fences and file extensions spell them: the
+/// first is the language's own (lowercase), the rest its aliases.
+const NAMES: &[(Language, &[&str])] = &[
+    (Language::Rust, &["rust", "rs"]),
+    (Language::Python, &["python", "py"]),
+    (Language::JavaScript, &["javascript", "js", "jsx", "mjs", "typescript", "ts", "tsx"]),
+    (Language::Json, &["json", "jsonc"]),
+    (Language::Toml, &["toml"]),
+    (Language::Shell, &["bash", "sh", "shell", "zsh", "console"]),
+    (Language::Yaml, &["yaml", "yml"]),
+    (Language::Html, &["html", "htm", "xhtml"]),
+    (Language::Xml, &["xml", "svg"]),
+    (Language::Css, &["css"]),
+    (Language::C, &["c", "h"]),
+    (Language::Cpp, &["cpp", "c++", "cc", "cxx", "hpp"]),
+    (Language::ObjectiveC, &["objective-c", "objc", "m"]),
+    (Language::Go, &["go", "golang"]),
+    (Language::Java, &["java"]),
+    (Language::Ruby, &["ruby", "rb"]),
+    (Language::Php, &["php"]),
+    (Language::Sql, &["sql"]),
+    (Language::Markdown, &["markdown", "md"]),
+];
+
+/// The names a fence gives code that is in no language.
+const PLAIN_NAMES: &[&str] = &["text", "plaintext", "plain", "none", "txt"];
+
+/// Past this many bytes, code is left plain: a megabyte of pasted log is
+/// not worth a frame.
+pub const MAX_HIGHLIGHT_BYTES: usize = 256 * 1024;
 
 impl Language {
     /// Every language, `Plain` first.
-    pub const ALL: [Language; 7] = [Language::Plain, Language::Rust, Language::Python, Language::JavaScript, Language::Json, Language::Toml, Language::Shell];
+    pub const ALL: [Language; 20] = [
+        Language::Plain, Language::Rust, Language::Python, Language::JavaScript, Language::Json, Language::Toml, Language::Shell,
+        Language::Yaml, Language::Html, Language::Xml, Language::Css, Language::C, Language::Cpp, Language::ObjectiveC,
+        Language::Go, Language::Java, Language::Ruby, Language::Php, Language::Sql, Language::Markdown,
+    ];
 
     /// The language a fence's tag (```` ```rs ````) or a file's extension
-    /// names; `Plain` for one it does not know.
+    /// names, case aside (`golang` and `go` are one, as are `yml` and
+    /// `yaml`); `Plain` for one it does not know.
     pub fn from_name(name: &str) -> Language {
         let name = name.trim().to_ascii_lowercase();
         let name = name.rsplit('.').next().unwrap_or("");
-        match name {
-            "rust" | "rs" => Language::Rust,
-            "python" | "py" => Language::Python,
-            "javascript" | "js" | "jsx" | "mjs" | "typescript" | "ts" | "tsx" => Language::JavaScript,
-            "json" | "jsonc" => Language::Json,
-            "toml" => Language::Toml,
-            "sh" | "bash" | "shell" | "zsh" | "console" => Language::Shell,
-            _ => Language::Plain,
-        }
+        NAMES.iter().find(|(_, names)| names.contains(&name)).map_or(Language::Plain, |&(language, _)| language)
+    }
+
+    /// Whether `name` is a fence's way of saying the code is in no
+    /// language (`text`, `plaintext`, `plain`, `none`, `txt`), case aside.
+    pub fn names_none(name: &str) -> bool {
+        PLAIN_NAMES.iter().any(|p| p.eq_ignore_ascii_case(name.trim()))
     }
 
     /// Its name, for a status line.
@@ -61,34 +127,79 @@ impl Language {
             Language::Json => "JSON",
             Language::Toml => "TOML",
             Language::Shell => "Shell",
+            Language::Yaml => "YAML",
+            Language::Html => "HTML",
+            Language::Xml => "XML",
+            Language::Css => "CSS",
+            Language::C => "C",
+            Language::Cpp => "C++",
+            Language::ObjectiveC => "Objective-C",
+            Language::Go => "Go",
+            Language::Java => "Java",
+            Language::Ruby => "Ruby",
+            Language::Php => "PHP",
+            Language::Sql => "SQL",
+            Language::Markdown => "Markdown",
         }
     }
 
     fn rules(self) -> Rules {
+        const C_KEYWORDS: &[&str] = &["auto", "break", "case", "char", "const", "continue", "default", "define", "do", "double", "else", "enum", "extern", "float", "for", "goto", "if", "include", "inline", "int", "long", "NULL", "register", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void", "volatile", "while"];
+        const CPP_KEYWORDS: &[&str] = &["auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue", "default", "define", "delete", "do", "double", "else", "enum", "explicit", "extern", "false", "float", "for", "friend", "if", "include", "inline", "int", "long", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while"];
+        const OBJC_KEYWORDS: &[&str] = &["break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "float", "for", "if", "implementation", "import", "in", "int", "interface", "id", "long", "nil", "NO", "property", "protocol", "return", "self", "static", "struct", "super", "switch", "typedef", "void", "while", "YES"];
+        let c_like = |keywords: &'static [&'static str]| Rules { line: &["//"], block: Some(("/*", "*/")), quotes: &['"'], chars: true, keywords, capital_types: true, ..Rules::NONE };
         match self {
             Language::Plain => Rules::NONE,
             Language::Rust => Rules {
-                line: &["//"], block: Some(("/*", "*/")), quotes: &['"'], multiline_strings: true, chars: true, hash_comments: false,
+                line: &["//"], block: Some(("/*", "*/")), nested: true, quotes: &['"'], multiline_strings: true, chars: true,
                 keywords: &["as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while"],
-                capital_types: true,
+                capital_types: true, ..Rules::NONE
             },
             Language::Python => Rules {
-                line: &[], block: None, quotes: &['"', '\''], multiline_strings: false, chars: false, hash_comments: true,
+                quotes: &['"', '\''], hash_comments: true,
                 keywords: &["and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while", "with", "yield"],
-                capital_types: true,
+                capital_types: true, ..Rules::NONE
             },
             Language::JavaScript => Rules {
-                line: &["//"], block: Some(("/*", "*/")), quotes: &['"', '\'', '`'], multiline_strings: false, chars: false, hash_comments: false,
+                line: &["//"], block: Some(("/*", "*/")), quotes: &['"', '\'', '`'],
                 keywords: &["async", "await", "break", "case", "catch", "class", "const", "continue", "default", "delete", "do", "else", "export", "extends", "false", "finally", "for", "from", "function", "if", "import", "in", "instanceof", "interface", "let", "new", "null", "of", "return", "static", "super", "switch", "this", "throw", "true", "try", "type", "typeof", "undefined", "var", "void", "while", "yield"],
-                capital_types: true,
+                capital_types: true, ..Rules::NONE
             },
-            Language::Json => Rules { line: &[], block: None, quotes: &['"'], multiline_strings: false, chars: false, hash_comments: false, keywords: &["true", "false", "null"], capital_types: false },
-            Language::Toml => Rules { line: &[], block: None, quotes: &['"', '\''], multiline_strings: false, chars: false, hash_comments: true, keywords: &["true", "false"], capital_types: false },
+            Language::Json => Rules { quotes: &['"'], keywords: &["true", "false", "null"], ..Rules::NONE },
+            Language::Toml => Rules { quotes: &['"', '\''], hash_comments: true, keywords: &["true", "false"], ..Rules::NONE },
             Language::Shell => Rules {
-                line: &[], block: None, quotes: &['"', '\''], multiline_strings: true, chars: false, hash_comments: true,
+                quotes: &['"', '\''], multiline_strings: true, hash_comments: true,
                 keywords: &["case", "do", "done", "elif", "else", "esac", "exit", "export", "fi", "for", "function", "if", "in", "local", "return", "then", "until", "while"],
-                capital_types: false,
+                ..Rules::NONE
             },
+            Language::Yaml => Rules { quotes: &['"', '\''], hash_comments: true, keywords: &["true", "false", "null", "yes", "no", "on", "off"], ..Rules::NONE },
+            Language::Html | Language::Xml => Rules { block: Some(("<!--", "-->")), quotes: &['"', '\''], tags: true, ..Rules::NONE },
+            Language::Css => Rules { block: Some(("/*", "*/")), quotes: &['"', '\''], keywords: &["important", "inherit", "initial", "none", "auto"], ..Rules::NONE },
+            Language::C => c_like(C_KEYWORDS),
+            Language::Cpp => c_like(CPP_KEYWORDS),
+            Language::ObjectiveC => c_like(OBJC_KEYWORDS),
+            Language::Go => Rules {
+                quotes: &['"', '`'],
+                keywords: &["break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "false", "for", "func", "go", "goto", "if", "import", "interface", "map", "nil", "package", "range", "return", "select", "struct", "switch", "true", "type", "var"],
+                ..c_like(&[])
+            },
+            Language::Java => c_like(&["abstract", "boolean", "break", "byte", "case", "catch", "char", "class", "continue", "default", "do", "double", "else", "enum", "extends", "false", "final", "finally", "float", "for", "if", "implements", "import", "instanceof", "int", "interface", "long", "new", "null", "package", "private", "protected", "public", "return", "short", "static", "super", "switch", "synchronized", "this", "throw", "throws", "true", "try", "var", "void", "while"]),
+            Language::Ruby => Rules {
+                quotes: &['"', '\'', '`'], hash_comments: true,
+                keywords: &["alias", "and", "begin", "break", "case", "class", "def", "defined", "do", "else", "elsif", "end", "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield"],
+                capital_types: true, ..Rules::NONE
+            },
+            Language::Php => Rules {
+                line: &["//"], block: Some(("/*", "*/")), quotes: &['"', '\''], hash_comments: true,
+                keywords: &["abstract", "array", "as", "break", "case", "catch", "class", "const", "continue", "default", "do", "echo", "else", "elseif", "extends", "false", "final", "finally", "for", "foreach", "function", "if", "implements", "interface", "namespace", "new", "null", "private", "protected", "public", "return", "static", "switch", "throw", "true", "try", "use", "while"],
+                capital_types: true, ..Rules::NONE
+            },
+            Language::Sql => Rules {
+                line: &["--"], block: Some(("/*", "*/")), quotes: &['\'', '"'], fold_case: true,
+                keywords: &["and", "as", "asc", "by", "create", "delete", "desc", "distinct", "drop", "false", "from", "group", "having", "in", "insert", "into", "is", "join", "left", "limit", "not", "null", "on", "or", "order", "primary", "key", "select", "set", "table", "true", "union", "update", "values", "where", "with"],
+                ..Rules::NONE
+            },
+            Language::Markdown => Rules { quotes: &['`'], ..Rules::NONE },
         }
     }
 }
@@ -113,6 +224,8 @@ pub enum Token {
 struct Rules {
     line: &'static [&'static str],
     block: Option<(&'static str, &'static str)>,
+    /// Block comments nest (Rust's): each opener needs its own closer.
+    nested: bool,
     quotes: &'static [char],
     /// Strings run past a newline (else one ends at its line's end).
     multiline_strings: bool,
@@ -120,11 +233,15 @@ struct Rules {
     chars: bool,
     hash_comments: bool,
     keywords: &'static [&'static str],
+    /// Keywords match in any case (SQL's `SELECT` and `select`).
+    fold_case: bool,
     capital_types: bool,
+    /// Markup: the name after `<` or `</` is a tag, colored as a keyword.
+    tags: bool,
 }
 
 impl Rules {
-    const NONE: Rules = Rules { line: &[], block: None, quotes: &[], multiline_strings: false, chars: false, hash_comments: false, keywords: &[], capital_types: false };
+    const NONE: Rules = Rules { line: &[], block: None, nested: false, quotes: &[], multiline_strings: false, chars: false, hash_comments: false, keywords: &[], fold_case: false, capital_types: false, tags: false };
 }
 
 /// The runs of `text` that are something, in order, without overlaps;
@@ -132,7 +249,7 @@ impl Rules {
 pub fn tokens(language: Language, text: &str) -> Vec<(Range<usize>, Token)> {
     let rules = language.rules();
     let mut out = Vec::new();
-    if language == Language::Plain { return out; }
+    if language == Language::Plain || text.len() > MAX_HIGHLIGHT_BYTES { return out; }
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < text.len() {
@@ -146,7 +263,7 @@ pub fn tokens(language: Language, text: &str) -> Vec<(Range<usize>, Token)> {
             continue;
         }
         if let Some((open, close)) = rules.block && rest.starts_with(open) {
-            let end = rest[open.len()..].find(close).map_or(text.len(), |n| i + open.len() + n + close.len());
+            let end = block_end(text, i + open.len(), open, close, rules.nested);
             out.push((i..end, Token::Comment));
             i = end;
             continue;
@@ -185,7 +302,9 @@ pub fn tokens(language: Language, text: &str) -> Vec<(Range<usize>, Token)> {
             let len = rest.char_indices().find(|&(_, x)| !is_word(x)).map_or(rest.len(), |(n, _)| n);
             let word = &rest[..len];
             let after = rest[len..].trim_start_matches([' ', '\t']);
-            let token = if rules.keywords.contains(&word) { Some(Token::Keyword) }
+            let keyword = rules.keywords.iter().any(|k| *k == word || (rules.fold_case && k.eq_ignore_ascii_case(word)));
+            let tag = rules.tags && (text[..i].ends_with('<') || text[..i].ends_with("</"));
+            let token = if keyword || tag { Some(Token::Keyword) }
                 else if after.starts_with('(') || (language == Language::Rust && after.starts_with('!')) { Some(Token::Function) }
                 else if rules.capital_types && word.chars().next().is_some_and(char::is_uppercase) { Some(Token::Type) }
                 else { None };
@@ -196,6 +315,28 @@ pub fn tokens(language: Language, text: &str) -> Vec<(Range<usize>, Token)> {
         i += c.len_utf8();
     }
     out
+}
+
+/// Where a block comment whose opener ends at `from` ends: after its
+/// closer, else at the text's end. Nested, each opener inside needs a
+/// closer of its own.
+fn block_end(text: &str, from: usize, open: &str, close: &str, nested: bool) -> usize {
+    let mut depth = 1;
+    let mut i = from;
+    while i < text.len() {
+        let rest = &text[i..];
+        if rest.starts_with(close) {
+            i += close.len();
+            depth -= 1;
+            if depth == 0 { return i; }
+        } else if nested && rest.starts_with(open) {
+            i += open.len();
+            depth += 1;
+        } else {
+            i += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    text.len()
 }
 
 fn is_word(c: char) -> bool { c.is_alphanumeric() || c == '_' || c == '$' }
@@ -224,6 +365,104 @@ pub fn per_byte(language: Language, text: &str) -> Vec<Option<Token>> {
 /// The words of each token, for reading a highlight in a test.
 pub fn describe(language: Language, text: &str) -> Vec<(Token, String)> {
     tokens(language, text).into_iter().map(|(r, t)| (t, String::from(&text[r]))).collect()
+}
+
+/// The colors code is drawn in, one for each kind of token (a type's
+/// name is set in semibold, a comment in italics, each in addition).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyntaxColors {
+    /// Keywords.
+    pub keyword: crate::style::Color,
+    /// Strings and characters.
+    pub string: crate::style::Color,
+    /// Numbers.
+    pub number: crate::style::Color,
+    /// Calls and definitions.
+    pub function: crate::style::Color,
+    /// Comments.
+    pub comment: crate::style::Color,
+}
+
+impl SyntaxColors {
+    /// The app theme's: theme tokens, so code takes the colors of the
+    /// theme it is drawn in (light on a light surface, dark on a dark one,
+    /// an app's own theme's), each readable on its background (WCAG AA).
+    pub fn app() -> Self {
+        let colors = crate::theme::colors();
+        SyntaxColors { keyword: colors.magenta, string: colors.red, number: colors.blue, function: colors.blue, comment: colors.muted_foreground }
+    }
+
+    /// These colors as `theme` has them, fixed: the same whatever the
+    /// surface (`SyntaxColors::app().resolved(&Theme::dark())` pins the
+    /// dark theme's).
+    pub fn resolved(self, theme: &crate::theme::Theme) -> Self {
+        let fixed = |c: crate::style::Color| crate::style::Color::Fixed(c.resolve(theme));
+        SyntaxColors { keyword: fixed(self.keyword), string: fixed(self.string), number: fixed(self.number), function: fixed(self.function), comment: fixed(self.comment) }
+    }
+}
+
+/// How code is highlighted: the value of [`CodeHighlighting`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SyntaxTheme {
+    /// In the app theme's colors ([`SyntaxColors::app`]), which follow
+    /// the surface the code is drawn on.
+    #[default]
+    FollowApp,
+    /// Always in these colors, whatever the app's theme.
+    Pinned(SyntaxColors),
+    /// Not at all: code is drawn plain.
+    Off,
+}
+
+impl SyntaxTheme {
+    /// The colors code is drawn in; `None` when highlighting is off.
+    pub fn colors(self) -> Option<SyntaxColors> {
+        match self {
+            SyntaxTheme::FollowApp => Some(SyntaxColors::app()),
+            SyntaxTheme::Pinned(colors) => Some(colors),
+            SyntaxTheme::Off => None,
+        }
+    }
+}
+
+/// How a window's (or, provided, a subtree's) Markdown code blocks are
+/// highlighted ([`SyntaxTheme`]): in the app theme's colors unless the app
+/// pins its own or turns highlighting off.
+///
+/// ```no_run
+/// use craft_ui::{env, highlight::{CodeHighlighting, SyntaxTheme}};
+/// // Code blocks drawn plain, app-wide.
+/// env::set(CodeHighlighting, SyntaxTheme::Off);
+/// ```
+pub struct CodeHighlighting;
+
+impl crate::env::EnvKey for CodeHighlighting {
+    type Value = SyntaxTheme;
+    fn default() -> SyntaxTheme { SyntaxTheme::FollowApp }
+}
+
+/// `text` in `language`, drawn in `colors`: keywords, strings, numbers,
+/// comments and calls each in their own color, types in semibold,
+/// comments in italics.
+pub fn styled(language: Language, text: &str, colors: &SyntaxColors) -> crate::rx::Text {
+    use crate::rx::{span, Text};
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (range, token) in tokens(language, text) {
+        if range.start > at { spans.push(span(Text::data(String::from(&text[at..range.start])))); }
+        let words = span(Text::data(String::from(&text[range.clone()])));
+        spans.push(match token {
+            Token::Keyword => words.text_color(colors.keyword),
+            Token::String => words.text_color(colors.string),
+            Token::Number => words.text_color(colors.number),
+            Token::Function => words.text_color(colors.function),
+            Token::Comment => words.text_color(colors.comment).italic(),
+            Token::Type => words.font_semibold(),
+        });
+        at = range.end;
+    }
+    if at < text.len() || spans.is_empty() { spans.push(span(Text::data(String::from(&text[at..])))); }
+    Text::spans(spans)
 }
 
 #[cfg(test)]

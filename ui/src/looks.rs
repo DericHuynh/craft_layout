@@ -458,7 +458,7 @@ pub enum SliderPart {
     Track,
     /// The part of the track up to the value.
     Fill,
-    /// The handle at the value.
+    /// The handle at the value (its `active` style while dragged).
     Thumb,
 }
 
@@ -477,7 +477,9 @@ impl Recipe<Slider> for Kit {
             SliderPart::Track => look.w_full().h_1p5().rounded_full().bg(c.muted),
             SliderPart::Fill => look.h_full().rounded_full().bg(c.primary),
             // The slider places it on the track's middle, at its value.
-            SliderPart::Thumb => look.size_4().rounded_full().border_2().border_color(crate::style::Sides::ALL, c.primary).bg(c.background).shadow_xs(),
+            // Dragged, a ring around it.
+            SliderPart::Thumb => look.size_4().rounded_full().border_2().border_color(crate::style::Sides::ALL, c.primary).bg(c.background).shadow_xs()
+                .active(|s| s.outline(4.0, c.ring.opacity(0.5))),
         }
     }
 }

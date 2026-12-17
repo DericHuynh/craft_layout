@@ -44,6 +44,7 @@ pub fn line_column(text: &str, caret: usize) -> (usize, usize) {
     (before.matches('\n').count() + 1, before[line_start..].chars().count() + 1)
 }
 
+
 /// A field for code, after the kit's `Editor`: its text in a language's
 /// colors, each line numbered in a gutter and not wrapped (it scrolls
 /// sideways), the caret's line marked, and under it a status line with
@@ -56,8 +57,9 @@ pub struct CodeEditor<'b> {
     value: Binding<'b, String>,
     language: Language,
     rows: u32,
-    read_only: bool,
+    read_only: Option<Box<dyn Fn(&crate::rx::Ctx<'b>) -> bool + 'b>>,
     caret: Option<Binding<'b, usize>>,
+    scroll_row: Option<Binding<'b, usize>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -71,23 +73,44 @@ impl<'b> CodeEditor<'b> {
     /// An editor of the code `value` holds, as plain text until given a
     /// [`language`](Self::language).
     pub fn new(value: impl IntoBinding<'b, String>) -> Self {
-        CodeEditor { value: value.into_binding(), language: Language::Plain, rows: 12, read_only: false, caret: None, name: None, id: None, style: StyleRefinement::default() }
+        CodeEditor { value: value.into_binding(), language: Language::Plain, rows: 12, read_only: None, caret: None, scroll_row: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Colors its code as `language`.
     pub fn language(mut self, language: Language) -> Self { self.language = language; self }
     /// How many lines tall it is (12 unless set); longer code scrolls.
     pub fn rows(mut self, rows: u32) -> Self { self.rows = rows.max(1); self }
     /// Its code can be selected and copied, not changed.
-    pub fn read_only(mut self) -> Self { self.read_only = true; self }
+    pub fn read_only(self) -> Self { self.read_only_with(|_| true) }
+    /// Read-only while `f` holds: when it stops, the code takes edits again.
+    pub fn read_only_with(mut self, f: impl Fn(&crate::rx::Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(Box::new(f)); self }
     /// Where the caret is (a byte offset), kept where the app says.
     pub fn caret(mut self, at: impl IntoBinding<'b, usize>) -> Self { self.caret = Some(at.into_binding()); self }
+    /// The row at the top (from 0, one a line), kept where the app says:
+    /// scrolling writes it, and a write scrolls there, as far as the last
+    /// line at the top. [`visible_rows`](Self::visible_rows) says which rows that shows.
+    pub fn scroll_row(mut self, row: impl IntoBinding<'b, usize>) -> Self { self.scroll_row = Some(row.into_binding()); self }
+    /// The rows of `code` an editor `rows` tall shows with row `top` at the
+    /// top (rows counted from 0, one a line): no further than its last line.
+    /// Bind [`CodeEditor::scroll_row`] to read or set `top`.
+    ///
+    /// ```
+    /// use craft_ui::rx::components::CodeEditor;
+    /// let code = "a\nb\nc\nd";
+    /// assert_eq!(CodeEditor::visible_rows(code, 1, 2), 1..3);
+    /// assert_eq!(CodeEditor::visible_rows(code, 3, 2), 3..4, "the last line alone at the top");
+    /// ```
+    pub fn visible_rows(code: &str, top: usize, rows: u32) -> core::ops::Range<usize> {
+        let lines = code.matches('\n').count() + 1;
+        let top = top.min(lines - 1);
+        top..(top + rows as usize).min(lines)
+    }
 }
 
 impl<'b> From<CodeEditor<'b>> for View<'b> {
     fn from(mut editor: CodeEditor<'b>) -> View<'b> {
         let style = core::mem::take(&mut editor.style);
         super::restyle(crate::rx::view(move |cx: &mut Ui<'b>| {
-            let CodeEditor { value, language, rows, read_only, caret, name, id, style: _ } = editor;
+            let CodeEditor { value, language, rows, read_only, caret, scroll_row, name, id, style: _ } = editor;
             let value: Bound<'b, String> = cx.place(value);
             let len = cx[value].len();
             let caret: Bound<'b, usize> = cx.bound_or(caret, len);
@@ -96,7 +119,8 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
                 .highlight(move |text| highlighted(language, text))
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
-            if read_only { field = field.read_only(); }
+            if let Some(f) = read_only { field = field.read_only_with(f); }
+            if let Some(row) = scroll_row { field = field.scroll_row(row); }
             field = field.w_full().rounded_b_none();
             let language_name = move || match language { Language::Plain => Text::from(KitMessage::PlainText), other => Text::data(String::from(other.name())) };
             let status = crate::rx::row().role(Role::Status).gap_3().px_3().py_1().text_xs().text_color(colors.muted_foreground)

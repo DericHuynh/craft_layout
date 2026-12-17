@@ -186,8 +186,8 @@ mod code_highlight {
     #[test]
     fn no_language_is_none() {
         // A bare fence names no language.
-        assert_eq!(parse("```\nx\n```"), [Block::Code { language: None, text: String::from("x") }]);
-        assert_eq!(parse("```   \nx\n```"), [Block::Code { language: None, text: String::from("x") }]);
+        assert_eq!(parse("```\nx\n```"), [Block::Code { language: None, text: String::from("x"), closed: true }]);
+        assert_eq!(parse("```   \nx\n```"), [Block::Code { language: None, text: String::from("x"), closed: true }]);
         for name in ["", "   ", "text", "plaintext", "plain", "none", "txt", "TEXT"] {
             assert_eq!(Language::from_name(name), Language::Plain, "{name:?}");
         }
@@ -380,8 +380,14 @@ mod inline_style {
 mod parser {
     use super::*;
 
+    /// Code whose fence closed (or indented code).
     fn code(language: Option<&str>, text: &str) -> Block {
-        Block::Code { language: language.map(String::from), text: String::from(text) }
+        Block::Code { language: language.map(String::from), text: String::from(text), closed: true }
+    }
+
+    /// Code whose fence is still open.
+    fn open(language: Option<&str>, text: &str) -> Block {
+        Block::Code { language: language.map(String::from), text: String::from(text), closed: false }
     }
 
     #[test]
@@ -395,7 +401,7 @@ mod parser {
     #[test]
     fn test_code_block_language() {
         assert_eq!(parse("```rust\nx\n```"), [code(Some("rust"), "x")]);
-        assert_eq!(parse("```rust,linenos\nx\n```"), [code(Some("rust,linenos"), "x")]);
+        assert_eq!(parse("```rust,linenos\nx\n```"), [code(Some("rust"), "x")], "the language is the info string's first word");
         assert_eq!(parse("```\nx\n```"), [code(None, "x")]);
         assert_eq!(parse("    x"), [code(None, "x")]);
     }
@@ -442,10 +448,10 @@ mod parser {
     #[test]
     fn a_closer_must_match_the_opener() {
         // A tilde run does not close a backtick fence, and vice versa.
-        assert_eq!(parse("```rust\nx\n~~~\n"), [code(Some("rust"), "x\n~~~\n")]);
-        assert_eq!(parse("~~~rust\nx\n```\n"), [code(Some("rust"), "x\n```\n")]);
+        assert_eq!(parse("```rust\nx\n~~~\n"), [open(Some("rust"), "x\n~~~\n")]);
+        assert_eq!(parse("~~~rust\nx\n```\n"), [open(Some("rust"), "x\n```\n")]);
         // Nor does a shorter run of the right character.
-        assert_eq!(parse("````\nx\n```\n"), [code(None, "x\n```\n")]);
+        assert_eq!(parse("````\nx\n```\n"), [open(None, "x\n```\n")]);
         // A longer one does.
         assert_eq!(parse("```\nx\n`````\n"), [code(None, "x")]);
     }
@@ -453,24 +459,24 @@ mod parser {
     #[test]
     fn indentation_decides_whether_a_run_is_a_fence_at_all() {
         // Up to three spaces is still a fence, opening or closing.
-        assert_eq!(parse("   ```rust\nx\n"), [code(Some("rust"), "x\n")]);
+        assert_eq!(parse("   ```rust\nx\n"), [open(Some("rust"), "x\n")]);
         assert_eq!(parse("```rust\nx\n   ```\n"), [code(Some("rust"), "x")]);
         // Four is an indented code block, so neither opens nor closes one.
         assert_eq!(parse("    ```rust\nx\n"), [code(None, "```rust"), Block::Paragraph(vec![Inline::Text(String::from("x"))])]);
-        assert_eq!(parse("```rust\nx\n    ```\n"), [code(Some("rust"), "x\n    ```\n")]);
+        assert_eq!(parse("```rust\nx\n    ```\n"), [open(Some("rust"), "x\n    ```\n")]);
     }
 
     #[test]
     fn a_run_that_is_not_at_a_line_start_is_text() {
         assert_eq!(parse("see ```rust for the fence\n"), [Block::Paragraph(vec![Inline::Text(String::from("see ```rust for the fence"))])]);
-        assert_eq!(parse("```\nsee ``` inline\n"), [code(None, "see ``` inline\n")]);
+        assert_eq!(parse("```\nsee ``` inline\n"), [open(None, "see ``` inline\n")]);
     }
 
     #[test]
     fn only_the_last_fence_can_be_open() {
         let text = Block::Paragraph(vec![Inline::Text(String::from("text"))]);
         assert_eq!(parse("```\na\n```\n\ntext\n\n```\nb\n```\n"), [code(None, "a"), text.clone(), code(None, "b")]);
-        assert_eq!(parse("```\na\n```\n\ntext\n\n```\nb\n"), [code(None, "a"), text, code(None, "b\n")]);
+        assert_eq!(parse("```\na\n```\n\ntext\n\n```\nb\n"), [code(None, "a"), text, open(None, "b\n")]);
         assert!(parse("no code at all\n").iter().all(|b| !matches!(b, Block::Code { .. })));
         assert!(parse("").is_empty());
     }

@@ -3,7 +3,7 @@
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
 use crate::a11y::Role;
-use crate::markdown::{Align, Block, Inline, Item};
+use crate::markdown::{Alert, Align, Block, Inline, Item, Point, Selection};
 use crate::rx::{span, Span, Text};
 use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
@@ -12,19 +12,32 @@ use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 /// A Markdown document, shown as it is parsed ([`crate::markdown`]):
-/// CommonMark with GitHub's tables, task lists and strikethrough.
+/// CommonMark with GitHub's tables, task lists, strikethrough, footnotes
+/// and alerts.
 ///
 /// Headings are headings to assistive technology, and links open their
 /// address when clicked (or run [`Markdown::on_link`]). An image shows
 /// as a picture when [`Markdown::images`] has it, else as its words. Bound to a cell, it
 /// follows it: a document streaming in rebuilds only the blocks that
-/// changed, and a code fence still open shows as code.
+/// changed, the marked text it ends in shows marked already
+/// ([`Markdown::close_partial`]), and a code fence still open shows as
+/// plain code until it closes, then in its language's colors
+/// ([`CodeHighlighting`](crate::highlight::CodeHighlighting) picks them,
+/// or turns them off).
+///
+/// Its text is selectable: a drag from its words selects across its
+/// blocks, a double click a word, a triple click a block's text
+/// ([`Markdown::selection`]). Text arriving at its end keeps the
+/// selection; a source that changes otherwise clears it.
 pub struct Markdown<'b> {
     source: Binding<'b, String>,
     on_link: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
     images: Option<Box<dyn Fn(&str) -> Option<crate::image::ImageId> + 'b>>,
+    options: crate::markdown::Options,
+    selection: Binding<'b, Selection>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -38,7 +51,8 @@ impl<'b> Markdown<'b> {
     /// The document `source` holds (a cell, or its own text:
     /// `Markdown::new(Binding::Own(text))`).
     pub fn new(source: impl IntoBinding<'b, String>) -> Self {
-        Markdown { source: source.into_binding(), on_link: None, images: None, name: None, id: None, style: StyleRefinement::default() }
+        let options = crate::markdown::Options { close_partial: true, ..Default::default() };
+        Markdown { source: source.into_binding(), on_link: None, images: None, options, selection: Binding::Own(Selection::new()), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Runs `f` with a clicked link's address, in place of opening it.
     pub fn on_link(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.on_link = Some(Box::new(f)); self }
@@ -46,11 +60,25 @@ impl<'b> Markdown<'b> {
     /// it: shown at its own size, no wider than the document, and named by
     /// its words. An image it has not is shown as its words.
     pub fn images(mut self, f: impl Fn(&str) -> Option<crate::image::ImageId> + 'b) -> Self { self.images = Some(Box::new(f)); self }
+    /// Whether a line break inside a paragraph breaks the line there (as
+    /// chat apps show what was typed); off by default, it is a space, as
+    /// CommonMark has it.
+    pub fn soft_break_as_hard_break(mut self, on: bool) -> Self { self.options.soft_break_as_hard_break = on; self }
+    /// Whether the marked text a document ends in shows as it will once
+    /// the rest arrives: `A **bold` bold already, `[the docs](htt` its
+    /// words (not yet a link). On by default, for documents streaming in;
+    /// off, the document shows as CommonMark reads it now
+    /// ([`Options::close_partial`](crate::markdown::Options::close_partial)).
+    pub fn close_partial(mut self, on: bool) -> Self { self.options.close_partial = on; self }
+    /// Where the selection of its text is kept: the app reads it (its
+    /// [`text`](Selection::text) is what a copy takes), clears it, or
+    /// sets it.
+    pub fn selection(mut self, selection: impl IntoBinding<'b, Selection>) -> Self { self.selection = selection.into_binding(); self }
 }
 
 /// The marks on a run of a paragraph's text.
 #[derive(Clone, Copy, Default)]
-struct Marks { strong: bool, emphasis: bool, strike: bool, code: bool }
+struct Marks { strong: bool, emphasis: bool, strike: bool, code: bool, note: bool }
 
 /// `inlines` as runs of text, each with its marks and the link it is in.
 fn runs(inlines: &[Inline], marks: Marks, link: Option<&Rc<str>>, out: &mut Vec<(String, Marks, Option<Rc<str>>)>) {
@@ -64,6 +92,7 @@ fn runs(inlines: &[Inline], marks: Marks, link: Option<&Rc<str>>, out: &mut Vec<
             Inline::Link { url, children } => runs(children, marks, Some(&Rc::from(url.as_str())), out),
             // A picture is its words, set apart.
             Inline::Image { alt, .. } => out.push((alt.clone(), Marks { emphasis: true, ..marks }, link.cloned())),
+            Inline::FootnoteRef(label) => out.push((alloc::format!("[{label}]"), Marks { note: true, ..marks }, link.cloned())),
             Inline::Break => out.push((String::from("\n"), marks, link.cloned())),
         }
     }
@@ -85,6 +114,7 @@ fn text_of(inlines: &[Inline]) -> (Text, Links) {
         if marks.emphasis { s = s.italic(); }
         if marks.strike { s = s.line_through(); }
         if marks.code { s = s.text_color(colors.magenta).font_mono(); }
+        if marks.note { s = s.text_color(colors.link); }
         if let Some(url) = link {
             s = s.text_color(colors.link).underline();
             match links.last_mut() {
@@ -104,10 +134,116 @@ type Open<'c> = &'c dyn Fn(&mut Ctx<'c>, &str);
 /// The app's picture for an image's address.
 type Images<'c> = Option<&'c dyn Fn(&str) -> Option<crate::image::ImageId>>;
 
-/// What the blocks of a document share: how links open, and the
-/// pictures.
+/// What the blocks of a document share: how links open, the pictures,
+/// and its selection.
 #[derive(Clone, Copy)]
-struct Env<'c> { open: Open<'c>, images: Images<'c> }
+struct Env<'c> { open: Open<'c>, images: Images<'c>, select: Option<Select<'c>> }
+
+/// The document's selection, as its runs of text take part in it: the
+/// selection, the run the pointer is over (where a drag reaches), the
+/// presses so far, and the number of the next run built.
+#[derive(Clone, Copy)]
+struct Select<'c> {
+    selection: Bound<'c, Selection>,
+    over: &'c Cell<Option<(usize, crate::view::ElementRef)>>,
+    presses: &'c Presses,
+    next: &'c Cell<usize>,
+}
+
+/// The last press's time and place, and how many it made in a row.
+type Presses = Cell<(f64, (f32, f32), u8)>;
+
+/// A press at `at`: how many in a row it makes, at most three (a double
+/// click is two within half a second, a few pixels apart, as a text
+/// field counts them).
+fn press(presses: &Presses, at: (f32, f32)) -> u8 {
+    let now = crate::tasks::now();
+    let (then, was, count) = presses.get();
+    let again = count < 3 && now - then <= 500.0 && (at.0 - was.0).abs() < 4.0 && (at.1 - was.1).abs() < 4.0;
+    let count = if again { count + 1 } else { 1 };
+    presses.set((now, at, count));
+    count
+}
+
+/// The place in run `run` (its text the first text of `el`) under the
+/// pointer at `(x, y)`.
+fn point_at(run: usize, el: crate::view::ElementRef, (x, y): (f32, f32)) -> Option<Point> {
+    let offset = crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_byte_at(text, x, y))).flatten()?;
+    Some(Point::new(run, offset))
+}
+
+/// A run of the document's text: `content`, its words `words`, in a box
+/// as wide as they are (and no wider than the column), the next run in
+/// document order. A drag from it selects, to wherever in the document
+/// the pointer goes; what is selected of it is marked behind its words.
+/// Returns the box (filled with the run's element), its handle and its
+/// bounds, for what else is placed over its words.
+fn run<'c>(cx: &mut Ui<'c>, words: &str, content: crate::rx::Element<'c>, select: Option<Select<'c>>) -> (crate::rx::Element<'c>, crate::rx::Input<'c, Option<crate::view::ElementRef>>, crate::rx::Derived<'c, crate::paint::Bounds>) {
+    let (at, bounds) = (cx.node_ref(), cx.bounds_cell());
+    let el = div().node_ref(at).bounds(bounds);
+    let Some(select) = select else { return (el.child(content), at, bounds) };
+    let n = select.next.get();
+    select.next.set(n + 1);
+    let len = words.len();
+    let words: Rc<str> = Rc::from(words);
+    let sel = select.selection;
+    let marked = crate::rx::show(move |cx| cx[sel].range_in_run(n, len).is_some()).then(move |row| {
+        let cx = row.cx;
+        let asked = cx.derive(move |cx| cx[sel].range_in_run(n, len).map_or(Vec::new(), |r| alloc::vec![r.start, r.end]));
+        let places = cx.caret_places_cell(at.within(), asked);
+        let colors = crate::theme::colors();
+        let mut boxes = div().role(Role::Presentation);
+        // One box for one line, else three: the first line's end, the
+        // lines between, the last line's start.
+        for piece in 0..3u8 {
+            boxes = boxes.child(div().bg(colors.selection).style_with(move |cx, s| {
+                let rect = cx[sel].range_in_run(n, len).zip(cx[places].clone()).and_then(|(range, places)| {
+                    let (start, end) = (places.at(range.start)?, places.at(range.end)?);
+                    let right = cx[bounds].width;
+                    if (end.1 - start.1).abs() < 1.0 { return (piece == 0).then_some((start.0, start.1, (end.0 - start.0).max(1.0), start.2)); }
+                    match piece {
+                        0 => Some((start.0, start.1, (right - start.0).max(4.0), start.2)),
+                        1 => (end.1 > start.1 + start.2 + 0.5).then(|| (0.0, start.1 + start.2, right, end.1 - start.1 - start.2)),
+                        _ => Some((0.0, end.1, end.0.max(4.0), end.2)),
+                    }
+                });
+                match rect {
+                    Some((x, y, w, h)) => crate::rx::text_input::at(s.w(crate::style::px(w)).h(crate::style::px(h)), x, y),
+                    None => s.invisible().w(crate::style::px(0.0)).h(crate::style::px(0.0)),
+                }
+            }).place(crate::rx::At::overlay(|at| at)));
+        }
+        boxes.place(crate::rx::At::overlay(|at| at)).into()
+    });
+    let (over, presses) = (select.over, select.presses);
+    let el = el.cursor_text().child(marked).child(content)
+        .on(crate::rx::Hover, move |cx, &on| if on && let Some(el) = cx[at] { over.set(Some((n, el))) })
+        .on(crate::rx::Drag, move |cx, event| {
+            use crate::events::DragPhase;
+            match event.phase {
+                // A press starts a selection there; two in a row select the
+                // word there, three the whole run.
+                DragPhase::Start => {
+                    if let Some(el) = cx[at] { over.set(Some((n, el))); }
+                    let count = press(presses, event.position);
+                    match (cx[at].and_then(|el| point_at(n, el, event.position)), count) {
+                        (Some(p), 2) => cx[sel].select_in_run(n, crate::editing::word_range_at(&words, p.offset)),
+                        (Some(_), 3) => cx[sel].select_in_run(n, 0..len),
+                        (Some(p), _) => cx[sel].begin(p),
+                        (None, _) => cx[sel].clear(),
+                    }
+                }
+                // After a double or triple press, the word or run stays.
+                DragPhase::Move if presses.get().2 > 1 => {}
+                DragPhase::Move => {
+                    let reached = over.get().and_then(|(run, el)| point_at(run, el, event.position));
+                    if let Some(p) = reached { cx[sel].extend(p); }
+                }
+                DragPhase::End => {}
+            }
+        });
+    (el, at, bounds)
+}
 
 /// A paragraph's or heading's text. Each link is also an element of its
 /// own over its words: in the tab order, a link to assistive technology,
@@ -116,16 +252,15 @@ struct Env<'c> { open: Open<'c>, images: Images<'c> }
 fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx::Element<'c> {
     let open = env.open;
     let (text, links) = text_of(inlines);
-    if links.is_empty() { return div().self_start().max_w_full().child(text.element()); }
     let words = text.words();
-    let at = cx.node_ref();
-    let bounds = cx.bounds_cell();
+    let (body, at, bounds) = run(cx, &words, text.element(), env.select);
+    // As wide as its words (and no wider than the column), so what is
+    // under a click is a word of it.
+    let mut el = div().self_start().max_w_full().child(body);
+    if links.is_empty() { return el; }
     let ends: Vec<usize> = links.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
     let asked = cx.derive(move |_| ends.clone());
     let places = cx.caret_places_cell(at, asked);
-    // As wide as its words (and no wider than the column), so what is
-    // under a click is a word of it.
-    let mut el = div().self_start().max_w_full().child(div().node_ref(at).bounds(bounds).child(text.element()));
     for (range, url) in links.iter().cloned() {
         let name = Text::data(String::from(&words[range.clone()]));
         let (start, end) = (range.start, range.end);
@@ -163,24 +298,59 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
     let colors = crate::theme::colors();
     match node {
         Block::Heading { level, inlines } => {
-            let kind = match level { 1 => TextKind::H1, 2 => TextKind::H2, 3 => TextKind::H3, _ => TextKind::H4 };
-            prose(cx, inlines, env).look(&typography(kind)).role(Role::Heading(*level))
+            let text = prose(cx, inlines, env).role(Role::Heading(*level));
+            match level {
+                1 => text.look(&typography(TextKind::H1)),
+                2 => text.look(&typography(TextKind::H2)),
+                3 => text.look(&typography(TextKind::H3)),
+                4 => text.look(&typography(TextKind::H4)),
+                // The smallest are the body's size, set apart by weight.
+                _ => text.look(&typography(TextKind::Paragraph)).font_semibold(),
+            }
         }
         Block::Paragraph(inlines) => paragraph(cx, inlines, env),
-        Block::Code { language, text } => {
+        Block::Code { language, text, closed } => {
             // On the page's own background, so every syntax color reads (WCAG AA).
             let mut code = crate::rx::column().gap_1().rounded_md().p_3().border_1().border_color(crate::style::Sides::ALL, colors.border).role(Role::Group);
             if let Some(language) = language {
                 code = code.aria_label(Text::data(language.clone()))
                     .child(div().text_xs().text_color(colors.muted_foreground).child(Text::data(language.clone()).element()));
             }
-            let colored = super::highlighted(crate::highlight::Language::from_name(language.as_deref().unwrap_or("")), text);
-            code.child(div().font_mono().text_sm().child(colored.element()))
+            // A fence still open is plain until it closes: coloring it again
+            // for each piece that streams in would cost a pass over all of
+            // it each time, and recolor what it showed.
+            let language = match closed { true => crate::highlight::Language::from_name(language.as_deref().unwrap_or("")), false => crate::highlight::Language::Plain };
+            let words = text.clone();
+            let content = crate::rx::text(move |cx| match crate::env::get(cx, crate::highlight::CodeHighlighting).colors() {
+                Some(colors) => crate::highlight::styled(language, &words, &colors),
+                None => Text::data(words.clone()),
+            });
+            let (body, _, _) = run(cx, text, content, env.select);
+            code.child(div().font_mono().text_sm().child(body))
         }
-        Block::Quote(blocks) => {
+        Block::Quote { alert: None, blocks } => {
             let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, colors.border).pl_4().text_color(colors.muted_foreground).role(Role::Group);
             for b in blocks { quote = quote.child(block(cx, b, env)); }
             quote
+        }
+        // An alert: a quote in its kind's color, titled with its kind, and
+        // named by it to assistive technology.
+        Block::Quote { alert: Some(alert), blocks } => {
+            let color = match alert { Alert::Note => colors.blue, Alert::Tip => colors.green, Alert::Important => colors.magenta, Alert::Warning => colors.yellow, Alert::Caution => colors.red };
+            let title = Text::data(String::from(alert.title()));
+            let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, color).pl_4().role(Role::Group).aria_label(title.clone())
+                .child(div().font_semibold().text_color(color).role(Role::Presentation).child(title.element()));
+            for b in blocks { quote = quote.child(block(cx, b, env)); }
+            quote
+        }
+        // A footnote: its label, then what it says, as a list item lays
+        // out its marker and blocks.
+        Block::Footnote { label, blocks } => {
+            let mut body = crate::rx::column().gap_1().flex_1().min_w(crate::style::px(0.0));
+            for b in blocks { body = body.child(block(cx, b, env)); }
+            crate::rx::row().gap_2().items_start().text_sm()
+                .child(words(alloc::format!("[{label}]")).flex_none().role(Role::Presentation))
+                .child(body)
         }
         Block::List { start, items } => {
             let mut list = crate::rx::column().gap_1().role(Role::List);
@@ -223,6 +393,12 @@ fn paragraph<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx
         _ => None,
     };
     if !inlines.iter().any(|i| picture(i).is_some()) { return words(cx, inlines); }
+    // Its words around the pictures are shown, not selectable: the
+    // paragraph is one run of the document's text all the same (it takes
+    // one number).
+    if let Some(select) = env.select { select.next.set(select.next.get() + 1); }
+    let env = Env { select: None, ..env };
+    let words = |cx: &mut Ui<'c>, part: &[Inline]| prose(cx, part, env).look(&typography(TextKind::Paragraph));
     let mut column = crate::rx::column().gap_3().w_full();
     let mut from = 0;
     for (at, inline) in inlines.iter().enumerate() {
@@ -298,18 +474,43 @@ impl<'b> From<Markdown<'b>> for View<'b> {
     fn from(mut markdown: Markdown<'b>) -> View<'b> {
         let style = core::mem::take(&mut markdown.style);
         super::restyle(crate::rx::view(move |cx| {
-            let Markdown { source, on_link, images, name, id, style: _ } = markdown;
+            let Markdown { source, on_link, images, options, selection, name, id, style: _ } = markdown;
             let source: Bound<'b, String> = cx.place(source);
+            let selection: Bound<'b, Selection> = cx.place(selection);
             let on_link: Option<&'b dyn Fn(&mut Ui<'b>, &str)> = match on_link { Some(f) => Some(&**cx.alloc(f)), None => None };
             let images: Images<'b> = match images { Some(f) => Some(&**cx.alloc(f)), None => None };
             let this = cx.this();
-            // One row per block, keyed by where it is and what it says: an
-            // edit rebuilds the blocks it changed.
-            let blocks = crate::rx::for_each(move |cx| crate::markdown::parse(&cx[source]).into_iter().enumerate().collect::<Vec<_>>())
-                .key(|b: &(usize, Block)| b.clone())
+            let parsed = cx.derive(move |cx| crate::markdown::parse_with(&cx[source], options));
+            // A source that is not the last one with more at its end
+            // clears the selection: its places no longer point where they did.
+            let last: &'b core::cell::RefCell<String> = cx.alloc(core::cell::RefCell::new(String::new()));
+            cx.effect(move |cx| cx[source].clone(), move |cx, now| {
+                if !now.starts_with(last.borrow().as_str()) && !cx[selection].is_empty() { cx[selection].clear(); }
+                *last.borrow_mut() = now;
+            });
+            // The selected text, for a copy: read again as the selection or
+            // the document changes.
+            cx.effect(move |cx| {
+                let runs = crate::markdown::runs(&cx[parsed]);
+                cx[selection].selected_text(runs.iter().map(String::as_str).enumerate())
+            }, move |cx, text| if cx[selection].text() != text.as_deref() { cx[selection].remember(text) });
+            let over: &'b Cell<Option<(usize, crate::view::ElementRef)>> = cx.alloc(Cell::new(None));
+            let presses: &'b Presses = cx.alloc(Cell::new((0.0, (0.0, 0.0), 0)));
+            // One row per block, keyed by where it is, its first run's number
+            // and what it says: an edit rebuilds the blocks it changed.
+            let blocks = crate::rx::for_each(move |cx| {
+                let mut first = 0;
+                cx[parsed].iter().cloned().enumerate().map(|(i, b)| {
+                    let at = first;
+                    first += crate::markdown::runs(core::slice::from_ref(&b)).len();
+                    (i, at, b)
+                }).collect::<Vec<_>>()
+            })
+                .key(|b: &(usize, usize, Block)| b.clone())
                 .row(move |row| {
-                    let env = Env { open: opener(row.cx, on_link, this), images };
-                    let b = row.cx[row.item].1.clone();
+                    let (_, first, b) = row.cx[row.item].clone();
+                    let select = Select { selection: row.cx.alloc(crate::rx::Outer(selection)), over, presses, next: row.cx.alloc(Cell::new(first)) };
+                    let env = Env { open: opener(row.cx, on_link, this), images, select: Some(select) };
                     block(row.cx, &b, env).into()
                 });
             let mut root = crate::rx::column().gap_3().w_full().child(blocks);

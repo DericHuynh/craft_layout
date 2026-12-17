@@ -1,19 +1,19 @@
-input/bidi.rs::test_empty_string	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_whitespace_only	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_numbers_only	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_punctuation_only	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_latin_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_arabic_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_hebrew_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_mixed_ltr_first	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_mixed_rtl_first	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_numbers_before_arabic	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_numbers_before_latin	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_punctuation_before_hebrew	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_greek_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_cyrillic_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_chinese_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
-input/bidi.rs::test_japanese_text	gap	craft_ui has no first-strong (UAX9 P2) base-direction detection: a field or text's paragraph direction comes only from the element's `dir`, so e.g. "123 مرحبا" lays out left to right with the caret at 0 on the left
+input/bidi.rs::test_empty_string	ported	tests/gkfix_bidi.rs::test_empty_string
+input/bidi.rs::test_whitespace_only	ported	tests/gkfix_bidi.rs::test_whitespace_only
+input/bidi.rs::test_numbers_only	ported	tests/gkfix_bidi.rs::test_numbers_only
+input/bidi.rs::test_punctuation_only	ported	tests/gkfix_bidi.rs::test_punctuation_only
+input/bidi.rs::test_latin_text	ported	tests/gkfix_bidi.rs::test_latin_text
+input/bidi.rs::test_arabic_text	ported	tests/gkfix_bidi.rs::test_arabic_text
+input/bidi.rs::test_hebrew_text	ported	tests/gkfix_bidi.rs::test_hebrew_text
+input/bidi.rs::test_mixed_ltr_first	ported	tests/gkfix_bidi.rs::test_mixed_ltr_first
+input/bidi.rs::test_mixed_rtl_first	ported	tests/gkfix_bidi.rs::test_mixed_rtl_first
+input/bidi.rs::test_numbers_before_arabic	ported	tests/gkfix_bidi.rs::test_numbers_before_arabic
+input/bidi.rs::test_numbers_before_latin	ported	tests/gkfix_bidi.rs::test_numbers_before_latin
+input/bidi.rs::test_punctuation_before_hebrew	ported	tests/gkfix_bidi.rs::test_punctuation_before_hebrew
+input/bidi.rs::test_greek_text	ported	tests/gkfix_bidi.rs::test_greek_text
+input/bidi.rs::test_cyrillic_text	ported	tests/gkfix_bidi.rs::test_cyrillic_text
+input/bidi.rs::test_chinese_text	ported	tests/gkfix_bidi.rs::test_chinese_text
+input/bidi.rs::test_japanese_text	ported	tests/gkfix_bidi.rs::test_japanese_text
 input/bidi.rs::test_direction_is_ltr	n/a	GPUI-Kit TextDirection predicate helper; craft_ui's `Dir` (Ltr/Rtl) is compared with `==` and has no is_ltr method
 input/bidi.rs::test_direction_is_rtl	n/a	GPUI-Kit TextDirection predicate helper; craft_ui's `Dir` (Ltr/Rtl) is compared with `==` and has no is_rtl method
 input/bidi.rs::test_direction_default	ported	tests/gk_input_a.rs::test_direction_default
@@ -52,7 +52,7 @@ input/state.rs::test_enter_replaces_selection	ported	tests/gk_input_a.rs::test_e
 input/state.rs::test_copy_with_selection	ported	tests/gk_input_a.rs::test_copy_with_selection
 input/state.rs::test_copy_without_selection_leaves_the_clipboard_alone	ported	tests/gk_input_a.rs::test_copy_without_selection_leaves_the_clipboard_alone
 input/state.rs::test_copy_without_selection_reaches_the_outer_handler	ported	tests/gk_input_a.rs::test_copy_without_selection_reaches_the_outer_handler
-input/state.rs::test_copy_with_selection_stops_at_the_input	gap	a field with a selection does not consume Ctrl/Cmd+C: copy is the host's copy event, and the KeyDown still reaches a handler around the field (tried: the outer handler runs with 6..11 selected)
+input/state.rs::test_copy_with_selection_stops_at_the_input	ported	tests/gkfix_text.rs::test_copy_with_selection_stops_at_the_input
 input/state.rs::test_cut_with_selection	ported	tests/gk_input_a.rs::test_cut_with_selection
 input/state.rs::test_paste_inserts_text	ported	tests/gk_input_a.rs::test_paste_inserts_text
 input/state.rs::test_movement_with_multibyte_utf8	ported	tests/gk_input_a.rs::test_movement_with_multibyte_utf8
@@ -60,11 +60,11 @@ input/state.rs::test_movement_with_emoji	ported	tests/gk_input_a.rs::test_moveme
 input/state.rs::test_selection_with_multibyte_characters	ported	tests/gk_input_a.rs::test_selection_with_multibyte_characters
 input/state.rs::test_find_line_start_and_end	ported	tests/gk_input_a.rs::test_find_line_start_and_end
 input/state.rs::test_operations_on_empty_content	ported	tests/gk_input_a.rs::test_operations_on_empty_content
-input/state.rs::test_set_content_resets_selection	gap	the app setting a field's value keeps the bound caret and anchor (only clamped), it does not reset the selection to 0..0 (tried: 3..8 stays 3..8 after "new content")
+input/state.rs::test_set_content_resets_selection	ported	tests/gkfix_text.rs::test_set_content_resets_selection
 input/state.rs::test_cursor_clamped_to_content_length	ported	tests/gk_input_a.rs::test_cursor_clamped_to_content_length
 input/state.rs::test_previous_boundary_at_start	ported	tests/gk_input_a.rs::test_previous_boundary_at_start
 input/state.rs::test_next_boundary_at_end	ported	tests/gk_input_a.rs::test_next_boundary_at_end
-input/state.rs::test_word_range_at_boundary	gap	TextInput has no word range at an offset (no double-click to select a word); only Ctrl/Alt+Left/Right word moves
+input/state.rs::test_word_range_at_boundary	ported	tests/gkfix_text.rs::test_word_range_at_boundary
 input/state.rs::test_simple_emoji_navigation	ported	tests/gk_input_a.rs::test_simple_emoji_navigation
 input/state.rs::test_emoji_with_skin_tone_modifier	ported	tests/gk_input_a.rs::test_emoji_with_skin_tone_modifier
 input/state.rs::test_zwj_family_emoji	ported	tests/gk_input_a.rs::test_zwj_family_emoji

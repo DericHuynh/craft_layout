@@ -159,8 +159,12 @@ pub(crate) const READ_ONLY: u32 = 1 << 14;
 
 pub(crate) const REQUIRED: u32 = 1 << 15;
 
+pub(crate) const MULTILINE: u32 = 1 << 16;
+
+pub(crate) const ACTIVE_DESCENDANT: u32 = 1 << 17;
+
 /// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
-pub(crate) const FIRST_APP_STATE: u32 = 16;
+pub(crate) const FIRST_APP_STATE: u32 = 18;
 
 pub(crate) use crate::held::{ElementText, Held};
 

@@ -160,7 +160,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             } else {
                 reactive
             };
-            let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
+            let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas, flash } = drawing.map(|p| *p).unwrap_or_default();
@@ -370,8 +370,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if let Some((data, mirrored, stroke_width, fill)) = icon {
                 graph::with(|graph| graph.set_icon(el, Some(crate::graph::IconPaint { data, mirrored, stroke_width, fill })));
             }
-            if role.is_some() || label.is_some() || href.is_some() || description.is_some() {
-                let semantics = crate::a11y::Semantics { role, label: label.map(ElementText::Owned), label_message, href: href.map(ElementText::Owned), description: description.map(ElementText::Owned), ..Default::default() };
+            if role.is_some() || label.is_some() || href.is_some() || description.is_some() || declared != Default::default() {
+                let semantics = crate::a11y::Semantics { role, label: label.map(ElementText::Owned), label_message, href: href.map(ElementText::Owned), description: description.map(ElementText::Owned), declared, ..Default::default() };
                 graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().semantics = Some(Box::new(semantics)) });
             }
             // After the semantics above, which it fills in.

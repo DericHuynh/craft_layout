@@ -289,8 +289,8 @@ pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
         .child(preferences(cx))
         .child(dates(cx))
         .child(color(cx))
-        .child(slides(cx))
         .child(editing(cx))
+        .child(slides(cx))
         .child(entry(cx))
         .child(display());
     rx::div()

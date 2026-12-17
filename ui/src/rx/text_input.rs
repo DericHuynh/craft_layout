@@ -1,7 +1,8 @@
 //! A single-line text field on the new API, after the kit's `TextInput`:
-//! typing, caret moves by character and word, selection, grapheme-aware
-//! deletion, undo and redo, input-method composition, and the host's copy,
-//! cut and paste. Its state is cells in its own scope; it edits any
+//! typing, caret moves by character and word, selection (a double click a
+//! word, a triple one a line), grapheme-aware deletion (and by word or to
+//! the line's ends, as the keymap binds), undo and redo, input-method
+//! composition, and the host's copy, cut and paste. Its state is cells in its own scope; it edits any
 //! writable cell of `String` (an input or a model field).
 //!
 //! The host reaches the focused field through [`host`]: the old runtime's
@@ -13,12 +14,13 @@ use crate::rx::components::Control;
 use crate::alloc_prelude::*;
 use super::{Ctx, Text, Ui, View, div, text};
 use crate::a11y::Role;
-use crate::editing::{next_boundary, prev_boundary, word_after, word_before};
+use crate::editing::{line_end, line_start, next_boundary, prev_boundary, word_after, word_before, word_range_at};
 use crate::events::{Key, MouseButton};
+use crate::keymap::KitAction;
 use crate::paint::Bounds;
 use crate::style::px;
 use alloc::boxed::Box;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use crate::rx::{Input};
 
 /// A text field bound to a writable cell of `String`.
@@ -37,8 +39,8 @@ struct Options<'b> {
     /// Its hint, read after its name (else the placeholder's, when it has
     /// a label of its own).
     description: Option<crate::rx::Text>,
-    /// Its text can be selected and copied, not edited.
-    read_only: bool,
+    /// Its text can be selected and copied, not edited, while this holds.
+    read_only: Option<crate::rx::components::Prop<'b, bool>>,
     /// Bare text, without a field's frame (`selectable_text`).
     plain: bool,
     /// Its value is not accepted while this holds: a danger border, and
@@ -71,8 +73,12 @@ struct Options<'b> {
     on_change: Option<Box<dyn Fn(&mut Ui<'b>, &String) + 'b>>,
     /// Code: monospaced, lines unwrapped and numbered, the caret's marked.
     code: bool,
+    /// Tab types a tab (code, or `tab_types`).
+    tab_types: bool,
     /// Its text drawn in styled runs (syntax colors).
     highlight: Option<Box<dyn Fn(&str) -> crate::rx::Text + 'b>>,
+    /// The first row shown (several lines), the app's to read and write.
+    scroll_row: Option<crate::rx::components::Binding<'b, usize>>,
 }
 
 impl<'b> TextInput<'b> {
@@ -105,9 +111,17 @@ impl<'b> TextInput<'b> {
     pub fn anchor(mut self, at: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.anchor = Some(at.into_binding()); self }
     /// Several lines, `rows` tall, after the kit's `Textarea`: its text
     /// wraps, Enter starts a new line (a submit is Ctrl or Cmd with Enter),
-    /// Up and Down move between the lines as they are shown, Home and End
-    /// go to the ends of the line, and it scrolls down to follow the caret.
+    /// Tab moves focus on as in a native text area (see
+    /// [`tab_types`](Self::tab_types)), Up and Down
+    /// move between the lines as they are shown keeping their place across,
+    /// Page Up and Page Down by a field's height, Home and End go to the
+    /// ends of the line, a cut with nothing selected takes the caret's line,
+    /// and it scrolls down to follow the caret.
     pub fn multiline(mut self, rows: u32) -> Self { self.options.rows = Some(rows.max(1)); self }
+    /// Several lines: Tab types a tab instead of moving focus, as in a code
+    /// editor ([`code`](Self::code) fields do this already). Shift+Tab and
+    /// Ctrl+Tab still move focus, so the keyboard can always leave.
+    pub fn tab_types(mut self) -> Self { self.options.tab_types = true; self }
     /// Several lines that grow with the text from [`multiline`](Self::multiline)'s
     /// rows up to `rows`, then scroll (the kit's `max_height`).
     pub fn grows_to(mut self, rows: u32) -> Self { self.options.max_rows = Some(rows); self.options.rows.get_or_insert(1); self }
@@ -120,9 +134,17 @@ impl<'b> TextInput<'b> {
     /// weights and colors (`crate::highlight` for syntax colors). `f` must
     /// keep every byte, in order.
     pub fn highlight(mut self, f: impl Fn(&str) -> crate::rx::Text + 'b) -> Self { self.options.highlight = Some(Box::new(f)); self }
+    /// Several lines: the first row shown, kept where the app says. The
+    /// field's scrolling writes it; a write scrolls the field there (code
+    /// as far as its last line at the top).
+    pub(crate) fn scroll_row(mut self, row: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.scroll_row = Some(row.into_binding()); self }
     /// Its text can be selected and copied, not changed: a field still,
     /// read as read-only.
-    pub fn read_only(mut self) -> Self { self.options.read_only = true; self }
+    pub fn read_only(mut self) -> Self { self.options.read_only = Some(crate::rx::components::Prop::Const(true)); self }
+    /// Read-only while `f` holds (`.read_only_with(move |cx| cx[locked])`):
+    /// when it stops holding, the same field takes edits again, and is
+    /// read as editable.
+    pub fn read_only_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.options.read_only = Some(crate::rx::components::Prop::Rule(Box::new(f))); self }
     /// Shown as not accepted while `bad` holds: a danger border, and read
     /// as invalid (a [`Field`](crate::rx::components::Field)'s error sets it).
     pub fn invalid(mut self, bad: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.options.invalid = Some(crate::rx::components::Prop::Rule(Box::new(bad))); self }
@@ -172,7 +194,25 @@ struct Editor<'b> {
     anchor: crate::rx::components::Bound<'b, usize>,
     preedit: Input<'b, String>,
     history: &'b RefCell<History>,
-    read_only: bool,
+    /// Its text can be selected and copied, not changed, while this holds.
+    read_only: crate::rx::components::Flag<'b>,
+    /// It takes no input at all while this holds, even with focus.
+    off: crate::rx::components::Flag<'b>,
+    /// Several lines: a line break is text, and a cut with
+    /// nothing selected takes the caret's line.
+    multiline: bool,
+    /// The text as the field last wrote or saw it, and the text and the
+    /// selection before its last edit: a value that is neither is the
+    /// app's write, one that is the second is the app refusing the edit.
+    known: RefCell<String>,
+    prior: RefCell<Option<Snapshot>>,
+    /// Where Up and Down aim across: the x the first of a run of them
+    /// started from, while the caret is still on the byte they left it on
+    /// (a shorter line between does not lose the column).
+    goal: Cell<Option<(usize, f32)>>,
+    /// The last press: when, where, and how many in a row it made (two
+    /// select a word, three a line).
+    presses: Cell<(f64, (f32, f32), u8)>,
 }
 
 impl<'b> Editor<'b> {
@@ -193,10 +233,16 @@ impl<'b> Editor<'b> {
         let (start, end) = self.range(cx);
         cx[self.value].get(start..end).unwrap_or("").to_string()
     }
+    /// Whether the user's edits change the text now.
+    fn editable(&self, cx: &Ctx<'b>) -> bool { !self.read_only.holds(cx) && !self.off.holds(cx) }
     fn set_caret(&self, cx: &mut Ctx<'b>, at: usize, extend: bool) {
         let at = at.min(cx[self.value].len());
         cx[self.caret] = at;
         if !extend { cx[self.anchor] = at; }
+    }
+    fn select(&self, cx: &mut Ctx<'b>, (from, to): (usize, usize)) {
+        cx[self.anchor] = from;
+        cx[self.caret] = to;
     }
     fn record(&self, cx: &Ctx<'b>, run: Run) {
         let (anchor, caret) = self.latest(cx);
@@ -208,17 +254,27 @@ impl<'b> Editor<'b> {
         }
         history.redo.clear();
     }
+    /// Every change the field makes to its text: `edit` it, then the
+    /// selection collapses to `at` (or goes to `(anchor, caret)`).
+    fn write(&self, cx: &mut Ctx<'b>, edit: impl FnOnce(&mut String), (anchor, caret): (usize, usize)) {
+        let (was_anchor, was_caret) = self.latest(cx);
+        *self.prior.borrow_mut() = Some(Snapshot { text: cx[self.value].clone(), anchor: was_anchor, caret: was_caret });
+        edit(&mut cx[self.value]);
+        *self.known.borrow_mut() = cx[self.value].clone();
+        cx[self.anchor] = anchor;
+        cx[self.caret] = caret;
+        cx[self.preedit] = String::new();
+    }
     fn insert(&self, cx: &mut Ctx<'b>, typed: &str) {
-        if self.read_only { return; }
+        if !self.editable(cx) { return; }
+        // One line takes no line breaks: pasted lines run on with a space.
+        let typed = if self.multiline { alloc::borrow::Cow::Borrowed(typed) } else { one_line(typed) };
         let one = typed.chars().count() == 1;
         let (anchor, caret) = self.latest(cx);
         self.record(cx, if one && anchor == caret { Run::Typing(caret) } else { Run::None });
         let (start, end) = self.range(cx);
-        cx[self.value].replace_range(start..end, typed);
         let at = start + typed.len();
-        cx[self.caret] = at;
-        cx[self.anchor] = at;
-        cx[self.preedit] = String::new();
+        self.write(cx, |text| text.replace_range(start..end, &typed), (at, at));
         self.history.borrow_mut().run = if one { Run::Typing(at) } else { Run::None };
     }
     /// Text an input method was still composing becomes part of the
@@ -228,25 +284,50 @@ impl<'b> Editor<'b> {
         let pending = core::mem::take(&mut cx[self.preedit]);
         self.insert(cx, &pending);
     }
-    fn delete(&self, cx: &mut Ctx<'b>, forward: bool) {
-        if self.read_only { return; }
+    /// Deletes the selection; with nothing selected, from the caret to
+    /// where `to` says (the grapheme's other end, the word's, the line's).
+    /// A run of single graphemes is one step to undo; a word or a line is
+    /// a step of its own.
+    fn erase(&self, cx: &mut Ctx<'b>, to: fn(&str, usize) -> usize, grapheme: bool) {
+        if !self.editable(cx) { return; }
         let (start, end) = self.range(cx);
         if start != end { self.insert(cx, ""); return; }
-        let (from, to) = if forward { (start, next_boundary(&cx[self.value], start)) } else { (prev_boundary(&cx[self.value], start), start) };
+        let target = to(&cx[self.value], start);
+        let (from, to) = (start.min(target), start.max(target));
         if from == to { return; }
-        self.record(cx, Run::Deleting(start));
-        cx[self.value].replace_range(from..to, "");
-        cx[self.caret] = from;
-        cx[self.anchor] = from;
-        self.history.borrow_mut().run = Run::Deleting(from);
+        let run = if grapheme { Run::Deleting(start) } else { Run::None };
+        self.record(cx, run);
+        self.write(cx, |text| text.replace_range(from..to, ""), (from, from));
+        self.history.borrow_mut().run = if grapheme { Run::Deleting(from) } else { Run::None };
+    }
+    /// What a cut takes: the selection; with nothing selected in several
+    /// lines, the caret's line and its line break (the one after it, or
+    /// for the last line the one before), as code editors cut.
+    fn cut_range(&self, cx: &Ctx<'b>) -> (usize, usize) {
+        let (start, end) = self.range(cx);
+        if start != end || !self.multiline { return (start, end); }
+        let text = &cx[self.value];
+        let (from, to) = (line_start(text, start), line_end(text, start));
+        if to < text.len() { (from, to + 1) } else { (from.saturating_sub(1), to) }
+    }
+    /// The host's cut: the text it takes, removed when the field is
+    /// editable (a read-only field still gives it).
+    fn cut(&self, cx: &mut Ctx<'b>) -> String {
+        let (from, to) = self.cut_range(cx);
+        let taken = cx[self.value][from..to].to_string();
+        if from != to && self.editable(cx) {
+            self.record(cx, Run::None);
+            self.write(cx, |text| text.replace_range(from..to, ""), (from, from));
+            self.history.borrow_mut().run = Run::None;
+        }
+        taken
     }
     fn select_all(&self, cx: &mut Ctx<'b>) {
         let len = cx[self.value].len();
-        cx[self.anchor] = 0;
-        cx[self.caret] = len;
+        self.select(cx, (0, len));
     }
     fn undo(&self, cx: &mut Ctx<'b>, redo: bool) {
-        if self.read_only { return; }
+        if !self.editable(cx) { return; }
         let mut history = self.history.borrow_mut();
         let step = if redo { history.redo.pop() } else { history.undo.pop() };
         let Some(step) = step else { return };
@@ -255,11 +336,46 @@ impl<'b> Editor<'b> {
         if redo { history.undo.push(now) } else { history.redo.push(now) }
         history.run = Run::None;
         drop(history);
-        cx[self.value] = step.text;
-        cx[self.anchor] = step.anchor;
-        cx[self.caret] = step.caret;
-        cx[self.preedit] = String::new();
+        self.write(cx, |text| *text = step.text, (step.anchor, step.caret));
     }
+    /// The value changed. By the field's own edit, nothing more; by the
+    /// app refusing that edit (it put back the text from before), the
+    /// selection goes back too; by the app writing it, the field starts
+    /// over, as a native one does: the caret at the end of the new text,
+    /// nothing selected or being composed, nothing to undo. One line
+    /// takes its line breaks out.
+    fn heard(&self, cx: &mut Ctx<'b>, now: String) {
+        if *self.known.borrow() == now { return; }
+        let refused = self.prior.borrow_mut().take_if(|prior| prior.text == now);
+        if let Some(prior) = refused {
+            *self.known.borrow_mut() = now;
+            self.select(cx, (prior.anchor, prior.caret));
+            return;
+        }
+        let now = if self.multiline { now } else { one_line(&now).into_owned() };
+        let end = now.len();
+        *self.prior.borrow_mut() = None;
+        *self.history.borrow_mut() = History::default();
+        if cx[self.value] != now { cx[self.value] = now.clone(); }
+        *self.known.borrow_mut() = now;
+        cx[self.preedit] = String::new();
+        self.select(cx, (end, end));
+    }
+    /// A press at `at`: how many in a row it makes, at most three (a
+    /// double click is two within half a second, a few pixels apart).
+    fn press(&self, at: (f32, f32)) -> u8 {
+        let now = crate::tasks::now();
+        let (then, was, count) = self.presses.get();
+        let again = count < 3 && now - then <= 500.0 && (at.0 - was.0).abs() < 4.0 && (at.1 - was.1).abs() < 4.0;
+        let count = if again { count + 1 } else { 1 };
+        self.presses.set((now, at, count));
+        count
+    }
+}
+
+/// `text` on one line: a line break becomes a space (`\r\n` one space).
+fn one_line(text: &str) -> alloc::borrow::Cow<'_, str> {
+    if text.contains(['\n', '\r']) { alloc::borrow::Cow::Owned(text.replace('\n', " ").replace('\r', "")) } else { alloc::borrow::Cow::Borrowed(text) }
 }
 
 /// What the host asks of the focused field.
@@ -303,20 +419,30 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
 
 fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) -> View<'b> {
     let submit = options.submit.take();
+    let rows = options.rows;
+    // One line holds no line breaks, from its first value on.
+    if rows.is_none() && cx[value].contains(['\n', '\r']) { let flat = one_line(&cx[value]).into_owned(); cx[value] = flat; }
     let len = cx[value].len();
     let (caret, anchor) = (cx.bound_or(options.caret.take(), len), cx.bound_or(options.anchor.take(), len));
     let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
-    let (read_only, plain) = (options.read_only || options.plain, options.plain);
+    let plain = options.plain;
+    let read_only = cx.flag(if plain { Some(crate::rx::components::Prop::Const(true)) } else { options.read_only.take() });
     let off = cx.disabled_flag(options.disabled.take());
     let bad = cx.flag(options.invalid.take());
     let affixed = options.prefix.is_some() || options.suffix.is_some();
-    let rows = options.rows;
     let code = options.code && rows.is_some();
+    let tab_types = rows.is_some() && (options.tab_types || options.code);
     let highlight: Option<&'b dyn Fn(&str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
-    let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
+    let known = RefCell::new(cx[value].clone());
+    let ed: &'b Editor<'b> = cx.alloc(Editor {
+        value, caret, anchor, preedit, history, read_only, off, multiline: rows.is_some(), known,
+        prior: RefCell::new(None), goal: Cell::new(None), presses: Cell::new((f64::NEG_INFINITY, (0.0, 0.0), 0)),
+    });
+    // The app's writes to the value (and its refusals of the field's).
+    cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, now));
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
     let field_bounds = cx.bounds_cell();
@@ -335,10 +461,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let erased = cx.handler(move |cx, req: &HostReq| {
         let cx = cx;
         let out = match &req.op {
+            // A disabled field gives nothing and takes nothing.
+            OwnedOp::Copy | OwnedOp::Cut if off.holds(cx) => HostOut::Text(None),
             OwnedOp::Copy => HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())),
-            OwnedOp::Cut => { let t = ed.selected(cx); if !t.is_empty() { ed.insert(cx, "") } HostOut::Text(Some(t).filter(|t| !t.is_empty())) }
+            OwnedOp::Cut => HostOut::Text(Some(ed.cut(cx)).filter(|t| !t.is_empty())),
             OwnedOp::Paste(t) => { ed.insert(cx, t); HostOut::Done }
-            OwnedOp::Compose(_) if ed.read_only => HostOut::Done,
+            OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
             OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
         };
@@ -379,23 +507,53 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // nothing leaves a field the user scrolled where it is (sheet row 43).
     let scroll = cx.input((0.0f32, 0.0f32));
     let follow = cx.input(false);
+    // The scroll the last layout put the text at: what its bounds say
+    // until the next layout, whatever the scroll has become since.
+    let laid: &'b Cell<(f32, f32)> = cx.alloc(Cell::new((0.0, 0.0)));
+    cx.effect(move |cx| cx[text_bounds], move |cx, _| laid.set(cx[scroll]));
+    // The text's inset from the field's edge, as laid out; the height of
+    // the room it shows in, and how far down it scrolls.
+    let inset = move |cx: &Ctx<'b>| {
+        let (field, text_at, laid) = (cx[field_bounds], cx[text_bounds], laid.get());
+        ((text_at.x - field.x + laid.0).max(0.0), (text_at.y - field.y + laid.1).max(0.0))
+    };
+    let shown_height = move |cx: &Ctx<'b>| (cx[field_bounds].height - 2.0 * inset(cx).1).max(1.0);
+    let max_scroll = move |cx: &Ctx<'b>| (cx[text_bounds].height - shown_height(cx)).max(0.0);
+    if let (Some(top), Some(_)) = (options.scroll_row.take(), rows) {
+        // The app's first row shown: its writes scroll the field there (no
+        // further than the last line, nor than the field scrolls once laid
+        // out), and the field's scrolling writes it.
+        let top = cx.place(top);
+        // Once laid out (it scrolls nowhere before its text is).
+        cx.effect(move |cx| (cx[top], cx[field_bounds].height > 0.0), move |cx, (row, laid_out)| {
+            if !laid_out { return; }
+            let y = (row.min(cx[value].matches('\n').count()) as f32 * LINE).min(max_scroll(cx));
+            if cx[scroll].1 != y { cx[scroll].1 = y; }
+        });
+        // (Not at first: the field starts where the app says.)
+        let started = Cell::new(false);
+        cx.effect(move |cx| libm::roundf(cx[scroll].1 / LINE) as usize, move |cx, row| if started.replace(true) && cx[top] != row { cx[top] = row; });
+    }
     // Also once the edited text is laid out (its places): the caret's
     // place is known only then.
     cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone(), cx[places].clone()), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
+    // The rule reads layout's outputs alone, and the scroll only as it
+    // acts: a scroll it writes waits for the layout that puts the text
+    // there, so where the text is and the scroll always agree.
     cx.effect(move |cx| {
         if !cx[follow] { return None; }
         let (x, y, h) = caret_place(cx)?;
-        let (field, text_at) = (cx[field_bounds], cx[text_bounds]);
-        // The text's inset from the field's edge, as laid out.
-        let (pad_x, pad_y) = ((text_at.x - field.x + cx[scroll].0).max(0.0), (text_at.y - field.y + cx[scroll].1).max(0.0));
-        // Several lines scroll down and up to keep the caret's line; one
-        // line (or unwrapped code) sideways to keep the caret.
-        let down = rows.is_some().then(|| (y, h, cx[scroll].1, (field.height - 2.0 * pad_y).max(1.0)));
-        let across = (rows.is_none() || code).then(|| (x, 1.0, cx[scroll].0, (field.width - pad_x - 12.0).max(1.0)));
-        Some((across, down))
+        // Not before the field is laid out: it has no room to keep the
+        // caret in yet.
+        let field = Some(cx[field_bounds]).filter(|field| field.height > 0.0)?;
+        Some((x, y, h, field, cx[text_bounds]))
     }, move |cx, at| {
         let cx = cx;
-        let Some((across, down)) = at else { return };
+        let Some((x, y, h, field, _)) = at else { return };
+        // Several lines scroll down and up to keep the caret's line; one
+        // line (or unwrapped code) sideways to keep the caret.
+        let down = rows.is_some().then(|| (y, h, cx[scroll].1, shown_height(cx)));
+        let across = (rows.is_none() || code).then(|| (x, 1.0, cx[scroll].0, (field.width - inset(cx).0 - 12.0).max(1.0)));
         let next = |(at, extent, offset, visible): (f32, f32, f32, f32)| (if at < offset { at } else if at + extent > offset + visible { at + extent - visible } else { offset }).max(0.0);
         let mut moved = false;
         if let Some(a) = across { let n = next(a); if n != cx[scroll].0 { cx[scroll].0 = n; moved = true; } }
@@ -416,16 +574,20 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .tab_stop(move |cx| !off.holds(cx));
     // Its value, as screen readers read a field's (and `Harness::value`).
     if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
-    if read_only && !plain { root = root.state(crate::a11y::State::ReadOnly, |_| true); }
+    if !plain { root = root.state(crate::a11y::State::ReadOnly, move |cx| read_only.holds(cx)); }
     if options.required { root = root.state(crate::a11y::State::Required, |_| true); }
+    if rows.is_some() { root = root.state(crate::a11y::State::Multiline, |_| true); }
     // Bare text has no field look; with a prefix or a suffix the frame
     // goes around them, and the text takes the room between.
     let framed = |el: super::Element<'b>| crate::rx::components::sized::maybe(el.look(&look(TextInputPart::Field)), size, crate::rx::components::sized::field)
         .style_with(move |cx, s| if bad.holds(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
-        .style_with(move |cx, s| if read_only && !plain && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
+        .style_with(move |cx, s| if !plain && read_only.holds(cx) && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
     if affixed { root = root.flex_1().min_w(px(0.0)); } else if !plain { root = framed(root); }
     root = root
         .on(crate::rx::KeyDown, move |cx, event| {
+            // Disabled, it takes no key, even with focus (focused by the
+            // app, or before it was disabled).
+            if off.holds(cx) { return; }
             // As a native field: a key that reaches the field (the input
             // method has finished with it) first commits text still being
             // composed, so Enter submits, Tab leaves and an arrow moves past
@@ -440,12 +602,23 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     if c.eq_ignore_ascii_case(&'a') { ed.select_all(cx); true }
                     else if c.eq_ignore_ascii_case(&'z') { ed.undo(cx, m.shift); true }
                     else if c.eq_ignore_ascii_case(&'y') && !m.platform { ed.undo(cx, true); true }
+                    // Copy and cut are the host's clipboard events; the
+                    // field keeps their key from what is around it when it
+                    // has something to give them.
+                    else if c.eq_ignore_ascii_case(&'c') { let (from, to) = ed.range(cx); from != to }
+                    else if c.eq_ignore_ascii_case(&'x') { let (from, to) = ed.cut_range(cx); from != to }
                     else { false }
                 }
                 Key::Char(c) if !c.is_control() => { ed.insert(cx, c.encode_utf8(&mut [0; 4])); true }
                 Key::Space => { ed.insert(cx, " "); true }
-                Key::Backspace => { ed.delete(cx, false); true }
-                Key::Delete => { ed.delete(cx, true); true }
+                // A grapheme, or as the keymap binds them, a word or the
+                // rest of the line.
+                Key::Backspace if event.runs(KitAction::DeleteWordBackward) => { ed.erase(cx, word_before, false); true }
+                Key::Backspace if event.runs(KitAction::DeleteToLineStart) => { ed.erase(cx, line_start, false); true }
+                Key::Backspace => { ed.erase(cx, prev_boundary, true); true }
+                Key::Delete if event.runs(KitAction::DeleteWordForward) => { ed.erase(cx, word_after, false); true }
+                Key::Delete if event.runs(KitAction::DeleteToLineEnd) => { ed.erase(cx, line_end, false); true }
+                Key::Delete => { ed.erase(cx, next_boundary, true); true }
                 Key::Left => {
                     let (start, end) = ed.range(cx);
                     let to = if start != end && !m.shift { start } else if word { word_before(&cx[value], at) } else { prev_boundary(&cx[value], at) };
@@ -460,19 +633,42 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 }
                 Key::Enter if rows.is_some() && !command => { ed.insert(cx, "\n"); true }
                 Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
+                // Several lines: Tab types a tab where the field takes
+                // edits. Shift+Tab and Ctrl+Tab still move focus, so the
+                // keyboard is never kept in.
+                Key::Tab if rows.is_some() && tab_types && !(m.shift || m.control || m.alt || m.platform) && ed.editable(cx) => { ed.insert(cx, "\t"); true }
+                // One line: Up goes to its start and Down to its end, as on
+                // macOS, and the key goes on to what is around the field (a
+                // combobox's list).
+                Key::Up | Key::Down if rows.is_none() => {
+                    let to = if event.key == Key::Up { 0 } else { cx[value].len() };
+                    ed.set_caret(cx, to, m.shift);
+                    false
+                }
                 // Several lines: Up and Down go to the line shown above or
-                // below, at the caret's distance across.
-                Key::Up | Key::Down if rows.is_some() => {
+                // below, Page Up and Page Down a field's height less a line
+                // (and scroll as far), at the distance across the first of
+                // them started from.
+                Key::Up | Key::Down | Key::PageUp | Key::PageDown if rows.is_some() => {
                     // A handler reads the window: the caret where it is now.
                     let Some(rect) = cx[text_ref].and_then(|el| crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_caret(text, at))).flatten()) else { return };
-                    let y = if event.key == Key::Up { rect.y - rect.height / 2.0 } else { rect.y + rect.height * 1.5 };
-                    let to = byte_at(cx, text_ref, (rect.x, y)).unwrap_or(if event.key == Key::Up { 0 } else { cx[value].len() });
+                    let up = matches!(event.key, Key::Up | Key::PageUp);
+                    let lines = if matches!(event.key, Key::PageUp | Key::PageDown) { (shown_height(cx) / rect.height.max(1.0)).floor().max(2.0) - 1.0 } else { 1.0 };
+                    let x = ed.goal.get().filter(|&(byte, _)| byte == at).map_or(rect.x, |(_, x)| x);
+                    let y = if up { rect.y - rect.height * (lines - 0.5) } else { rect.y + rect.height * (lines + 0.5) };
+                    let to = byte_at(cx, text_ref, (x, y)).unwrap_or(if up { 0 } else { cx[value].len() });
                     ed.set_caret(cx, to, m.shift);
+                    ed.goal.set(Some((to, x)));
+                    if lines > 1.0 {
+                        let by = if up { -lines * rect.height } else { lines * rect.height };
+                        let y = (cx[scroll].1 + by).clamp(0.0, max_scroll(cx));
+                        cx[scroll].1 = y;
+                    }
                     true
                 }
                 // Ctrl+Home and Ctrl+End go to the text's ends; alone, to the line's.
-                Key::Home if rows.is_some() && !command => { let start = cx[value][..at].rfind('\n').map_or(0, |i| i + 1); ed.set_caret(cx, start, m.shift); true }
-                Key::End if rows.is_some() && !command => { let end = cx[value][at..].find('\n').map_or(cx[value].len(), |i| at + i); ed.set_caret(cx, end, m.shift); true }
+                Key::Home if rows.is_some() && !command => { let start = line_start(&cx[value], at); ed.set_caret(cx, start, m.shift); true }
+                Key::End if rows.is_some() && !command => { let end = line_end(&cx[value], at); ed.set_caret(cx, end, m.shift); true }
                 Key::Home => { ed.set_caret(cx, 0, m.shift); true }
                 Key::End => { let len = cx[value].len(); ed.set_caret(cx, len, m.shift); true }
                 _ => false,
@@ -480,11 +676,26 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             if handled { event.stop_propagation(); }
         })
         .on(crate::rx::Typed, move |cx, typed| ed.insert(cx, typed))
+        // A press puts the caret; two in a row select the word there,
+        // three its line (one line: all of it).
         .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
-            if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, event.modifiers.shift); }
+            if off.holds(cx) { return; }
+            let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
+            match ed.press(event.position) {
+                2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); }
+                3 => {
+                    let text = &cx[value];
+                    let (start, end) = (line_start(text, byte), line_end(text, byte));
+                    let end = if end < text.len() { end + 1 } else { end };
+                    ed.select(cx, (start, end));
+                }
+                _ => ed.set_caret(cx, byte, event.modifiers.shift),
+            }
         })
         .on(crate::rx::MouseMove, move |cx, event| {
-            if !event.pressed { return; }
+            // A drag from a single press selects; after a double or
+            // triple one the word or line stays.
+            if !event.pressed || ed.presses.get().2 > 1 || off.holds(cx) { return; }
             if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, true); }
         })
         .on(crate::rx::Focus, move |cx, &on| {
@@ -505,7 +716,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // placeholder overlays it.
         .child(match rows {
             // Code runs on past the edge, the field scrolling sideways.
-            Some(rows) if code => div().text_no_wrap().w_fit().min_w_full().min_h(px(20.0 * rows as f32)),
+            // Code scrolls on until its last line is at the top, as code
+            // editors do: room for a field's height less a line below it.
+            Some(rows) if code => div().text_no_wrap().w_fit().min_w_full()
+                .style_with(move |cx, s| s.min_h(px(LINE * (cx[value].matches('\n').count() + rows as usize) as f32))),
             // Growing, it starts this many lines tall and then follows its text.
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
@@ -513,7 +727,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))
-        .child(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && !read_only, caret_place(cx)) {
+        .child(div().look(&look(TextInputPart::Caret)).style_with(move |cx, s| match (cx[focused] && ed.editable(cx), caret_place(cx)) {
             (true, Some((x, y, h))) => at(s.h(px(h)), x, y),
             _ => s.invisible().h(px(0.0)),
         }).place(crate::rx::At::overlay(|at| at)));
@@ -558,6 +772,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     frame.style.refine(&options.style);
     frame.into()
 }
+
+/// A line's height, as the field sizes its rows.
+const LINE: f32 = 20.0;
 
 /// `style` placed at `x`, `y` in its overlay (insets follow cells here,
 /// so they are refined into the style rather than set on the item).

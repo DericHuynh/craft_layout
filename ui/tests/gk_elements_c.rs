@@ -262,6 +262,12 @@ mod context_menu {
         // Still open: a dead click inside the menu does not dismiss it.
         app.advance(SETTLE);
         assert!(is_open(&app));
+        // The highlight is on Paste, under the pointer: Enter there runs
+        // nothing; the arrows go on from it (GPUI-Kit's clears it, so its
+        // Down enters at Copy).
+        app.press(Key::Enter);
+        assert!(chosen.borrow().is_empty(), "{:?}", chosen.borrow());
+        app.press(Key::Up);
         app.press(Key::Enter);
         assert_eq!(*chosen.borrow(), ["Copy"]);
     }

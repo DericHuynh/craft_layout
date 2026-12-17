@@ -967,7 +967,10 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
     if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : 'text'; if (el.type !== type) el.type = type; }
     // A native checkbox reads its `checked` property, not `aria-checked`.
-    if (el.type === 'checkbox' && el.checked !== !!node.checked) el.checked = !!node.checked;
+    // Mixed is neither: the native box shows it as indeterminate.
+    const mixed = node.checked === 'mixed';
+    if (el.type === 'checkbox' && el.checked !== (node.checked === true)) el.checked = node.checked === true;
+    if (el.type === 'checkbox' && el.indeterminate !== mixed) el.indeterminate = mixed;
     if (testId) attr(el, testId, node.key);
     attr(el, 'aria-checked', node.checked === undefined ? undefined : String(node.checked));
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
@@ -979,6 +982,13 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-live', node.live);
     attr(el, 'aria-valuetext', node.valueText);
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
+    attr(el, 'aria-orientation', node.orientation);
+    attr(el, 'aria-multiline', node.multiline ? 'true' : undefined);
+    attr(el, 'aria-posinset', node.posInSet === undefined ? undefined : String(node.posInSet));
+    attr(el, 'aria-setsize', node.setSize === undefined ? undefined : String(node.setSize));
+    // A heading's level is its tag; other roles (rows, list items) say it.
+    attr(el, 'aria-level', node.level !== undefined && !/^h[1-6]$/.test(tag) ? String(node.level) : undefined);
+    el._craftActive = node.activeDescendant;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     // An anchor without a target is no link to the browser: say it is one.
     if (tag === 'a') attr(el, 'role', node.href ? undefined : 'link');
@@ -1015,6 +1025,13 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   // Children into their containers, in order: parents before children, as
   // the update lists them.
   for (const el of touched) arrange(el);
+  // An active descendant names an element by id, once every node of the
+  // update has its element.
+  for (const el of touched) {
+    const target = el._craftActive == null ? null : byId.get(el._craftActive);
+    if (target && !target.id) target.id = `craft-a11y-${el._craftActive}`;
+    attr(el, 'aria-activedescendant', target ? target.id : undefined);
+  }
   if (update.focus != null) {
     const el = byId.get(update.focus);
     const node = update.nodes.find((n) => n.id === update.focus);

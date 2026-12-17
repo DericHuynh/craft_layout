@@ -12,16 +12,16 @@ elements/form.rs::a_group_disables_a_checkbox_that_says_nothing_about_it	ported	
 elements/form.rs::a_click_on_a_field_label_focuses_the_control_it_names	ported	tests/gk_elements_e.rs::a_click_on_a_field_label_focuses_the_control_it_names
 elements/form.rs::a_field_focus_handle_is_stable_per_id	ported	tests/gk_elements_e.rs::a_field_focus_handle_is_stable_per_id
 elements/form.rs::clearing_field_focus_handles_mints_fresh_ones	n/a	GPUI-Kit caches a FocusHandle per field id with an explicit clear; craft_ui's Field reaches its control through a node_ref slot of the view, with no handle cache to clear
-elements/text_field.rs::a_disabled_field_does_not_take_a_keystroke	gap	a TextInput that already has focus (or is focused by app code) when disabled turns on keeps focus and still takes typing ("kept" becomes "xkept"); only click and Tab are refused
+elements/text_field.rs::a_disabled_field_does_not_take_a_keystroke	ported	tests/gkfix_text.rs::a_disabled_field_does_not_take_a_keystroke
 elements/text_field.rs::a_read_only_field_does_not_take_a_keystroke	ported	tests/gk_elements_e.rs::a_read_only_field_does_not_take_a_keystroke
 elements/text_field.rs::an_editable_field_takes_a_keystroke	ported	tests/gk_elements_e.rs::an_editable_field_takes_a_keystroke
 elements/text_field.rs::each_field_renders_under_its_own_state	ported	tests/gk_elements_e.rs::each_field_renders_under_its_own_state
 elements/text_field.rs::the_fields_focus_handle_is_the_states	ported	tests/gk_elements_e.rs::the_fields_focus_handle_is_the_states
 elements/text_field.rs::a_disabled_field_shows_its_value_then_its_placeholder	ported	tests/gk_elements_e.rs::a_disabled_field_shows_its_value_then_its_placeholder
-elements/textarea.rs::tab_stays_inside_a_focused_text_input	gap	a focused multiline TextInput has no Tab handling: Tab moves focus to the next control instead of inserting a tab character
+elements/textarea.rs::tab_stays_inside_a_focused_text_input	ported	tests/gkfix_text.rs::tab_stays_inside_a_focused_text_input
 elements/textarea.rs::each_textarea_renders_under_its_own_state	ported	tests/gk_elements_e.rs::each_textarea_renders_under_its_own_state
-elements/textarea.rs::a_disabled_textarea_does_not_take_a_keystroke	gap	a multiline TextInput that already has focus (or is focused by app code) when disabled turns on keeps focus and still takes typing; only click and Tab are refused
+elements/textarea.rs::a_disabled_textarea_does_not_take_a_keystroke	ported	tests/gkfix_text.rs::a_disabled_textarea_does_not_take_a_keystroke
 elements/textarea.rs::a_read_only_textarea_does_not_take_a_keystroke	ported	tests/gk_elements_e.rs::a_read_only_textarea_does_not_take_a_keystroke
 elements/textarea.rs::an_editable_textarea_takes_a_keystroke	ported	tests/gk_elements_e.rs::an_editable_textarea_takes_a_keystroke
 elements/textarea.rs::a_plain_textarea_does_not_clear_a_read_only_state	ported	tests/gk_elements_e.rs::a_plain_textarea_does_not_clear_a_read_only_state
-elements/textarea.rs::read_only_false_lifts_a_read_only_state	gap	TextInput::read_only() takes no flag or rule, so a mounted field cannot be made editable again (no read_only(false) / reactive read-only)
+elements/textarea.rs::read_only_false_lifts_a_read_only_state	ported	tests/gkfix_text.rs::read_only_false_lifts_a_read_only_state

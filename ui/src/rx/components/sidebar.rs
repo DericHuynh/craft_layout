@@ -77,7 +77,9 @@ pub enum SidebarEdge {
 /// (the page shown), may hold items of its own that open and close under
 /// it, and may carry something at its end (a count). Collapsed, the
 /// sidebar narrows to its icons: labels, group headings and open items
-/// hide, and an item's label shows as a tooltip.
+/// hide, and an item's label shows as a tooltip. Its width (256 pixels,
+/// or the app's `w`) is held within the window, and never below the
+/// rail's 56.
 ///
 /// Docked to either edge ([`Sidebar::right`]). Below a window width
 /// ([`Sidebar::overlay_below`]) it no longer pushes what is beside it:
@@ -131,10 +133,14 @@ impl<'b> Sidebar<'b> {
 
 /// A button that opens and closes a [`Sidebar`]: it flips `collapsed` (the
 /// cell the sidebar's [`Sidebar::collapsed`] reads) and tells assistive
-/// technology whether the sidebar is open.
+/// technology whether the sidebar is open. Disabled
+/// ([`Disable::disabled`](super::Disable::disabled), or inside a disabled
+/// subtree), it is dimmed, out of the tab order, and a click flips
+/// nothing.
 pub struct SidebarTrigger<'b> {
     collapsed: Binding<'b, bool>,
     edge: SidebarEdge,
+    disabled: Option<Prop<'b, bool>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -147,7 +153,7 @@ impl<'b> Styled for SidebarTrigger<'b> {
 impl<'b> SidebarTrigger<'b> {
     /// A trigger over `collapsed`.
     pub fn new(collapsed: impl IntoBinding<'b, bool>) -> Self {
-        SidebarTrigger { collapsed: collapsed.into_binding(), edge: SidebarEdge::Left, name: None, id: None, style: StyleRefinement::default() }
+        SidebarTrigger { collapsed: collapsed.into_binding(), edge: SidebarEdge::Left, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The edge of the sidebar it opens (its icon's side).
     pub fn edge(mut self, edge: SidebarEdge) -> Self { self.edge = edge; self }
@@ -157,14 +163,19 @@ impl<'b> From<SidebarTrigger<'b>> for View<'b> {
     fn from(mut trigger: SidebarTrigger<'b>) -> View<'b> {
         let style = core::mem::take(&mut trigger.style);
         super::restyle(crate::rx::view(move |cx| {
-            let SidebarTrigger { collapsed, edge, name, id, style: _ } = trigger;
+            let SidebarTrigger { collapsed, edge, disabled, name, id, style: _ } = trigger;
             let collapsed: Bound<'b, bool> = cx.place(collapsed);
+            let disabled = cx.disabled_flag(disabled);
             let icon = match edge { SidebarEdge::Left => IconName::PanelLeft, SidebarEdge::Right => IconName::PanelRight };
-            let mut button = div().role(Role::Button).focusable().cursor_pointer()
+            let look = super::kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: crate::components::ButtonVariant::Ghost, outline: false, size: crate::components::Size::Medium, compact: true, icon_only: true });
+            let when_disabled = look.disabled.clone();
+            let mut button = div().role(Role::Button).focusable()
                 .aria_label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::ToggleSidebar)))
                 .state(State::Expanded, move |cx| !cx[collapsed])
-                .look(&super::kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: crate::components::ButtonVariant::Ghost, outline: false, size: crate::components::Size::Medium, compact: true, icon_only: true }))
-                .on(crate::rx::Click, move |cx, _| cx[collapsed] = !cx[collapsed])
+                .state(State::Disabled, move |cx| disabled.holds(cx))
+                .look(&look)
+                .style_with(move |cx, mut s| { if disabled.holds(cx) { s.refine(&when_disabled); } else { s = s.cursor_pointer(); } s })
+                .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { cx[collapsed] = !cx[collapsed] })
                 .child(crate::rx::icon(icon));
             button.id = id;
             button
@@ -187,14 +198,12 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
         super::restyle(crate::rx::view(move |cx| {
             let Sidebar { header, footer, groups, collapsed, edge, overlay_below, on_dismiss, name, id, style: _ } = sidebar;
             let collapsed = cx.flag(collapsed);
-            // Below its width, the window's: measured by a probe over the
-            // whole window that takes no input.
-            let small = overlay_below.map(|below| {
-                let window = cx.bounds_cell();
-                let probe = crate::rx::portal(div().pointer_events_none().bounds(window).place(crate::rx::At::overlay(|at| at.inset_0())));
-                (probe, window, cx.derive(move |cx| { let w = cx[window].width; w > 0.0 && w < below }))
-            });
-            let drawer = small.as_ref().map(|&(_, _, small)| small);
+            // The window, measured by a probe over all of it that takes no
+            // input: the panel is held within it, and below `overlay_below`
+            // it is a drawer.
+            let window = cx.bounds_cell();
+            let probe = crate::rx::portal(div().pointer_events_none().bounds(window).place(crate::rx::At::overlay(|at| at.inset_0())));
+            let drawer = overlay_below.map(|below| cx.derive(move |cx| { let w = cx[window].width; w > 0.0 && w < below }));
             let open_drawer = move |cx: &Ctx<'b>| drawer.is_some_and(|small| cx[small]) && !collapsed.holds(cx);
             let narrow = move |cx: &Ctx<'b>| collapsed.holds(cx);
             let colors = crate::theme::colors();
@@ -203,7 +212,12 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
                 .bg(colors.sidebar).border_color(crate::style::Sides::ALL, colors.sidebar_border)
                 .style_with(move |cx, s| {
                     let s = if right { s.border_l_1() } else { s.border_r_1() };
-                    if narrow(cx) { s.w(crate::style::px(NARROW)) } else if let Some(w) = wide { s.w(w) } else { s.w(crate::style::px(WIDE)) }
+                    let s = if narrow(cx) { s.w(crate::style::px(NARROW)) } else if let Some(w) = wide { s.w(w) } else { s.w(crate::style::px(WIDE)) };
+                    // Its width held within the window, and never below
+                    // the rail (which wins in a window narrower still).
+                    let room = cx[window].width;
+                    let s = if room > 0.0 { s.max_w(crate::style::px(room.max(NARROW))) } else { s };
+                    s.min_w(crate::style::px(NARROW))
                 });
             if let Some(name) = name { root = root.aria_label(name); }
             if let Some(header) = header { root = root.child(header); }
@@ -221,7 +235,7 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
             root = root.child(body.scroll_y().min_h_0().flex_1());
             if let Some(footer) = footer { root = root.child(footer); }
             root.id = id;
-            let Some((probe, window, _)) = small else { return root.into() };
+            if drawer.is_none() { return root.child(probe).into(); }
             // A drawer: the rail holds its place in the flow, and the panel
             // lies over the content from its edge, above a scrim that
             // covers the rest of the window.
@@ -301,5 +315,5 @@ impl<'b> IntoView<'b> for Sidebar<'b> { fn into_view(self) -> View<'b> { self.in
 
 controls! {
     { ['b] Sidebar<'b> => id: id; label: name }
-    { ['b] SidebarTrigger<'b> => id: id; label: name }
+    { ['b] SidebarTrigger<'b> => id: id; disabled: disabled; label: name }
 }

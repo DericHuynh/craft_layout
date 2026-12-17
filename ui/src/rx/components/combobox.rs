@@ -7,7 +7,9 @@
 //! list and narrows it to what matches, with the first match highlighted.
 //! Up and Down move the highlight (opening the list first), Enter takes the
 //! highlighted option, Escape closes the list, and focus stays in the field
-//! throughout, so Left, Right, Home and End stay text navigation.
+//! throughout, so Left, Right, Home and End stay text navigation;
+//! assistive technology hears the highlighted option as the field's active
+//! descendant (`aria-activedescendant`).
 //!
 //! Text that names no option when focus leaves is settled by
 //! [`Unmatched`]: put back (the default; a combobox is a chooser and its
@@ -245,6 +247,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     let name_text = accessibility_label.unwrap_or_else(|| placeholder.clone());
     let value_text = move |cx: &Ctx<'b>| crate::rx::Text::data(cx[text].clone());
     let mut root = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox)
+        .not_focusable("its text field takes focus, and points at the highlighted option")
         .aria_name(Prop::Const(name_text.clone()))
         .aria_value_text(value_text)
         .state(State::Expanded, move |cx| cx[open])
@@ -272,6 +275,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         .child(input)
         .child(div().place(crate::rx::At::overlay(|at| at.right(crate::style::px(4.0)).top(crate::style::relative(0.5)).translate_center_y())).look(&kit::<crate::looks::Select>(&SelectPart::Chevron)).role(Role::Button).cursor_pointer()
             .aria_label(crate::strings::KitMessage::ShowOptions)
+            .not_focusable("the pointer's way to open the list; the field's arrow keys open it from the keyboard")
             .on(crate::rx::Click, move |cx, _| toggle(cx))
             .child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     root.id = id;
@@ -283,7 +287,10 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         let options = crate::rx::keyed(move |cx| cx[shown].clone().into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx[row.item];
             let item_usable = usable(&row.cx[items][at]);
-            let mut option = crate::rx::row().items_center().role(Role::Option).state(State::Selected, move |cx| cx[active] == Some(at));
+            // Focus stays in the field: the highlighted option is the
+            // combobox's active descendant, which the field points at.
+            let mut option = crate::rx::row().items_center().role(Role::Option).state(State::Selected, move |cx| cx[active] == Some(at))
+                .aria_active_descendant(move |cx| cx[active] == Some(at));
             option.style.refine(&option_look.base);
             if item_usable {
                 option = option.cursor_pointer().look(&option_look.interactions())

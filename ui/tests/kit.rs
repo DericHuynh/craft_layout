@@ -2637,6 +2637,20 @@ mod combobox {
         assert_eq!(node(&app, Role::Combobox).value_text.as_deref(), Some("React"));
     }
 
+    /// The clear button takes no focus: Backspace or Delete on the trigger
+    /// clear it, so the keyboard reaches what the button does.
+    #[test]
+    fn backspace_on_a_clearable_trigger_clears_it() {
+        let (_, mut app) = combobox(vec!["Vue"], false);
+        app.focus(Ids::Fruit);
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), "[]");
+        assert!(!open(&app), "clearing does not open the list");
+        let clear = app.accessibility().into_iter().find(|n| n.role == Role::Button && n.name == "Clear");
+        assert!(clear.is_none(), "with nothing chosen the clear button is gone");
+        assert!(app.audit().is_empty(), "{:?}", app.audit());
+    }
+
     /// `test_combo_box_search_filters_items`,
     /// `test_multi_combo_box_search_selection_uses_value_identity` and
     /// `test_multi_combo_box_search_deselects_by_value`.
@@ -3053,7 +3067,7 @@ mod resizable {
         assert!(handle.focused);
         assert_eq!(handle.value.map(|v| v[0]), Some(200.0));
         app.press(Key::Left);
-        assert_eq!(widths(&app), (190.0, 210.0));
+        assert_eq!(widths(&app), (168.0, 232.0), "a step of one control's height");
         app.press(Key::Home);
         assert_eq!(widths(&app), (100.0, 300.0), "as far as the range lets it");
         app.press(Key::End);

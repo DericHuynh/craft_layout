@@ -68,6 +68,7 @@ impl Graph<'_> {
                 let id = self.a11y_id(el);
                 let Some(data) = self.data(el) else { continue };
                 let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+                let declared = semantics.map(|s| s.declared).unwrap_or_default();
                 out.push(A11yNode {
                     id,
                     parent,
@@ -79,14 +80,25 @@ impl Graph<'_> {
                     skip_tab: data.skip_tab,
                     focused: self.focus.focused == Some(el),
                     checked: semantics.and_then(|s| s.checked),
+                    mixed: semantics.is_some_and(|s| s.mixed),
                     selected: semantics.and_then(|s| s.selected),
                     expanded: semantics.and_then(|s| s.expanded),
                     disabled: semantics.is_some_and(|s| s.disabled),
                     invalid: semantics.is_some_and(|s| s.invalid),
                     read_only: semantics.is_some_and(|s| s.read_only),
                     required: semantics.is_some_and(|s| s.required),
+                    multiline: semantics.is_some_and(|s| s.multiline),
                     value: semantics.and_then(|s| s.value),
+                    value_step: declared.value_step,
                     value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
+                    orientation: declared.orientation,
+                    level: declared.level.or(match role { Role::Heading(level) => Some(usize::from(level)), _ => None }),
+                    pos_in_set: declared.set_position.map(|(pos, _)| pos),
+                    size_of_set: declared.set_position.map(|(_, size)| size),
+                    is_active_descendant: semantics.is_some_and(|s| s.active_descendant),
+                    active_descendant: None,
+                    clickable,
+                    focus_declined: declared.focus_declined,
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
                     element: el,
                     element_id: data.id(),
@@ -103,6 +115,7 @@ impl Graph<'_> {
             stack.extend(kids.iter().map(|&child| (child, next_parent, names_children)));
             stack[from..].reverse();
         }
+        crate::a11y::relate(&mut out);
         out
     }
 

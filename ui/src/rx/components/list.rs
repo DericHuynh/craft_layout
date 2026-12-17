@@ -4,7 +4,7 @@ use crate::style::{StyleRefinement, Styled};
 use crate::alloc_prelude::*;
 use crate::a11y::{Role, State};
 use crate::looks::ListPart;
-use crate::rx::Text;
+use crate::rx::{Nested, Text};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,6 +43,20 @@ pub(crate) fn step(usable: &[Vec<bool>], from: Option<IndexPath>, forward: bool)
     Some(flat[index])
 }
 
+/// What a shift-click or a shift-arrow to `to` selects among `order`: the
+/// inclusive run from `anchor` to `to` (either way round), in `order`'s
+/// order. With no anchor, or one `order` no longer holds, `to` alone,
+/// which becomes the anchor. The anchor stays where it is, so each step
+/// measures from it again (a run shrinks as well as grows). Returns the
+/// run and the anchor.
+pub(crate) fn extend_to<T: Clone + PartialEq>(order: &[T], anchor: Option<&T>, to: &T) -> (Vec<T>, T) {
+    let at = |k: &T| order.iter().position(|x| x == k);
+    match (anchor.and_then(|a| at(a)), at(to)) {
+        (Some(a), Some(t)) => (order[a.min(t)..=a.max(t)].to_vec(), order[a].clone()),
+        _ => (alloc::vec![to.clone()], to.clone()),
+    }
+}
+
 /// A titled group of items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListSection<T> {
@@ -79,6 +93,11 @@ pub(crate) fn search<T: Clone>(sections: &[ListSection<T>], query: &str, label: 
 /// (across sections, past empty ones, around the ends), Enter or a click
 /// confirms it, and an optional search field keeps the items whose label
 /// matches.
+///
+/// With [`List::checked_items`] it chooses several: a check shows before
+/// each item chosen, Space checks or unchecks the selected one, and
+/// Shift+click or Shift+Up and Down check the run from the anchor (the
+/// item last selected without Shift) to the item reached.
 pub struct List<'b, T: 'static> {
     sections: Box<dyn Fn(&Ctx<'b>) -> Vec<ListSection<T>> + 'b>,
     selected: Binding<'b, Option<T>>,
@@ -89,6 +108,7 @@ pub struct List<'b, T: 'static> {
     keywords: Option<Box<dyn Fn(&Ctx<'b>, &T) -> Vec<Text> + 'b>>,
     hint: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     checked: Option<Box<dyn Fn(&Ctx<'b>, &T) -> bool + 'b>>,
+    many: Option<Binding<'b, Vec<T>>>,
     icon: Option<Box<dyn Fn(&T) -> Option<crate::components::IconName> + 'b>>,
     subtitle: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     follow_search: bool,
@@ -112,7 +132,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
 impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// A list over `selected` whose items `label` names.
     pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, icon: None, subtitle: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
+        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, many: None, icon: None, subtitle: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Its items, in one section.
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self {
@@ -145,6 +165,13 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     pub fn subtitle(mut self, f: impl Fn(&T) -> Option<Text> + 'b) -> Self { self.subtitle = Some(Box::new(f)); self }
     /// A check before the items `f` holds checked (a setting that is on).
     pub fn checked(mut self, f: impl Fn(&Ctx<'b>, &T) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
+    /// It chooses several: the items checked, kept where the app says. A
+    /// check shows before each; Space checks or unchecks the selected item
+    /// (with no search field, whose Space types); Shift+click and
+    /// Shift+Up or Down check the inclusive run from the anchor, the item
+    /// last selected without Shift, to the one reached, in place of the
+    /// items checked before. (It replaces [`checked`](Self::checked).)
+    pub fn checked_items(mut self, items: impl IntoBinding<'b, Vec<T>>) -> Self { self.many = Some(items.into_binding()); self }
     /// The selection is a highlight that follows the search: each query
     /// selects its first usable match (a command palette's).
     pub fn follow_search(mut self) -> Self { self.follow_search = true; self }
@@ -154,8 +181,12 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
     fn from(mut list: List<'b, T>) -> View<'b> {
         let style = core::mem::take(&mut list.style);
         super::restyle(crate::rx::view(move |cx| {
-            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, icon, subtitle, follow_search, placeholder, name, id, style: _ } = list;
+            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, placeholder, name, id, style: _ } = list;
             let selected: Bound<'b, Option<T>> = cx.place(selected);
+            // Choosing several: the items checked, and the anchor a shift
+            // extends from (the item last selected without it).
+            let many: Option<Bound<'b, Vec<T>>> = many.map(|m| cx.place(m));
+            let anchor = cx.input(None::<T>);
             let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let disabled: &'b dyn Fn(&Ctx<'b>, &T) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &T| false };
@@ -163,7 +194,11 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
             let hint: Option<&'b dyn Fn(&T) -> Option<Text>> = match hint { Some(f) => Some(&**cx.alloc(f)), None => None };
             let icon: Option<&'b dyn Fn(&T) -> Option<crate::components::IconName>> = match icon { Some(f) => Some(&**cx.alloc(f)), None => None };
             let subtitle: Option<&'b dyn Fn(&T) -> Option<Text>> = match subtitle { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let checked: Option<&'b dyn Fn(&Ctx<'b>, &T) -> bool> = match checked { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let checked: Option<&'b dyn Fn(&Ctx<'b>, &T) -> bool> = match (many, checked) {
+                (Some(many), _) => Some(cx.alloc(move |cx: &Ctx<'b>, item: &T| cx[many].contains(item))),
+                (None, Some(f)) => Some(&**cx.alloc(f)),
+                (None, None) => None,
+            };
             let confirm: Option<&'b dyn Fn(&mut Ui<'b>, &T)> = match confirm { Some(f) => Some(&**cx.alloc(f)), None => None };
             // A row's click runs the confirmation in the list's own scope.
             let this = cx.this();
@@ -194,24 +229,54 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 cx[shown].iter().enumerate().find_map(|(section, s)| s.items.iter().position(|(_, i)| i == chosen).map(|row| IndexPath { section, row }))
             };
             let item_at = move |cx: &Ctx<'b>, path: IndexPath| cx[shown].get(path.section).and_then(|s| s.items.get(path.row)).map(|(_, t)| t.clone());
+            // Selects `item`: with Shift while choosing several, checking
+            // the run from the anchor to it; else it becomes the anchor.
+            let select = crate::rx::callback_with(move |cx, (item, shift): (T, bool)| {
+                match many.filter(|_| shift) {
+                    Some(many) => {
+                        let order: Vec<T> = cx[shown].iter().flat_map(|s| s.items.iter().map(|(_, t)| t.clone())).filter(|t| !disabled(crate::rx::outer(cx), t)).collect();
+                        let from = cx[anchor].clone().or_else(|| cx[selected].clone());
+                        let (run, from) = extend_to(&order, from.as_ref(), &item);
+                        cx[anchor] = Some(from);
+                        if cx[many] != run { cx[many] = run; }
+                    }
+                    None => cx[anchor] = Some(item.clone()),
+                }
+                cx[selected] = Some(item);
+            });
+            let select: crate::rx::CallbackWith<'b, 'b, (T, bool)> = cx.alloc(select);
             let look = |part| kit::<crate::looks::List>(&part);
             let (option_look, title_look, empty_look) = (look(ListPart::Option), look(ListPart::Label), look(ListPart::Empty));
             let (option_look, title_look): (&'b crate::recipe::Look, &'b crate::recipe::Look) = (cx.alloc(option_look), cx.alloc(title_look));
             let mut root = crate::rx::column().gap_1()
                 .on(crate::rx::KeyDown, move |cx, event| {
                     use crate::keymap::KitAction;
-                    let to = match event.kit_action() {
+                    use crate::events::Key;
+                    // Shift+Up and Down extend a run while choosing several.
+                    let shift = event.modifiers.shift && many.is_some();
+                    let action = if shift { match event.key { Key::Up => Some(KitAction::Up), Key::Down => Some(KitAction::Down), _ => None } } else { event.kit_action() };
+                    let to = match action {
                         Some(KitAction::Down) => step(&sizes(cx), at(cx), true),
                         Some(KitAction::Up) => step(&sizes(cx), at(cx), false),
                         Some(KitAction::First) if query.is_none() => step(&sizes(cx), None, true),
                         Some(KitAction::Last) if query.is_none() => step(&sizes(cx), None, false),
-                        _ if event.key == crate::events::Key::Enter => {
+                        _ if event.key == Key::Enter => {
                             if let (Some(f), Some(chosen)) = (confirm, cx[selected].clone().filter(|c| !disabled(cx, c))) { f(cx, &chosen); event.stop_propagation(); }
+                            return;
+                        }
+                        // Space checks the selected item, or unchecks it.
+                        _ if event.key == Key::Space && query.is_none() && many.is_some() => {
+                            if let (Some(many), Some(item)) = (many, cx[selected].clone().filter(|c| !disabled(cx, c))) {
+                                let mut items = cx[many].clone();
+                                if let Some(at) = items.iter().position(|x| *x == item) { items.remove(at); } else { items.push(item); }
+                                cx[many] = items;
+                                event.stop_propagation();
+                            }
                             return;
                         }
                         _ => return,
                     };
-                    if let Some(item) = to.and_then(|p| item_at(cx, p)) { cx[selected] = Some(item); }
+                    if let Some(item) = to.and_then(|p| item_at(cx, p)) { select(cx.nested(), (item, shift)); }
                     event.stop_propagation();
                 });
             if let Some(q) = query {
@@ -234,10 +299,13 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                         .state(State::Selected, move |cx| cx[selected].as_ref() == Some(&cx[item]))
                         .state(State::Disabled, off)
                         .look(&option_look.interactions())
-                        .on(crate::rx::Click, move |cx, _| {
+                        .on(crate::rx::Click, move |cx, event| {
                             let chosen = cx[item].clone();
                             if disabled(crate::rx::outer(cx), &chosen) { return; }
-                            cx[selected] = Some(chosen.clone());
+                            // A shift-click extends a run; it confirms nothing.
+                            let shift = event.modifiers.shift && many.is_some();
+                            select(cx.nested(), (chosen.clone(), shift));
+                            if shift { return; }
                             if let Some(f) = confirm { crate::rx::enter(cx, this, move |cx| f(cx, &chosen)); }
                         });
                     option.style.refine(&option_look.base);

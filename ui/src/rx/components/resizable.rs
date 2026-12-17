@@ -1,15 +1,33 @@
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
+use crate::components::Size;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// How far an arrow key moves a handle.
-const STEP: f32 = 10.0;
-/// How wide a handle's grip is, across the line it draws.
-const GRIP: f32 = 8.0;
+/// A group's dimensions, off its control size (the theme's
+/// [`ControlScale`](crate::theme::ControlScale)): a handle's grip (across
+/// the line it draws) two of a control's gaps, an arrow key's step one
+/// control's height, and a panel's default minimum three.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Metrics {
+    /// How wide a handle's grip is, across the line it draws.
+    pub grip: f32,
+    /// How far an arrow key moves a handle.
+    pub step: f32,
+    /// The least a panel with no range of its own takes.
+    pub floor: f32,
+}
+
+impl Metrics {
+    /// The metrics at `size`.
+    pub(crate) fn at(size: Size) -> Self {
+        let control = size.metrics();
+        Metrics { grip: control.gap * 2.0, step: control.height, floor: control.height * 3.0 }
+    }
+}
 
 /// A panel's sizing: its start, its range, whether it keeps its size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,6 +42,18 @@ impl Rule {
     fn clamp(&self, size: f32) -> f32 { size.max(self.min).min(self.max) }
 }
 
+/// `rules` with their minimums fitted into `total`: as they are when they
+/// fit, else each scaled by the same factor, so the panels split what
+/// there is in proportion to their minimums (200 and 100 in 150: 100 and
+/// 50) rather than one keeping its minimum and the group overflowing.
+fn floors(rules: &[Rule], total: f32) -> Vec<Rule> {
+    let wanted: f32 = rules.iter().map(|r| r.min).sum();
+    let total = total.max(0.0);
+    if wanted <= total { return rules.to_vec(); }
+    let scale = total / wanted;
+    rules.iter().map(|r| Rule { min: r.min * scale, ..*r }).collect()
+}
+
 /// Sizes for panels following `rules` that fill `total`: the panels' own
 /// sizes where they are (`sizes`, else their starting sizes), and the
 /// difference shared by the panels that are not fixed, in proportion to
@@ -31,7 +61,9 @@ impl Rule {
 pub(crate) fn fit(sizes: &[f32], rules: &[Rule], total: f32) -> Vec<f32> {
     let n = rules.len();
     if n == 0 { return Vec::new(); }
-    let mut out: Vec<f32> = if sizes.len() == n { sizes.to_vec() } else {
+    let rules = &floors(rules, total)[..];
+    // Sizes the app sets are held to the ranges as a drag's are.
+    let mut out: Vec<f32> = if sizes.len() == n { sizes.iter().zip(rules).map(|(&s, r)| r.clamp(s)).collect() } else {
         // First fit: panels with a size take it; the others share the rest.
         let given: f32 = rules.iter().filter_map(|r| r.size).sum();
         let open = rules.iter().filter(|r| r.size.is_none()).count();
@@ -56,18 +88,20 @@ pub(crate) fn fit(sizes: &[f32], rules: &[Rule], total: f32) -> Vec<f32> {
 
 /// The sizes after moving the edge after panel `edge` by `delta` from
 /// `start`: the panels on either side trade the pixels, each within its
-/// range.
+/// range (their minimums fitted into what the two hold, as [`fit`] fits
+/// the group's).
 pub(crate) fn drag(start: &[f32], rules: &[Rule], edge: usize, delta: f32) -> Vec<f32> {
     let mut out = start.to_vec();
     let (a, b) = (edge, edge + 1);
     if b >= out.len() { return out; }
     let pair = start[a] + start[b];
+    let [first, second] = floors(&[rules[a], rules[b]], pair)[..] else { return out };
     // How far it can go: the left panel within its range, and the right.
-    let lo = (rules[a].min).max(pair - rules[b].max);
-    let hi = (rules[a].max).min(pair - rules[b].min);
-    let first = (start[a] + delta).max(lo).min(hi.max(lo));
-    out[a] = first;
-    out[b] = pair - first;
+    let lo = first.min.max(pair - second.max);
+    let hi = first.max.min(pair - second.min);
+    let size = (start[a] + delta).max(lo).min(hi.max(lo));
+    out[a] = size;
+    out[b] = pair - size;
     out
 }
 
@@ -75,15 +109,23 @@ pub(crate) fn drag(start: &[f32], rules: &[Rule], edge: usize, delta: f32) -> Ve
 pub struct ResizablePanel<'b> {
     content: View<'b>,
     rule: Rule,
+    /// Whether it has a range of its own (else its minimum is the group's
+    /// floor).
+    ranged: bool,
 }
 
 impl<'b> ResizablePanel<'b> {
     /// A panel showing `content`, sharing the space the sized panels leave.
-    pub fn new(content: impl IntoView<'b>) -> Self { ResizablePanel { content: content.into_view(), rule: Rule { size: None, min: 0.0, max: f32::INFINITY, fixed: false } } }
-    /// Its starting size, in pixels (else it shares what the others leave).
-    pub fn size(mut self, size: crate::style::Px) -> Self { self.rule.size = Some(size.0); self }
-    /// The sizes it may take.
-    pub fn range(mut self, min: f32, max: f32) -> Self { self.rule.min = min; self.rule.max = max.max(min); self }
+    /// Unless given a [`range`](Self::range), it takes at least three
+    /// control heights (96 pixels at the medium size), so a drag leaves a
+    /// panel worth looking at.
+    pub fn new(content: impl IntoView<'b>) -> Self { ResizablePanel { content: content.into_view(), rule: Rule { size: None, min: 0.0, max: f32::INFINITY, fixed: false }, ranged: false } }
+    /// Its starting size, in pixels (else it shares what the others leave);
+    /// a negative size is 0.
+    pub fn size(mut self, size: crate::style::Px) -> Self { self.rule.size = Some(size.0.max(0.0)); self }
+    /// The sizes it may take; a negative bound is 0 (`range(0.0,
+    /// f32::INFINITY)` lets a drag close it).
+    pub fn range(mut self, min: f32, max: f32) -> Self { self.rule.min = min.max(0.0); self.rule.max = max.max(self.rule.min); self.ranged = true; self }
     /// It keeps its size when the group changes size (a sidebar).
     pub fn fixed(mut self) -> Self { self.rule.fixed = true; self }
 }
@@ -94,8 +136,17 @@ impl<'b> ResizablePanel<'b> {
 /// kit's `Resizable`: dragging a handle moves the edge between the two
 /// panels beside it, each kept within its range, the others left alone.
 /// When the group changes size, fixed panels keep theirs and the others
-/// share the change. A handle is a separator that takes focus: arrows move
-/// it 10 pixels, Home and End as far as it goes.
+/// share the change; when the panels' minimums do not fit, they split the
+/// group in proportion to them. A handle is a separator that takes focus,
+/// named by the group's label ([`Labeled::label`](super::Labeled::label),
+/// else a generic name) and announcing which way it runs: arrows move it
+/// a step, Home and End as far as it goes.
+///
+/// Its dimensions come off its control size ([`Sizes::with_size`](super::Sizes::with_size),
+/// else its subtree's [`ControlSize`](crate::env::ControlSize), else
+/// medium): a handle's grip is two of a control's gaps (12 pixels at
+/// medium), an arrow moves it one control's height (32), and a panel with
+/// no range of its own takes at least three heights (96).
 ///
 /// The sizes are a cell of pixels per panel, the group's own or kept where
 /// the app says ([`Resizable::sizes`]).
@@ -104,6 +155,8 @@ pub struct Resizable<'b> {
     panels: Vec<ResizablePanel<'b>>,
     sizes: Option<Binding<'b, Vec<f32>>>,
     on_resize: Option<Box<dyn Fn(&mut Ui<'b>, &[f32]) + 'b>>,
+    size: Option<Size>,
+    name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -114,13 +167,14 @@ impl<'b> Styled for Resizable<'b> {
 
 impl<'b> Resizable<'b> {
     /// Panels side by side.
-    pub fn horizontal() -> Self { Resizable { vertical: false, panels: Vec::new(), sizes: None, on_resize: None, id: None, style: StyleRefinement::default() } }
+    pub fn horizontal() -> Self { Resizable { vertical: false, panels: Vec::new(), sizes: None, on_resize: None, size: None, name: None, id: None, style: StyleRefinement::default() } }
     /// Panels stacked.
     pub fn vertical() -> Self { Resizable { vertical: true, ..Resizable::horizontal() } }
     /// Adds a panel at the end.
     pub fn panel(mut self, panel: ResizablePanel<'b>) -> Self { self.panels.push(panel); self }
     /// The panels' sizes in pixels, kept where the app says: it reads them,
-    /// and sets them to resize the panels (fitted to the group).
+    /// and sets them to resize the panels (fitted to the group, each
+    /// within its range).
     pub fn sizes(mut self, sizes: impl IntoBinding<'b, Vec<f32>>) -> Self { self.sizes = Some(sizes.into_binding()); self }
     /// Runs `f` with the sizes when a drag or a key has resized the panels:
     /// once per drag, at its end.
@@ -131,8 +185,11 @@ impl<'b> From<Resizable<'b>> for View<'b> {
     fn from(mut group: Resizable<'b>) -> View<'b> {
         let style = core::mem::take(&mut group.style);
         super::restyle(crate::rx::view(move |cx| {
-            let Resizable { vertical, panels, sizes, on_resize, id, style: _ } = group;
-            let rules: &'b [Rule] = cx.alloc(panels.iter().map(|p| p.rule).collect::<Vec<_>>());
+            let Resizable { vertical, panels, sizes, on_resize, size, name, id, style: _ } = group;
+            let metrics = Metrics::at(crate::env::control_size(cx, size).unwrap_or(Size::Medium));
+            let (grip_width, step) = (metrics.grip, metrics.step);
+            // A panel with no range of its own takes at least the floor.
+            let rules: &'b [Rule] = cx.alloc(panels.iter().map(|p| if p.ranged { p.rule } else { Rule { min: metrics.floor, ..p.rule } }).collect::<Vec<_>>());
             let sizes: Bound<'b, Vec<f32>> = cx.place(sizes.unwrap_or_else(|| Binding::own(Vec::new())));
             let on_resize: Option<&'b dyn Fn(&mut Ui<'b>, &[f32])> = match on_resize { Some(f) => Some(&**cx.alloc(f)), None => None };
             let bounds = cx.bounds_cell();
@@ -166,7 +223,12 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                 // The handle: a line, and a wider grip over it.
                 let line = div().bg(colors.border);
                 let line = if vertical { line.h(crate::style::px(1.0)).w_full() } else { line.w(crate::style::px(1.0)).h_full() };
-                let grip = div().role(Role::Separator).focusable().aria_label(crate::strings::KitMessage::ResizeHandle)
+                let grip = div().role(Role::Separator).focusable()
+                    .aria_label(name.clone().unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::ResizeHandle)))
+                    // The way its line runs: down between panels side by
+                    // side, across between stacked ones.
+                    .aria_orientation(if vertical { crate::a11y::Orientation::Horizontal } else { crate::a11y::Orientation::Vertical })
+                    .aria_value_step(step)
                     .aria_value(move |cx| {
                         let s = &cx[sizes];
                         let total: f32 = s.iter().sum();
@@ -191,7 +253,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                     .on(crate::rx::KeyDown, move |cx, event| {
                         use crate::events::Key;
                         let (back, ahead) = if vertical { (Key::Up, Key::Down) } else { (Key::Left, Key::Right) };
-                        let delta = if event.key == back { -STEP } else if event.key == ahead { STEP }
+                        let delta = if event.key == back { -step } else if event.key == ahead { step }
                             else if event.key == Key::Home { f32::NEG_INFINITY } else if event.key == Key::End { f32::INFINITY } else { return };
                         let now = cx[sizes].clone();
                         let next = drag(&now, rules, i, delta);
@@ -202,9 +264,9 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                         event.stop_propagation();
                     });
                 let grip = if vertical {
-                    grip.w_full().h(crate::style::px(GRIP)).place(crate::rx::At::overlay(|at| at.left(crate::style::px(0.0)).top(crate::style::px(-GRIP / 2.0))))
+                    grip.w_full().h(crate::style::px(grip_width)).place(crate::rx::At::overlay(move |at| at.left(crate::style::px(0.0)).top(crate::style::px(-grip_width / 2.0))))
                 } else {
-                    grip.h_full().w(crate::style::px(GRIP)).place(crate::rx::At::overlay(|at| at.top(crate::style::px(0.0)).left(crate::style::px(-GRIP / 2.0))))
+                    grip.h_full().w(crate::style::px(grip_width)).place(crate::rx::At::overlay(move |at| at.top(crate::style::px(0.0)).left(crate::style::px(-grip_width / 2.0))))
                 };
                 root = root.child(line.child(grip).flex_shrink_0());
             }
@@ -217,7 +279,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
 impl<'b> IntoView<'b> for Resizable<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b] Resizable<'b> => id: id }
+    { ['b] Resizable<'b> => id: id; label: name; size: size }
 }
 
 #[cfg(test)]

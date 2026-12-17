@@ -10,6 +10,7 @@
 //! ```yaml
 //! - heading "Settings" [level=1]
 //! - checkbox "Mentions" [checked]
+//! - checkbox "All" [checked=mixed]
 //! - link "Docs":
 //!   - /url: https://example.com
 //! - text: saved 2
@@ -38,11 +39,20 @@ enum Item {
     Node(Node),
 }
 
+/// A checkbox's state as Playwright reads it: `aria-checked` is `true`,
+/// `false` or `mixed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Checked {
+    False,
+    True,
+    Mixed,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Node {
     role: &'static str,
     name: String,
-    checked: Option<bool>,
+    checked: Option<Checked>,
     disabled: Option<bool>,
     expanded: Option<bool>,
     level: Option<u8>,
@@ -62,6 +72,8 @@ const EXPANDED: &[&str] = &[
     "menuitemcheckbox", "menuitemradio", "switch",
 ];
 const SELECTED: &[&str] = &["gridcell", "option", "row", "tab", "rowheader", "columnheader", "treeitem"];
+/// Roles whose `aria-level` Playwright reports (a heading's from its role).
+const LEVEL: &[&str] = &["listitem", "row", "treeitem"];
 
 /// Roles named by their content when nothing else names them (ARIA's
 /// "name from content").
@@ -188,7 +200,11 @@ fn visit(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>>,
             }
             let mut node = Node { role: aria, name, ..Node::default() };
             if CHECKED.contains(&aria) {
-                node.checked = Some(n.checked == Some(true));
+                node.checked = Some(match (n.mixed, n.checked) {
+                    (true, _) => Checked::Mixed,
+                    (false, Some(true)) => Checked::True,
+                    (false, _) => Checked::False,
+                });
             }
             if DISABLED.contains(&aria) {
                 node.disabled = Some(disabled_here);
@@ -201,6 +217,8 @@ fn visit(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>>,
             }
             if let Role::Heading(level) = role {
                 node.level = Some(if level == 0 { 2 } else { level.min(6) });
+            } else if LEVEL.contains(&aria) {
+                node.level = n.level.filter(|&level| level > 0).map(|level| level.min(usize::from(u8::MAX)) as u8);
             }
             if role == Role::Link {
                 node.url = n.href.clone();
@@ -300,8 +318,10 @@ fn key(n: &Node) -> String {
         key.push(' ');
         key.push_str(&json_string(&n.name));
     }
-    if n.checked == Some(true) {
-        key.push_str(" [checked]");
+    match n.checked {
+        Some(Checked::True) => key.push_str(" [checked]"),
+        Some(Checked::Mixed) => key.push_str(" [checked=mixed]"),
+        _ => {}
     }
     if n.disabled == Some(true) {
         key.push_str(" [disabled]");
@@ -458,7 +478,7 @@ struct Template {
     role: Option<String>,
     name: Option<String>,
     text: Option<String>,
-    checked: Option<bool>,
+    checked: Option<Checked>,
     disabled: Option<bool>,
     expanded: Option<bool>,
     level: Option<u8>,
@@ -483,7 +503,7 @@ fn fits(item: &Item, t: &Template, deep: bool) -> bool {
         (Item::Text(s), None) => t.text.as_deref().is_none_or(|want| normalize(want) == *s || want == s),
         (Item::Node(n), Some(role)) => {
             (role == "fragment" || role == n.role)
-                && (t.checked.is_none() || t.checked == Some(n.checked == Some(true)))
+                && (t.checked.is_none() || t.checked == Some(n.checked.unwrap_or(Checked::False)))
                 && (t.disabled.is_none() || t.disabled == Some(n.disabled == Some(true)))
                 && (t.expanded.is_none() || t.expanded == Some(n.expanded == Some(true)))
                 && (t.level.is_none() || t.level == n.level)
@@ -692,12 +712,12 @@ fn role_key(key: &str) -> Result<Template, String> {
             Some(other) => Err(alloc::format!("[{attr}={other}]: true or false")),
         };
         match attr {
-            "checked" => t.checked = Some(flag(value)?),
+            "checked" => t.checked = Some(if value == Some("mixed") { Checked::Mixed } else if flag(value)? { Checked::True } else { Checked::False }),
             "disabled" => t.disabled = Some(flag(value)?),
             "expanded" => t.expanded = Some(flag(value)?),
             "selected" => t.selected = Some(flag(value)?),
             "level" => t.level = Some(value.and_then(|v| v.parse().ok()).ok_or_else(|| String::from("[level=N] needs a number"))?),
-            other => return Err(alloc::format!("[{other}] is not a state craft_ui reports (checked, disabled, expanded, level, selected)")),
+            other => return Err(alloc::format!("[{other}] is not a state craft_ui reports (checked, checked=mixed, disabled, expanded, level, selected)")),
         }
         rest = after[end + 1..].trim_start();
     }

@@ -194,6 +194,9 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 // No title and no description: no header taking space.
                 if title.is_some() || description.is_some() { panel = panel.child(header); }
                 if let Some(t) = name.as_ref().or(title.as_ref()) { panel = panel.aria_label(t.clone()); }
+                // Its description is what assistive technology reads after
+                // the name (`aria-describedby`): an alert dialog's detail.
+                if let Some(d) = description { panel = panel.aria_description(d.clone()); }
                 if let Some(content) = content {
                     // A sheet's body takes the height between header and
                     // footer, and scrolls what does not fit (a long menu

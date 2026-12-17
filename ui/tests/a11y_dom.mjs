@@ -88,4 +88,23 @@ const docsNode = nodes.find((n) => n.name === 'Docs');
 const holder = docsNode.parent == null ? { id: 0, children: update.nodes[0].children } : entry(docsNode.parent);
 applyAccessibility(layer, { nodes: [{ ...holder, children: holder.children.filter((id) => id !== docsNode.id) }], removed: [docsNode.id], focus: saveId }, () => {});
 if (docs.parentElement) fail('a removed node stayed');
+// The states beyond the name reach their attributes: a set's places, a
+// composite's active descendant (by element id), a mixed checkbox, a
+// splitter's orientation, a multi-line field, a row's level.
+const box = { id: 900, parent: null, role: 'listbox', name: 'Fruit', x: 0, y: 0, w: 100, h: 60, children: [901, 902], focusable: true, orientation: 'vertical', activeDescendant: 902 };
+const opt = (id, n, pos) => ({ id, parent: 900, role: 'option', name: n, x: 0, y: 20 * pos, w: 100, h: 20, children: [], posInSet: pos, setSize: 2 });
+const mixed = { id: 903, parent: null, role: 'checkbox', name: 'All', x: 0, y: 70, w: 20, h: 20, children: [], checked: 'mixed', focusable: true };
+const notes = { id: 904, parent: null, role: 'textbox', name: 'Notes', x: 0, y: 100, w: 100, h: 40, children: [], multiline: true, focusable: true };
+const row = { id: 905, parent: null, role: 'row', name: 'src', x: 0, y: 150, w: 100, h: 20, children: [], level: 2 };
+const root = { ...update.nodes[0], children: [...update.nodes[0].children, 900, 903, 904, 905] };
+applyAccessibility(layer, { nodes: [root, box, opt(901, 'Apple', 1), opt(902, 'Pear', 2), mixed, notes, row], removed: [], focus: saveId }, () => {});
+const byLabel = (n) => { const out = []; const w = (e) => { for (const c of e.children) { out.push(c); w(c); } }; w(layer); return out.find((e) => e.attrs['aria-label'] === n || e.textContent === n) || fail(`no ${n}`); };
+const list = byLabel('Fruit'), pear = byLabel('Pear');
+if (pear.attrs['aria-posinset'] !== '2' || pear.attrs['aria-setsize'] !== '2') fail('an option did not say its place in the set');
+if (!pear.id || list.attrs['aria-activedescendant'] !== pear.id) fail('the listbox did not point at its active option by id');
+if (list.attrs['aria-orientation'] !== 'vertical') fail('orientation did not reach aria-orientation');
+const all3 = byLabel('All');
+if (all3.attrs['aria-checked'] !== 'mixed' || (all3.type === 'checkbox' && (!all3.indeterminate || all3.checked))) fail('a mixed checkbox did not read as mixed');
+if (byLabel('Notes').attrs['aria-multiline'] !== 'true') fail('a multi-line field did not say so');
+if (byLabel('src').attrs['aria-level'] !== '2') fail('a row did not say its level');
 console.log('a11y mirror ok');

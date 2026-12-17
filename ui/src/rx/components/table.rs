@@ -8,9 +8,10 @@ use crate::style::Align;
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use crate::rx::{Keyed};
+use crate::rx::{Keyed, Nested};
 
-/// A row's height (`h_10`): the windowed body's estimate, exact.
+/// A row's height (`h_10`): the windowed body's estimate, exact unless a
+/// wrapping column's cell takes more lines.
 const ROW: f32 = 40.0;
 /// The checkbox column's width.
 const CHECK: f32 = 40.0;
@@ -52,6 +53,8 @@ pub struct Column<'b, K: 'static, V: 'static> {
     /// Its share of the table's width left over (none: just its width).
     grow: f32,
     align: Align,
+    /// Its text wraps onto more lines rather than being cut off.
+    wrap: bool,
 }
 
 /// What [`Table::column`] makes a column from: it knows the table's row
@@ -60,7 +63,7 @@ pub struct Columns<'b, K, V>(core::marker::PhantomData<(&'b (), fn() -> (K, V))>
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     fn column(name: Text, text: Option<CellText<'b, K, V>>, view: Option<CellView<'b, K, V>>, natural: Option<Sorter<'b, K, V>>) -> Column<'b, K, V> {
-        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start }
+        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start, wrap: false }
     }
     /// A column named `name` whose cells are `text` of each row's value
     /// (`|_, issue| Text::data(issue.title.clone())`): a cell follows its
@@ -112,6 +115,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     /// Where its cells' content sits across it (`Align::End` for
     /// numbers); at its start by default.
     pub fn align(mut self, align: Align) -> Self { self.align = align; self }
+    /// Its text cells wrap onto as many lines as they need, within the
+    /// column's width, rather than keeping to one line cut off with an
+    /// ellipsis; a row grows to its tallest cell.
+    pub fn wrap(mut self) -> Self { self.wrap = true; self }
 }
 
 /// A table.
@@ -121,7 +128,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
 /// (a press on a sortable heading sorts up, then down, then back), widths
 /// a drag on a heading's edge changes within the column's bounds, and a
 /// selected row: a click selects one, Up and Down move the selection
-/// (Home and End to the ends), Enter runs the table's action on it.
+/// (Home and End to the ends), Enter runs the table's action on it. A
+/// cell keeps to one line unless its column wraps ([`Column::wrap`]).
 ///
 /// Its rows are a collection's entries, all or a selection of them
 /// (`Table::new(issues)`, `Table::new(cx.filter(issues, ..))`), keyed as
@@ -131,8 +139,11 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
 ///
 /// With [`Table::checked`] a column of checkboxes leads: each checks its
 /// row, Space checks the selected one, and the heading's checks every row
-/// shown (or none; some is shown as mixed). With no rows, it says so
-/// ([`Table::empty`]).
+/// shown (or none; some is shown as mixed). Shift+click and Shift+Up or
+/// Down check the inclusive run of rows from the anchor (the row last
+/// selected without Shift) to the row reached, in place of the rows
+/// checked before; each step measures from the same anchor. With no rows,
+/// it says so ([`Table::empty`]).
 pub struct Table<'b, K: 'static, V: 'static> {
     collection: Keyed<'b, K, V>,
     /// The keys shown, in the source's order.
@@ -193,6 +204,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             // a drag, which keeps each within them.
             let widths = cx.input(columns.iter().map(|c| c.width).collect::<Vec<_>>());
             let bounds: &'b [(f32, f32)] = cx.alloc(columns.iter().map(|c| (c.min, c.max)).collect::<Vec<_>>());
+            let wraps: &'b [bool] = cx.alloc(columns.iter().map(|c| c.wrap).collect::<Vec<_>>());
             let (names, aligns, sorters, texts, views, grows): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>) = {
                 let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); out.5.push(c.grow); }
@@ -213,6 +225,24 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 }
                 list
             });
+            // The row a shift extends a run of checked rows from: the one
+            // last selected without it.
+            let anchor = cx.input(None::<K>);
+            // Selects the row `k`: with Shift, checking the run from the
+            // anchor to it; else it becomes the anchor.
+            let select = crate::rx::callback_with(move |cx, (k, shift): (K, bool)| {
+                match checked.filter(|_| shift) {
+                    Some(checked) => {
+                        let from = cx[anchor].clone().or_else(|| cx[selected].clone());
+                        let (run, from) = super::list::extend_to(&cx[order], from.as_ref(), &k);
+                        cx[anchor] = Some(from);
+                        if cx[checked] != run { cx[checked] = run; }
+                    }
+                    None => cx[anchor] = Some(k.clone()),
+                }
+                cx[selected] = Some(k);
+            });
+            let select: crate::rx::CallbackWith<'b, 'b, (K, bool)> = cx.alloc(select);
             let colors = crate::theme::colors();
             // A cell of column `i`: its width (the least, for one that
             // grows) and its alignment.
@@ -292,12 +322,15 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 let k = row.cx[row.item].clone();
                 let entry = &*row.cx.alloc(collection.entry(k.clone()));
                 let is_selected = { let k = k.clone(); row.cx.reader(move |cx| cx[selected].as_ref() == Some(&k)) };
-                let mut line = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
+                let mut line = crate::rx::row().role(Role::Row).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
                     .state(State::Selected, is_selected.clone())
                     .when(State::Hover, move |s| s.bg(colors.list_hover))
                     .style_with(move |cx, s| if is_selected(cx) { s.bg(colors.accent) } else { s })
-                    .on(crate::rx::Click, { let k = k.clone(); move |cx, _| {
-                        cx[selected] = Some(k.clone());
+                    .on(crate::rx::Click, { let k = k.clone(); move |cx, event| {
+                        // A shift-click extends a run; it activates nothing.
+                        let shift = event.modifiers.shift && checked.is_some();
+                        select(cx.nested(), (k.clone(), shift));
+                        if shift { return; }
                         if let Some(f) = on_row_click { let k = k.clone(); crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
                     } });
                 if let Some(checked) = checked {
@@ -316,7 +349,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     if let Some(f) = &texts[i] {
                         // Following this row's entry alone.
                         let k = k.clone();
-                        cell = cell.child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(crate::rx::text(move |cx| f(crate::rx::outer(cx), collection, &k))));
+                        let words = div().min_w_0().child(crate::rx::text(move |cx| f(crate::rx::outer(cx), collection, &k)));
+                        cell = cell.child(if wraps[i] { words.text_wrap().py_2() } else { words.text_no_wrap().overflow_hidden().text_ellipsis() });
                     } else if let Some(f) = &views[i] {
                         cell = cell.child(f(row.cx, entry));
                     }
@@ -356,7 +390,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                         _ => return,
                     };
                     if let Some(to) = to {
-                        cx[selected] = Some(keys[to].clone());
+                        select(cx.nested(), (keys[to].clone(), event.modifiers.shift && checked.is_some()));
                         rows.scroll_to(cx, &keys[to], crate::rx::Align::Nearest);
                     }
                     event.stop_propagation();

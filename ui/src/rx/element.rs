@@ -284,6 +284,9 @@ pub(crate) struct Semantics<'b> {
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
     pub(crate) label_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
+    /// What it declares once: orientation, level, step, place in its set,
+    /// why it declines focus.
+    pub(crate) declared: crate::a11y::Declared,
 }
 
 /// Being an overlay or a focus scope: where it is placed, what dismisses it, when it is inert. An element has this part only when one of its builders set
@@ -760,6 +763,36 @@ impl<'b> Element<'b> {
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).
     pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into().into_words()); self }
+    /// Which way it runs, for assistive technology (`aria-orientation`): a
+    /// slider's track, a separator, a tab list, a toolbar.
+    pub fn aria_orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.semantics_part().declared.orientation = Some(orientation); self }
+    /// Its level in a hierarchy (`aria-level`), counted from 1: a tree
+    /// item's depth, a nested list's. A heading's level is its role's
+    /// (`Role::Heading(2)`); this overrides it.
+    pub fn aria_level(mut self, level: usize) -> Self { self.semantics_part().declared.level = Some(level); self }
+    /// How far one step moves its value (`aria_value`): what an arrow key
+    /// does to a slider.
+    pub fn aria_value_step(mut self, step: f32) -> Self { self.semantics_part().declared.value_step = Some(step); self }
+    /// Its place in its set and the set's size, counted from 1
+    /// (`aria-posinset`, `aria-setsize`). The tree counts them from its
+    /// siblings of the same role for options, menu items, tabs, list items,
+    /// rows and radios (`Role::in_a_set`); declare them when the siblings
+    /// drawn are not the whole set (a virtualized list's window of rows).
+    pub fn aria_set_position(mut self, position: usize, size: usize) -> Self { self.semantics_part().declared.set_position = Some((position, size)); self }
+    /// A control a keyboard operates (`Role::operated_by_keyboard`) that
+    /// does not take focus, because `why`: a combobox whose text field takes
+    /// it. The audit asks every such control to take focus or say why not
+    /// (`audit::Rule::KeyboardFocus`); the reason is what makes it a
+    /// decision rather than an omission.
+    pub fn not_focusable(mut self, why: &'static str) -> Self { self.semantics_part().declared.focus_declined = Some(why); self }
+    /// Its composite's active descendant while `f` holds
+    /// (`aria-activedescendant`, `State::ActiveDescendant`): the highlighted
+    /// option of a combobox whose focus stays in its field. The node that
+    /// holds focus points at it (`A11yNode::active_descendant`).
+    pub fn aria_active_descendant(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::ActiveDescendant, f) }
+    /// A text field that takes several lines (`aria-multiline`,
+    /// `State::Multiline`).
+    pub fn aria_multiline(self) -> Self { self.state(crate::a11y::State::Multiline, |_| true) }
     /// A live region (`aria-live="polite"`, role `status` unless it has
     /// one): when text in it changes, assistive technology reads it out, so
     /// a result count or the selected result is heard without looking.
@@ -815,6 +848,9 @@ impl<'b> Element<'b> {
     pub fn inert(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.overlay_part().inert = Some(Box::new(f)); self }
     /// Checked while `f` holds.
     pub fn checked(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Checked, f) }
+    /// Neither checked nor unchecked while `f` holds (some of a group):
+    /// assistive technology reads it as mixed (`State::Indeterminate`).
+    pub fn indeterminate(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Indeterminate, f) }
     /// Selected while `f` holds (the chosen tab, option or row).
     pub fn selected(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Selected, f) }
     /// Expanded while `f` holds (a disclosure's trigger).

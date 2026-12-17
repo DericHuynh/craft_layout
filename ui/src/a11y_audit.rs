@@ -26,13 +26,24 @@ pub enum Rule {
     ButtonName,
     /// A link with no accessible name.
     LinkName,
-    /// A field (text input, combobox, slider, spin button, listbox) with
-    /// no accessible name.
+    /// A field (text input, combobox, slider, spin button, listbox) or a
+    /// splitter (a separator that takes focus) with no accessible name.
     Label,
     /// A checkbox, switch or radio with no accessible name.
     ToggleName,
     /// A tab, menu item, option or tree item with no accessible name.
     CommandName,
+    /// A progress bar with no accessible name: a quantity of nothing.
+    ProgressBarName,
+    /// A dialog or alert dialog with no accessible name: what arriving in
+    /// it announces.
+    DialogName,
+    /// An image with no accessible name (its alternative text); a
+    /// decoration is `Role::Presentation` instead.
+    ImageAlt,
+    /// A control a keyboard operates ([`Role::operated_by_keyboard`]) that
+    /// takes no focus and does not say why (`Element::not_focusable`).
+    KeyboardFocus,
     /// An element Tab stops at that has no control's role.
     FocusRole,
     /// Tab goes against reading order.
@@ -43,8 +54,20 @@ pub enum Rule {
 
 impl Rule {
     /// Every rule, in the order SARIF lists them.
-    pub const ALL: [Rule; 8] =
-        [Rule::ButtonName, Rule::LinkName, Rule::Label, Rule::ToggleName, Rule::CommandName, Rule::FocusRole, Rule::FocusOrder, Rule::ColorContrast];
+    pub const ALL: [Rule; 12] = [
+        Rule::ButtonName,
+        Rule::LinkName,
+        Rule::Label,
+        Rule::ToggleName,
+        Rule::CommandName,
+        Rule::ProgressBarName,
+        Rule::DialogName,
+        Rule::ImageAlt,
+        Rule::KeyboardFocus,
+        Rule::FocusRole,
+        Rule::FocusOrder,
+        Rule::ColorContrast,
+    ];
 
     /// Its id: axe-core's where axe has the rule.
     pub fn id(self) -> &'static str {
@@ -54,6 +77,10 @@ impl Rule {
             Rule::Label => "label",
             Rule::ToggleName => "aria-toggle-field-name",
             Rule::CommandName => "aria-command-name",
+            Rule::ProgressBarName => "aria-progressbar-name",
+            Rule::DialogName => "aria-dialog-name",
+            Rule::ImageAlt => "role-img-alt",
+            Rule::KeyboardFocus => "keyboard-focusable",
             Rule::FocusRole => "focus-order-semantics",
             Rule::FocusOrder => "focus-order",
             Rule::ColorContrast => "color-contrast",
@@ -68,6 +95,10 @@ impl Rule {
             Rule::Label => "Form fields must have an accessible name",
             Rule::ToggleName => "Checkboxes, switches and radios must have an accessible name",
             Rule::CommandName => "Tabs, menu items, options and tree items must have an accessible name",
+            Rule::ProgressBarName => "Progress bars must have an accessible name",
+            Rule::DialogName => "Dialogs must have an accessible name",
+            Rule::ImageAlt => "Images must have alternative text",
+            Rule::KeyboardFocus => "Controls a keyboard operates must take focus, or declare why not",
             Rule::FocusRole => "Elements that take focus must have a control's role",
             Rule::FocusOrder => "Tab must move through controls in reading order",
             Rule::ColorContrast => "Text must meet WCAG 2 AA contrast (4.5:1, or 3:1 when large)",
@@ -79,7 +110,9 @@ impl Rule {
         match self {
             Rule::ButtonName | Rule::LinkName | Rule::ToggleName | Rule::CommandName => &["accessibility", "wcag2a", "wcag412"],
             Rule::Label => &["accessibility", "wcag2a", "wcag412", "wcag131"],
-            Rule::FocusRole => &["accessibility", "best-practice"],
+            Rule::ProgressBarName | Rule::ImageAlt => &["accessibility", "wcag2a", "wcag111"],
+            Rule::KeyboardFocus => &["accessibility", "wcag2a", "wcag211"],
+            Rule::FocusRole | Rule::DialogName => &["accessibility", "best-practice"],
             Rule::FocusOrder => &["accessibility", "wcag2a", "wcag243"],
             Rule::ColorContrast => &["accessibility", "wcag2aa", "wcag143"],
         }
@@ -89,19 +122,36 @@ impl Rule {
     pub fn help_uri(self) -> String {
         match self {
             Rule::FocusOrder => String::from("https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html"),
+            Rule::KeyboardFocus => String::from("https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html"),
             rule => alloc::format!("https://dequeuniversity.com/rules/axe/4.10/{}", rule.id()),
         }
     }
 
-    /// The rule a control of `role` breaks when it has no name; `None`
-    /// for roles that need none.
+    /// The rule an element of `role` breaks when it has no name; `None`
+    /// for roles that need none, which are named by what they contain (a
+    /// region, a group, a list).
+    ///
+    /// The roles that are nothing without one: a single control, whose
+    /// whole announcement is name, role and state; an item of a composite,
+    /// which must say which one it is; a value field, whose content is the
+    /// value rather than the label; a number (a slider, a progress bar),
+    /// which without a name measures nothing; a dialog, whose name is what
+    /// arriving in it announces; an image, whose name is its alternative
+    /// text; and a splitter, which has no text to borrow one from.
+    ///
+    /// A separator needs one only when it is a splitter (takes focus), as
+    /// ARIA has it: [`tree`] asks it of those alone. A listbox needs one, as
+    /// ARIA requires (a select's names its trigger's).
     pub fn unnamed(role: Role) -> Option<Rule> {
         match role {
             Role::Button => Some(Rule::ButtonName),
             Role::Link => Some(Rule::LinkName),
-            Role::TextInput | Role::Combobox | Role::Slider | Role::SpinButton | Role::Listbox => Some(Rule::Label),
+            Role::TextInput | Role::Combobox | Role::Slider | Role::SpinButton | Role::Listbox | Role::Separator => Some(Rule::Label),
             Role::Checkbox | Role::Switch | Role::Radio => Some(Rule::ToggleName),
             Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem => Some(Rule::CommandName),
+            Role::ProgressBar => Some(Rule::ProgressBarName),
+            Role::Dialog | Role::AlertDialog => Some(Rule::DialogName),
+            Role::Image => Some(Rule::ImageAlt),
             _ => None,
         }
     }
@@ -159,16 +209,24 @@ pub fn tab_stop(node: &A11yNode) -> bool {
     node.focusable && !node.skip_tab && !node.disabled && node.bounds.width > 0.0 && node.bounds.height > 0.0
 }
 
-/// The tree's findings: controls without names, focus on elements that
-/// are not controls, and Tab stops whose tree order goes against reading
-/// order (top to bottom, left to right, a column at a time).
+/// The tree's findings: elements without the names their roles need,
+/// controls a keyboard operates that take no focus and say nothing about
+/// it, focus on elements that are not controls, and Tab stops whose tree
+/// order goes against reading order (top to bottom, left to right, a
+/// column at a time).
 pub fn tree(nodes: &[A11yNode]) -> Vec<Finding> {
     let mut out = Vec::new();
     for node in nodes {
-        if let Some(rule) = Rule::unnamed(node.role) {
+        let splitter = node.role != Role::Separator || node.focusable;
+        if let Some(rule) = Rule::unnamed(node.role).filter(|_| splitter) {
             if node.name.trim().is_empty() && !node.disabled {
                 out.push(Finding::of(rule, alloc::format!("a {} has no name", node.role.aria()), node));
             }
+        }
+        // A disabled control declines focus by being disabled.
+        if node.role.operated_by_keyboard() && !node.focusable && !node.disabled && node.focus_declined.is_none() {
+            let message = alloc::format!("{} takes no keyboard focus and says nothing about it (`not_focusable(why)`)", describe(node));
+            out.push(Finding::of(Rule::KeyboardFocus, message, node));
         }
         if tab_stop(node) && matches!(node.role, Role::Presentation | Role::Group | Role::Text) {
             out.push(Finding::of(Rule::FocusRole, alloc::format!("{} takes focus but has no control's role", describe(node)), node));

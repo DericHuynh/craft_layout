@@ -284,12 +284,15 @@ mod loading_indicator {
         Harness::rx(200.0, 100.0, move |_| rx::column().child(Spinner::new().variant(variant).paused(move |_| paused)).into())
     }
 
+    /// What a spinner shows: its text and its drawing.
+    fn shown(app: &Harness) -> (String, Vec<String>) { (format!("{:?}", app.paint().ops), app.texts()) }
+
     #[test]
     fn the_shared_clock_advances_over_time() {
         let mut app = spinner(SpinnerVariant::Braille, false);
-        let before = app.texts();
+        let before = shown(&app);
         app.advance(300.0);
-        assert_ne!(before, app.texts(), "the shared timeline did not move");
+        assert_ne!(before, shown(&app), "the shared timeline did not move");
     }
 
     #[test]
@@ -307,12 +310,12 @@ mod loading_indicator {
     /// no time is lost to rounding.
     #[test]
     fn every_variant_divides_its_cycle_evenly() {
-        for (variant, cycle) in [(SpinnerVariant::Braille, 800.0), (SpinnerVariant::Ellipsis, 1200.0)] {
+        for (variant, cycle) in [(SpinnerVariant::Braille, 1000.0), (SpinnerVariant::BrailleCounter, 25_500.0), (SpinnerVariant::Ellipsis, 1200.0)] {
             let mut app = spinner(variant, false);
-            let first = app.texts();
+            let first = shown(&app);
             for _ in 0..3 {
                 app.advance(cycle);
-                assert_eq!(first, app.texts(), "{variant:?} drifted off its cycle");
+                assert_eq!(first, shown(&app), "{variant:?} drifted off its cycle");
             }
         }
     }
@@ -343,9 +346,10 @@ mod loading_indicator {
             let s = s.clone();
             rx::column().child(rx::show(move |cx| s.get(cx)).then(|_| Spinner::new().variant(SpinnerVariant::Braille).into())).into()
         });
-        assert_eq!(quiet(&mut app), Wakeup::Frame);
+        // Shown, it wakes the window at its next frame (125ms), no sooner.
+        assert_eq!(quiet(&mut app), Wakeup::At(125.0));
         shown.set(false);
-        app.advance(100.0);
+        app.advance(200.0);
         assert!(nodes(&app, Role::ProgressBar).is_empty());
         assert_eq!(quiet(&mut app), Wakeup::Idle, "the clock kept ticking");
     }

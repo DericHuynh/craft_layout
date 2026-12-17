@@ -8,11 +8,17 @@ use crate::alloc_prelude::*;
 /// A JSON value. Objects keep their members in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
+    /// `null`.
     Null,
+    /// `true` or `false`.
     Bool(bool),
+    /// A number.
     Number(f64),
+    /// A string.
     String(String),
+    /// A list of values.
     Array(Vec<Value>),
+    /// An object's members, in order.
     Object(Vec<(String, Value)>),
     /// JSON text written as it is: a value another writer made
     /// (`a11y::to_json`, a SARIF log).
