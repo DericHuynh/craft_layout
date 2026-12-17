@@ -64,6 +64,59 @@ impl ElementRef {
         }).unwrap_or_default()
     }
 
+    /// The focused element, when it is inside this one (not this one): a
+    /// control in a grid's row.
+    pub fn focused_inside(&self) -> Option<ElementRef> {
+        graph::with(|graph| {
+            let at = graph.focus.focused?;
+            (at != self.0 && graph.contains(self.0, at)).then_some(ElementRef(at))
+        }).flatten()
+    }
+
+    /// Whether `other` is this element or inside it.
+    pub fn contains(&self, other: ElementRef) -> bool {
+        graph::with(|graph| graph.contains(self.0, other.0)).unwrap_or(false)
+    }
+
+    /// Its role, as declared (`Element::role`).
+    pub fn role(&self) -> Option<crate::a11y::Role> {
+        graph::with(|graph| graph.data(self.0).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.role)).flatten()
+    }
+
+    /// Whether it takes typed text and the keys that move a caret (a text
+    /// field, a combobox's field): a grid leaves such keys to it.
+    pub fn edits_text(&self) -> bool {
+        use crate::a11y::Role;
+        matches!(self.role(), Some(Role::TextInput | Role::Combobox | Role::SpinButton))
+    }
+
+    /// The item inside it that is its composite's active descendant
+    /// (`State::ActiveDescendant`): a tree's focused row, a table's
+    /// focused cell, while focus stays on the composite.
+    pub fn active_item(&self) -> Option<ElementRef> {
+        graph::with(|graph| {
+            let mut stack = alloc::vec![self.0];
+            let mut found = None;
+            while let Some(at) = stack.pop() {
+                let Some(data) = graph.data(at) else { continue };
+                if at != self.0 && data.state & graph::ACTIVE_DESCENDANT != 0 { found = Some(ElementRef(at)); }
+                stack.extend(graph.children(at));
+            }
+            found
+        }).flatten()
+    }
+
+    /// The nearest element around the focused one (or it), inside this
+    /// one, whose role is `role`: the row focus is in.
+    pub fn focused_in_role(&self, role: crate::a11y::Role) -> Option<ElementRef> {
+        graph::with(|graph| {
+            let at = graph.focus.focused?;
+            graph.path(at).into_iter().take_while(|&el| el != self.0).find(|&el| {
+                graph.data(el).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.role) == Some(role)
+            }).map(ElementRef)
+        }).flatten()
+    }
+
     /// Whether the element has focus. Reactive where the element keeps a
     /// state signal (the old API's); else read from the window as it is.
     pub fn is_focused(&self) -> bool {

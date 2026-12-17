@@ -12,22 +12,24 @@ impl Graph<'_> {
 
     /// Where focus goes when the scope `el` opens: its first Tab stop;
     /// else its selected focusable element (the chosen option); else its
-    /// first focusable one.
+    /// first focusable one. What an element keeps out of Tab's order
+    /// (`State::ArrowsOnly`: a grid row's controls) is no Tab stop here.
     pub(crate) fn entry_focus(&self, el: El) -> Option<El> {
         let mut focusable = Vec::new();
-        let mut stack = alloc::vec![el];
-        while let Some(at) = stack.pop() {
+        let mut stack = alloc::vec![(el, false)];
+        while let Some((at, out)) = stack.pop() {
             let Some(data) = self.data(at) else { continue };
             if !Self::exposed(data) {
                 continue;
             }
             if Self::takes_focus(data) {
-                if !data.skip_tab {
+                if !data.skip_tab && !out {
                     return Some(at);
                 }
                 focusable.push(at);
             }
-            stack.extend(self.reading_children(at, &[]).into_iter().rev());
+            let out = out || data.state & ARROWS_ONLY != 0;
+            stack.extend(self.reading_children(at, &[]).into_iter().rev().map(|c| (c, out)));
         }
         let selected = |&at: &El| self.data(at).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.selected == Some(true));
         focusable.iter().copied().find(selected).or_else(|| focusable.first().copied())
@@ -43,18 +45,22 @@ impl Graph<'_> {
         let mut order = Vec::new();
         let mut before = None;
         let root = self.top_modal().unwrap_or(self.body);
-        let mut stack = alloc::vec![root];
-        while let Some(el) = stack.pop() {
+        let focused = self.focus.focused;
+        // Each element, and whether an element around it keeps what is
+        // inside it out of the order (`State::ArrowsOnly`).
+        let mut stack = alloc::vec![(root, false)];
+        while let Some((el, out)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) {
                 continue;
             }
-            if Self::takes_focus(data) && !data.skip_tab {
+            if Self::takes_focus(data) && ((!data.skip_tab && !out) || focused == Some(el)) {
                 order.push(el);
             } else if Some(el) == from {
                 before = Some(order.len());
             }
-            stack.extend(self.reading_children(el, &anchored).into_iter().rev());
+            let out = out || data.state & ARROWS_ONLY != 0;
+            stack.extend(self.reading_children(el, &anchored).into_iter().rev().map(|c| (c, out)));
         }
         (order, before)
     }

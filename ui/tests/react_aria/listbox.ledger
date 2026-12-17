@@ -36,11 +36,11 @@ rac/ListBox.test.js::ListBox > with pointer events > should trigger selection on
 rac/ListBox.test.js::ListBox > should support onAction on list and list items	ported	tests/kit.rs::enter_and_a_click_confirm
 rac/ListBox.test.js::ListBox > should support empty state	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
 rac/ListBox.test.js::ListBox > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::horizontal
-rac/ListBox.test.js::ListBox > should support grid layout	gap	missing: grid-layout listboxes (arrow keys move in two dimensions)
+rac/ListBox.test.js::ListBox > should support grid layout	ported	gallery/tests/cases/inputs.rs::a_grid_layout_moves_in_two_dimensions
 rac/ListBox.test.js::ListBox > should not throw TypeError at boundaries of vertical grid layout when keyboard navigating (up/down)	n/a	JS TypeError regression
-rac/ListBox.test.js::ListBox > should support horizontal grid layout	gap	missing: horizontal grid-layout listboxes
+rac/ListBox.test.js::ListBox > should support horizontal grid layout	ported	gallery/tests/cases/inputs.rs::a_horizontal_grid_layout_runs_in_columns
 rac/ListBox.test.js::ListBox > should not throw TypeError at boundaries of horizontal grid layout when keyboard navigating (left/right)	n/a	JS TypeError regression
-rac/ListBox.test.js::ListBox > should support keyboard navigation across grid layout via the test util	gap	missing: grid-layout listboxes (arrow keys move in two dimensions)
+rac/ListBox.test.js::ListBox > should support keyboard navigation across grid layout via the test util	ported	gallery/tests/cases/inputs.rs::a_grid_layout_moves_in_two_dimensions
 rac/ListBox.test.js::ListBox > should support onScroll	n/a	DOM scroll event
 rac/ListBox.test.js::ListBox > should support virtualizer	ported	gallery/tests/cases/inputs.rs::a_long_list_says_where_each_option_is
 rac/ListBox.test.js::ListBox > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/inputs.rs::escape_clears_unless_told_not_to

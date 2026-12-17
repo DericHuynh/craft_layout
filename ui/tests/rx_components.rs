@@ -973,3 +973,30 @@ fn a_listbox_reads_a_selection_back_in_its_order() {
     app.click(Role::Option.labeled("Kangaroo")).click(Role::Option.labeled("Cat"));
     assert_eq!(*picked.borrow(), ["Cat", "Kangaroo"], "in the list's order, not the clicks'");
 }
+
+/// A grid list is a grid of rows, each holding one cell with the row's
+/// controls; the arrows move between rows and go round a row's controls.
+#[test]
+fn a_grid_list_is_a_grid_of_rows_whose_controls_the_arrows_reach() {
+    use craft_ui::rx::components::{Button, GridList};
+    let mut app = Harness::rx(400.0, 300.0, |cx| {
+        let picked = cx.input(Vec::<u8>::new());
+        GridList::labeled(|_, i: &u8| Text::untranslated(["Cat", "Dog"][*i as usize]))
+            .items(vec![0u8, 1])
+            .selection(picked)
+            .row(|row| Button::new(Text::untranslated(["Pet cat", "Pet dog"][row.key as usize])).into())
+            .label(Text::untranslated("Animals"))
+            .into()
+    });
+    let all = app.accessibility();
+    assert!(all.iter().any(|n| n.role == Role::Grid && n.name == "Animals"), "a named grid");
+    assert_eq!(all.iter().filter(|n| n.role == Role::Row).count(), 2, "of two rows");
+    assert_eq!(all.iter().filter(|n| n.role == Role::GridCell).count(), 2, "each one cell");
+    app.click(Role::Row.labeled("Cat"));
+    let focused = |app: &Harness| app.accessibility().into_iter().find(|n| n.focused).map(|n| n.name).unwrap_or_default();
+    assert_eq!(focused(&app), "Cat");
+    app.press(Key::Right);
+    assert_eq!(focused(&app), "Pet cat", "Right goes into the row's control");
+    app.press(Key::Down);
+    assert_eq!(focused(&app), "Dog", "Down from it goes to the next row");
+}

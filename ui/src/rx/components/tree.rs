@@ -575,7 +575,19 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     // opens or closes the folder alone.
     let (o1, o2, f1, f2) = (is_open.clone(), is_open.clone(), is_folder.clone(), is_folder.clone());
     let k = key.clone();
-    let chevron = div().size_4()
+    let mut chevron = div().size_4();
+    if info(crate::rx::outer(cx), &key).is_some_and(|i| i.folder) {
+        // A folder's chevron is a button named for what it does and whose
+        // row it is ("Expand src"); the tree holds focus, and its keys open
+        // and close the folder.
+        let (k, open) = (key.clone(), is_open.clone());
+        chevron = chevron.role(Role::Button).not_focusable("the tree holds focus; Right and Left open and close the folder")
+            .aria_label_with(move |cx| {
+                let name = info(crate::rx::outer(cx), &k).map(|i| i.label.words()).unwrap_or_default();
+                crate::rx::Text::from(if open(cx) { crate::strings::KitMessage::CollapseRow(name) } else { crate::strings::KitMessage::ExpandRow(name) })
+            });
+    }
+    let chevron = chevron
         .on(crate::rx::Click, move |cx, event| {
             if !f1(cx) { return; }
             event.stop_propagation();

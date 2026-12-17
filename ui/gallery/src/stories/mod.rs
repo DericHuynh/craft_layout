@@ -42,7 +42,7 @@ stories! {
     Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
-    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, CodeEditor => inputs::CODE_EDITOR,
+    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, GridList => inputs::GRID_LIST, CodeEditor => inputs::CODE_EDITOR,
     DiffView => display::DIFF_VIEW,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
     Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART, Markdown => display::MARKDOWN,
@@ -481,6 +481,18 @@ pub enum StoryMsg {
     #[text("Pea")] Pea,
     #[text("Nothing confirmed")] NothingConfirmed,
     #[text("Listbox")] ListboxStory,
+    #[text("Grid list")] GridListStory,
+    #[text("Rows to select one or several of, each holding controls of its own: the arrows move between rows and go round a row's controls, or Tab goes into them.")] GridListAbout,
+    #[text("Tab reaches controls")] ArgTabKeys,
+    #[text("focus goes to")] ArgChildFocus,
+    #[text("rows")] FocusRows,
+    #[text("first control")] FocusControls,
+    #[text("first control, arrows move rows")] FocusControlsArrows,
+    #[text("grid layout")] ArgGridLayout,
+    #[text("sections")] ArgSections,
+    #[text("off")] EmptyOff,
+    #[text("a message")] EmptyText,
+    #[text("controls of its own")] EmptyControls,
     #[text("Options to select one or several of, moved through with the arrow keys, Home, End and the page keys, and found by typing their first letters.")] ListboxAbout,
     #[text("none")] ModeNone,
     #[text("single")] ModeSingle,
@@ -716,8 +728,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search,
-    Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections }
 
 impl Names<kind::Id> for Arg {}
 
@@ -742,6 +753,7 @@ impl Arg {
             Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,
             Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto, Arg::Search => M::ArgSearch,
             Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
+            Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,
         }
     }
 }

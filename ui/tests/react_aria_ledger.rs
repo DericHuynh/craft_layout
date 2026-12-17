@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// How many lines may still say `gap` or `todo`: lower it as they close.
-const OPEN_AT_MOST: usize = 1100;
+const OPEN_AT_MOST: usize = 1061;
 
 /// A case is ported as a story case (`gallery/tests/cases/`), so it plays
 /// in the gallery's test explorer, step by step, on the component's own

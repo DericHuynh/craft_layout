@@ -237,7 +237,33 @@ pub struct Listbox<'b, K: 'static> {
     dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     load_more: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    /// Laid out in lines of this many items (a grid layout).
+    lines: Option<usize>,
+    /// A grid list's rows, when it is one ([`GridList`]).
+    grid: Option<GridRows>,
+    /// What it shows while empty, holding controls of its own.
+    empty_view: Option<EmptyFn<'b>>,
     style: StyleRefinement,
+}
+
+/// What a listbox shows while it has no items, built when it shows.
+type EmptyFn<'b> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>;
+
+/// How a [`GridList`]'s rows take focus and keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct GridRows {
+    /// A checkbox in each row shows and toggles its selection.
+    checkboxes: bool,
+    /// Tab goes from a row into its controls (React Aria's
+    /// `keyboardNavigationBehavior="tab"`); else only the arrows reach
+    /// them, and Tab leaves the list.
+    tab: bool,
+    /// Focus coming to a row goes on to its first control (React Aria's
+    /// `focusMode="child"`).
+    child_focus: bool,
+    /// Up and Down from a row's control move between rows even when Tab
+    /// reaches the controls (React Aria's `allowsArrowNavigation`).
+    arrows: bool,
 }
 
 impl<'b, K: 'static> Styled for Listbox<'b, K> {
@@ -292,6 +318,9 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
             dnd: None,
             loading: None,
             load_more: None,
+            lines: None,
+            grid: None,
+            empty_view: None,
             style: StyleRefinement::default(),
         }
     }
@@ -417,6 +446,14 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     pub fn focus_on_hover(mut self) -> Self { self.hover = true; self }
     /// What the search field shows while empty (`Search…` by default).
     pub fn placeholder(mut self, text: impl Into<Text>) -> Self { self.placeholder = text.into(); self }
+    /// Laid out in lines of `n` items, a grid (React Aria's `layout="grid"`):
+    /// rows of `n` across, whose arrows move in two dimensions (columns of
+    /// `n` down, with [`Orientation::Horizontal`]).
+    pub fn grid_layout(mut self, n: usize) -> Self { self.lines = (n > 1).then_some(n); self }
+    /// What it shows while it has no items, controls and all (React
+    /// Aria's `renderEmptyState` with links or a field): Tab reaches its
+    /// controls, not the empty listbox.
+    pub fn empty_view(mut self, f: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.empty_view = Some(Box::new(f)); self }
 }
 
 impl<'b, K: Ord + Clone + 'static> From<Listbox<'b, K>> for View<'b> {
@@ -432,9 +469,130 @@ controls! {
     { ['b, K: Ord + Clone + 'static] Listbox<'b, K> => id: id; label: name }
 }
 
+/// A grid list (React Aria's `GridList`): a list whose rows hold controls
+/// of their own (buttons, fields, a checkbox for the selection), each row
+/// a `row` with one `gridcell` in a `grid`. Focus and the selection go as
+/// in a [`Listbox`], from row to row; the arrows across a row go round
+/// its controls and the row (or, with [`tab_keys`](Self::tab_keys), a
+/// [`grid_layout`](Self::grid_layout) or a horizontal list, Tab goes from
+/// the row into its controls and on out of the list).
+pub struct GridList<'b, K: 'static> {
+    list: Listbox<'b, K>,
+}
+
+impl<'b, K: Ord + Clone + core::fmt::Display + 'static> GridList<'b, K> {
+    /// A grid list naming its items by their `Display`.
+    pub fn new() -> Self { GridList::labeled(|_, k: &K| Text::data(alloc::format!("{k}"))) }
+}
+
+/// Builders passed on to the list.
+macro_rules! forward {
+    ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*);)*) => {
+        $( $(#[$doc])* pub fn $name(self, $($arg: $ty),*) -> Self { GridList { list: self.list.$name($($arg),*) } } )*
+    };
+}
+
+impl<'b, K: Ord + Clone + 'static> GridList<'b, K> {
+    /// A grid list whose rows `text` names (what typing finds, and each
+    /// row's name), with no rows yet.
+    pub fn labeled<T: Into<Text>>(text: impl Fn(&Ctx<'b>, &K) -> T + 'b) -> Self {
+        let mut list = Listbox::labeled(text);
+        list.grid = Some(GridRows::default());
+        GridList { list }
+    }
+    fn rows(mut self, f: impl FnOnce(&mut GridRows)) -> Self { if let Some(g) = &mut self.list.grid { f(g); } self }
+    /// A checkbox in each row shows its selection and toggles it, whatever
+    /// a press on the row does.
+    pub fn checkboxes(self) -> Self { self.rows(|g| g.checkboxes = true) }
+    /// Tab goes from the focused row into its controls, and from the last
+    /// out of the list (React Aria's `keyboardNavigationBehavior="tab"`);
+    /// the arrows move between rows only.
+    pub fn tab_keys(self) -> Self { self.rows(|g| g.tab = true) }
+    /// Focus coming to a row goes on to its first control (React Aria's
+    /// `focusMode="child"`).
+    pub fn child_focus(self) -> Self { self.rows(|g| g.child_focus = true) }
+    /// With [`tab_keys`](Self::tab_keys), Up and Down from a row's control
+    /// still move between rows (React Aria's `allowsArrowNavigation`).
+    pub fn arrows_from_controls(self) -> Self { self.rows(|g| g.arrows = true) }
+    /// Builds each row's content beside its checkbox: its text, and its
+    /// controls.
+    pub fn row(self, f: impl for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b) -> Self { GridList { list: self.list.option(f) } }
+    /// The selection, kept where the app says ([`Listbox::selection`]).
+    pub fn selection<S: SelectionValue<K>>(self, value: impl IntoBinding<'b, S>) -> Self { GridList { list: self.list.selection(value) } }
+    /// Its rows' drag and drop.
+    pub fn drag_and_drop(mut self, config: crate::rx::drag::DragAndDrop<'b, K>) -> Self { self.list.dnd = Some(config); self }
+    forward! {
+        /// Its rows, in one untitled section.
+        items(items: Vec<K>);
+        /// Its rows in sections (each a `rowgroup` named by its title).
+        sections(f: impl Fn(&Ctx<'b>) -> Vec<ListSection<K>> + 'b);
+        /// Rows `f` holds disabled.
+        disabled(f: impl Fn(&Ctx<'b>, &K) -> bool + 'b);
+        /// What a disabled row may still do.
+        disabled_behavior(behavior: DisabledBehavior);
+        /// What assistive technology reads after a row's name.
+        description(f: impl Fn(&Ctx<'b>, &K) -> Option<Text> + 'b);
+        /// The focused row, kept where the app says.
+        focused(key: impl IntoBinding<'b, Option<K>>);
+        /// How many can be selected.
+        mode(mode: Mode);
+        /// What a press does in a multiple selection.
+        behavior(behavior: Behavior);
+        /// The last row can not be taken out of the selection.
+        disallow_empty();
+        /// What Escape does.
+        escape(escape: Escape);
+        /// The arrows go round past either end.
+        wrap();
+        /// Typing letters does not search.
+        no_typeahead();
+        /// Which way the rows run.
+        orientation(orientation: Orientation);
+        /// Laid out right to left: Left and Right swap.
+        rtl(rtl: bool);
+        /// Page Up and Down move this many rows.
+        page_size(rows: usize);
+        /// Takes modifiers as a Mac does, or not.
+        mac_keys(on: bool);
+        /// Runs `f` with a row acted on (React Aria's `onAction`).
+        on_action(f: impl Fn(&mut Ui<'b>, &K) + 'b);
+        /// What it says while it has no rows.
+        empty(text: impl Into<Text>);
+        /// Only the rows in view mount, each `estimate` tall until
+        /// measured; each says its place among the rows.
+        virtualized(estimate: f32);
+        /// A row takes focus as the list shows.
+        auto_focus(at: AutoFocus);
+        /// Laid out in lines of `n` rows, a grid.
+        grid_layout(n: usize);
+        /// Loading while `f` holds.
+        loading(f: impl Fn(&Ctx<'b>) -> bool + 'b);
+        /// Runs `f` as a windowed list scrolls near its end.
+        on_load_more(f: impl Fn(&mut Ui<'b>) + 'b);
+    }
+    /// Whether focus moving selects.
+    pub fn select_on_focus(self, on: bool) -> Self { GridList { list: self.list.select_on_focus(on) } }
+    /// What it shows while it has no rows, controls and all.
+    pub fn empty_view(self, f: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self { GridList { list: self.list.empty_view(f) } }
+}
+
+impl<'b, K: 'static> Styled for GridList<'b, K> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.list.style }
+}
+
+impl<'b, K: Ord + Clone + 'static> From<GridList<'b, K>> for View<'b> {
+    fn from(grid: GridList<'b, K>) -> View<'b> { grid.list.into() }
+}
+
+impl<'b, K: Ord + Clone + 'static> IntoView<'b> for GridList<'b, K> { fn into_view(self) -> View<'b> { self.into() } }
+
+controls! {
+    { ['b, K: Ord + Clone + 'static] GridList<'b, K> => id: list.id; label: list.name }
+}
+
 /// The listbox, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>) -> crate::rx::Element<'b> {
-    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, dnd, loading, load_more, style: _ } = listbox;
+    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let pressed: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match pressed { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -447,6 +605,11 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
     let matching: Option<&'b dyn Fn(&Ctx<'b>, &K, &str) -> bool> = match matching { Some(f) => Some(&**cx.alloc(f)), None => None };
     let focused: Bound<'b, Option<K>> = cx.place(focused);
+    let empty_view: Option<&'b EmptyFn<'b>> = match empty_view { Some(f) => Some(&*cx.alloc(f)), None => None };
+    // A grid list's rows: whether Tab reaches the focused row's controls
+    // (asked for, or the arrows all move between rows: a grid layout, a
+    // horizontal list), and else Left and Right go round them.
+    let tabs = grid.is_some_and(|g| g.tab || lines.is_some() || orientation == Orientation::Horizontal);
     let virtual_focus = focus == Focus::Virtual;
     let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
     let disabled_behavior = logic.disabled_behavior;
@@ -511,6 +674,10 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     // (an effect of the row's, once it is mounted).
     let steer: &'b Cell<bool> = cx.alloc(Cell::new(false));
     let last_press: &'b RefCell<Option<(K, f64)>> = cx.alloc(RefCell::new(None));
+    // The item focus selected as a press began (focus comes on the
+    // pointer's down): the press that follows has selected it already,
+    // and does not take it out again.
+    let focus_picked: &'b RefCell<Option<K>> = cx.alloc(RefCell::new(None));
     let this = cx.this();
     let handle: &'b Cell<Option<crate::rx::ListHandle<'b, Line<K>>>> = cx.alloc(Cell::new(None));
 
@@ -598,7 +765,8 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         }
         let acts = |k: &K| action.is_some() && !logic.borrow().is_disabled(off(cx, k));
         let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
-        if p.selects && !p.primary {
+        let picked_by_focus = focus_picked.take().is_some_and(|f| f == k);
+        if p.selects && !p.primary && !picked_by_focus {
             let toggle = if mac { modifiers.platform } else { modifiers.control };
             let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
             logic.borrow_mut().press(&mut picked, &k, press, &cx[outline], |k| selectable(cx, k));
@@ -608,6 +776,17 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if let Some(f) = pressed { f(cx, &k); }
     };
     let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers) = cx.alloc(press);
+    // A grid list's row checkbox: toggles its row, whatever presses do.
+    let toggle = move |cx: &mut Ui<'b>, k: K| {
+        let mut picked = read(cx);
+        { let c: &Ctx<'b> = cx; logic.borrow_mut().toggle(&mut picked, &k, &c[outline], |k| selectable(c, k)); }
+        write(cx, &picked);
+    };
+    let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
+    // Focus going into a row's control: the row is the focused item (not
+    // selected: a click on a control is the control's).
+    let reached = move |cx: &mut Ui<'b>, k: K| if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k); };
+    let reached: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(reached);
 
     // Focus coming to an option by Tab or a click: it is the focused item
     // (selected too, when focus selects and it is not).
@@ -637,6 +816,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if select_on_focus && mode != Mode::None && !picked.has(&k, |_| true) {
             logic.borrow_mut().replace(&mut picked, &k, |k| selectable(cx, k));
             write(cx, &picked);
+            if crate::events::current_press().is_some() { focus_picked.replace(Some(k)); }
         }
     };
     let entered: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(entered);
@@ -689,18 +869,23 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         };
         crate::rx::drag::zone(cx, cfg, w)
     });
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look: option_look, zone });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look: option_look, zone, grid, tabs, toggle, reached, lines, horizontal: orientation == Orientation::Horizontal });
 
 
     // The listbox's own element: options in named groups, or a window of
     // titles and options.
-    let mut list = if orientation == Orientation::Horizontal { crate::rx::row().aria_orientation(Orientation::Horizontal) } else { crate::rx::column() }.role(Role::Listbox);
+    let list_ref = cx.node_ref();
+    let item_role = if grid.is_some() { Role::Row } else { Role::Option };
+    let mut list = if orientation == Orientation::Horizontal { crate::rx::row().aria_orientation(Orientation::Horizontal) } else { crate::rx::column() }
+        .role(if grid.is_some() { Role::Grid } else { Role::Listbox }).node_ref(list_ref);
     if virtual_focus && !outside_field { list = list.focusable(); }
     if !virtual_focus {
         // Empty (or loading its first options), the listbox itself is the
-        // tab stop; options that come while it has focus take it.
+        // tab stop, unless what it shows empty holds controls of its own;
+        // options that come while it has focus take it.
         let held = cx.input(false);
-        list = list.focusable().tab_stop(move |cx| entry.is(cx, &None)).on(crate::rx::Focus, move |cx, on| cx[held] = *on);
+        let own_stop = empty_view.is_none();
+        list = list.focusable().tab_stop(move |cx| own_stop && entry.is(cx, &None)).on(crate::rx::Focus, move |cx, on| cx[held] = *on);
         cx.effect(move |cx| if cx[held] {
             let o = &cx[outline];
             (0..o.len()).filter_map(|i| o.key_at(i)).find(|k| !off(cx, k)).cloned()
@@ -726,7 +911,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                 match row.cx.untracked(row.item).clone() {
                     Line::Title(g) => div().look(title_look).child(crate::rx::text(move |cx| cx[shown].get(g).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))).into(),
                     Line::Item(k) => option_row(row.cx, k, true, rows),
-                    Line::Loader => loader_row(),
+                    Line::Loader => loader_row(item_role),
                 }
             });
             let h = window.handle();
@@ -750,7 +935,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                 let (index, titled) = *section.cx.untracked(section.item);
                 let line = if orientation == Orientation::Horizontal { crate::rx::row() } else { crate::rx::column() };
                 let group = if !titled { line } else {
-                    line.role(Role::Group)
+                    line.role(if grid.is_some() { Role::RowGroup } else { Role::Group })
                         .aria_label_with(move |cx| cx[shown].get(index).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))
                         .child(crate::rx::show(move |cx| cx[shown].get(index).and_then(|s| s.title.clone())).then(move |title| {
                             div().look(title_look).child(crate::rx::text(move |cx| cx[title.item].clone())).into()
@@ -760,10 +945,15 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                     let key = row.cx.untracked(row.item).clone();
                     option_row(row.cx, key, false, rows)
                 });
-                group.child(items).into()
+                // A grid layout: lines of `n` across (down, horizontal).
+                match lines {
+                    Some(_) if orientation == Orientation::Horizontal => group.child(crate::rx::column().flex_wrap().gap_1().child(items)).into(),
+                    Some(_) => group.child(crate::rx::row().flex_wrap().child(items)).into(),
+                    None => group.child(items).into(),
+                }
             });
             list = list.child(groups);
-            if let Some(loading) = loading { list = list.child(crate::rx::show(move |cx| loading(cx)).then(|_| loader_row())); }
+            if let Some(loading) = loading { list = list.child(crate::rx::show(move |cx| loading(cx)).then(move |_| loader_row(item_role))); }
         }
     }
     if let Some(loading) = loading { list = list.aria_busy(loading); }
@@ -773,11 +963,35 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         let empty: &'b Text = cx.alloc(empty);
         list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && !loading.is_some_and(|f| f(cx))).then(move |_| div().look(&empty_look).live().child(crate::rx::label(empty.clone())).into()));
     }
+    if let Some(f) = empty_view {
+        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && !loading.is_some_and(|f| f(cx))).then(move |row| f(row.cx)));
+    }
 
     if let Some(z) = zone { list = z.wrap(list); }
     let mut root = crate::rx::column().gap_1().on(crate::rx::KeyDown, move |cx, event| {
         // A drag's keys first, and Enter starting one.
         if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
+        // A text field inside (a row's, the empty state's) keeps its keys.
+        let list_el = cx[list_ref];
+        if list_el.and_then(|l| l.focused_inside()).is_some_and(|el| el.edits_text()) { return; }
+        // A grid list's row, and the control in it focus is on.
+        if let Some(g) = grid && let Some(row) = list_el.and_then(|l| l.focused_in_role(Role::Row)) {
+            let child = row.focused_inside();
+            let flat = !tabs && lines.is_none() && orientation == Orientation::Vertical;
+            let side = match event.key { Key::Right => Some(!rtl), Key::Left => Some(rtl), _ => None };
+            if let Some(on) = side.filter(|_| flat && !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform) {
+                // Left and Right go round the row's controls and the row.
+                if let Some(to) = super::around_controls(row, on) {
+                    to.unwrap_or(row).focus();
+                    event.stop_propagation();
+                }
+                return;
+            }
+            // From a control, only Up and Down move between rows (and not
+            // while Tab reaches the controls, unless asked); the control
+            // takes the other keys.
+            if child.is_some() && !(matches!(event.key, Key::Up | Key::Down) && (!tabs || g.arrows)) { return; }
+        }
         // In a list of checks, Enter acts rather than checking.
         let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
         if checks && event.key == Key::Enter && bare {
@@ -795,6 +1009,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             rtl,
             mac,
         };
+        let on_list = grid.is_some() && !virtual_focus && list_el.is_some_and(|l| l.is_focused());
         let mut picked = read(cx);
         let before = picked.clone();
         let search_going = search.borrow().is_active(crate::tasks::now());
@@ -809,14 +1024,17 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                 (Some(h), None) => { extents = Extents { handle: h, cx: c }; Paging::Extents(&extents) }
                 (None, None) => Paging::Ends,
             };
-            let delegate = ListDelegate::new(o).disabled(&off_now, disabled_behavior).orientation(orientation).rtl(rtl).text(&words).paging(paging);
+            let delegate = ListDelegate::new(o).disabled(&off_now, disabled_behavior).orientation(orientation).rtl(rtl).text(&words).paging(paging).lines(lines.unwrap_or(1));
             let select = |k: &K| selectable(c, k);
             // (Read before `logic` is borrowed for the keys.)
             let acts = |k: &K| action.is_some() && !(disabled_behavior == DisabledBehavior::All && off(c, k));
             let keyed = Keyed { delegate: &delegate, order: o, selectable: &select, actionable: &acts };
             let mut l = logic.borrow_mut();
             let mut t = search.borrow_mut();
-            let mut state = KeyState { focused: c[focused].clone().filter(|k| o.contains(k)), logic: &mut l, selected: &mut picked, typeahead: &mut t, now: crate::tasks::now() };
+            // Focus on a grid list itself (empty when Tab reached it, its
+            // rows come since): the keys start from no row, as React Aria's.
+            let from = c[focused].clone().filter(|k| o.contains(k) && !on_list);
+            let mut state = KeyState { focused: from, logic: &mut l, selected: &mut picked, typeahead: &mut t, now: crate::tasks::now() };
             collection::on_key(event.key, event.modifiers, &keyed, &mut state, &options)
         };
         if picked != before { write(cx, &picked); }
@@ -868,11 +1086,17 @@ struct Rows<'b, K: 'static> {
     virtual_focus: bool,
     look: &'b crate::recipe::Look,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
+    grid: Option<GridRows>,
+    tabs: bool,
+    toggle: &'b dyn Fn(&mut Ui<'b>, K),
+    reached: &'b dyn Fn(&mut Ui<'b>, K),
+    lines: Option<usize>,
+    horizontal: bool,
 }
 
 /// The row that shows the next page loading: no option the keys reach.
-fn loader_row<'c>() -> View<'c> {
-    crate::rx::row().items_center().gap_2().px_2().py_1p5().role(Role::Option).aria_label(crate::strings::KitMessage::LoadingMore)
+fn loader_row<'c>(role: Role) -> View<'c> {
+    crate::rx::row().items_center().gap_2().px_2().py_1p5().role(role).aria_label(crate::strings::KitMessage::LoadingMore)
         .text_sm().text_color(crate::theme::colors().muted_foreground)
         .child(super::spinner())
         .child(crate::rx::label(crate::strings::KitMessage::LoadingMore))
@@ -882,7 +1106,7 @@ fn loader_row<'c>() -> View<'c> {
 /// An option, for its key; `set` declares its place in the whole set (a
 /// windowed list's).
 fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) -> View<'c> {
-    let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone } = *r;
+    let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
     let me = cx.node_ref();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -895,7 +1119,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
     let m = is_member.clone();
     let is_checked = move |cx: &Ctx<'c>| if mode != Mode::None { m(cx) } else { checked.is_some_and(|f| f(crate::rx::outer(cx), &k)) };
     let check_column = checks && (mode != Mode::None || checked.is_some());
-    let mut el = crate::rx::row().items_center().role(Role::Option)
+    let mut el = crate::rx::row().items_center().role(if grid.is_some() { Role::Row } else { Role::Option })
         .state(State::Disabled, is_off.clone())
         .look(&look.interactions());
     el = if checks { el.state(State::Selected, is_focused.clone()) } else { el.state(State::Selected, is_member.clone()) };
@@ -906,13 +1130,40 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         let k = key.clone();
         el = el.focusable().tab_stop(move |cx| entry.is(cx, &Some(k.clone())));
         let k = key.clone();
-        el = el.on(crate::rx::Focus, move |cx, on| if *on { let k = k.clone(); crate::rx::enter(cx, this, move |cx| entered(cx, k)); });
+        // Whether focus is in the row (on it, or a control in it).
+        let within = cx.input(false);
+        let child_focus = grid.is_some_and(|g| g.child_focus);
+        el = el.on(crate::rx::Focus, move |cx, on| if *on {
+            // Focus coming to the row from outside it goes on to its first
+            // control, in a row that focuses its children.
+            if child_focus && !cx[within] && let Some(row) = cx[me] && let Some(c) = super::end_control(row, true) { c.focus(); return; }
+            let k = k.clone();
+            crate::rx::enter(cx, this, move |cx| entered(cx, k));
+        });
+        if grid.is_some() {
+            let k = key.clone();
+            el = el.on(crate::rx::FocusWithin, move |cx, on| {
+                if cx[within] != *on { cx[within] = *on; }
+                let inside = cx[me].and_then(|row| row.focused_inside()).is_some();
+                if *on && inside { let k = k.clone(); crate::rx::enter(cx, this, move |cx| reached(cx, k)); }
+            });
+            // Its controls are Tab's only while focus is in the row, and
+            // Tab reaches them; else only the arrows reach them.
+            el = el.state(State::ArrowsOnly, move |cx| !(tabs && cx[within]));
+        }
         let f = is_focused.clone();
         cx.effect(move |cx| f(cx) && cx[me].is_some(), move |cx, now| {
             if now && steer.get() && let Some(el) = cx[me] { steer.set(false); el.focus(); }
         });
     }
-    if set {
+    if set && grid.is_some() {
+        // A grid's row says its place among the rows.
+        let k = key.clone();
+        el = el.aria_structure_with(move |cx| crate::a11y::Structure {
+            row_index: crate::rx::outer(cx)[outline].place(&k).map(|i| i + 1),
+            ..crate::a11y::Structure::default()
+        });
+    } else if set {
         let k = key.clone();
         el = el.aria_set_position_with(move |cx| {
             let o = &crate::rx::outer(cx)[outline];
@@ -924,7 +1175,16 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         el = el.on(crate::rx::Hover, move |cx, &over| if over { let k = k.clone(); crate::rx::enter(cx, this, move |cx| hovered(cx, k)); });
     }
     let k = key.clone();
-    el = el.on(crate::rx::Click, move |cx, event| { let (k, m) = (k.clone(), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, k, m)); });
+    el = el.on(crate::rx::Click, move |cx, event| {
+        // A click on a control in a grid's row is the control's.
+        if grid.is_some() && cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
+        let (k, m) = (k.clone(), event.modifiers);
+        crate::rx::enter(cx, this, move |cx| press(cx, k, m));
+    });
+    if let Some(n) = lines {
+        // A grid layout's item: a share of its line.
+        el = if horizontal { el.h(crate::style::px(40.0)) } else { el.w(crate::style::Length::Frac(1.0 / n as f32)) };
+    }
     el.style.refine(&look.base);
     let (f, m, o) = (is_focused.clone(), is_member.clone(), is_off.clone());
     el = el.style_with(move |cx, mut s| {
@@ -943,6 +1203,11 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         if description.is_none() && let Some(hint) = z.hint(crate::rx::outer(cx), &key) { el = el.aria_description(hint); }
     }
     if let Some(line) = description.and_then(|f| f(crate::rx::outer(cx), &key)) { el = el.aria_description(line); }
+    if grid.is_some() && option.is_none() {
+        let k = key.clone();
+        el = el.aria_label_with(move |cx| text(crate::rx::outer(cx), &k));
+    }
+    let row_key = key.clone();
     let content: View<'c> = match option {
         Some(f) => {
             let k = key.clone();
@@ -951,7 +1216,21 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         }
         None => div().flex_1().text_no_wrap().child(crate::rx::text(move |cx| text(crate::rx::outer(cx), &key))).into(),
     };
-    el.child(content).into()
+    let Some(g) = grid else { return el.child(content).into() };
+    // A grid's row holds one cell, its content and its controls.
+    let mut cell = crate::rx::row().flex_1().min_w_0().items_center().gap_2().role(Role::GridCell);
+    if g.checkboxes && mode != Mode::None {
+        let (get, k) = (is_member.clone(), row_key);
+        let check = super::Checkbox::new(Binding::split(move |cx| get(cx), move |cx, _| {
+            let k = k.clone();
+            crate::rx::enter(cx, this, move |cx| toggle(cx, k));
+        })).accessibility_label(crate::strings::KitMessage::SelectRow);
+        // Its click checks; it does not press the row.
+        cell = cell.child(div().flex_shrink_0().on(crate::rx::Click, |_, event| event.stop_propagation()).child(check));
+    }
+    // A disabled row's controls are disabled with it.
+    let cell: View<'c> = cell.child(content).into();
+    el.child(crate::env::provide_rule(crate::env::Disabled, move |cx: &Ctx<'c>| is_off(cx), move |_| cell)).into()
 }
 
 /// A windowed listbox's rows' extents, as paging reads them.

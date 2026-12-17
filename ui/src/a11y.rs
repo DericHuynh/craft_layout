@@ -102,6 +102,16 @@ pub enum Role {
     ColumnHeader,
     /// A table cell (`cell`).
     Cell,
+    /// A grid: rows of cells the arrow keys move through, whose cells
+    /// may hold controls (`grid`): a grid list, a table taking keys.
+    Grid,
+    /// A cell of a grid (`gridcell`).
+    GridCell,
+    /// A grid whose rows open and close as a tree's do (`treegrid`).
+    TreeGrid,
+    /// A group of a grid's or table's rows (`rowgroup`): a section of a
+    /// grid list, a table's body or footer.
+    RowGroup,
     /// A cell that heads its row (`rowheader`): a line number in a diff.
     RowHeader,
     /// Content inserted, as a diff shows it (`insertion`).
@@ -153,7 +163,7 @@ impl Role {
     pub fn named_by_content(self) -> bool {
         matches!(
             self,
-            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell | Role::RowHeader
+            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell | Role::GridCell | Role::RowHeader
         )
     }
 
@@ -197,19 +207,19 @@ impl Role {
     pub fn owns_active_descendant(self) -> bool {
         matches!(
             self,
-            Role::Combobox | Role::Listbox | Role::Menu | Role::MenuBar | Role::Tree | Role::Table | Role::TabList | Role::RadioGroup | Role::Toolbar
+            Role::Combobox | Role::Listbox | Role::Menu | Role::MenuBar | Role::Tree | Role::Table | Role::TabList | Role::RadioGroup | Role::Toolbar | Role::Grid | Role::TreeGrid
         )
     }
 
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 53] = [
+        const ROLES: [Role; 57] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
-            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search,
+            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -254,6 +264,10 @@ impl Role {
             Role::Row => "row",
             Role::ColumnHeader => "columnheader",
             Role::Cell => "cell",
+            Role::Grid => "grid",
+            Role::GridCell => "gridcell",
+            Role::TreeGrid => "treegrid",
+            Role::RowGroup => "rowgroup",
             Role::RowHeader => "rowheader",
             Role::Insertion => "insertion",
             Role::Deletion => "deletion",
@@ -623,7 +637,7 @@ pub(crate) fn relate(nodes: &mut [A11yNode]) {
         let composites: Vec<usize> = ancestors(nodes, claim).into_iter().filter(|&a| nodes[a].role.owns_active_descendant()).collect();
         // An item that has the focus itself (a drop indicator in a
         // keyboard drag) points at no other item.
-        let holds = focused.filter(|&f| !matches!(nodes[f].role, Role::Option | Role::Row | Role::TreeItem | Role::Cell));
+        let holds = focused.filter(|&f| !matches!(nodes[f].role, Role::Option | Role::Row | Role::TreeItem | Role::Cell | Role::GridCell));
         let holder = holds.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c))).or(composites.first().copied());
         if let Some(holder) = holder {
             nodes[holder].active_descendant = Some(nodes[claim].id);
@@ -685,6 +699,10 @@ pub enum State {
     /// The current item of a set (`aria-current="page"`): the link to the
     /// page shown, the step a person is on.
     Current,
+    /// The controls inside it are out of Tab's order, reached by the
+    /// arrow keys (a grid's row, whose controls Left and Right reach):
+    /// Tab stops at it, if it is a stop, and passes over them.
+    ArrowsOnly,
 }
 
 impl State {
@@ -712,6 +730,7 @@ impl State {
             state_views::Owned::ActiveDescendant => g::ACTIVE_DESCENDANT,
             state_views::Owned::Busy => g::BUSY,
             state_views::Owned::Current => g::CURRENT,
+            state_views::Owned::ArrowsOnly => g::ARROWS_ONLY,
         }
     }
 

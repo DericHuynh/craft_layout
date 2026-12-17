@@ -187,6 +187,18 @@ mod tree {
         ]);
     }
 
+    /// RA Tree: should include the row as part of the expand/collapse
+    /// button accessible label; expanding and collapsing > should apply the
+    /// proper attributes to the chevron
+    #[test]
+    fn a_folders_chevron_is_named_for_what_it_does() {
+        play(Story::Tree, vec![
+            see("src's chevron would expand it").check(C::aria("button \"Expand src\"")),
+            s("click:src", "Open src").check(C::expanded("src", true)).check(C::aria("button \"Collapse src\"")),
+            s("click:@Collapse src", "Its chevron closes it").check(C::expanded("src", false)).check(C::aria("button \"Expand src\"")),
+        ]);
+    }
+
     /// RA Tree: should have the expected attributes on the rows (and
     /// AriaTree's); should expand/collapse a row when clicking/using Enter
     /// on the row itself and there arent any other primary actions; single

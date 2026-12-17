@@ -131,7 +131,7 @@ fn descendant(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usi
             (None, None) => String::new(),
         },
         _ if !n.name.trim().is_empty() => n.name.clone(),
-        Role::Presentation | Role::Region | Role::ScrollRegion | Role::List | Role::ListItem | Role::Row | Role::Table => content(nodes, kids, j),
+        Role::Presentation | Role::Region | Role::ScrollRegion | Role::List | Role::ListItem | Role::Row | Role::Table | Role::RowGroup => content(nodes, kids, j),
         role if NAMED_BY_CONTENT.contains(&role.aria()) => content(nodes, kids, j),
         _ => String::new(),
     }

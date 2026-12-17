@@ -52,6 +52,8 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::DeletedLine => "gelöscht",
     KitMessage::MovedLine => "verschoben",
     KitMessage::ShowUnchanged(a0) => "{a0} unveränderte Zeilen zeigen",
+    KitMessage::ExpandRow(a0) => "{a0} ausklappen",
+    KitMessage::CollapseRow(a0) => "{a0} einklappen",
     KitMessage::ChangeOf(a0, a1) => "Änderung {a0} von {a1}",
     KitMessage::ChangeCount(a0) => "Änderungen: {a0}",
     KitMessage::NoChanges => "Keine Änderungen",

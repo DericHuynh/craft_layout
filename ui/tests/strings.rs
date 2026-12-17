@@ -71,6 +71,8 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::DeletedLine => "supprimée".into(),
             exhaustive::KitMessageRef::MovedLine => "déplacée".into(),
             exhaustive::KitMessageRef::ShowUnchanged(n) => format!("Afficher {n} lignes inchangées"),
+            exhaustive::KitMessageRef::ExpandRow(n) => format!("Développer {n}"),
+            exhaustive::KitMessageRef::CollapseRow(n) => format!("Réduire {n}"),
             exhaustive::KitMessageRef::ChangeOf(n, of) => format!("Modification {n} sur {of}"),
             exhaustive::KitMessageRef::ChangeCount(n) => format!("Modifications : {n}"),
             exhaustive::KitMessageRef::NoChanges => "Aucune modification".into(),

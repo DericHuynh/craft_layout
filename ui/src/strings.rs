@@ -1647,6 +1647,10 @@ pub enum KitMessage {
     #[text("Drop on")] DropOnCollection,
     /// A drop target that is an item.
     #[text("Drop on {0}")] DropOn(String),
+    /// A tree folder's chevron, named for its row: it opens the folder.
+    #[text("Expand {0}")] ExpandRow(String),
+    /// A tree folder's chevron, named for its row: it closes the folder.
+    #[text("Collapse {0}")] CollapseRow(String),
     /// A drop indicator before a collection's first item.
     #[text("Insert before {0}")] InsertBefore(String),
     /// A drop indicator between two items.

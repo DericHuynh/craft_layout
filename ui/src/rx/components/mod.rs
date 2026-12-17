@@ -294,6 +294,31 @@ impl<'b, T: 'static> Bind<'b, T> for dyn crate::rx::PlaceMut<'b, Value = T> + 'b
 /// horizontal arrow keys swap.
 pub(crate) fn rtl_here() -> bool { crate::style::layout_defaults().dir == crate::style::Dir::Rtl }
 
+/// Where Left or Right takes focus among the controls inside a grid's
+/// item (a row of a grid list or a tree grid, a cell of a table), as
+/// React Aria's grid keys move it: round from the item to its first
+/// control (its last, going back), from each control to the next, and
+/// from the last back to the item. `on` is toward the end of the row
+/// (Right, or Left right to left). `None` when the item holds no control
+/// that takes focus; else where focus goes, `None` being the item itself.
+pub(crate) fn around_controls(item: crate::view::ElementRef, on: bool) -> Option<Option<crate::view::ElementRef>> {
+    let (stops, here) = item.focus_stops();
+    let usable: Vec<crate::view::ElementRef> = stops.iter().filter(|(_, usable)| *usable).map(|(el, _)| *el).collect();
+    if usable.is_empty() { return None; }
+    // Places: 0 is the item, then its controls.
+    let n = usable.len() + 1;
+    let at = here.and_then(|i| usable.iter().position(|el| *el == stops[i].0)).map_or(0, |p| p + 1);
+    let next = if on { (at + 1) % n } else { (at + n - 1) % n };
+    Some(next.checked_sub(1).map(|i| usable[i]))
+}
+
+/// The first (or last) control inside `item` that takes focus.
+pub(crate) fn end_control(item: crate::view::ElementRef, first: bool) -> Option<crate::view::ElementRef> {
+    let (stops, _) = item.focus_stops();
+    let mut usable = stops.into_iter().filter(|(_, usable)| *usable).map(|(el, _)| el);
+    if first { usable.next() } else { usable.last() }
+}
+
 /// The key a press stands for among a few stops ([`on_stop_key`](crate::rx::collection::on_stop_key)),
 /// as the keymap binds the kit's moves: a rebound Down (`j`) is Down, and
 /// an arrow, Home or End bound to nothing is nothing (`None`). Other keys
@@ -373,7 +398,7 @@ pub use forms::*;
 pub use super::text_input::{TextInput, selectable_text};
 pub use layout::*;
 pub use list::List;
-pub use listbox::{AutoFocus, Focus, ListSection, Listbox, Marks, OptionRow, SelectionValue};
+pub use listbox::{AutoFocus, Focus, GridList, ListSection, Listbox, Marks, OptionRow, SelectionValue};
 pub use markdown::Markdown;
 pub use menus::*;
 pub use overlays::*;

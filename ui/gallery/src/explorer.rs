@@ -391,6 +391,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         ColorPicker => &["kit::color_picker::*"],
         List => &["kit::list::*"],
         Listbox => &["rx_components::a_listbox_*"],
+        GridList => &["rx_components::a_grid_list_*"],
         Progress => &["kit::progress_base::*", "display_options::a_progress_*"],
         Spinner => &["rx_components::a_spinner_*", "display_options::spinners_*"],
         Alert => &["kit::alert::*", "display_options::*alert*"],

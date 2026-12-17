@@ -524,10 +524,10 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let (preselected, drag, pages) = (cx.input(false), cx.input(0u8), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages]));
+    let (preselected, drag, pages, layout) = (cx.input(false), cx.input(0u8), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages))| {
+        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout))| {
             let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
             let acted = cx.input(None::<u16>);
             let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
@@ -544,6 +544,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .id(Ids::Subject);
             if replace { list = list.behavior(Behavior::Replace); }
             if horizontal { list = list.orientation(Orientation::Horizontal); }
+            if layout { list = list.grid_layout(2); }
             if keys > 0 { list = list.mac_keys(keys == 1); }
             if keep { list = list.escape(Escape::Keep); }
             if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
@@ -594,6 +595,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code += "\n    .disabled(|_, i| *i == 3)\n    .empty(\"No animals\")";
         if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
         if cx[horizontal] { code += "\n    .orientation(Orientation::Horizontal)"; }
+        if cx[layout] { code += "\n    .grid_layout(2)"; }
         code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
         if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
@@ -613,6 +615,148 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(long, Arg::Long),
         bool_arg(preselected, Arg::Preselected),
         choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists]),
+        bool_arg(pages, Arg::InPages),
+        bool_arg(layout, Arg::GridLayout),
+    ] }
+}
+
+pub(super) const GRID_LIST: Spec = Spec {
+    group: Group::Inputs, title: M::GridListStory, name: "GridList", key: "grid list rows controls select checkboxes", icon: IconName::Menu, about: M::GridListAbout,
+    parts: grid_list,
+};
+
+/// What the grid list story says.
+#[messages]
+pub enum GridListMsg {
+    #[text("Animals")] Animals,
+    #[text("About {0}")] About(String),
+    #[text("Kangaroo notes")] Notes,
+    #[text("Shown: {0}")] Shown(String),
+    #[text("Nothing shown yet")] NothingShown,
+    #[text("Mammals")] Mammals,
+    #[text("Others")] Others,
+    #[text("Add an animal")] AddAnimal,
+    #[text("Import animals")] ImportAnimals,
+    #[text("Search animals")] SearchAnimals,
+    #[text("Select Dog")] SelectDog,
+}
+use GridListMsg as G;
+
+/// The animal of key `i`, as words in a message.
+fn animal_name(i: u16) -> String {
+    match ANIMALS.get(i as usize) { Some(_) => String::from(["Cat", "Dog", "Kangaroo", "Panda", "Snake"][i as usize]), None => format!("Animal {}", i + 1) }
+}
+
+fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::a11y::Orientation;
+    use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
+    let (mode, replace, checks, tabs, focusing, layout, horizontal, rtl) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
+    let (keep, actions, empty, long, sections, pages) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages]));
+    let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
+        .child(live(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages))| {
+            let picked = cx.input(Picked::<u16>::none());
+            let acted = cx.input(None::<u16>);
+            let shown = cx.input(None::<u16>);
+            let notes = cx.input(String::new());
+            let count: u16 = if empty > 0 { 0 } else if long { 200 } else { 5 };
+            let mut list = GridList::labeled(|_, i: &u16| animal(*i)).label(G::Animals)
+                .selection(picked)
+                .mode([Mode::None, Mode::Single, Mode::Multiple][mode as usize])
+                .disabled(|_, i| *i == 3)
+                .row(move |row| {
+                    let i = row.key;
+                    let name = animal_name(i);
+                    let mut line = rx::row().flex_1().items_center().gap_2()
+                        .child(rx::div().flex_1().text_no_wrap().child(rx::label(animal(i))))
+                        .child(Button::new(G::About(name)).ghost().on_click(move |cx| cx[shown] = Some(i)));
+                    if i == 2 { line = line.child(TextInput::new(notes).placeholder(G::Notes).label(G::Notes).w(px(120.0))); }
+                    line.into()
+                })
+                .id(Ids::Subject);
+            list = if sections {
+                list.sections(move |_| alloc::vec![ListSection::titled(G::Mammals, (0..count).filter(|i| *i != 4)), ListSection::titled(G::Others, (0..count).filter(|i| *i == 4))])
+            } else {
+                list.items((0..count).collect())
+            };
+            if replace { list = list.behavior(Behavior::Replace); }
+            if checks { list = list.checkboxes(); }
+            if tabs { list = list.tab_keys(); }
+            if focusing > 0 { list = list.child_focus(); }
+            if focusing == 2 { list = list.arrows_from_controls(); }
+            if layout { list = list.grid_layout(2); }
+            if horizontal { list = list.orientation(Orientation::Horizontal); }
+            if rtl { list = list.rtl(true); }
+            if keep { list = list.escape(Escape::Keep); }
+            if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
+            if empty == 1 { list = list.empty(L::NoAnimals); }
+            if empty == 2 {
+                list = list.empty_view(move |cx| rx::column().gap_2().p_2()
+                    .child(Button::new(G::AddAnimal).outline())
+                    .child(Button::new(G::ImportAnimals).outline())
+                    .child(TextInput::new(cx.input(String::from("hello"))).label(G::SearchAnimals))
+                    .into());
+            }
+            if long || pages { list = list.virtualized(40.0).h(px(240.0)); }
+            if pages {
+                // Twenty animals a page, each page a second and a half after it is asked for.
+                let loaded = cx.async_items(|_| (), |_: (), from: Option<u16>| async move {
+                    craft_ui::tasks::sleep(1500.0).await;
+                    let from = from.unwrap_or(0);
+                    let page: alloc::vec::Vec<u16> = (from..from + 20).collect();
+                    if from + 20 >= 100 { rx::Page::last(page) } else { rx::Page::more(page, from + 20) }
+                });
+                list = list.loading(move |cx| loaded.is_loading(cx)).on_load_more(move |cx| loaded.load_more(cx)).sections(move |cx| alloc::vec![ListSection::new(loaded.get(cx).clone())]);
+            }
+            let list: rx::View<'_> = if rtl { super::directed(true, list.into()) } else { list.into() };
+            rx::column().gap_2().w_full()
+                .child(Button::new(L::ClearSelection).outline().on_click(move |cx| cx[picked] = Picked::none()))
+                .child(list)
+                .child(Button::new(G::SelectDog).outline().on_click(move |cx| cx[picked] = [1u16].into_iter().collect()))
+                .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[picked] {
+                    Picked::All => L::SelectedAll,
+                    Picked::Keys(k) => L::SelectedCount(k.len()),
+                })))
+                .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[acted] { Some(i) => animal(i), None => L::NoAction })))
+                .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[shown] { Some(i) => G::Shown(animal_name(i)), None => G::NothingShown })))
+                .into()
+        }))
+        .into();
+    let code = cx.derive(move |cx| {
+        let mut code = String::from("let picked = cx.input(Picked::none());\nGridList::labeled(|_, i| animal(i))\n    .label(\"Animals\")");
+        code += if cx[pages] { "\n    .loading(|cx| pages.is_loading(cx))\n    .on_load_more(|cx| pages.load_more(cx))" } else if cx[sections] { "\n    .sections(|_| vec![ListSection::titled(\"Mammals\", …), ListSection::titled(\"Others\", [4])])" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] > 0 { "\n    .items([])" } else { "\n    .items(0..5)" };
+        code += "\n    .selection(picked)";
+        code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
+        code += "\n    .disabled(|_, i| *i == 3)\n    .row(|row| row_with_its_buttons(row))";
+        if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
+        if cx[checks] { code += "\n    .checkboxes()"; }
+        if cx[tabs] { code += "\n    .tab_keys()"; }
+        if cx[focusing] > 0 { code += "\n    .child_focus()"; }
+        if cx[focusing] == 2 { code += "\n    .arrows_from_controls()"; }
+        if cx[layout] { code += "\n    .grid_layout(2)"; }
+        if cx[horizontal] { code += "\n    .orientation(Orientation::Horizontal)"; }
+        if cx[rtl] { code += "\n    .rtl(true)"; }
+        if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
+        if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
+        if cx[empty] == 1 { code += "\n    .empty(\"No animals\")"; }
+        if cx[empty] == 2 { code += "\n    .empty_view(|_| add_or_import())"; }
+        if cx[long] || cx[pages] { code += "\n    .virtualized(40.0)"; }
+        code
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
+        bool_arg(replace, Arg::Replace),
+        bool_arg(checks, Arg::Checkboxes),
+        bool_arg(tabs, Arg::TabKeys),
+        choice(focusing, Arg::ChildFocus, &[M::FocusRows, M::FocusControls, M::FocusControlsArrows]),
+        bool_arg(layout, Arg::GridLayout),
+        bool_arg(horizontal, Arg::Horizontal),
+        bool_arg(rtl, Arg::Rtl),
+        bool_arg(keep, Arg::EscapeKeeps),
+        bool_arg(actions, Arg::Actions),
+        choice(empty, Arg::Empty, &[M::EmptyOff, M::EmptyText, M::EmptyControls]),
+        bool_arg(long, Arg::Long),
+        bool_arg(sections, Arg::Sections),
         bool_arg(pages, Arg::InPages),
     ] }
 }

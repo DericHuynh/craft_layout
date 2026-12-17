@@ -37,7 +37,7 @@ rac/Tree.test.tsx::Tree > should support custom render function	n/a	class names,
 rac/Tree.test.tsx::Tree > should support style	n/a	class names, DOM props, render functions, styles and data attributes
 rac/Tree.test.tsx::Tree > should have the base set of data attributes	n/a	class names, DOM props, render functions, styles and data attributes
 rac/Tree.test.tsx::Tree > should have the expected attributes on the rows	ported	gallery/tests/cases/navigation.rs::rows_say_their_level_place_and_state
-rac/Tree.test.tsx::Tree > should include the row as part of the expand/collapse button accessible label	gap	missing: a per-row expand/collapse button named with its row
+rac/Tree.test.tsx::Tree > should include the row as part of the expand/collapse button accessible label	ported	gallery/tests/cases/navigation.rs::a_folders_chevron_is_named_for_what_it_does
 rac/Tree.test.tsx::Tree > should not label an expandable row as having an action if it supports selection	n/a	React Aria's own action-hint wording on rows
 rac/Tree.test.tsx::Tree > should support dynamic trees	n/a	React dynamic collections and falsy keys
 rac/Tree.test.tsx::Tree > should support items with falsy keys	n/a	React dynamic collections and falsy keys
@@ -68,7 +68,7 @@ rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expa
 rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has a link	gap	missing: rows with an action or a link expand only by their chevron or arrows
 rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should expand a row with hasChildItems even if it has no child rows	ported	gallery/tests/cases/navigation.rs::a_lazy_folder_loads_its_children
 rac/Tree.test.tsx::Tree > expanding and collapsing > should render and navigate into children that are added to the collection on expand	gap	untested: children added on expansion are navigable at once
-rac/Tree.test.tsx::Tree > expanding and collapsing > should apply the proper attributes to the chevron	gap	missing: a per-row expand/collapse button with aria-expanded
+rac/Tree.test.tsx::Tree > expanding and collapsing > should apply the proper attributes to the chevron	ported	gallery/tests/cases/navigation.rs::a_folders_chevron_is_named_for_what_it_does
 rac/Tree.test.tsx::Tree > empty state > should tab through interactive empty state (shift=%s)	gap	untested: an interactive empty state in a tree is reachable by Tab and Shift+Tab
 rac/Tree.test.tsx::Tree > empty state > should navigate to rows that arrive while the empty tree is focused	gap	untested: rows arriving while an empty tree has focus are navigable
 rac/Tree.test.tsx::Tree > empty state > should allow the user to tab to the empty tree	gap	untested: Tab reaches an empty tree

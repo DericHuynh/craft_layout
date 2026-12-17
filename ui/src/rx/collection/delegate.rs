@@ -109,6 +109,8 @@ pub struct ListDelegate<'a, K, G = (), R = ()> {
     off: Option<&'a dyn Fn(&K) -> bool>,
     skip_off: bool,
     orientation: Orientation,
+    /// Laid out in lines of this many items (a grid of cards).
+    lines: Option<usize>,
     rtl: bool,
     text: Option<&'a dyn Fn(&K) -> String>,
     paging: Paging<'a, K>,
@@ -117,8 +119,13 @@ pub struct ListDelegate<'a, K, G = (), R = ()> {
 impl<'a, K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> ListDelegate<'a, K, G, R> {
     /// Over `outline`'s items, vertical, none disabled, paging to the ends.
     pub fn new(outline: &'a Outline<K, G, R>) -> Self {
-        ListDelegate { outline, off: None, skip_off: true, orientation: Orientation::Vertical, rtl: false, text: None, paging: Paging::Ends }
+        ListDelegate { outline, off: None, skip_off: true, orientation: Orientation::Vertical, lines: None, rtl: false, text: None, paging: Paging::Ends }
     }
+    /// Laid out in lines of `n` items, a grid (React Aria's `layout="grid"`):
+    /// vertical, rows of `n` left to right, so Left and Right go to the item
+    /// beside and Up and Down to the one above or below; horizontal, columns
+    /// of `n` top to bottom, the other way round.
+    pub fn lines(mut self, n: usize) -> Self { self.lines = (n > 1).then_some(n); self }
     /// Items `off` holds disabled, passed over or not as `behavior` says.
     pub fn disabled(mut self, off: &'a dyn Fn(&K) -> bool, behavior: DisabledBehavior) -> Self {
         self.off = Some(off);
@@ -192,17 +199,45 @@ pub(crate) fn page<K: Clone>(key: &K, down: bool, paging: Paging<'_, K>, step: i
     }
 }
 
+impl<'a, K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> ListDelegate<'a, K, G, R> {
+    /// A line on from `key` (`by` lines, back when negative) in a grid
+    /// layout, at the same place in its line, passing over items that are
+    /// not stops a line at a time.
+    fn across(&self, key: &K, on: bool) -> Option<K> {
+        let n = self.lines?;
+        let mut at = self.outline.place(key)?;
+        loop {
+            at = if on { at + n } else { at.checked_sub(n)? };
+            let k = self.outline.key_at(at)?;
+            if self.stop(k) { return Some(k.clone()); }
+        }
+    }
+    /// The arrows of the lines' own axis (Left and Right in rows of a
+    /// vertical grid) move item by item.
+    fn along(&self, key: &K, on: bool) -> Option<K> { if on { self.next(key) } else { self.prev(key) } }
+}
+
 impl<K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> Delegate<K> for ListDelegate<'_, K, G, R> {
-    fn below(&self, key: &K) -> Option<K> { self.next(key) }
-    fn above(&self, key: &K) -> Option<K> { self.prev(key) }
-    fn sideways(&self) -> bool { self.orientation == Orientation::Horizontal }
+    fn below(&self, key: &K) -> Option<K> {
+        match (self.lines, self.orientation) { (Some(_), Orientation::Vertical) => self.across(key, true), _ => self.next(key) }
+    }
+    fn above(&self, key: &K) -> Option<K> {
+        match (self.lines, self.orientation) { (Some(_), Orientation::Vertical) => self.across(key, false), _ => self.prev(key) }
+    }
+    fn sideways(&self) -> bool { self.orientation == Orientation::Horizontal || self.lines.is_some() }
     fn left(&self, key: &K) -> Option<K> {
         if !self.sideways() { return None; }
-        if self.rtl { self.next(key) } else { self.prev(key) }
+        match (self.lines, self.orientation) {
+            (Some(_), Orientation::Horizontal) => self.across(key, self.rtl),
+            _ => self.along(key, self.rtl),
+        }
     }
     fn right(&self, key: &K) -> Option<K> {
         if !self.sideways() { return None; }
-        if self.rtl { self.prev(key) } else { self.next(key) }
+        match (self.lines, self.orientation) {
+            (Some(_), Orientation::Horizontal) => self.across(key, !self.rtl),
+            _ => self.along(key, !self.rtl),
+        }
     }
     fn first(&self) -> Option<K> { self.from(self.outline.first().cloned(), |k| self.outline.next(k).cloned()) }
     fn last(&self) -> Option<K> { self.from(self.outline.last().cloned(), |k| self.outline.prev(k).cloned()) }

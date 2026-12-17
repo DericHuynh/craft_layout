@@ -996,6 +996,41 @@ mod listbox {
         ].concat());
     }
 
+    /// RA ListBox: should support grid layout; should support keyboard
+    /// navigation across grid layout via the test util
+    #[test]
+    fn a_grid_layout_moves_in_two_dimensions() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::GridLayout", "Two to a line")],
+            tab_in(),
+            vec![
+                see("Cat has focus").check(C::active("Cat")),
+                s("key:Down", "Down goes a line down").check(C::active("Kangaroo")),
+                s("key:Left", "Left goes back one").check(C::active("Dog")),
+                s("key:Left", "And another").check(C::active("Cat")),
+                s("key:Right", "Right goes on").check(C::active("Dog")),
+                s("key:Up", "Up from the first line stays").check(C::active("Dog")),
+            ],
+            code_says(&[".grid_layout(2)"]),
+        ].concat());
+    }
+
+    /// RA ListBox: should support horizontal grid layout
+    #[test]
+    fn a_horizontal_grid_layout_runs_in_columns() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::GridLayout", "Two to a column"), s("click:#Arg::Horizontal", "Columns across")],
+            tab_in(),
+            vec![
+                s("key:Right", "Right goes a column on").check(C::active("Kangaroo")),
+                s("key:Up", "Up goes back one").check(C::active("Dog")),
+                s("key:Up", "And another").check(C::active("Cat")),
+                s("key:Down", "Down goes on").check(C::active("Dog")),
+            ],
+            code_says(&[".grid_layout(2)", ".orientation(Orientation::Horizontal)"]),
+        ].concat());
+    }
+
     /// RA ListBox: should support virtualizer
     #[test]
     fn a_long_list_says_where_each_option_is() {
@@ -1439,6 +1474,412 @@ mod code_editor {
                 s("type:xyz", "Typing changes nothing").check(C::shows("Ln 8, Col 2")),
             ],
             code_says(&[".read_only()"]),
+        ].concat());
+    }
+}
+
+mod grid_list {
+    use super::*;
+
+    /// Into the list from the button before it.
+    fn tab_in() -> Vec<Step> {
+        vec![s("click:Clear selection", "Start at the button before the list"), s("key:Tab", "Tab into the list")]
+    }
+
+    /// RA GridList: should support disabled state; should support
+    /// isDisabled prop on items
+    #[test]
+    fn a_disabled_row_is_passed_over() {
+        play(Story::GridList, [
+            vec![see("Panda is disabled").check(C::aria("row \"Panda\" [disabled]")),
+                s("click:Panda", "Pressing it selects nothing").check(C::text("#Ids::Value", "Selected: 0"))],
+            tab_in(),
+            vec![
+                see("Cat has focus").check(C::focused("@Cat")),
+                s("key:End", "End goes to the last").check(C::active("Snake")),
+                s("key:Up", "Up passes Panda").check(C::active("Kangaroo")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support selection state with Checkbox; should
+    /// support selection state with CheckboxField
+    #[test]
+    fn checkboxes_show_and_toggle_the_selection() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::Checkboxes", "A checkbox in each row").check(C::checked("Select row", false)),
+                s("click:@Select row", "Cat's checkbox selects Cat").check(C::aria("row \"Cat\" [selected]")).check(C::checked("Select row", true)).check(C::text("#Ids::Value", "Selected: 1")),
+                s("click:@Select row", "And unselects it").check(C::checked("Select row", false)).check(C::text("#Ids::Value", "Selected: 0")),
+            ],
+            code_says(&[".checkboxes()"]),
+        ].concat());
+    }
+
+    /// RA GridList: selectionBehavior="replace" > should perform selection
+    /// with single selection (by the pointer and the keyboard)
+    #[test]
+    fn one_row_selected_follows_focus_and_presses() {
+        play(Story::GridList, [
+            vec![s("click:single", "One at a time"), s("click:#Arg::Replace", "Presses and focus replace it")],
+            tab_in(),
+            vec![
+                see("Focus selects Cat").check(C::aria("row \"Cat\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:Down", "Down selects Dog instead").check(C::aria("row \"Dog\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("click:Kangaroo", "A press selects Kangaroo instead").check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+            code_says(&[".mode(Mode::Single)", ".behavior(Behavior::Replace)"]),
+        ].concat());
+    }
+
+    /// RA GridList: should support selectionMode="replace" with checkboxes
+    #[test]
+    fn a_checkbox_adds_where_presses_replace() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::Replace", "Presses replace the selection"),
+                s("click:#Arg::Checkboxes", "With checkboxes"),
+                s("click:Dog", "Dog").check(C::aria("row \"Dog\" [selected]")),
+                s("click:Kangaroo", "Kangaroo replaces it").check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("click:@Select row", "Cat's checkbox adds Cat").check(C::aria("row \"Cat\" [selected]")).check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 2")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support disabled state (its controls are
+    /// disabled with it)
+    #[test]
+    fn a_disabled_rows_controls_are_disabled() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::Checkboxes", "With checkboxes"),
+                see("Panda's button is disabled").check(C::aria("button \"About Panda\" [disabled]")),
+                s("click:About Panda", "Pressing it does nothing").check(C::text("#Ids::Value", "Selected: 0")).check(C::shows("Nothing shown yet")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support onAction on items; should support
+    /// onAction on list and list items
+    #[test]
+    fn a_row_acts() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::Actions", "Rows act"),
+                s("click:none", "And select nothing"),
+                s("click:Dog", "A press acts on Dog").check(C::text("#Ids::Count", "Dog")),
+                s("key:Down", "Down to Kangaroo"),
+                s("key:Enter", "Enter acts on it").check(C::text("#Ids::Count", "Kangaroo")),
+            ],
+            code_says(&[".on_action("]),
+        ].concat());
+    }
+
+    /// RA GridList: should prevent Esc from clearing selection if
+    /// escapeKeyBehavior is "none"
+    #[test]
+    fn escape_clears_rows_unless_told_not_to() {
+        play(Story::GridList, [
+            vec![
+                s("click:Cat", "Select Cat").check(C::aria("row \"Cat\" [selected]")),
+                s("click:Dog", "And Dog").check(C::text("#Ids::Value", "Selected: 2")),
+                s("key:Escape", "Escape clears them").check(C::text("#Ids::Value", "Selected: 0")),
+                s("click:#Arg::EscapeKeeps", "Keep the selection on Escape"),
+                s("click:Cat", "Select Cat"),
+                s("click:Dog", "And Dog").check(C::text("#Ids::Value", "Selected: 2")),
+                s("key:Escape", "Escape keeps them").check(C::text("#Ids::Value", "Selected: 2")),
+            ],
+            code_says(&[".escape(Escape::Keep)"]),
+        ].concat());
+    }
+
+    /// RA GridList: should support empty state
+    #[test]
+    fn an_empty_list_says_so() {
+        play(Story::GridList, [
+            vec![s("click:a message", "No animals").check(C::shows("No animals")).check(C::aria("status")).check(C::hides("Cat"))],
+            code_says(&[".empty(\"No animals\")"]),
+        ].concat());
+    }
+
+    /// RA GridList: should tab through interactive empty state (shift=false);
+    /// (shift=true)
+    #[test]
+    fn tab_goes_through_an_empty_states_controls() {
+        play(Story::GridList, [
+            vec![
+                s("click:controls of its own", "Its controls").check(C::shows("Add an animal")),
+                s("click:Clear selection", "Start before the list"),
+                s("key:Tab", "Tab goes to the first control, not the list").check(C::focused("@Add an animal")),
+                s("key:Tab", "Then the next").check(C::focused("@Import animals")),
+                s("key:shift-Tab", "Shift+Tab goes back").check(C::focused("@Add an animal")),
+                s("key:shift-Tab", "And out").check(C::focused("@Clear selection")),
+            ],
+            code_says(&[".empty_view("]),
+        ].concat());
+    }
+
+    /// RA GridList: should allow text selection in an empty state input
+    #[test]
+    fn a_field_in_the_empty_state_keeps_its_keys() {
+        play(Story::GridList, [
+            vec![
+                s("click:controls of its own", "Its controls"),
+                s("click:@Search animals", "Into its field"),
+                s("key:ctrl-a", "Select its text"),
+                s("type:x", "And type over it").check(C::shows("x")).check(C::hides("hello")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support sections
+    #[test]
+    fn sections_are_row_groups() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::Sections", "In sections").check(C::aria("rowgroup \"Mammals\"")).check(C::aria("rowgroup \"Others\"")).check(C::shows("Snake"))],
+            tab_in(),
+            vec![
+                s("key:End", "End goes to the last, in the second").check(C::active("Snake")),
+                s("key:Up", "Up goes back into the first, past Panda").check(C::active("Kangaroo")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support virtualizer; async loading > virtualized >
+    /// should have the correct row indicies after loading more items
+    #[test]
+    fn a_long_lists_rows_say_their_place() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::Long", "Two hundred animals, those in view mounted").check(C::structure("Cat", "row 1")).check(C::structure("Dog", "row 2")).check(C::hides("Animal 200"))],
+            tab_in(),
+            vec![s("key:End", "End mounts the last and focuses it").check(C::active("Animal 200")).check(C::structure("Animal 200", "row 200"))],
+            code_says(&[".virtualized(40.0)"]),
+        ].concat());
+    }
+
+    /// RA GridList: async loading > should render the loading element when
+    /// loading; items arriving after an empty list > should navigate to the
+    /// new rows while the list is focused
+    #[test]
+    fn rows_arriving_while_the_list_has_focus_take_it() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::InPages", "Animals in pages, the first loading").check(C::shows("Loading more…")),
+                s("click:Clear selection", "Start before the list"),
+                s("key:Tab", "Tab to the list itself, empty").check(C::focused("@Animals")),
+                s("wait:1500", "The first page lands").check(C::shows("Cat")),
+                s("key:Down", "Down goes into the rows").check(C::focused("@Cat")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: items arriving after an empty list > should leave focus
+    /// outside the list when items arrive after tabbing away
+    #[test]
+    fn rows_arriving_after_focus_left_leave_it_be() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::InPages", "Animals in pages, the first loading"),
+                s("click:Clear selection", "Start before the list"),
+                s("key:Tab", "Tab to the list itself"),
+                s("key:Tab", "And past it").check(C::focused("@Select Dog")),
+                s("wait:1500", "The first page lands").check(C::shows("Cat")).check(C::focused("@Select Dog")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: should support grid layout
+    #[test]
+    fn a_grid_layouts_arrows_move_between_rows_and_tab_into_one() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::GridLayout", "Two to a line")],
+            tab_in(),
+            vec![
+                see("Cat has focus").check(C::focused("@Cat")),
+                s("key:Right", "Right goes to Dog").check(C::focused("@Dog")),
+                s("key:Left", "Left goes back to Cat").check(C::focused("@Cat")),
+                s("key:Down", "Down goes a line down").check(C::focused("@Kangaroo")),
+                s("key:Down", "And another").check(C::focused("@Snake")),
+                s("key:Up", "Up goes back").check(C::focused("@Kangaroo")),
+                s("key:Up", "To Cat").check(C::focused("@Cat")),
+                s("key:Right", "Right to Dog").check(C::focused("@Dog")),
+                s("key:Tab", "Tab goes into Dog's controls").check(C::focused("@About Dog")),
+                s("key:Tab", "And on out of the list").check(C::focused("@Select Dog")),
+            ],
+            code_says(&[".grid_layout(2)"]),
+        ].concat());
+    }
+
+    /// RA GridList: should support horizontal orientation; should support
+    /// horizontal orientation with grid layout
+    #[test]
+    fn a_horizontal_grid_list() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::Horizontal", "In a row")],
+            tab_in(),
+            vec![
+                s("key:Down", "Down goes on").check(C::focused("@Dog")),
+                s("key:Down", "And on").check(C::focused("@Kangaroo")),
+                s("key:Up", "Up goes back").check(C::focused("@Dog")),
+                s("key:Tab", "Tab goes into Dog's controls").check(C::focused("@About Dog")),
+                s("click:#Arg::GridLayout", "In lines of two"),
+            ],
+            tab_in(),
+            vec![
+                s("key:Down", "Down goes on").check(C::focused("@Dog")),
+                s("key:Up", "Up goes back").check(C::focused("@Cat")),
+                s("key:Right", "Right goes a column on").check(C::focused("@Kangaroo")),
+                s("key:Left", "Left goes back").check(C::focused("@Cat")),
+                s("key:Tab", "Tab goes into Cat's controls").check(C::focused("@About Cat")),
+            ],
+            code_says(&[".orientation(Orientation::Horizontal)", ".grid_layout(2)"]),
+        ].concat());
+    }
+
+    /// RA GridList: focusMode and allowsArrowNavigation > focusMode="child"
+    /// with default arrow navigation > ArrowDown from child navigates to
+    /// first child of next item; ArrowUp from child navigates to first
+    /// child of previous item
+    #[test]
+    fn focus_coming_to_a_row_goes_to_its_first_control() {
+        play(Story::GridList, [
+            vec![s("click:first control", "Rows focus their first control")],
+            tab_in(),
+            vec![
+                see("Cat's button has focus").check(C::focused("@About Cat")),
+                s("key:Down", "Down goes to Dog's").check(C::focused("@About Dog")),
+                s("key:Down", "And Kangaroo's").check(C::focused("@About Kangaroo")),
+                s("key:Up", "Up goes back to Dog's").check(C::focused("@About Dog")),
+                s("key:Right", "Right from the control goes round to the row").check(C::focused("@Dog")),
+                s("key:Right", "And back to the control").check(C::focused("@About Dog")),
+            ],
+            code_says(&[".child_focus()"]),
+        ].concat());
+    }
+
+    /// RA GridList: focusMode="child" with default arrow navigation >
+    /// ArrowLeft/Right cycles through children and row element
+    #[test]
+    fn left_and_right_go_round_a_rows_controls() {
+        play(Story::GridList, [
+            tab_in(),
+            vec![
+                s("key:Down", "Down to Dog"),
+                s("key:Down", "And Kangaroo").check(C::focused("@Kangaroo")),
+                s("key:Right", "Right goes to its first control").check(C::focused("@About Kangaroo")),
+                s("key:Left", "Left goes back to the row").check(C::focused("@Kangaroo")),
+                s("key:Left", "And round to its last control").check(C::focused("@Kangaroo notes")),
+                s("key:Down", "A field keeps the arrows").check(C::focused("@Kangaroo notes")),
+                s("key:Tab", "Tab leaves the list").check(C::focused("@Select Dog")),
+                s("key:shift-Tab", "Shift+Tab comes back to the row").check(C::focused("@Kangaroo")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: focusMode="child" with default arrow navigation > RTL >
+    /// ArrowLeft/Right RTL cycle: ArrowLeft advances forward, ArrowRight
+    /// wraps to last child
+    #[test]
+    fn right_to_left_the_arrows_swap() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::Rtl", "Right to left")],
+            tab_in(),
+            vec![
+                s("key:Down", "Down to Dog"),
+                s("key:Down", "And Kangaroo"),
+                s("key:Left", "Left goes to its first control").check(C::focused("@About Kangaroo")),
+                s("key:Right", "Right goes back to the row").check(C::focused("@Kangaroo")),
+                s("key:Right", "And round to its last control").check(C::focused("@Kangaroo notes")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: focusMode="row" (default) with tab navigation > Tab into
+    /// list focuses row, Tab from row enters child, Shift+Tab returns to row
+    #[test]
+    fn tab_goes_into_a_rows_controls() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::TabKeys", "Tab reaches the controls")],
+            tab_in(),
+            vec![
+                see("Cat has focus").check(C::focused("@Cat")),
+                s("key:Tab", "Tab goes to Cat's button").check(C::focused("@About Cat")),
+                s("key:shift-Tab", "Shift+Tab back to the row").check(C::focused("@Cat")),
+                s("key:Down", "Down to Dog").check(C::focused("@Dog")),
+                s("key:Down", "And Kangaroo").check(C::focused("@Kangaroo")),
+                s("key:Tab", "Tab to its button").check(C::focused("@About Kangaroo")),
+                s("key:Tab", "Its field").check(C::focused("@Kangaroo notes")),
+                s("key:shift-Tab", "Shift+Tab back").check(C::focused("@About Kangaroo")),
+                s("key:Down", "Down is the button's, not the list's").check(C::focused("@About Kangaroo")),
+                s("key:shift-Tab", "To the row").check(C::focused("@Kangaroo")),
+            ],
+            code_says(&[".tab_keys()"]),
+        ].concat());
+    }
+
+    /// RA GridList: tab navigation and textfields > should not navigate rows
+    /// when arrow keys are pressed while a text input child has focus
+    /// (keyboardNavigationBehavior="tab"); should not trigger typeahead when
+    /// typing in a text input child; should not trigger selection when
+    /// pressing Space or Enter in a text input child
+    #[test]
+    fn a_field_in_a_row_keeps_its_keys() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::TabKeys", "Tab reaches the controls")],
+            tab_in(),
+            vec![
+                s("key:Down", "Down to Dog"),
+                s("key:Down", "And Kangaroo"),
+                s("key:Tab", "Its button"),
+                s("key:Tab", "Its field").check(C::focused("@Kangaroo notes")),
+                s("key:Down", "Down stays in the field").check(C::focused("@Kangaroo notes")),
+                s("key:Up", "Up too").check(C::focused("@Kangaroo notes")),
+                s("key:Left", "Left too").check(C::focused("@Kangaroo notes")),
+                s("key:Right", "Right too").check(C::focused("@Kangaroo notes")),
+                s("type:d", "Typing writes, it does not find Dog").check(C::focused("@Kangaroo notes")).check(C::shows("d")),
+                s("key:Space", "Space writes, it does not select").check(C::text("#Ids::Value", "Selected: 0")),
+                s("key:Enter", "Nor does Enter").check(C::text("#Ids::Value", "Selected: 0")).check(C::focused("@Kangaroo notes")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: tab navigation and textfields > should not trigger
+    /// selection when clicking on a tabbable child in arrow navigation mode;
+    /// should not trigger selection when clicking on a tabbable child element
+    #[test]
+    fn a_click_on_a_rows_control_is_the_controls() {
+        play(Story::GridList, [
+            vec![
+                s("click:@Kangaroo notes", "Click the field").check(C::focused("@Kangaroo notes")).check(C::text("#Ids::Value", "Selected: 0")),
+                s("click:About Cat", "Click Cat's button").check(C::shows("Shown: Cat")).check(C::text("#Ids::Value", "Selected: 0")),
+                s("click:#Arg::TabKeys", "Tab reaches the controls"),
+                s("click:About Dog", "Click Dog's button").check(C::shows("Shown: Dog")).check(C::text("#Ids::Value", "Selected: 0")),
+                s("click:Dog", "A click on the row itself selects").check(C::text("#Ids::Value", "Selected: 1")).check(C::aria("row \"Dog\" [selected]")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList: focusMode and allowsArrowNavigation > focusMode="child"
+    /// auto-focuses first child when item receives focus; allowsArrowNavigation
+    /// allows arrow key row navigation when focused on child
+    #[test]
+    fn with_tab_keys_the_arrows_move_rows_from_a_row_or_when_asked() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::TabKeys", "Tab reaches the controls"), s("click:first control", "Rows focus their first control")],
+            tab_in(),
+            vec![
+                see("Cat's button has focus").check(C::focused("@About Cat")),
+                s("key:Down", "Down is the button's").check(C::focused("@About Cat")),
+                s("key:shift-Tab", "Shift+Tab to the row").check(C::focused("@Cat")),
+                s("key:Down", "Down from the row goes to Dog's button").check(C::focused("@About Dog")),
+                s("click:first control, arrows move rows", "The arrows move rows from controls too"),
+            ],
+            tab_in(),
+            vec![
+                see("Cat's button has focus").check(C::focused("@About Cat")),
+                s("key:Down", "Down goes to Dog's").check(C::focused("@About Dog")),
+            ],
+            code_says(&[".arrows_from_controls()"]),
         ].concat());
     }
 }

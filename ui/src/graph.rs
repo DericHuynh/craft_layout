@@ -166,6 +166,8 @@ pub(crate) const ACTIVE_DESCENDANT: u32 = 1 << 17;
 pub(crate) const BUSY: u32 = 1 << 18;
 
 pub(crate) const CURRENT: u32 = 1 << 19;
+/// The controls inside it are out of Tab's order (`State::ArrowsOnly`).
+pub(crate) const ARROWS_ONLY: u32 = 1 << 20;
 
 /// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
 pub(crate) const FIRST_APP_STATE: u32 = 20;
