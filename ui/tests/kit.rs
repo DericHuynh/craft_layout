@@ -4263,10 +4263,10 @@ mod toggle {
     #[test]
     fn a_press_flips_it_and_it_reads_as_pressed() {
         let (mut app, on) = harness(false);
-        assert_eq!(node(&app, Role::Button).selected, Some(false));
+        assert_eq!(node(&app, Role::Button).checked, Some(false));
         app.click("Bold");
         assert!(on.get());
-        assert_eq!(node(&app, Role::Button).selected, Some(true), "assistive technology hears it pressed");
+        assert_eq!(node(&app, Role::Button).checked, Some(true), "assistive technology hears it pressed");
         app.click("Bold");
         assert!(!on.get());
     }
@@ -4780,5 +4780,78 @@ mod diff_view {
         assert!(app.exists("Changes: 1"), "{:?}", app.texts());
         assert!(app.texts().iter().any(|t| t.starts_with("+ ") && t.contains("\"a\": 10,")), "{:?}", app.texts());
         assert_eq!(node(&app, Role::Insertion).description, "added");
+    }
+}
+
+mod landmarks {
+    //! F6 between landmarks (`craft_ui::focus::landmark`).
+    use super::*;
+    use craft_ui::events::Modifiers;
+
+    fn app() -> Harness {
+        Harness::rx(400.0, 300.0, |_| column()
+            .child(div().role(Role::Navigation).aria_label(Text::untranslated("Site")).child(Button::new(Text::untranslated("Home")).id(Ids::A)))
+            .child(div().role(Role::Main).aria_label(Text::untranslated("Content"))
+                .child(Button::new(Text::untranslated("Save")).id(Ids::Save))
+                .child(div().role(Role::Region).aria_label(Text::untranslated("Details")).child(Button::new(Text::untranslated("More")).id(Ids::More))))
+            .into())
+    }
+
+    #[test]
+    fn f6_goes_round_the_landmarks_and_shift_f6_back() {
+        let mut app = app();
+        app.press(Key::F(6));
+        assert!(app.is_focused("@Site"));
+        app.press(Key::F(6));
+        assert!(app.is_focused("@Content"));
+        app.press(Key::F(6));
+        assert!(app.is_focused("@Details"));
+        app.press(Key::F(6));
+        assert!(app.is_focused("@Site"), "it wraps");
+        app.press_with(Key::F(6), Modifiers { shift: true, ..Modifiers::default() });
+        assert!(app.is_focused("@Details"), "Shift+F6 wraps back");
+    }
+
+    #[test]
+    fn f6_returns_to_the_element_last_focused_in_a_landmark() {
+        let mut app = app();
+        app.click(Ids::Save);
+        app.press(Key::F(6));
+        assert!(app.is_focused("@Details"));
+        app.press_with(Key::F(6), Modifiers { shift: true, ..Modifiers::default() });
+        assert!(app.is_focused(Ids::Save), "back to Save, not the landmark");
+        app.press_with(Key::F(6), Modifiers { alt: true, ..Modifiers::default() });
+        assert!(app.is_focused(Ids::Save), "Alt+F6: into main, where focus was");
+    }
+}
+
+mod focus_group {
+    //! A focus manager's moves (`craft_ui::focus::next` and the rest).
+    use super::*;
+    use craft_ui::focus::{self, Move};
+
+    fn app() -> Harness {
+        Harness::rx(400.0, 300.0, |_| column().focus_group()
+            .child(Button::new(Text::untranslated("One")).id(Ids::First))
+            .child(Button::new(Text::untranslated("Two")).id(Ids::Second).disabled(|_| true))
+            .child(Button::new(Text::untranslated("Three")).id(Ids::Third))
+            .into())
+    }
+
+    const PLAIN: Move<'static> = Move { wrap: false, tabbable: false, accept: None };
+
+    #[test]
+    fn next_and_previous_pass_what_takes_no_focus() {
+        let mut app = app();
+        app.click(Ids::First);
+        assert!(focus::next(PLAIN));
+        assert!(app.is_focused(Ids::Third), "past the disabled Two");
+        assert!(!focus::next(PLAIN), "nothing after the last");
+        assert!(focus::next(Move { wrap: true, ..PLAIN }));
+        assert!(app.is_focused(Ids::First), "round to the first");
+        assert!(focus::last(PLAIN));
+        assert!(app.is_focused(Ids::Third));
+        assert!(focus::previous(PLAIN));
+        assert!(app.is_focused(Ids::First));
     }
 }

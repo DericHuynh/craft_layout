@@ -54,6 +54,236 @@ mod button {
             code_says(&[".loading("]),
         ].concat());
     }
+
+    // React Aria's `usePress`, `useHover`, `useLongPress` and focus-visible
+    // on the button.
+
+    const B: &str = "@Save changes";
+
+    /// RA usePress: should fire press change events when moving pointer
+    /// outside target (pointer and mouse events)
+    #[test]
+    fn the_press_follows_the_pointer_out_and_back() {
+        play(Story::Button, vec![
+            s("press:@Save changes", "Press the button and hold").check(C::pressed(B, true)),
+            s("hover:#Ids::Value", "Move off it: it is not pressed").check(C::pressed(B, false)),
+            s("hover:@Save changes", "Come back: pressed again").check(C::pressed(B, true)),
+            s("release", "Let go on it: it presses").check(C::text("#Ids::Value", "Presses: 1")).check(C::pressed(B, false)),
+            s("press:@Save changes", "Press again"),
+            s("hover:#Ids::Value", "Move off it"),
+            s("release", "Let go off it: no press").check(C::text("#Ids::Value", "Presses: 1")),
+        ]);
+    }
+
+    /// RA usePress: should handle pointer cancel events
+    #[test]
+    fn a_cancelled_press_does_nothing() {
+        play(Story::Button, vec![
+            s("press:@Save changes", "Press the button").check(C::pressed(B, true)),
+            s("cancel", "The host takes the press away").check(C::pressed(B, false)).check(C::text("#Ids::Value", "Presses: 0")),
+            s("touch-hold:@Save changes", "A finger presses it").check(C::pressed(B, true)),
+            s("cancel", "The touch is cancelled").check(C::pressed(B, false)).check(C::text("#Ids::Value", "Presses: 0")),
+        ]);
+    }
+
+    /// RA usePress: should cancel press when moving outside and the
+    /// shouldCancelOnPointerExit option is set (pointer and mouse events)
+    #[test]
+    fn a_press_that_ends_when_the_pointer_leaves() {
+        play(Story::Button, [
+            vec![
+                s("click:#Arg::CancelOnExit", "End the press when the pointer leaves").check(C::checked("#Arg::CancelOnExit", true)),
+                s("press:@Save changes", "Press the button").check(C::pressed(B, true)),
+                s("hover:#Ids::Value", "Move off it").check(C::pressed(B, false)),
+                s("hover:@Save changes", "Come back: the press is over").check(C::pressed(B, false)),
+                s("release", "Let go on it: no press").check(C::text("#Ids::Value", "Presses: 0")),
+            ],
+            code_says(&[".cancel_press_on_exit()"]),
+        ].concat());
+    }
+
+    /// RA usePress: should not focus the target on click if
+    /// preventFocusOnPress is true (pointer, mouse and touch events)
+    #[test]
+    fn a_button_that_keeps_focus_where_it_is() {
+        play(Story::Button, [
+            vec![
+                s("click:#Arg::KeepsFocus", "Keep focus off it on a press").check(C::focused("#Arg::KeepsFocus")),
+                s("click:@Save changes", "Click it: it presses").check(C::text("#Ids::Value", "Presses: 1")).check(C::focused("#Arg::KeepsFocus")),
+                s("tap:@Save changes", "Tap it").check(C::text("#Ids::Value", "Presses: 2")).check(C::focused("#Arg::KeepsFocus")),
+            ],
+            code_says(&[".keeps_focus()"]),
+        ].concat());
+    }
+
+    /// RA usePress: should focus the target on touch by default; should
+    /// fire press event when touchup close to the target
+    #[test]
+    fn a_tap_focuses_and_a_lift_just_off_it_presses() {
+        play(Story::Button, vec![
+            s("tap:@Save changes", "Tap the button").check(C::focused(B)).check(C::text("#Ids::Value", "Presses: 1")),
+            s("touch-hold:@Save changes", "Rest a finger on it"),
+            s("lift-near:@Save changes", "Lift it just past its edge: it presses").check(C::text("#Ids::Value", "Presses: 2")),
+        ]);
+    }
+
+    /// RA usePress: keyboard events should handle modifier keys; should
+    /// ignore repeating keyboard events
+    #[test]
+    fn keys_press_once_with_their_modifiers() {
+        play(Story::Button, vec![
+            s("click:@Save changes", "Press it").check(C::text("#Ids::Value", "Presses: 1")),
+            s("key:shift-Enter", "Shift+Enter presses it, with Shift").check(C::text("#Ids::Value", "Presses: 2, Shift held")),
+            s("key:Enter", "Enter presses it").check(C::text("#Ids::Value", "Presses: 3")),
+            s("key-repeat:Enter", "Enter held repeats: no more presses").check(C::text("#Ids::Value", "Presses: 3")),
+            s("key-repeat:Space", "Nor Space held").check(C::text("#Ids::Value", "Presses: 3")),
+        ]);
+    }
+
+    /// RA useHover: should not fire hover events when pointerType is touch;
+    /// should not visually change component when pointerType is touch;
+    /// ignores emulated mouse events following touch events (pointer and
+    /// mouse events); touch events: should not fire hover events, nor
+    /// visually change the component
+    #[test]
+    fn a_finger_hovers_nothing() {
+        play(Story::Button, vec![
+            s("tap:@Save changes", "Tap the button").check(C::hovered(B, false)).check(C::text("#Ids::Value", "Presses: 1")),
+            s("touch-hold:@Save changes", "Rest a finger on it").check(C::hovered(B, false)).check(C::pressed(B, true)),
+            s("release", "Lift it").check(C::hovered(B, false)),
+            s("hover:@Save changes", "A mouse over it hovers it").check(C::hovered(B, true)),
+        ]);
+    }
+
+    /// RA useHover: mixed mouse and touch: should end mouse hover after
+    /// touching another element; after touching the hovered element
+    #[test]
+    fn a_touch_ends_the_mouse_hover() {
+        play(Story::Button, vec![
+            s("hover:@Save changes", "Hover the button with the mouse").check(C::hovered(B, true)),
+            s("tap:#Ids::Value", "Touch something else").check(C::hovered(B, false)),
+            s("hover:@Save changes", "Hover it again").check(C::hovered(B, true)),
+            s("tap:@Save changes", "Touch it").check(C::hovered(B, false)),
+        ]);
+    }
+
+    /// RA useHover: does not handle hover events if disabled; should end
+    /// hover when disabled (pointer and mouse events); mixed: should end
+    /// mouse hover when disabled after a touch enters the hovered element
+    #[test]
+    fn a_disabled_button_takes_no_hover() {
+        play(Story::Button, vec![
+            s("click:#Arg::Disabled", "Disable the button").check(C::says("Save changes", "disabled")),
+            s("hover:@Save changes", "Hover it: no hover").check(C::hovered(B, false)),
+            s("key:Space", "Enable it again from its switch").check(C::never_says("Save changes", "disabled")),
+            s("hover:@Save changes", "Hover it").check(C::hovered(B, true)),
+            s("key:Space", "Disable it while hovered: the hover ends").check(C::hovered(B, false)),
+            s("touch-hold:@Save changes", "A finger on it").check(C::hovered(B, false)),
+            s("release", "Lift it: no press").check(C::text("#Ids::Value", "Presses: 0")),
+        ]);
+    }
+
+    /// RA useLongPress: should perform a long press; should cancel other
+    /// press events; should not cancel press events if pointer ends
+    /// before timer; should cancel if pointer ends before timeout
+    #[test]
+    fn a_long_press() {
+        play(Story::Button, [
+            vec![
+                s("click:Half a second", "Give it a long press").check(C::selected("Half a second")),
+                s("long-press:@Save changes", "A finger held on it: a long press, not a press").check(C::text("#Ids::Count", "Long presses: 1")).check(C::text("#Ids::Value", "Presses: 0")),
+                s("press:@Save changes", "The mouse held on it"),
+                s("wait:600", "Past the threshold").check(C::text("#Ids::Count", "Long presses: 2")),
+                s("release", "Let go: no press").check(C::text("#Ids::Value", "Presses: 0")),
+                s("press:@Save changes", "Press it again (a step takes 400 ms)"),
+                s("release", "Let go before the threshold: a press, no long press").check(C::text("#Ids::Value", "Presses: 1")).check(C::text("#Ids::Count", "Long presses: 2")),
+                s("press:@Save changes", "Press and hold"),
+                s("hover:#Ids::Value", "Move off it"),
+                s("wait:600", "Past the threshold: moved off, no long press").check(C::text("#Ids::Count", "Long presses: 2")),
+                s("release", "Let go"),
+            ],
+            code_says(&[".on_long_press(", ".long_press_threshold(500.0)"]),
+        ].concat());
+    }
+
+    /// RA useLongPress: allows changing the threshold
+    #[test]
+    fn a_longer_threshold() {
+        play(Story::Button, vec![
+            s("click:A second", "A long press of a second").check(C::selected("A second")),
+            s("press:@Save changes", "Hold it (a step takes 400 ms)"),
+            s("wait:100", "Over half a second: not yet").check(C::text("#Ids::Count", "Long presses: 0")),
+            s("wait:200", "Over a second: a long press").check(C::text("#Ids::Count", "Long presses: 1")),
+            s("release", "Let go").check(C::text("#Ids::Value", "Presses: 0")),
+        ]);
+    }
+
+    /// RA useLongPress: supports accessibilityDescription; does not show
+    /// accessibilityDescription if disabled; if no onLongPress handler
+    #[test]
+    fn the_long_press_is_described() {
+        play(Story::Button, vec![
+            see("No long press: nothing described").check(C::never_says("Save changes", "described")),
+            s("click:Half a second", "Give it a long press").check(C::says("Save changes", "described \"Long press for more ways to save\"")),
+            s("click:#Arg::Disabled", "Disable it: the description goes").check(C::never_says("Save changes", "described")),
+        ]);
+    }
+
+    /// RA useLongPress: should not fire any events for keyboard interactions
+    #[test]
+    fn keys_never_long_press() {
+        play(Story::Button, vec![
+            s("click:Half a second", "Give it a long press"),
+            s("click:@Save changes", "Press it").check(C::text("#Ids::Value", "Presses: 1")),
+            s("key:Enter", "Enter presses it").check(C::text("#Ids::Value", "Presses: 2")),
+            s("key-repeat:Enter", "Held: no long press").check(C::text("#Ids::Count", "Long presses: 0")),
+            s("wait:1200", "Nor later").check(C::text("#Ids::Count", "Long presses: 0")).check(C::text("#Ids::Value", "Presses: 2")),
+        ]);
+    }
+
+    /// RAC Button: should support focus ring; should not have aria-disabled
+    /// defined by default; useFocusVisible: returns positive and negative
+    /// results after toggling browser tabs and windows
+    #[test]
+    fn a_ring_for_the_keyboard_and_none_for_the_pointer() {
+        play(Story::Button, vec![
+            see("Enabled, it is not exposed disabled").check(C::never_says("Save changes", "disabled")),
+            s("click:@Save changes", "Click it: focused, no ring").check(C::focused(B)).check(C::ring(B, false)),
+            s("deactivate", "Another window comes in front"),
+            s("activate", "And goes: still no ring").check(C::focused(B)).check(C::ring(B, false)),
+            s("key:shift-Tab", "Leave it by the keyboard"),
+            s("key:Tab", "Come back: a ring").check(C::focused(B)).check(C::ring(B, true)),
+            s("deactivate", "Another window comes in front"),
+            s("activate", "And goes: the ring is still there").check(C::focused(B)).check(C::ring(B, true)),
+        ]);
+    }
+
+    /// RAC Button: should support accessibility props (aria-current)
+    #[test]
+    fn the_current_button() {
+        play(Story::Button, [
+            vec![
+                see("Not current").check(C::never_says("Save changes", "current")),
+                s("click:#Arg::Current", "Make it the current one").check(C::says("Save changes", "current")),
+            ],
+            code_says(&[".current("]),
+        ].concat());
+    }
+
+    /// RAC Button: displays a spinner when isPending prop is true; should
+    /// prevent explicit mouse and keyboard form submission when isPending;
+    /// disables press when in pending state for context
+    #[test]
+    fn a_busy_button_takes_no_press() {
+        play(Story::Button, vec![
+            s("click:@Save changes", "Press it").check(C::text("#Ids::Value", "Presses: 1")),
+            s("click:#Arg::Loading", "Make it busy: a spinner, exposed disabled").check(C::says("Save changes", "disabled")),
+            s("click:@Save changes", "Click it: nothing").check(C::text("#Ids::Value", "Presses: 1")),
+            s("key:shift-Tab", "Go back to it by the keyboard"),
+            s("key:Enter", "Enter: nothing").check(C::text("#Ids::Value", "Presses: 1")),
+            s("key:Space", "Nor Space").check(C::text("#Ids::Value", "Presses: 1")),
+        ]);
+    }
 }
 
 mod tabs {
@@ -364,8 +594,39 @@ mod toggle {
     #[test]
     fn press_and_release() {
         play(Story::Toggle, vec![
-            s("click:@Bold", "Press it").check(C::selected("Bold")).check(C::text("#Ids::Value", "on")),
-            s("key:Space", "Space presses it again").check(C::text("#Ids::Value", "off")),
+            s("click:@Bold", "Press it").check(C::aria("button \"Bold\" [pressed]")).check(C::text("#Ids::Value", "on")),
+            s("key:Space", "Space presses it again").check(C::text("#Ids::Value", "off")).check(C::says("Bold", "not pressed")),
         ]);
+    }
+
+    /// RAC ToggleButton: should support selected state (aria-pressed)
+    #[test]
+    fn pressed_or_not() {
+        play(Story::Toggle, vec![
+            see("Off: not pressed").check(C::says("Bold", "not pressed")),
+            s("click:@Bold", "Press it: pressed").check(C::says("Bold", "pressed")).check(C::aria("button \"Bold\" [pressed]")),
+        ]);
+    }
+
+    /// RAC ToggleButton: should support focus ring
+    #[test]
+    fn a_ring_for_the_keyboard() {
+        play(Story::Toggle, vec![
+            s("click:@Bold", "Click it: no ring").check(C::ring("@Bold", false)),
+            s("key:shift-Tab", "Leave it"),
+            s("key:Tab", "Come back by the keyboard: a ring").check(C::focused("@Bold")).check(C::ring("@Bold", true)),
+        ]);
+    }
+
+    /// RAC ToggleButton: should support disabled state
+    #[test]
+    fn a_disabled_toggle() {
+        play(Story::Toggle, [
+            vec![
+                s("click:#Arg::Disabled", "Disable it").check(C::says("Bold", "disabled")),
+                s("click:@Bold", "Click it: it stays off").check(C::text("#Ids::Value", "off")),
+            ],
+            code_says(&[".disabled("]),
+        ].concat());
     }
 }

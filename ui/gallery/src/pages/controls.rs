@@ -195,6 +195,7 @@ pub enum ControlsMsg {
     #[text("Dark mode")] DarkMode,
     #[text("Density")] Density,
     #[text("Compact lists")] CompactLists,
+    #[text("Compact pagination")] CompactPagination,
     #[text("Less space between rows.")] CompactHint,
     #[text("Weekly digest")] Digest,
     #[text("Its scrollbar shows while it scrolls.")] ScrollHint,
@@ -644,7 +645,7 @@ fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .step(M::Documents, move |cx| cx[folder] = M::Documents)
             .current_with(move |cx| cx[folder].clone()))
         .child(Pagination::new(page, 24).id(Ids::Pages))
-        .child(Pagination::new(page, 24).id(Ids::PagesCompact).compact())
+        .child(Pagination::new(page, 24).id(Ids::PagesCompact).compact().label(M::CompactPagination))
 }
 
 /// A description list, a group box and an empty state.

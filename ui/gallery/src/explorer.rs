@@ -422,6 +422,8 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Link => &["kit::link::*"],
         Tree => &["kit::tree::*"],
         Settings => &["kit::settings::*"],
+        Landmarks => &["kit::landmarks::*"],
+        FocusGroup => &["kit::focus_group::*"],
         Dialog => &["kit::dialog::*", "kit::overlay_layout::a_dialog_*", "rx_components::a_dialog_*", "dialog_retain_focus::*"],
         Popover => &["rx_components::a_popover_*", "overlay_options::a_popover_*"],
         Tooltip => &["rx_components::a_tooltip_*"],

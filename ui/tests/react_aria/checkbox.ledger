@@ -22,7 +22,7 @@ rac/Checkbox.test.js::%s [each] > should support DOM props	n/a	class names, DOM 
 rac/Checkbox.test.js::%s [each] > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/Checkbox.test.js::%s [each] > should support slot	n/a	class names, DOM props, render functions and slots
 rac/Checkbox.test.js::%s [each] > should support hover	n/a	hover render-state data attribute
-rac/Checkbox.test.js::%s [each] > should support focus ring	gap	untested: a keyboard-focused checkbox shows a focus ring, a pointer-focused one does not
+rac/Checkbox.test.js::%s [each] > should support focus ring	ported	gallery/tests/cases/inputs.rs::the_keyboard_rings_it
 rac/Checkbox.test.js::%s [each] > should support focus events	n/a	React focus callbacks
 rac/Checkbox.test.js::%s [each] > should support press state	n/a	press render-state data attributes
 rac/Checkbox.test.js::%s [each] > should support press state with keyboard	n/a	press render-state data attributes

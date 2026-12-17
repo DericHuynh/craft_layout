@@ -46,8 +46,8 @@ stories! {
     DiffView => display::DIFF_VIEW,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
     Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART, Markdown => display::MARKDOWN,
-    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR, Resizable => layout::RESIZABLE, ScrollArea => layout::SCROLL_AREA, TitleBar => layout::TITLE_BAR, StatusBar => layout::STATUS_BAR, Header => layout::HEADER,
-    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR, Pagination => navigation::PAGINATION, Link => navigation::LINK, MenuBar => navigation::MENU_BAR, Tree => navigation::TREE, Settings => navigation::SETTINGS,
+    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR, Resizable => layout::RESIZABLE, ScrollArea => layout::SCROLL_AREA, TitleBar => layout::TITLE_BAR, StatusBar => layout::STATUS_BAR, Header => layout::HEADER, FocusGroup => layout::FOCUS_GROUP,
+    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR, Pagination => navigation::PAGINATION, Link => navigation::LINK, MenuBar => navigation::MENU_BAR, Tree => navigation::TREE, Settings => navigation::SETTINGS, Landmarks => navigation::LANDMARKS,
     Dialog => overlays::DIALOG, AlertDialog => overlays::ALERT_DIALOG, Popover => overlays::POPOVER, Tooltip => overlays::TOOLTIP, HoverCard => overlays::HOVER_CARD, Sheet => overlays::SHEET, ContextMenu => overlays::CONTEXT_MENU, CommandPalette => overlays::COMMAND,
 }
 
@@ -628,6 +628,52 @@ pub enum StoryMsg {
     #[text("Braille counter")] BrailleCounter,
     #[text("Kit")] KitScale,
     #[text("Roomy")] RoomyScale,
+    // Interactions, focus and landmarks.
+    #[text("current")] ArgCurrent,
+    #[text("long press")] ArgLongPress,
+    #[text("keeps focus")] ArgKeepsFocus,
+    #[text("cancel on exit")] ArgCancelOnExit,
+    #[text("Presses: {0}")] PressedTimes(u64),
+    #[text("Presses: {0}, Shift held")] PressedWithShift(u64),
+    #[text("Long presses: {0}")] LongPressedTimes(u64),
+    #[text("Long press for more ways to save")] LongPressHint,
+    #[text("Half a second")] HalfSecond,
+    #[text("A second")] OneSecond,
+    #[text("Landmarks")] LandmarksStory,
+    #[text("The regions of a page a screen reader lists and F6 moves between: navigation, main content and the rest, each named.")] LandmarksAbout,
+    #[text("About")] AboutPage,
+    #[text("Contact")] ContactPage,
+    #[text("Content")] ContentLandmark,
+    #[text("Details")] DetailsLandmark,
+    #[text("Related")] RelatedLandmark,
+    #[text("Find")] FindLandmark,
+    #[text("Footer")] FooterLandmark,
+    #[text("First name")] FirstName,
+    #[text("Subscribe")] Subscribe,
+    #[text("Read more")] ReadMore,
+    #[text("Terms")] TermsPage,
+    #[text("Open the dialog")] OpenDialog,
+    #[text("Dialog options")] DialogOptions,
+    #[text("Choices")] DialogChoices,
+    #[text("Next landmark")] NextLandmark,
+    #[text("Previous landmark")] PreviousLandmark,
+    #[text("Main landmark")] MainLandmark,
+    #[text("Focus group")] FocusGroupStory,
+    #[text("Controls the arrow keys move focus between, by the app's own keys: on, back, to the first and the last, round or not, past what Tab skips or not.")] FocusGroupAbout,
+    #[text("One")] ItemOne,
+    #[text("Two")] ItemTwo,
+    #[text("Three")] ItemThree,
+    #[text("Four")] ItemFour,
+    #[text("Five")] ItemFive,
+    #[text("Tab stops only")] ArgTabbable,
+    #[text("skip Two")] ArgSkip,
+    #[text("main")] ArgMain,
+    #[text("aside")] ArgAside,
+    #[text("second navigation")] ArgSecondNav,
+    #[text("None")] NoneOf,
+    #[text("Named")] NamedOne,
+    #[text("Unnamed")] UnnamedOne,
+    #[text("Same name")] SameName,
 }
 
 use StoryMsg as M;
@@ -670,7 +716,8 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search,
+    Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip }
 
 impl Names<kind::Id> for Arg {}
 
@@ -694,6 +741,7 @@ impl Arg {
             Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
             Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,
             Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto, Arg::Search => M::ArgSearch,
+            Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
         }
     }
 }

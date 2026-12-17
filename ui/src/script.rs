@@ -48,6 +48,8 @@ pub enum Check {
     Hides(&'static str),
     /// The target has keyboard focus.
     Focused(&'static str),
+    /// The target does not have keyboard focus.
+    Unfocused(&'static str),
     /// The target's text has this in it.
     Contains(&'static str, &'static str),
     /// The control named this (its accessible name, or `#Id`) is selected
@@ -90,6 +92,17 @@ pub enum Check {
     /// the second: `row 2 of 5`, `column 3`, `sorted ascending`, `level 2`
     /// (as [`Structure`](crate::a11y::Structure) writes it).
     Structure(&'static str, &'static str),
+    /// The target is in the state, or not, as its styles see it
+    /// ([`Harness::in_state`]): hovered, pressed, showing a focus ring.
+    State(&'static str, crate::a11y::State, bool),
+    /// What assistive technology is told of the control named the first
+    /// has a fact starting with the second, or not: `described "…"`,
+    /// `read only`, `required`, `invalid`, `disabled`, `pressed`, `current`,
+    /// `busy`, `vertical`, `tab stop` ([`facts`]).
+    Says(&'static str, &'static str, bool),
+    /// The accessibility audit (`Harness::audit`) finds a breach of the
+    /// rule with this id (`landmark-unique`), or does not.
+    Flagged(&'static str, bool),
 }
 
 /// Where in the window a target is placed ([`Check::Near`]).
@@ -122,6 +135,8 @@ impl Check {
     pub const fn hides(target: &'static str) -> Check { Check::Hides(target) }
     /// The target has keyboard focus.
     pub const fn focused(target: &'static str) -> Check { Check::Focused(target) }
+    /// The target does not have keyboard focus.
+    pub const fn unfocused(target: &'static str) -> Check { Check::Unfocused(target) }
 
     /// The target's text has `part` in it.
     pub const fn contains(target: &'static str, part: &'static str) -> Check { Check::Contains(target, part) }
@@ -158,6 +173,22 @@ impl Check {
     /// Where the control named `name` stands in a tree or a grid says
     /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
     pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
+    /// The target is hovered (`true`) or not, as its styles see it.
+    pub const fn hovered(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::Hover, on) }
+    /// The target is pressed (`true`) or not, as its styles see it.
+    pub const fn pressed(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::Pressed, on) }
+    /// The target shows a focus ring (`true`: focus came from the keyboard)
+    /// or not.
+    pub const fn ring(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::FocusVisible, on) }
+    /// What the control named `name` tells assistive technology has a fact
+    /// starting with `fact` ([`facts`]).
+    pub const fn says(name: &'static str, fact: &'static str) -> Check { Check::Says(name, fact, true) }
+    /// What the control named `name` tells assistive technology has no
+    /// fact starting with `fact`.
+    pub const fn never_says(name: &'static str, fact: &'static str) -> Check { Check::Says(name, fact, false) }
+    /// The accessibility audit finds a breach of the rule `id`
+    /// (`landmark-unique`), or (`false`) none.
+    pub const fn flagged(id: &'static str, found: bool) -> Check { Check::Flagged(id, found) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -229,6 +260,7 @@ impl Check {
                 if held { Ok(()) } else { Err(alloc::format!("{target} is at {} {} ({} by {}) in a {} by {} window, not toward {}", b.x, b.y, b.width, b.height, view.x, view.y, side.name())) }
             }
             Check::Focused(target) => if harness.exists(target_of(target)) && harness.is_focused(target_of(target)) { Ok(()) } else { Err(alloc::format!("{target} does not have focus")) },
+            Check::Unfocused(target) => if !harness.exists(target_of(target)) { Err(missing(harness, target)) } else if harness.is_focused(target_of(target)) { Err(alloc::format!("{target} has focus")) } else { Ok(()) },
             Check::Aria(line) => {
                 let snapshot = harness.aria_snapshot();
                 if snapshot.lines().any(|l| l.contains(line)) { Ok(()) } else { Err(alloc::format!("no line of the ARIA snapshot has {line:?}:\n{snapshot}")) }
@@ -254,6 +286,22 @@ impl Check {
                 let got = says(&n);
                 if got.contains(part) { Ok(()) } else { Err(alloc::format!("{name:?} says {got:?}, without {part:?}")) }
             }
+            Check::State(target, state, want) => match harness.in_state(target_of(target), state) {
+                None => Err(missing(harness, target)),
+                Some(got) if got == want => Ok(()),
+                Some(_) => Err(alloc::format!("{self} does not hold")),
+            },
+            Check::Says(name, fact, want) => {
+                let has = |n: &crate::a11y::A11yNode| facts(n).iter().any(|f| f.starts_with(fact));
+                let n = named(name, |_| false)?;
+                let nodes: Vec<_> = harness.accessibility().into_iter().filter(|m| match name.strip_prefix('#') { Some(id) => m.element_id.is_some_and(|e| alloc::format!("{e}") == id), None => m.name == name }).collect();
+                let n = nodes.iter().find(|m| has(m) == want).unwrap_or(&n);
+                if has(n) == want { Ok(()) } else { Err(alloc::format!("{name:?} says {}", facts(n).join(", "))) }
+            }
+            Check::Flagged(id, want) => {
+                let found: Vec<String> = harness.audit().into_iter().filter(|f| f.rule.id() == id).map(|f| f.message).collect();
+                if found.is_empty() != want { Ok(()) } else if want { Err(alloc::format!("the audit finds nothing against {id}")) } else { Err(alloc::format!("the audit finds {}", found.join("; "))) }
+            }
             Check::Announced(text) => {
                 let said = harness.announced();
                 if said.iter().any(|s| s.contains(text)) { Ok(()) } else { Err(alloc::format!("nothing announced {text:?}; announced {said:?}")) }
@@ -270,6 +318,7 @@ impl core::fmt::Display for Check {
             Check::Shows(target) => write!(f, "{target} is shown"),
             Check::Hides(target) => write!(f, "{target} is gone"),
             Check::Focused(target) => write!(f, "{target} has focus"),
+            Check::Unfocused(target) => write!(f, "{target} does not have focus"),
             Check::Contains(target, part) => write!(f, "{target} contains {part:?}"),
             Check::Selected(name) => write!(f, "{name} is selected"),
             Check::Checked(name, on) => write!(f, "{name} is {}", if on { "checked" } else { "not checked" }),
@@ -286,8 +335,33 @@ impl core::fmt::Display for Check {
             Check::Announced(text) => write!(f, "{text:?} is announced"),
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
             Check::Structure(name, part) => write!(f, "{name} says {part}"),
+            Check::State(target, state, on) => {
+                let what = match state { crate::a11y::State::Hover => "hovered", crate::a11y::State::Pressed => "pressed", crate::a11y::State::FocusVisible => "showing a focus ring", crate::a11y::State::FocusWithin => "holding focus", _ => "in its state" };
+                write!(f, "{target} is {}{what}", if on { "" } else { "not " })
+            }
+            Check::Says(name, fact, true) => write!(f, "{name} tells assistive technology {fact}"),
+            Check::Says(name, fact, false) => write!(f, "{name} does not tell assistive technology {fact}"),
+            Check::Flagged(id, true) => write!(f, "the accessibility audit flags {id}"),
+            Check::Flagged(id, false) => write!(f, "the accessibility audit does not flag {id}"),
         }
     }
+}
+
+/// What a node tells assistive technology beyond its role, name and the
+/// ARIA snapshot's states, one fact each: `described "…"`, `disabled`,
+/// `invalid`, `read only`, `required`, `busy`, `pressed` or `not pressed`
+/// (a toggle button), `current`, `horizontal` or `vertical`, `tab stop`,
+/// `focusable` (focus, but not by Tab).
+pub fn facts(n: &crate::a11y::A11yNode) -> Vec<String> {
+    let mut out = Vec::new();
+    if !n.description.is_empty() { out.push(alloc::format!("described {:?}", n.description)); }
+    for (on, fact) in [(n.disabled, "disabled"), (n.invalid, "invalid"), (n.read_only, "read only"), (n.required, "required"), (n.busy, "busy"), (n.current, "current")] {
+        if on { out.push(String::from(fact)); }
+    }
+    if n.role == crate::a11y::Role::Button && let Some(on) = n.checked { out.push(String::from(if on { "pressed" } else { "not pressed" })); }
+    if let Some(o) = n.orientation { out.push(String::from(o.aria())); }
+    if n.focusable { out.push(String::from(if n.skip_tab { "focusable" } else { "tab stop" })); }
+    out
 }
 
 /// Why `target` matched nothing: for an id, the live ids like it (the same

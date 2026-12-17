@@ -127,6 +127,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if n.busy {
             node.set_busy();
         }
+        if n.current {
+            node.set_aria_current(accesskit::AriaCurrent::Page);
+        }
         if !n.role_description.is_empty() {
             node.set_role_description(n.role_description.as_str());
         }
@@ -200,6 +203,12 @@ fn role(role: Role) -> accesskit::Role {
         Role::TabList => A::TabList,
         Role::TabPanel => A::TabPanel,
         Role::Navigation => A::Navigation,
+        Role::Main => A::Main,
+        Role::Banner => A::Banner,
+        Role::ContentInfo => A::ContentInfo,
+        Role::Complementary => A::Complementary,
+        Role::Form => A::Form,
+        Role::Search => A::Search,
         Role::Menu => A::Menu,
         Role::MenuItem => A::MenuItem,
         Role::MenuItemCheckbox => A::MenuItemCheckBox,

@@ -39,6 +39,16 @@ mod checkbox {
         ]);
     }
 
+    /// RAC Checkbox: should support focus ring
+    #[test]
+    fn the_keyboard_rings_it() {
+        play(Story::Checkbox, vec![
+            s("click:@I agree to the terms", "Click it: focused, no ring").check(C::focused("@I agree to the terms")).check(C::ring("@I agree to the terms", false)),
+            s("key:shift-Tab", "Leave it by the keyboard"),
+            s("key:Tab", "Come back: a ring").check(C::focused("@I agree to the terms")).check(C::ring("@I agree to the terms", true)),
+        ]);
+    }
+
     /// Mixed
     #[test]
     fn mixed() {
@@ -446,6 +456,28 @@ mod radio_group {
             s("click:Free", "Back on Free"),
             s("key:Down", "Down goes past Team").check(C::checked("Enterprise", true)).check(C::text("#Ids::Value", "Chosen: Enterprise")),
             s("key:Up", "Up comes back past it").check(C::checked("Free", true)),
+        ]);
+    }
+
+    /// RAC RadioGroup: should support focus ring
+    #[test]
+    fn the_keyboard_rings_the_chosen_one() {
+        play(Story::RadioGroup, vec![
+            s("click:@Free", "Click the chosen one: focused, no ring").check(C::focused("@Free")).check(C::ring("@Free", false)),
+            s("key:shift-Tab", "Leave the group by the keyboard"),
+            s("key:Tab", "Come back: a ring on the chosen one").check(C::focused("@Free")).check(C::ring("@Free", true)),
+        ]);
+    }
+
+    /// RAC RadioGroup: should support repeat keydown events when holding
+    /// an arrow key
+    #[test]
+    fn a_held_arrow_goes_on() {
+        play(Story::RadioGroup, vec![
+            s("click:@Free", "Start on Free"),
+            s("key:Down", "Down, past Team, which can't be chosen").check(C::checked("Enterprise", true)),
+            s("key-repeat:Down", "Held, it repeats: round to Free").check(C::checked("Free", true)),
+            s("key-repeat:Down", "And on").check(C::checked("Enterprise", true)),
         ]);
     }
 

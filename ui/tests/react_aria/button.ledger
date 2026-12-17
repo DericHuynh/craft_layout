@@ -17,18 +17,18 @@ rac/Button.test.js::Button > should support custom render function	n/a	class nam
 rac/Button.test.js::Button > should warn when rendering the wrong element type	n/a	React warnings and refs
 rac/Button.test.js::Button > should warn when ref is not passed through	n/a	React warnings and refs
 rac/Button.test.js::Button > should support form props	n/a	HTML form attributes
-rac/Button.test.js::Button > should support accessibility props	gap	missing: a button marked as the current item (aria-current="page"); craft_ui has no current state
-rac/Button.test.js::Button > should not have aria-disabled defined by default	gap	untested: an enabled button is not exposed disabled
+rac/Button.test.js::Button > should support accessibility props	ported	gallery/tests/cases/actions.rs::the_current_button
+rac/Button.test.js::Button > should not have aria-disabled defined by default	ported	gallery/tests/cases/actions.rs::a_ring_for_the_keyboard_and_none_for_the_pointer
 rac/Button.test.js::Button > should support aria-disabled passthrough	n/a	DOM aria-disabled passthrough; craft_ui exposes disabled from its own state
 rac/Button.test.js::Button > should support slot	n/a	class names, DOM props, render functions and slots
 rac/Button.test.js::Button > should support hover	n/a	hover render-state data attribute
-rac/Button.test.js::Button > should support focus ring	gap	untested: a keyboard-focused button shows a focus ring, a pointer-focused one does not
+rac/Button.test.js::Button > should support focus ring	ported	gallery/tests/cases/actions.rs::a_ring_for_the_keyboard_and_none_for_the_pointer
 rac/Button.test.js::Button > should support press state	n/a	press render-state data attributes
 rac/Button.test.js::Button > should support disabled state	ported	tests/gk_elements_a.rs::a_disabled_button_offers_no_click_action
 rac/Button.test.js::Button > should support render props	n/a	render props
-rac/Button.test.js::Button > displays a spinner when isPending prop is true	gap	untested: a loading (pending) button shows a spinner, is exposed disabled and ignores further presses
+rac/Button.test.js::Button > displays a spinner when isPending prop is true	ported	gallery/tests/cases/actions.rs::a_busy_button_takes_no_press
 rac/Button.test.js::Button > removes href attribute from anchor element when isPending is true	n/a	anchor href removal (DOM)
-rac/Button.test.js::Button > should prevent explicit mouse form submission when isPending	gap	untested: a loading (pending) button ignores mouse presses
-rac/Button.test.js::Button > should prevent explicit keyboard form submission when isPending	gap	untested: a loading (pending) button ignores Enter and Space
+rac/Button.test.js::Button > should prevent explicit mouse form submission when isPending	ported	gallery/tests/cases/actions.rs::a_busy_button_takes_no_press
+rac/Button.test.js::Button > should prevent explicit keyboard form submission when isPending	ported	gallery/tests/cases/actions.rs::a_busy_button_takes_no_press
 rac/Button.test.js::Button > should prevent implicit form submission when isPending	n/a	HTML implicit form submission
-rac/Button.test.js::Button > disables press when in pending state for context	gap	untested: a loading (pending) button ignores presses
+rac/Button.test.js::Button > disables press when in pending state for context	ported	gallery/tests/cases/actions.rs::a_busy_button_takes_no_press

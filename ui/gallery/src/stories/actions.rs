@@ -21,21 +21,44 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let size = cx.input(1u8);
     let icon = cx.input(true);
     let loading = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading]);
-    let canvas = live(args, |_, (label, variant, size, icon, loading)| {
-        let mut b = Button::new(Text::data(label)).with_size([Size::Small, Size::Medium, Size::Large][size as usize]);
-        b = match variant { 0 => b.primary(), 2 => b.ghost(), 3 => b.danger(), _ => b };
-        if icon { b = b.icon(IconName::Check); }
-        if loading { b = b.loading(|_| true); }
-        b.into()
-    });
+    let disabled = cx.input(false);
+    let current = cx.input(false);
+    let long = cx.input(0u8);
+    let keeps = cx.input(false);
+    let cancel = cx.input(false);
+    // What the presses did: how many, Shift on the last, and long ones.
+    let presses = cx.input(0u64);
+    let shift = cx.input(false);
+    let long_presses = cx.input(0u64);
+    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel]);
+    let canvas = rx::column().gap_3().items_center()
+        .child(live(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel)| {
+            let mut b = Button::new(Text::data(label)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
+                .disabled(move |cx| cx[disabled]).current(move |cx| cx[current])
+                .on_click_event(move |cx, e| { cx[presses] += 1; cx[shift] = e.modifiers.shift; });
+            b = match variant { 0 => b.primary(), 2 => b.ghost(), 3 => b.danger(), _ => b };
+            if icon { b = b.icon(IconName::Check); }
+            if loading { b = b.loading(|_| true); }
+            if long > 0 { b = b.on_long_press(move |cx| cx[long_presses] += 1).long_press_threshold([0.0, 500.0, 1000.0][long as usize]).long_press_description(M::LongPressHint); }
+            if keeps { b = b.keeps_focus(); }
+            if cancel { b = b.cancel_press_on_exit(); }
+            b.into()
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[shift] { M::PressedWithShift(cx[presses]) } else { M::PressedTimes(cx[presses]) })))
+        .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::LongPressedTimes(cx[long_presses]))))
+        .into();
     let code = cx.derive(move |cx| {
-        let (label, variant, size, icon, loading) = args(cx);
+        let (label, variant, size, icon, loading, long, keeps, cancel) = args(cx);
         let mut s = format!("Button::new({})", quoted(&label));
         s += [".primary()", "", ".ghost()", ".danger()"][variant as usize];
         if size != 1 { s += [".with_size(Size::Small)", "", ".with_size(Size::Large)"][size as usize]; }
         if icon { s += "\n    .icon(IconName::Check)"; }
         if loading { s += "\n    .loading(|cx| cx[saving])"; }
+        if cx[disabled] { s += "\n    .disabled(|_| true)"; }
+        if cx[current] { s += "\n    .current(|_| true)"; }
+        if long > 0 { s += &format!("\n    .on_long_press(move |cx| more(cx))\n    .long_press_threshold({}.0)\n    .long_press_description(\"Long press for more ways to save\")", [0, 500, 1000][long as usize]); }
+        if keeps { s += "\n    .keeps_focus()"; }
+        if cancel { s += "\n    .cancel_press_on_exit()"; }
         s + "\n    .on_click(move |cx| save(cx))"
     });
     Parts { canvas, code, controls: alloc::vec![
@@ -44,6 +67,11 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(size, Arg::Size, &[M::Small, M::Medium, M::Large]),
         bool_arg(icon, Arg::Icon),
         bool_arg(loading, Arg::Loading),
+        bool_arg(disabled, Arg::Disabled),
+        bool_arg(current, Arg::Current),
+        choice(long, Arg::LongPress, &[M::Off, M::HalfSecond, M::OneSecond]),
+        bool_arg(keeps, Arg::KeepsFocus),
+        bool_arg(cancel, Arg::CancelOnExit),
     ] }
 }
 
@@ -202,14 +230,15 @@ pub(super) const TOGGLE: Spec = Spec {
 fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let on = cx.input(false);
     let outline = cx.input(false);
+    let disabled = cx.input(false);
     let canvas = rx::column().gap_3().items_start()
         .child(live(move |cx| cx[outline], move |_, outline| {
-            let t = Toggle::new(on).icon(IconName::Bold).label(M::Bold);
+            let t = Toggle::new(on).icon(IconName::Bold).label(M::Bold).disabled(move |cx| cx[disabled]);
             if outline { t.outline().into() } else { t.into() }
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[on] { M::On } else { M::Off })))
         .into();
-    let code = cx.derive(move |cx| format!("Toggle::new(bold).icon(IconName::Bold).label(\"Bold\"){}", if cx[outline] { ".outline()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(outline, Arg::Bordered)] }
+    let code = cx.derive(move |cx| format!("Toggle::new(bold).icon(IconName::Bold).label(\"Bold\"){}{}", if cx[outline] { ".outline()" } else { "" }, if cx[disabled] { ".disabled(|_| true)" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(outline, Arg::Bordered), bool_arg(disabled, Arg::Disabled)] }
 }
 

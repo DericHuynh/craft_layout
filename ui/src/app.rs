@@ -433,6 +433,18 @@ impl Harness {
         graph::with(|graph| graph.focus.focused == Some(el)).unwrap_or(false)
     }
 
+    /// Whether `target` is in `state` now, as its styles see it: hovered
+    /// or pressed only while enabled, `FocusVisible` while it shows a
+    /// focus ring. `None` when nothing matches.
+    pub fn in_state<'t>(&self, target: impl Into<Target<'t>>, state: crate::a11y::State) -> Option<bool> {
+        self.window.enter();
+        settle();
+        let Some((Some(el), _)) = Self::find_in(&target.into(), None) else { return None };
+        let word = graph::with(|graph| graph.state_word(el)).unwrap_or(0) as u32;
+        let enabled = word & graph::DISABLED == 0 || !matches!(state, crate::a11y::State::Hover | crate::a11y::State::Pressed);
+        Some(word & state.bit() != 0 && enabled)
+    }
+
     /// The style `target` is drawn with now: every layer applied (its
     /// own, reactive, conditions, hover, focus, pressed) and the theme
     /// resolved. `Harness::inspect` says which layer set what.
@@ -1120,6 +1132,24 @@ impl crate::input::Host for Harness {
                     if !hold { events::pointer_up(x1, y1, MouseButton::Left, none); }
                 }
             }
+            Input::Hold(target) => {
+                let (x, y) = at(self, &target)?;
+                events::pointer_move(x, y, none);
+                events::pointer_down(x, y, MouseButton::Left, none);
+            }
+            Input::TouchHold(target) => {
+                let (x, y) = at(self, &target)?;
+                events::touch_down(x, y, crate::tasks::now());
+            }
+            Input::LiftNear(target) => {
+                let b = self.locate(&target).ok_or_else(|| Self::miss(&target))?;
+                let (x, y) = (b.x + b.width / 2.0, b.y + b.height + 4.0);
+                if events::pressed_by_touch() { events::touch_up(x, y, crate::tasks::now()); } else { events::pointer_up(x, y, MouseButton::Left, none); }
+            }
+            Input::Cancel => events::pointer_cancel(),
+            Input::Repeat(key, modifiers) => events::key_repeat(key, modifiers),
+            Input::Window(active) => { crate::rx::set_window_active(active); settle(); }
+            Input::Blur => { events::focus_with(None, false); settle(); }
             Input::Release => {
                 let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
                 if events::pressed_by_touch() { events::touch_up(at.0, at.1, crate::tasks::now()); } else { events::pointer_up(at.0, at.1, MouseButton::Left, none); }

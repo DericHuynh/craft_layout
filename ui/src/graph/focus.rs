@@ -33,11 +33,15 @@ impl Graph<'_> {
         focusable.iter().copied().find(selected).or_else(|| focusable.first().copied())
     }
 
-    pub(crate) fn focus_order(&self) -> Vec<El> {
+    /// The Tab stops in order (inside an open modal, its own, with the
+    /// overlays anchored inside it), and,
+    /// when `from` is among the elements Tab passes but is not a stop
+    /// itself (a landmark F6 focused, an element left out of Tab's
+    /// order), how many stops come before it: Tab goes on from there.
+    pub(crate) fn tab_order_from(&self, from: Option<El>) -> (Vec<El>, Option<usize>) {
         let anchored = self.anchored_overlays();
         let mut order = Vec::new();
-        // Inside an open modal, Tab cycles through it alone, with the
-        // overlays anchored inside it.
+        let mut before = None;
         let root = self.top_modal().unwrap_or(self.body);
         let mut stack = alloc::vec![root];
         while let Some(el) = stack.pop() {
@@ -47,10 +51,56 @@ impl Graph<'_> {
             }
             if Self::takes_focus(data) && !data.skip_tab {
                 order.push(el);
+            } else if Some(el) == from {
+                before = Some(order.len());
             }
             stack.extend(self.reading_children(el, &anchored).into_iter().rev());
         }
-        order
+        (order, before)
+    }
+
+    /// The elements under `root` it exposes, in reading order, that pass
+    /// `keep`.
+    pub(crate) fn exposed_in_order(&self, root: El, keep: impl Fn(El, &Node) -> bool) -> Vec<El> {
+        let mut out = Vec::new();
+        let mut stack = alloc::vec![root];
+        while let Some(el) = stack.pop() {
+            let Some(data) = self.data(el) else { continue };
+            if !Self::exposed(data) {
+                continue;
+            }
+            if keep(el, data) {
+                out.push(el);
+            }
+            stack.extend(self.reading_children(el, &[]).into_iter().rev());
+        }
+        out
+    }
+
+    /// Whether `el` is a landmark ([`Role::is_landmark`](crate::a11y::Role::is_landmark)):
+    /// a region only when named.
+    pub(crate) fn is_landmark(data: &Node) -> bool {
+        let Some(s) = data.extra().and_then(|extra| extra.semantics.as_deref()) else { return false };
+        s.role.is_some_and(|role| role.is_landmark() && (role != crate::a11y::Role::Region || s.label.as_ref().is_some_and(|l| !l.as_str().is_empty())))
+    }
+
+    /// The landmarks assistive technology reaches, in reading order: those
+    /// of the open modal alone while one is open.
+    pub(crate) fn landmarks(&self) -> Vec<El> {
+        self.exposed_in_order(self.top_modal().unwrap_or(self.body), |_, data| Self::is_landmark(data))
+    }
+
+    /// Focus came to `el`: each landmark around it remembers it.
+    pub(crate) fn remember_in_landmarks(&mut self, el: El) {
+        // A landmark F6 focused is where focus is, not where it was in
+        // the landmarks around it.
+        if self.data(el).is_some_and(Self::is_landmark) { return; }
+        let around: Vec<El> = self.path(el).into_iter().filter(|&at| at != el && self.data(at).is_some_and(Self::is_landmark)).collect();
+        let live = |graph: &Self, at: El| graph.data(at).is_some();
+        self.focus.landmark_last.retain(|&(landmark, _)| !around.contains(&landmark));
+        let gone: Vec<(El, El)> = self.focus.landmark_last.iter().copied().filter(|&(landmark, last)| !live(self, landmark) || !live(self, last)).collect();
+        self.focus.landmark_last.retain(|entry| !gone.contains(entry));
+        self.focus.landmark_last.extend(around.into_iter().map(|landmark| (landmark, el)));
     }
 
     /// `el` is going (removed or turned inert): focus inside an overlay

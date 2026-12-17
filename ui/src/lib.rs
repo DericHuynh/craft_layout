@@ -288,6 +288,7 @@ mod graph;
 #[doc(hidden)]
 pub use graph::__element_census;
 pub mod events;
+pub mod focus;
 pub(crate) mod paint;
 mod held;
 pub mod tasks;

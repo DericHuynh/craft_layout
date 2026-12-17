@@ -81,7 +81,8 @@ pub fn pixel_scale(scale: f32) {
 }
 
 /// `kind`: 0 move, 1 down, 2 up, 3 leave, 4 move with no button held
-/// (which releases a press the window never saw end).
+/// (which releases a press the window never saw end), 5 cancel (the
+/// browser took the press away).
 pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) {
     let (button, modifiers) = (button(button_code), modifiers(modifier_bits));
     with_app(|app| match kind {
@@ -89,6 +90,7 @@ pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) 
         1 => app.pointer_down(x, y, button, modifiers),
         3 => app.pointer_leave(),
         4 => app.pointer_move_held(x, y, false, modifiers),
+        5 => app.pointer_cancel(),
         _ => app.pointer_up(x, y, button, modifiers),
     });
 }
@@ -104,9 +106,11 @@ pub fn wheel(x: f32, y: f32, dx: f32, dy: f32, modifier_bits: u32) {
 }
 
 /// A key went down: `code` is its wire code; unknown codes are ignored.
+/// Modifier bit 16 marks a held key's auto-repeat.
 pub fn key_down(code: u32, modifier_bits: u32) {
     if let Some(key) = key(code) {
-        with_app(|app| app.key_down(key, modifiers(modifier_bits)));
+        let repeat = modifier_bits & 16 != 0;
+        with_app(|app| if repeat { app.key_repeat(key, modifiers(modifier_bits)) } else { app.key_down(key, modifiers(modifier_bits)) });
     }
 }
 

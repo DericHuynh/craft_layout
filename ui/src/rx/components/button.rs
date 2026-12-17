@@ -60,6 +60,23 @@ pub struct Button<'b> {
     /// Where it was built (`Button::new`'s caller), for the inspector.
     made_at: &'static core::panic::Location<'static>,
     style: StyleRefinement,
+    more: More<'b>,
+}
+
+/// A button's rarer properties.
+#[derive(Default)]
+struct More<'b> {
+    /// A toggle button's state (`aria-pressed`).
+    pressed: Option<super::Prop<'b, bool>>,
+    /// The current item of its set (`aria-current`).
+    current: Option<super::Prop<'b, bool>>,
+    /// What a long press does, after how long, and how it is described.
+    long_press: Option<(f64, Box<dyn Fn(&mut Ui<'b>) + 'b>)>,
+    long_press_description: Option<crate::rx::Text>,
+    /// A press does not move focus to it.
+    keeps_focus: bool,
+    /// A press ends when the pointer leaves it.
+    cancel_on_exit: bool,
 }
 
 impl Styled for Button<'_> {
@@ -74,7 +91,7 @@ impl<'b> Button<'b> {
     pub fn new(label: impl Into<crate::rx::Text>) -> Self {
         let label = label.into();
         let tooltip = label.tooltip_part();
-        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: None, compact: false, disabled: None, selected: None, on_click: None, action: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
+        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: None, compact: false, disabled: None, selected: None, on_click: None, action: None, part: None, node_ref: None, id: None, style: StyleRefinement::default(), more: More::default() }
     }
     /// A button with no words yet: one whose label follows cells
     /// ([`label_with`](Self::label_with)), or an icon named by its
@@ -121,7 +138,28 @@ impl<'b> Button<'b> {
     /// At `size` (its subtree's [`ControlSize`](crate::env::ControlSize),
     /// else medium): its height, padding and text size.
     pub fn with_size(mut self, size: Size) -> Self { self.size = Some(size); self }
-    /// Selected while `f` holds (a toggle, the chosen option).
+    /// Pressed while `f` holds: a toggle button, on or off
+    /// (`aria-pressed`), drawn as selected while on.
+    pub fn pressed(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.more.pressed = Some(super::Prop::Rule(Box::new(f))); self }
+    /// The current item of its set while `f` holds (`aria-current="page"`):
+    /// the page shown, of a row of buttons that go to pages.
+    pub fn current(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.more.current = Some(super::Prop::Rule(Box::new(f))); self }
+    /// Runs `f` when it is pressed and held (the mouse's main button or a
+    /// finger) for [`LONG_PRESS_MS`](crate::events::LONG_PRESS_MS): a long
+    /// press, which then does not also click. Never from the keyboard.
+    pub fn on_long_press(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.more.long_press = Some((crate::events::LONG_PRESS_MS, Box::new(f))); self }
+    /// How long a press is held before it is a long press, in milliseconds.
+    pub fn long_press_threshold(mut self, ms: f64) -> Self { if let Some((t, _)) = &mut self.more.long_press { *t = ms; } self }
+    /// What assistive technology is told a long press does ("Long press
+    /// to open the menu"), while it has one and is enabled.
+    pub fn long_press_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.more.long_press_description = Some(text.into()); self }
+    /// A press on it leaves focus where it is (React Aria's
+    /// `preventFocusOnPress`); Tab still stops at it.
+    pub fn keeps_focus(mut self) -> Self { self.more.keeps_focus = true; self }
+    /// A press on it ends, without a click, when the pointer leaves it
+    /// (React Aria's `shouldCancelOnPointerExit`).
+    pub fn cancel_press_on_exit(mut self) -> Self { self.more.cancel_on_exit = true; self }
+    /// Selected while `f` holds (a toggle group's chosen button).
     pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     /// Runs `f` when it is clicked.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
@@ -146,7 +184,8 @@ impl<'b> Button<'b> {
 
 impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
-        let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style } = button;
+        let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = button;
+        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit } = more;
         crate::rx::view(move |cx| {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
@@ -157,7 +196,8 @@ impl<'b> From<Button<'b>> for View<'b> {
             let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
             // The states, shared by the style, assistive technology and the
             // click. Loading counts as disabled.
-            let (loading, disabled, selected) = (cx.flag(loading), cx.disabled_flag(disabled), cx.flag(selected));
+            let (loading, disabled, selected, pressed, current) = (cx.flag(loading), cx.disabled_flag(disabled), cx.flag(selected), cx.flag(pressed), cx.flag(current));
+            let toggle = pressed.0.is_some();
             let off = move |cx: &Ctx<'b>| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
             let mut root: Element<'b> = div()
                 .made_at(made_at)
@@ -168,11 +208,21 @@ impl<'b> From<Button<'b>> for View<'b> {
                 .style_with(move |cx, s| {
                     let mut s = s;
                     if off(cx) { s.refine(&when_disabled) }
-                    if selected.holds(cx) { s.refine(&when_selected) }
+                    if selected.holds(cx) || pressed.holds(cx) { s.refine(&when_selected) }
                     s
                 })
                 .state(State::Disabled, off)
                 .state(State::Selected, move |cx| selected.holds(cx));
+            if toggle { root = root.state(State::Checked, move |cx| pressed.holds(cx)); }
+            if current.0.is_some() { root = root.state(State::Current, move |cx| current.holds(cx)); }
+            if keeps_focus { root = root.keeps_focus_on_press(); }
+            if cancel_on_exit { root = root.cancel_press_on_exit(); }
+            if let Some((threshold, f)) = long_press {
+                root = root.on_long_press(threshold, move |cx| if !off(cx) { f(cx) });
+                if let Some(text) = long_press_description {
+                    root = root.aria_description_with(move |cx| if off(cx) { crate::rx::Text::default() } else { text.clone() });
+                }
+            }
             let icon_name = icon.as_ref().map(|g| g.label.clone());
             let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
             let spinning = loading.0.is_some();
@@ -228,7 +278,7 @@ impl<'b> From<Toggle<'b>> for View<'b> {
     fn from(t: Toggle<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
             let checked = cx.place(t.checked);
-            t.button.selected(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; })
+            t.button.pressed(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; })
         })
     }
 }

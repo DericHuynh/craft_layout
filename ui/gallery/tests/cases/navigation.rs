@@ -126,6 +126,16 @@ mod link {
             s("click:Read the docs", "Follow the link").check(C::text("#Ids::Value", "Opened")),
         ]);
     }
+
+    /// RAC Link: should support focus ring
+    #[test]
+    fn the_keyboard_rings_it() {
+        play(Story::Link, vec![
+            s("click:@Read the docs", "Click it: focused, no ring").check(C::focused("@Read the docs")).check(C::ring("@Read the docs", false)),
+            s("key:shift-Tab", "Leave it by the keyboard"),
+            s("key:Tab", "Come back: a ring").check(C::focused("@Read the docs")).check(C::ring("@Read the docs", true)),
+        ]);
+    }
 }
 
 mod menu_bar {
@@ -373,6 +383,178 @@ mod settings {
             s("click:#Ids::Subject / Part::Search", "Put the caret in the search"),
             s("type:night", "Search a keyword: its page shows only what matches").check(C::shows("@Dark mode")).check(C::hides("@Tight spacing")).check(C::text("#Ids::Value", "Page 2")),
             s("key:Escape", "Escape clears it").check(C::shows("@Tight spacing")),
+        ]);
+    }
+}
+
+mod landmarks {
+    //! React Aria's landmark manager: F6, Shift+F6 and Alt+F6 between the
+    //! page's landmarks.
+    use super::*;
+
+    /// RA LandmarkManager: can tab into a landmark region; can shift+tab
+    /// into a landmark region
+    #[test]
+    fn tab_goes_into_landmarks() {
+        play(Story::Landmarks, vec![
+            see("A navigation and a main landmark, named").check(C::aria("navigation \"Site\"")).check(C::aria("main \"Content\"")).check(C::aria("region \"Details\"")),
+            s("click:@First name", "Into the field in the main landmark").check(C::focused("@First name")),
+            s("key:shift-Tab", "Shift+Tab goes back into the navigation").check(C::focused("@Contact")),
+            s("key:Tab", "Tab goes on into the main landmark").check(C::focused("@First name")),
+        ]);
+    }
+
+    /// RA LandmarkManager: can F6 to a landmark region; can F6 to the next
+    /// landmark region; can F6 to a nested landmark region that is last;
+    /// landmark navigation forward wraps; can shift+F6 to a landmark
+    /// region; can shift+F6 to the previous landmark region; landmark
+    /// navigation backward wraps
+    #[test]
+    fn f6_moves_between_landmarks() {
+        play(Story::Landmarks, vec![
+            s("key:F6", "F6 goes to the first landmark").check(C::focused("@Site")),
+            s("key:F6", "Then the main one").check(C::focused("@Content")),
+            s("key:F6", "Then the one inside it").check(C::focused("@Details")),
+            s("key:F6", "From the last, round to the first").check(C::focused("@Site")),
+            s("key:shift-F6", "Shift+F6 goes back, round to the last").check(C::focused("@Details")),
+            s("key:shift-F6", "And back again").check(C::focused("@Content")),
+            s("key:Tab", "Tab goes on into the landmark's content").check(C::focused("@First name")),
+        ]);
+    }
+
+    /// RA LandmarkManager: F6 should focus the last focused element in a
+    /// landmark region; components that already handle focus management,
+    /// should handle focus themselves
+    #[test]
+    fn f6_returns_to_where_focus_was() {
+        play(Story::Landmarks, vec![
+            s("key:F6", "To the navigation").check(C::focused("@Site")),
+            s("key:Tab", "Into it").check(C::focused("@Home")),
+            s("key:Tab", "On to About").check(C::focused("@About")),
+            s("click:Team", "Choose a plan in the main landmark").check(C::focused("@Team")),
+            s("key:Down", "The arrow moves the choice on").check(C::focused("@Enterprise")),
+            s("key:shift-F6", "Shift+F6 goes back to the navigation, where focus was").check(C::focused("@About")),
+            s("key:F6", "F6 comes back to the plan chosen last").check(C::focused("@Enterprise")),
+        ]);
+    }
+
+    /// RA LandmarkManager: can F6 to a nested landmark region that is
+    /// first; Should navigate to a landmark that has been added as a parent
+    /// to an existing landmark
+    #[test]
+    fn a_landmark_around_another() {
+        play(Story::Landmarks, vec![
+            s("click:#Arg::Search", "Put the navigation in a search landmark").check(C::aria("search \"Find\"")),
+            s("key:F6", "F6 goes to the outer one first").check(C::focused("@Find")),
+            s("key:F6", "Then the navigation in it").check(C::focused("@Site")),
+            s("key:F6", "Then the main one").check(C::focused("@Content")),
+        ]);
+    }
+
+    /// RA LandmarkManager: goes in dom order with two nested landmarks;
+    /// Should navigate to a landmark that has been added to the DOM; added
+    /// as a child to an existing landmark; Should not navigate to a
+    /// landmark that has been removed from the DOM
+    #[test]
+    fn landmarks_that_come_and_go() {
+        play(Story::Landmarks, [
+            vec![
+                s("click:#Arg::Aside", "Add a landmark inside the main one").check(C::aria("complementary \"Related\"")),
+                s("key:shift-F6", "From its switch, Shift+F6 goes to the last landmark: the new one").check(C::focused("@Related")),
+                s("key:shift-F6", "Before it, the other inside the main one").check(C::focused("@Details")),
+                s("key:shift-F6", "Then the main one").check(C::focused("@Content")),
+                s("click:#Arg::Aside", "Take it away again"),
+                s("key:shift-F6", "Shift+F6 from its switch goes to Details: the other is gone").check(C::focused("@Details")),
+            ],
+            code_says(&["focus::landmark"]),
+        ].concat());
+    }
+
+    /// RA LandmarkManager: can alt+F6 to main landmark; alt+F6 does nothing
+    /// if no main landmark
+    #[test]
+    fn alt_f6_goes_to_the_main_landmark() {
+        play(Story::Landmarks, vec![
+            s("click:@Home", "Focus the navigation's first link").check(C::focused("@Home")),
+            s("key:alt-F6", "Alt+F6 goes to the main landmark").check(C::focused("@Content")),
+            s("click:#Arg::Main", "Make the content a plain region").check(C::aria("region \"Content\"")),
+            s("click:@Home", "Back to the first link"),
+            s("key:alt-F6", "Alt+F6 does nothing: there is no main landmark").check(C::focused("@Home")),
+        ]);
+    }
+
+    /// RA LandmarkManager: skips over aria-hidden landmarks; can F6 to a
+    /// landmark region when there is only one landmark
+    #[test]
+    fn behind_a_dialog_only_its_landmark_counts() {
+        play(Story::Landmarks, vec![
+            s("click:Open the dialog", "Open a dialog: what is behind is hidden"),
+            s("key:F6", "F6 stays in the one landmark in it, where focus is").check(C::focused("@Done")),
+            s("key:shift-F6", "So does Shift+F6").check(C::focused("@Done")),
+            s("key:Tab", "Tab in the dialog: to its close button").check(C::focused("@Close")),
+            s("key:F6", "F6 from there: to the dialog's landmark, where focus last was").check(C::focused("@Done")),
+        ]);
+    }
+
+    /// RA LandmarkManager: cannot focus landmark with mouse
+    #[test]
+    fn a_click_does_not_focus_a_landmark() {
+        play(Story::Landmarks, vec![
+            s("click:@Details", "Click in the details landmark, off its checkbox").check(C::unfocused("@Details")),
+        ]);
+    }
+
+    /// RA LandmarkManager: focuses the landmark again after toggling browser
+    /// tabs; after toggling browser windows; focus restores to previously
+    /// focused landmark after blur and F6
+    #[test]
+    fn the_landmark_keeps_focus_while_the_window_is_away() {
+        play(Story::Landmarks, vec![
+            s("key:F6", "F6 to the navigation").check(C::focused("@Site")),
+            s("deactivate", "Another tab comes in front"),
+            s("activate", "And goes: the navigation still has focus").check(C::focused("@Site")),
+            s("blur", "Focus leaves the page's elements").check(C::unfocused("@Site")),
+            s("key:F6", "F6 goes to the navigation again").check(C::focused("@Site")),
+        ]);
+    }
+
+    /// RA LandmarkManager: updates the landmark if the label changes
+    #[test]
+    fn a_landmark_name_that_changes() {
+        play(Story::Landmarks, [
+            vec![
+                s("click:#Arg::Label", "Edit the navigation's name"),
+                s("key:shift-Home", "Select it"),
+                s("type:Pages", "Rename it").check(C::aria("navigation \"Pages\"")),
+            ],
+            code_says(&["aria_label(\"Pages\")"]),
+        ].concat());
+    }
+
+    /// RA LandmarkManager: Should allow 2+ landmarks with same role if they
+    /// are labelled; Should warn if 2+ landmarks with same role are used but
+    /// not labelled; Should warn if 2+ landmarks with same role and same
+    /// label
+    #[test]
+    fn landmarks_of_one_role_need_names_that_differ() {
+        play(Story::Landmarks, vec![
+            s("click:Named", "A second navigation, named Footer").check(C::aria("navigation \"Footer\"")).check(C::flagged("landmark-unique", false)),
+            s("click:Same name", "Named as the first: the audit flags it").check(C::flagged("landmark-unique", true)),
+            s("click:Unnamed", "Unnamed beside a named one: they differ").check(C::flagged("landmark-unique", false)),
+            s("click:#Arg::Label", "Edit the first's name"),
+            s("key:shift-Home", "Select it"),
+            s("key:Backspace", "Unname it: two unnamed navigations are flagged").check(C::flagged("landmark-unique", true)),
+        ]);
+    }
+
+    /// RA LandmarkController: should navigate forward; should navigate
+    /// backward; should focus main
+    #[test]
+    fn landmarks_from_the_app() {
+        play(Story::Landmarks, vec![
+            s("click:Next landmark", "The app moves on from its button, before the landmarks: the first").check(C::focused("@Site")),
+            s("click:Previous landmark", "Back from its button: round to the last").check(C::focused("@Details")),
+            s("click:Main landmark", "To the main landmark").check(C::focused("@Content")),
         ]);
     }
 }

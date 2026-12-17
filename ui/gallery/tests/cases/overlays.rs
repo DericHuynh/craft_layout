@@ -42,6 +42,27 @@ mod dialog {
             code_says(&[".centered()"]),
         ].concat());
     }
+
+    // React Aria's `FocusScope` with `contain`: a modal dialog keeps Tab
+    // inside it.
+
+    /// RA FocusScope: focus containment: should contain focus within the
+    /// scope (Shift+Tab wraps back); should work with nested elements;
+    /// should do nothing if a modifier key is pressed
+    #[test]
+    fn tab_stays_in_the_dialog() {
+        play(Story::Dialog, vec![
+            s("click:Edit profile", "Open the dialog").check(C::focused("@Display name")),
+            s("key:alt-Tab", "Alt+Tab: focus stays").check(C::focused("@Display name")),
+            s("key:Tab", "Tab goes on, into the footer's row").check(C::focused("@Cancel")),
+            s("key:Tab", "And on along it").check(C::focused("@Save")),
+            s("key:shift-Tab", "Shift+Tab goes back").check(C::focused("@Cancel")),
+            s("key:shift-Tab", "To the name").check(C::focused("@Display name")),
+            s("key:shift-Tab", "Back to the close button, top right, first in reading order").check(C::focused("@Close")),
+            s("key:shift-Tab", "From the first, Shift+Tab wraps to the dialog's last").check(C::focused("@Save")),
+            s("key:Tab", "And Tab from the last wraps to the first").check(C::focused("@Close")),
+        ]);
+    }
 }
 
 mod alert_dialog {
@@ -79,6 +100,17 @@ mod alert_dialog {
             code_says(&[".ok_text(\"Delete\")\n"]),
         ].concat());
     }
+
+    /// RA useInteractOutside: disable interact outside events: does not
+    /// handle touch events if disabled
+    #[test]
+    fn a_touch_outside_does_nothing() {
+        play(Story::AlertDialog, vec![
+            s("click:Delete project", "Ask to delete").check(C::shows("Delete this project?")),
+            s("tap:4,4", "Tap outside it, in the corner: it stays open").check(C::shows("Delete this project?")),
+            s("click:4,4", "Nor does a click there close it").check(C::shows("Delete this project?")),
+        ]);
+    }
 }
 
 mod popover {
@@ -93,6 +125,36 @@ mod popover {
             s("key:Escape", "Escape closes it").check(C::hides("Only unread")).check(C::text("#Ids::Value", "on")),
         ]);
     }
+
+    // React Aria's `useInteractOutside`: what closes an overlay from
+    // outside it, and what does not.
+
+    /// RA useInteractOutside: should not fire interact outside if there is
+    /// a pointer up (mouse up) event without a pointer down first
+    #[test]
+    fn a_press_from_inside_let_go_outside_keeps_it_open() {
+        play(Story::Popover, vec![
+            s("click:Filters", "Open it").check(C::shows("Only unread")),
+            s("press:Only unread", "Press inside it and hold"),
+            s("hover:#Ids::CodeTab", "Move out of it"),
+            s("release", "Let go outside: it stays open").check(C::shows("Only unread")),
+            s("click:#Ids::CodeTab", "A press that starts outside closes it").check(C::hides("Only unread")),
+        ]);
+    }
+
+    /// RA useInteractOutside: touch events: should fire interact outside
+    /// events; should not fire interact outside if there is a touch end
+    /// event without a touch start first
+    #[test]
+    fn a_touch_outside_closes_it() {
+        play(Story::Popover, vec![
+            s("tap:Filters", "Open it with a tap").check(C::shows("Only unread")),
+            s("touch-hold:Only unread", "A finger down inside it"),
+            s("lift-near:#Ids::CodeTab", "Lifted outside: it stays open").check(C::shows("Only unread")),
+            s("tap:#Ids::CodeTab", "A tap outside closes it").check(C::hides("Only unread")),
+        ]);
+    }
+
 }
 
 mod tooltip {

@@ -6,13 +6,13 @@ rac/RadioGroup.test.js::%s [each] > should support render props	n/a	class names,
 rac/RadioGroup.test.js::%s [each] > should support Radio render props	n/a	class names, DOM props, render functions, render props and slots
 rac/RadioGroup.test.js::%s [each] > should support slot	n/a	class names, DOM props, render functions, render props and slots
 rac/RadioGroup.test.js::%s [each] > should support hover	n/a	hover render-state data attribute
-rac/RadioGroup.test.js::%s [each] > should support focus ring	gap	untested: the keyboard-focused radio shows a focus ring, a pointer-focused one does not
+rac/RadioGroup.test.js::%s [each] > should support focus ring	ported	gallery/tests/cases/inputs.rs::the_keyboard_rings_the_chosen_one
 rac/RadioGroup.test.js::%s [each] > should support press state	n/a	press render-state data attributes
 rac/RadioGroup.test.js::%s [each] > should support press state with keyboard	n/a	press render-state data attributes
 rac/RadioGroup.test.js::%s [each] > should support disabled state on radio	ported	tests/kit.rs::checked_and_disabled_radios_are_inert
 rac/RadioGroup.test.js::%s [each] > should support disabled state on group	ported	tests/kit.rs::a_disabled_group_does_not_change
 rac/RadioGroup.test.js::%s [each] > should support selected state	ported	tests/kit.rs::a_group_chooses_one_and_moves_with_the_arrows
-rac/RadioGroup.test.js::%s [each] > should support repeat keydown events when holding an arrow key	gap	untested: holding an arrow key keeps moving through a radio group
+rac/RadioGroup.test.js::%s [each] > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::a_held_arrow_goes_on
 rac/RadioGroup.test.js::%s [each] > should notify an ancestor form onChange when a radio is clicked	n/a	HTML form change events
 rac/RadioGroup.test.js::%s [each] > should notify an ancestor form onChange when the selection moves with arrow keys	n/a	HTML form change events
 rac/RadioGroup.test.js::%s [each] > should not change the selection with arrow keys when read only	gap	missing: a read-only radio group (arrows move focus but do not change the choice)

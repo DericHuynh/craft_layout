@@ -160,6 +160,28 @@ pub enum Input<'a> {
     },
     /// The press held lifts where the pointer is.
     Release,
+    /// The mouse's main button going down on the element at a target, and
+    /// held until a [`Release`](Input::Release) (moves meanwhile with
+    /// `hover:`).
+    Hold(Target<'a>),
+    /// A finger going down on the element at a target, and resting there
+    /// until a [`Release`](Input::Release).
+    TouchHold(Target<'a>),
+    /// The press held lifts just below the element at a target (four
+    /// pixels past its bottom edge), without moving there first: a
+    /// fingertip's contact that lands off its edge.
+    LiftNear(Target<'a>),
+    /// The host takes the press held away (`pointercancel`): it ends
+    /// without a click.
+    Cancel,
+    /// A key held down repeating, with modifiers held.
+    Repeat(Key, Modifiers),
+    /// The window is deactivated (`false`: another tab or window is
+    /// in front) or activated again.
+    Window(bool),
+    /// Focus leaves the app's elements (the page's own `blur()`): nothing
+    /// has it.
+    Blur,
     /// Files dropped on the element at a target, at its `edge`.
     DropOn(Target<'a>, Edge, Vec<String>),
 }
@@ -261,7 +283,11 @@ impl<'a> Input<'a> {
     ///   `move`, `end`, `cancel`); `compose:TEXT`, `commit:TEXT`,
     ///   `paste:TEXT`; `drop:X,Y:PATH|PATH`;
 /// - a finger's at a target: `tap:TARGET`, `long-press:TARGET`,
-///   `touch-drag:TARGET:DX,DY`;
+///   `touch-drag:TARGET:DX,DY`, `touch-hold:TARGET` (resting until
+///   `release`); the mouse's held: `press:TARGET`; the press held lifted
+///   off a target's edge, `lift-near:TARGET`, or taken away, `cancel`;
+/// - `key-repeat:NAME`, a held key repeating; `deactivate` and `activate`,
+///   the window; `blur`, focus leaving the app;
 /// - a drag between targets: `drag:FROM -> TO`, `TO @top` or `TO @bottom`
 ///   for its edge, `long-press-drag:FROM -> TO` by a finger, `drag-hold:FROM -> TO`
 ///   held until `release`; files dropped on one: `drop-on:PATH|PATH -> TO`;
@@ -270,16 +296,23 @@ impl<'a> Input<'a> {
     pub fn parse(text: &'a str) -> Result<Self, String> {
         if text == "leave" { return Ok(Input::PointerLeave); }
         if text == "release" { return Ok(Input::Release); }
+        if text == "cancel" { return Ok(Input::Cancel); }
+        if text == "blur" { return Ok(Input::Blur); }
+        if text == "deactivate" { return Ok(Input::Window(false)); }
+        if text == "activate" { return Ok(Input::Window(true)); }
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
         Ok(match verb {
             "click" => Input::Click(target(rest)),
             "right-click" => Input::RightClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
             "type" => Input::Type(Cow::Borrowed(rest)),
-            "key" => {
+            "key" | "key-repeat" => {
                 let (key, modifiers) = key(rest).ok_or_else(|| format!("unknown key {rest:?}"))?;
-                Input::Press(key, modifiers)
+                if verb == "key" { Input::Press(key, modifiers) } else { Input::Repeat(key, modifiers) }
             }
+            "press" => Input::Hold(target(rest)),
+            "touch-hold" => Input::TouchHold(target(rest)),
+            "lift-near" => Input::LiftNear(target(rest)),
             "scroll" => {
                 let (at, dy) = rest.rsplit_once(':').ok_or("scroll:TARGET:PIXELS")?;
                 Input::Scroll(target(at), dy.parse().map_err(|_| "scroll pixels must be a number")?)
@@ -461,8 +494,8 @@ impl fmt::Display for Input<'_> {
                 f.write_str("hover:")?;
                 target(f, at)
             }
-            Input::Press(key, modifiers) => {
-                f.write_str("key:")?;
+            Input::Press(key, modifiers) | Input::Repeat(key, modifiers) => {
+                f.write_str(if matches!(self, Input::Repeat(..)) { "key-repeat:" } else { "key:" })?;
                 for (held, name) in [(modifiers.platform, "cmd-"), (modifiers.control, "ctrl-"), (modifiers.alt, "alt-"), (modifiers.shift, "shift-")] {
                     if held {
                         f.write_str(name)?;
@@ -520,6 +553,12 @@ impl fmt::Display for Input<'_> {
                 edge_name(f, *edge)
             }
             Input::Release => f.write_str("release"),
+            Input::Hold(at) => { f.write_str("press:")?; target(f, at) }
+            Input::TouchHold(at) => { f.write_str("touch-hold:")?; target(f, at) }
+            Input::LiftNear(at) => { f.write_str("lift-near:")?; target(f, at) }
+            Input::Cancel => f.write_str("cancel"),
+            Input::Window(active) => f.write_str(if *active { "activate" } else { "deactivate" }),
+            Input::Blur => f.write_str("blur"),
             Input::DropOn(to, edge, paths) => {
                 write!(f, "drop-on:{} -> ", paths.join("|"))?;
                 target(f, to)?;
@@ -563,7 +602,7 @@ mod tests {
 
     #[test]
     fn inputs_read_and_write_their_text_form() {
-        for text in ["click:#Page::Tasks", "hover:Save", "click:12,30", "key:shift-Tab", "key:F2", "key:ctrl-s", "type:Hello", "scroll:#Ids::List:400", "wait:250", "resize:800x600", "right-click:5,6"] {
+        for text in ["press:Save", "touch-hold:Save", "lift-near:Save", "cancel", "key-repeat:Down", "deactivate", "activate", "blur", "click:#Page::Tasks", "hover:Save", "click:12,30", "key:shift-Tab", "key:F2", "key:ctrl-s", "type:Hello", "scroll:#Ids::List:400", "wait:250", "resize:800x600", "right-click:5,6"] {
             let input = Input::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
             assert_eq!(input.to_string(), text, "{input:?}");
         }

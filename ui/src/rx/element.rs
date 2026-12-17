@@ -284,6 +284,8 @@ pub(crate) struct Semantics<'b> {
     pub(crate) value: Option<Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>>,
     /// Its value as text, for assistive technology.
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
+    /// Its description, following cells (`aria_description_with`).
+    pub(crate) description_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
     pub(crate) label_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its place in its set and the set's size, following cells
@@ -778,6 +780,12 @@ impl<'b> Element<'b> {
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).
     pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into().into_words()); self }
+    /// Its description following cells (empty: none): a hint that comes
+    /// and goes, a long press's that holds only while it is enabled.
+    pub fn aria_description_with<T: Into<super::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
+        self.semantics_part().description_rule = Some(Box::new(move |cx| f(cx).into()));
+        self
+    }
     /// What kind of thing it is, in words, where its role does not say
     /// enough (`aria-roledescription`): a drop indicator's "drop indicator".
     pub fn aria_role_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().role_description = Some(text.into().into_words()); self }
@@ -928,6 +936,40 @@ impl<'b> Element<'b> {
     }
     /// Takes keyboard focus (Tab stops at it).
     pub fn focusable(mut self) -> Self { self.focusable = true; self }
+    /// A press on it ends without a click when the pointer leaves it, as
+    /// React Aria's `shouldCancelOnPointerExit`: coming back does not
+    /// press it again. Without it, a press shows as pressed only while the
+    /// pointer is over it, and clicks if released there.
+    pub fn cancel_press_on_exit(self) -> Self { self.bind(|h, _| h.cancel_on_exit = true) }
+    /// A pointer press on it leaves focus where it is (React Aria's
+    /// `preventFocusOnPress`): a toolbar's button that acts on the field
+    /// being edited. The keyboard still focuses it.
+    pub fn keeps_focus_on_press(self) -> Self { self.bind(|h, _| h.keeps_focus = true) }
+    /// The group a focus manager moves in ([`crate::focus::next`] and the
+    /// rest, from inside it): React Aria's `FocusScope` with its
+    /// `useFocusManager`. It changes nothing else about focus.
+    pub fn focus_group(self) -> Self { self.bind(|h, _| h.focus_group = true) }
+    /// Runs `f` when a press on it (the mouse's main button or a finger)
+    /// is held `threshold_ms` without leaving it or being let go: a long
+    /// press. The press then clicks nothing. A keyboard never makes one.
+    pub fn on_long_press(self, threshold_ms: f64, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        let f = alloc::rc::Rc::new(f);
+        let held = alloc::rc::Rc::new(core::cell::Cell::new(None::<u64>));
+        let (on_leave, on_up) = (held.clone(), held.clone());
+        self.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| {
+            let press = crate::events::current_press();
+            held.set(press);
+            let (held, f) = (held.clone(), f.clone());
+            cx.task(crate::tasks::sleep(threshold_ms), move |cx, ()| {
+                if press.is_none() || held.get() != press || crate::events::current_press() != press { return; }
+                held.set(None);
+                crate::events::press_dragged();
+                f(cx);
+            });
+        })
+        .on(crate::rx::Hover, move |_, &over| if !over { on_leave.set(None) })
+        .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |_, _| on_up.set(None))
+    }
     /// Style that follows cells: `f` gets the style so far and returns it
     /// changed, and re-runs when what it reads changes.
     pub fn style_with(mut self, f: impl Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b) -> Self {

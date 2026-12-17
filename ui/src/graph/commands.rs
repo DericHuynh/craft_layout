@@ -52,6 +52,8 @@ pub(crate) enum Attr {
     Label(ElementText, Option<crate::name::NameId>),
     /// The value as text, for assistive technology.
     ValueText(ElementText),
+    /// Its description (`aria-description`); empty: none.
+    Description(ElementText),
     /// A range's value, minimum and maximum, for assistive technology.
     Value(Option<[f32; 3]>),
     /// Its place in its set and the set's size, for assistive technology.
@@ -163,6 +165,11 @@ impl Graph<'_> {
                     // Read aloud, not shaped: the isolation marks go.
                     let text = if text.as_str().contains(['\u{2068}', '\u{2069}']) { ElementText::Owned(crate::strings::strip_isolates(text.as_str()).0) } else { text };
                     data.extra_mut().semantics.get_or_insert_with(Default::default).value_text = Some(text);
+                }
+            }
+            Attr::Description(text) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).description = (!text.as_str().is_empty()).then_some(text);
                 }
             }
             Attr::Inert(inert) => {

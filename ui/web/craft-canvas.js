@@ -392,7 +392,11 @@ export async function run(canvas, source, options = {}) {
     syncEditing();
   });
   canvas.addEventListener('pointercancel', (e) => {
-    if (touch(e) && e.isPrimary) k.craft_touch(3, ...point(e), e.timeStamp);
+    if (touch(e)) {
+      if (e.isPrimary) k.craft_touch(3, ...point(e), e.timeStamp);
+    } else {
+      k.craft_pointer(5, ...point(e), button(e), modifiers(e));
+    }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
@@ -409,7 +413,7 @@ export async function run(canvas, source, options = {}) {
       // A composition the input method left open (a phone keyboard
       // mid-word) is committed before the key acts, as in a native field.
       if (composing && finishComposition) finishComposition();
-      k.craft_key(named, modifiers(e));
+      k.craft_key(named, modifiers(e) | (e.repeat ? 16 : 0));
       openRequested();
       e.preventDefault();
     } else if ([...e.key].length === 1) {
@@ -1141,7 +1145,10 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     if (el.type === 'checkbox' && el.checked !== (node.checked === true)) el.checked = node.checked === true;
     if (el.type === 'checkbox' && el.indeterminate !== mixed) el.indeterminate = mixed;
     if (testId) attr(el, testId, node.key);
-    attr(el, 'aria-checked', node.checked === undefined ? undefined : String(node.checked));
+    // A button checked or not is a toggle button: pressed or not.
+    const toggle = node.role === 'button';
+    attr(el, 'aria-checked', node.checked === undefined || toggle ? undefined : String(node.checked));
+    attr(el, 'aria-pressed', node.checked === undefined || !toggle ? undefined : String(node.checked));
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
     attr(el, 'aria-expanded', node.expanded === undefined ? undefined : String(node.expanded));
     attr(el, 'aria-haspopup', node.hasPopup);
@@ -1167,6 +1174,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-sort', node.sort);
     // Loading its next page; a drop indicator says what it is.
     attr(el, 'aria-busy', node.busy ? 'true' : undefined);
+    attr(el, 'aria-current', node.current ? 'page' : undefined);
     attr(el, 'aria-roledescription', node.roleDescription);
     el._craftActive = node.activeDescendant;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;

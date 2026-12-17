@@ -328,3 +328,39 @@ fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![text_arg(title, Arg::Title)] }
 }
 
+
+pub(super) const FOCUS_GROUP: Spec = Spec {
+    group: Group::Layout, title: M::FocusGroupStory, name: "Focus group", key: "focus group scope manager arrow keys", icon: IconName::Keyboard, about: M::FocusGroupAbout,
+    parts: focus_group,
+};
+
+fn focus_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::focus::{self, Move};
+    let (wrap, tabbable, skip) = (cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::column().gap_2().items_start().focus_group()
+        .on(rx::KeyDown, move |cx, event| {
+            let accept = move |id: Option<craft_ui::name::Id>| id.and_then(|id| id.last::<Ids>()) != Some(Ids::Control);
+            let how = Move { wrap: cx[wrap], tabbable: cx[tabbable], accept: if cx[skip] { Some(&accept) } else { None } };
+            let moved = match event.key {
+                Key::Down => focus::next(how),
+                Key::Up => focus::previous(how),
+                Key::Home => focus::first(how),
+                Key::End => focus::last(how),
+                _ => return,
+            };
+            let _ = moved;
+            event.stop_propagation();
+        })
+        .child(Button::new(M::ItemOne))
+        .child(rx::column().gap_2().p_2().border_1().border_color(Sides::ALL, colors().border).rounded_md()
+            .child(Button::new(M::ItemTwo).id(Ids::Control))
+            // Focusable, but Tab passes it.
+            .child(rx::div().role(craft_ui::a11y::Role::Button).focusable().tab_stop(|_| false).px_3().py_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).text_sm().child(rx::label(M::ItemThree))))
+        .child(Button::new(M::ItemFour).disabled(|_| true))
+        .child(Button::new(M::ItemFive))
+        .into();
+    let code = cx.derive(move |cx| format!(
+        "column().focus_group()\n    .on(KeyDown, |cx, e| {{\n        let how = Move {{ wrap: {}, tabbable: {}, accept: {} }};\n        match e.key {{ Key::Down => focus::next(how), Key::Up => focus::previous(how),\n            Key::Home => focus::first(how), Key::End => focus::last(how), _ => return }};\n    }})\n    .child(one).child(column().child(two).child(three.tab_stop(|_| false)))\n    .child(four.disabled(|_| true)).child(five)",
+        cx[wrap], cx[tabbable], if cx[skip] { "Some(&|id| not_two(id))" } else { "None" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(wrap, Arg::Wrap), bool_arg(tabbable, Arg::Tabbable), bool_arg(skip, Arg::Skip)] }
+}

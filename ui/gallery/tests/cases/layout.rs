@@ -187,7 +187,7 @@ mod toolbar {
     #[test]
     fn arrow_keys_move_between_tools() {
         play(Story::Toolbar, vec![
-            s("click:@Bold", "Press a tool").check(C::selected("Bold")).check(C::focused("@Bold")),
+            s("click:@Bold", "Press a tool").check(C::says("Bold", "pressed")).check(C::focused("@Bold")),
             s("key:Right", "Right moves to the next").check(C::focused("@Italic")),
             s("key:Right", "And the next").check(C::focused("@Undo")),
             s("key:Enter", "Use it").check(C::text("#Ids::Value", "Undone")),
@@ -372,6 +372,90 @@ mod header {
                 s("type: (3)", "Change the title").check(C::shows("Inbox (3)")),
             ],
             code_says(&[".title(\"Inbox (3)\")"]),
+        ].concat());
+    }
+}
+
+mod focus_group {
+    //! React Aria's focus manager (`useFocusManager` in a `FocusScope`),
+    //! as `craft_ui::focus` moves.
+    use super::*;
+
+    /// RA FocusScope focus manager: should move focus forward; should move
+    /// focus forward but only to tabbable elements while accounting for
+    /// container elements within the scope (without tabbable); Focusable:
+    /// supports excludeFromTabOrder
+    #[test]
+    fn on_past_what_takes_no_focus() {
+        play(Story::FocusGroup, vec![
+            s("click:@One", "Start on One").check(C::focused("@One")),
+            s("key:Down", "On to Two, in a box of its own").check(C::focused("@Two")),
+            s("key:Down", "On to Three, left out of Tab's order but focusable").check(C::focused("@Three")).check(C::says("Three", "focusable")),
+            s("key:Down", "Past Four, which is disabled, to Five").check(C::focused("@Five")),
+            s("key:Down", "From the last, nowhere").check(C::focused("@Five")),
+            s("click:@Two", "Back to Two"),
+            s("key:Tab", "Tab passes Three and Four").check(C::focused("@Five")),
+        ]);
+    }
+
+    /// RA FocusScope focus manager: should move focus backward
+    #[test]
+    fn back() {
+        play(Story::FocusGroup, vec![
+            s("click:@Five", "Start on Five"),
+            s("key:Up", "Back past Four to Three").check(C::focused("@Three")),
+            s("key:Up", "To Two").check(C::focused("@Two")),
+            s("key:Up", "To One").check(C::focused("@One")),
+            s("key:Up", "From the first, nowhere").check(C::focused("@One")),
+            s("key:End", "End goes to the last").check(C::focused("@Five")),
+            s("key:Home", "Home to the first").check(C::focused("@One")),
+        ]);
+    }
+
+    /// RA FocusScope focus manager: should move focus forward and wrap
+    /// around; should move focus backward and wrap around
+    #[test]
+    fn round() {
+        play(Story::FocusGroup, [
+            vec![
+                s("click:#Arg::Wrap", "Go round at the ends").check(C::checked("#Arg::Wrap", true)),
+                s("click:@Five", "Start on Five"),
+                s("key:Down", "Down goes round to One").check(C::focused("@One")),
+                s("key:Up", "Up goes round to Five").check(C::focused("@Five")),
+            ],
+            code_says(&["wrap: true"]),
+        ].concat());
+    }
+
+    /// RA FocusScope focus manager: should move focus forward but only to
+    /// tabbable elements; backward but only to tabbable elements; both
+    /// while accounting for container elements within the scope
+    #[test]
+    fn tab_stops_only() {
+        play(Story::FocusGroup, [
+            vec![
+                s("click:#Arg::Tabbable", "Move to Tab stops only").check(C::checked("#Arg::Tabbable", true)),
+                s("click:@Two", "Start on Two, in its box"),
+                s("key:Down", "Down passes Three, out of Tab's order").check(C::focused("@Five")),
+                s("key:Up", "Up passes it too").check(C::focused("@Two")),
+                s("key:Up", "Out of the box to One").check(C::focused("@One")),
+            ],
+            code_says(&["tabbable: true"]),
+        ].concat());
+    }
+
+    /// RA FocusScope focus manager: should move focus forward and allow
+    /// users to skip certain elements; backward too
+    #[test]
+    fn skip_what_the_filter_turns_away() {
+        play(Story::FocusGroup, [
+            vec![
+                s("click:#Arg::Skip", "Turn Two away").check(C::checked("#Arg::Skip", true)),
+                s("click:@One", "Start on One"),
+                s("key:Down", "Down passes Two").check(C::focused("@Three")),
+                s("key:Up", "Up passes it too").check(C::focused("@One")),
+            ],
+            code_says(&["accept: Some("]),
         ].concat());
     }
 }

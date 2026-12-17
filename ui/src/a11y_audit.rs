@@ -50,11 +50,14 @@ pub enum Rule {
     FocusOrder,
     /// Text below WCAG 2 AA contrast (4.5, or 3 for large text).
     ColorContrast,
+    /// Landmarks of one role that a name does not tell apart: two
+    /// navigations unnamed, or named alike.
+    LandmarkUnique,
 }
 
 impl Rule {
     /// Every rule, in the order SARIF lists them.
-    pub const ALL: [Rule; 12] = [
+    pub const ALL: [Rule; 13] = [
         Rule::ButtonName,
         Rule::LinkName,
         Rule::Label,
@@ -67,6 +70,7 @@ impl Rule {
         Rule::FocusRole,
         Rule::FocusOrder,
         Rule::ColorContrast,
+        Rule::LandmarkUnique,
     ];
 
     /// Its id: axe-core's where axe has the rule.
@@ -84,6 +88,7 @@ impl Rule {
             Rule::FocusRole => "focus-order-semantics",
             Rule::FocusOrder => "focus-order",
             Rule::ColorContrast => "color-contrast",
+            Rule::LandmarkUnique => "landmark-unique",
         }
     }
 
@@ -102,6 +107,7 @@ impl Rule {
             Rule::FocusRole => "Elements that take focus must have a control's role",
             Rule::FocusOrder => "Tab must move through controls in reading order",
             Rule::ColorContrast => "Text must meet WCAG 2 AA contrast (4.5:1, or 3:1 when large)",
+            Rule::LandmarkUnique => "Landmarks of one role must have names that tell them apart",
         }
     }
 
@@ -112,7 +118,7 @@ impl Rule {
             Rule::Label => &["accessibility", "wcag2a", "wcag412", "wcag131"],
             Rule::ProgressBarName | Rule::ImageAlt => &["accessibility", "wcag2a", "wcag111"],
             Rule::KeyboardFocus => &["accessibility", "wcag2a", "wcag211"],
-            Rule::FocusRole | Rule::DialogName => &["accessibility", "best-practice"],
+            Rule::FocusRole | Rule::DialogName | Rule::LandmarkUnique => &["accessibility", "best-practice"],
             Rule::FocusOrder => &["accessibility", "wcag2a", "wcag243"],
             Rule::ColorContrast => &["accessibility", "wcag2aa", "wcag143"],
         }
@@ -230,6 +236,16 @@ pub fn tree(nodes: &[A11yNode]) -> Vec<Finding> {
         }
         if tab_stop(node) && matches!(node.role, Role::Presentation | Role::Group | Role::Text) {
             out.push(Finding::of(Rule::FocusRole, alloc::format!("{} takes focus but has no control's role", describe(node)), node));
+        }
+    }
+    // Landmarks of a role are told apart by their names (a region is one
+    // only when named).
+    let landmarks: Vec<&A11yNode> = nodes.iter().filter(|n| n.role.is_landmark() && (n.role != Role::Region || !n.name.trim().is_empty())).collect();
+    for node in &landmarks {
+        let alike = landmarks.iter().filter(|m| m.role.aria() == node.role.aria() && m.name.trim() == node.name.trim()).count();
+        if alike > 1 {
+            let named = if node.name.trim().is_empty() { String::from("no name") } else { alloc::format!("the name {:?}", node.name.trim()) };
+            out.push(Finding::of(Rule::LandmarkUnique, alloc::format!("{alike} {} landmarks have {named}", node.role.aria()), node));
         }
     }
     let stops: Vec<&A11yNode> = nodes.iter().filter(|n| tab_stop(n)).collect();

@@ -524,6 +524,12 @@ impl WebApp {
     /// A key went down, with modifiers held.
     pub fn key_down(&mut self, key: Key, modifiers: Modifiers) { self.device(Input::Press(key, modifiers)) }
 
+    /// A key held down repeated, with modifiers held.
+    pub fn key_repeat(&mut self, key: Key, modifiers: Modifiers) { self.device(Input::Repeat(key, modifiers)) }
+
+    /// The browser took the press held away (`pointercancel`).
+    pub fn pointer_cancel(&mut self) { self.device(Input::Cancel) }
+
     /// Text typed into the focused element.
     pub fn type_text(&mut self, text: &str) { self.device(Input::Type(text.into())) }
 

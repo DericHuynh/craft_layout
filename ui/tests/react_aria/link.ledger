@@ -12,7 +12,7 @@ rac/Link.test.js::Link > should support custom render function without href	n/a	
 rac/Link.test.js::Link > should support slot	n/a	class names, DOM props, render functions and slots
 rac/Link.test.js::Link > should render a link with <a> element	n/a	DOM element choice
 rac/Link.test.js::Link > should support hover	n/a	hover render-state data attribute
-rac/Link.test.js::Link > should support focus ring	gap	untested: a keyboard-focused link shows a focus ring, a pointer-focused one does not
+rac/Link.test.js::Link > should support focus ring	ported	gallery/tests/cases/navigation.rs::the_keyboard_rings_it
 rac/Link.test.js::Link > should support press state	n/a	press render-state data attributes
 rac/Link.test.js::Link > should support disabled state	gap	missing: a disabled link (exposed disabled, out of the tab order, does not navigate); craft_ui's Link has no disabled state
 rac/Link.test.js::Link > should work with RouterProvider	ported	tests/kit.rs::pointer_runs_injected_open_strategy_and_activation_once

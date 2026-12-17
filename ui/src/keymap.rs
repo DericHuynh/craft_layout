@@ -73,13 +73,19 @@ pub enum KitAction {
     DeleteToLineStart,
     /// In a text field, delete on to the end of the line (Command-Delete).
     DeleteToLineEnd,
+    /// Move focus to the next landmark (F6).
+    NextLandmark,
+    /// Move focus to the previous landmark (Shift-F6).
+    PreviousLandmark,
+    /// Move focus to the main landmark (Alt-F6).
+    MainLandmark,
 }
 
 impl Action for KitAction {}
 
 /// A keystroke: a key and the modifiers held. `primary` is Command on
 /// macOS and Control elsewhere, so one binding serves both.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Shortcut {
     key: Key,
     primary: bool,
@@ -87,6 +93,8 @@ pub struct Shortcut {
     alt: bool,
     control: bool,
     command: bool,
+    /// It runs again while its key is held (auto-repeat).
+    repeats: bool,
 }
 
 /// Why text is not a shortcut.
@@ -99,10 +107,26 @@ pub enum ShortcutError {
     Key,
 }
 
+/// Shortcuts are equal when they are the same keystroke, whether or not
+/// they repeat.
+impl PartialEq for Shortcut {
+    fn eq(&self, other: &Self) -> bool {
+        (self.key, self.primary, self.shift, self.alt, self.control, self.command) == (other.key, other.primary, other.shift, other.alt, other.control, other.command)
+    }
+}
+
+impl Eq for Shortcut {}
+
+impl core::hash::Hash for Shortcut {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        (self.key, self.primary, self.shift, self.alt, self.control, self.command).hash(state);
+    }
+}
+
 impl Shortcut {
     /// `key` alone.
     pub const fn new(key: Key) -> Self {
-        Shortcut { key, primary: false, shift: false, alt: false, control: false, command: false }
+        Shortcut { key, primary: false, shift: false, alt: false, control: false, command: false, repeats: false }
     }
 
     /// `key` with the primary modifier (Command on macOS, Control elsewhere).
@@ -133,6 +157,16 @@ impl Shortcut {
         self.command = true;
         self
     }
+
+    /// Runs again while its key is held, at the keyboard's repeat rate (a
+    /// zoom, a step). Without it a held key runs it once.
+    pub const fn repeating(mut self) -> Self {
+        self.repeats = true;
+        self
+    }
+
+    /// Whether it runs again while its key is held ([`repeating`](Self::repeating)).
+    pub const fn repeats(&self) -> bool { self.repeats }
 
     /// The key pressed, without its modifiers.
     pub const fn key(&self) -> &Key {
@@ -406,7 +440,9 @@ struct Keymap {
 impl Keymap {
     fn kit() -> Self {
         let mut bindings = Vec::new();
-        let kit = |shortcut: Shortcut, action: KitAction| (shortcut, intern(&action));
+        // Moves go on while their key is held; dismissing and the context
+        // menu happen once.
+        let kit = |shortcut: Shortcut, action: KitAction| (if matches!(action, KitAction::Dismiss | KitAction::ContextMenu) { shortcut } else { shortcut.repeating() }, intern(&action));
         bindings.push(kit(Shortcut::new(Key::Escape), KitAction::Dismiss));
         // Ctrl-Tab moves focus too, out of a field where Tab types a tab
         // (bound before Tab, so Tab is the key shown).
@@ -422,6 +458,9 @@ impl Keymap {
         bindings.push(kit(Shortcut::new(Key::End), KitAction::Last));
         bindings.push(kit(Shortcut::new(Key::ContextMenu), KitAction::ContextMenu));
         bindings.push(kit(Shortcut::new(Key::F(10)).shift(), KitAction::ContextMenu));
+        bindings.push(kit(Shortcut::new(Key::F(6)), KitAction::NextLandmark));
+        bindings.push(kit(Shortcut::new(Key::F(6)).shift(), KitAction::PreviousLandmark));
+        bindings.push(kit(Shortcut::new(Key::F(6)).alt(), KitAction::MainLandmark));
         // A word with Control (Windows, Linux) or Option (macOS), the line
         // with Command.
         for (key, word, line) in [(Key::Backspace, KitAction::DeleteWordBackward, KitAction::DeleteToLineStart), (Key::Delete, KitAction::DeleteWordForward, KitAction::DeleteToLineEnd)] {
@@ -474,6 +513,13 @@ pub fn shortcut_for(action: impl Action) -> Option<Shortcut> {
 pub(crate) fn actions_for(key: &Key, modifiers: Modifiers) -> Vec<NameId> {
     let primary_is_command = crate::platform::platform().primary_is_command();
     KEYMAP.with(|keymap| keymap.borrow().bindings.iter().rev().filter(|(shortcut, _)| shortcut.matches(key, modifiers, primary_is_command)).map(|(_, action)| *action).collect())
+}
+
+/// The actions a key press runs, newest binding first; for a held key's
+/// auto-repeat (`repeat`), those whose shortcut repeats.
+pub(crate) fn actions_for_press(key: &Key, modifiers: Modifiers, repeat: bool) -> Vec<NameId> {
+    let primary_is_command = crate::platform::platform().primary_is_command();
+    KEYMAP.with(|keymap| keymap.borrow().bindings.iter().rev().filter(|(shortcut, _)| shortcut.matches(key, modifiers, primary_is_command) && (!repeat || shortcut.repeats)).map(|(_, action)| *action).collect())
 }
 
 /// Whether a key press runs `action`.

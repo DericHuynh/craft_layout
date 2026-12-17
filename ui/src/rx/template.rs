@@ -286,7 +286,7 @@ fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out
 fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
     let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, mut conditions, names, style: mut base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children, wraps: _ } = element;
-    let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
+    let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
     let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
     let layout = crate::style::scoped_layout();
@@ -374,7 +374,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     }
     if tab_stop.is_some() { own.push(Own { kind: HoleKind::Input, layout: false, paint: false }); }
     if let Some(f) = tab_stop { binds.push(flag(cx, table, rows, f, graph::Attr::TabStop)); }
-    for _ in 0..usize::from(value.is_some()) + usize::from(value_text.is_some()) { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
+    for _ in 0..usize::from(value.is_some()) + usize::from(value_text.is_some()) + usize::from(description_rule.is_some()) { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if label_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if set_position_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if structure_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
@@ -388,6 +388,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
         }));
     }
     if let Some(f) = value_text { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))))); }
+    if let Some(f) = description_rule { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::Description(ElementText::Owned(text.clone().into_words()))))); }
     if inert.is_some() { own.push(Own { kind: HoleKind::Input, layout: false, paint: false }); }
     for _ in 0..app_states.len() + flags.len() { own.push(Own { kind: HoleKind::State, layout: false, paint: false }); }
     if let Some(f) = inert { binds.push(flag(cx, table, rows, f, graph::Attr::Inert)); }

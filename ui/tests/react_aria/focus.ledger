@@ -1,8 +1,8 @@
-focus/FocusScope.test.js::FocusScope > focus containment > should contain focus within the scope	gap	untested: Shift+Tab wraps backward inside a modal (forward wrap is tests/kit.rs::focus_moves_in_cycles_inside_and_returns_to_the_trigger)
-focus/FocusScope.test.js::FocusScope > focus containment > should work with nested elements	gap	untested: containment with Tab stops nested in containers inside the modal
+focus/FocusScope.test.js::FocusScope > focus containment > should contain focus within the scope	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
+focus/FocusScope.test.js::FocusScope > focus containment > should work with nested elements	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
 focus/FocusScope.test.js::FocusScope > focus containment > should skip non-tabbable elements	gap	untested: Tab inside a modal skips disabled and skip-tab elements
 focus/FocusScope.test.js::FocusScope > focus containment > should only skip content editable which are false	n/a	DOM contenteditable attribute; craft_ui has no contenteditable
-focus/FocusScope.test.js::FocusScope > focus containment > should do nothing if a modifier key is pressed	gap	untested: Tab with Alt/Ctrl/Meta held does not move focus in a modal
+focus/FocusScope.test.js::FocusScope > focus containment > should do nothing if a modifier key is pressed	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
 focus/FocusScope.test.js::FocusScope > focus containment > should work with multiple focus scopes	gap	missing: sibling containing scopes, the one focus enters becomes the active one (craft_ui only has a modal stack)
 focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope when re-entering the browser	gap	untested: the window losing and regaining focus keeps focus where it was inside a modal
 focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope on focus out	gap	untested: focus moved by app code outside an open modal is pulled back to the last element focused in it
@@ -33,16 +33,16 @@ focus/FocusScope.test.js::FocusScope > restoreFocus without contain > does not r
 focus/FocusScope.test.js::FocusScope > restoreFocus without contain > tabs out of a popover to the element after its trigger (panel restoreFocus: %s)	gap	untested: Tab out of a popover goes to the element after its trigger
 focus/FocusScope.test.js::FocusScope > auto focus > should auto focus the first tabbable element in the scope on mount	ported	tests/kit.rs::focus_moves_in_cycles_inside_and_returns_to_the_trigger
 focus/FocusScope.test.js::FocusScope > auto focus > should do nothing if something is already focused in the scope	gap	untested: an element the app focuses inside a scope as it opens keeps focus
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward	gap	missing: a public focus manager (focus next element in a scope)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward and wrap around	gap	missing: a public focus manager (focus next, wrapping)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward but only to tabbable elements	gap	missing: a public focus manager (focus next tabbable only)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward but only to tabbable elements while accounting for container elements within the scope	gap	missing: a public focus manager (tabbable only, through nested containers)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward and allow users to skip certain elements	gap	missing: a public focus manager (focus next with an accept filter)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward	gap	missing: a public focus manager (focus previous)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward and wrap around	gap	missing: a public focus manager (focus previous, wrapping)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward but only to tabbable elements	gap	missing: a public focus manager (focus previous tabbable only)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward but only to tabbable elements while accounting for container elements within the scope	gap	missing: a public focus manager (previous tabbable through nested containers)
-focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward and allow users to skip certain elements	gap	missing: a public focus manager (focus previous with an accept filter)
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward	ported	gallery/tests/cases/layout.rs::on_past_what_takes_no_focus
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward and wrap around	ported	gallery/tests/cases/layout.rs::round
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward but only to tabbable elements	ported	gallery/tests/cases/layout.rs::tab_stops_only
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward but only to tabbable elements while accounting for container elements within the scope	ported	gallery/tests/cases/layout.rs::tab_stops_only
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward and allow users to skip certain elements	ported	gallery/tests/cases/layout.rs::skip_what_the_filter_turns_away
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward	ported	gallery/tests/cases/layout.rs::back
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward and wrap around	ported	gallery/tests/cases/layout.rs::round
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward but only to tabbable elements	ported	gallery/tests/cases/layout.rs::tab_stops_only
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward but only to tabbable elements while accounting for container elements within the scope	ported	gallery/tests/cases/layout.rs::tab_stops_only
+focus/FocusScope.test.js::FocusScope > focus manager > should move focus backward and allow users to skip certain elements	ported	gallery/tests/cases/layout.rs::skip_what_the_filter_turns_away
 focus/FocusScope.test.js::FocusScope > skips radio buttons that are in the same group and are not the selectable one forwards	gap	untested: Tab inside a modal stops only at a radio group's chosen radio (outside a modal: tests/kit.rs::a_group_has_one_tab_stop_and_arrows_move_focus)
 focus/FocusScope.test.js::FocusScope > skips radio buttons that are in the same group and are not the selectable one forwards outside of a form	gap	untested: Tab inside a modal stops only at a radio group's chosen radio, group outside a form
 focus/FocusScope.test.js::FocusScope > skips radio buttons that are in the same group and are not the selectable one backwards	gap	untested: Shift+Tab inside a modal stops only at a radio group's chosen radio

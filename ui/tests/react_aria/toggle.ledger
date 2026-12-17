@@ -6,10 +6,10 @@ rac/ToggleButton.test.js::ToggleButton > should support render props	n/a	render 
 rac/ToggleButton.test.js::ToggleButton > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/ToggleButton.test.js::ToggleButton > should support slot	n/a	class names, DOM props, render functions and slots
 rac/ToggleButton.test.js::ToggleButton > should support hover	n/a	hover render-state data attribute
-rac/ToggleButton.test.js::ToggleButton > should support focus ring	gap	untested: a keyboard-focused toggle button shows a focus ring, a pointer-focused one does not
+rac/ToggleButton.test.js::ToggleButton > should support focus ring	ported	gallery/tests/cases/actions.rs::a_ring_for_the_keyboard
 rac/ToggleButton.test.js::ToggleButton > should support press state	n/a	press render-state data attributes
-rac/ToggleButton.test.js::ToggleButton > should support disabled state	gap	untested: a disabled toggle button is exposed disabled and does not toggle
-rac/ToggleButton.test.js::ToggleButton > should support selected state	gap	missing: a toggle button exposes its state as pressed (aria-pressed true/false); craft_ui reports it as selected, which ARIA does not support on a button
+rac/ToggleButton.test.js::ToggleButton > should support disabled state	ported	gallery/tests/cases/actions.rs::a_disabled_toggle
+rac/ToggleButton.test.js::ToggleButton > should support selected state	ported	gallery/tests/cases/actions.rs::pressed_or_not
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should render a toggle button group with default class	n/a	class names, DOM props, render functions and slots
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should render a toggle button group with a custom class	n/a	class names, DOM props, render functions and slots
 rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support render props	n/a	render props

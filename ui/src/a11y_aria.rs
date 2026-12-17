@@ -53,6 +53,8 @@ struct Node {
     role: &'static str,
     name: String,
     checked: Option<Checked>,
+    /// A toggle button's state (`aria-pressed`).
+    pressed: Option<Checked>,
     disabled: Option<bool>,
     expanded: Option<bool>,
     level: Option<u8>,
@@ -206,6 +208,14 @@ fn visit(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>>,
                     (false, _) => Checked::False,
                 });
             }
+            // A button that is checked is a toggle button: pressed.
+            if aria == "button" && (n.checked.is_some() || n.mixed) {
+                node.pressed = Some(match (n.mixed, n.checked) {
+                    (true, _) => Checked::Mixed,
+                    (false, Some(true)) => Checked::True,
+                    (false, _) => Checked::False,
+                });
+            }
             if DISABLED.contains(&aria) {
                 node.disabled = Some(disabled_here);
             }
@@ -325,6 +335,11 @@ fn key(n: &Node) -> String {
     }
     if n.disabled == Some(true) {
         key.push_str(" [disabled]");
+    }
+    match n.pressed {
+        Some(Checked::True) => key.push_str(" [pressed]"),
+        Some(Checked::Mixed) => key.push_str(" [pressed=mixed]"),
+        _ => {}
     }
     if n.expanded == Some(true) {
         key.push_str(" [expanded]");

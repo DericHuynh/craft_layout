@@ -131,6 +131,20 @@ pub enum Role {
     MenuBar,
     /// A row of controls the arrow keys move between (`Toolbar`).
     Toolbar,
+    /// The page's main content (`main`): a landmark.
+    Main,
+    /// The page's header, with its title and site-wide tools (`banner`):
+    /// a landmark.
+    Banner,
+    /// The page's footer (`contentinfo`): a landmark.
+    ContentInfo,
+    /// Content beside the main content, of its own (`complementary`): a
+    /// landmark.
+    Complementary,
+    /// A form, named (`form`): a landmark.
+    Form,
+    /// Where to search (`search`): a landmark.
+    Search,
 }
 
 impl Role {
@@ -170,6 +184,13 @@ impl Role {
         matches!(self, Role::Option | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Tab | Role::ListItem | Role::Row | Role::Radio)
     }
 
+    /// Whether it is a landmark: a region of the page F6 moves between
+    /// ([`landmarks`](crate::landmarks)). A region counts when named, as
+    /// ARIA says.
+    pub fn is_landmark(self) -> bool {
+        matches!(self, Role::Navigation | Role::Region | Role::Main | Role::Banner | Role::ContentInfo | Role::Complementary | Role::Form | Role::Search)
+    }
+
     /// Whether it is a composite that can own an active descendant
     /// (`aria-activedescendant`): its highlighted item is announced while
     /// focus stays where it is.
@@ -183,12 +204,12 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 47] = [
+        const ROLES: [Role; 53] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
-            Role::RowHeader, Role::Insertion, Role::Deletion,
+            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -243,6 +264,12 @@ impl Role {
             Role::ScrollRegion => "region",
             Role::Group => "group",
             Role::Presentation => "presentation",
+            Role::Main => "main",
+            Role::Banner => "banner",
+            Role::ContentInfo => "contentinfo",
+            Role::Complementary => "complementary",
+            Role::Form => "form",
+            Role::Search => "search",
         }
     }
 }
@@ -429,6 +456,9 @@ pub struct Semantics {
     pub active_descendant: bool,
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
+    /// The current item of its set (`aria-current="page"`,
+    /// `State::Current`).
+    pub current: bool,
     /// What kind of thing it is, in words, over its role's
     /// (`aria-roledescription`): "drop indicator".
     pub(crate) role_description: Option<crate::graph::ElementText>,
@@ -533,6 +563,8 @@ pub struct A11yNode {
     pub structure: Structure,
     /// Its content is loading (`aria-busy`).
     pub busy: bool,
+    /// The current item of its set (`aria-current="page"`).
+    pub current: bool,
     /// What kind of thing it is, in words (`aria-roledescription`); empty
     /// when its role says.
     pub role_description: String,
@@ -650,6 +682,9 @@ pub enum State {
     /// elsewhere in it (`aria-activedescendant`): a combobox's highlighted
     /// option. One item of a composite holds it at a time.
     ActiveDescendant,
+    /// The current item of a set (`aria-current="page"`): the link to the
+    /// page shown, the step a person is on.
+    Current,
 }
 
 impl State {
@@ -676,6 +711,7 @@ impl State {
             state_views::Owned::Multiline => g::MULTILINE,
             state_views::Owned::ActiveDescendant => g::ACTIVE_DESCENDANT,
             state_views::Owned::Busy => g::BUSY,
+            state_views::Owned::Current => g::CURRENT,
         }
     }
 
@@ -694,6 +730,7 @@ impl State {
                 | State::Multiline
                 | State::ActiveDescendant
                 | State::Busy
+                | State::Current
         )
     }
 }
@@ -714,6 +751,7 @@ impl Semantics {
             State::Multiline => self.multiline = on,
             State::ActiveDescendant => self.active_descendant = on,
             State::Busy => self.busy = on,
+            State::Current => self.current = on,
             _ => {}
         }
     }
@@ -841,6 +879,9 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if node.busy {
         out.push_str(",\"busy\":true");
+    }
+    if node.current {
+        out.push_str(",\"current\":true");
     }
     if !node.role_description.is_empty() {
         out.push_str(",\"roleDescription\":");

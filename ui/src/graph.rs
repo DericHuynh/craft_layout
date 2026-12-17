@@ -165,8 +165,10 @@ pub(crate) const ACTIVE_DESCENDANT: u32 = 1 << 17;
 
 pub(crate) const BUSY: u32 = 1 << 18;
 
+pub(crate) const CURRENT: u32 = 1 << 19;
+
 /// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
-pub(crate) const FIRST_APP_STATE: u32 = 19;
+pub(crate) const FIRST_APP_STATE: u32 = 20;
 
 pub(crate) use crate::held::{ElementText, Held};
 
@@ -672,6 +674,9 @@ pub(crate) struct Focus {
     pub(crate) modals: Vec<(El, Option<El>, bool, bool)>,
     /// A modal that just opened: focus moves into it once it is built.
     pub(crate) modal_focus: Option<(El, bool)>,
+    /// Each landmark focus was in, with the element it was last on there:
+    /// where F6 takes focus back to (`crate::focus`).
+    pub(crate) landmark_last: Vec<(El, El)>,
 }
 
 /// Overlays: anchored elements, what a press outside or Escape dismisses, elements sized to the window.

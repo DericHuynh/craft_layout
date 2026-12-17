@@ -236,6 +236,10 @@ pub struct KeyEvent {
     pub key: Key,
     /// The modifier keys held.
     pub modifiers: Modifiers,
+    /// The key is held down and this is its auto-repeat: moves go on (an
+    /// arrow through a list), presses and app shortcuts do not happen
+    /// again ([`Shortcut::repeating`](crate::keymap::Shortcut::repeating)).
+    pub repeat: bool,
     stopped: Cell<bool>,
 }
 
@@ -287,6 +291,14 @@ pub struct Handlers<'a> {
     /// what scrolls, until a long press keeps it ([`keep_touch`]): a
     /// collection's row that a long press starts dragging.
     pub(crate) pans: bool,
+    /// A press on it ends, without a click, when the pointer leaves it
+    /// (`Element::cancel_press_on_exit`).
+    pub(crate) cancel_on_exit: bool,
+    /// A pointer press on it does not move focus to it
+    /// (`Element::keeps_focus_on_press`).
+    pub(crate) keeps_focus: bool,
+    /// The group a focus manager moves in (`Element::focus_group`).
+    pub(crate) focus_group: bool,
 }
 
 impl Handlers<'_> {
@@ -553,8 +565,39 @@ pub fn pointer_move_held(x: f32, y: f32, held: bool, modifiers: Modifiers) {
     pointer_move(x, y, modifiers);
 }
 
+/// Whether `el` is a focus group (`Element::focus_group`).
+pub(crate) fn is_focus_group(el: El) -> bool { handlers_unplaced(el).is_some_and(|h| h.focus_group) }
+
 /// The pointer moved to `(x, y)`.
-pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) {
+pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) { move_to(x, y, modifiers, true) }
+
+/// Whatever is hovered no longer is: a finger touched the screen (a touch
+/// hovers nothing, and ends a mouse's hover).
+fn unhover() {
+    let Some(left) = graph::with(|graph| {
+        let (_, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.pointer.hovered, &[]);
+        for &el in &left {
+            graph.set_state_bit(el, HOVER, false);
+        }
+        graph.pointer.hovered = Vec::new();
+        left
+    }) else {
+        return;
+    };
+    for el in left {
+        if let Some((handlers, _)) = handlers(el) {
+            for handler in &handlers.hover {
+                handler(false);
+            }
+        }
+    }
+}
+
+/// The pointer, or a finger pressing (`hover` false: it hovers nothing),
+/// moved to `(x, y)`. A press held shows as pressed only while the pointer
+/// is over what it pressed, as React Aria's `usePress` (released there, it
+/// clicks nothing); on an element that asks, leaving it ends the press.
+fn move_to(x: f32, y: f32, modifiers: Modifiers, hover: bool) {
     settle();
     // Past the slop, a press on a drag source starts a drag: the source
     // hands over its data and is marked dragging.
@@ -578,18 +621,29 @@ pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) {
     };
     // Hover: the hit element and its ancestors.
     let path = hit.and_then(|hit| graph::with(|graph| graph.path(hit))).unwrap_or_default();
+    let mut pressed = pressed;
+    if !pressed.is_empty() {
+        let exits = pressed.iter().any(|&el| !path.contains(&el) && handlers_unplaced(el).is_some_and(|h| h.cancel_on_exit));
+        if exits {
+            cancel_press();
+            pressed.clear();
+        } else {
+            graph::with(|graph| for &el in &pressed { graph.set_state_bit(el, ACTIVE, path.contains(&el)); });
+        }
+    }
+    let hovered: &[El] = if hover { &path } else { &[] };
     let Some((entered, left)) = graph::with(|graph| {
         // `routing::hover_notes_alternate`: each element hears enter and
         // leave in turn, and was last told it is hovered exactly when it
         // is on the path.
-        let (entered, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.pointer.hovered, &path);
+        let (entered, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.pointer.hovered, hovered);
         for &el in &left {
             graph.set_state_bit(el, HOVER, false);
         }
         for &el in &entered {
             graph.set_state_bit(el, HOVER, true);
         }
-        graph.pointer.hovered = path.clone();
+        graph.pointer.hovered = hovered.to_vec();
         (entered, left)
     }) else {
         return;
@@ -688,7 +742,8 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     .flatten();
     // A press on nothing focusable inside an open modal, menu or list
     // keeps focus where it is: it must not leave them.
-    let keep = focus_target.is_none() && graph::with(|graph| graph.top_modal().is_some() || graph.in_focus_scope(&path)).unwrap_or(false);
+    let keep = (focus_target.is_none() && graph::with(|graph| graph.top_modal().is_some() || graph.in_focus_scope(&path)).unwrap_or(false))
+        || focus_target.and_then(handlers_unplaced).is_some_and(|h| h.keeps_focus);
     if button == MouseButton::Left && !keep {
         focus_with(focus_target, false);
     }
@@ -771,6 +826,11 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     }
     // The clicked elements: those pressed and still under the pointer,
     // deepest first (`routing::clicks_are_pressed_and_released`).
+    // A finger lifted just off what it pressed, within the slop around
+    // it, still presses it: a fingertip is no point.
+    let near = TOUCHING.with(Cell::get) && pressed.first().is_some_and(|el| !path.contains(el)) && pressed.iter().any(|&el| !path.contains(&el)
+        && graph::with(|graph| graph.bounds(el)).flatten().is_some_and(|b| x >= b.x - TOUCH_SLOP && x <= b.right() + TOUCH_SLOP && y >= b.y - TOUCH_SLOP && y <= b.bottom() + TOUCH_SLOP));
+    let path = if near { pressed.clone() } else { path };
     let stopped = Cell::new(false);
     let clicked = crate::routing::click_targets::<crate::memory::Heap, El>(&pressed, &path);
     dispatch(&clicked, |el| {
@@ -903,6 +963,9 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
             graph.set_focus_within(target, true);
         }
         graph.focus.focused = target;
+        if let Some(target) = target {
+            graph.remember_in_landmarks(target);
+        }
         // Focus from the keyboard or the program scrolls the element into
         // view, as browsers do (`scrollIntoView({block: "nearest"})`),
         // once it is laid out; a click's focus does not move the page.
@@ -958,17 +1021,33 @@ fn dismiss_outside(hit: Option<El>) {
     }
 }
 
+crate::local::window_local! {
+    // The key going down is an auto-repeat of one held.
+    static REPEAT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A key held down repeated: as [`key_down`], but what presses a button
+/// or runs a shortcut does not happen again unless it asks to
+/// ([`Shortcut::repeating`](crate::keymap::Shortcut::repeating)); moves
+/// (arrows, Tab) go on.
+pub fn key_repeat(key: Key, modifiers: Modifiers) {
+    REPEAT.with(|r| r.set(true));
+    key_down(key, modifiers);
+    REPEAT.with(|r| r.set(false));
+}
+
 /// A key went down. It goes to the focused element and its ancestors; an
 /// unhandled Tab moves focus, and an unhandled Escape dismisses the topmost
 /// overlay.
 pub fn key_down(key: Key, modifiers: Modifiers) {
+    let repeat = REPEAT.with(Cell::get);
     settle();
     let path = graph::with(|graph| graph.focus.focused.map(|el| graph.path(el)).unwrap_or_else(|| vec![graph.body])).unwrap_or_default();
     let stopped = Cell::new(false);
     dispatch(&path, |el| {
         if let Some((handlers, _)) = handlers(el) {
             for handler in &handlers.key_down {
-                deliver(&**handler, KeyEvent { key: key.clone(), modifiers, stopped: Cell::new(false) }, &stopped);
+                deliver(&**handler, KeyEvent { key: key.clone(), modifiers, repeat, stopped: Cell::new(false) }, &stopped);
             }
         }
         stopped.get()
@@ -985,9 +1064,9 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     let mut bound: Vec<crate::name::NameId> = Vec::new();
     for &el in &path {
         let Some((handlers, _)) = handlers(el) else { continue };
-        bound.extend(handlers.shortcuts.iter().rev().filter(|(shortcut, _)| shortcut.matches(&key, modifiers, primary_is_command)).map(|(_, action)| *action));
+        bound.extend(handlers.shortcuts.iter().rev().filter(|(shortcut, _)| shortcut.matches(&key, modifiers, primary_is_command) && (!repeat || shortcut.repeats())).map(|(_, action)| *action));
     }
-    bound.extend(crate::keymap::actions_for(&key, modifiers));
+    bound.extend(crate::keymap::actions_for_press(&key, modifiers, repeat));
     if !bound.is_empty() && run_actions(&bound) {
         settle();
         return;
@@ -995,7 +1074,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     // Enter and Space on a focused button click it, as in the DOM: the
     // click starts at the button and bubbles.
     let space = key == Key::Space || key == Key::Char(' ');
-    if (key == Key::Enter || space) && !modifiers.control && !modifiers.alt && !modifiers.platform {
+    if (key == Key::Enter || space) && !modifiers.control && !modifiers.alt && !modifiers.platform && !repeat {
         let target = graph::with(|graph| graph.focus.focused.filter(|&el| graph.activates(el, space))).flatten();
         if let Some(target) = target {
             click_from(target, modifiers);
@@ -1019,9 +1098,13 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     if next || previous {
         let back = previous && !next;
         let next = graph::with(|graph| {
-            let order = graph.focus_order();
+            let (order, before) = graph.tab_order_from(graph.focus.focused);
             if order.is_empty() {
                 return None;
+            }
+            // From an element Tab does not stop at, on from where it is.
+            if let Some(before) = before {
+                return order.get(if back { (before + order.len() - 1) % order.len() } else { before % order.len() }).copied();
             }
             let index = graph.focus.focused.and_then(|el| order.iter().position(|&o| o == el));
             // `routing::tab_visits_all`, `routing::tab_back_undoes`.
@@ -1032,6 +1115,10 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
         focus(next);
         settle();
         TABBING_BACK.with(|b| b.set(false));
+    } else if kit(crate::keymap::KitAction::NextLandmark) || kit(crate::keymap::KitAction::PreviousLandmark) {
+        crate::focus::landmark(kit(crate::keymap::KitAction::NextLandmark));
+    } else if kit(crate::keymap::KitAction::MainLandmark) {
+        crate::focus::main_landmark();
     } else if kit(crate::keymap::KitAction::Dismiss) && call_dismiss(|| graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
         settle();
     } else {
@@ -1156,6 +1243,8 @@ const FLING_STOP: f32 = 0.02;
 pub fn touch_down(x: f32, y: f32, t: f64) {
     FLING.with(|f| f.borrow_mut().take());
     TOUCHING.with(|t| t.set(true));
+    settle();
+    unhover();
     press(x, y, MouseButton::Left, Modifiers::default());
     let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty() && !h.pans));
     TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)], path: Vec::new() }));
@@ -1194,7 +1283,7 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
             settle();
             scroll_path(&path, at, delta, Modifiers::default());
         }
-        Some((false, ..)) => pointer_move(x, y, Modifiers::default()),
+        Some((false, ..)) => move_to(x, y, Modifiers::default(), false),
         None => {}
     }
 }
@@ -1239,8 +1328,22 @@ pub fn touch_cancel(t: f64) {
     }
 }
 
+/// The press held is taken away (the host's `pointercancel` for a mouse
+/// or a pen, a finger's touch cancel): it ends without a click.
+pub fn pointer_cancel() {
+    if TOUCH.with(|touch| touch.borrow().is_some()) {
+        touch_cancel(crate::tasks::now());
+        return;
+    }
+    graph::with(|graph| {
+        if let Some(drag) = graph.pointer.drag.take() { graph.set_state_bit(drag.source, graph::DRAGGING, false); }
+    });
+    cancel_press();
+}
+
 /// Let go of the press without a click or a release handler: a pan took
-/// the touch over.
+/// the touch over, the pointer left an element that ends its press then,
+/// or the host cancelled it.
 fn cancel_press() {
     graph::with(|graph| {
         for el in core::mem::take(&mut graph.pointer.pressed) {
