@@ -262,7 +262,12 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let sort = cx.input(None::<(usize, SortOrder)>);
     let plans = cx.keyed::<u32, Plan>();
     for p in PLANS { cx.insert(plans, p.id, p); }
-    let shown = cx.filter(plans, move |cx, _| !cx[empty]);
+    // Searched by name: typing narrows the query, so each keystroke tests
+    // only the plans still shown (`filter_narrowing`).
+    let search = cx.input(String::new());
+    let shown = cx.filter_narrowing(plans, move |cx| (cx[empty], cx[search].to_lowercase()),
+        |(was_empty, was), (empty, now)| *empty || (!*was_empty && now.contains(was.as_str())),
+        |(empty, q), p: &Plan| !*empty && p.name.to_lowercase().contains(q.as_str()));
     // Dragged to reorder: the plans in the order `ranks` keeps.
     let drag = cx.input(false);
     let ranks = cx.input(alloc::vec![1u32, 2, 3, 4]);
@@ -293,9 +298,10 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let mut code = format!(
             "Table::new({}).empty(\"No plans yet\").sort(sort)\n    .column(|c| c.text(\"Plan\", |_, p| p.name).sort_by_key(|p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End).sort_by_key(|p| p.price))",
-            if cx[empty] { "none" } else { "plans" },
+            if cx[empty] { "none" } else if cx[search].is_empty() { "plans" } else { "searched" },
             if cx[wrap] { ".wrap()" } else { "" },
         );
+        if !cx[search].is_empty() { code = format!("let searched = cx.filter_narrowing(plans, |cx| cx[search].to_lowercase(),\n    |was, now| now.contains(was.as_str()), |q, p| p.name.to_lowercase().contains(q.as_str()));\n{code}"); }
         if cx[checkboxes] { code += "\n    .checked(checked)"; }
         if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
         if cx[rtl] { code += "\n    .rtl(true)"; }
@@ -304,7 +310,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
-        bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
+        text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder),
     ] }
 }

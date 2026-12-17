@@ -460,6 +460,44 @@ impl<'b> Ui<'b> {
     pub fn filter<Q: Query<'b>>(&mut self, source: Q, keep: impl Fn(&Ctx<'b>, &Q::Value) -> bool + 'b) -> &'b Selection<'b, Q::Key, Q::Value, Q::Rank> {
         self.ranked(source.collection(), move |cx, k, v| { let rank = source.rank(cx, k)?; keep(cx, v).then_some(rank) })
     }
+    /// [`filter`](Self::filter) by a query that usually narrows, as a
+    /// search box's text does while it is typed: `query` reads the cells
+    /// the query is made of, `keep` tests an entry against it, and
+    /// `narrows(old, new)` says that every entry `new` keeps, `old` kept
+    /// too (for a text search, `new` contains `old`). While the query
+    /// only narrows, an entry already left out is not tested again: a
+    /// keystroke re-tests the entries still kept, not every entry. A
+    /// query that does not narrow (a character deleted) tests every entry
+    /// once more. `narrows` must be transitive, and true only when it
+    /// holds: the result is then always `filter`'s.
+    /// While a quarter of the entries or more are still kept, a change
+    /// runs the whole filter again all the same (it costs less than
+    /// noting each), so the saving starts once the query is selective.
+    /// `cx.filter_narrowing(files, move |cx| cx[search].to_lowercase(),
+    /// |old, new| new.contains(old.as_str()), |q, f| f.name.to_lowercase().contains(q.as_str()))`
+    pub fn filter_narrowing<Q: Query<'b>, T: Clone + PartialEq + 'b>(&mut self, source: Q, query: impl Fn(&Ctx<'b>) -> T + 'b, narrows: impl Fn(&T, &T) -> bool + 'b, keep: impl Fn(&T, &Q::Value) -> bool + 'b) -> &'b Selection<'b, Q::Key, Q::Value, Q::Rank> {
+        let query = self.derive(query);
+        // How many times the query has widened: the entries left out read
+        // this, not the query, and so are tested again only when it moves.
+        // Read before the query by every entry, so its last query is never
+        // older than the one an entry was left out under.
+        let last: RefCell<Option<(T, u64)>> = RefCell::new(None);
+        let widened = self.derive(move |cx| {
+            let now = cx[query].clone();
+            let mut last = last.borrow_mut();
+            let epoch = match &*last { Some((old, n)) if narrows(old, &now) => *n, Some((_, n)) => n + 1, None => 0 };
+            *last = Some((now, epoch));
+            epoch
+        });
+        self.ranked(source.collection(), move |cx, k, v| {
+            let rank = source.rank(cx, k)?;
+            let _ = cx[widened];
+            if !keep(cx.untracked(query), v) { return None; }
+            // Kept: a narrower query may leave it out, so follow every change.
+            let _ = &cx[query];
+            Some(rank)
+        })
+    }
     /// The entries `keep` keeps and those it does not, each in `source`'s
     /// order: `let (open, closed) = cx.partition(issues, |_, i| i.open);`.
     pub fn partition<Q: Query<'b>>(&mut self, source: Q, keep: impl Fn(&Ctx<'b>, &Q::Value) -> bool + 'b) -> (&'b Selection<'b, Q::Key, Q::Value, Q::Rank>, &'b Selection<'b, Q::Key, Q::Value, Q::Rank>) {

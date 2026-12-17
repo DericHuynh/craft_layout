@@ -489,6 +489,21 @@ mod table {
     /// RA Table drag and drop: pointerDragSource should allow dragging
     /// from anywhere on the row by default; should render drop
     /// indicators; support drop target keyboard navigation.
+    /// Searching by name (`filter_narrowing`): typing narrows the rows,
+    /// deleting brings them back, and Empty still empties the table.
+    #[test]
+    fn rows_narrow_as_a_search_is_typed() {
+        play(Story::Table, vec![
+            s("click:#Arg::Search", "Put the caret in the search"),
+            s("type:p", "p: Hobby has none").check(C::shows("Pro")).check(C::shows("Enterprise")).check(C::hides("Hobby")),
+            s("type:r", "pr: Pro and Enterprise").check(C::shows("Pro")).check(C::shows("Enterprise")).check(C::hides("Team")),
+            s("type:o", "pro: only Pro").check(C::shows("Pro")).check(C::hides("Enterprise")),
+            s("key:Backspace", "pr again: Enterprise is back").check(C::shows("Enterprise")),
+            s("key:Backspace", "p").check(C::hides("Hobby")),
+            s("key:Backspace", "Nothing searched: every plan").check(C::shows("Hobby")).check(C::shows("Team")),
+        ]);
+    }
+
     #[test]
     fn rows_reorder_by_drag() {
         play(Story::Table, vec![

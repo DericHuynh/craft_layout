@@ -630,6 +630,16 @@ listbox(c, sel).focus(Focus::Roving).virtualized(28.0).option(|t| ..).on_action(
 
 - A `narrows` hint, so typing an extending query repicks only over `kept`.
 - **Tests:** a model test (narrowed result == full refilter); callgrind for typing 5 characters over 100k items.
+- **As built:** `Ui::filter_narrowing(source, query, narrows, keep)` in `rx/lists.rs`. An entry left out
+  reads a "widened" counter instead of the query, so it is tested again only when the query stops narrowing.
+  An entry kept reads the query. No craft_planes change was needed (`cx.untracked`).
+  `tests/narrowing.rs`:
+  - The model test: 400 random steps, always equal to `cx.filter`.
+  - Typing 5 characters over 100k entries tests 231,539 entries instead of 500,000; from the third keystroke
+    on, it tests only the kept ones.
+  - The limit: a projection change that a quarter or more of the entries read reruns the whole projection
+    (`project.rs` `cell_changed`), so the saving starts once a query keeps under a quarter.
+  The gallery's Table story searches plans with it (case `rows_narrow_as_a_search_is_typed`).
 
 ---
 
