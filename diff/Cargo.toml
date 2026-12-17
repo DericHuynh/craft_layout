@@ -1,0 +1,41 @@
+[package]
+name = "craft_diff"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Content-aware diff: line matching, moves, intra-line atoms, git patch space and OSC 1717, kept incrementally on craft_planes families"
+
+# Its own workspace, beside craft_planes'.
+[workspace]
+
+[features]
+default = ["std"]
+# The `craft-diff` command line: files, git and the terminal.
+std = []
+
+[dependencies]
+# Documents are keyed collections; the diff's sets are `Members`.
+craft_planes = { path = "../reactive/planes" }
+# Interning lines and move grams.
+hashbrown = { version = "0.16", default-features = false, features = ["default-hasher"] }
+
+[[bin]]
+name = "craft-diff"
+path = "src/bin/craft-diff.rs"
+required-features = ["std"]
+
+[[test]]
+name = "git"
+required-features = ["std"]
+
+[[test]]
+name = "cli"
+required-features = ["std"]
+
+[[example]]
+name = "bench"
+required-features = ["std"]
+
+[profile.release]
+debug = 0
