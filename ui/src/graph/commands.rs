@@ -54,6 +54,8 @@ pub(crate) enum Attr {
     ValueText(ElementText),
     /// A range's value, minimum and maximum, for assistive technology.
     Value(Option<[f32; 3]>),
+    /// Its place in its set and the set's size, for assistive technology.
+    SetPosition(Option<(usize, usize)>),
     /// Whether Tab stops at a focusable element.
     TabStop(bool),
     /// Whether an element is inert (leaving): see `Node::inert`.
@@ -135,6 +137,11 @@ impl Graph<'_> {
             Attr::Value(value) => {
                 if let Some(data) = self.data_mut(el) {
                     data.extra_mut().semantics.get_or_insert_with(Default::default).value = value;
+                }
+            }
+            Attr::SetPosition(at) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).declared.set_position = at;
                 }
             }
             Attr::Label(text, key) => {

@@ -42,7 +42,7 @@ stories! {
     Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
-    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, CodeEditor => inputs::CODE_EDITOR,
+    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, CodeEditor => inputs::CODE_EDITOR,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
     Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART, Markdown => display::MARKDOWN,
     Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR, Resizable => layout::RESIZABLE, ScrollArea => layout::SCROLL_AREA, TitleBar => layout::TITLE_BAR, StatusBar => layout::STATUS_BAR, Header => layout::HEADER,
@@ -479,6 +479,21 @@ pub enum StoryMsg {
     #[text("Carrot")] Carrot,
     #[text("Pea")] Pea,
     #[text("Nothing confirmed")] NothingConfirmed,
+    #[text("Listbox")] ListboxStory,
+    #[text("Options to select one or several of, moved through with the arrow keys, Home, End and the page keys, and found by typing their first letters.")] ListboxAbout,
+    #[text("none")] ModeNone,
+    #[text("single")] ModeSingle,
+    #[text("multiple")] ModeMultiple,
+    #[text("platform's")] PlatformKeys,
+    #[text("Mac")] MacKeys,
+    #[text("Windows")] WindowsKeys,
+    #[text("selection")] ArgSelectionMode,
+    #[text("replace")] ArgReplace,
+    #[text("horizontal")] ArgHorizontal,
+    #[text("modifier keys")] ArgKeysOf,
+    #[text("Escape keeps")] ArgEscapeKeeps,
+    #[text("actions")] ArgActions,
+    #[text("long")] ArgLong,
     #[text("Tree")] TreeStory,
     #[text("Nested items that open and close, chosen with a click or the arrow keys, as a file explorer shows them.")] TreeAbout,
     #[text("Files")] Files,
@@ -617,7 +632,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long }
 
 impl Names<kind::Id> for Arg {}
 
@@ -637,6 +652,7 @@ impl Arg {
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
             Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Language => M::ArgLanguage, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
             Arg::ClosePartial => M::ArgClosePartial, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
+            Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
         }
     }
 }

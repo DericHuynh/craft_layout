@@ -687,6 +687,61 @@ impl<M: Message> Strings<M> for Negotiated<M> {
     }
 }
 
+/// `text` folded for matching by its letters alone, in no language's
+/// way: lower case, and a Latin letter's accent dropped (`"Éclair"` and
+/// `"eclair"` fold alike). What a typeahead compares, as React Aria's
+/// `Intl.Collator` with `sensitivity: 'base'` does for these letters.
+///
+/// ```
+/// use craft_ui::intl::fold;
+///
+/// assert_eq!(fold("Crème Brûlée"), "creme brulee");
+/// assert!(fold("Ärger").starts_with(&fold("ar")));
+/// ```
+pub fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        for lower in c.to_lowercase() {
+            match unaccented(lower) {
+                Some(base) => out.push_str(base),
+                None => out.push(lower),
+            }
+        }
+    }
+    out
+}
+
+/// A lower-case Latin letter with an accent, as its letters without
+/// (Latin-1 Supplement and Latin Extended-A); `None` for any other.
+fn unaccented(c: char) -> Option<&'static str> {
+    Some(match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' => "d",
+        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĳ' => "ij",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' => "n",
+        'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ſ' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod calendar_tests {
     use super::*;

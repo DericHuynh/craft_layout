@@ -26,24 +26,24 @@ rac/ListBox.test.js::ListBox > should support focus ring	gap	untested: the keybo
 rac/ListBox.test.js::ListBox > should support press state	n/a	press render-state data attributes
 rac/ListBox.test.js::ListBox > should not show press state when not interactive	n/a	press render-state data attributes
 rac/ListBox.test.js::ListBox > should support selection state	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
-rac/ListBox.test.js::ListBox > should support disabled state	gap	untested: a disabled option is exposed disabled, cannot be selected and is skipped by arrows (List::disabled_items)
-rac/ListBox.test.js::ListBox > should support isDisabled prop on items	gap	untested: a disabled option is exposed disabled, cannot be selected and is skipped by arrows (List::disabled_items)
-rac/ListBox.test.js::ListBox > should trigger onAction on double click if selectionBehavior="replace"	gap	missing: actions alongside selection (replace behavior: a click selects, a double click or Enter acts)
+rac/ListBox.test.js::ListBox > should support disabled state	ported	gallery/tests/cases/inputs.rs::a_disabled_option_is_passed_over
+rac/ListBox.test.js::ListBox > should support isDisabled prop on items	ported	gallery/tests/cases/inputs.rs::a_disabled_option_is_passed_over
+rac/ListBox.test.js::ListBox > should trigger onAction on double click if selectionBehavior="replace"	ported	gallery/tests/cases/inputs.rs::a_double_click_acts_when_a_click_replaces
 rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
-rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	ported	gallery/tests/cases/inputs.rs::replace_without_modifiers_toggle_with_them
+rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	ported	gallery/tests/cases/inputs.rs::replace_without_modifiers_toggle_with_them
 rac/ListBox.test.js::ListBox > with pointer events > should trigger selection on long press if both onAction and selection exist (touch only)	gap	missing: long press on touch enters selection when items also have actions
 rac/ListBox.test.js::ListBox > should support onAction on list and list items	ported	tests/kit.rs::enter_and_a_click_confirm
-rac/ListBox.test.js::ListBox > should support empty state	gap	untested: an empty listbox exposes its empty state to assistive technology
-rac/ListBox.test.js::ListBox > should support horizontal orientation	gap	missing: a horizontal listbox (aria-orientation, Left/Right keys, RTL)
+rac/ListBox.test.js::ListBox > should support empty state	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
+rac/ListBox.test.js::ListBox > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::horizontal
 rac/ListBox.test.js::ListBox > should support grid layout	gap	missing: grid-layout listboxes (arrow keys move in two dimensions)
 rac/ListBox.test.js::ListBox > should not throw TypeError at boundaries of vertical grid layout when keyboard navigating (up/down)	n/a	JS TypeError regression
 rac/ListBox.test.js::ListBox > should support horizontal grid layout	gap	missing: horizontal grid-layout listboxes
 rac/ListBox.test.js::ListBox > should not throw TypeError at boundaries of horizontal grid layout when keyboard navigating (left/right)	n/a	JS TypeError regression
 rac/ListBox.test.js::ListBox > should support keyboard navigation across grid layout via the test util	gap	missing: grid-layout listboxes (arrow keys move in two dimensions)
 rac/ListBox.test.js::ListBox > should support onScroll	n/a	DOM scroll event
-rac/ListBox.test.js::ListBox > should support virtualizer	gap	untested: a virtualized listbox's options announce their place in the whole set (aria-posinset/setsize)
-rac/ListBox.test.js::ListBox > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a listbox's selection, with an option not to
+rac/ListBox.test.js::ListBox > should support virtualizer	ported	gallery/tests/cases/inputs.rs::a_long_list_says_where_each_option_is
+rac/ListBox.test.js::ListBox > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/inputs.rs::escape_clears_unless_told_not_to
 rac/ListBox.test.js::ListBox > drag and drop > should support draggable items	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/ListBox.test.js::ListBox > drag and drop > should render drop indicators	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/ListBox.test.js::ListBox > drag and drop > should not skip drop positions before/after a disabled item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
@@ -70,7 +70,7 @@ rac/ListBox.test.js::ListBox > shouldFocusOnHover > should focus options on hove
 rac/ListBox.test.js::ListBox > shouldFocusOnHover > should not focus options on hovering when shouldFocusOnHover is not true	gap	untested: hovering an option of a plain listbox does not move focus
 rac/ListBox.test.js::ListBox > async loading > should render the loading element when loading	gap	missing: a loading row in a listbox, exposed to assistive technology while more items load
 rac/ListBox.test.js::ListBox > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
-rac/ListBox.test.js::ListBox > async loading > should properly render the renderEmptyState if listbox is empty	gap	untested: an empty listbox exposes its empty state to assistive technology
+rac/ListBox.test.js::ListBox > async loading > should properly render the renderEmptyState if listbox is empty	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
 rac/ListBox.test.js::ListBox > async loading > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel
 rac/ListBox.test.js::ListBox > async loading > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer and virtualizer sentinel
 rac/ListBox.test.js::ListBox > async loading > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer and virtualizer sentinel
@@ -79,17 +79,17 @@ rac/ListBox.test.js::ListBox > supports Activity	n/a	React Activity
 rac/ListBox.test.js::ListBox > supports Activity into a portal	n/a	React Activity
 rac/ListBox.test.js::ListBox > should only treat visible items as duplicate keys across Activity boundaries	n/a	React Activity
 rac/ListBox.test.js::ListBox > should not warn about collection components inside a hidden Activity	n/a	React Activity
-rac/ListBox.test.js::keyboard modifier keys > mac > should not navigate when using unsupported modifier keys	gap	untested: arrows with unsupported modifiers do not move focus in a listbox
+rac/ListBox.test.js::keyboard modifier keys > mac > should not navigate when using unsupported modifier keys	ported	gallery/tests/cases/inputs.rs::mac_unsupported_modifiers_do_not_move
 rac/ListBox.test.js::keyboard modifier keys > mac > does not activate an element focused during selection with Enter	gap	untested: Enter that selected an item does not also activate an element focused during selection
-rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection as focus moves with arrow keys	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > navigates focus without changing selection when Alt is held (non-contiguous)	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > extends selection when Shift is held	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection with Home and End	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > mac > selects all with Mod+A (Meta) in multiple selection mode	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > mac > extends selection with Meta+Shift+End and Meta+Shift+Home	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > mac > does not select all with Mod+A when selection mode is single	gap	untested: Mod+A does nothing in a single-selection listbox
-rac/ListBox.test.js::keyboard modifier keys > windows > should not navigate when using unsupported modifier keys	gap	untested: arrows with unsupported modifiers do not move focus in a listbox
-rac/ListBox.test.js::keyboard modifier keys > windows > navigates focus when Control is held (non-contiguous)	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > windows > extends selection with Control+Shift+End and Control+Shift+Home	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
-rac/ListBox.test.js::keyboard modifier keys > windows > selects all with Mod+A (Control) in multiple selection mode	gap	missing: multiple selection in components (rx::collection::selection has the rules, tests/collection_core.rs, but no listbox/grid uses them)
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection as focus moves with arrow keys	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > navigates focus without changing selection when Alt is held (non-contiguous)	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > extends selection when Shift is held	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection with Home and End	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > selects all with Mod+A (Meta) in multiple selection mode	ported	gallery/tests/cases/inputs.rs::mac_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > mac > extends selection with Meta+Shift+End and Meta+Shift+Home	ported	gallery/tests/cases/inputs.rs::mac_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > mac > does not select all with Mod+A when selection mode is single	ported	gallery/tests/cases/inputs.rs::mac_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > windows > should not navigate when using unsupported modifier keys	ported	gallery/tests/cases/inputs.rs::windows_modifiers
+rac/ListBox.test.js::keyboard modifier keys > windows > navigates focus when Control is held (non-contiguous)	ported	gallery/tests/cases/inputs.rs::windows_modifiers
+rac/ListBox.test.js::keyboard modifier keys > windows > extends selection with Control+Shift+End and Control+Shift+Home	ported	gallery/tests/cases/inputs.rs::windows_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > windows > selects all with Mod+A (Control) in multiple selection mode	ported	gallery/tests/cases/inputs.rs::windows_select_all_and_extend_to_the_ends
 rac/ListBox.test.js::keyboard modifier keys > navigation keys prevent default without selecting > %s prevents the default	n/a	DOM preventDefault of navigation keys (page scrolling)

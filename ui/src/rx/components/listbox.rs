@@ -1,0 +1,734 @@
+//! A listbox on the collection core (`docs/design/COLLECTIONS.md` §7):
+//! items in sections, focus moved by React Aria's keys
+//! ([`collection::on_key`]), a selection by its rules
+//! ([`SelectionLogic`]), each option asking whether it is focused and
+//! selected through `which` and `members`, so a move or a change runs
+//! the rules of the rows it changes and no others.
+
+use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
+use crate::a11y::{Orientation, Role, State};
+use crate::events::{Key, Modifiers};
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use crate::looks::ListPart;
+use crate::rx::collection::{self, Behavior, DisabledBehavior, Escape, ItemPress, KeyOptions, KeyState, Keyed, ListDelegate, Mode, Outline, Paging, Picked, Pointer, Press, SelectionLogic, Typeahead};
+use crate::rx::{Sub, Text};
+use crate::style::{StyleRefinement, Styled};
+use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+/// A titled group of items.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListSection<T> {
+    /// The heading over the items, if any.
+    pub title: Option<Text>,
+    /// The items, in order.
+    pub items: Vec<T>,
+}
+
+impl<T> ListSection<T> {
+    /// Items with no title.
+    pub fn new(items: impl IntoIterator<Item = T>) -> Self { ListSection { title: None, items: items.into_iter().collect() } }
+    /// Items under `title`.
+    pub fn titled(title: impl Into<Text>, items: impl IntoIterator<Item = T>) -> Self { ListSection { title: Some(title.into()), items: items.into_iter().collect() } }
+}
+
+/// Where focus is while keys move it (React Aria's focus strategies).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    /// The focused option holds focus, and is the listbox's one tab stop
+    /// (React Aria's default for a listbox).
+    #[default]
+    Roving,
+    /// Focus stays on the listbox (or its search field) and the focused
+    /// option is its active descendant (`aria-activedescendant`): a
+    /// combobox's popup, a command palette.
+    Virtual,
+}
+
+/// How an option shows the selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Marks {
+    /// Selected options are selected (`aria-selected`), React Aria's
+    /// listbox.
+    #[default]
+    Selection,
+    /// The focused option is the one selected, a cursor, and the
+    /// selection is checks (`aria-checked`, a check before each): a list
+    /// to pick from, and to check several in. A click moves the cursor
+    /// (and the anchor a Shift extends from) and runs the action; Shift
+    /// with a click extends; Space checks; Enter runs the action.
+    Checks,
+}
+
+/// What a listbox's selection can be kept as, in the app: one key
+/// (`Option<K>`, one selection), or several (`Vec<K>` in the items'
+/// order, `BTreeSet<K>`, or [`Picked<K>`], which keeps "all" as itself).
+pub trait SelectionValue<K>: Clone + PartialEq + 'static {
+    /// How many it holds.
+    const MODE: Mode;
+    /// The keys it holds.
+    fn picked(&self) -> Picked<K>;
+    /// The value holding `picked`, `all` being every item that can be
+    /// selected, in order (for `All`, and for an order of its own).
+    fn from_picked(picked: &Picked<K>, all: &dyn Fn() -> Vec<K>) -> Self;
+}
+
+impl<K: Ord + Clone + 'static> SelectionValue<K> for Option<K> {
+    const MODE: Mode = Mode::Single;
+    fn picked(&self) -> Picked<K> { self.iter().cloned().collect() }
+    fn from_picked(picked: &Picked<K>, all: &dyn Fn() -> Vec<K>) -> Self {
+        match picked {
+            Picked::Keys(keys) => keys.iter().next().cloned(),
+            Picked::All => all().into_iter().next(),
+        }
+    }
+}
+
+/// In the items' order (React Aria keeps a selection in the collection's
+/// order); selected keys not shown (filtered out) come after.
+impl<K: Ord + Clone + 'static> SelectionValue<K> for Vec<K> {
+    const MODE: Mode = Mode::Multiple;
+    fn picked(&self) -> Picked<K> { self.iter().cloned().collect() }
+    fn from_picked(picked: &Picked<K>, all: &dyn Fn() -> Vec<K>) -> Self {
+        match picked {
+            Picked::All => all(),
+            Picked::Keys(keys) => {
+                let mut out: Vec<K> = all().into_iter().filter(|k| keys.contains(k)).collect();
+                if out.len() < keys.len() {
+                    let shown: BTreeSet<K> = out.iter().cloned().collect();
+                    out.extend(keys.iter().filter(|k| !shown.contains(k)).cloned());
+                }
+                out
+            }
+        }
+    }
+}
+
+impl<K: Ord + Clone + 'static> SelectionValue<K> for BTreeSet<K> {
+    const MODE: Mode = Mode::Multiple;
+    fn picked(&self) -> Picked<K> { Picked::Keys(self.clone()) }
+    fn from_picked(picked: &Picked<K>, all: &dyn Fn() -> Vec<K>) -> Self {
+        match picked { Picked::Keys(keys) => keys.clone(), Picked::All => all().into_iter().collect() }
+    }
+}
+
+impl<K: Ord + Clone + 'static> SelectionValue<K> for Picked<K> {
+    const MODE: Mode = Mode::Multiple;
+    fn picked(&self) -> Picked<K> { self.clone() }
+    fn from_picked(picked: &Picked<K>, _: &dyn Fn() -> Vec<K>) -> Self { picked.clone() }
+}
+
+/// An option's row as [`Listbox::option`] builds it: its scope and its
+/// item's key. The row's scope is under the listbox's (`'b`), perhaps by
+/// way of a section's (`'p`): `rx::outer(cx)` reads the listbox's cells.
+pub struct OptionRow<'a, 'c, 'p, 'b, K: 'static> {
+    /// The row's scope.
+    pub cx: &'a mut Sub<'c, 'p>,
+    /// Its item.
+    pub key: K,
+    /// The scopes' nesting: the row's in the section's in the listbox's.
+    within: core::marker::PhantomData<(&'c &'p (), &'p &'b ())>,
+}
+
+/// The selection as the listbox reads and writes it, whatever the app
+/// keeps it as.
+type Reads<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
+type Writes<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
+type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (Reads<'b, K>, Writes<'b, K>) + 'b>;
+type OptionFn<'b, K> = Box<dyn for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b>;
+
+/// A row of a windowed listbox: a section's title, or an option.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Line<K> {
+    Title(usize),
+    Item(K),
+}
+
+/// A listbox (React Aria's `ListBox`): options in sections, one or many
+/// selected, focus moved by the arrows, Home and End, Page Up and Down
+/// and typing, as React Aria moves it.
+///
+/// Items are keys (`K`, each once), from a rule that gives them in
+/// sections ([`sections`](Self::sections)) or a fixed list
+/// ([`items`](Self::items)); the text it is made with names each (what
+/// typing finds, and the option's words unless [`option`](Self::option)
+/// builds its row). The selection is the app's to keep
+/// ([`selection`](Self::selection)): an `Option<K>` selects one, a
+/// `Vec<K>`, `BTreeSet<K>` or `Picked<K>` several, as React Aria's
+/// `selectionMode`; presses toggle or replace ([`behavior`](Self::behavior)).
+/// An action ([`on_action`](Self::on_action)) runs on Enter, or on a
+/// press that does not select.
+///
+/// Focus roves by default: the focused option holds focus, and is the
+/// one tab stop. [`Focus::Virtual`] keeps focus on the listbox (or on its
+/// search field, [`search`](Self::search)) and makes the focused option
+/// its active descendant. A long list mounts only the options in view
+/// ([`virtualized`](Self::virtualized)); its options then say their place
+/// in the whole set.
+pub struct Listbox<'b, K: 'static> {
+    sections: Box<dyn Fn(&Ctx<'b>) -> Vec<ListSection<K>> + 'b>,
+    text: Box<dyn Fn(&Ctx<'b>, &K) -> Text + 'b>,
+    option: Option<OptionFn<'b, K>>,
+    disabled: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    description: Option<Box<dyn Fn(&Ctx<'b>, &K) -> Option<Text> + 'b>>,
+    checked: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    focused: Binding<'b, Option<K>>,
+    selection: Option<Placing<'b, K>>,
+    logic: SelectionLogic<K>,
+    focus: Focus,
+    marks: Marks,
+    escape: Escape,
+    wrap: bool,
+    typeahead: bool,
+    select_on_focus: Option<bool>,
+    orientation: Orientation,
+    rtl: bool,
+    page: Option<usize>,
+    mac: Option<bool>,
+    action: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
+    empty: Option<Text>,
+    estimate: Option<f32>,
+    query: Option<Binding<'b, String>>,
+    matching: Option<Box<dyn Fn(&Ctx<'b>, &K, &str) -> bool + 'b>>,
+    follow_search: bool,
+    placeholder: Text,
+    pub(super) name: Option<Text>,
+    pub(super) id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, K: 'static> Styled for Listbox<'b, K> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b, K: Ord + Clone + core::fmt::Display + 'static> Listbox<'b, K> {
+    /// A listbox naming its items by their `Display`.
+    pub fn new() -> Self { Listbox::labeled(|_, k: &K| Text::data(alloc::format!("{k}"))) }
+}
+
+impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
+    /// A listbox whose items `text` names, with no items yet and nothing
+    /// selectable: give it [`items`](Self::items) or [`sections`](Self::sections),
+    /// and a [`selection`](Self::selection).
+    pub fn labeled<T: Into<Text>>(text: impl Fn(&Ctx<'b>, &K) -> T + 'b) -> Self {
+        Listbox {
+            sections: Box::new(|_| Vec::new()),
+            text: Box::new(move |cx, k| text(cx, k).into()),
+            option: None,
+            disabled: None,
+            description: None,
+            checked: None,
+            focused: Binding::Own(None),
+            selection: None,
+            logic: SelectionLogic::new(Mode::None),
+            focus: Focus::Roving,
+            marks: Marks::Selection,
+            escape: Escape::Clear,
+            wrap: false,
+            typeahead: true,
+            select_on_focus: None,
+            orientation: Orientation::Vertical,
+            rtl: false,
+            page: None,
+            mac: None,
+            action: None,
+            empty: None,
+            estimate: None,
+            query: None,
+            matching: None,
+            follow_search: false,
+            placeholder: Text::from(crate::strings::KitMessage::Search),
+            name: None,
+            id: None,
+            style: StyleRefinement::default(),
+        }
+    }
+    /// Its items, in one untitled section.
+    pub fn items(mut self, items: impl IntoIterator<Item = K>) -> Self {
+        let items: Vec<K> = items.into_iter().collect();
+        self.sections = Box::new(move |_| alloc::vec![ListSection::new(items.clone())]);
+        self
+    }
+    /// Its items in sections, following cells. A section with no items
+    /// shows nothing, not even its title.
+    pub fn sections(mut self, f: impl Fn(&Ctx<'b>) -> Vec<ListSection<K>> + 'b) -> Self { self.sections = Box::new(f); self }
+    /// Builds each option's content (its role, states and presses are the
+    /// listbox's): an icon, a description, a shortcut beside its text.
+    /// The option is named by its text, not by all its content says.
+    /// Each row is built for its key, not shared as a template
+    /// (`docs/design/COLLECTIONS.md` §9).
+    pub fn option(mut self, f: impl for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b) -> Self { self.option = Some(Box::new(f)); self }
+    /// What assistive technology reads after an option's name, where `f`
+    /// gives something (`aria-description`): a line under its text.
+    pub fn description(mut self, f: impl Fn(&Ctx<'b>, &K) -> Option<Text> + 'b) -> Self { self.description = Some(Box::new(f)); self }
+    /// With [`Marks::Checks`] and no selection, a check before the items
+    /// `f` holds checked (a setting that is on).
+    pub fn checked(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
+    /// Items `f` holds disabled: never selected and, as the disabled
+    /// behavior says, passed over by the keys ([`DisabledBehavior::All`],
+    /// the default) or focused and acted on still.
+    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    /// What a disabled item may still do.
+    pub fn disabled_behavior(mut self, behavior: DisabledBehavior) -> Self { self.logic.disabled_behavior = behavior; self }
+    /// The focused item, kept where the app says.
+    pub fn focused(mut self, key: impl IntoBinding<'b, Option<K>>) -> Self { self.focused = key.into_binding(); self }
+    /// The selection, kept where the app says: `Option<K>` selects one,
+    /// `Vec<K>`, `BTreeSet<K>` or `Picked<K>` several.
+    pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
+        let value = value.into_binding();
+        self.logic.mode = S::MODE;
+        self.selection = Some(Box::new(move |cx: &mut Ui<'b>, all: &'b dyn Fn(&Ctx<'b>) -> Vec<K>| {
+            let place: Bound<'b, S> = cx.place(value);
+            let read: Reads<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
+            let write: Writes<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
+                let value = { let c: &Ctx<'b> = cx; S::from_picked(picked, &|| all(c)) };
+                if cx[place] != value { cx[place] = value; }
+            });
+            (read, write)
+        }));
+        self
+    }
+    /// How many can be selected: by default as the selection's type says.
+    pub fn mode(mut self, mode: Mode) -> Self { self.logic.mode = mode; self }
+    /// What a press does in a multiple selection: toggle (the default) or
+    /// replace.
+    pub fn behavior(mut self, behavior: Behavior) -> Self { self.logic.behavior = behavior; self }
+    /// The last item can not be taken out of the selection.
+    pub fn disallow_empty(mut self) -> Self { self.logic.disallow_empty = true; self }
+    /// Where focus is while the keys move it ([`Focus::Roving`] by default).
+    pub fn focus(mut self, focus: Focus) -> Self { self.focus = focus; self }
+    /// How an option shows the selection.
+    pub fn marks(mut self, marks: Marks) -> Self { self.marks = marks; self }
+    /// What Escape does ([`Escape::Clear`] by default).
+    pub fn escape(mut self, escape: Escape) -> Self { self.escape = escape; self }
+    /// The arrows go round past either end (React Aria's `shouldFocusWrap`).
+    pub fn wrap(mut self) -> Self { self.wrap = true; self }
+    /// Typing letters does not search.
+    pub fn no_typeahead(mut self) -> Self { self.typeahead = false; self }
+    /// Whether focus moving selects (by default when presses replace).
+    pub fn select_on_focus(mut self, on: bool) -> Self { self.select_on_focus = Some(on); self }
+    /// Which way the options run: horizontal takes Left and Right too.
+    pub fn orientation(mut self, orientation: Orientation) -> Self { self.orientation = orientation; self }
+    /// A horizontal listbox laid out right to left: Left moves on.
+    pub fn rtl(mut self, rtl: bool) -> Self { self.rtl = rtl; self }
+    /// Page Up and Down move `rows` items; by default a windowed listbox
+    /// pages by its viewport and any other goes to the ends.
+    pub fn page_size(mut self, rows: usize) -> Self { self.page = Some(rows); self }
+    /// Takes modifiers as a Mac does (`true`: Command selects all,
+    /// Option moves focus alone) or as Windows and Linux do (`false`:
+    /// Control for both), whatever the platform says
+    /// ([`platform::primary_is_command`](crate::platform::primary_is_command)).
+    pub fn mac_keys(mut self, on: bool) -> Self { self.mac = Some(on); self }
+    /// Runs `f` with an item acted on: Enter on it, or a press that does
+    /// not select it (React Aria's `onAction`).
+    pub fn on_action(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.action = Some(Box::new(f)); self }
+    /// What it says, as a status assistive technology reads out, while it
+    /// has no items (React Aria's `renderEmptyState`).
+    pub fn empty(mut self, text: impl Into<Text>) -> Self { self.empty = Some(text.into()); self }
+    /// Only the options in view mount, each `estimate` tall until
+    /// measured. Give the listbox a height.
+    pub fn virtualized(mut self, estimate: f32) -> Self { self.estimate = Some(estimate); self }
+    /// A search field over it, its query kept where the app says: it keeps
+    /// the items whose text contains the query, ignoring case and accents
+    /// (or as [`matching`](Self::matching) says), and holds focus while
+    /// the arrows move the active descendant.
+    pub fn search(mut self, query: impl IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self.focus = Focus::Virtual; self }
+    /// Whether an item matches a search query (not empty): by default its
+    /// text contains it, folded ([`crate::intl::fold`]).
+    pub fn matching(mut self, f: impl Fn(&Ctx<'b>, &K, &str) -> bool + 'b) -> Self { self.matching = Some(Box::new(f)); self }
+    /// Each search (and the first showing) focuses its first match.
+    pub fn follow_search(mut self) -> Self { self.follow_search = true; self }
+    /// What the search field shows while empty (`Search…` by default).
+    pub fn placeholder(mut self, text: impl Into<Text>) -> Self { self.placeholder = text.into(); self }
+}
+
+impl<'b, K: Ord + Clone + 'static> From<Listbox<'b, K>> for View<'b> {
+    fn from(mut listbox: Listbox<'b, K>) -> View<'b> {
+        let style = core::mem::take(&mut listbox.style);
+        super::restyle(crate::rx::view(move |cx| build(cx, listbox)), style)
+    }
+}
+
+impl<'b, K: Ord + Clone + 'static> IntoView<'b> for Listbox<'b, K> { fn into_view(self) -> View<'b> { self.into() } }
+
+controls! {
+    { ['b, K: Ord + Clone + 'static] Listbox<'b, K> => id: id; label: name }
+}
+
+/// The listbox, in its scope.
+fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>) -> crate::rx::Element<'b> {
+    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, placeholder, name, id, style: _ } = listbox;
+    let text: &'b dyn Fn(&Ctx<'b>, &K) -> Text = cx.alloc(text);
+    let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &K| false };
+    let checked: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = match checked { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let description: Option<&'b dyn Fn(&Ctx<'b>, &K) -> Option<Text>> = match description { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let option: Option<&'b OptionFn<'b, K>> = match option { Some(f) => Some(&*cx.alloc(f)), None => None };
+    let action: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match action { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
+    let matching: Option<&'b dyn Fn(&Ctx<'b>, &K, &str) -> bool> = match matching { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let focused: Bound<'b, Option<K>> = cx.place(focused);
+    let virtual_focus = focus == Focus::Virtual;
+    let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
+    let disabled_behavior = logic.disabled_behavior;
+    let select_on_focus = select_on_focus.unwrap_or(logic.behavior == Behavior::Replace);
+    let checks = marks == Marks::Checks;
+    let mode = logic.mode;
+    let logic: &'b RefCell<SelectionLogic<K>> = cx.alloc(RefCell::new(logic));
+    let search: &'b RefCell<Typeahead<K>> = cx.alloc(RefCell::new(Typeahead::new()));
+    // The sections shown: those with an item the query keeps.
+    let shown = cx.derive(move |cx| {
+        let all = sections(cx);
+        let q = query.map(|q| cx[q].trim().to_string()).unwrap_or_default();
+        let folded = crate::intl::fold(&q);
+        let keeps = |k: &K| q.is_empty() || match matching {
+            Some(f) => f(cx, k, &q),
+            None => crate::intl::fold(&text(cx, k).words()).contains(&folded),
+        };
+        all.into_iter()
+            .map(|s| ListSection { title: s.title, items: s.items.into_iter().filter(|k| keeps(k)).collect() })
+            .filter(|s| !s.items.is_empty())
+            .collect::<Vec<_>>()
+    });
+    // The items as the keys see them: each section a group, its items
+    // ranked by their place in it.
+    let outline = cx.derive(move |cx| {
+        let mut o: Outline<K, usize, usize> = Outline::new();
+        for (g, s) in cx[shown].iter().enumerate() {
+            for (r, k) in s.items.iter().enumerate() { o.insert(k.clone(), g, r); }
+        }
+        o
+    });
+    let selectable = move |cx: &Ctx<'b>, k: &K| cx[outline].contains(k) && !off(cx, k);
+    let all: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = cx.alloc(move |cx: &Ctx<'b>| {
+        let o = &cx[outline];
+        o.keys_at(0, o.len()).into_iter().filter(|k| !off(cx, k)).collect()
+    });
+    let (read, write): (Reads<'b, K>, Writes<'b, K>) = match selection {
+        Some(place) => place(cx, all),
+        None => {
+            let own = cx.input(Picked::<K>::none());
+            (cx.alloc(move |cx: &Ctx<'b>| cx[own].clone()), cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| if cx[own] != *p { cx[own] = p.clone() }))
+        }
+    };
+    // Each option asks of these alone: a move reruns two options, a
+    // change of the selection those whose answer flips.
+    let which = cx.which(move |cx| cx[focused].clone());
+    let members = cx.members(move |cx| read(cx));
+    // Where Tab enters the options while focus roves: the focused item,
+    // else the first selected, else the first usable (React Aria's
+    // `onFocus` of the collection).
+    let entry = cx.which(move |cx| {
+        let o = &cx[outline];
+        if let Some(k) = cx[focused].as_ref().filter(|k| o.contains(k)) { return Some(k.clone()); }
+        let picked = read(cx);
+        let keys = || (0..o.len()).filter_map(|i| o.key_at(i));
+        let first = keys().find(|k| mode != Mode::None && !off(cx, k) && picked.has(k, |_| true))
+            .or_else(|| keys().find(|k| disabled_behavior == DisabledBehavior::Selection || !off(cx, k)));
+        first.cloned()
+    });
+    // A key moved focus while focus roves: the option it went to takes it
+    // (an effect of the row's, once it is mounted).
+    let steer: &'b Cell<bool> = cx.alloc(Cell::new(false));
+    let last_press: &'b RefCell<Option<(K, f64)>> = cx.alloc(RefCell::new(None));
+    let this = cx.this();
+    let handle: &'b Cell<Option<crate::rx::ListHandle<'b, Line<K>>>> = cx.alloc(Cell::new(None));
+
+    // Each search, and the first showing, focuses the first match.
+    if follow_search {
+        cx.effect(move |cx| {
+            let off = |k: &K| off(cx, k);
+            collection::Delegate::first(&ListDelegate::new(&cx[outline]).disabled(&off, disabled_behavior))
+        }, move |cx, first| {
+            if cx[focused] != first { cx[focused] = first.clone(); }
+            if select_on_focus && mode != Mode::None && let Some(k) = first {
+                let mut picked = read(cx);
+                logic.borrow_mut().replace(&mut picked, &k, |k| selectable(cx, k));
+                write(cx, &picked);
+            }
+        });
+    }
+
+    // Moves DOM focus to `k`'s option, while focus roves.
+    let rove = move |cx: &mut Ui<'b>, k: &K| {
+        if virtual_focus { return; }
+        match handle.get() {
+            Some(h) => { h.focus(cx, &Line::Item(k.clone())); }
+            None => steer.set(true),
+        }
+    };
+
+    // An option pressed with the pointer (React Aria's `useSelectableItem`
+    // on a press): focus to it; then it is selected when the press is not
+    // its action, and the action runs when it is. A second press soon
+    // after on an option that both selects and acts runs the action (a
+    // double click).
+    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers| {
+        if logic.borrow().is_disabled(off(cx, &k)) { return; }
+        if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k.clone()); }
+        rove(cx, &k);
+        let now = crate::tasks::now();
+        let again = last_press.replace(Some((k.clone(), now))).is_some_and(|(was, at)| was == k && now - at < 500.0);
+        let mut picked = read(cx);
+        if checks {
+            if modifiers.shift && mode == Mode::Multiple {
+                logic.borrow_mut().extend(&mut picked, &k, &cx[outline], |k| selectable(cx, k));
+                write(cx, &picked);
+                return;
+            }
+            { let mut l = logic.borrow_mut(); l.anchor = Some(k.clone()); l.current = Some(k.clone()); }
+            if let Some(f) = action.filter(|_| !off(cx, &k)) { f(cx, &k); }
+            return;
+        }
+        let acts = |k: &K| action.is_some() && !logic.borrow().is_disabled(off(cx, k));
+        let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
+        if p.selects && !p.primary {
+            let toggle = if mac { modifiers.platform } else { modifiers.control };
+            let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
+            logic.borrow_mut().press(&mut picked, &k, press, &cx[outline], |k| selectable(cx, k));
+            write(cx, &picked);
+        }
+        if (p.primary || (p.secondary && again)) && let Some(f) = action { f(cx, &k); }
+    };
+    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers) = cx.alloc(press);
+
+    // Focus coming to an option by Tab or a click: it is the focused item
+    // (selected too, when focus selects and it is not).
+    let entered = move |cx: &mut Ui<'b>, k: K| {
+        if cx[focused].as_ref() == Some(&k) { return; }
+        cx[focused] = Some(k.clone());
+        let mut picked = read(cx);
+        if select_on_focus && mode != Mode::None && !picked.has(&k, |_| true) {
+            logic.borrow_mut().replace(&mut picked, &k, |k| selectable(cx, k));
+            write(cx, &picked);
+        }
+    };
+    let entered: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(entered);
+
+    let look = |part| kit::<crate::looks::List>(&part);
+    let (option_look, title_look, empty_look) = (look(ListPart::Option), look(ListPart::Label), look(ListPart::Empty));
+    let (option_look, title_look): (&'b crate::recipe::Look, &'b crate::recipe::Look) = (cx.alloc(option_look), cx.alloc(title_look));
+
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, steer, this, mode, checks, virtual_focus, look: option_look });
+
+
+    // The listbox's own element: options in named groups, or a window of
+    // titles and options.
+    let mut list = if orientation == Orientation::Horizontal { crate::rx::row().aria_orientation(Orientation::Horizontal) } else { crate::rx::column() }.role(Role::Listbox);
+    if virtual_focus { list = list.focusable(); }
+    if let Some(name) = &name { list = list.aria_label(name.clone()); }
+    match estimate {
+        Some(estimate) => {
+            let lines = crate::rx::for_each(move |cx| {
+                let mut out = Vec::new();
+                for (g, s) in cx[shown].iter().enumerate() {
+                    if s.title.is_some() { out.push(Line::Title(g)); }
+                    out.extend(s.items.iter().cloned().map(Line::Item));
+                }
+                out
+            }).key(|l: &Line<K>| l.clone());
+            let window = lines.virtualized(cx, estimate, move |row| {
+                match row.cx.untracked(row.item).clone() {
+                    Line::Title(g) => div().look(title_look).child(crate::rx::text(move |cx| cx[shown].get(g).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))).into(),
+                    Line::Item(k) => option_row(row.cx, k, true, rows),
+                }
+            });
+            handle.set(Some(window.handle()));
+            list = list.child(window.size_full());
+        }
+        None => {
+            // A titled section is a group to assistive technology, named by
+            // its title: its options are counted within it ("2 of 3" in
+            // Fruit). An untitled one is no group.
+            let groups = crate::rx::for_each(move |cx| cx[shown].iter().enumerate().map(|(i, s)| (i, s.title.is_some())).collect::<Vec<_>>()).key(|s: &(usize, bool)| *s).row(move |section| {
+                let (index, titled) = *section.cx.untracked(section.item);
+                let line = if orientation == Orientation::Horizontal { crate::rx::row() } else { crate::rx::column() };
+                let group = if !titled { line } else {
+                    line.role(Role::Group)
+                        .aria_label_with(move |cx| cx[shown].get(index).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))
+                        .child(crate::rx::show(move |cx| cx[shown].get(index).and_then(|s| s.title.clone())).then(move |title| {
+                            div().look(title_look).child(crate::rx::text(move |cx| cx[title.item].clone())).into()
+                        }))
+                };
+                let items = crate::rx::for_each(move |cx| cx[shown].get(index).map(|s| s.items.clone()).unwrap_or_default()).key(|k: &K| k.clone()).row(move |row| {
+                    let key = row.cx.untracked(row.item).clone();
+                    option_row(row.cx, key, false, rows)
+                });
+                group.child(items).into()
+            });
+            list = list.child(groups);
+        }
+    }
+    if let Some(empty) = empty {
+        // A status, read out as it shows: a search that finds nothing is
+        // heard.
+        let empty: &'b Text = cx.alloc(empty);
+        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty()).then(move |_| div().look(&empty_look).live().child(crate::rx::label(empty.clone())).into()));
+    }
+
+    let mut root = crate::rx::column().gap_1().on(crate::rx::KeyDown, move |cx, event| {
+        // In a list of checks, Enter acts rather than checking.
+        let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
+        if checks && event.key == Key::Enter && bare {
+            let target = cx[focused].clone().filter(|k| cx[outline].contains(k) && !off(cx, k));
+            if let (Some(f), Some(k)) = (action, target) { f(cx, &k); event.stop_propagation(); }
+            return;
+        }
+        let options = KeyOptions {
+            wrap,
+            escape,
+            select_on_focus: select_on_focus && !checks,
+            no_select_all: false,
+            typeahead,
+            from_field: query.is_some(),
+            rtl,
+            mac,
+        };
+        let mut picked = read(cx);
+        let before = picked.clone();
+        let outcome = {
+            let c: &Ctx<'b> = cx;
+            let o = &c[outline];
+            let off_now = |k: &K| off(c, k);
+            let words = |k: &K| text(c, k).words();
+            let extents;
+            let paging = match (handle.get(), page) {
+                (_, Some(n)) => Paging::Rows(n),
+                (Some(h), None) => { extents = Extents { handle: h, cx: c }; Paging::Extents(&extents) }
+                (None, None) => Paging::Ends,
+            };
+            let delegate = ListDelegate::new(o).disabled(&off_now, disabled_behavior).orientation(orientation).rtl(rtl).text(&words).paging(paging);
+            let select = |k: &K| selectable(c, k);
+            // (Read before `logic` is borrowed for the keys.)
+            let acts = |k: &K| action.is_some() && !(disabled_behavior == DisabledBehavior::All && off(c, k));
+            let keyed = Keyed { delegate: &delegate, order: o, selectable: &select, actionable: &acts };
+            let mut l = logic.borrow_mut();
+            let mut t = search.borrow_mut();
+            let mut state = KeyState { focused: c[focused].clone().filter(|k| o.contains(k)), logic: &mut l, selected: &mut picked, typeahead: &mut t, now: crate::tasks::now() };
+            collection::on_key(event.key, event.modifiers, &keyed, &mut state, &options)
+        };
+        if picked != before { write(cx, &picked); }
+        if let Some(k) = outcome.focus {
+            // In a list of checks, the anchor a Shift extends from is the
+            // item last moved to without it.
+            if checks && !event.modifiers.shift { let mut l = logic.borrow_mut(); l.anchor = Some(k.clone()); l.current = Some(k.clone()); }
+            if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k.clone()); }
+            rove(cx, &k);
+        }
+        if let Some(k) = outcome.action && let Some(f) = action { f(cx, &k); }
+        if outcome.handled { event.stop_propagation(); }
+    });
+    if let Some(q) = query {
+        // The field and the options are one combobox (ARIA 1.0's pattern):
+        // the field keeps focus, and the option focus is on is its active
+        // descendant, read out at each move.
+        root = root.role(Role::Combobox).not_focusable("its search field takes focus");
+        if let Some(name) = name { root = root.aria_label(name); }
+        root = root.child(div().part(crate::name::Part::Search).child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder)));
+    }
+    root = root.child(list.flex_1().min_h(crate::style::px(0.0)));
+    root.id = id;
+    root
+}
+
+/// What every option reads: its listbox's cells and closures.
+struct Rows<'b, K: 'static> {
+    text: &'b dyn Fn(&Ctx<'b>, &K) -> Text,
+    off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
+    checked: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
+    description: Option<&'b dyn Fn(&Ctx<'b>, &K) -> Option<Text>>,
+    option: Option<&'b OptionFn<'b, K>>,
+    outline: crate::rx::Derived<'b, Outline<K, usize, usize>>,
+    which: crate::rx::Which<'b, Option<K>>,
+    members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
+    entry: crate::rx::Which<'b, Option<K>>,
+    entered: &'b dyn Fn(&mut Ui<'b>, K),
+    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers),
+    steer: &'b Cell<bool>,
+    this: Option<crate::rx::Scope<'b>>,
+    mode: Mode,
+    checks: bool,
+    virtual_focus: bool,
+    look: &'b crate::recipe::Look,
+}
+
+/// An option, for its key; `set` declares its place in the whole set (a
+/// windowed list's).
+fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) -> View<'c> {
+    let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, steer, this, mode, checks, virtual_focus, look } = *r;
+    let k = key.clone();
+    let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
+    let k = key.clone();
+    let is_member = move |cx: &Ctx<'c>| mode != Mode::None && members.is(cx, &k) && !off(crate::rx::outer(cx), &k);
+    let k = key.clone();
+    let is_off = move |cx: &Ctx<'c>| off(crate::rx::outer(cx), &k);
+    // A list of checks: the selection, or what the app says is on.
+    let k = key.clone();
+    let m = is_member.clone();
+    let is_checked = move |cx: &Ctx<'c>| if mode != Mode::None { m(cx) } else { checked.is_some_and(|f| f(crate::rx::outer(cx), &k)) };
+    let check_column = checks && (mode != Mode::None || checked.is_some());
+    let mut el = crate::rx::row().items_center().role(Role::Option)
+        .state(State::Disabled, is_off.clone())
+        .look(&look.interactions());
+    el = if checks { el.state(State::Selected, is_focused.clone()) } else { el.state(State::Selected, is_member.clone()) };
+    if check_column { el = el.state(State::Checked, is_checked.clone()); }
+    if virtual_focus {
+        el = el.aria_active_descendant(is_focused.clone());
+    } else {
+        let k = key.clone();
+        let me = cx.node_ref();
+        el = el.focusable().node_ref(me).tab_stop(move |cx| entry.is(cx, &Some(k.clone())));
+        let k = key.clone();
+        el = el.on(crate::rx::Focus, move |cx, on| if *on { let k = k.clone(); crate::rx::enter(cx, this, move |cx| entered(cx, k)); });
+        let f = is_focused.clone();
+        cx.effect(move |cx| f(cx) && cx[me].is_some(), move |cx, now| {
+            if now && steer.get() && let Some(el) = cx[me] { steer.set(false); el.focus(); }
+        });
+    }
+    if set {
+        let k = key.clone();
+        el = el.aria_set_position_with(move |cx| {
+            let o = &crate::rx::outer(cx)[outline];
+            Some((o.place(&k)? + 1, o.len()))
+        });
+    }
+    let k = key.clone();
+    el = el.on(crate::rx::Click, move |cx, event| { let (k, m) = (k.clone(), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, k, m)); });
+    el.style.refine(&look.base);
+    let (f, m, o) = (is_focused.clone(), is_member.clone(), is_off.clone());
+    el = el.style_with(move |cx, mut s| {
+        if o(cx) { s.refine(&look.disabled); return s; }
+        s = s.cursor_pointer();
+        let lit = if checks { f(cx) } else { m(cx) || (virtual_focus && f(cx)) };
+        if lit { s.refine(&look.selected); }
+        s
+    });
+    if check_column {
+        el = el.child(div().size_4().flex_shrink_0().child(crate::rx::show(is_checked).then(|_| crate::rx::icon(crate::components::IconName::Check).into())));
+    }
+    if let Some(line) = description.and_then(|f| f(crate::rx::outer(cx), &key)) { el = el.aria_description(line); }
+    let content: View<'c> = match option {
+        Some(f) => {
+            let k = key.clone();
+            el = el.aria_label_with(move |cx| text(crate::rx::outer(cx), &k));
+            f(OptionRow { cx, key, within: core::marker::PhantomData })
+        }
+        None => div().flex_1().text_no_wrap().child(crate::rx::text(move |cx| text(crate::rx::outer(cx), &key))).into(),
+    };
+    el.child(content).into()
+}
+
+/// A windowed listbox's rows' extents, as paging reads them.
+struct Extents<'x, 'b, K: 'static> {
+    handle: crate::rx::ListHandle<'b, Line<K>>,
+    cx: &'x Ctx<'b>,
+}
+
+impl<K: Ord + Clone + 'static> collection::Extents<K> for Extents<'_, '_, K> {
+    fn extent(&self, key: &K) -> Option<(f32, f32)> { self.handle.extent(self.cx, &Line::Item(key.clone())) }
+    fn viewport(&self) -> f32 { self.handle.viewport_height(self.cx) }
+    fn content(&self) -> f32 { self.handle.content_height(self.cx) }
+}

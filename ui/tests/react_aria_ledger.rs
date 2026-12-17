@@ -7,13 +7,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// How many lines may still say `gap` or `todo`: lower it as they close.
-const OPEN_AT_MOST: usize = 1303;
+const OPEN_AT_MOST: usize = 1277;
+
+/// A case is ported as a story case (`gallery/tests/cases/`), so it plays
+/// in the gallery's test explorer, step by step, on the component's own
+/// story. How many ported lines still cite a test outside the stories:
+/// lower it as they move.
+const BESIDE_STORIES_AT_MOST: usize = 289;
 
 #[test]
 fn every_react_aria_case_is_accounted_for() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut seen = BTreeMap::new();
-    let (mut ported, mut gaps, mut todo, mut not_applicable) = (0, 0, 0, 0);
+    let (mut ported, mut gaps, mut todo, mut not_applicable, mut beside) = (0, 0, 0, 0, 0);
     let mut wrong = Vec::new();
     let mut files: Vec<_> = std::fs::read_dir(root.join("tests/react_aria")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "ledger")).collect();
     files.sort();
@@ -30,6 +36,7 @@ fn every_react_aria_case_is_accounted_for() {
                 Some("ported") => {
                     ported += 1;
                     let Some((path, name)) = cols.get(2).and_then(|t| t.split_once("::")) else { wrong.push(format!("{at}: ported, but to what?")); continue };
+                    if !path.starts_with("gallery/tests/cases/") { beside += 1; }
                     match std::fs::read_to_string(root.join(path)) {
                         Ok(src) if src.contains(&format!("fn {name}(")) => {}
                         Ok(_) => wrong.push(format!("{at}: {path} has no fn {name}")),
@@ -48,4 +55,5 @@ fn every_react_aria_case_is_accounted_for() {
     let open = gaps + todo;
     eprintln!("React Aria tests: {ported} ported, {not_applicable} not applicable, {gaps} gaps, {todo} to judge");
     assert!(open <= OPEN_AT_MOST, "{open} open; at most {OPEN_AT_MOST}");
+    assert!(beside <= BESIDE_STORIES_AT_MOST, "{beside} ported cases cite a test outside the stories; at most {BESIDE_STORIES_AT_MOST}: port new cases as story cases (gallery/tests/cases)");
 }

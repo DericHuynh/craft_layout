@@ -284,6 +284,9 @@ pub(crate) struct Semantics<'b> {
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
     pub(crate) label_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
+    /// Its place in its set and the set's size, following cells
+    /// (`aria_set_position_with`).
+    pub(crate) set_position_rule: Option<Box<dyn Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b>>,
     /// What it declares once: orientation, level, step, place in its set,
     /// why it declines focus.
     pub(crate) declared: crate::a11y::Declared,
@@ -786,6 +789,11 @@ impl<'b> Element<'b> {
     /// rows and radios (`Role::in_a_set`); declare them when the siblings
     /// drawn are not the whole set (a virtualized list's window of rows).
     pub fn aria_set_position(mut self, position: usize, size: usize) -> Self { self.semantics_part().declared.set_position = Some((position, size)); self }
+    /// Its place in its set and the set's size ([`aria_set_position`](Self::aria_set_position)),
+    /// following cells: an option of a list whose items come and go, or
+    /// a windowed list's row that a scroll gives another key. `None`
+    /// leaves the tree to count them from its siblings.
+    pub fn aria_set_position_with(mut self, f: impl Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b) -> Self { self.semantics_part().set_position_rule = Some(Box::new(f)); self }
     /// A control a keyboard operates (`Role::operated_by_keyboard`) that
     /// does not take focus, because `why`: a combobox whose text field takes
     /// it. The audit asks every such control to take focus or say why not

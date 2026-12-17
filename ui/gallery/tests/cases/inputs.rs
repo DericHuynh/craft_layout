@@ -756,6 +756,279 @@ mod list {
     }
 }
 
+mod listbox {
+    use super::*;
+
+    /// Into the listbox from the button before it, as React Aria's tests
+    /// Tab into it: the first option, or the selected one, takes focus.
+    fn tab_in() -> Vec<Step> {
+        vec![s("click:Clear selection", "Start at the button before the list"), s("key:Tab", "Tab into the list")]
+    }
+
+    /// RA ListBox: should support disabled state; should support isDisabled
+    /// prop on items
+    #[test]
+    fn a_disabled_option_is_passed_over() {
+        play(Story::Listbox, [
+            vec![see("Panda is disabled").check(C::aria("option \"Panda\" [disabled]")),
+                s("click:Panda", "Pressing it selects nothing").check(C::text("#Ids::Value", "Selected: 0"))],
+            tab_in(),
+            vec![
+                s("key:End", "End goes to the last").check(C::active("Snake")),
+                s("key:Up", "Up passes Panda").check(C::active("Kangaroo")),
+                s("key:Down", "And Down").check(C::active("Snake")),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox: should support empty state
+    #[test]
+    fn an_empty_listbox_says_so() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Empty", "No animals").check(C::shows("No animals")).check(C::aria("status"))],
+            code_says(&[".empty(\"No animals\")"]),
+        ].concat());
+    }
+
+    /// RA ListBox: should support horizontal orientation
+    #[test]
+    fn horizontal() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Horizontal", "Lay it out in a row")],
+            tab_in(),
+            vec![
+                see("Cat has focus").check(C::active("Cat")),
+                s("key:Right", "Right moves on").check(C::active("Dog")),
+                s("key:Right", "And on").check(C::active("Kangaroo")),
+                s("key:Left", "Left moves back").check(C::active("Dog")),
+            ],
+            code_says(&[".orientation(Orientation::Horizontal)"]),
+        ].concat());
+    }
+
+    /// RA ListBox: should support virtualizer
+    #[test]
+    fn a_long_list_says_where_each_option_is() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Long", "Two hundred animals, the ones in view mounted").check(C::position("Cat", 1, 200)).check(C::position("Dog", 2, 200)).check(C::hides("Animal 200"))],
+            tab_in(),
+            vec![
+                s("key:End", "End mounts the last and focuses it").check(C::active("Animal 200")).check(C::position("Animal 200", 200, 200)),
+                s("key:Home", "Home goes back").check(C::active("Cat")),
+            ],
+            code_says(&[".virtualized(32.0)"]),
+        ].concat());
+    }
+
+    /// RA useSelectableCollection: navigates by page with PageDown and
+    /// PageUp
+    #[test]
+    fn page_keys_move_by_what_is_in_view() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Long", "A long list, 200 px tall")],
+            tab_in(),
+            vec![
+                s("key:PageDown", "A page down").check(C::active("Animal 7")),
+                s("key:PageDown", "Another").check(C::active("Animal 13")),
+                s("key:PageUp", "And back up").check(C::active("Animal 7")),
+                s("key:PageUp", "To the top").check(C::active("Cat")),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox: should prevent Esc from clearing selection if
+    /// escapeKeyBehavior is "none"
+    #[test]
+    fn escape_clears_unless_told_not_to() {
+        play(Story::Listbox, [
+            vec![
+                s("click:Cat", "Select Cat").check(C::aria("option \"Cat\" [selected]")),
+                s("key:Escape", "Escape clears it").check(C::text("#Ids::Value", "Selected: 0")),
+                s("click:#Arg::EscapeKeeps", "Keep the selection on Escape"),
+                s("click:Dog", "Select Dog").check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:Escape", "Escape keeps it").check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+            code_says(&[".escape(Escape::Keep)"]),
+        ].concat());
+    }
+
+    /// RA ListBox: should trigger onAction on double click if
+    /// selectionBehavior="replace"
+    #[test]
+    fn a_double_click_acts_when_a_click_replaces() {
+        play(Story::Listbox, [
+            vec![
+                s("click:#Arg::Replace", "Clicks replace the selection"),
+                s("click:#Arg::Actions", "Options have an action"),
+                s("click:Dog", "A click selects").check(C::aria("option \"Dog\" [selected]")).check(C::text("#Ids::Count", "No action yet")),
+                s("click:Dog", "A second click soon after acts").check(C::text("#Ids::Count", "Dog")),
+            ],
+            code_says(&[".behavior(Behavior::Replace)", ".on_action("]),
+        ].concat());
+    }
+
+    /// RA ListBox: selectionBehavior="replace" (keyboard): should perform
+    /// replace selection in highlight mode when not using modifier keys;
+    /// should perform toggle selection in highlight mode when using
+    /// modifier keys
+    #[test]
+    fn replace_without_modifiers_toggle_with_them() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Replace", "Replace behavior"), s("click:Windows", "Keys as Windows takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:Down", "Down selects Dog alone").check(C::aria("option \"Dog\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:ctrl-Down", "Control moves without selecting").check(C::active("Kangaroo")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:ctrl-Space", "Control+Space adds Kangaroo").check(C::aria("option \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 2")),
+                s("key:ctrl-Space", "And takes it back").check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:Up", "A bare arrow replaces again").check(C::aria("option \"Dog\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    /// RA useSelectableCollection: selects the first item it focuses if
+    /// selectOnFocus; does not change the selection when autofocusing an
+    /// already selected collection
+    #[test]
+    fn focus_selects_when_selection_follows_focus() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Replace", "Selection follows focus")],
+            tab_in(),
+            vec![
+                see("Tabbing in selects Cat").check(C::active("Cat")).check(C::aria("option \"Cat\" [selected]")),
+                s("key:End", "End selects Snake alone").check(C::aria("option \"Snake\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:shift-Tab", "Out to the button"),
+                s("key:Tab", "And back: focus returns to Snake").check(C::active("Snake")).check(C::aria("option \"Snake\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    /// RA useSelectableCollection: can navigate without replacing the
+    /// selection in multiple selection selectOnFocus
+    #[test]
+    fn control_arrows_keep_the_selection() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Replace", "Selection follows focus"), s("click:Windows", "Keys as Windows takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:ctrl-Down", "Control+Down moves focus alone").check(C::active("Dog")).check(C::aria("option \"Cat\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:ctrl-Down", "Again").check(C::active("Kangaroo")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox keyboard modifier keys > mac: should not navigate when
+    /// using unsupported modifier keys
+    #[test]
+    fn mac_unsupported_modifiers_do_not_move() {
+        play(Story::Listbox, [
+            vec![s("click:none", "Nothing to select"), s("click:Mac", "Keys as a Mac takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:Down", "Down moves").check(C::active("Dog")),
+                s("key:cmd-Down", "Command+Down does not").check(C::active("Dog")),
+                s("key:cmd-Up", "Command+Up does not").check(C::active("Dog")),
+                s("key:ctrl-Home", "Control+Home does not").check(C::active("Dog")),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox keyboard modifier keys > mac > multiple selection,
+    /// replace behavior: replaces selection as focus moves with arrow
+    /// keys; navigates focus without changing selection when Alt is held;
+    /// extends selection when Shift is held; replaces selection with Home
+    /// and End
+    #[test]
+    fn mac_replace_behavior() {
+        play(Story::Listbox, [
+            vec![s("click:#Arg::Replace", "Replace behavior"), s("click:Mac", "Keys as a Mac takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:shift-Down", "Shift+Down extends from Cat").check(C::active("Dog")).check(C::aria("option \"Cat\" [selected]")).check(C::text("#Ids::Value", "Selected: 2")),
+                s("key:Down", "Down selects Kangaroo alone").check(C::active("Kangaroo")).check(C::aria("option \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:alt-Up", "Option+Up moves focus alone").check(C::active("Dog")).check(C::aria("option \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:End", "End replaces").check(C::active("Snake")).check(C::aria("option \"Snake\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:Home", "Home replaces").check(C::active("Cat")).check(C::aria("option \"Cat\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox keyboard modifier keys > mac: selects all with Mod+A
+    /// (Meta); extends selection with Meta+Shift+End and Meta+Shift+Home;
+    /// does not select all with Mod+A when selection mode is single
+    #[test]
+    fn mac_select_all_and_extend_to_the_ends() {
+        play(Story::Listbox, [
+            vec![s("click:Mac", "Keys as a Mac takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:ctrl-a", "Control+A is not select-all on a Mac").check(C::text("#Ids::Value", "Selected: 0")),
+                s("key:cmd-a", "Command+A selects all").check(C::text("#Ids::Value", "Selected: all")),
+                s("click:Clear selection", "Clear it"),
+                s("key:Tab", "Back in"),
+                s("key:cmd-shift-End", "Command+Shift+End extends to the end").check(C::active("Snake")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:cmd-shift-Home", "Command+Shift+Home extends back to the start").check(C::active("Cat")).check(C::text("#Ids::Value", "Selected: 4")),
+                s("click:single", "Single selection"),
+            ],
+            tab_in(),
+            vec![s("key:cmd-a", "Command+A selects nothing").check(C::text("#Ids::Value", "Selected: 0"))],
+        ].concat());
+    }
+
+    /// RA ListBox keyboard modifier keys > windows: should not navigate
+    /// when using unsupported modifier keys; navigates focus when Control
+    /// is held (non-contiguous)
+    #[test]
+    fn windows_modifiers() {
+        play(Story::Listbox, [
+            vec![s("click:Windows", "Keys as Windows takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:Down", "Down moves").check(C::active("Dog")),
+                s("key:cmd-Down", "The Windows key with Down does not").check(C::active("Dog")),
+                s("key:ctrl-Down", "Control+Down moves without selecting").check(C::active("Kangaroo")).check(C::text("#Ids::Value", "Selected: 0")),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox keyboard modifier keys > windows: extends selection with
+    /// Control+Shift+End and Control+Shift+Home; selects all with Mod+A
+    /// (Control)
+    #[test]
+    fn windows_select_all_and_extend_to_the_ends() {
+        play(Story::Listbox, [
+            vec![s("click:Windows", "Keys as Windows takes them, whatever runs the test")],
+            tab_in(),
+            vec![
+                s("key:cmd-a", "The Windows key with A is not select-all").check(C::text("#Ids::Value", "Selected: 0")),
+                s("key:ctrl-a", "Control+A selects all").check(C::text("#Ids::Value", "Selected: all")),
+                s("click:Clear selection", "Clear it"),
+                s("key:Tab", "Back in"),
+                s("key:ctrl-shift-End", "Control+Shift+End extends to the end").check(C::active("Snake")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:ctrl-shift-Home", "Control+Shift+Home extends back to the start").check(C::active("Cat")).check(C::text("#Ids::Value", "Selected: 4")),
+            ],
+        ].concat());
+    }
+
+    /// Typing finds an option by its first letters; the same letter again
+    /// goes on to the next.
+    #[test]
+    fn typing_finds_an_option() {
+        play(Story::Listbox, [
+            vec![s("click:single", "Single selection")],
+            tab_in(),
+            vec![
+                s("key:k", "K finds Kangaroo").check(C::active("Kangaroo")),
+                s("wait:1100", "A pause ends the search"),
+                s("key:s", "S finds Snake").check(C::active("Snake")),
+                s("key:Space", "Space during the search is part of it: nothing selected").check(C::text("#Ids::Value", "Selected: 0")),
+                s("wait:1100", "A pause ends it"),
+                s("key:Space", "Now Space selects").check(C::aria("option \"Snake\" [selected]")),
+            ],
+        ].concat());
+    }
+}
+
 mod code_editor {
     use super::*;
 

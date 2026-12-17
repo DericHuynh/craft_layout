@@ -880,3 +880,96 @@ fn a_fields_value_is_what_it_holds_not_its_placeholder() {
     assert_eq!(app.value(field), "Ada");
     assert_eq!(app.accessibility().into_iter().find(|n| n.role == Role::TextInput).and_then(|n| n.value_text).as_deref(), Some("Ada"), "screen readers read it too");
 }
+
+/// The listbox's options in the accessibility tree: their names and
+/// whether each is selected.
+fn listbox_options(app: &Harness) -> Vec<(String, Option<bool>)> {
+    app.accessibility().into_iter().filter(|n| n.role == Role::Option).map(|n| (n.name, n.selected)).collect()
+}
+
+/// The focused node's active item: itself, or its active descendant.
+fn listbox_active(app: &Harness) -> (Role, String) {
+    let all = app.accessibility();
+    let focused = all.iter().find(|n| n.focused).expect("something has focus");
+    let active = focused.active_descendant.and_then(|id| all.iter().find(|n| n.id == id)).unwrap_or(focused);
+    (focused.role, active.name.clone())
+}
+
+#[test]
+fn a_listbox_with_virtual_focus_keeps_focus_in_its_search_field() {
+    use craft_ui::rx::components::Listbox;
+    let mut app = Harness::rx(400.0, 400.0, |cx| {
+        let query = cx.input(String::new());
+        let picked = cx.input(None::<&'static str>);
+        Listbox::new().items(["Apple", "Banana", "Blueberry", "Cherry"]).selection(picked).search(query).label(Text::untranslated("Fruit")).into()
+    });
+    app.click(Role::TextInput.named(craft_ui::strings::KitMessage::Search));
+    app.press(Key::Down);
+    assert_eq!(listbox_active(&app), (Role::TextInput, String::from("Apple")), "the field keeps focus; the first option is active");
+    app.press(Key::Down).press(Key::Down);
+    assert_eq!(listbox_active(&app), (Role::TextInput, String::from("Blueberry")));
+    app.type_text("ch");
+    app.press(Key::Down);
+    assert_eq!(listbox_active(&app), (Role::TextInput, String::from("Cherry")), "the search keeps Cherry alone");
+    app.press(Key::Enter);
+    assert_eq!(listbox_options(&app), [(String::from("Cherry"), Some(true))]);
+}
+
+#[test]
+fn a_listbox_roves_focus_onto_an_option_not_yet_mounted() {
+    use craft_ui::rx::components::Listbox;
+    let mut app = Harness::rx(400.0, 300.0, |cx| {
+        let picked = cx.input(None::<u32>);
+        Listbox::new().items(1..=1000u32).selection(picked).virtualized(24.0).label(Text::untranslated("Numbers")).h(px(200.0)).into()
+    });
+    assert!(listbox_options(&app).len() < 100, "only the options in view are mounted");
+    app.click(Role::Option.labeled("1"));
+    app.press(Key::End);
+    assert_eq!(listbox_active(&app), (Role::Option, String::from("1000")), "End mounts the last and it takes focus");
+    let last = app.accessibility().into_iter().find(|n| n.name == "1000").expect("mounted");
+    assert_eq!((last.pos_in_set, last.size_of_set), (Some(1000), Some(1000)), "and says its place in the whole set");
+    app.press(Key::Home);
+    assert_eq!(listbox_active(&app), (Role::Option, String::from("1")));
+}
+
+#[test]
+fn a_listbox_says_it_is_horizontal() {
+    use craft_ui::a11y::Orientation;
+    use craft_ui::rx::components::Listbox;
+    let app = Harness::rx(400.0, 300.0, |cx| {
+        let picked = cx.input(None::<u8>);
+        Listbox::new().items([1u8, 2, 3]).selection(picked).orientation(Orientation::Horizontal).label(Text::untranslated("Sizes")).into()
+    });
+    let list = app.accessibility().into_iter().find(|n| n.role == Role::Listbox).expect("a listbox");
+    assert_eq!(list.orientation, Some(Orientation::Horizontal));
+}
+
+#[test]
+fn a_listbox_lands_on_disabled_options_when_only_their_selection_is_off() {
+    use craft_ui::rx::collection::DisabledBehavior;
+    use craft_ui::rx::components::Listbox;
+    let mut app = Harness::rx(400.0, 300.0, |cx| {
+        let picked = cx.input(Vec::<u8>::new());
+        Listbox::new().items([1u8, 2, 3]).selection(picked).disabled(|_, k| *k == 2).disabled_behavior(DisabledBehavior::Selection).label(Text::untranslated("Sizes")).into()
+    });
+    app.click(Role::Option.labeled("1"));
+    app.press(Key::Down);
+    assert_eq!(listbox_active(&app), (Role::Option, String::from("2")), "focus lands on the disabled option");
+    app.press(Key::Space);
+    assert_eq!(listbox_options(&app)[1], (String::from("2"), Some(false)), "but Space does not select it");
+}
+
+#[test]
+fn a_listbox_reads_a_selection_back_in_its_order() {
+    use craft_ui::rx::components::Listbox;
+    let picked: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>> = Default::default();
+    let seen = picked.clone();
+    let mut app = Harness::rx(400.0, 300.0, move |cx| {
+        let chosen = cx.input(Vec::<&'static str>::new());
+        let seen = seen.clone();
+        cx.effect(move |cx| cx[chosen].clone(), move |_, now| *seen.borrow_mut() = now);
+        Listbox::new().items(["Cat", "Dog", "Kangaroo"]).selection(chosen).label(Text::untranslated("Animals")).into()
+    });
+    app.click(Role::Option.labeled("Kangaroo")).click(Role::Option.labeled("Cat"));
+    assert_eq!(*picked.borrow(), ["Cat", "Kangaroo"], "in the list's order, not the clicks'");
+}

@@ -430,6 +430,95 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(several, Arg::Checkboxes)] }
 }
 
+pub(super) const LISTBOX: Spec = Spec {
+    group: Group::Inputs, title: M::ListboxStory, name: "Listbox", key: "listbox options select multiple typeahead", icon: IconName::Menu, about: M::ListboxAbout,
+    parts: listbox,
+};
+
+/// What the listbox story says.
+#[messages]
+pub enum ListboxMsg {
+    #[text("Favorite animal")] FavoriteAnimal,
+    #[text("Cat")] Cat,
+    #[text("Dog")] Dog,
+    #[text("Kangaroo")] Kangaroo,
+    #[text("Panda")] Panda,
+    #[text("Snake")] Snake,
+    #[text("Animal {0}")] AnimalNumber(usize),
+    #[text("No animals")] NoAnimals,
+    #[text("Clear selection")] ClearSelection,
+    #[text("Selected: all")] SelectedAll,
+    #[text("Selected: {0}")] SelectedCount(usize),
+    #[text("No action yet")] NoAction,
+}
+
+/// The listbox's animals, by key; a long list numbers the rest.
+const ANIMALS: [L; 5] = [L::Cat, L::Dog, L::Kangaroo, L::Panda, L::Snake];
+use ListboxMsg as L;
+
+/// The animal of key `i`.
+fn animal(i: u16) -> L { ANIMALS.get(i as usize).cloned().unwrap_or(L::AnimalNumber(i as usize + 1)) }
+
+fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::a11y::Orientation;
+    use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
+    let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], cx[long]);
+    let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
+        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, long)| {
+            let picked = cx.input(Picked::<u16>::none());
+            let acted = cx.input(None::<u16>);
+            let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
+            let mut list = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::FavoriteAnimal)
+                .items(0..count)
+                .selection(picked)
+                .mode([Mode::None, Mode::Single, Mode::Multiple][mode as usize])
+                .disabled(|_, i| *i == 3)
+                .empty(L::NoAnimals)
+                .id(Ids::Subject);
+            if replace { list = list.behavior(Behavior::Replace); }
+            if horizontal { list = list.orientation(Orientation::Horizontal); }
+            if keys > 0 { list = list.mac_keys(keys == 1); }
+            if keep { list = list.escape(Escape::Keep); }
+            if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
+            if long { list = list.virtualized(32.0).h(px(200.0)); }
+            rx::column().gap_2().w_full()
+                .child(Button::new(L::ClearSelection).outline().on_click(move |cx| cx[picked] = Picked::none()))
+                .child(list)
+                .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[picked] {
+                    Picked::All => L::SelectedAll,
+                    Picked::Keys(k) => L::SelectedCount(k.len()),
+                })))
+                .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[acted] { Some(i) => animal(i), None => L::NoAction })))
+                .into()
+        }))
+        .into();
+    let code = cx.derive(move |cx| {
+        let mut code = String::from("let picked = cx.input(Picked::none());\nListbox::labeled(|_, i| animal(i))\n    .label(\"Favorite animal\")");
+        code += if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
+        code += "\n    .selection(picked)";
+        code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
+        code += "\n    .disabled(|_, i| *i == 3)\n    .empty(\"No animals\")";
+        if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
+        if cx[horizontal] { code += "\n    .orientation(Orientation::Horizontal)"; }
+        code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
+        if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
+        if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
+        if cx[long] { code += "\n    .virtualized(32.0)"; }
+        code
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
+        bool_arg(replace, Arg::Replace),
+        bool_arg(horizontal, Arg::Horizontal),
+        choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]),
+        bool_arg(keep, Arg::EscapeKeeps),
+        bool_arg(actions, Arg::Actions),
+        bool_arg(empty, Arg::Empty),
+        bool_arg(long, Arg::Long),
+    ] }
+}
+
 pub(super) const CODE_EDITOR: Spec = Spec {
     group: Group::Inputs, title: M::CodeEditorStory, name: "CodeEditor", key: "code editor source syntax highlight gutter line numbers textarea", icon: IconName::File, about: M::CodeEditorAbout,
     parts: code_editor,

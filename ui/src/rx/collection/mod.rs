@@ -10,11 +10,22 @@
 //! [`Selection`] per changed entry, or takes a caller's changes one item
 //! at a time.
 //!
+//! On top: where a key moves focus ([`Delegate`]: [`ListDelegate`] over
+//! an outline, [`LinearDelegate`] over a few stops), typing to find an
+//! item ([`Typeahead`]), and what each key does ([`on_key`]), React Aria's
+//! keyboard delegate, `useTypeSelect` and `useSelectableCollection`.
+//!
 //! [`Groups`]: super::Groups
 //! [`Selection`]: super::Selection
 
+pub mod delegate;
+pub mod keys;
 pub mod outline;
 pub mod selection;
+pub mod typeahead;
 
+pub use delegate::{Delegate, Extents, LinearDelegate, ListDelegate, Paging};
+pub use keys::{on_key, Escape, ItemPress, KeyOptions, KeyState, Keyed, Outcome};
 pub use outline::{Outline, Slot};
+pub use typeahead::Typeahead;
 pub use selection::{Behavior, DisabledBehavior, Mode, OrderOf, Picked, Pointer, Press, SelectionLogic};

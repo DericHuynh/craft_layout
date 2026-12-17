@@ -72,6 +72,17 @@ pub enum Check {
     Icons(&'static str, usize),
     /// The target is placed toward this side of the window.
     Near(&'static str, Side),
+    /// The window's ARIA snapshot (Playwright's form) has a line with this
+    /// in it: `option "Two" [selected]`, `button "Bold" [pressed]`.
+    Aria(&'static str),
+    /// The control named this is this place of this many in its set
+    /// ("2 of 3"), as assistive technology reads it.
+    Position(&'static str, usize, usize),
+    /// The item named this is the active one: it has focus, or the focused
+    /// composite points at it as its active descendant.
+    Active(&'static str),
+    /// A live region has announced this (since the test began).
+    Announced(&'static str),
 }
 
 /// Where in the window a target is placed ([`Check::Near`]).
@@ -125,6 +136,15 @@ impl Check {
     pub const fn near(target: &'static str, side: Side) -> Check { Check::Near(target, side) }
     /// The target draws `count` icons.
     pub const fn icons(target: &'static str, count: usize) -> Check { Check::Icons(target, count) }
+    /// The ARIA snapshot has a line with `line` in it.
+    pub const fn aria(line: &'static str) -> Check { Check::Aria(line) }
+    /// The control named `name` is `place` of `of` in its set.
+    pub const fn position(name: &'static str, place: usize, of: usize) -> Check { Check::Position(name, place, of) }
+    /// The item named `name` is the active one (focused, or the focused
+    /// composite's active descendant).
+    pub const fn active(name: &'static str) -> Check { Check::Active(name) }
+    /// A live region has announced `text`.
+    pub const fn announced(text: &'static str) -> Check { Check::Announced(text) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -196,6 +216,25 @@ impl Check {
                 if held { Ok(()) } else { Err(alloc::format!("{target} is at {} {} ({} by {}) in a {} by {} window, not toward {}", b.x, b.y, b.width, b.height, view.x, view.y, side.name())) }
             }
             Check::Focused(target) => if harness.exists(target_of(target)) && harness.is_focused(target_of(target)) { Ok(()) } else { Err(alloc::format!("{target} does not have focus")) },
+            Check::Aria(line) => {
+                let snapshot = harness.aria_snapshot();
+                if snapshot.lines().any(|l| l.contains(line)) { Ok(()) } else { Err(alloc::format!("no line of the ARIA snapshot has {line:?}:\n{snapshot}")) }
+            }
+            Check::Position(name, place, of) => {
+                let n = named(name, |n| n.pos_in_set.is_some())?;
+                if (n.pos_in_set, n.size_of_set) == (Some(place), Some(of)) { Ok(()) } else { Err(alloc::format!("{name:?} is {:?} of {:?}, not {place} of {of}", n.pos_in_set, n.size_of_set)) }
+            }
+            Check::Active(name) => {
+                let all = harness.accessibility();
+                let Some(focused) = all.iter().find(|n| n.focused) else { return Err(String::from("nothing has focus")) };
+                let active = match focused.active_descendant { Some(id) => all.iter().find(|n| n.id == id).unwrap_or(focused), None => focused };
+                let is = match name.strip_prefix('#') { Some(id) => active.element_id.is_some_and(|e| alloc::format!("{e}") == id), None => active.name == name };
+                if is { Ok(()) } else { Err(alloc::format!("the active item is {:?} ({:?}), not {name:?}", active.name, active.role)) }
+            }
+            Check::Announced(text) => {
+                let said = harness.announced();
+                if said.iter().any(|s| s.contains(text)) { Ok(()) } else { Err(alloc::format!("nothing announced {text:?}; announced {said:?}")) }
+            }
         }
     }
 }
@@ -218,6 +257,10 @@ impl core::fmt::Display for Check {
             Check::Painted(target, token, false) => write!(f, "{target} draws nothing in {}", token.name()),
             Check::Near(target, side) => write!(f, "{target} is toward {}", side.name()),
             Check::Icons(target, count) => write!(f, "{target} draws {count} icon{}", if count == 1 { "" } else { "s" }),
+            Check::Aria(line) => write!(f, "the accessibility tree has {line}"),
+            Check::Position(name, place, of) => write!(f, "{name} is {place} of {of}"),
+            Check::Active(name) => write!(f, "{name} is the active item"),
+            Check::Announced(text) => write!(f, "{text:?} is announced"),
         }
     }
 }

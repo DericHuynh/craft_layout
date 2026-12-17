@@ -40,3 +40,15 @@ reason, and that `gap` + `todo` never grows past `OPEN_AT_MOST`.
 
 To regenerate a ledger from a newer react-spectrum commit, keep the
 classified lines and add new ids as `todo`.
+
+## Ported means a story case
+
+A case is ported as a story case in `gallery/tests/cases/<group>.rs`,
+played on the component's story (`play(Story::X, steps)`), so it shows in
+the gallery's test explorer with each step and check. Its line cites it as
+`gallery/tests/cases/<group>.rs::<fn>`. The story language has the checks
+accessibility needs: `C::aria("option \"Two\" [selected]")` (a line of
+the ARIA snapshot), `C::position(name, place, of)`, `C::active(name)` (focus
+or the active descendant), `C::announced(text)`, besides `focused`,
+`selected`, `checked`, `expanded` and `value`. Lines that cite a test in
+`tests/` are older; `BESIDE_STORIES_AT_MOST` counts them and only goes down.

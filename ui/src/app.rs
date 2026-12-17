@@ -848,6 +848,14 @@ impl Harness {
         graph::with(|graph| core::mem::take(&mut graph.a11y.announcements)).unwrap_or_default()
     }
 
+    /// What live regions have announced and [`announcements`](Self::announcements)
+    /// has not yet taken, in order, leaving them there.
+    pub fn announced(&self) -> Vec<String> {
+        self.window.enter();
+        settle();
+        graph::with(|graph| graph.a11y.announcements.clone()).unwrap_or_default()
+    }
+
     /// The accessibility tree assistive technology sees (`crate::a11y`).
     pub fn accessibility(&self) -> Vec<crate::a11y::A11yNode> {
         self.window.enter();

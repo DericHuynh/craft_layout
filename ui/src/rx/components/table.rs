@@ -225,20 +225,25 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 }
                 list
             });
-            // The row a shift extends a run of checked rows from: the one
-            // last selected without it.
-            let anchor = cx.input(None::<K>);
+            // The rules a shift extends a run of checked rows by (React
+            // Aria's `extendSelection`): its anchor is the row last
+            // selected without it.
+            let logic: &'b core::cell::RefCell<crate::rx::collection::SelectionLogic<K>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::SelectionLogic::new(crate::rx::collection::Mode::Multiple)));
             // Selects the row `k`: with Shift, checking the run from the
-            // anchor to it; else it becomes the anchor.
+            // anchor to it (and keeping rows checked outside the run it
+            // replaces); else it becomes the anchor.
             let select = crate::rx::callback_with(move |cx, (k, shift): (K, bool)| {
                 match checked.filter(|_| shift) {
                     Some(checked) => {
-                        let from = cx[anchor].clone().or_else(|| cx[selected].clone());
-                        let (run, from) = super::list::extend_to(&cx[order], from.as_ref(), &k);
-                        cx[anchor] = Some(from);
+                        let mut l = logic.borrow_mut();
+                        if l.anchor.is_none() { l.anchor = cx[selected].clone(); l.current = l.anchor.clone(); }
+                        let mut picked: crate::rx::collection::Picked<K> = cx[checked].iter().cloned().collect();
+                        l.extend(&mut picked, &k, cx[order].as_slice(), |_| true);
+                        let run: Vec<K> = cx[order].iter().filter(|r| picked.has(r, |_| true)).cloned().collect();
+                        drop(l);
                         if cx[checked] != run { cx[checked] = run; }
                     }
-                    None => cx[anchor] = Some(k.clone()),
+                    None => { let mut l = logic.borrow_mut(); l.anchor = Some(k.clone()); l.current = Some(k.clone()); }
                 }
                 cx[selected] = Some(k);
             });

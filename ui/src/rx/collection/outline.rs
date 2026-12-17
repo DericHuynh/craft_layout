@@ -392,6 +392,15 @@ impl<K: Ord + Clone, R: Ord + Clone> Outline<K, (), R> {
     }
 }
 
+/// Two outlines are equal when they show the same slots with their items
+/// in the same groups at the same ranks: how they got there (their logs,
+/// their stamps) does not count.
+impl<K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> PartialEq for Outline<K, G, R> {
+    fn eq(&self, other: &Self) -> bool {
+        self.of == other.of && self.slots.len() == other.slots.len() && self.slots.iter_from(0).eq(other.slots.iter_from(0))
+    }
+}
+
 impl<K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> OrderOf<K> for Outline<K, G, R> {
     fn place(&self, key: &K) -> Option<usize> { Outline::place(self, key) }
     fn keys_at(&self, a: usize, b: usize) -> Vec<K> { Outline::keys_at(self, a, b) }

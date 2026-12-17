@@ -818,6 +818,17 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
     pub fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.len(cx) == 0 }
     /// Where `key`'s row is in the list order, if it is in the list.
     pub fn index_of(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> { let _ = cx[self.window.stamp]; self.window.place(cx, key) }
+    /// Where `key`'s row starts in the list's content and how tall it is,
+    /// in pixels: measured, or the estimate. What paging reads
+    /// ([`collection::Extents`](super::collection::Extents)).
+    pub fn extent(&self, cx: &Ctx<'b>, key: &K) -> Option<(f32, f32)> {
+        let i = self.window.place(cx, key)?;
+        self.window.read(cx, |t| Some((pixels(t.top_at(i)), pixels(t.height_at(i)?))))
+    }
+    /// The viewport's height in pixels.
+    pub fn viewport_height(&self, cx: &Ctx<'b>) -> f32 { pixels(self.window.view(cx).1) }
+    /// The content's height in pixels: every row, measured or estimated.
+    pub fn content_height(&self, cx: &Ctx<'b>) -> f32 { pixels(self.window.read(cx, |t| t.total())) }
     /// Whether the viewport is at the end of the list (a timeline following
     /// its newest message).
     pub fn at_end(&self, cx: &Ctx<'b>) -> bool {
