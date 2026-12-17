@@ -19,14 +19,14 @@ rac/Tabs.test.js::Tabs > skips disabled tabs when wrapping focus	ported	tests/ki
 rac/Tabs.test.js::Tabs > selects first tab if all tabs are disabled	gap	untested: with every tab disabled, the first tab is selected
 rac/Tabs.test.js::Tabs > should support selected state	ported	tests/kit.rs::choosing_a_tab_selects_its_value_and_the_tab_hears_its_click
 rac/Tabs.test.js::Tabs > should update TabPanel ID when current tab is changed	gap	missing: relations between a tab and its panel (aria-controls on the tab, the panel labelled by its tab)
-rac/Tabs.test.js::Tabs > should support orientation	gap	untested: a vertical tab list exposes aria-orientation and moves with Up/Down
-rac/Tabs.test.js::Tabs > allows user to change tab item selection via arrow keys with vertical tabs (rtl)	gap	untested: Left/Right in a right-to-left tab list (and Up/Down when vertical) move the right way
+rac/Tabs.test.js::Tabs > should support orientation	ported	gallery/tests/cases/actions.rs::vertical_tabs_move_with_up_and_down
+rac/Tabs.test.js::Tabs > allows user to change tab item selection via arrow keys with vertical tabs (rtl)	ported	gallery/tests/cases/actions.rs::right_to_left_tabs_run_the_other_way
 rac/Tabs.test.js::Tabs > wraps focus between the first and last tabs by default	ported	tests/kit.rs::arrows_move_the_one_tab_stop_and_skip_disabled_tabs
-rac/Tabs.test.js::Tabs > does not wrap focus when shouldFocusWrap is false	gap	missing: an option for a tab list that does not wrap
-rac/Tabs.test.js::Tabs > does not move focus with PageUp or PageDown	gap	untested: PageUp/PageDown do not move focus in a tab list
+rac/Tabs.test.js::Tabs > does not wrap focus when shouldFocusWrap is false	ported	gallery/tests/cases/actions.rs::tabs_that_do_not_go_round
+rac/Tabs.test.js::Tabs > does not move focus with PageUp or PageDown	ported	gallery/tests/cases/actions.rs::page_keys_do_not_move
 rac/Tabs.test.js::Tabs > should support refs	n/a	refs and force-mounting hidden panels
 rac/Tabs.test.js::Tabs > should support shouldForceMount	n/a	refs and force-mounting hidden panels
-rac/Tabs.test.js::Tabs > should support keyboardActivation=manual	gap	missing: manual tab activation (arrows move focus; Enter/Space select)
+rac/Tabs.test.js::Tabs > should support keyboardActivation=manual	ported	gallery/tests/cases/actions.rs::manual_activation
 rac/Tabs.test.js::Tabs > should support tabs as links	gap	missing: tabs that are links
 rac/Tabs.test.js::Tabs > should navigate linked tabs on click rather than mouse down	gap	missing: linked tabs navigate on click, not on press down
 rac/Tabs.test.js::Tabs > should render tab with aria-label	ported	tests/kit.rs::explicit_a11y_label_overrides_visible_label

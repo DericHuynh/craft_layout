@@ -289,6 +289,30 @@ impl<'b, T: 'static> Bind<'b, T> for dyn crate::rx::PlaceMut<'b, Value = T> + 'b
     fn bound(&'b self) -> Bound<'b, T> { self }
 }
 
+/// Whether the layout where a component is built runs right to left (a
+/// scope's `env::Layout`, a right-to-left language's strings): its
+/// horizontal arrow keys swap.
+pub(crate) fn rtl_here() -> bool { crate::style::layout_defaults().dir == crate::style::Dir::Rtl }
+
+/// The key a press stands for among a few stops ([`on_stop_key`](crate::rx::collection::on_stop_key)),
+/// as the keymap binds the kit's moves: a rebound Down (`j`) is Down, and
+/// an arrow, Home or End bound to nothing is nothing (`None`). Other keys
+/// are themselves.
+pub(crate) fn stop_key(event: &crate::events::KeyEvent) -> Option<(crate::events::Key, crate::events::Modifiers)> {
+    use crate::events::Key;
+    use crate::keymap::KitAction as A;
+    let moved = match event.kit_action() {
+        Some(A::Down) => Key::Down,
+        Some(A::Up) => Key::Up,
+        Some(A::Left) => Key::Left,
+        Some(A::Right) => Key::Right,
+        Some(A::First) => Key::Home,
+        Some(A::Last) => Key::End,
+        _ => return match event.key { Key::Down | Key::Up | Key::Left | Key::Right | Key::Home | Key::End => None, ref key => Some((key.clone(), event.modifiers)) },
+    };
+    Some((moved, crate::events::Modifiers::default()))
+}
+
 /// `view` with `style` over the elements it puts in its parent (the
 /// caller's style wins over the component's own): where a component's
 /// `Styled` builders land. As [`View`]'s own `Styled`.
@@ -345,7 +369,7 @@ pub use forms::*;
 pub use super::text_input::{TextInput, selectable_text};
 pub use layout::*;
 pub use list::List;
-pub use listbox::{Focus, ListSection, Listbox, Marks, OptionRow, SelectionValue};
+pub use listbox::{AutoFocus, Focus, ListSection, Listbox, Marks, OptionRow, SelectionValue};
 pub use markdown::Markdown;
 pub use menus::*;
 pub use overlays::*;

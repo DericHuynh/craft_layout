@@ -87,6 +87,15 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if let Some(selected) = n.selected {
             node.set_selected(selected);
         }
+        if let Some(popup) = n.has_popup {
+            node.set_has_popup(match popup {
+                crate::a11y::Popup::Menu => accesskit::HasPopup::Menu,
+                crate::a11y::Popup::Listbox => accesskit::HasPopup::Listbox,
+                crate::a11y::Popup::Tree => accesskit::HasPopup::Tree,
+                crate::a11y::Popup::Grid => accesskit::HasPopup::Grid,
+                crate::a11y::Popup::Dialog => accesskit::HasPopup::Dialog,
+            });
+        }
         if let Some(expanded) = n.expanded {
             node.set_expanded(expanded);
         }
@@ -174,6 +183,8 @@ fn role(role: Role) -> accesskit::Role {
         Role::Navigation => A::Navigation,
         Role::Menu => A::Menu,
         Role::MenuItem => A::MenuItem,
+        Role::MenuItemCheckbox => A::MenuItemCheckBox,
+        Role::MenuItemRadio => A::MenuItemRadio,
         Role::Listbox => A::ListBox,
         Role::Option => A::ListBoxOption,
         Role::Combobox => A::ComboBox,

@@ -201,21 +201,21 @@ pub(super) const RADIO_GROUP: Spec = Spec {
 
 fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let plan = cx.input(Some(0u8));
-    let (blocked, horizontal) = (cx.input(true), cx.input(false));
+    let (blocked, horizontal, rtl) = (cx.input(true), cx.input(false), cx.input(false));
     let canvas = rx::div().gap_3()
-        .child(live(move |cx| (cx[blocked], cx[horizontal]), move |_, (blocked, horizontal)| {
+        .child(live(move |cx| (cx[blocked], cx[horizontal], cx[rtl]), move |_, (blocked, horizontal, rtl)| {
             let group = RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise).id(Ids::Subject)
                 .disabled_options(move |&v| blocked && v == 1);
-            if horizontal { group.horizontal().into() } else { group.into() }
+            super::directed(rtl, if horizontal { group.horizontal().into() } else { group.into() })
         }))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).id(Ids::Value).child(rx::text(move |cx| match cx[plan] {
             Some(v) => M::Chosen(craft_ui::strings::text(&[M::Free, M::TeamPlan, M::Enterprise][v as usize])),
             None => M::NothingChosen,
         })))
         .into();
-    let code = cx.derive(move |cx| format!("RadioGroup::new(plan)\n    .option(Plan::Free, \"Free\")\n    .option(Plan::Team, \"Team\")\n    .option(Plan::Enterprise, \"Enterprise\"){}{}",
-        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical)] }
+    let code = cx.derive(move |cx| super::directed_code(cx[rtl], format!("RadioGroup::new(plan)\n    .option(Plan::Free, \"Free\")\n    .option(Plan::Team, \"Team\")\n    .option(Plan::Enterprise, \"Enterprise\"){}{}",
+        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" })));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical), bool_arg(rtl, Arg::Rtl)] }
 }
 
 pub(super) const FIELDSET: Spec = Spec {
@@ -279,25 +279,38 @@ pub(super) const SELECT: Spec = Spec {
 
 fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<String>);
-    let (searchable, clearable, disabled) = (cx.input(false), cx.input(false), cx.input(false));
+    let several = cx.input(Vec::<String>::new());
+    let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(move |cx| (cx[searchable], cx[clearable], cx[disabled]), move |_, (search, clear, off)| {
+        .child(live(args, move |_, (search, clear, off, many)| {
+            if many {
+                let s = Select::labeled(several, |_, s: &String| Text::data(s.clone())).items(LANGUAGES.map(String::from))
+                    .placeholder(M::PickLanguage).accessibility_label(M::Language).searchable(search).id(Ids::Subject).w_full();
+                let s = if clear { s.clearable() } else { s };
+                return if off { s.disabled(|_| true).into() } else { s.into() };
+            }
             let s = Select::labeled(chosen, |_, s: &String| Text::data(s.clone())).items(LANGUAGES.map(String::from))
                 .placeholder(M::PickLanguage).accessibility_label(M::Language).searchable(search).id(Ids::Subject).w_full();
             let s = if clear { s.clearable() } else { s };
             if off { s.disabled(|_| true).into() } else { s.into() }
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
-            .child(rx::text(move |cx| match &cx[chosen] { Some(name) => M::Chosen(name.clone()), None => M::NothingChosen })))
+            .child(rx::text(move |cx| if cx[many] {
+                if cx[several].is_empty() { M::NothingChosen } else { M::Chosen(cx[several].join(", ")) }
+            } else {
+                match &cx[chosen] { Some(name) => M::Chosen(name.clone()), None => M::NothingChosen }
+            })))
         .into();
     let code = cx.derive(move |cx| {
-        let mut s = String::from("let language = cx.input(None::<String>);\nSelect::new(language).items(LANGUAGES)\n    .placeholder(\"Pick a language\")");
+        let mut s = String::from(if cx[many] { "let languages = cx.input(Vec::<String>::new());\nSelect::new(languages).items(LANGUAGES)" } else { "let language = cx.input(None::<String>);\nSelect::new(language).items(LANGUAGES)" });
+        s += "\n    .placeholder(\"Pick a language\")";
         if cx[searchable] { s += "\n    .searchable(true)"; }
         if cx[clearable] { s += "\n    .clearable()"; }
         if cx[disabled] { s += "\n    .disabled(|_| true)"; }
         s
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany)] }
 }
 
 pub(super) const NUMBER_INPUT: Spec = Spec {
@@ -447,6 +460,7 @@ pub enum ListboxMsg {
     #[text("Animal {0}")] AnimalNumber(usize),
     #[text("No animals")] NoAnimals,
     #[text("Clear selection")] ClearSelection,
+    #[text("Select Dog and Kangaroo")] SelectTwo,
     #[text("Selected: all")] SelectedAll,
     #[text("Selected: {0}")] SelectedCount(usize),
     #[text("No action yet")] NoAction,
@@ -463,10 +477,11 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], cx[long]);
+    let preselected = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, long)| {
-            let picked = cx.input(Picked::<u16>::none());
+        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected))| {
+            let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
             let acted = cx.input(None::<u16>);
             let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
             let mut list = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::FavoriteAnimal)
@@ -483,7 +498,11 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
             if long { list = list.virtualized(32.0).h(px(200.0)); }
             rx::column().gap_2().w_full()
-                .child(Button::new(L::ClearSelection).outline().on_click(move |cx| cx[picked] = Picked::none()))
+                .child(if preselected {
+                    Button::new(L::SelectTwo).outline().on_click(move |cx| cx[picked] = [1u16, 2].into_iter().collect())
+                } else {
+                    Button::new(L::ClearSelection).outline().on_click(move |cx| cx[picked] = Picked::none())
+                })
                 .child(list)
                 .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[picked] {
                     Picked::All => L::SelectedAll,
@@ -494,7 +513,8 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
-        let mut code = String::from("let picked = cx.input(Picked::none());\nListbox::labeled(|_, i| animal(i))\n    .label(\"Favorite animal\")");
+        let mut code = String::from(if cx[preselected] { "let picked = cx.input(Picked::from_iter([1, 2]));\nListbox::labeled" } else { "let picked = cx.input(Picked::none());\nListbox::labeled" });
+        code += "(|_, i| animal(i))\n    .label(\"Favorite animal\")";
         code += if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
         code += "\n    .selection(picked)";
         code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
@@ -516,6 +536,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(actions, Arg::Actions),
         bool_arg(empty, Arg::Empty),
         bool_arg(long, Arg::Long),
+        bool_arg(preselected, Arg::Preselected),
     ] }
 }
 

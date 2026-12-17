@@ -55,12 +55,39 @@ pub(super) const TABS: Spec = Spec {
 fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let style = cx.input(0u8);
     let tab = cx.input(0u8);
-    let canvas = live(move |cx| cx[style], move |_, style| {
-        let t = TabBar::new(tab).tab(0u8, M::Overview).tab(1, M::Activity).tab(2, M::SettingsTab);
-        match style { 1 => t.pill(), 2 => t.segmented(), _ => t }.into()
+    let vertical = cx.input(false);
+    let manual = cx.input(false);
+    let wrap = cx.input(true);
+    let rtl = cx.input(false);
+    let disabled = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled]);
+    let canvas = live(args, move |_, (style, vertical, manual, wrap, rtl, disabled)| {
+        let t = TabBar::new(tab).tab(0u8, M::Overview);
+        let t = if disabled { t.disabled_tab(1, M::Activity) } else { t.tab(1, M::Activity) };
+        let mut t = t.tab(2, M::SettingsTab);
+        t = match style { 1 => t.pill(), 2 => t.segmented(), _ => t };
+        if vertical { t = t.vertical(); }
+        if manual { t = t.activation(Activation::Manual); }
+        if !wrap { t = t.no_wrap(); }
+        super::directed(rtl, t.into())
     });
-    let code = cx.derive(move |cx| format!("TabBar::new(tab){}\n    .tab(0, \"Overview\")\n    .tab(1, \"Activity\")\n    .tab(2, \"Settings\")", ["", ".pill()", ".segmented()"][cx[style] as usize]));
-    Parts { canvas, code, controls: alloc::vec![choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented])] }
+    let code = cx.derive(move |cx| {
+        let (style, vertical, manual, wrap, rtl, disabled) = args(cx);
+        super::directed_code(rtl, format!("TabBar::new(tab){}{}{}{}\n    .tab(0, \"Overview\")\n    .{}(1, \"Activity\")\n    .tab(2, \"Settings\")",
+            ["", ".pill()", ".segmented()"][style as usize],
+            if vertical { ".vertical()" } else { "" },
+            if manual { ".activation(Activation::Manual)" } else { "" },
+            if wrap { "" } else { ".no_wrap()" },
+            if disabled { "disabled_tab" } else { "tab" }))
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented]),
+        bool_arg(vertical, Arg::Vertical),
+        bool_arg(manual, Arg::Manual),
+        bool_arg(wrap, Arg::FocusWrap),
+        bool_arg(rtl, Arg::Rtl),
+        bool_arg(disabled, Arg::Disabled),
+    ] }
 }
 
 pub(super) const TOGGLE_GROUP: Spec = Spec {
@@ -113,9 +140,14 @@ pub(super) const MENU: Spec = Spec {
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let destructive = cx.input(true);
     let icons = cx.input(true);
+    let submenu = cx.input(false);
+    let rtl = cx.input(false);
     let chosen = cx.input(None::<M>);
+    let wrap = cx.input(false);
+    let by_date = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl]);
     let canvas = rx::column().gap_3().items_start()
-        .child(live(move |cx| (cx[destructive], cx[icons]), move |_, (destructive, icons)| {
+        .child(live(args, move |_, (destructive, icons, submenu, rtl)| {
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
                 let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
@@ -123,23 +155,43 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             };
             let delete = item(M::DeleteIt, IconName::Trash);
             let delete = if destructive { delete.destructive() } else { delete };
-            DropdownMenu::new().trigger(Button::new(M::FileMenu).outline())
-                .menu(move |menu| menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy)).separator().entry(delete))
-                .into()
+            super::directed(rtl, DropdownMenu::new().trigger(Button::new(M::FileMenu).outline())
+                .menu(move |menu| {
+                    let menu = menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy));
+                    let menu = if submenu {
+                        menu.separator()
+                            .check_item(M::WordWrap, move |cx| cx[wrap], move |cx| { let on = !cx[wrap]; cx[wrap] = on; })
+                            .submenu(M::SortBy, move |sort| sort
+                                .radio_item(M::SortName, move |cx| !cx[by_date], move |cx| cx[by_date] = false)
+                                .radio_item(M::SortDate, move |cx| cx[by_date], move |cx| cx[by_date] = true))
+                    } else { menu };
+                    menu.separator().entry(delete)
+                })
+                .into())
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match &cx[chosen] {
             Some(m) => M::Chosen(craft_ui::strings::text(m)),
             None => M::NothingChosen,
         })))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::MenuState(
+            String::from(if cx[wrap] { "on" } else { "off" }),
+            String::from(if cx[by_date] { "date" } else { "name" }),
+        ))))
         .into();
     let code = cx.derive(move |cx| {
         let icon = |name: &str| if cx[icons] { format!(".icon(IconName::{name})") } else { String::new() };
-        format!(
-            "DropdownMenu::new()\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\"){})\n        .entry(MenuItem::new(\"Duplicate\"){})\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))",
-            icon("Pencil"), icon("Copy"), icon("Trash"), if cx[destructive] { ".destructive()" } else { "" },
-        )
+        let more = if cx[submenu] {
+            "\n        .separator()\n        .check_item(\"Word wrap\", |cx| cx[wrap], |cx| ..)\n        .submenu(\"Sort by\", |sort| sort\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| ..)\n            .radio_item(\"Date\", |cx| cx[by_date], |cx| ..))"
+        } else { "" };
+        super::directed_code(cx[rtl], format!(
+            "DropdownMenu::new()\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\"){})\n        .entry(MenuItem::new(\"Duplicate\"){}){}\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))",
+            icon("Pencil"), icon("Copy"), more, icon("Trash"), if cx[destructive] { ".destructive()" } else { "" },
+        ))
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon)] }
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
+        bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
+    ] }
 }
 
 pub(super) const TOGGLE: Spec = Spec {

@@ -83,6 +83,9 @@ pub enum Check {
     Active(&'static str),
     /// A live region has announced this (since the test began).
     Announced(&'static str),
+    /// The control named the first opens a popup of the second kind
+    /// (`aria-haspopup`: `menu`, `listbox`, `dialog`).
+    Popup(&'static str, &'static str),
 }
 
 /// Where in the window a target is placed ([`Check::Near`]).
@@ -145,6 +148,9 @@ impl Check {
     pub const fn active(name: &'static str) -> Check { Check::Active(name) }
     /// A live region has announced `text`.
     pub const fn announced(text: &'static str) -> Check { Check::Announced(text) }
+    /// The control named `name` opens a popup of kind `kind`
+    /// (`aria-haspopup`: `menu`, `listbox`, `dialog`).
+    pub const fn popup(name: &'static str, kind: &'static str) -> Check { Check::Popup(name, kind) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -231,6 +237,10 @@ impl Check {
                 let is = match name.strip_prefix('#') { Some(id) => active.element_id.is_some_and(|e| alloc::format!("{e}") == id), None => active.name == name };
                 if is { Ok(()) } else { Err(alloc::format!("the active item is {:?} ({:?}), not {name:?}", active.name, active.role)) }
             }
+            Check::Popup(name, kind) => {
+                let n = named(name, |n| n.has_popup.is_some())?;
+                match n.has_popup { Some(p) if p.aria() == kind => Ok(()), got => Err(alloc::format!("{name:?} opens {:?}, not a {kind}", got.map(|p| p.aria()))) }
+            }
             Check::Announced(text) => {
                 let said = harness.announced();
                 if said.iter().any(|s| s.contains(text)) { Ok(()) } else { Err(alloc::format!("nothing announced {text:?}; announced {said:?}")) }
@@ -261,6 +271,7 @@ impl core::fmt::Display for Check {
             Check::Position(name, place, of) => write!(f, "{name} is {place} of {of}"),
             Check::Active(name) => write!(f, "{name} is the active item"),
             Check::Announced(text) => write!(f, "{text:?} is announced"),
+            Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
         }
     }
 }

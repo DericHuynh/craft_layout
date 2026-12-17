@@ -302,7 +302,7 @@ impl Graph<'_> {
         use crate::a11y::Role;
         let role = self.data(el).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).and_then(|semantics| semantics.role);
         match role {
-            Some(Role::Button | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem) => true,
+            Some(Role::Button | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem) => true,
             Some(Role::Link) => !space,
             _ => false,
         }

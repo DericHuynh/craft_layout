@@ -53,20 +53,31 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
     }
 }
 
-/// `el` with a toolbar's arrow keys: Left and Right (Up and Down when
-/// `vertical`) move focus among the focusable elements inside it, wrapping,
-/// unless `disabled` holds.
+/// `el` with a toolbar's arrow keys (React Aria's `useToolbar`, on the
+/// collection core's [`LinearDelegate`](crate::rx::collection::LinearDelegate)):
+/// Left and Right (Up and Down when `vertical`; Left and Right swapped
+/// right to left) move focus among the controls inside it, passing over
+/// disabled ones and going round past the ends; Home and End go to the
+/// first and last. Nothing, while `disabled` holds.
 pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disabled: Flag<'b>) -> Element<'b> {
-    use crate::keymap::KitAction;
+    use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
     let me = cx.input(None::<crate::view::ElementRef>);
-    el.node_ref(me).on(crate::rx::KeyDown, move |cx, event| {
+    let rtl = super::rtl_here();
+    let orientation = if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal };
+    el.node_ref(me).aria_orientation(orientation).on(crate::rx::KeyDown, move |cx, event| {
         if disabled.holds(cx) { return; }
-        let forward = match (event.kit_action(), vertical) {
-            (Some(KitAction::Right), false) | (Some(KitAction::Down), true) => true,
-            (Some(KitAction::Left), false) | (Some(KitAction::Up), true) => false,
-            _ => return,
-        };
-        if cx[me].is_some_and(|el| el.focus_step(forward)) { event.stop_propagation(); }
+        let Some(bar) = cx[me] else { return };
+        let (stops, here) = bar.focus_stops();
+        // Focus in no control of its own (the toolbar itself): no move.
+        let Some(here) = here else { return };
+        let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
+        let delegate = LinearDelegate::new(&usable).orientation(orientation).rtl(rtl).along_only();
+        let options = KeyOptions::stops(true, false, rtl);
+        let Some((key, modifiers)) = super::stop_key(event) else { return };
+        let outcome = collection::on_stop_key(key, modifiers, &delegate, Some(here), &mut Typeahead::new(), 0.0, &options);
+        let Some(next) = outcome.focus else { return };
+        if next != here { stops[next].0.focus(); }
+        event.stop_propagation();
     })
 }
 

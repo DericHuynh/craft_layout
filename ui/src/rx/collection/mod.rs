@@ -25,7 +25,7 @@ pub mod selection;
 pub mod typeahead;
 
 pub use delegate::{Delegate, Extents, LinearDelegate, ListDelegate, Paging};
-pub use keys::{on_key, Escape, ItemPress, KeyOptions, KeyState, Keyed, Outcome};
+pub use keys::{on_key, on_stop_key, Escape, ItemPress, KeyOptions, KeyState, Keyed, Outcome};
 pub use outline::{Outline, Slot};
 pub use typeahead::Typeahead;
 pub use selection::{Behavior, DisabledBehavior, Mode, OrderOf, Picked, Pointer, Press, SelectionLogic};

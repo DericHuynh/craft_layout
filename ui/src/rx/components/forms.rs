@@ -317,10 +317,12 @@ impl<'b> From<Switch<'b>> for View<'b> {
     }
 }
 
-/// Radios of which one is chosen, after the kit's `RadioGroup`: one per
-/// value of the app's type `V`, the chosen one in a writable cell of
-/// `Option<V>`. Up and Left choose the previous, Down and Right the next.
-/// Focus moves with the choice, and the group is one Tab stop (the chosen
+/// Radios of which one is chosen, after the kit's `RadioGroup` and React
+/// Aria's: one per value of the app's type `V`, the chosen one in a
+/// writable cell of `Option<V>`. Up and Left choose the previous, Down and
+/// Right the next (Left and Right swapped right to left), passing over
+/// options that can't be chosen and going round past the ends. Focus
+/// moves with the choice, and the group is one Tab stop (the chosen
 /// radio, or the first).
 pub struct RadioGroup<'b, V: 'static> {
     options: Vec<(V, crate::rx::Text)>,
@@ -384,18 +386,23 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let first_open = blocked.iter().position(|b| !b).unwrap_or(0);
     // The chosen index, or none: what every radio reads.
     let chosen = cx.derive(move |cx| get(cx).and_then(|v| values.iter().position(|x| *x == v)));
-    let mut group = div().role(Role::RadioGroup).gap_3()
+    let usable: &'b [bool] = cx.alloc(blocked.iter().map(|b| !b).collect::<Vec<bool>>());
+    let typeahead: &'b core::cell::RefCell<crate::rx::collection::Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::Typeahead::new()));
+    let rtl = super::rtl_here();
+    let orientation = if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal };
+    let mut group = div().role(Role::RadioGroup).aria_orientation(orientation).gap_3()
         .on(crate::rx::KeyDown, move |cx, event| {
-            let step: isize = match event.kit_action() {
-                Some(crate::keymap::KitAction::Up | crate::keymap::KitAction::Left) => -1,
-                Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Right) => 1,
-                _ => return,
-            };
-            let count = values.len() as isize;
-            if count == 0 { return; }
-            // The next option that can be chosen, past those that can't.
-            let current = cx[chosen].map_or(if step > 0 { -1 } else { count }, |i| i as isize);
-            let Some(next) = (1..=count).map(|k| (current + step * k).rem_euclid(count) as usize).find(|&i| !blocked[i]) else { return };
+            if disabled.holds(cx) { return; }
+            // Every arrow moves, round past the ends (a native radio
+            // group's keys), from the radio focus is on.
+            let here = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())).or(cx[chosen]);
+            let delegate = crate::rx::collection::LinearDelegate::new(usable).orientation(orientation).rtl(rtl);
+            let options = crate::rx::collection::KeyOptions::stops(true, false, rtl);
+            let Some((key, modifiers)) = super::stop_key(event) else { return };
+            // Home and End are not a radio group's.
+            if matches!(key, crate::events::Key::Home | crate::events::Key::End) { return; }
+            let outcome = crate::rx::collection::on_stop_key(key, modifiers, &delegate, here, &mut typeahead.borrow_mut(), crate::tasks::now(), &options);
+            let Some(next) = outcome.focus else { return };
             set(cx, values[next].clone());
             // Focus moves with the choice, as a native radio group's does.
             if let Some(el) = cx[refs[next]] { el.focus(); }
@@ -648,15 +655,17 @@ impl<T: Clone + PartialEq + 'static> Choice for Vec<T> {
     fn retain(&mut self, keep: impl Fn(&T) -> bool) { if self.iter().any(|v| !keep(v)) { Vec::retain(self, |v| keep(v)); } }
 }
 
-/// One of `items`, or several, after the kit's `Select` and `Combobox`: a
-/// trigger showing the choice (or a placeholder) that opens a listbox
-/// below it. Up, Down, Home and End move over enabled options, and so
-/// does the pointer; a letter moves to the next option starting with it
-/// (the same letter again walks those that share it), and on the closed
-/// trigger of a single choice chooses it, as a native select does. Bound to an
-/// `Option<T>`, choosing closes it; bound to a `Vec<T>`, choosing adds or
-/// removes an item, the trigger shows each as a tag, and the list stays
-/// open. Escape, Tab and a press outside dismiss it.
+/// One of `items`, or several, after the kit's `Select` and React Aria's:
+/// a trigger showing the choice (or a placeholder) that opens a
+/// [`Listbox`](super::Listbox) below it. Down opens it with the chosen
+/// option focused (else the first), Up with the chosen (else the last);
+/// in it the arrows, Home and End move over enabled options, and so does
+/// the pointer; typing finds an option by its first letters (the same
+/// letter again walks those that share it). On the closed trigger of a
+/// single choice, typing chooses what it finds, as a native select does.
+/// Bound to an `Option<T>`, choosing closes it; bound to a `Vec<T>`,
+/// choosing adds or removes an item, the trigger shows each as a tag, and
+/// the list stays open. Escape, Tab and a press outside dismiss it.
 pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     value: super::Binding<'b, V>,
     items: Rule<'b, Vec<T>>,
@@ -762,6 +771,13 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let dismissed_by = cx.input(None::<u64>);
     let anchor = cx.node_ref();
     let this = cx.this();
+    // Which option takes focus as the list opens: Down's first, Up's last,
+    // else the chosen one.
+    let opened_at = cx.input(super::AutoFocus::Selected);
+    // Closes the list once a choice has settled: the listbox's write
+    // reaches the value before its scope goes.
+    let close_later = cx.handler(move |cx, _: &()| if cx[open] { cx[open] = false });
+    let typeahead: &'b core::cell::RefCell<crate::rx::collection::Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::Typeahead::new()));
     // A choice no longer among the items is cleared.
     cx.effect(move |cx| cx[chosen].chosen().iter().any(|v| !cx[items].contains(v)), move |cx, gone| if gone {
         let all = cx[items].clone();
@@ -778,6 +794,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         let press = crate::events::current_press();
         if press.is_some() && cx[dismissed_by] == press { return; }
         let now = !cx[open];
+        if now { cx[opened_at] = super::AutoFocus::Selected; }
         cx[open] = now;
     };
     let shown_placeholder = placeholder.clone();
@@ -791,6 +808,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let accessible: &'b super::Prop<'b, crate::rx::Text> = cx.alloc(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())));
     let trigger = named(crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox), accessible)
         .aria_value_text(value_text)
+        .aria_haspopup(crate::a11y::Popup::Listbox)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .focusable().cursor_pointer().look(&trigger_look)
@@ -798,29 +816,48 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         .on(crate::rx::Click, move |cx, _| (opener)(cx))
         .on(crate::rx::KeyDown, move |cx, event| {
             if disabled.holds(cx) { return; }
-            let opens = matches!(event.kit_action(), Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) || matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) || event.key == crate::events::Key::Char(' ');
+            use crate::events::Key;
+            let bare = !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
+            let now = crate::tasks::now();
+            // A Space while a search is going is part of it.
+            let searching = typeahead.borrow().is_active(now);
+            let action = event.kit_action();
+            let opens = matches!(action, Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) || event.key == Key::Enter || (matches!(event.key, Key::Space | Key::Char(' ')) && !searching);
             if opens {
-                if !cx[open] { cx[open] = true; }
+                if !cx[open] {
+                    cx[opened_at] = match action {
+                        Some(crate::keymap::KitAction::Down) => super::AutoFocus::First,
+                        Some(crate::keymap::KitAction::Up) => super::AutoFocus::Last,
+                        _ => super::AutoFocus::Selected,
+                    };
+                    cx[open] = true;
+                }
                 event.stop_propagation();
                 return;
             }
             // A clearable select clears from its trigger: Backspace or
             // Delete do what its clear button does.
-            if clearable && matches!(event.key, crate::events::Key::Backspace | crate::events::Key::Delete) && !cx[chosen].chosen().is_empty() {
+            if clearable && matches!(event.key, Key::Backspace | Key::Delete) && !cx[chosen].chosen().is_empty() {
                 cx[value].clear();
                 event.stop_propagation();
                 return;
             }
-            // Closed, a letter chooses the next item that starts with it
-            // (one item only: several are chosen in the open list).
-            if let Some(c) = typed_letter(event) && !V::MANY && !cx[open] {
+            // Closed, typing chooses the option it finds (one item only:
+            // several are chosen in the open list), React Aria's `useSelect`
+            // typeahead.
+            let typed = match event.key { Key::Char(c) if bare => Some(c), Key::Space if searching && bare => Some(' '), _ => None };
+            if let Some(c) = typed && !V::MANY && !cx[open] {
                 let all = cx[items].clone();
                 let from = cx[chosen].chosen().first().and_then(|v| all.iter().position(|i| i == v));
-                if let Some(at) = next_starting_with(all.len(), from, c, |i| usable(&all[i]), |i| name(cx, &all[i])) {
+                let usable_now: Vec<bool> = all.iter().map(|i| usable(i)).collect();
+                let text = |i: usize| name(cx, &all[i]).words();
+                let delegate = crate::rx::collection::LinearDelegate::new(&usable_now).text(&text);
+                let (found, handled) = typeahead.borrow_mut().type_char(c, now, from.as_ref(), &delegate);
+                if let Some(at) = found && from != Some(at) {
                     let item = all[at].clone();
                     cx[value].pick(item);
                 }
-                event.stop_propagation();
+                if handled { event.stop_propagation(); }
             }
         })
         .child(if V::MANY {
@@ -846,92 +883,61 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     trigger.id = id;
     trigger.take_app_style(&style);
     crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-        let option_look = cx.alloc(restyle(SelectPart::Option, kit::<crate::looks::List>(&ListPart::Option)));
-        // The items as the list opened; the query narrows which show.
+        use crate::rx::collection::{Escape, Mode, Picked};
+        let option_look = restyle(SelectPart::Option, kit::<crate::looks::List>(&ListPart::Option));
+        // The items as the list opened, by their place; the query narrows
+        // which show.
         let all = cx[items].clone();
         let all: &[T] = cx.alloc(all);
         let query: super::Bound<'_, String> = match bound_query { Some(q) => &*cx.alloc(crate::rx::Outer(q)), None => { let c = cx.input(String::new()); &*cx.alloc(c) } };
-        let refs: Vec<_> = all.iter().map(|_| cx.node_ref()).collect();
-        let refs: &[_] = cx.alloc(refs);
-        let matches = cx.reader(move |cx| -> Vec<usize> {
-            let q = cx[query].to_lowercase();
-            (0..all.len()).filter(|&i| q.is_empty() || name(crate::rx::outer(cx), &all[i]).to_lowercase().contains(&q)).collect()
-        });
-        // One item replaces the choice and closes the list; several add or
-        // remove it and keep the list open.
-        let choose = crate::rx::callback_with(move |cx, item: T| {
-            if !V::MANY { cx[open] = false; }
-            crate::rx::enter(cx, this, move |cx| cx[value].pick(item));
-        });
-        // The next option shown and enabled from `from` in `step`'s
-        // direction, wrapping.
-        let next = cx.reader_with(move |cx, (from, step): (Option<usize>, isize)| -> Option<usize> {
-            let count = all.len() as isize;
-            if count == 0 { return None; }
-            let start = from.map_or(if step > 0 { -1 } else { count }, |at| at as isize);
-            (1..=count).map(|i| (start + step * i).rem_euclid(count) as usize).find(|&i| usable(&all[i]) && cx[refs[i]].is_some())
-        });
         let width = cx[anchor].map_or(180.0, |el| el.bounds().width);
-        let mut list = div().part(crate::name::Part::List).role(Role::Listbox).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1().gap_1()
+        let at = cx[opened_at];
+        // The listbox's selection is the places of the chosen items; a
+        // change to it changes the app's value (one item replaced, or
+        // several added and removed in the order chosen).
+        let mut listbox = super::Listbox::labeled(move |cx, &i: &usize| name(crate::rx::outer(cx), &all[i]))
+            .items(0..all.len())
+            .selection::<Picked<usize>>(super::Binding::split(
+                move |cx| -> Picked<usize> { (0..all.len()).filter(|&i| cx[chosen].has(&all[i])).collect() },
+                move |cx, picked: Picked<usize>| {
+                    let has = move |i: usize| picked.has(&i, |_| true);
+                    crate::rx::enter(cx, this, move |cx| {
+                        let mut v = cx[value].clone();
+                        v.retain(|x| all.iter().position(|a| a == x).is_some_and(&has));
+                        for (i, item) in all.iter().enumerate() { if has(i) && !v.has(item) { v.pick(item.clone()); } }
+                        if cx[value] != v { cx[value] = v; }
+                    });
+                }))
+            .mode(if V::MANY { Mode::Multiple } else { Mode::Single })
+            .disabled(move |_, &i| !usable(&all[i]))
+            .escape(Escape::Keep)
+            .auto_focus(at)
+            .focus_on_hover()
+            .wrap();
+        if !V::MANY { listbox = listbox.disallow_empty(); }
+        if searchable {
+            // The query as typed, spaces too ("elder " is not "elder").
+            listbox = listbox.search(query).follow_search()
+                .matching(move |cx, &i, _| crate::intl::fold(&name(crate::rx::outer(cx), &all[i]).words()).contains(&crate::intl::fold(&cx[query])));
+        }
+        listbox.option_look = Some(option_look);
+        listbox.inset = true;
+        // One item chosen closes the list (the one chosen already too).
+        if !V::MANY { listbox.pressed = Some(Box::new(move |_, _| crate::rx::after_settle(close_later))); }
+        listbox.name = Some(match accessible {
+            super::Prop::Const(text) => text.clone(),
+            super::Prop::Rule(rule) => rule(crate::rx::outer(cx)),
+        });
+        let list = div().part(crate::name::Part::List).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox))
             .min_w(crate::style::px(width))
             .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
             .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
-            .on(crate::rx::KeyDown, move |cx, event| {
-                let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
-                // Enter in the search field takes the first match.
-                if searchable && current.is_none() && event.key == crate::events::Key::Enter {
-                    if let Some(&first) = matches(crate::rx::outer(cx)).iter().find(|&&i| usable(&all[i])) { choose(cx.nested(), all[first].clone()); }
-                    event.stop_propagation();
-                    return;
-                }
-                // A letter moves to the next option shown that starts with
-                // it (the search field takes letters in a searchable list).
-                if !searchable && let Some(c) = typed_letter(event) {
-                    let target = next_starting_with(all.len(), current, c, |i| usable(&all[i]) && cx[refs[i]].is_some(), |i| name(crate::rx::outer(cx), &all[i]));
-                    if let Some(t) = target && let Some(el) = cx[refs[t]] { el.focus(); }
-                    event.stop_propagation();
-                    return;
-                }
-                let target = match event.kit_action() {
-                    Some(crate::keymap::KitAction::Down) => next(cx, (current, 1)),
-                    Some(crate::keymap::KitAction::Up) => next(cx, (current, -1)),
-                    Some(crate::keymap::KitAction::First) if !searchable => next(cx, (None, 1)),
-                    Some(crate::keymap::KitAction::Last) if !searchable => next(cx, (None, -1)),
-                    Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => { cx[open] = false; event.stop_propagation(); return; }
-                    _ => return,
-                };
-                if let Some(t) = target { if let Some(el) = cx[refs[t]] { el.focus(); } }
+            // Tab leaves the list, closing it.
+            .on(crate::rx::KeyDown, move |cx, event| if matches!(event.kit_action(), Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious)) {
+                cx[open] = false;
                 event.stop_propagation();
-            });
-        list = named(list, accessible);
-        if searchable {
-            list = list.child(div().part(crate::name::Part::Search).child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search)));
-        }
-        let options = crate::rx::keyed(move |cx| matches(crate::rx::outer(cx)).into_iter().map(|i| (i, i)), move |row| {
-            let at = row.cx[row.item];
-            let item = &all[at];
-            let is_chosen = row.cx.reader(move |cx| cx[chosen].has(&all[at]));
-            let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(refs[at].within()).state(State::Selected, is_chosen);
-            option.style.refine(&option_look.base);
-            // The pointer moves the one highlight (focus), so the keys go on
-            // from where it left it; a disabled option takes it too, and
-            // Enter there chooses nothing. A searchable list's field keeps
-            // focus for typing.
-            if !searchable {
-                option = option.on(crate::rx::Hover, move |cx, &over| if over && let Some(el) = cx[refs[at]] { el.focus(); });
-            }
-            if usable(item) {
-                option = option.focusable().tab_stop(|_| false).cursor_pointer().look(&option_look.interactions())
-                    .on(crate::rx::Click, move |cx, _| choose(cx.nested(), all[at].clone()));
-            } else {
-                option = option.state(State::Disabled, |_| true);
-                option.style.refine(&option_look.disabled);
-            }
-            option.child(div().text_no_wrap().child(crate::rx::text(move |cx| name(crate::rx::outer(cx), &all[at]))).flex_1())
-                .child(div().size_4().child(crate::rx::show(is_chosen).then(|_| crate::rx::icon(crate::components::IconName::Check).into())))
-                .into()
-        });
-        list = list.child(options);
+            })
+            .child(listbox);
         crate::rx::portal(list)
     })).into()
 }
@@ -943,25 +949,6 @@ fn named<'c, 'b: 'c>(el: crate::rx::Element<'c>, name: &'b super::Prop<'b, crate
         super::Prop::Const(text) => el.aria_label(text.clone()),
         super::Prop::Rule(rule) => el.aria_label_with(move |cx| rule(crate::rx::outer(cx))),
     }
-}
-
-/// The letter a key types, lowercased, for type-ahead: a printable
-/// character with no shortcut modifier, and not Space (which opens or
-/// chooses).
-fn typed_letter(event: &crate::events::KeyEvent) -> Option<char> {
-    match event.key {
-        crate::events::Key::Char(c) if event.is(event.key) && !c.is_whitespace() && !c.is_control() => c.to_lowercase().next(),
-        _ => None,
-    }
-}
-
-/// Type-ahead: of `count` options, the next after `from` (wrapping, from
-/// the first when `from` is `None`) that `usable` allows and whose `name`
-/// starts with `letter`. Searching after the current one lets the same
-/// letter again walk the options that share it.
-fn next_starting_with(count: usize, from: Option<usize>, letter: char, usable: impl Fn(usize) -> bool, name: impl Fn(usize) -> crate::rx::Text) -> Option<usize> {
-    let start = from.map_or(0, |at| at + 1);
-    (0..count).map(|i| (start + i) % count).find(|&i| usable(i) && name(i).words().chars().next().and_then(|f| f.to_lowercase().next()) == Some(letter))
 }
 
 /// A value a number field edits: a number (`f32`, `f64`, an integer), or

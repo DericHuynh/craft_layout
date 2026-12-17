@@ -148,7 +148,7 @@ impl Rule {
             Role::Link => Some(Rule::LinkName),
             Role::TextInput | Role::Combobox | Role::Slider | Role::SpinButton | Role::Listbox | Role::Separator => Some(Rule::Label),
             Role::Checkbox | Role::Switch | Role::Radio => Some(Rule::ToggleName),
-            Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem => Some(Rule::CommandName),
+            Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem => Some(Rule::CommandName),
             Role::ProgressBar => Some(Rule::ProgressBarName),
             Role::Dialog | Role::AlertDialog => Some(Rule::DialogName),
             Role::Image => Some(Rule::ImageAlt),
@@ -212,8 +212,8 @@ pub fn tab_stop(node: &A11yNode) -> bool {
 /// The tree's findings: elements without the names their roles need,
 /// controls a keyboard operates that take no focus and say nothing about
 /// it, focus on elements that are not controls, and Tab stops whose tree
-/// order goes against reading order (top to bottom, left to right, a
-/// column at a time).
+/// order goes against reading order (top to bottom, left to right, or
+/// right to left where the layout runs that way, a column at a time).
 pub fn tree(nodes: &[A11yNode]) -> Vec<Finding> {
     let mut out = Vec::new();
     for node in nodes {
@@ -234,7 +234,8 @@ pub fn tree(nodes: &[A11yNode]) -> Vec<Finding> {
     }
     let stops: Vec<&A11yNode> = nodes.iter().filter(|n| tab_stop(n)).collect();
     for pair in stops.windows(2) {
-        if !reads_after(shown(pair[0], pair[1], nodes), shown(pair[1], pair[0], nodes)) {
+        let rtl = pair[0].rtl && pair[1].rtl;
+        if !reads_after(shown(pair[0], pair[1], nodes), shown(pair[1], pair[0], nodes), rtl) {
             let message = alloc::format!("Tab goes from {} to {}, which reads before it", describe(pair[0]), describe(pair[1]));
             out.push(Finding::of(Rule::FocusOrder, message, pair[1]));
         }
@@ -285,13 +286,14 @@ fn shown(node: &A11yNode, other: &A11yNode, nodes: &[A11yNode]) -> Bounds {
 /// Whether `b` reads after `a`, as a person scans a page in columns: not
 /// back up the column `a` is in, and not leftward along a line. Moving to
 /// another column (a card grid's, a masonry lane's) may go up.
-fn reads_after(a: Bounds, b: Bounds) -> bool {
+/// Right to left, a line reads from its right end.
+fn reads_after(a: Bounds, b: Bounds, rtl: bool) -> bool {
     let same_column = b.x < a.x + a.width - 0.5 && a.x < b.x + b.width - 0.5;
     let back_up = same_column && b.y + b.height <= a.y + 0.5;
     let (ca, cb) = (a.y + a.height / 2.0, b.y + b.height / 2.0);
     let same_line = (ca - cb).abs() < a.height.min(b.height) / 2.0;
-    let leftward = same_line && b.x + b.width <= a.x + 0.5;
-    !back_up && !leftward
+    let backward = same_line && if rtl { a.x + a.width <= b.x + 0.5 } else { b.x + b.width <= a.x + 0.5 };
+    !back_up && !backward
 }
 
 /// The findings as a SARIF 2.1.0 log, one run, every rule listed. Each

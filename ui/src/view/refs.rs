@@ -53,6 +53,17 @@ impl ElementRef {
         target.is_some()
     }
 
+    /// The elements inside it that take focus (or would, but for being
+    /// disabled), in reading order, each with whether it takes focus now;
+    /// and which of them focus is in: a toolbar's stops, as its arrow keys
+    /// move among them.
+    pub fn focus_stops(&self) -> (Vec<(ElementRef, bool)>, Option<usize>) {
+        graph::with(|graph| {
+            let (items, here) = graph.roving_items(self.0);
+            (items.into_iter().map(|(el, usable)| (ElementRef(el), usable)).collect(), here)
+        }).unwrap_or_default()
+    }
+
     /// Whether the element has focus. Reactive where the element keeps a
     /// state signal (the old API's); else read from the window as it is.
     pub fn is_focused(&self) -> bool {

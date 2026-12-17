@@ -82,6 +82,12 @@ pub enum Role {
     Menu,
     /// An item in a menu (`menuitem`).
     MenuItem,
+    /// A menu item that is checked or not, on its own
+    /// (`menuitemcheckbox`).
+    MenuItemCheckbox,
+    /// A menu item that is one of a group of which one is checked
+    /// (`menuitemradio`).
+    MenuItemRadio,
     /// A list of options to choose from (`listbox`).
     Listbox,
     /// An option in a listbox (`option`).
@@ -127,7 +133,7 @@ impl Role {
     pub fn named_by_content(self) -> bool {
         matches!(
             self,
-            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem | Role::Cell
+            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell
         )
     }
 
@@ -155,7 +161,7 @@ impl Role {
     /// do (`A11yNode::pos_in_set`), unless the element declares it
     /// (`Element::aria_set_position`).
     pub fn in_a_set(self) -> bool {
-        matches!(self, Role::Option | Role::MenuItem | Role::Tab | Role::ListItem | Role::Row | Role::Radio)
+        matches!(self, Role::Option | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Tab | Role::ListItem | Role::Row | Role::Radio)
     }
 
     /// Whether it is a composite that can own an active descendant
@@ -171,11 +177,11 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 42] = [
+        const ROLES: [Role; 44] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
-            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar,
+            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -211,6 +217,8 @@ impl Role {
             Role::Navigation => "navigation",
             Role::Menu => "menu",
             Role::MenuItem => "menuitem",
+            Role::MenuItemCheckbox => "menuitemcheckbox",
+            Role::MenuItemRadio => "menuitemradio",
             Role::Listbox => "listbox",
             Role::Option => "option",
             Role::Combobox => "combobox",
@@ -237,6 +245,35 @@ pub enum Orientation {
     Horizontal,
     /// Top to bottom.
     Vertical,
+}
+
+/// What kind of popup a control opens (`aria-haspopup`): a menu
+/// button's menu, a select's or combobox's listbox, a dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Popup {
+    /// A menu (`menu`, what `aria-haspopup="true"` means).
+    Menu,
+    /// A listbox (`listbox`).
+    Listbox,
+    /// A tree (`tree`).
+    Tree,
+    /// A grid (`grid`).
+    Grid,
+    /// A dialog (`dialog`).
+    Dialog,
+}
+
+impl Popup {
+    /// Its ARIA value: `menu`, `listbox`, `tree`, `grid` or `dialog`.
+    pub fn aria(self) -> &'static str {
+        match self {
+            Popup::Menu => "menu",
+            Popup::Listbox => "listbox",
+            Popup::Tree => "tree",
+            Popup::Grid => "grid",
+            Popup::Dialog => "dialog",
+        }
+    }
 }
 
 impl Orientation {
@@ -270,6 +307,11 @@ pub struct Declared {
     /// Why a control a keyboard operates does not take focus
     /// (`Element::not_focusable`): a decision, not an omission.
     pub focus_declined: Option<&'static str>,
+    /// The kind of popup it opens (`aria-haspopup`).
+    pub has_popup: Option<Popup>,
+    /// Its popup and expanded states are the first control's inside it
+    /// (a menu's trigger, the app's button): it is not exposed for them.
+    pub lends: bool,
 }
 
 /// An element's declared semantics.
@@ -390,6 +432,11 @@ pub struct A11yNode {
     /// Why it does not take focus, when it is a control a keyboard operates
     /// that declined it (`Element::not_focusable`).
     pub focus_declined: Option<&'static str>,
+    /// The kind of popup it opens (`aria-haspopup`).
+    pub has_popup: Option<Popup>,
+    /// Whether it lays out right to left: its reading order runs from
+    /// the right (the focus-order audit's).
+    pub rtl: bool,
     /// A link's target.
     pub href: Option<String>,
     /// The element, its id, and the message its name came from.
@@ -592,7 +639,7 @@ pub(crate) fn escape(out: &mut String, s: &str) {
 /// The tree as JSON, for the web host and test tools: every node, bounds
 /// in window coordinates. Besides role, name and bounds a node carries what
 /// it has of `level`, `checked` (`true`, `false` or `"mixed"`), `selected`,
-/// `expanded`, `value`, `valueStep`, `valueText`, `orientation`,
+/// `expanded`, `hasPopup`, `value`, `valueStep`, `valueText`, `orientation`,
 /// `posInSet` with `setSize`, `activeDescendant` (a node id), `multiline`,
 /// `disabled`, `invalid`, `readOnly`, `required`, `href` and `scroll`.
 pub fn to_json(nodes: &[A11yNode]) -> String {
@@ -642,6 +689,10 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some(expanded) = node.expanded {
         out.push_str(&alloc::format!(",\"expanded\":{expanded}"));
+    }
+    if let Some(popup) = node.has_popup {
+        out.push_str(",\"hasPopup\":");
+        escape(out, popup.aria());
     }
     if let Some([now, min, max]) = node.value {
         out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));

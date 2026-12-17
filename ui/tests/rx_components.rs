@@ -438,7 +438,7 @@ fn a_dropdown_menu_moves_focus_skips_disabled_items_runs_and_closes() {
     assert_eq!(focused(&app).as_deref(), Some("Cut"), "opening focuses the first item");
     app.press(Key::Down);
     assert_eq!(focused(&app).as_deref(), Some("Paste"), "Down skips the disabled item");
-    assert!(app.accessibility().iter().any(|n| n.role == Role::MenuItem && n.name == "Word wrap" && n.checked == Some(true)), "a checked item");
+    assert!(app.accessibility().iter().any(|n| n.role == Role::MenuItemCheckbox && n.name == "Word wrap" && n.checked == Some(true)), "a checked item (React Aria's menuitemcheckbox)");
     app.click("Paste");
     assert_eq!(app.text(Menus::Log), "paste | wrap true", "ran its action");
     assert!(!app.accessibility().iter().any(|n| n.role == Role::Menu), "and closed");

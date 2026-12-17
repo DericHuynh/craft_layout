@@ -57,9 +57,24 @@ impl<'b> From<Header<'b>> for View<'b> {
 /// What a tab shows.
 enum TabContent { Text(crate::rx::Text), Icon(crate::components::IconName, crate::rx::Text) }
 
+/// How a tab bar's arrow keys choose (React Aria's `keyboardActivation`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    /// The arrows choose the tab they move to.
+    #[default]
+    Automatic,
+    /// The arrows move focus alone; Enter or Space chooses the focused
+    /// tab (tabs whose panels are slow to show).
+    Manual,
+}
+
 /// A bar of tabs choosing one value of the app's type `V`, after the kit's
-/// `TabBar`: Left, Right, Home and End move the choice and focus, skipping
-/// disabled tabs; the chosen tab is the bar's one Tab stop.
+/// `TabBar` and React Aria's `Tabs`: Left and Right (Up and Down when
+/// [`vertical`](Self::vertical); swapped right to left), Home and End move
+/// focus, skipping disabled tabs and going round past the ends (unless
+/// [`no_wrap`](Self::no_wrap)); the tab moved to is chosen, or, with
+/// [`Activation::Manual`], waits for Enter or Space. The chosen tab is the
+/// bar's one Tab stop.
 pub struct TabBar<'b, V: 'static> {
     /// Each tab: its value, what it shows, whether it is disabled, its id.
     tabs: Vec<(V, TabContent, bool, Option<crate::name::NameId>)>,
@@ -70,6 +85,9 @@ pub struct TabBar<'b, V: 'static> {
     suffix: Option<View<'b>>,
     /// The tabs go on to more lines when they do not fit.
     wrap: bool,
+    orientation: crate::a11y::Orientation,
+    activation: Activation,
+    focus_wrap: bool,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -82,7 +100,7 @@ impl<V: 'static> Styled for TabBar<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     /// A tab bar bound to the cell holding the selected tab's value.
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
-        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, size: None, id: None, style: StyleRefinement::default() }
+        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, orientation: crate::a11y::Orientation::Horizontal, activation: Activation::Automatic, focus_wrap: true, size: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a tab with `value` and a text label.
     pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false, None)); self }
@@ -110,6 +128,15 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     pub fn wrap(mut self) -> Self { self.wrap = true; self }
     /// The tab bar's variant.
     pub fn with_variant(mut self, variant: crate::components::TabVariant) -> Self { self.variant = variant; self }
+    /// The tabs run down, and Up and Down move between them
+    /// (`aria-orientation="vertical"`).
+    pub fn vertical(mut self) -> Self { self.orientation = crate::a11y::Orientation::Vertical; self }
+    /// Whether the arrows choose the tab they move to
+    /// ([`Activation::Automatic`], the default) or move focus alone.
+    pub fn activation(mut self, activation: Activation) -> Self { self.activation = activation; self }
+    /// The arrows stop at the first and last tabs rather than going round
+    /// (React Aria's `shouldFocusWrap={false}`).
+    pub fn no_wrap(mut self) -> Self { self.focus_wrap = false; self }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
@@ -117,9 +144,12 @@ impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
 }
 
 fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -> View<'b> {
+    use crate::a11y::Orientation;
     use crate::looks::{TabPart, TabsOptions};
-    let TabBar { tabs, value, variant, prefix, suffix, wrap, size, id, style } = bar;
+    use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
+    let TabBar { tabs, value, variant, prefix, suffix, wrap, orientation, activation, focus_wrap, size, id, style } = bar;
     let size = crate::env::control_size(cx, size);
+    let rtl = super::rtl_here();
     // At a size the bar is that tall: a segmented list's tabs sit inside
     // its padding, underlined tabs over the bar's line.
     let segmented = variant == crate::components::TabVariant::Segmented;
@@ -127,40 +157,39 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     let tab_height = move |size: Size| crate::style::px(size.height() - inset);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
-    let set = move |cx: &mut Ui<'b>, v: V| cx[value] = v;
-    
+    let set = move |cx: &mut Ui<'b>, v: V| if cx[value] != v { cx[value] = v };
+
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
     let tab_look = sized::maybe(look(TabPart::Tab), size, |l, size| sized::text(l.h(tab_height(size)), size).selected(|s| s.h(tab_height(size))));
     let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, ..)| v.clone()).collect::<Vec<V>>());
-    let disabled: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off, _)| *off).collect::<Vec<bool>>());
+    let usable: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off, _)| !*off).collect::<Vec<bool>>());
     let refs: Vec<_> = tabs.iter().map(|_| cx.node_ref()).collect();
     let refs: &'b [_] = cx.alloc(refs);
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(set);
-    // The chosen tab: what every tab reads.
-    let chosen = cx.derive(move |cx| { let v = get(cx); values.iter().position(|x| *x == v).unwrap_or(0) });
-    // The next enabled tab from `from` in `step`'s direction, wrapping.
-    let next_enabled = move |from: usize, step: isize| -> Option<usize> {
-        let count = disabled.len() as isize;
-        (1..=count).map(|k| (from as isize + step * k).rem_euclid(count) as usize).find(|&i| !disabled[i])
-    };
-    let count = tabs.len();
-    let mut list = sized::maybe(crate::rx::row().items_center().role(Role::TabList).look(&look(TabPart::List)), size.filter(|_| segmented), |l, size| l.h(crate::style::px(size.height())))
+    let typeahead: &'b core::cell::RefCell<Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(Typeahead::new()));
+    // The chosen tab: what every tab reads. With nothing chosen that is
+    // there, the first tab that can be (React Aria's first enabled tab).
+    let first = usable.iter().position(|&u| u).unwrap_or(0);
+    let chosen = cx.derive(move |cx| { let v = get(cx); values.iter().position(|x| *x == v).unwrap_or(first) });
+    let vertical = orientation == Orientation::Vertical;
+    let list = if vertical { crate::rx::column().items_stretch() } else { crate::rx::row().items_center() };
+    let mut list = sized::maybe(list.role(Role::TabList).look(&look(TabPart::List)), size.filter(|_| segmented && !vertical), |l, size| l.h(crate::style::px(size.height())))
         .on(crate::rx::KeyDown, move |cx, event| {
-            if count == 0 { return; }
-            let current = cx[chosen].min(count - 1);
-            let next = match event.kit_action() {
-                Some(crate::keymap::KitAction::Left) => next_enabled(current, -1),
-                Some(crate::keymap::KitAction::Right) => next_enabled(current, 1),
-                Some(crate::keymap::KitAction::First) => next_enabled(count - 1, 1),
-                Some(crate::keymap::KitAction::Last) => next_enabled(0, -1),
-                _ => return,
-            };
-            if let Some(next) = next {
-                set(cx, values[next].clone());
+            if values.is_empty() { return; }
+            // The tab focus is on (the arrows go on from it), else the
+            // chosen one.
+            let here = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())).unwrap_or(cx[chosen]);
+            let delegate = LinearDelegate::new(usable).orientation(orientation).rtl(rtl).along_only();
+            let options = KeyOptions::stops(focus_wrap, false, rtl);
+            let Some((key, modifiers)) = super::stop_key(event) else { return };
+            let outcome = collection::on_stop_key(key, modifiers, &delegate, Some(here), &mut typeahead.borrow_mut(), crate::tasks::now(), &options);
+            if let Some(next) = outcome.focus {
+                if activation == Activation::Automatic { set(cx, values[next].clone()); }
                 if let Some(el) = cx[refs[next]] { el.focus(); }
             }
-            event.stop_propagation();
+            if outcome.handled { event.stop_propagation(); }
         });
+    if vertical { list = list.aria_orientation(Orientation::Vertical); }
     if wrap { list = list.flex_wrap().min_w_0(); }
     for (index, (_, content, off, tab_id)) in tabs.into_iter().enumerate() {
         let selected_style = tab_look.selected.clone();
@@ -176,12 +205,14 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             tab = tab.state(State::Disabled, |_| true);
             tab.style.refine(&tab_look.disabled);
         } else {
+            // A press, Enter or Space chooses it (with manual activation,
+            // the arrows only bring focus here).
             tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()));
         }
         tab.id = tab_id;
         list = list.child(tab.flex_shrink_0());
     }
-    let mut root = crate::rx::row().items_center().look(&look(TabPart::Bar));
+    let mut root = if vertical { crate::rx::column() } else { crate::rx::row().items_center() }.look(&look(TabPart::Bar));
     if let Some(prefix) = prefix { root = root.child(prefix); }
     root = root.child(list);
     if let Some(suffix) = suffix { root = root.child(suffix); }

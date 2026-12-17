@@ -11,6 +11,10 @@
 //! assistive technology hears the highlighted option as the field's active
 //! descendant (`aria-activedescendant`).
 //!
+//! The list is a [`Listbox`](super::Listbox) in virtual focus, its keys
+//! the collection core's ([`collection::on_key`](crate::rx::collection::on_key))
+//! from the field, as React Aria's `useComboBox` hands them to its list.
+//!
 //! Text that names no option when focus leaves is settled by
 //! [`Unmatched`]: put back (the default; a combobox is a chooser and its
 //! value is what persists), kept as typed, or handed to
@@ -140,8 +144,7 @@ fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contai
 
 fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) -> View<'b> {
     use crate::events::Key;
-    use crate::keymap::KitAction;
-    use crate::looks::{ListPart, SelectPart};
+    use crate::looks::SelectPart;
     let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, id, style } = c;
     let value = cx.place(value);
     let items = cx.derive(items);
@@ -188,16 +191,6 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         let first = matches.into_iter().find(|&i| usable(&cx[items][i]));
         if cx[active] != first { cx[active] = first; }
     });
-    // The next option shown and choosable from `from` in `step`'s
-    // direction, wrapping; the first or last with nothing highlighted.
-    let next = move |cx: &Ctx<'b>, from: Option<usize>, step: isize| -> Option<usize> {
-        let all = &cx[items];
-        let open: Vec<usize> = cx[shown].iter().copied().filter(|&i| usable(&all[i])).collect();
-        if open.is_empty() { return None; }
-        let count = open.len() as isize;
-        let at = match from.and_then(|f| open.iter().position(|&i| i == f)) { Some(p) => (p as isize + step).rem_euclid(count), None if step > 0 => 0, None => count - 1 };
-        Some(open[at as usize])
-    };
     let close = move |cx: &mut Ui<'b>| { if cx[open] { cx[open] = false; } cx[active] = None; };
     let commit = move |cx: &mut Ui<'b>, at: usize| {
         let item = cx[items][at].clone();
@@ -254,21 +247,44 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
         .on(crate::rx::KeyDown, move |cx, event| {
+            use crate::rx::collection::{self, Escape, KeyOptions, KeyState, Keyed, ListDelegate, Mode, Outline, Picked, SelectionLogic, Typeahead};
             if disabled.holds(cx) { return; }
-            let step = match event.kit_action() { Some(KitAction::Down) => 1, Some(KitAction::Up) => -1, _ => 0 };
             let is_open = cx[open];
             let highlighted = cx[active];
-            if step != 0 {
-                if !is_open { cx[open] = true; }
-                let to = next(cx, highlighted, step);
-                cx[active] = to;
-            } else if is_open && event.key == Key::Enter {
-                match highlighted { Some(at) => commit(cx, at), None => close(cx) }
-            } else if is_open && event.key == Key::Escape {
-                close(cx);
-            } else {
+            if is_open && event.key == Key::Enter {
+                match highlighted { Some(at) if usable(&cx[items][at]) => commit(cx, at), _ => close(cx) }
+                event.stop_propagation();
                 return;
             }
+            if is_open && event.key == Key::Escape {
+                close(cx);
+                event.stop_propagation();
+                return;
+            }
+            // The arrows (and the page keys) move the highlight through
+            // the options shown, round past the ends, as the core moves an
+            // active descendant from a field; closed, Down opens the list
+            // on its first option and Up on its last.
+            if !matches!(event.key, Key::Down | Key::Up | Key::PageDown | Key::PageUp) { return; }
+            if !is_open && !matches!(event.key, Key::Down | Key::Up) { return; }
+            let outcome = {
+                let c: &Ctx<'b> = cx;
+                let mut o: Outline<usize, (), usize> = Outline::new();
+                for (r, &i) in c[shown].iter().enumerate() { o.insert(i, (), r); }
+                let off = |i: &usize| !usable(&c[items][*i]);
+                let delegate = ListDelegate::new(&o).disabled(&off, collection::DisabledBehavior::All);
+                let none = |_: &usize| false;
+                let keyed = Keyed { delegate: &delegate, order: &o, selectable: &none, actionable: &none };
+                let mut logic = SelectionLogic::new(Mode::None);
+                let mut picked = Picked::none();
+                let mut typeahead = Typeahead::new();
+                let from = if is_open { highlighted.filter(|i| o.contains(i)) } else { None };
+                let mut state = KeyState { focused: from, logic: &mut logic, selected: &mut picked, typeahead: &mut typeahead, now: 0.0 };
+                let options = KeyOptions { wrap: true, escape: Escape::Keep, select_on_focus: false, no_select_all: true, typeahead: false, from_field: true, rtl: false, mac: crate::platform::primary_is_command() };
+                collection::on_key(event.key.clone(), event.modifiers, &keyed, &mut state, &options)
+            };
+            if !is_open { cx[open] = true; }
+            if let Some(to) = outcome.focus && cx[active] != Some(to) { cx[active] = Some(to); }
             event.stop_propagation();
         })
         .on(crate::rx::FocusWithin, move |cx, &on| if !on { close(cx); settle(cx); })
@@ -281,35 +297,28 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     root.id = id;
     root.take_app_style(&style);
     crate::rx::row().child(root).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-        let option_look = cx.alloc(kit::<crate::looks::List>(&ListPart::Option));
         let width = cx[anchor].map_or(200.0, |el| el.bounds().width);
-        let pick = crate::rx::callback_with(move |cx, at: usize| { crate::rx::enter(cx, this, move |cx| commit(cx, at)); });
-        let options = crate::rx::keyed(move |cx| cx[shown].clone().into_iter().map(|i| (i, i)), move |row| {
-            let at = row.cx[row.item];
-            let item_usable = usable(&row.cx[items][at]);
-            // Focus stays in the field: the highlighted option is the
-            // combobox's active descendant, which the field points at.
-            let mut option = crate::rx::row().items_center().role(Role::Option).state(State::Selected, move |cx| cx[active] == Some(at))
-                .aria_active_descendant(move |cx| cx[active] == Some(at));
-            option.style.refine(&option_look.base);
-            if item_usable {
-                option = option.cursor_pointer().look(&option_look.interactions())
-                    .on(crate::rx::MouseMove, move |cx, _| if cx[active] != Some(at) { cx[active] = Some(at); })
-                    .on(crate::rx::Click, move |cx, _| pick(cx.nested(), at));
-            } else {
-                option = option.state(State::Disabled, |_| true);
-                option.style.refine(&option_look.disabled);
-            }
-            option.child(div().text_no_wrap().child(crate::rx::text(move |cx| name(crate::rx::outer(cx), &cx[items][at]))).flex_1())
-                .child(div().size_4().child(crate::rx::show(move |cx| cx[value].as_ref() == Some(&cx[items][at])).then(|_| crate::rx::icon(crate::components::IconName::Check).into())))
-                .into()
-        });
-        let list = div().part(crate::name::Part::List).role(Role::Listbox).aria_name(Prop::Const(name_text.clone())).keeps_focus_outside().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1().gap_1()
+        // The options shown, in a listbox whose focus is virtual: the field
+        // keeps focus and points at the highlighted option; the chosen one
+        // has a check.
+        let mut listbox = super::Listbox::labeled(move |cx, &at: &usize| name(crate::rx::outer(cx), &cx[items][at]))
+            .sections(move |cx| alloc::vec![super::ListSection::new(cx[shown].clone())])
+            .focused(super::Binding::split(move |cx| cx[active], move |cx, to: Option<usize>| crate::rx::enter(cx, this, move |cx| if cx[active] != to { cx[active] = to }).unwrap_or(())))
+            .focus(super::Focus::Virtual)
+            .marks(super::Marks::Checks)
+            .checked(move |cx, &at| cx[value].as_ref() == cx[items].get(at))
+            .disabled(move |cx, &at| !usable(&cx[items][at]))
+            .on_action(move |cx, &at| { crate::rx::enter(cx, this, move |cx| commit(cx, at)); })
+            .no_typeahead()
+            .focus_on_hover()
+            .empty(crate::strings::KitMessage::NoMatches);
+        listbox.outside_field = true;
+        listbox.name = Some(name_text.clone());
+        let list = div().part(crate::name::Part::List).keeps_focus_outside().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()
             .min_w(crate::style::px(width))
             .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
             .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
-            .child(options)
-            .child(crate::rx::show(move |cx| cx[shown].is_empty()).then(|_| div().look(&kit::<crate::looks::List>(&ListPart::Empty)).child(crate::rx::label(crate::strings::KitMessage::NoMatches)).into()));
+            .child(listbox);
         crate::rx::portal(list)
     })).into()
 }

@@ -27,6 +27,10 @@ pub trait Delegate<K> {
     /// Whether Left and Right move at all (a horizontal list, a grid):
     /// in a vertical list they are left to whatever holds focus.
     fn sideways(&self) -> bool { false }
+    /// Whether Up and Down move at all: a horizontal tab bar or toolbar
+    /// leaves them to whatever holds focus (React Aria's
+    /// `TabsKeyboardDelegate`, `useToolbar`).
+    fn upright(&self) -> bool { true }
     /// The item left of `key` (Left).
     fn left(&self, key: &K) -> Option<K> { let _ = key; None }
     /// The item right of `key` (Right).
@@ -201,34 +205,51 @@ impl<K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> Delegate<K> for ListDelegat
 }
 
 /// A short row or column of stops with no collection: a tab bar's tabs,
-/// a radio group's radios, a toolbar's buttons. Keys are places, from 0;
-/// `usable[i]` says whether stop `i` takes focus.
+/// a radio group's radios, a menu's items, a toolbar's controls. Keys are
+/// places, from 0; `usable[i]` says whether stop `i` takes focus (a
+/// disabled one is passed over).
+///
+/// By default the arrows of both axes move (a radio group: Up and Left
+/// back, Down and Right on); [`along_only`](Self::along_only) keeps them
+/// to the stops' own axis (a tab bar, a toolbar). Stops have no pages:
+/// Page Up and Page Down are left alone.
 pub struct LinearDelegate<'a> {
     usable: &'a [bool],
     orientation: Orientation,
     rtl: bool,
+    along_only: bool,
     text: Option<&'a dyn Fn(usize) -> String>,
 }
 
 impl<'a> LinearDelegate<'a> {
     /// Over stops `usable` says take focus, vertical.
-    pub fn new(usable: &'a [bool]) -> Self { LinearDelegate { usable, orientation: Orientation::Vertical, rtl: false, text: None } }
+    pub fn new(usable: &'a [bool]) -> Self { LinearDelegate { usable, orientation: Orientation::Vertical, rtl: false, along_only: false, text: None } }
     /// Which way the stops run.
     pub fn orientation(mut self, orientation: Orientation) -> Self { self.orientation = orientation; self }
     /// Right to left: a horizontal row's Left moves on.
     pub fn rtl(mut self, rtl: bool) -> Self { self.rtl = rtl; self }
+    /// Only the arrows along the stops' axis move: Left and Right in a
+    /// row, Up and Down in a column (React Aria's tabs and toolbar).
+    pub fn along_only(mut self) -> Self { self.along_only = true; self }
     /// Each stop's text, as typing finds it.
     pub fn text(mut self, text: &'a dyn Fn(usize) -> String) -> Self { self.text = Some(text); self }
+    /// How many stops there are.
+    pub fn len(&self) -> usize { self.usable.len() }
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool { self.usable.is_empty() }
 
     fn usable(&self, i: usize) -> bool { self.usable.get(i).copied().unwrap_or(false) }
     fn next(&self, i: usize) -> Option<usize> { (i + 1..self.usable.len()).find(|&j| self.usable(j)) }
     fn prev(&self, i: usize) -> Option<usize> { (0..i.min(self.usable.len())).rev().find(|&j| self.usable(j)) }
+    /// Whether the arrows across the stops' axis move too.
+    fn across(&self) -> bool { !self.along_only }
 }
 
 impl Delegate<usize> for LinearDelegate<'_> {
     fn below(&self, key: &usize) -> Option<usize> { self.next(*key) }
     fn above(&self, key: &usize) -> Option<usize> { self.prev(*key) }
-    fn sideways(&self) -> bool { self.orientation == Orientation::Horizontal }
+    fn sideways(&self) -> bool { self.orientation == Orientation::Horizontal || self.across() }
+    fn upright(&self) -> bool { self.orientation == Orientation::Vertical || self.across() }
     fn left(&self, key: &usize) -> Option<usize> {
         if !self.sideways() { return None; }
         if self.rtl { self.next(*key) } else { self.prev(*key) }
@@ -239,6 +260,8 @@ impl Delegate<usize> for LinearDelegate<'_> {
     }
     fn first(&self) -> Option<usize> { (0..self.usable.len()).find(|&j| self.usable(j)) }
     fn last(&self) -> Option<usize> { (0..self.usable.len()).rev().find(|&j| self.usable(j)) }
+    fn page_below(&self, _: &usize) -> Option<usize> { None }
+    fn page_above(&self, _: &usize) -> Option<usize> { None }
     fn for_search(&self, search: &str, from: Option<&usize>) -> Option<usize> {
         let text = self.text?;
         let search = crate::intl::fold(search);

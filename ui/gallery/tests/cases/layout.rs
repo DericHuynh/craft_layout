@@ -193,6 +193,53 @@ mod toolbar {
             s("key:Enter", "Use it").check(C::text("#Ids::Value", "Undone")),
         ]);
     }
+
+    /// RA Toolbar: supports RTL
+    #[test]
+    fn right_to_left() {
+        play(Story::Toolbar, [
+            vec![
+                s("click:#Arg::Rtl", "Lay it out right to left").check(C::checked("#Arg::Rtl", true)),
+                s("click:@Bold", "Press a tool").check(C::focused("@Bold")),
+                s("key:Left", "Left moves to the next").check(C::focused("@Italic")),
+                s("key:Right", "Right moves back").check(C::focused("@Bold")),
+                s("key:Down", "Down does not move across").check(C::focused("@Bold")),
+            ],
+            code_says(&["Dir::Rtl"]),
+        ].concat());
+    }
+
+    /// RA Toolbar: supports RTL with orientation vertical
+    #[test]
+    fn vertical_right_to_left() {
+        play(Story::Toolbar, [
+            vec![
+                s("click:#Arg::Vertical", "Stack the tools").check(C::checked("#Arg::Vertical", true)),
+                s("click:#Arg::Rtl", "Right to left"),
+                s("click:@Bold", "Press a tool").check(C::focused("@Bold")),
+                s("key:Down", "Down moves to the next").check(C::focused("@Italic")),
+                s("key:Up", "Up moves back").check(C::focused("@Bold")),
+                s("key:Left", "Left and Right do not move").check(C::focused("@Bold")),
+                s("key:Right", "Nor Right").check(C::focused("@Bold")),
+            ],
+            code_says(&[".vertical()", "Dir::Rtl"]),
+        ].concat());
+    }
+
+    /// Arrows pass a disabled tool; Home and End go to the ends
+    #[test]
+    fn arrows_pass_a_disabled_tool() {
+        play(Story::Toolbar, [
+            vec![
+                s("click:#Arg::Disabled", "Add a disabled Redo").check(C::checked("#Arg::Disabled", true)),
+                s("click:@Undo", "Take Undo").check(C::focused("@Undo")),
+                s("key:Right", "Right passes Redo, round to the first").check(C::focused("@Bold")),
+                s("key:End", "End goes to the last that can take focus").check(C::focused("@Undo")),
+                s("key:Home", "Home to the first").check(C::focused("@Bold")),
+            ],
+            code_says(&[".disabled(|_| true)"]),
+        ].concat());
+    }
 }
 
 mod resizable {

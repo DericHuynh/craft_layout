@@ -178,17 +178,29 @@ pub(super) const TOOLBAR: Spec = Spec {
 fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (bold, italic) = (cx.input(false), cx.input(false));
     let undone = cx.input(false);
+    let (vertical, rtl, disabled) = (cx.input(false), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[vertical], cx[rtl], cx[disabled]);
     let canvas = rx::column().gap_3().items_start()
-        .child(Toolbar::new().id(Ids::Subject)
-            .child(ToolbarGroup::new(M::TextStyle)
-                .child(Toggle::new(bold).icon(IconName::Bold).label(M::Bold))
-                .child(Toggle::new(italic).icon(IconName::Italic).label(M::Italic)))
-            .child(Separator::vertical())
-            .child(Button::new(M::UndoTool).icon(IconName::Undo).ghost().on_click(move |cx| cx[undone] = true)))
+        .child(live(args, move |_, (vertical, rtl, disabled)| {
+            let mut bar = Toolbar::new().id(Ids::Subject)
+                .child(ToolbarGroup::new(M::TextStyle)
+                    .child(Toggle::new(bold).icon(IconName::Bold).label(M::Bold))
+                    .child(Toggle::new(italic).icon(IconName::Italic).label(M::Italic)))
+                .child(if vertical { Separator::horizontal() } else { Separator::vertical() })
+                .child(Button::new(M::UndoTool).icon(IconName::Undo).ghost().on_click(move |cx| cx[undone] = true));
+            if disabled { bar = bar.child(Button::new(M::RedoStr).icon(IconName::Redo).ghost().disabled(|_| true)); }
+            if vertical { bar = bar.vertical(); }
+            super::directed(rtl, bar.into())
+        }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[undone] { M::UndidIt } else { M::Waiting })))
         .into();
-    let code = cx.derive(|_| String::from("Toolbar::new()\n    .child(ToolbarGroup::new(\"Text style\")\n        .child(Toggle::new(bold).icon(IconName::Bold))\n        .child(Toggle::new(italic).icon(IconName::Italic)))\n    .child(Separator::vertical())\n    .child(Button::new(\"Undo\").icon(IconName::Undo))"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    let code = cx.derive(move |cx| {
+        let (vertical, rtl, disabled) = args(cx);
+        super::directed_code(rtl, format!("Toolbar::new(){}\n    .child(ToolbarGroup::new(\"Text style\")\n        .child(Toggle::new(bold).icon(IconName::Bold))\n        .child(Toggle::new(italic).icon(IconName::Italic)))\n    .child(Separator::{}())\n    .child(Button::new(\"Undo\").icon(IconName::Undo)){}",
+            if vertical { ".vertical()" } else { "" }, if vertical { "horizontal" } else { "vertical" },
+            if disabled { "\n    .child(Button::new(\"Redo\").icon(IconName::Redo).disabled(|_| true))" } else { "" }))
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled)] }
 }
 
 pub(super) const RESIZABLE: Spec = Spec {

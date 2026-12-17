@@ -17,7 +17,7 @@
 //! shortcut table does: Cmd+Down on a Mac is the platform's, not the
 //! list's.
 
-use super::delegate::Delegate;
+use super::delegate::{Delegate, LinearDelegate};
 use super::selection::{Behavior, Mode, OrderOf, Picked, Pointer, Press, SelectionLogic};
 use super::typeahead::Typeahead;
 use crate::events::{Key, Modifiers};
@@ -77,6 +77,15 @@ impl KeyOptions {
             rtl: false,
             mac: crate::platform::primary_is_command(),
         }
+    }
+}
+
+impl KeyOptions {
+    /// For a few stops that select nothing of their own ([`on_stop_key`]):
+    /// round past the ends with `wrap`, letters searching with
+    /// `typeahead`, Left and Right swapped with `rtl`.
+    pub fn stops(wrap: bool, typeahead: bool, rtl: bool) -> Self {
+        KeyOptions { wrap, escape: Escape::Keep, select_on_focus: false, no_select_all: true, typeahead, from_field: false, rtl, mac: crate::platform::primary_is_command() }
     }
 }
 
@@ -166,7 +175,7 @@ pub fn on_key<K: Ord + Clone>(key: Key, modifiers: Modifiers, c: &Keyed<'_, K>, 
         return typed(' ', c, state);
     }
     match key {
-        Key::Down | Key::Up if !m.other => {
+        Key::Down | Key::Up if !m.other && c.delegate.upright() => {
             let down = key == Key::Down;
             let next = match &state.focused {
                 Some(k) => if down { c.delegate.below(k) } else { c.delegate.above(k) },
@@ -290,4 +299,32 @@ fn press_key<K: Ord + Clone>(k: K, enter: bool, m: Mods, c: &Keyed<'_, K>, state
         return Outcome { handled: true, focus: None, action: Some(k) };
     }
     if select { Outcome::handled() } else { Outcome::ignored() }
+}
+
+/// `key` (with `modifiers`) pressed among a few stops that select nothing
+/// of their own: a tab bar's tabs, a radio group's radios, a menu's
+/// items, a toolbar's controls ([`LinearDelegate`]). The arrows, Home and
+/// End move focus as [`on_key`] moves it (round past the ends with
+/// `options.wrap`), and letters search the stops' text when
+/// `options.typeahead` (a Space while a search is going is part of it);
+/// Enter, Space and Escape are otherwise left to the stop and what is
+/// around it. `focused` is the stop focused now, if any.
+pub fn on_stop_key(key: Key, modifiers: Modifiers, delegate: &LinearDelegate<'_>, focused: Option<usize>, typeahead: &mut Typeahead<usize>, now: f64, options: &KeyOptions) -> Outcome<usize> {
+    let order = Places(delegate.len());
+    let none = |_: &usize| false;
+    let keyed = Keyed { delegate, order: &order, selectable: &none, actionable: &none };
+    let mut logic = SelectionLogic::new(Mode::None);
+    let mut picked = Picked::none();
+    let mut state = KeyState { focused, logic: &mut logic, selected: &mut picked, typeahead, now };
+    let options = KeyOptions { select_on_focus: false, escape: Escape::Keep, no_select_all: true, from_field: false, ..*options };
+    on_key(key, modifiers, &keyed, &mut state, &options)
+}
+
+/// Stops `0..n` in order, as a selection walks them.
+struct Places(usize);
+
+impl OrderOf<usize> for Places {
+    fn place(&self, key: &usize) -> Option<usize> { (*key < self.0).then_some(*key) }
+    fn keys_at(&self, a: usize, b: usize) -> alloc::vec::Vec<usize> { (a.min(self.0)..b.min(self.0)).collect() }
+    fn len(&self) -> usize { self.0 }
 }

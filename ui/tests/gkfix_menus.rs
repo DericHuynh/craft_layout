@@ -196,8 +196,14 @@ mod select {
         assert_eq!(focused(&app).as_deref(), Some("Blueberry"), "the same letter again walks to Blueberry");
         app.press(Key::Char('b'));
         assert_eq!(focused(&app).as_deref(), Some("Banana"), "and wraps back round to Banana");
+        // React Aria's typeahead: letters within a second make one search
+        // ("bc" finds nothing), so a pause comes before a new letter.
+        app.press(Key::Char('c'));
+        assert_eq!(focused(&app).as_deref(), Some("Banana"), "\"bc\" finds nothing");
+        app.advance(1100.0);
         app.press(Key::Char('c'));
         assert_eq!(focused(&app).as_deref(), Some("Cherry"));
+        app.advance(1100.0);
         app.press(Key::Char('A'));
         assert_eq!(focused(&app).as_deref(), Some("Apricot"), "a search that runs off the end wraps to the front");
         assert!(is_open(&app), "type-ahead moves the highlight; it does not choose");

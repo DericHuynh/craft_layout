@@ -1380,10 +1380,12 @@ mod menu {
         let (_, wrap, mut app) = dropdown();
         wrap.set(true);
         app.click("Actions");
-        let items: Vec<_> = nodes(&app, Role::MenuItem).into_iter().map(|item| (item.name, item.checked, item.disabled)).collect();
+        // A checked item is a `menuitemcheckbox` (React Aria's menu with a
+        // selection), the others `menuitem`s.
+        let items: Vec<_> = app.accessibility().into_iter().filter(|n| matches!(n.role, Role::MenuItem | Role::MenuItemCheckbox)).map(|item| (item.name, item.role, item.checked, item.disabled)).collect();
         assert_eq!(
             items,
-            [(String::from("Rename"), None, false), (String::from("Duplicate"), None, true), (String::from("Word wrap"), Some(true), false), (String::from("Delete"), None, false)]
+            [(String::from("Rename"), Role::MenuItem, None, false), (String::from("Duplicate"), Role::MenuItem, None, true), (String::from("Word wrap"), Role::MenuItemCheckbox, Some(true), false), (String::from("Delete"), Role::MenuItem, None, false)]
         );
     }
 

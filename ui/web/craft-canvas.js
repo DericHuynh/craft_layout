@@ -976,6 +976,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-checked', node.checked === undefined ? undefined : String(node.checked));
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
     attr(el, 'aria-expanded', node.expanded === undefined ? undefined : String(node.expanded));
+    attr(el, 'aria-haspopup', node.hasPopup);
     attr(el, 'aria-disabled', node.disabled ? 'true' : undefined);
     attr(el, 'aria-invalid', node.invalid ? 'true' : undefined);
     attr(el, 'aria-readonly', node.readOnly ? 'true' : undefined);

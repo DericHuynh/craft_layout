@@ -398,3 +398,45 @@ fn a_linear_delegate_skips_unusable_stops() {
     assert_eq!(d.for_search("t", None), Some(2), "Two is not usable");
     assert_eq!(LinearDelegate::new(&usable).rtl(true).orientation(Orientation::Horizontal).left(&0), Some(2));
 }
+
+/// A tab bar's or a toolbar's stops (`on_stop_key`, Phase 4): only the
+/// arrows along the axis move (`along_only`), round past the ends or not,
+/// the Page keys do nothing, right to left swaps Left and Right, and
+/// typing finds a stop when asked to.
+#[test]
+fn stops_move_along_their_axis_alone() {
+    use craft_ui::rx::collection::on_stop_key;
+    let usable = [true, false, true, true];
+    let names = ["One", "Two", "Three", "Four"];
+    let text = |i: usize| String::from(names[i]);
+    let mut search = Typeahead::new();
+    let mut go = |d: &LinearDelegate<'_>, key: Key, at: usize, options: &KeyOptions| on_stop_key(key, NONE, d, Some(at), &mut search, 0.0, options).focus;
+
+    let row = LinearDelegate::new(&usable).orientation(Orientation::Horizontal).along_only();
+    assert!(row.sideways() && !row.upright());
+    let wrap = KeyOptions::stops(true, false, false);
+    assert_eq!(go(&row, Key::Right, 0, &wrap), Some(2), "Right passes the unusable stop");
+    assert_eq!(go(&row, Key::Right, 3, &wrap), Some(0), "and goes round past the end");
+    assert_eq!(go(&row, Key::Down, 0, &wrap), None, "Down does not move a row");
+    assert_eq!(go(&row, Key::PageDown, 0, &wrap), None, "nor Page Down");
+    assert_eq!(go(&row, Key::End, 0, &wrap), Some(3));
+    let stop = KeyOptions::stops(false, false, false);
+    assert_eq!(go(&row, Key::Right, 3, &stop), None, "without wrapping the end holds");
+
+    let rtl = LinearDelegate::new(&usable).orientation(Orientation::Horizontal).rtl(true).along_only();
+    assert_eq!(go(&rtl, Key::Left, 0, &KeyOptions::stops(true, false, true)), Some(2), "right to left, Left moves on");
+
+    let column = LinearDelegate::new(&usable).along_only();
+    assert!(column.upright() && !column.sideways());
+    assert_eq!(go(&column, Key::Down, 0, &wrap), Some(2));
+    assert_eq!(go(&column, Key::Right, 0, &wrap), None, "Right does not move a column");
+
+    let both = LinearDelegate::new(&usable).orientation(Orientation::Horizontal);
+    assert!(both.sideways() && both.upright(), "a radio group's arrows move both ways");
+    assert_eq!(go(&both, Key::Down, 0, &wrap), Some(2));
+
+    let named = LinearDelegate::new(&usable).along_only().text(&text);
+    let typing = KeyOptions::stops(true, true, false);
+    assert_eq!(go(&named, Key::Char('f'), 0, &typing), Some(3), "typing finds a stop");
+    assert_eq!(go(&named, Key::Char('o'), 0, &wrap), None, "unless typeahead is off");
+}

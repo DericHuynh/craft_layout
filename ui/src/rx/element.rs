@@ -776,6 +776,14 @@ impl<'b> Element<'b> {
     /// Which way it runs, for assistive technology (`aria-orientation`): a
     /// slider's track, a separator, a tab list, a toolbar.
     pub fn aria_orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.semantics_part().declared.orientation = Some(orientation); self }
+    /// The kind of popup it opens (`aria-haspopup`): a menu button's
+    /// menu, a select's listbox.
+    pub fn aria_haspopup(mut self, popup: crate::a11y::Popup) -> Self { self.semantics_part().declared.has_popup = Some(popup); self }
+    /// Its popup (`aria_haspopup`) and expanded state belong to the first
+    /// control inside it: a wrapper around a trigger the app built (a
+    /// dropdown menu's button), as React Aria's `MenuTrigger` hands them
+    /// to its button.
+    pub fn lend_to_control(mut self) -> Self { self.semantics_part().declared.lends = true; self }
     /// Its level in a hierarchy (`aria-level`), counted from 1: a tree
     /// item's depth, a nested list's. A heading's level is its role's
     /// (`Role::Heading(2)`); this overrides it.

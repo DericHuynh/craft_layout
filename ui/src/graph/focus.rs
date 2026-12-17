@@ -144,6 +144,22 @@ impl Graph<'_> {
     /// in reading order, wrapping at the ends (a toolbar's arrow keys). Tab
     /// stops and elements left out of Tab's order both count. `None` when
     /// focus is not inside it or nothing else there takes focus.
+    /// The elements inside `container` that take focus or would but for
+    /// being disabled, in reading order, each with whether it takes focus
+    /// now; and which of them focus is in. A toolbar's stops.
+    pub(crate) fn roving_items(&self, container: El) -> (Vec<(El, bool)>, Option<usize>) {
+        let mut items = Vec::new();
+        let mut stack = alloc::vec![container];
+        while let Some(at) = stack.pop() {
+            let Some(data) = self.data(at) else { continue };
+            if !Self::exposed(data) { continue; }
+            if at != container && data.focusable { items.push((at, Self::takes_focus(data))); }
+            stack.extend(self.reading_children(at, &[]).into_iter().rev());
+        }
+        let here = self.focus.focused.and_then(|from| { let path = self.path(from); items.iter().position(|(el, _)| path.contains(el)) });
+        (items, here)
+    }
+
     pub(crate) fn roving_next(&self, container: El, forward: bool) -> Option<El> {
         let from = self.focus.focused?;
         let path = self.path(from);

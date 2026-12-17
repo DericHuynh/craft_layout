@@ -494,6 +494,17 @@ pub enum StoryMsg {
     #[text("Escape keeps")] ArgEscapeKeeps,
     #[text("actions")] ArgActions,
     #[text("long")] ArgLong,
+    #[text("manual")] ArgManual,
+    #[text("right to left")] ArgRtl,
+    #[text("arrows go round")] ArgFocusWrap,
+    #[text("submenu")] ArgSubmenu,
+    #[text("one or many")] ArgPickMany,
+    #[text("chosen at the start")] ArgPreselected,
+    #[text("Word wrap")] WordWrap,
+    #[text("Sort by")] SortBy,
+    #[text("Name")] SortName,
+    #[text("Date")] SortDate,
+    #[text("Wrap: {0}, sort by {1}")] MenuState(String, String),
     #[text("Tree")] TreeStory,
     #[text("Nested items that open and close, chosen with a click or the arrow keys, as a file explorer shows them.")] TreeAbout,
     #[text("Files")] Files,
@@ -632,7 +643,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected }
 
 impl Names<kind::Id> for Arg {}
 
@@ -653,6 +664,7 @@ impl Arg {
             Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Language => M::ArgLanguage, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
             Arg::ClosePartial => M::ArgClosePartial, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
             Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
+            Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected,
         }
     }
 }
@@ -691,6 +703,21 @@ fn bool_arg<'b>(value: rx::Input<'b, bool>, arg: Arg) -> (Arg, rx::View<'b>) {
 }
 
 fn quoted(s: &str) -> String { format!("{s:?}") }
+
+/// `view`, laid out right to left when `rtl` (the `right to left`
+/// control: arrows that run with the text).
+fn directed<'c>(rtl: bool, view: rx::View<'c>) -> rx::View<'c> {
+    if !rtl { return view }
+    let rules = craft_ui::style::LayoutDefaults { dir: craft_ui::style::Dir::Rtl, dir_auto: false, ..craft_ui::style::layout_defaults() };
+    env::provide(env::Layout, rules, move |_| view)
+}
+
+/// The code that lays `code` out right to left, when `rtl`.
+fn directed_code(rtl: bool, code: String) -> String {
+    if !rtl { return code }
+    let inner = code.replace('\n', "\n    ");
+    format!("let rtl = LayoutDefaults {{ dir: Dir::Rtl, ..layout_defaults() }};\nenv::provide(env::Layout, rtl, |_|\n    {inner}\n)")
+}
 
 
 /// A story's page: where it is, its title and what it is for, the stage

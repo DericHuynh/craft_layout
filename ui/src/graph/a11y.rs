@@ -25,12 +25,18 @@ impl Graph<'_> {
         let top = self.focus.modals.iter().rev().find(|(el, _, _, trap)| *trap && self.data(*el).is_some()).map(|(el, ..)| *el);
         // (element, nearest exposed ancestor, whether an ancestor names it)
         let mut stack = alloc::vec![(top.unwrap_or(self.body), None::<u64>, false)];
+        // Wrappers lending their popup and expanded state to the first
+        // control inside them.
+        let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) {
                 continue;
             }
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+            if let Some(s) = semantics.filter(|s| s.declared.lends) {
+                lenders.push((el, s.declared.has_popup, s.expanded));
+            }
             let clickable = data.handlers().is_some_and(|handlers| !handlers.get().click.is_empty());
             let role = semantics.and_then(|s| s.role).or(if data.focusable && clickable {
                 Some(Role::Button)
@@ -99,6 +105,8 @@ impl Graph<'_> {
                     active_descendant: None,
                     clickable,
                     focus_declined: declared.focus_declined,
+                    has_popup: declared.has_popup,
+                    rtl: data.rtl(),
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
                     element: el,
                     element_id: data.id(),
@@ -114,6 +122,11 @@ impl Graph<'_> {
             self.reading_children_into(el, &anchored, &mut kids);
             stack.extend(kids.iter().map(|&child| (child, next_parent, names_children)));
             stack[from..].reverse();
+        }
+        for (lender, popup, expanded) in lenders {
+            let Some(node) = out.iter_mut().find(|n| n.focusable && n.element != lender && self.path(n.element).contains(&lender)) else { continue };
+            if node.has_popup.is_none() { node.has_popup = popup; }
+            if node.expanded.is_none() { node.expanded = expanded; }
         }
         crate::a11y::relate(&mut out);
         out

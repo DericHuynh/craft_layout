@@ -502,6 +502,17 @@ crate::local::window_local! {
     static DRAGGED: Cell<bool> = Cell::new(false);
 }
 
+crate::local::window_local! {
+    // Shift+Tab is moving focus back (the focus it gives is being
+    // delivered).
+    static TABBING_BACK: Cell<bool> = Cell::new(false);
+}
+
+/// Whether the focus being given came from Shift+Tab, moving back: a
+/// collection entered that way focuses its last selected item, or its last
+/// (React Aria's `useSelectableCollection` on focus).
+pub fn tabbing_back() -> bool { TABBING_BACK.with(Cell::get) }
+
 /// The held press is a drag: its release delivers no click (a dragged
 /// shape is not also clicked, nor the board under it).
 pub(crate) fn press_dragged() { DRAGGED.with(|d| d.set(true)); }
@@ -973,6 +984,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     let kit = |action: crate::keymap::KitAction| bound.contains(&crate::name::intern(&action));
     let (next, previous) = (kit(crate::keymap::KitAction::FocusNext), kit(crate::keymap::KitAction::FocusPrevious));
     if next || previous {
+        let back = previous && !next;
         let next = graph::with(|graph| {
             let order = graph.focus_order();
             if order.is_empty() {
@@ -983,8 +995,10 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
             order.get(crate::routing::tab_next(index, order.len(), previous && !next)).copied()
         })
         .flatten();
+        TABBING_BACK.with(|b| b.set(back));
         focus(next);
         settle();
+        TABBING_BACK.with(|b| b.set(false));
     } else if kit(crate::keymap::KitAction::Dismiss) && call_dismiss(|| graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
         settle();
     } else {

@@ -19,7 +19,7 @@ rac/RadioGroup.test.js::%s [each] > should not change the selection with arrow k
 rac/RadioGroup.test.js::%s [each] > should support read only state	gap	missing: aria-readonly on a read-only radio group
 rac/RadioGroup.test.js::%s [each] > should support invalid state	gap	untested: an invalid radio group exposes aria-invalid
 rac/RadioGroup.test.js::%s [each] > should support required state	gap	untested: a required radio group exposes aria-required
-rac/RadioGroup.test.js::%s [each] > should support orientation	gap	untested: a radio group exposes aria-orientation and a horizontal one moves with Left/Right (RTL-aware)
+rac/RadioGroup.test.js::%s [each] > should support orientation	ported	gallery/tests/cases/inputs.rs::across_and_right_to_left
 rac/RadioGroup.test.js::%s [each] > supports help text	gap	missing: help text linked to a radio group as its description
 rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab	ported	tests/kit.rs::a_group_has_one_tab_stop_and_arrows_move_focus
 rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab in Dialog	gap	untested: Tab inside a dialog stops only at a radio group's chosen radio

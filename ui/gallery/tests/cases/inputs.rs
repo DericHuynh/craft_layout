@@ -250,6 +250,21 @@ mod combobox {
         ]);
     }
 
+    /// RA useComboBox: calls open and toggle with the expected parameters
+    /// when arrow down/up/trigger button is pressed
+    #[test]
+    fn down_up_and_the_button_open_it() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Up", "Up opens it on the last option").check(C::expanded("Language", true)).check(C::active("TypeScript")),
+            s("key:Escape", "Close it").check(C::expanded("Language", false)),
+            s("key:Down", "Down opens it on the first").check(C::expanded("Language", true)).check(C::active("Rust")),
+            s("key:Escape", "Close it"),
+            s("click:@Show options", "The button opens it").check(C::expanded("Language", true)),
+            s("click:@Show options", "And closes it").check(C::expanded("Language", false)),
+        ]);
+    }
+
     /// A press on an option
     #[test]
     fn a_press_on_an_option() {
@@ -411,6 +426,27 @@ mod radio_group {
             s("click:Team", "Choose Team").check(C::checked("Team", true)),
         ]);
     }
+
+    /// RA RadioGroup: should support orientation (a horizontal group moves
+    /// with Left and Right, right to left the other way)
+    #[test]
+    fn across_and_right_to_left() {
+        play(Story::RadioGroup, [
+            vec![
+                s("click:#Arg::Disabled", "Let Team be chosen"),
+                s("click:#Arg::Vertical", "Lay the options across"),
+                s("click:Free", "Take Free"),
+                s("key:Right", "Right chooses the next").check(C::checked("Team", true)),
+                s("key:Left", "Left the one before").check(C::checked("Free", true)),
+                s("key:Left", "And round to the last").check(C::checked("Enterprise", true)),
+                s("click:#Arg::Rtl", "Right to left").check(C::checked("#Arg::Rtl", true)),
+                s("click:Free", "Take Free again"),
+                s("key:Left", "Left now chooses the next").check(C::checked("Team", true)),
+                s("key:Right", "And Right the one before").check(C::checked("Free", true)),
+            ],
+            code_says(&[".horizontal()", "Dir::Rtl"]),
+        ].concat());
+    }
 }
 
 mod fieldset {
@@ -519,8 +555,10 @@ mod select {
             s("click:#Ids::Subject", "Open it"),
             s("click:Go", "Choose Go; the list closes, the select keeps the focus").check(C::text("#Ids::Value", "Chosen: Go")),
             s("key:h", "Closed, a letter chooses the option it starts").check(C::text("#Ids::Value", "Chosen: Haskell")).check(C::expanded("Language", false)),
+            s("wait:1100", "A pause starts a new search"),
             s("key:r", "R: Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
             s("key:r", "R again: the next that starts with it").check(C::text("#Ids::Value", "Chosen: Ruby")),
+            s("wait:1100", "A pause"),
             s("key:Enter", "Open it").check(C::expanded("Language", true)),
             s("key:p", "Open, a letter moves to the option it starts"),
             s("key:Enter", "Enter chooses it").check(C::text("#Ids::Value", "Chosen: Python")),
@@ -564,6 +602,77 @@ mod select {
             s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
             s("click:#Ids::Subject", "A press does nothing").check(C::expanded("Language", false)),
         ]);
+    }
+
+    /// RA useMenuTrigger: returns the proper aria-haspopup based on the
+    /// menu's type (a select's trigger opens a listbox)
+    #[test]
+    fn the_trigger_says_it_opens_a_listbox() {
+        play(Story::Select, vec![
+            see("The trigger opens a listbox").check(C::popup("Language", "listbox")).check(C::expanded("Language", false)),
+        ]);
+    }
+
+    /// RA Select typeahead: should move to the next matching item when the
+    /// same letter is typed again after timeout
+    #[test]
+    fn the_same_letter_after_a_pause_goes_on() {
+        play(Story::Select, vec![
+            s("click:#Ids::Subject", "Open it"),
+            s("key:Escape", "Close it; the trigger keeps the focus").check(C::expanded("Language", false)),
+            s("key:r", "R chooses Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("wait:1100", "A pause"),
+            s("key:r", "R again goes on to Ruby").check(C::text("#Ids::Value", "Chosen: Ruby")),
+            s("wait:1100", "A pause"),
+            s("key:r", "And round to Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+        ]);
+    }
+
+    /// RA Select typeahead: searches the next item that starts with the
+    /// same letter, not the next item that starts with the same letter
+    /// twice
+    #[test]
+    fn several_letters_search_together() {
+        play(Story::Select, vec![
+            s("click:#Ids::Subject", "Open it"),
+            s("key:Escape", "Close it"),
+            s("key:t", "T finds TypeScript").check(C::text("#Ids::Value", "Chosen: TypeScript")),
+            s("wait:1100", "A pause"),
+            s("key:r", "R finds Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("key:u", "U straight after: \"ru\" is still Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("key:b", "And B: \"rub\" finds Ruby").check(C::text("#Ids::Value", "Chosen: Ruby")),
+        ]);
+    }
+
+    /// Down opens the list on the chosen option, Up on the last
+    #[test]
+    fn arrows_open_the_list() {
+        play(Story::Select, vec![
+            s("click:#Ids::Subject", "Open it"),
+            s("key:Escape", "Close it"),
+            s("key:Down", "Down opens it on the first option").check(C::expanded("Language", true)).check(C::focused("@Rust")),
+            s("key:Escape", "Close it"),
+            s("key:Up", "Up opens it on the last").check(C::expanded("Language", true)).check(C::focused("@TypeScript")),
+            s("key:Enter", "Choose it").check(C::text("#Ids::Value", "Chosen: TypeScript")),
+            s("key:Down", "Down opens it on the chosen one").check(C::active("TypeScript")),
+        ]);
+    }
+
+    /// RA Select: should support multiple selection; should support
+    /// deselection if multiple selection is enabled
+    #[test]
+    fn choose_several() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::PickMany", "Choose several").check(C::checked("#Arg::PickMany", true)),
+                s("click:#Ids::Subject", "Open it"),
+                s("click:Go", "Choose Go: the list stays open").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("Language", true)),
+                s("click:Rust", "And Rust").check(C::text("#Ids::Value", "Chosen: Go, Rust")).check(C::aria("option \"Rust\" [selected]")),
+                s("key:Space", "Space on Rust takes it out again").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("Language", true)),
+                s("key:Escape", "Close it").check(C::expanded("Language", false)),
+            ],
+            code_says(&["Vec::<String>::new()"]),
+        ].concat());
     }
 }
 
@@ -882,6 +991,26 @@ mod listbox {
                 s("key:ctrl-Space", "Control+Space adds Kangaroo").check(C::aria("option \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 2")),
                 s("key:ctrl-Space", "And takes it back").check(C::text("#Ids::Value", "Selected: 1")),
                 s("key:Up", "A bare arrow replaces again").check(C::aria("option \"Dog\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    /// RA useSelectableCollection: focuses first/last selected item on focus
+    /// enter and does not change the selection
+    #[test]
+    fn focus_enters_on_the_selected_items() {
+        play(Story::Listbox, [
+            vec![
+                s("click:#Arg::Preselected", "Start with Dog and Kangaroo selected").check(C::text("#Ids::Value", "Selected: 2")),
+                s("click:#Ids::ControlsTab", "Go to the tab after the list"),
+                s("key:shift-Tab", "Shift+Tab enters on the last selected").check(C::active("Kangaroo")).check(C::text("#Ids::Value", "Selected: 2")),
+            ],
+            code_says(&["Picked::from_iter([1, 2])"]),
+            vec![
+                s("click:#Arg::Preselected", "Start with nothing"),
+                s("click:#Arg::Preselected", "And again with Dog and Kangaroo"),
+                s("click:Select Dog and Kangaroo", "The button before the list selects them again"),
+                s("key:Tab", "Tab enters on the first selected").check(C::active("Dog")).check(C::text("#Ids::Value", "Selected: 2")),
             ],
         ].concat());
     }

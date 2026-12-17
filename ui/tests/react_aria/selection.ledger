@@ -4,4 +4,4 @@ selection/useSelectableCollection.test.js::useSelectableCollection > can navigat
 selection/useSelectableCollection.test.js::useSelectableCollection > wraps focus with ArrowUp and ArrowDown when shouldFocusWrap is set	ported	tests/gk_elements_b.rs::the_highlight_wraps_at_both_ends
 selection/useSelectableCollection.test.js::useSelectableCollection > navigates by page with PageDown and PageUp	ported	gallery/tests/cases/inputs.rs::page_keys_move_by_what_is_in_view
 selection/useSelectableCollection.test.js::useSelectableCollection > uses toggle mode when the interaction is touch	ported	tests/collection_core.rs::multiple_replace_by_pointer_and_modifier
-selection/useSelectableCollection.test.js::useSelectableCollection > focuses first/last selected item on focus enter and does not change the selection	gap	untested: Tab into a collection focuses its first selected item (Shift+Tab: its last) without changing the selection
+selection/useSelectableCollection.test.js::useSelectableCollection > focuses first/last selected item on focus enter and does not change the selection	ported	gallery/tests/cases/inputs.rs::focus_enters_on_the_selected_items
