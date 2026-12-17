@@ -307,6 +307,19 @@ impl Harness {
         .flatten()
     }
 
+    /// Where the row holding `target` is drawn (the option, row or tree
+    /// item around its text), for a drag to one of its edges; the target's
+    /// own bounds when no row holds it.
+    fn row_bounds(target: &Target<'_>) -> Option<Bounds> {
+        let (el, bounds) = Self::find_in(target, None)?;
+        let Some(el) = el else { return Some(bounds) };
+        graph::with(|graph| {
+            let nodes = graph.accessibility();
+            let rows = [crate::a11y::Role::Option, crate::a11y::Role::Row, crate::a11y::Role::TreeItem, crate::a11y::Role::ListItem];
+            graph.path(el).into_iter().find_map(|at| nodes.iter().find(|n| n.element == at && rows.contains(&n.role)).map(|n| n.bounds))
+        }).flatten().or(Some(bounds))
+    }
+
     /// Why nothing matches `target`: what is there instead, so a test
     /// that misses says what it would have found.
     fn miss(target: &Target<'_>) -> String {
@@ -1072,6 +1085,51 @@ impl crate::input::Host for Harness {
             }
             Input::SelectText { anchor, caret } => {
                 if !crate::editing::select(anchor, caret) { return Err(String::from("no focused field takes the selection")); }
+            }
+            Input::DragTo { from, to, edge, touch, hold } => {
+                let edged = |this: &Self, target: &Target<'_>, edge: crate::input::Edge| -> Result<(f32, f32), String> {
+                    let (x, y) = at(this, target)?;
+                    let b = Self::row_bounds(target).ok_or_else(|| Self::miss(target))?;
+                    Ok(match edge {
+                        crate::input::Edge::Center => (x, y),
+                        crate::input::Edge::Top => (x, b.y + 2.0),
+                        crate::input::Edge::Bottom => (x, b.y + b.height - 2.0),
+                    })
+                };
+                let (x0, y0) = at(self, &from)?;
+                let (x1, y1) = edged(self, &to, edge)?;
+                if touch {
+                    events::touch_down(x0, y0, crate::tasks::now());
+                    self.advance(events::LONG_PRESS_MS + 50.0);
+                    self.window.enter();
+                    let t = crate::tasks::now();
+                    for step in 1..=4 {
+                        let k = step as f32 / 4.0;
+                        events::touch_move(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, t + 16.0 * step as f64);
+                    }
+                    if !hold { events::touch_up(x1, y1, t + 80.0); }
+                } else {
+                    events::pointer_move(x0, y0, none);
+                    events::pointer_down(x0, y0, MouseButton::Left, none);
+                    // Past the slop first, then on in steps.
+                    events::pointer_move(x0 + 6.0, y0 + 6.0, none);
+                    for step in 1..=4 {
+                        let k = step as f32 / 4.0;
+                        events::pointer_move(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, none);
+                    }
+                    if !hold { events::pointer_up(x1, y1, MouseButton::Left, none); }
+                }
+            }
+            Input::Release => {
+                let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
+                if events::pressed_by_touch() { events::touch_up(at.0, at.1, crate::tasks::now()); } else { events::pointer_up(at.0, at.1, MouseButton::Left, none); }
+            }
+            Input::DropOn(to, edge, paths) => {
+                let (x, y) = at(self, &to)?;
+                let b = Self::row_bounds(&to).ok_or_else(|| Self::miss(&to))?;
+                let y = match edge { crate::input::Edge::Center => y, crate::input::Edge::Top => b.y + 2.0, crate::input::Edge::Bottom => b.y + b.height - 2.0 };
+                if !events::drop_data(x, y, events::DragData::Files(paths)) { return Err(alloc::format!("nothing at {x},{y} takes files")); }
+                settle();
             }
             Input::DropFiles { x, y, paths } => {
                 if !events::drop_data(x, y, events::DragData::Files(paths)) { return Err(alloc::format!("nothing at {x},{y} takes files")); }

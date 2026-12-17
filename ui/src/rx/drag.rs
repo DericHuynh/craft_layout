@@ -1,0 +1,983 @@
+//! Drag and drop in collections (`docs/design/COLLECTIONS.md` §8, Phase 6):
+//! a listbox's, list's, table's or tree's items dragged to reorder, to
+//! move into a folder, or to another collection, by the pointer, by a
+//! finger after a long press, or from the keyboard as React Aria drags
+//! (Enter starts; Tab, the arrows, Home, End and the page keys go through
+//! the drop targets, each an indicator with a name; Enter drops; Escape
+//! cancels; each step announced). Files from the desktop dropped on a
+//! collection reach the same targets.
+//!
+//! A collection that takes part is a zone ([`zone`]): it knows its items'
+//! order (a [`Flow`]), and its rows ask it, each for its own key, whether
+//! it is being dragged and whether a drop target is on, before or after it
+//! (`which` and `members`, so a move of the target reruns the rows whose
+//! indicator flips and no others). One drag goes on at a time in a window;
+//! the zones hear of it through their handlers ([`Call`]).
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use crate::a11y::{Orientation, Role, State};
+use crate::events::{Key, KeyEvent, Modifiers, MouseButton, PointerEvent};
+use crate::rx::collection::dnd::{self, DropKey, DropLabel, DropOperation, DropPosition, DropTarget, Flow, Operations};
+use crate::rx::{Ctx, Element, HandlerId, Input, Scope, Text, Ui, Which, div};
+use crate::strings::KitMessage;
+use crate::style::Styled;
+use crate::view::ElementRef;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::cell::{Cell, RefCell};
+
+/// What a drop brings: the dragged items' keys (from a collection of the
+/// same key type), their text, and paths of files from the desktop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DropItems<K> {
+    /// The keys, when they came from a collection keyed as this one.
+    pub keys: Vec<K>,
+    /// Each item's text, as its collection names it, or text dropped.
+    pub texts: Vec<String>,
+    /// Paths of files dropped.
+    pub files: Vec<String>,
+}
+
+/// Items of a collection dragged to another place in it (React Aria's
+/// `onReorder`): `keys`, in their order, now go where `target` is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reorder<K> {
+    /// The keys moved.
+    pub keys: Vec<K>,
+    /// Before or after an item.
+    pub target: DropTarget<K>,
+    /// Move, copy or link.
+    pub operation: DropOperation,
+}
+
+impl<K: Ord + Clone> Reorder<K> {
+    /// `order` with the keys moved to the target ([`dnd::reorder`]).
+    pub fn apply(&self, order: &[K]) -> Vec<K> { dnd::reorder(order, &self.keys, &self.target) }
+}
+
+/// Items dropped between this collection's items from elsewhere (React
+/// Aria's `onInsert`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Insert<K> {
+    /// What was dropped.
+    pub items: DropItems<K>,
+    /// Before or after an item.
+    pub target: DropTarget<K>,
+    /// Move, copy or link.
+    pub operation: DropOperation,
+}
+
+/// Items dropped on an item (React Aria's `onItemDrop`): a folder taking
+/// files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemDrop<K> {
+    /// What was dropped.
+    pub items: DropItems<K>,
+    /// The item dropped on.
+    pub key: K,
+    /// Whether they came from this collection.
+    pub internal: bool,
+    /// Move, copy or link.
+    pub operation: DropOperation,
+}
+
+/// Items dropped on the collection as a whole (React Aria's `onRootDrop`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RootDrop<K> {
+    /// What was dropped.
+    pub items: DropItems<K>,
+    /// Whether they came from this collection.
+    pub internal: bool,
+    /// Move, copy or link.
+    pub operation: DropOperation,
+}
+
+/// Items of a tree moved within it (React Aria's `onMove`): into a folder
+/// (`On`), or before or after an item, under that item's parent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Move<K> {
+    /// The keys moved, in their order.
+    pub keys: Vec<K>,
+    /// Where they go.
+    pub target: DropTarget<K>,
+    /// Move, copy or link.
+    pub operation: DropOperation,
+}
+
+/// A drag from this collection ended (React Aria's `onDragEnd`): dropped
+/// with `operation`, or `Cancel`. A move to another collection takes the
+/// keys out of this one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DragEnd<K> {
+    /// The keys dragged.
+    pub keys: Vec<K>,
+    /// What the drop did, `Cancel` for none.
+    pub operation: DropOperation,
+    /// Whether it dropped in this collection.
+    pub internal: bool,
+}
+
+type Handler<'b, E> = Option<Box<dyn Fn(&mut Ui<'b>, &E) + 'b>>;
+
+/// How a collection takes part in drag and drop: which of its items drag,
+/// what drops it takes, and what it does with them (React Aria's
+/// `useDragAndDrop` options). Give it to a collection with its
+/// `.drag_and_drop(..)`, or use the collection's own `.on_reorder(..)`
+/// and the rest.
+pub struct DragAndDrop<'b, K: 'static> {
+    pub(crate) draggable: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    pub(crate) drags: bool,
+    pub(crate) operations: Operations,
+    pub(crate) preferred: Option<DropOperation>,
+    pub(crate) accepts_keys: bool,
+    pub(crate) accepts_text: bool,
+    pub(crate) accepts_files: bool,
+    pub(crate) item_droppable: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    pub(crate) on_reorder: Handler<'b, Reorder<K>>,
+    pub(crate) on_insert: Handler<'b, Insert<K>>,
+    pub(crate) on_move: Handler<'b, Move<K>>,
+    pub(crate) on_item_drop: Handler<'b, ItemDrop<K>>,
+    pub(crate) on_root_drop: Handler<'b, RootDrop<K>>,
+    pub(crate) on_drag_start: Handler<'b, Vec<K>>,
+    pub(crate) on_drag_end: Handler<'b, DragEnd<K>>,
+}
+
+impl<'b, K: 'static> Default for DragAndDrop<'b, K> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<'b, K: 'static> DragAndDrop<'b, K> {
+    /// Nothing drags and nothing drops yet.
+    pub fn new() -> Self {
+        DragAndDrop {
+            draggable: None,
+            drags: false,
+            operations: Operations::ALL,
+            preferred: None,
+            accepts_keys: true,
+            accepts_text: false,
+            accepts_files: false,
+            item_droppable: None,
+            on_reorder: None,
+            on_insert: None,
+            on_move: None,
+            on_item_drop: None,
+            on_root_drop: None,
+            on_drag_start: None,
+            on_drag_end: None,
+        }
+    }
+    /// Its items drag (every one, or those `f` holds draggable).
+    pub fn draggable(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.drags = true; self.draggable = Some(Box::new(f)); self }
+    /// What a drag from it may do where it drops (all by default).
+    pub fn allowed_operations(mut self, ops: Operations) -> Self { self.operations = ops; self }
+    /// What a drop does when the modifiers held say nothing.
+    pub fn preferred_operation(mut self, op: DropOperation) -> Self { self.preferred = Some(op); self }
+    /// Takes text dropped (from another collection keyed otherwise, or
+    /// another widget).
+    pub fn accept_text(mut self) -> Self { self.accepts_text = true; self }
+    /// Takes files dropped from the desktop.
+    pub fn accept_files(mut self) -> Self { self.accepts_files = true; self }
+    /// Does not take items from other collections keyed as it is.
+    pub fn refuse_items(mut self) -> Self { self.accepts_keys = false; self }
+    /// Only the items `f` holds take drops on them (React Aria's
+    /// `shouldAcceptItemDrop`).
+    pub fn item_droppable(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.item_droppable = Some(Box::new(f)); self }
+    /// Its items drag to other places in it; `f` puts them there.
+    pub fn on_reorder(mut self, f: impl Fn(&mut Ui<'b>, &Reorder<K>) + 'b) -> Self { self.drags = true; self.on_reorder = Some(Box::new(f)); self }
+    /// It takes items from elsewhere between its items.
+    pub fn on_insert(mut self, f: impl Fn(&mut Ui<'b>, &Insert<K>) + 'b) -> Self { self.on_insert = Some(Box::new(f)); self }
+    /// Its items move within it, into folders too (a tree's).
+    pub fn on_move(mut self, f: impl Fn(&mut Ui<'b>, &Move<K>) + 'b) -> Self { self.drags = true; self.on_move = Some(Box::new(f)); self }
+    /// Its items take drops on them.
+    pub fn on_item_drop(mut self, f: impl Fn(&mut Ui<'b>, &ItemDrop<K>) + 'b) -> Self { self.on_item_drop = Some(Box::new(f)); self }
+    /// It takes drops as a whole.
+    pub fn on_root_drop(mut self, f: impl Fn(&mut Ui<'b>, &RootDrop<K>) + 'b) -> Self { self.on_root_drop = Some(Box::new(f)); self }
+    /// Runs as a drag from it starts, with the keys dragged.
+    pub fn on_drag_start(mut self, f: impl Fn(&mut Ui<'b>, &Vec<K>) + 'b) -> Self { self.drags = true; self.on_drag_start = Some(Box::new(f)); self }
+    /// Its items drag; `f` runs as a drag from it ends.
+    pub fn on_drag_end(mut self, f: impl Fn(&mut Ui<'b>, &DragEnd<K>) + 'b) -> Self { self.drags = true; self.on_drag_end = Some(Box::new(f)); self }
+    /// Whether it takes any drop.
+    pub(crate) fn takes_drops(&self) -> bool {
+        self.on_reorder.is_some() || self.on_insert.is_some() || self.on_move.is_some() || self.on_item_drop.is_some() || self.on_root_drop.is_some()
+    }
+}
+
+/// The builders a collection gets for drag and drop, kept in its field
+/// `$field: Option<DragAndDrop<'b, K>>`.
+macro_rules! dnd_builders {
+    ($field:ident) => {
+        /// Takes part in drag and drop as `config` says.
+        pub fn drag_and_drop(mut self, config: $crate::rx::drag::DragAndDrop<'b, K>) -> Self { self.$field = Some(config); self }
+        /// Its items drag to other places in it; `f` puts them there
+        /// (React Aria's `onReorder`).
+        pub fn on_reorder(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::Reorder<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_reorder(f)); self }
+        /// It takes items from elsewhere between its items (`onInsert`).
+        pub fn on_insert(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::Insert<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_insert(f)); self }
+        /// Its items move within it, into folders too (`onMove`).
+        pub fn on_move(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::Move<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_move(f)); self }
+        /// Its items take drops on them (`onItemDrop`).
+        pub fn on_item_drop(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::ItemDrop<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_item_drop(f)); self }
+        /// It takes drops as a whole (`onRootDrop`).
+        pub fn on_root_drop(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::RootDrop<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_root_drop(f)); self }
+        /// Its items drag; `f` runs as a drag from it ends (`onDragEnd`).
+        pub fn on_drag_end(mut self, f: impl Fn(&mut $crate::rx::Ui<'b>, &$crate::rx::drag::DragEnd<K>) + 'b) -> Self { self.$field = Some(self.$field.take().unwrap_or_default().on_drag_end(f)); self }
+    };
+}
+pub(crate) use dnd_builders;
+
+/// What a collection tells its zone: its order, its items' names, its
+/// focus and selection, and how to move them.
+pub(crate) struct Wiring<'b, K: 'static> {
+    /// Lends the items' order.
+    pub flow: &'b dyn Fn(&Ctx<'b>, &mut dyn FnMut(&dyn Flow<K>)),
+    /// An item's name.
+    pub text: &'b dyn Fn(&Ctx<'b>, &K) -> String,
+    /// The focused item.
+    pub focused: &'b dyn Fn(&Ctx<'b>) -> Option<K>,
+    /// The selected items, in order.
+    pub selected: &'b dyn Fn(&Ctx<'b>) -> Vec<K>,
+    /// Focuses an item (and its row, mounted here, as the collection's
+    /// focus goes).
+    pub focus: &'b dyn Fn(&mut Ui<'b>, &K, Option<ElementRef>),
+    /// Selects these items alone.
+    pub select: &'b dyn Fn(&mut Ui<'b>, &[K]),
+    /// Scrolls an item's row into view (mounting it).
+    pub reveal: &'b dyn Fn(&mut Ui<'b>, &K),
+    /// Whether an item has an action (Enter runs it; Alt+Enter drags).
+    pub acts: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
+    /// For an item that holds others: whether it is expanded.
+    pub folder: Option<&'b dyn Fn(&Ctx<'b>, &K) -> Option<bool>>,
+    /// Expands an item.
+    pub expand: Option<&'b dyn Fn(&mut Ui<'b>, &K)>,
+    /// Scrolls the collection's viewport by pixels.
+    pub scroll_by: Option<&'b dyn Fn(&mut Ui<'b>, f32) -> bool>,
+    /// Which way the items run.
+    pub orientation: Orientation,
+    /// Laid out right to left.
+    pub rtl: bool,
+    /// Modifiers as a Mac takes them.
+    pub mac: bool,
+    /// Focus goes back to the collection's own element after a drop (its
+    /// items are its active descendants).
+    pub focus_root: bool,
+    /// The role each drop indicator has (an option in a listbox, a row in
+    /// a grid or tree).
+    pub role: Role,
+}
+
+/// What a zone is told by the drag going on.
+#[derive(Clone, Debug)]
+pub(crate) enum Call {
+    /// The pointer is over it at a window point.
+    Over(f32, f32),
+    /// The pointer left it.
+    Leave,
+    /// Drop on its target.
+    Drop,
+    /// A keyboard drag comes to it, by Tab or Shift+Tab.
+    Arrive(bool),
+    /// The drag is over: forget it.
+    End,
+    /// A drag from it ended: what the drop did.
+    Finished,
+}
+
+/// The drag going on in a window.
+struct Session {
+    /// The zone it started in.
+    source: u64,
+    /// The keys, as a `Vec` of the source's key type.
+    keys: Rc<dyn Any>,
+    /// Their names.
+    texts: Vec<String>,
+    /// What it may do where it drops.
+    ops: Operations,
+    /// From the keyboard.
+    keyboard: bool,
+    /// The zone the pointer (or the keyboard's target) is in.
+    over: Option<u64>,
+    /// The modifiers held.
+    modifiers: Modifiers,
+    /// What the drop did, once it has.
+    result: DropOperation,
+}
+
+/// A zone as the window lists it.
+#[derive(Clone)]
+struct Entry {
+    id: u64,
+    call: HandlerId<Call>,
+    root: Rc<Cell<Option<ElementRef>>>,
+}
+
+crate::local::window_local! {
+    static SESSION: RefCell<Option<Session>> = RefCell::new(None);
+    static ZONES: RefCell<Vec<Entry>> = RefCell::new(Vec::new());
+    static NEXT: Cell<u64> = Cell::new(1);
+}
+
+/// Whether a drag is going on in the window.
+pub fn dragging() -> bool { SESSION.with(|s| s.borrow().is_some()) }
+
+fn send(id: u64, call: Call) {
+    let entry = ZONES.with(|z| z.borrow().iter().find(|e| e.id == id).cloned());
+    if let Some(e) = entry { crate::rx::element::call_handler(e.call, &call); }
+}
+
+fn send_all(call: Call) {
+    let all: Vec<Entry> = ZONES.with(|z| z.borrow().clone());
+    for e in all { crate::rx::element::call_handler(e.call, &call); }
+}
+
+/// The zone at a window point: the smallest whose root holds it.
+fn zone_at(x: f32, y: f32) -> Option<u64> {
+    let all: Vec<Entry> = ZONES.with(|z| z.borrow().clone());
+    all.iter()
+        .filter_map(|e| { let b = e.root.get()?.bounds(); (x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height).then_some((e.id, b.width * b.height)) })
+        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal))
+        .map(|(id, _)| id)
+}
+
+/// The zones in reading order (top to bottom, then left to right): where
+/// Tab takes a keyboard drag.
+fn zones_in_order() -> Vec<u64> {
+    let all: Vec<Entry> = ZONES.with(|z| z.borrow().clone());
+    let mut placed: Vec<(f32, f32, u64)> = all.iter().filter_map(|e| { let b = e.root.get()?.bounds(); Some((b.y, b.x, e.id)) }).collect();
+    placed.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
+    placed.into_iter().map(|p| p.2).collect()
+}
+
+/// What a drop coming to a zone carries, as its validity asks.
+struct Incoming<K> {
+    internal: bool,
+    keys: Option<Vec<K>>,
+    text: bool,
+    files: bool,
+}
+
+/// A press on a row that may become a drag.
+struct Press<K> {
+    key: K,
+    from: (f32, f32),
+    touch: bool,
+    number: Option<u64>,
+    started: bool,
+}
+
+/// What a row's own content may ask of drag and drop (React Aria's
+/// `isDragging` and `isDropTarget` render props), per key: a target moving
+/// over the rows runs again only the rules of rows whose answer flips.
+pub struct RowStates<'b, K: 'static> {
+    zone: Option<&'b Zone<'b, K>>,
+    key: K,
+}
+
+impl<K: Clone> Clone for RowStates<'_, K> {
+    fn clone(&self) -> Self { RowStates { zone: self.zone, key: self.key.clone() } }
+}
+
+impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
+    pub(crate) fn new(zone: Option<&'b Zone<'b, K>>, key: K) -> Self { RowStates { zone, key } }
+    /// Whether the row's item is being dragged.
+    pub fn is_dragging<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.zone.is_some_and(|z| z.members.is(cx, &self.key)) }
+    /// Whether a drag is over the row's item, to drop on it.
+    pub fn is_drop_target<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.zone.is_some_and(|z| z.which.is(cx, &Some(DropTarget::on(self.key.clone())))) }
+}
+
+/// A collection's part in drag and drop: its cells, and what its rows
+/// ask.
+pub(crate) struct Zone<'b, K: 'static> {
+    id: u64,
+    cfg: DragAndDrop<'b, K>,
+    w: Wiring<'b, K>,
+    target: Input<'b, Option<DropTarget<K>>>,
+    /// Which target, asked per row.
+    which: Which<'b, Option<DropTarget<K>>>,
+    dragged: Input<'b, BTreeSet<K>>,
+    members: craft_planes::Members<K, BTreeSet<K>, crate::rx::Brand<'b>>,
+    /// The keyboard drag's target is in this zone.
+    keyboard: Input<'b, bool>,
+    announce: Input<'b, String>,
+    preview: Input<'b, Option<String>>,
+    point: Input<'b, (f32, f32)>,
+    root: Input<'b, Option<ElementRef>>,
+    root_cell: Rc<Cell<Option<ElementRef>>>,
+    rows: RefCell<BTreeMap<K, ElementRef>>,
+    this: Option<Scope<'b>>,
+    press: RefCell<Option<Press<K>>>,
+    /// The folder a drag rests on, and the count of rests, for opening it.
+    hover: RefCell<(Option<K>, u64)>,
+    /// Keys the collection had before a drop from elsewhere: those new
+    /// after it are selected and focused.
+    before: RefCell<Option<BTreeSet<K>>>,
+    waiting: Input<'b, bool>,
+    /// Focus to give once the drop has settled.
+    refocus: RefCell<Option<K>>,
+    settled: Cell<Option<HandlerId<()>>>,
+}
+
+/// Makes `cx`'s collection a zone. Its root element goes through
+/// [`Zone::wrap`], its rows through [`Zone::row`], and its key handler
+/// asks [`Zone::keys`] first.
+pub(crate) fn zone<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, cfg: DragAndDrop<'b, K>, w: Wiring<'b, K>) -> &'b Zone<'b, K> {
+    let id = NEXT.with(|n| { let id = n.get(); n.set(id + 1); id });
+    let target = cx.input(None::<DropTarget<K>>);
+    let which = cx.which(move |cx| cx[target].clone());
+    let dragged = cx.input(BTreeSet::<K>::new());
+    let members = cx.members(move |cx| cx[dragged].clone());
+    let (keyboard, announce, preview, point, root, this, waiting) = (cx.input(false), cx.input(String::new()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.node_ref(), cx.this(), cx.input(false));
+    let zone: &'b Zone<'b, K> = cx.alloc(Zone {
+        id,
+        cfg,
+        w,
+        target,
+        which,
+        dragged,
+        members,
+        keyboard,
+        announce,
+        preview,
+        point,
+        root,
+        root_cell: Rc::new(Cell::new(None)),
+        rows: RefCell::new(BTreeMap::new()),
+        this,
+        press: RefCell::new(None),
+        hover: RefCell::new((None, 0)),
+        before: RefCell::new(None),
+        waiting,
+        refocus: RefCell::new(None),
+        settled: Cell::new(None),
+    });
+    let call = cx.handler(move |cx, call: &Call| zone.on_call(cx, call));
+    ZONES.with(|z| z.borrow_mut().push(Entry { id, call, root: zone.root_cell.clone() }));
+    let settled = cx.handler(move |cx, _: &()| if let Some(k) = zone.refocus.take() {
+        let row = zone.rows.borrow().get(&k).copied();
+        (zone.w.focus)(cx, &k, row);
+        if zone.w.focus_root && let Some(el) = cx[zone.root] { el.focus(); }
+    });
+    zone.settled.set(Some(settled));
+    cx.effect(move |cx| cx[zone.root], move |_, r| zone.root_cell.set(r));
+    // Items new after a drop from elsewhere are selected and focused.
+    cx.effect(move |cx| if cx[zone.waiting] { Some(zone.keys_now(cx)) } else { None }, move |cx, keys| {
+        let Some(keys) = keys else { return };
+        let new: Vec<K> = { let before = zone.before.borrow(); let Some(before) = before.as_ref() else { return }; keys.into_iter().filter(|k| !before.contains(k)).collect() };
+        if let Some(first) = new.first() {
+            zone.before.replace(None);
+            cx[zone.waiting] = false;
+            (zone.w.select)(cx, &new);
+            zone.refocus.replace(Some(first.clone()));
+            if let Some(id) = zone.settled.get() { crate::rx::after_settle(id); }
+        }
+    });
+    cx.on_cleanup(move |_| {
+        ZONES.with(|z| z.borrow_mut().retain(|e| e.id != id));
+        SESSION.with(|s| { let mut s = s.borrow_mut(); if s.as_ref().is_some_and(|s| s.source == id) { *s = None; } });
+    });
+    zone
+}
+
+impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
+    /// Whether its items drag.
+    pub(crate) fn drags(&self) -> bool { self.cfg.drags }
+
+    fn with_flow<R>(&self, cx: &Ctx<'b>, f: impl FnOnce(&dyn Flow<K>) -> R) -> R {
+        let mut f = Some(f);
+        let mut out = None;
+        (self.w.flow)(cx, &mut |flow| if let Some(f) = f.take() { out = Some(f(flow)); });
+        out.expect("a collection lends its order")
+    }
+
+    /// Every key, in order.
+    fn keys_now(&self, cx: &Ctx<'b>) -> Vec<K> {
+        self.with_flow(cx, |flow| {
+            let mut out = Vec::new();
+            let mut at = flow.first();
+            while let Some(k) = at { at = flow.next(&k); out.push(k); }
+            out
+        })
+    }
+
+    fn draggable(&self, cx: &Ctx<'b>, k: &K) -> bool {
+        self.cfg.drags && self.cfg.draggable.as_ref().is_none_or(|f| f(cx, k))
+    }
+
+    /// What the drag going on brings here.
+    fn incoming(&self) -> Option<Incoming<K>> {
+        SESSION.with(|s| {
+            let s = s.borrow();
+            let s = s.as_ref()?;
+            Some(Incoming { internal: s.source == self.id, keys: s.keys.downcast_ref::<Vec<K>>().cloned(), text: !s.texts.is_empty(), files: false })
+        })
+    }
+
+    /// Whether `t` takes what comes.
+    fn valid(&self, cx: &Ctx<'b>, flow: &dyn Flow<K>, inc: &Incoming<K>, t: &DropTarget<K>) -> bool {
+        let c = &self.cfg;
+        if !inc.internal && !((inc.keys.is_some() && c.accepts_keys) || (inc.text && c.accepts_text) || (inc.files && c.accepts_files)) { return false; }
+        let dragged = |k: &K| inc.internal && inc.keys.as_ref().is_some_and(|ks| ks.contains(k));
+        let inside_dragged = |k: &K| {
+            let mut at = flow.parent(k);
+            while let Some(p) = at {
+                if dragged(&p) { return true; }
+                at = flow.parent(&p);
+            }
+            false
+        };
+        match t {
+            DropTarget::Root => c.on_root_drop.is_some(),
+            DropTarget::Item(k, DropPosition::On) => {
+                if dragged(k) || inside_dragged(k) { return false; }
+                if c.item_droppable.as_ref().is_some_and(|f| !f(cx, k)) { return false; }
+                c.on_item_drop.is_some() || (inc.internal && c.on_move.is_some() && self.w.folder.is_some_and(|f| f(cx, k).is_some()))
+            }
+            DropTarget::Item(k, _) => {
+                if inside_dragged(k) { return false; }
+                if !inc.internal { return c.on_insert.is_some(); }
+                if c.on_move.is_some() { return true; }
+                // A reorder stays among its items' siblings.
+                c.on_reorder.is_some() && inc.keys.as_ref().and_then(|ks| ks.first()).is_none_or(|first| flow.parent(first) == flow.parent(k))
+            }
+        }
+    }
+
+    /// The target under a window point.
+    fn target_at(&self, cx: &Ctx<'b>, inc: &Incoming<K>, x: f32, y: f32) -> Option<DropTarget<K>> {
+        let horizontal = self.w.orientation == Orientation::Horizontal;
+        let mut rows: Vec<(K, f32, f32)> = self.rows.borrow().iter().map(|(k, r)| {
+            let b = r.bounds();
+            if horizontal { (k.clone(), b.x, b.width) } else { (k.clone(), b.y, b.height) }
+        }).filter(|r| r.2 > 0.0).collect();
+        rows.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal));
+        let at = if horizontal { x } else { y };
+        self.with_flow(cx, |flow| {
+            let valid = |t: &DropTarget<K>| self.valid(cx, flow, inc, t);
+            let t = dnd::target_at(&rows, at, &valid);
+            if valid(&t) { return Some(t); }
+            let root = DropTarget::Root;
+            valid(&root).then_some(root)
+        })
+    }
+
+    /// A target's name, as its indicator reads.
+    fn label(&self, cx: &Ctx<'b>, t: &DropTarget<K>) -> String {
+        let text = |k: &K| (self.w.text)(cx, k);
+        let message = match self.with_flow(cx, |flow| dnd::label(flow, t)) {
+            DropLabel::Root => KitMessage::DropOnCollection,
+            DropLabel::On(k) => KitMessage::DropOn(text(&k)),
+            DropLabel::Before(k) => KitMessage::InsertBefore(text(&k)),
+            DropLabel::Between(a, b) => KitMessage::InsertBetween(text(&a), text(&b)),
+            DropLabel::After(k) => KitMessage::InsertAfter(text(&k)),
+        };
+        Text::from(message).into_words()
+    }
+
+    fn say(&self, cx: &mut Ui<'b>, message: KitMessage) {
+        let words = Text::from(message).into_words();
+        // Said again, it is still heard: the region speaks on a change.
+        let again = cx[self.announce].trim_end_matches('\u{200B}') == words;
+        let mut next = words;
+        if again && !cx[self.announce].ends_with('\u{200B}') { next.push('\u{200B}'); }
+        cx[self.announce] = next;
+    }
+
+    /// Starts a drag of `key` (with the selection, when it is selected).
+    fn start(&'b self, cx: &mut Ui<'b>, key: &K, keyboard: bool, modifiers: Modifiers) -> bool {
+        if SESSION.with(|s| s.borrow().is_some()) || !self.draggable(cx, key) { return false; }
+        let selected = (self.w.selected)(cx);
+        let keys: Vec<K> = if selected.contains(key) { selected.into_iter().filter(|k| self.draggable(cx, k)).collect() } else { alloc::vec![key.clone()] };
+        let texts: Vec<String> = keys.iter().map(|k| (self.w.text)(cx, k)).collect();
+        let shown = if keys.len() == 1 { texts[0].clone() } else { Text::from(KitMessage::DraggedItems(keys.len())).into_words() };
+        SESSION.with(|s| *s.borrow_mut() = Some(Session { source: self.id, keys: Rc::new(keys.clone()), texts, ops: self.cfg.operations, keyboard, over: None, modifiers, result: DropOperation::Cancel }));
+        cx[self.dragged] = keys.iter().cloned().collect();
+        if cx[self.waiting] { cx[self.waiting] = false; }
+        if let Some(f) = &self.cfg.on_drag_start { f(cx, &keys); }
+        if keyboard {
+            self.say(cx, KitMessage::DragStarted);
+            SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); });
+            self.arrive(cx, None);
+        } else {
+            cx[self.preview] = Some(shown);
+        }
+        true
+    }
+
+    /// A keyboard drag comes here: to the default target when it started
+    /// here, else to the first (or, by Shift+Tab, the last) that takes it.
+    fn arrive(&'b self, cx: &mut Ui<'b>, forward: Option<bool>) {
+        let Some(inc) = self.incoming() else { return };
+        let focused = (self.w.focused)(cx);
+        let selected = (self.w.selected)(cx);
+        let t = self.with_flow(cx, |flow| {
+            let valid = |t: &DropTarget<K>| self.valid(cx, flow, &inc, t);
+            match forward {
+                None => dnd::default_target(flow, focused.as_ref(), &selected, &valid),
+                Some(f) => dnd::next_valid(flow, None, f, &valid, false),
+            }
+        });
+        cx[self.keyboard] = true;
+        self.aim(cx, t);
+    }
+
+    /// The target is now `t`: its row scrolled into view.
+    fn aim(&'b self, cx: &mut Ui<'b>, t: Option<DropTarget<K>>) {
+        if let Some(k) = t.as_ref().and_then(|t| t.key()) { (self.w.reveal)(cx, k); }
+        if cx[self.target] != t { cx[self.target] = t; }
+    }
+
+    /// Runs the drop on the current target; what it did.
+    fn perform(&'b self, cx: &mut Ui<'b>, items: DropItems<K>, inc: &Incoming<K>, modifiers: Modifiers, ops: Operations) -> DropOperation {
+        let Some(t) = cx[self.target].clone() else { return DropOperation::Cancel };
+        let preferred = self.cfg.preferred.or(inc.internal.then_some(DropOperation::Move).filter(|op| ops.allows(*op)));
+        let operation = dnd::choose_operation(ops, modifiers, self.w.mac, preferred);
+        if operation == DropOperation::Cancel { return operation; }
+        let c = &self.cfg;
+        let internal = inc.internal;
+        let keys = items.keys.clone();
+        let folder = |cx: &Ctx<'b>, k: &K| self.w.folder.is_some_and(|f| f(cx, k).is_some());
+        match &t {
+            DropTarget::Root => if let Some(f) = &c.on_root_drop { f(cx, &RootDrop { items, internal, operation }) },
+            DropTarget::Item(k, DropPosition::On) => {
+                if internal && c.on_move.is_some() && folder(cx, k) && let Some(f) = &c.on_move {
+                    f(cx, &Move { keys: keys.clone(), target: t.clone(), operation });
+                } else if let Some(f) = &c.on_item_drop {
+                    f(cx, &ItemDrop { items, key: k.clone(), internal, operation });
+                }
+            }
+            DropTarget::Item(..) => {
+                if internal {
+                    if let Some(f) = &c.on_move { f(cx, &Move { keys: keys.clone(), target: t.clone(), operation }); }
+                    else if let Some(f) = &c.on_reorder { f(cx, &Reorder { keys: keys.clone(), target: t.clone(), operation }); }
+                } else if let Some(f) = &c.on_insert {
+                    f(cx, &Insert { items, target: t.clone(), operation });
+                }
+            }
+        }
+        // Focus follows what was dropped: the first item moved here, or
+        // the items new from elsewhere once they show.
+        if internal {
+            if let Some(first) = keys.first() {
+                self.refocus.replace(Some(first.clone()));
+                if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
+            }
+        } else {
+            let before: BTreeSet<K> = self.keys_now(cx).into_iter().collect();
+            self.before.replace(Some(before));
+            cx[self.waiting] = true;
+        }
+        operation
+    }
+
+    fn on_call(&'b self, cx: &mut Ui<'b>, call: &Call) {
+        match call {
+            Call::Over(x, y) => {
+                let Some(inc) = self.incoming() else { return };
+                let t = self.target_at(cx, &inc, *x, *y);
+                self.rest(cx, t.as_ref());
+                if cx[self.target] != t { cx[self.target] = t; }
+                // Near an edge, the viewport scrolls on.
+                if let (Some(scroll), Some(root)) = (self.w.scroll_by, cx[self.root]) {
+                    let b = root.bounds();
+                    let dy = if self.w.orientation == Orientation::Horizontal { dnd::auto_scroll(*x, b.x, b.x + b.width) } else { dnd::auto_scroll(*y, b.y, b.y + b.height) };
+                    if dy != 0.0 { scroll(cx, dy); }
+                }
+            }
+            Call::Leave => {
+                self.rest(cx, None);
+                if cx[self.target].is_some() { cx[self.target] = None; }
+            }
+            Call::Drop => {
+                let Some(inc) = self.incoming() else { return };
+                let Some((texts, modifiers, ops)) = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.texts.clone(), s.modifiers, s.ops))) else { return };
+                let items = DropItems { keys: inc.keys.clone().unwrap_or_default(), texts, files: Vec::new() };
+                let keyboard = cx[self.keyboard];
+                let op = self.perform(cx, items, &inc, modifiers, ops);
+                SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.result = op; });
+                if keyboard { self.say(cx, if op == DropOperation::Cancel { KitMessage::DropCanceled } else { KitMessage::DropComplete }); }
+            }
+            Call::Arrive(forward) => self.arrive(cx, Some(*forward)),
+            Call::End => {
+                self.rest(cx, None);
+                if cx[self.target].is_some() { cx[self.target] = None; }
+                if cx[self.keyboard] { cx[self.keyboard] = false; }
+                if !cx[self.dragged].is_empty() { cx[self.dragged] = BTreeSet::new(); }
+                if cx[self.preview].is_some() { cx[self.preview] = None; }
+                self.press.replace(None);
+            }
+            Call::Finished => {
+                let Some(session) = SESSION.with(|s| s.borrow_mut().take()) else { return };
+                let keys: Vec<K> = session.keys.downcast_ref::<Vec<K>>().cloned().unwrap_or_default();
+                let internal = session.over == Some(self.id);
+                if let Some(f) = &self.cfg.on_drag_end { f(cx, &DragEnd { keys: keys.clone(), operation: session.result, internal }); }
+                if session.result == DropOperation::Cancel && session.keyboard {
+                    // Back where it started.
+                    self.say(cx, KitMessage::DropCanceled);
+                    if let Some(k) = keys.first() {
+                        self.refocus.replace(Some(k.clone()));
+                        if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A drag resting on `t`: a closed folder opens after a while.
+    fn rest(&'b self, cx: &mut Ui<'b>, t: Option<&DropTarget<K>>) {
+        let folder = match t {
+            Some(DropTarget::Item(k, DropPosition::On)) if self.w.folder.is_some_and(|f| f(cx, k) == Some(false)) => Some(k.clone()),
+            _ => None,
+        };
+        let mut hover = self.hover.borrow_mut();
+        if hover.0 == folder { return; }
+        hover.0 = folder.clone();
+        hover.1 += 1;
+        let count = hover.1;
+        drop(hover);
+        let (Some(k), Some(expand)) = (folder, self.w.expand) else { return };
+        cx.task(crate::tasks::sleep(dnd::OPEN_AFTER_MS), move |cx, ()| {
+            let still = { let h = self.hover.borrow(); h.1 == count && h.0.as_ref() == Some(&k) };
+            if still && dragging() { expand(cx, &k); }
+        });
+    }
+
+    /// Ends the drag: drops where it is (`drop`), else cancels.
+    fn finish(&'b self, drop: bool) {
+        let (source, over) = match SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.over))) { Some(x) => x, None => return };
+        if drop && let Some(over) = over { send(over, Call::Drop); }
+        send(source, Call::Finished);
+        send_all(Call::End);
+    }
+
+    /// The pointer pressed a row.
+    fn pointer_down(&'b self, cx: &mut Ui<'b>, key: K, at: (f32, f32)) {
+        if !self.draggable(cx, &key) || dragging() { return; }
+        let touch = crate::events::pressed_by_touch();
+        let number = crate::events::current_press();
+        self.press.replace(Some(Press { key: key.clone(), from: at, touch, number, started: false }));
+        if touch {
+            // A finger drags after a long press; before, it pans.
+            cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
+                let ready = self.press.borrow().as_ref().is_some_and(|p| !p.started && p.number.is_some() && p.number == crate::events::current_press());
+                if ready && crate::events::keep_touch() {
+                    let (k, from) = { let p = self.press.borrow(); let p = p.as_ref().expect("pressed"); (p.key.clone(), p.from) };
+                    if self.start(cx, &k, false, Modifiers::default()) {
+                        if let Some(p) = self.press.borrow_mut().as_mut() { p.started = true; }
+                        crate::events::press_dragged();
+                        self.moved(cx, from, Modifiers::default());
+                    }
+                }
+            });
+        }
+    }
+
+    /// The pointer moved with a row pressed.
+    fn pointer_move(&'b self, cx: &mut Ui<'b>, at: (f32, f32), modifiers: Modifiers) {
+        let state = self.press.borrow().as_ref().map(|p| (p.started, p.touch, p.key.clone(), p.from));
+        let Some((started, touch, key, from)) = state else { return };
+        if !started {
+            if touch || libm::hypotf(at.0 - from.0, at.1 - from.1) <= crate::events::DRAG_SLOP { return; }
+            if !self.start(cx, &key, false, modifiers) { self.press.replace(None); return; }
+            if let Some(p) = self.press.borrow_mut().as_mut() { p.started = true; }
+        }
+        crate::events::press_dragged();
+        self.moved(cx, at, modifiers);
+    }
+
+    /// The drag's pointer is at `at`: the preview follows, and the zone
+    /// under it hears.
+    fn moved(&'b self, cx: &mut Ui<'b>, at: (f32, f32), modifiers: Modifiers) {
+        cx[self.point] = at;
+        let now = zone_at(at.0, at.1);
+        let was = SESSION.with(|s| s.borrow_mut().as_mut().map(|s| { s.modifiers = modifiers; core::mem::replace(&mut s.over, now) })).flatten();
+        if let Some(was) = was && Some(was) != now { send(was, Call::Leave); }
+        if let Some(now) = now { send(now, Call::Over(at.0, at.1)); }
+    }
+
+    /// The pointer let go of a row.
+    fn pointer_up(&'b self, cx: &mut Ui<'b>, at: (f32, f32)) {
+        let started = self.press.take().is_some_and(|p| p.started);
+        if !started { return; }
+        self.moved(cx, at, Modifiers::default());
+        self.finish(true);
+    }
+
+    /// A key while the collection has focus: a drag's when one goes on
+    /// here, or Enter starting one. Whether it took the key.
+    pub(crate) fn keys(&'b self, cx: &mut Ui<'b>, event: &KeyEvent) -> bool {
+        let session = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.keyboard, s.over)));
+        match session {
+            Some((false, _)) if event.key == Key::Escape => {
+                // A pointer drag let go of.
+                self.finish(false);
+                true
+            }
+            Some((true, _)) if cx[self.keyboard] => {
+                let Some(inc) = self.incoming() else { return false };
+                let current = cx[self.target].clone();
+                let step = self.with_flow(cx, |flow| {
+                    let valid = |t: &DropTarget<K>| self.valid(cx, flow, &inc, t);
+                    dnd::drop_key(flow, current.as_ref(), event.key, event.modifiers, self.w.orientation, self.w.rtl, &valid)
+                });
+                match step {
+                    DropKey::Target(t) => self.aim(cx, Some(t)),
+                    DropKey::Drop => self.finish(true),
+                    DropKey::Cancel => self.finish(false),
+                    DropKey::Leave { forward } => {
+                        let order = zones_in_order();
+                        let Some(i) = order.iter().position(|&id| id == self.id) else { return true };
+                        let n = order.len();
+                        let next = order[if forward { (i + 1) % n } else { (i + n - 1) % n }];
+                        if next != self.id {
+                            cx[self.keyboard] = false;
+                            cx[self.target] = None;
+                            SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(next); });
+                            send(next, Call::Arrive(forward));
+                        }
+                    }
+                    DropKey::Ignore => {}
+                }
+                true
+            }
+            Some(_) => false,
+            None => {
+                if event.key != Key::Enter { return false; }
+                let Some(k) = (self.w.focused)(cx) else { return false };
+                // An item with an action runs it on Enter, and drags on Alt+Enter.
+                let alt = event.modifiers.alt;
+                if (self.w.acts)(cx, &k) != alt || event.modifiers.control || event.modifiers.platform || event.modifiers.shift { return false; }
+                self.start(cx, &k, true, Modifiers::default())
+            }
+        }
+    }
+
+    /// Wraps the collection's own element: it takes files from the
+    /// desktop, shows the root's drop indicator, the drag preview and the
+    /// announcements.
+    pub(crate) fn wrap(&'b self, el: Element<'b>) -> Element<'b> {
+        let zone = self;
+        let mut el = el.node_ref(self.root);
+        el = el.on(crate::rx::Dropped, move |cx, e| {
+            let files = match &e.data { crate::events::DragData::Files(f) => f.clone(), _ => Vec::new() };
+            let texts = match &e.data { crate::events::DragData::Text(t) => alloc::vec![t.clone()], _ => Vec::new() };
+            let keys = match &e.data { crate::events::DragData::App(a) => a.downcast_ref::<Vec<K>>().cloned(), _ => None };
+            let inc = Incoming { internal: false, keys: keys.clone(), text: !texts.is_empty(), files: !files.is_empty() };
+            let t = zone.target_at(cx, &inc, e.position.0, e.position.1);
+            if t.is_none() { return; }
+            cx[zone.target] = t;
+            zone.perform(cx, DropItems { keys: keys.unwrap_or_default(), texts, files }, &inc, Modifiers::default(), Operations::ALL);
+            cx[zone.target] = None;
+        });
+        let root_indicator = crate::rx::show(move |cx| zone.which.is(cx, &Some(DropTarget::Root))).then(move |row| zone.indicator(row.cx, DropTarget::Root));
+        let live = {
+            use crate::view::arrange::{ItemBuilder, OverlayItem};
+            let mut d = div().live().w(crate::style::px(1.0)).h(crate::style::px(1.0)).overflow_hidden().pointer_events_none()
+                .child(crate::rx::text(move |cx| Text::data(cx[zone.announce].clone())));
+            d.style.refine(&OverlayItem::out_of_flow().left(crate::style::px(0.0)).top(crate::style::px(0.0)).into_spec().base);
+            d
+        };
+        let preview = crate::rx::show(move |cx| cx[zone.preview].clone()).then(move |row| {
+            let item = row.item;
+            crate::rx::portal(div().place(crate::rx::At::at_point(zone.point, crate::graph::Placement::BottomStart))
+                .pointer_events_none().px_2().py_1().rounded_md().shadow_lg().text_sm()
+                .bg(crate::theme::colors().popover).text_color(crate::theme::colors().popover_foreground)
+                .child(crate::rx::text(move |cx| Text::data(cx[item].clone()))))
+        });
+        el.child(root_indicator).child(live).child(preview)
+    }
+
+    /// The indicator of target `t`: a line between rows, or a ring around
+    /// a row or the collection; it takes focus while a keyboard drag is on
+    /// it, named as React Aria names it.
+    fn indicator<'c>(&'b self, cx: &mut Ui<'c>, t: DropTarget<K>) -> crate::rx::View<'c> where 'b: 'c {
+        use crate::view::arrange::{ItemBuilder, OverlayItem};
+        let zone = self;
+        let me = cx.node_ref();
+        let keyboard = self.keyboard;
+        cx.effect(move |cx| cx[me].is_some() && crate::rx::outer(cx)[keyboard], move |cx, on| if on && let Some(el) = cx[me] { el.focus(); });
+        let label_target = t.clone();
+        let mut d = div().role(self.w.role).focusable().tab_stop(|_| false).node_ref(me).pointer_events_none()
+            .aria_label_with(move |cx| Text::data(zone.label(crate::rx::outer(cx), &label_target)))
+            .aria_role_description(KitMessage::DropIndicator);
+        let horizontal = self.w.orientation == Orientation::Horizontal;
+        let px = crate::style::px;
+        let at = match t.position() {
+            None | Some(DropPosition::On) => {
+                d = d.rounded_md().ring(2.0, crate::theme::colors().ring);
+                OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0))
+            }
+            Some(p) => {
+                d = d.bg(crate::theme::colors().primary);
+                let edge = if p == DropPosition::Before { -1.0 } else { 0.0 };
+                if horizontal {
+                    d = d.w(px(2.0));
+                    let at = OverlayItem::out_of_flow().top(px(0.0)).bottom(px(0.0));
+                    if p == DropPosition::Before { at.left(px(edge)) } else { at.right(px(-1.0)) }
+                } else {
+                    d = d.h(px(2.0));
+                    let at = OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0));
+                    if p == DropPosition::Before { at.top(px(edge)) } else { at.bottom(px(-1.0)) }
+                }
+            }
+        };
+        d.style.refine(&at.into_spec().base);
+        d.into()
+    }
+
+    /// A row of item `key`, its element `me`: it drags, shows it is
+    /// dragged, holds the indicators of the targets at it, and is found
+    /// by the pointer through `me`.
+    pub(crate) fn row<'c>(&'b self, cx: &mut Ui<'c>, el: Element<'c>, key: K, me: Input<'c, Option<ElementRef>>) -> Element<'c> where 'b: 'c {
+        let zone = self;
+        // Found under the pointer while mounted.
+        let k = key.clone();
+        let last: &'c Cell<Option<ElementRef>> = cx.alloc(Cell::new(None));
+        cx.effect(move |cx| cx[me], move |_, r| {
+            let mut rows = zone.rows.borrow_mut();
+            match r { Some(r) => { rows.insert(k.clone(), r); } None => if last.get().is_some() && rows.get(&k) == last.get().as_ref() { rows.remove(&k); } }
+            last.set(r);
+        });
+        let k = key.clone();
+        cx.on_cleanup(move |_| { let mut rows = zone.rows.borrow_mut(); if last.get().is_some() && rows.get(&k) == last.get().as_ref() { rows.remove(&k); } });
+        let mut el = el;
+        let members = self.members;
+        let k = key.clone();
+        el = el.state(State::Dragging, move |cx| members.is(cx, &k));
+        let k = key.clone();
+        el = el.style_with(move |cx, s| if members.is(cx, &k) { s.opacity(0.5) } else { s });
+        // The indicators at it: before, on and after.
+        let which = self.which;
+        for p in [DropPosition::Before, DropPosition::On, DropPosition::After] {
+            let t = DropTarget::Item(key.clone(), p);
+            let shown = t.clone();
+            el = el.child(crate::rx::show(move |cx| which.is(cx, &Some(shown.clone()))).then(move |row| zone.indicator(row.cx, t.clone())));
+        }
+        if self.cfg.drags {
+            let this = self.this;
+            let k = key.clone();
+            el = el.bind(move |h, cx| {
+                let k2 = k.clone();
+                let down = cx.handler(move |cx, e: &PointerEvent| { let k = k2.clone(); let at = e.position; crate::rx::enter(cx, this, move |cx| zone.pointer_down(cx, k, at)); });
+                let moved = cx.handler(move |cx, e: &PointerEvent| if e.pressed { let (at, m) = (e.position, e.modifiers); crate::rx::enter(cx, this, move |cx| zone.pointer_move(cx, at, m)); });
+                let up = cx.handler(move |cx, e: &PointerEvent| { let at = e.position; crate::rx::enter(cx, this, move |cx| zone.pointer_up(cx, at)); });
+                h.mouse_down.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(down, e))));
+                h.mouse_move.push(Box::new(move |e| crate::rx::element::call_handler(moved, e)));
+                h.mouse_up.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(up, e))));
+                // A finger on it pans until a long press starts a drag.
+                h.pans = true;
+            });
+        }
+        el
+    }
+
+    /// What a draggable row says after its name: how to drag it.
+    pub(crate) fn hint(&self, cx: &Ctx<'b>, key: &K) -> Option<Text> {
+        if !self.draggable(cx, key) { return None; }
+        Some(Text::from(if (self.w.acts)(cx, key) { KitMessage::DragHintAlt } else { KitMessage::DragHint }))
+    }
+}

@@ -36,6 +36,7 @@ pub struct List<'b, T: 'static> {
     icon: Option<Box<dyn Fn(&T) -> Option<crate::components::IconName> + 'b>>,
     subtitle: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     follow_search: bool,
+    reorder: Option<Box<dyn Fn(&mut Ui<'b>, &crate::rx::drag::Reorder<T>) + 'b>>,
     placeholder: Text,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
@@ -56,7 +57,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
 impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// A list over `selected` whose items `label` names.
     pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, many: None, icon: None, subtitle: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
+        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, many: None, icon: None, subtitle: None, follow_search: false, reorder: None, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Its items, in one section.
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self {
@@ -99,13 +100,16 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// The selection is a highlight that follows the search: each query
     /// selects its first usable match (a command palette's).
     pub fn follow_search(mut self) -> Self { self.follow_search = true; self }
+    /// Its items drag to other places in it (by the pointer, a finger's
+    /// long press, or Enter from the keyboard); `f` puts them there.
+    pub fn on_reorder(mut self, f: impl Fn(&mut Ui<'b>, &crate::rx::drag::Reorder<T>) + 'b) -> Self { self.reorder = Some(Box::new(f)); self }
 }
 
 impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
     fn from(mut list: List<'b, T>) -> View<'b> {
         let style = core::mem::take(&mut list.style);
         super::restyle(crate::rx::view(move |cx| {
-            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, placeholder, name, id, style: _ } = list;
+            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, reorder, placeholder, name, id, style: _ } = list;
             // A listbox over the items' places among all of them: an item
             // is its place's, so items need not be ordered, and a row keeps
             // its item while a search narrows the list.
@@ -172,6 +176,19 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 });
             }
             if follow_search { listbox = listbox.follow_search(); }
+            if let Some(f) = reorder {
+                // Places back to items.
+                let f: &'b dyn Fn(&mut Ui<'b>, &crate::rx::drag::Reorder<T>) = &**cx.alloc(f);
+                listbox = listbox.on_reorder(move |cx, e| {
+                    use crate::rx::collection::DropTarget;
+                    let keys: Vec<T> = e.keys.iter().filter_map(|at| item(cx, *at)).collect();
+                    let target = match &e.target {
+                        DropTarget::Root => Some(DropTarget::Root),
+                        DropTarget::Item(at, p) => item(cx, *at).map(|t| DropTarget::Item(t, *p)),
+                    };
+                    if let Some(target) = target { f(cx, &crate::rx::drag::Reorder { keys, target, operation: e.operation }); }
+                });
+            }
             if let Some(many) = many {
                 // The items checked, as places.
                 let many = cx.place(many);

@@ -32,6 +32,7 @@
 //! Everything else is checked by the compiler; the lint below keeps it so.
 
 #![no_std]
+#![recursion_limit = "256"]
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 

@@ -224,7 +224,7 @@ pub(super) struct Site<'b> {
     focusable: bool,
     modal: Option<crate::graph::FocusScope>,
     icon: Option<(&'static str, Option<&'static str>, f32, bool)>,
-    semantics: Option<(Option<crate::a11y::Role>, Option<String>, Option<crate::name::NameId>, Option<String>, Option<String>, crate::a11y::Declared)>,
+    semantics: Option<(Option<crate::a11y::Role>, Option<String>, Option<crate::name::NameId>, Option<String>, (Option<String>, Option<String>), crate::a11y::Declared)>,
     binds: Vec<Bind<'b>>,
     /// Its handlers, bound once: every row's element of it holds this
     /// table, and runs them as its row's.
@@ -286,7 +286,7 @@ fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out
 fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
     let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, mut conditions, names, style: mut base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children, wraps: _ } = element;
-    let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
+    let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
     let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
     let layout = crate::style::scoped_layout();
@@ -393,7 +393,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     if let Some(f) = inert { binds.push(flag(cx, table, rows, f, graph::Attr::Inert)); }
     for (bit, f) in app_states { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::StateBit(bit, on))); }
     for (state, f) in flags { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::State(state, on))); }
-    let semantics = (role.is_some() || label.is_some() || href.is_some() || description.is_some() || declared != Default::default()).then_some((role, label, label_message, href, description, declared));
+    let semantics = (role.is_some() || label.is_some() || href.is_some() || description.is_some() || role_description.is_some() || declared != Default::default()).then_some((role, label, label_message, href, (description, role_description), declared));
     let handlers = (!handlers.is_empty()).then(|| {
         let mut bound = crate::events::Handlers::default();
         for bind in handlers { bind(&mut bound, cx); }
@@ -485,8 +485,8 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
         if let Some((data, mirrored, stroke_width, fill)) = site.icon {
             graph::with(|graph| graph.set_icon(el, Some(crate::graph::IconPaint { data, mirrored, stroke_width, fill })));
         }
-        if let Some((role, label, label_message, href, description, declared)) = &site.semantics {
-            let semantics = crate::a11y::Semantics { role: *role, label: label.clone().map(ElementText::Owned), label_message: *label_message, href: href.clone().map(ElementText::Owned), description: description.clone().map(ElementText::Owned), declared: *declared, ..Default::default() };
+        if let Some((role, label, label_message, href, (description, role_description), declared)) = &site.semantics {
+            let semantics = crate::a11y::Semantics { role: *role, label: label.clone().map(ElementText::Owned), label_message: *label_message, href: href.clone().map(ElementText::Owned), description: description.clone().map(ElementText::Owned), role_description: role_description.clone().map(ElementText::Owned), declared: *declared, ..Default::default() };
             graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().semantics = Some(Box::new(semantics)) });
         }
         for bind in &site.binds {

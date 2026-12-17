@@ -312,6 +312,45 @@ mod tree {
             code_says(&[".virtualized(28.0)"]),
         ].concat());
     }
+
+    /// RA Tree drag and drop: should support dropping on items; should
+    /// render drop indicators. RA useDroppableCollection native drag and
+    /// drop: supports dropping on an item.
+    #[test]
+    fn files_move_into_folders() {
+        play(Story::Tree, vec![
+            s("click:#Arg::MoveInto", "Drag into folders").check(C::structure("README.md", "level 1")),
+            s("drag:README.md -> src", "Drop README.md on src: src opens to show it").check(C::expanded("src", true)).check(C::structure("README.md", "level 2")).check(C::selected("README.md")),
+            s("drag:LICENSE -> main.rs @bottom", "LICENSE below main.rs").check(C::structure("LICENSE", "level 2")),
+            s("click:LICENSE", "At LICENSE"),
+            s("key:alt-Enter", "Alt+Enter starts a drag: Enter opens it").check(C::announced("Started dragging.")),
+            s("key:Escape", "Put it back").check(C::announced("Drop canceled.")).check(C::active("LICENSE")),
+        ]);
+    }
+
+    /// RA useDrag and useDrop: fires onDropActivate when a drag is held
+    /// over the target (a closed folder opens under a held drag).
+    #[test]
+    fn a_held_drag_opens_a_folder() {
+        play(Story::Tree, vec![
+            s("click:#Arg::MoveInto", "Drag into folders"),
+            s("drag-hold:README.md -> src", "Hold README.md over src").check(C::expanded("src", false)),
+            s("wait:900", "It opens").check(C::expanded("src", true)).check(C::shows("main.rs")),
+            s("release", "Let go: it drops in").check(C::structure("README.md", "level 2")),
+        ]);
+    }
+
+    /// RA Tree: should expand a row with hasChildItems even if it has no
+    /// child rows; loading sentinels: should render the loading elements
+    /// when loading.
+    #[test]
+    fn a_lazy_folder_loads_its_children() {
+        play(Story::Tree, vec![
+            s("click:#Arg::Lazy", "Lazy children").check(C::expanded("remote", false)),
+            s("click:remote", "Open it").check(C::expanded("remote", true)).check(C::hides("notes.md")),
+            s("wait:600", "Its children came").check(C::shows("notes.md")).check(C::structure("notes.md", "level 2")),
+        ]);
+    }
 }
 
 mod settings {

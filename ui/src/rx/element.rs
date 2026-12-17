@@ -275,6 +275,8 @@ pub(crate) struct Semantics<'b> {
     pub(crate) label_message: Option<crate::name::NameId>,
     /// What assistive technology reads after the name (`aria-description`).
     pub(crate) description: Option<String>,
+    /// What kind of thing it is, in words (`aria-roledescription`).
+    pub(crate) role_description: Option<String>,
     /// A live region (`live`).
     pub(crate) live: bool,
     pub(crate) href: Option<String>,
@@ -776,6 +778,12 @@ impl<'b> Element<'b> {
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).
     pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into().into_words()); self }
+    /// What kind of thing it is, in words, where its role does not say
+    /// enough (`aria-roledescription`): a drop indicator's "drop indicator".
+    pub fn aria_role_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().role_description = Some(text.into().into_words()); self }
+    /// Busy while `f` holds (`aria-busy`): its content is loading, as a
+    /// list waiting for its next page.
+    pub fn aria_busy(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Busy, f) }
     /// Which way it runs, for assistive technology (`aria-orientation`): a
     /// slider's track, a separator, a tab list, a toolbar.
     pub fn aria_orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.semantics_part().declared.orientation = Some(orientation); self }

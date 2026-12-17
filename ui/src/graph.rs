@@ -163,8 +163,10 @@ pub(crate) const MULTILINE: u32 = 1 << 16;
 
 pub(crate) const ACTIVE_DESCENDANT: u32 = 1 << 17;
 
+pub(crate) const BUSY: u32 = 1 << 18;
+
 /// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
-pub(crate) const FIRST_APP_STATE: u32 = 18;
+pub(crate) const FIRST_APP_STATE: u32 = 19;
 
 pub(crate) use crate::held::{ElementText, Held};
 

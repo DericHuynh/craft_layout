@@ -485,6 +485,26 @@ mod table {
             code_says(&[".rtl(true)"]),
         ].concat());
     }
+
+    /// RA Table drag and drop: pointerDragSource should allow dragging
+    /// from anywhere on the row by default; should render drop
+    /// indicators; support drop target keyboard navigation.
+    #[test]
+    fn rows_reorder_by_drag() {
+        play(Story::Table, vec![
+            s("click:#Arg::Reorder", "Drag to reorder"),
+            s("drag:Hobby -> Team @bottom", "Drag Hobby below Team"),
+            s("click:Hobby", "At Hobby").check(C::text("#Ids::Value", "On Hobby")),
+            s("key:Up", "Above it, Team").check(C::text("#Ids::Value", "On Team")),
+            s("key:Up", "Above that, Pro").check(C::text("#Ids::Value", "On Pro")),
+            s("key:Escape", "Escape clears the checks").check(C::text("#Ids::Subject", "0 checked")),
+            s("click:Enterprise", "At Enterprise"),
+            s("key:Enter", "Enter starts a drag of what is checked; its target before it").check(C::announced("Started dragging.")).check(C::active("Insert between Hobby and Enterprise")),
+            s("key:Up", "Up: the place before Hobby").check(C::active("Insert between Team and Hobby")),
+            s("key:Enter", "Drop").check(C::announced("Drop complete.")).check(C::text("#Ids::Value", "On Enterprise")),
+            s("key:Down", "Hobby is after it now").check(C::text("#Ids::Value", "On Hobby")),
+        ]);
+    }
 }
 
 mod badge {

@@ -119,6 +119,19 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::DeleteKey => "Suppr".into(),
             exhaustive::KitMessageRef::RatingOf(value, max) => format!("{value} sur {max}"),
             exhaustive::KitMessageRef::OneTimeCode => "Code à usage unique".into(),
+            exhaustive::KitMessageRef::DragStarted => "Glissement commencé. Appuyez sur Tab pour aller à une cible, puis sur Entrée pour déposer, ou sur Échap pour annuler.".into(),
+            exhaustive::KitMessageRef::DropComplete => "Dépôt terminé.".into(),
+            exhaustive::KitMessageRef::DropCanceled => "Dépôt annulé.".into(),
+            exhaustive::KitMessageRef::DropOnCollection => "Déposer sur".into(),
+            exhaustive::KitMessageRef::DropOn(x) => format!("Déposer sur {x}"),
+            exhaustive::KitMessageRef::InsertBefore(x) => format!("Insérer avant {x}"),
+            exhaustive::KitMessageRef::InsertBetween(a, b) => format!("Insérer entre {a} et {b}"),
+            exhaustive::KitMessageRef::InsertAfter(x) => format!("Insérer après {x}"),
+            exhaustive::KitMessageRef::DropIndicator => "indicateur de dépôt".into(),
+            exhaustive::KitMessageRef::DragHint => "Appuyez sur Entrée pour commencer à glisser.".into(),
+            exhaustive::KitMessageRef::DragHintAlt => "Appuyez sur Alt + Entrée pour commencer à glisser.".into(),
+            exhaustive::KitMessageRef::DraggedItems(n) => format!("{n} éléments"),
+            exhaustive::KitMessageRef::LoadingMore => "Chargement…".into(),
         }
     }
 }

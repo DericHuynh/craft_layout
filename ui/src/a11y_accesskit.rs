@@ -124,6 +124,12 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if n.required {
             node.set_required();
         }
+        if n.busy {
+            node.set_busy();
+        }
+        if !n.role_description.is_empty() {
+            node.set_role_description(n.role_description.as_str());
+        }
         if let Some([now, min, max]) = n.value {
             node.set_numeric_value(f64::from(now));
             node.set_min_numeric_value(f64::from(min));

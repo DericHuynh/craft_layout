@@ -158,21 +158,41 @@ pub(super) const TREE: Spec = Spec {
     parts: tree,
 };
 
+/// The tree story's folders, which do not drag.
+const FOLDERS: [&str; 3] = ["src", "ui", "remote"];
+
 fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::{Escape, Picked};
     use alloc::string::ToString;
     let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[many], cx[rtl], cx[long], cx[keep], cx[wrap]);
+    let (moves, lazy) = (cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[many], cx[rtl], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy]);
     let canvas = rx::column().gap_3().w_full().max_w(px(300.0))
-        .child(live(args, move |cx, (many, rtl, long, keep, wrap)| {
+        .child(live(args, move |cx, (many, rtl, long, keep, wrap, moves, lazy)| {
             let selected = cx.input(None::<String>);
             let opened = cx.input(None::<String>);
             let picked = cx.input(Picked::<String>::none());
+            // Each file's folder ("" at the top), which a move changes, in
+            // the order they show; the lazy folder's files once they came.
+            let parents = cx.input(alloc::vec![
+                ("main.rs", "src"), ("view.rs", "ui"), ("theme.rs", "ui"), ("README.md", ""), ("LICENSE", ""),
+            ]);
+            let fetched = cx.input(false);
+            let fetching = cx.input(false);
             let item = |name: &str| TreeItem::new(name.to_string(), Text::data(name.to_string()));
-            let mut tree = Tree::new(selected, move |_| if long {
+            let mut tree = Tree::new(selected, move |cx| if long {
                 // Forty folders of fifty files: the rows in view are built.
                 (1..=40).map(|f| TreeItem::new(format!("Folder {f}"), Text::data(format!("Folder {f}")))
                     .children((1..=50).map(|i| TreeItem::new(format!("File {f}.{i}"), Text::data(format!("File {f}.{i}")))))).collect()
+            } else if moves || lazy {
+                let files = |folder: &str| cx[parents].iter().filter(|(_, p)| *p == folder).map(|(f, _)| item(f)).collect::<alloc::vec::Vec<_>>();
+                let mut top = alloc::vec![item("src").children(files("src")).child(item("ui").children(files("ui")))];
+                if lazy {
+                    let remote = item("remote").lazy();
+                    top.push(if cx[fetched] { remote.children(["notes.md", "todo.md"].map(item)) } else { remote });
+                }
+                top.extend(files(""));
+                top
             } else {
                 alloc::vec![
                     item("src").child(item("main.rs")).child(item("ui").child(item("view.rs")).child(item("theme.rs"))),
@@ -184,6 +204,32 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if keep { tree = tree.escape(Escape::Keep); }
             if wrap { tree = tree.wrap(); }
             if long { tree = tree.virtualized(28.0); }
+            if moves {
+                // Into a folder, or beside an item in its folder.
+                tree = tree.drag_and_drop(rx::drag::DragAndDrop::new()
+                    .draggable(|_, k: &String| !FOLDERS.contains(&k.as_str()))
+                    .on_move(move |cx, e| {
+                        use craft_ui::rx::collection::DropPosition;
+                        let Some(at) = e.target.key().cloned() else { return };
+                        let list = cx[parents].clone();
+                        let into: &'static str = match (e.target.position(), FOLDERS.iter().find(|f| **f == at.as_str())) {
+                            (Some(DropPosition::On), Some(f)) => f,
+                            (_, Some(f)) => if *f == "ui" { "src" } else { "" },
+                            _ => list.iter().find(|(f, _)| *f == at.as_str()).map_or("", |(_, p)| *p),
+                        };
+                        let (moved, mut rest): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) = list.into_iter().partition(|(f, _)| e.keys.iter().any(|k| k.as_str() == *f));
+                        let place = rest.iter().position(|(f, _)| *f == at.as_str())
+                            .map(|i| if e.target.position() == Some(DropPosition::After) { i + 1 } else { i }).unwrap_or(rest.len());
+                        for (n, (f, _)) in moved.into_iter().enumerate() { rest.insert(place + n, (f, into)); }
+                        cx[parents] = rest;
+                    }));
+            }
+            if lazy {
+                tree = tree.loading(move |cx, k| k == "remote" && cx[fetching]).on_expand(move |cx, k| if k == "remote" && !cx[fetched] && !cx[fetching] {
+                    cx[fetching] = true;
+                    cx.task(async { craft_ui::tasks::sleep(500.0).await }, move |cx, _| { cx[fetched] = true; cx[fetching] = false; });
+                });
+            }
             rx::column().gap_2().w_full()
                 .child(rx::div().w_full().h(px(if long { 240.0 } else { 200.0 })).child(tree))
                 .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[opened] { Some(k) => M::OpenedFile(k.clone()), None => M::NothingOpened })))
@@ -206,9 +252,13 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[keep] { code += "\n.escape(Escape::Keep)"; }
         if cx[wrap] { code += "\n.wrap()"; }
         if cx[long] { code += "\n.virtualized(28.0)"; }
+        if cx[moves] { code += "\n.on_move(|cx, e| move_files(cx, &e.keys, &e.target))"; }
+        if cx[lazy] { code += "\n.loading(|cx, k| cx[fetching].contains(k))\n.on_expand(|cx, k| fetch_children(cx, k))"; }
         code
     });
     Parts { canvas, code, controls: alloc::vec![
+        bool_arg(moves, Arg::MoveInto),
+        bool_arg(lazy, Arg::Lazy),
         bool_arg(many, Arg::PickMany),
         bool_arg(rtl, Arg::Rtl),
         bool_arg(keep, Arg::EscapeKeeps),

@@ -502,6 +502,15 @@ pub enum StoryMsg {
     #[text("one or many")] ArgPickMany,
     #[text("chosen at the start")] ArgPreselected,
     #[text("cell focus")] ArgCellFocus,
+    #[text("drag and drop")] ArgDrag,
+    #[text("off")] DragOff,
+    #[text("reorder")] DragReorder,
+    #[text("two lists")] DragTwoLists,
+    #[text("loads in pages")] ArgInPages,
+    #[text("lazy children")] ArgLazy,
+    #[text("loads as you type")] ArgAsync,
+    #[text("drag to reorder")] ArgReorder,
+    #[text("drag into folders")] ArgMoveInto,
     #[text("On {0}")] OnRow(String),
     #[text("On no row")] OnNoRow,
     #[text("Word wrap")] WordWrap,
@@ -660,7 +669,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto }
 
 impl Names<kind::Id> for Arg {}
 
@@ -683,6 +692,7 @@ impl Arg {
             Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
             Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
             Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,
+            Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto,
         }
     }
 }

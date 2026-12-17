@@ -263,10 +263,15 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let plans = cx.keyed::<u32, Plan>();
     for p in PLANS { cx.insert(plans, p.id, p); }
     let shown = cx.filter(plans, move |cx, _| !cx[empty]);
-    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled]);
+    // Dragged to reorder: the plans in the order `ranks` keeps.
+    let drag = cx.input(false);
+    let ranks = cx.input(alloc::vec![1u32, 2, 3, 4]);
+    let ordered = cx.sort_by(plans, move |cx, p: &Plan| cx[ranks].iter().position(|id| *id == p.id));
+    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled)| {
-            let mut table = Table::new(shown).label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
+        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag)| {
+            let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
+            table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
                 .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
                 .column(move |c| { let c = c.text(M::BestForCol, |_, p: &Plan| Text::data(p.best_for)).width(px(96.0)).flex(1.0); if wrap { c.wrap() } else { c } })
                 .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(64.0)).align(Align::End).sort_by_key(|p: &Plan| p.price))
@@ -274,6 +279,9 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if checkboxes { table = table.checked(checked); }
             if cells { table = table.focus_mode(FocusMode::Cell); }
             if disabled { table = table.disabled(|_, k| *k == 4); }
+            if drag {
+                table = table.on_reorder(move |cx, e| { let next = e.apply(&cx[ranks]); cx[ranks] = next; });
+            }
             rx::div().h(px(if wrap { 320.0 } else { 220.0 })).w_full().child(table).into()
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
@@ -292,11 +300,12 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
         if cx[rtl] { code += "\n    .rtl(true)"; }
         if cx[disabled] { code += "\n    .disabled(|_, plan| *plan == ENTERPRISE)"; }
+        if cx[drag] { code += "\n    .on_reorder(|cx, e| cx[ranks] = e.apply(&cx[ranks]))"; }
         code
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
-        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled),
+        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder),
     ] }
 }
 

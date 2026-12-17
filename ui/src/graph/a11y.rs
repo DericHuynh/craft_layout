@@ -114,6 +114,8 @@ impl Graph<'_> {
                     live: data.extra().is_some_and(|extra| extra.live),
                     scroll: data.scroll().map(|scroll| scroll.offset),
                     structure: declared.structure,
+                    busy: semantics.is_some_and(|s| s.busy),
+                    role_description: semantics.and_then(|s| s.role_description.as_ref()).map_or("", ElementText::as_str).to_string(),
                 });
                 next_parent = Some(id);
             }

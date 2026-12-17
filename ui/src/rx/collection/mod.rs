@@ -19,12 +19,18 @@
 //! folders by splices) and a [`TreeDelegate`]; for a table, a
 //! [`GridDelegate`] over rows and cells.
 //!
+//! Phase 6: drag and drop as data ([`dnd`]: where a drop goes, from
+//! the pointer or the keyboard, and what a reorder makes), and paged
+//! loading ([`load`]: which load is current, the next page's cursor).
+//!
 //! [`Groups`]: super::Groups
 //! [`Selection`]: super::Selection
 
 pub mod delegate;
+pub mod dnd;
 pub mod grid;
 pub mod keys;
+pub mod load;
 pub mod outline;
 pub mod selection;
 pub mod tree;
@@ -36,4 +42,6 @@ pub use outline::{Outline, Slot};
 pub use grid::{FocusMode, GridDelegate, GridKey, GridOrder};
 pub use tree::{TreeDelegate, TreeMove, TreeOutline};
 pub use typeahead::Typeahead;
+pub use dnd::{DropKey, DropLabel, DropOperation, DropPosition, DropTarget, Flow, Operations};
+pub use load::{Pages, Phase, Ticket};
 pub use selection::{Behavior, DisabledBehavior, Mode, OrderOf, Picked, Pointer, Press, SelectionLogic};

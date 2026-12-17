@@ -231,6 +231,9 @@ pub struct Table<'b, K: 'static, V: 'static> {
     empty: Option<Text>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
+    loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    load_more: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     style: StyleRefinement,
 }
 
@@ -248,9 +251,16 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
             on_activate: None, on_row_click: None, checked: None, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
             focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, page: None, mac: None,
-            empty: None, name: None, id: None, style: StyleRefinement::default(),
+            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, style: StyleRefinement::default(),
         }
     }
+    crate::rx::drag::dnd_builders!(dnd);
+    /// Loading while `f` holds: a row says so under the rows, the table
+    /// is busy (`aria-busy`), and its empty state waits.
+    pub fn loading(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
+    /// Runs `f` as the rows scroll near their end (React Aria's
+    /// `onLoadMore`), again after each page that lands while they are.
+    pub fn on_load_more(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.load_more = Some(Box::new(f)); self }
     /// A column, made from [`Columns`]:
     /// `.column(|c| c.field(Msg::Title, |issue| issue.title).sortable().width(px(240.0)))`.
     pub fn column(mut self, make: impl FnOnce(Columns<'b, K, V>) -> Column<'b, K, V>) -> Self { self.columns.push(make(Columns(core::marker::PhantomData))); self }
@@ -395,6 +405,7 @@ struct Shared<'b, K: 'static, V: 'static> {
     press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers),
     toggle: &'b dyn Fn(&mut Ui<'b>, K),
     this: Option<crate::rx::Scope<'b>>,
+    zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
 }
 
 /// A cell of column `i`: its width (the least, for one that grows) and
@@ -420,7 +431,9 @@ fn check_box<'c>() -> crate::rx::Element<'c> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, style: _ } = table;
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, dnd, loading, load_more, style: _ } = table;
+    let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
     let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &K| false };
@@ -557,7 +570,43 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if !modifiers.shift && let Some(f) = on_row_click { crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
     };
     let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers) = cx.alloc(press);
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this });
+    // Drag and drop: the table is a zone, its body rows its items.
+    let handle_cell: &'b core::cell::Cell<Option<crate::rx::ListHandle<'b, K>>> = cx.alloc(core::cell::Cell::new(None));
+    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
+        let w = crate::rx::drag::Wiring {
+            flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| {
+                rows.follow(cx);
+                let keys = rows.keys_at(cx, 0, rows.len(cx));
+                f(&collection::dnd::Flat(&keys))
+            }),
+            text: cx.alloc(move |cx: &Ctx<'b>, k: &K| match texts.iter().flatten().next() { Some(f) => f(cx, collection, k).words(), None => alloc::string::String::new() }),
+            focused: cx.alloc(move |cx: &Ctx<'b>| cx[cursor_key].clone()),
+            selected: cx.alloc(move |cx: &Ctx<'b>| {
+                rows.follow(cx);
+                let picked = read(cx);
+                rows.keys_at(cx, 0, rows.len(cx)).into_iter().filter(|k| picked.has(k, |_| true)).collect()
+            }),
+            focus: cx.alloc(move |cx: &mut Ui<'b>, k: &K, _: Option<crate::view::ElementRef>| {
+                set_focus(cx, GridKey::Row(k.clone()));
+                if let Some(h) = handle_cell.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }
+            }),
+            select: cx.alloc(move |cx: &mut Ui<'b>, keys: &[K]| if !coupled {
+                write(cx, &Picked::Keys(keys.iter().take(if mode == Mode::Single { 1 } else { keys.len() }).cloned().collect()));
+            }),
+            reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle_cell.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }),
+            acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| on_activate.is_some() && !off(cx, k)),
+            folder: None,
+            expand: None,
+            scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle_cell.get().is_some_and(|h| h.scroll_by(cx, dy)))),
+            orientation: crate::a11y::Orientation::Vertical,
+            rtl,
+            mac,
+            focus_root: true,
+            role: Role::Row,
+        };
+        crate::rx::drag::zone(cx, cfg, w)
+    });
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
@@ -631,13 +680,25 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     };
     let body = crate::rx::virtual_list::windowed(cx, source, ROW, row_fn);
     let handle = body.handle();
+    handle_cell.set(Some(handle));
+    // Near the end, the next page: again after each page that lands while
+    // the rows are still there.
+    if let Some(more) = load_more {
+        cx.effect(move |cx| {
+            rows.follow(cx);
+            let len = rows.len(cx);
+            (handle.visible(cx).end + 10 >= handle.len(cx) && !loading.is_some_and(|f| f(cx)), len)
+        }, move |cx, (go, _)| if go { more(cx); });
+    }
     // The text typing finds a row by: its first text column's.
     let first_text = texts.iter().position(Option::is_some);
-    let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 };
+    let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 && !loading.is_some_and(|f| f(cx)) };
 
     let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden()
         .aria_structure_with(move |cx| { rows.follow(cx); Structure { row_count: Some(rows.len(cx) + 1), col_count: Some(columns_n + lead), ..Structure::default() } })
         .on(crate::rx::KeyDown, move |cx, event| {
+            // A drag's keys first, and Enter starting one.
+            if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
             let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
             let at = focus_of(cx).filter(|g| match g { GridKey::Column(c) => *c < columns_n, _ => g.row().is_some_and(|k| rows.place(cx, k).is_some()) });
             // Enter or Space on a sortable heading sorts by it.
@@ -689,7 +750,13 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             .role(Role::Text)
             .style_with(move |cx, s| if empty_now(cx) { s } else { s.hidden() })
             .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
+    if let Some(loading) = loading {
+        root = root.aria_busy(loading).child(crate::rx::show(move |cx| loading(cx)).then(|_| crate::rx::row().role(Role::Row).items_center().gap_2().px_3().min_h_10()
+            .aria_label(crate::strings::KitMessage::LoadingMore).text_sm().text_color(crate::theme::colors().muted_foreground)
+            .child(super::spinner()).child(crate::rx::label(crate::strings::KitMessage::LoadingMore)).into()));
+    }
     if let Some(name) = name { root = root.aria_label(name); }
+    if let Some(z) = zone { root = z.wrap(root); }
     let _ = mode;
     root.id = id;
     root
@@ -697,7 +764,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 
 /// A body row, for its key.
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) -> View<'c> {
-    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this } = *s;
+    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off };
@@ -725,6 +792,12 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             if sel(cx) || cur(cx) { s.bg(colors.accent) } else { s }
         })
         .on(crate::rx::Click, { let k = k.clone(); move |cx, event| { let (g, m) = (GridKey::Row(k.clone()), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, g, m)); } });
+    let me = cx.node_ref();
+    line = line.node_ref(me);
+    if let Some(z) = zone {
+        line = z.row(cx, line, k.clone(), me);
+        if let Some(hint) = z.hint(crate::rx::outer(cx), &k) { line = line.aria_description(hint); }
+    }
     if checks {
         let (get, set) = (state.clone(), k.clone());
         let mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), move |cx, _| {

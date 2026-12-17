@@ -136,6 +136,9 @@ pub(crate) mod switch;
 pub use switch::{Switch, SwitchItem, switch};
 
 pub use virtual_list::{Align, KeyedVirtualList, ListHandle, Tops, top};
+mod async_items;
+pub use async_items::{AsyncItems, Page};
+pub mod drag;
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

@@ -344,6 +344,24 @@ mod combobox {
             s("key:Down", "Down does nothing").check(C::expanded("Language", false)),
         ]);
     }
+
+    /// RA ComboBox: async filtering with useAsyncList (the options shown
+    /// are the latest text's; an older text's answer does not land); RA
+    /// useComboBoxState: should open on first character typed with
+    /// initially-empty useAsyncList.
+    #[test]
+    fn options_load_as_you_type() {
+        play(Story::Combobox, vec![
+            s("click:#Arg::Async", "Options load as you type"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:r", "Type").check(C::expanded("Language", true)),
+            s("wait:350", "The answer comes").check(C::shows("Rust")).check(C::shows("Ruby")).check(C::shows("TypeScript")).check(C::hides("Go")),
+            s("type:u", "Type more"),
+            s("wait:350", "The newer answer").check(C::shows("Rust")).check(C::shows("Ruby")).check(C::hides("TypeScript")),
+            s("key:Down", "Move to the next").check(C::selected("Ruby")),
+            s("key:Enter", "Choose it").check(C::text("#Ids::Value", "Chosen: Ruby")),
+        ]);
+    }
 }
 
 mod label {
@@ -876,6 +894,24 @@ mod list {
             code_says(&[".checked_items(checked)"]),
         ].concat());
     }
+
+    /// RA GridList drag and drop: should support drag and drop with
+    /// sections (reordering within a section by the pointer and the
+    /// keyboard).
+    #[test]
+    fn items_reorder_in_their_section() {
+        play(Story::List, [
+            vec![s("click:#Arg::Searchable", "No search field"), s("click:#Arg::Reorder", "Drag to reorder").check(C::position("Apple", 1, 3))],
+            vec![
+                s("drag:Apple -> Cherry @bottom", "Drag Apple below Cherry").check(C::position("Apple", 3, 3)).check(C::position("Banana", 1, 3)),
+                s("click:Carrot", "At Carrot"),
+                s("key:alt-Enter", "Alt+Enter starts a drag: Enter opens it").check(C::announced("Started dragging.")),
+                s("key:End", "After the last").check(C::active("Insert after Pea")),
+                s("key:Enter", "Drop").check(C::position("Carrot", 2, 2)).check(C::announced("Drop complete.")),
+            ],
+            code_says(&[".on_reorder("]),
+        ].concat());
+    }
 }
 
 mod listbox {
@@ -1169,6 +1205,128 @@ mod listbox {
             ],
         ].concat());
     }
+
+    /// Drag to reorder on, then into the list as `tab_in` does.
+    fn reorder_on() -> Vec<Step> {
+        [vec![s("click:reorder", "Drag and drop: reorder").check(C::shows("Cat"))], tab_in()].concat()
+    }
+
+    /// RA ListBox drag and drop: should support draggable items; should
+    /// render drop indicators; should not skip drop positions before/after
+    /// a disabled item. RA useDraggableCollection keyboard: should drag a
+    /// single item. RA useDroppableCollection keyboard: should perform
+    /// basic drag and drop; should support arrow key navigation; should
+    /// default to before the selected items if the last focused item is
+    /// the first selected item. RA DropTargetKeyboardNavigation: sanity
+    /// test collection; should navigate forward vertically; should
+    /// navigate backward vertically. RA useDrag and useDrop keyboard:
+    /// should perform basic drag and drop.
+    #[test]
+    fn options_reorder_from_the_keyboard() {
+        play(Story::Listbox, [
+            vec![s("click:none", "Nothing to select"), s("click:reorder", "Drag and drop: reorder")],
+            vec![s("click:Cat", "Pick a drag up at Cat")],
+            vec![
+                s("key:Enter", "Enter starts a drag, its target after Cat").check(C::announced("Started dragging.")).check(C::active("Insert between Cat and Dog")),
+                s("key:Down", "Down: the next place it could go").check(C::active("Insert between Dog and Kangaroo")),
+                s("key:Down", "Beside a disabled option is a place too").check(C::active("Insert between Kangaroo and Panda")),
+                s("key:Down", "And after it").check(C::active("Insert between Panda and Snake")),
+                s("key:Up", "Up goes back").check(C::active("Insert between Kangaroo and Panda")),
+                s("key:Up", "And back").check(C::active("Insert between Dog and Kangaroo")),
+                s("key:Up", "Before Cat too").check(C::active("Insert between Cat and Dog")).check(C::hides("Drop on Cat")),
+                s("key:Down", "Down again").check(C::active("Insert between Dog and Kangaroo")),
+                s("key:Enter", "Enter drops it there").check(C::announced("Drop complete.")).check(C::position("Cat", 2, 5)).check(C::position("Dog", 1, 5))
+                    .check(C::active("Cat")),
+            ],
+            code_says(&[".on_reorder("]),
+        ].concat());
+    }
+
+    /// RA useDrag and useDrop keyboard: should cancel the drag when
+    /// pressing the escape key. RA DropTargetKeyboardNavigation (Home and
+    /// End): useDroppableCollection keyboard supports Home and End.
+    #[test]
+    fn escape_cancels_a_keyboard_drag() {
+        play(Story::Listbox, [
+            vec![s("click:none", "Nothing to select"), s("click:reorder", "Drag and drop: reorder"), s("click:Dog", "At Dog")],
+            vec![
+                s("key:Enter", "Start a drag").check(C::active("Insert between Dog and Kangaroo")),
+                s("key:End", "End: after the last").check(C::active("Insert after Snake")),
+                s("key:Home", "Home: before the first").check(C::active("Insert before Cat")),
+                s("key:Escape", "Escape puts it back").check(C::announced("Drop canceled.")).check(C::position("Dog", 2, 5)).check(C::active("Dog")),
+            ],
+        ].concat());
+    }
+
+    /// RA useDraggableCollection native drag and drop: should drag a
+    /// single item. RA useDroppableCollection native drag and drop: should
+    /// perform basic drag and drop.
+    #[test]
+    fn options_reorder_by_the_pointer() {
+        play(Story::Listbox, [
+            reorder_on(),
+            vec![
+                s("drag:Cat -> Kangaroo @bottom", "Drag Cat below Kangaroo").check(C::position("Cat", 3, 5)).check(C::position("Dog", 1, 5)),
+                s("drag:Snake -> Dog @top", "Snake above Dog").check(C::position("Snake", 1, 5)),
+                see("No indicator is left").check(C::hides("drop indicator")),
+            ],
+        ].concat());
+    }
+
+    /// RA GridList drag and drop: after touch selection, should drag after
+    /// long pressing.
+    #[test]
+    fn a_long_press_drags_by_touch() {
+        play(Story::Listbox, [
+            reorder_on(),
+            vec![s("long-press-drag:Dog -> Snake @bottom", "Hold Dog, then move it below Snake").check(C::position("Dog", 5, 5))],
+        ].concat());
+    }
+
+    /// RA useDraggableCollection native drag and drop: should drag
+    /// multiple selected items; keyboard: should drag multiple selected
+    /// items.
+    #[test]
+    fn a_drag_carries_the_selection() {
+        play(Story::Listbox, [
+            vec![s("click:reorder", "Drag and drop: reorder"), s("click:Cat", "Select Cat"), s("click:Dog", "And Dog")],
+            vec![
+                s("drag:Dog -> Snake @bottom", "Drag them both below Snake").check(C::position("Cat", 4, 5)).check(C::position("Dog", 5, 5)),
+                s("key:Enter", "From the keyboard too").check(C::announced("Started dragging.")),
+                s("key:Home", "To the start").check(C::active("Insert before Kangaroo")),
+                s("key:Enter", "Drop").check(C::position("Cat", 1, 5)).check(C::position("Dog", 2, 5)),
+            ],
+        ].concat());
+    }
+
+    /// RA ListBox drag and drop: dropping in another list (RA
+    /// useDroppableCollection: should perform basic drag and drop
+    /// between collections); RA useDrag and useDrop keyboard: should Tab
+    /// forward and skip non drop target elements.
+    #[test]
+    fn options_move_between_two_lists() {
+        play(Story::Listbox, vec![
+            s("click:two lists", "Drag and drop: two lists").check(C::position("Cat", 1, 3)).check(C::position("Panda", 1, 2)),
+            s("drag:Cat -> Panda @bottom", "Drag Cat into the other list, below Panda").check(C::position("Cat", 2, 3)).check(C::position("Dog", 1, 2)),
+            s("click:Dog", "At Dog"),
+            s("key:Enter", "Start a drag").check(C::active("Insert before Dog")),
+            s("key:Tab", "Tab: on to the other list").check(C::active("Insert before Panda")),
+            s("key:Enter", "Drop it there").check(C::position("Dog", 1, 4)).check(C::position("Kangaroo", 1, 1)).check(C::announced("Drop complete.")),
+        ]);
+    }
+
+    /// RA ListBox async loading: should render the loading element when
+    /// loading; RA useAsyncList: loads more as the list nears its end.
+    #[test]
+    fn pages_load_as_the_list_scrolls() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::InPages", "Load the animals in pages: the first is loading").check(C::aria("option \"Loading more…\"")).check(C::hides("Cat")),
+            s("wait:300", "The first page comes").check(C::position("Cat", 1, 20)),
+            s("scroll:#Ids::Subject:800", "Near its end the next page was asked for, and came").check(C::position("Animal 20", 20, 40)),
+            s("wait:600", "Scrolled to the end, one more").check(C::position("Animal 20", 20, 60)),
+        ]);
+    }
+
 }
 
 mod code_editor {

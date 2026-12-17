@@ -1637,6 +1637,32 @@ pub enum KitMessage {
     #[text("{0} of {1}")] RatingOf(usize, usize),
     /// A one-time code field with no name of its own.
     #[text("One-time code")] OneTimeCode,
+    /// Announced as a keyboard drag starts in a collection.
+    #[text("Started dragging. Press Tab to navigate to a drop target, then press Enter to drop, or press Escape to cancel.")] DragStarted,
+    /// Announced as a drag drops.
+    #[text("Drop complete.")] DropComplete,
+    /// Announced as a drag stops without dropping.
+    #[text("Drop canceled.")] DropCanceled,
+    /// A drop target that is a whole collection.
+    #[text("Drop on")] DropOnCollection,
+    /// A drop target that is an item.
+    #[text("Drop on {0}")] DropOn(String),
+    /// A drop indicator before a collection's first item.
+    #[text("Insert before {0}")] InsertBefore(String),
+    /// A drop indicator between two items.
+    #[text("Insert between {0} and {1}")] InsertBetween(String, String),
+    /// A drop indicator after a collection's last item.
+    #[text("Insert after {0}")] InsertAfter(String),
+    /// What a drop target is, read with its name.
+    #[text("drop indicator")] DropIndicator,
+    /// How to drag an item from the keyboard.
+    #[text("Press Enter to start dragging.")] DragHint,
+    /// How to drag an item whose Enter runs its action.
+    #[text("Press Alt + Enter to start dragging.")] DragHintAlt,
+    /// A drag's preview carrying several items.
+    #[text("{0} items")] DraggedItems(usize),
+    /// A collection's row while its next page loads.
+    #[text("Loading more…")] LoadingMore,
 }
 
 pub use crate::kit_german::KitGerman;

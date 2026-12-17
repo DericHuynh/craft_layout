@@ -44,9 +44,9 @@ rac/ListBox.test.js::ListBox > should support keyboard navigation across grid la
 rac/ListBox.test.js::ListBox > should support onScroll	n/a	DOM scroll event
 rac/ListBox.test.js::ListBox > should support virtualizer	ported	gallery/tests/cases/inputs.rs::a_long_list_says_where_each_option_is
 rac/ListBox.test.js::ListBox > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/inputs.rs::escape_clears_unless_told_not_to
-rac/ListBox.test.js::ListBox > drag and drop > should support draggable items	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should render drop indicators	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should not skip drop positions before/after a disabled item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/ListBox.test.js::ListBox > drag and drop > should support draggable items	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+rac/ListBox.test.js::ListBox > drag and drop > should render drop indicators	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+rac/ListBox.test.js::ListBox > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
 rac/ListBox.test.js::ListBox > drag and drop > should support dropping on options	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/ListBox.test.js::ListBox > drag and drop > should support dropping on the root	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/ListBox.test.js::ListBox > drag and drop > should support dropping into an empty ListBox with a ListBoxLoadMoreItem	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
@@ -54,7 +54,7 @@ rac/ListBox.test.js::ListBox > drag and drop > should support horizontal orienta
 rac/ListBox.test.js::ListBox > drag and drop > should support grid layout	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/ListBox.test.js::ListBox > drag and drop > should support horizontal grid layout	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/ListBox.test.js::ListBox > drag and drop > should support onAction with drag and drop in virtualized list	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support drag and drop with sections	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/ListBox.test.js::ListBox > drag and drop > should support drag and drop with sections	ported	gallery/tests/cases/inputs.rs::items_reorder_in_their_section
 rac/ListBox.test.js::ListBox > inside modals > should clear selection on first Escape, then allow the modal to close on the second Escape	gap	missing: Escape clears a listbox's selection first, then a second Escape closes the modal around it
 rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="none"	gap	missing: options that are links (open on activation, in every selection mode)
 rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s"	gap	missing: options that are links (open on activation, in every selection mode)
@@ -68,7 +68,7 @@ rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on 
 rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: an option to select on pointer up
 rac/ListBox.test.js::ListBox > shouldFocusOnHover > should focus options on hovering with shouldFocusOnHover	ported	tests/gkfix_menus.rs::hovering_a_row_moves_the_highlight
 rac/ListBox.test.js::ListBox > shouldFocusOnHover > should not focus options on hovering when shouldFocusOnHover is not true	gap	untested: hovering an option of a plain listbox does not move focus
-rac/ListBox.test.js::ListBox > async loading > should render the loading element when loading	gap	missing: a loading row in a listbox, exposed to assistive technology while more items load
+rac/ListBox.test.js::ListBox > async loading > should render the loading element when loading	ported	gallery/tests/cases/inputs.rs::pages_load_as_the_list_scrolls
 rac/ListBox.test.js::ListBox > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/ListBox.test.js::ListBox > async loading > should properly render the renderEmptyState if listbox is empty	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
 rac/ListBox.test.js::ListBox > async loading > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel

@@ -64,6 +64,7 @@ pub struct Combobox<'b, T: 'static> {
     disabled: Option<Prop<'b, bool>>,
     /// Its field's size.
     size: Option<crate::components::Size>,
+    loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -96,6 +97,7 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
             text: None,
             open: None,
             disabled: None,
+            loading: None,
             id: None,
             style: StyleRefinement::default(),
         }
@@ -131,6 +133,20 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
     pub fn text(mut self, text: impl IntoBinding<'b, String>) -> Self { self.text = Some(text.into_binding()); self }
     /// Whether its list is open, kept where the app says.
     pub fn open(mut self, open: impl IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    /// Loading while `f` holds: its list says so in a row of its own, and
+    /// is busy (`aria-busy`); it says it has no matches only once loaded.
+    pub fn loading(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
+    /// Its items from `items`, loaded for what is typed (React Aria's
+    /// async filtering): the field's text is the query a load is for
+    /// (give the same place to [`text`](Self::text) and to the items'
+    /// query), every item loaded shows, and a new query cancels the load
+    /// in flight.
+    pub fn load<C: Clone + PartialEq + 'static>(mut self, items: &'b crate::rx::AsyncItems<'b, T, C>) -> Self {
+        self.items = Box::new(move |cx| items.get(cx).clone());
+        self.filter = Some(Box::new(|_, _, _| true));
+        self.loading = Some(Box::new(move |cx| items.is_loading(cx)));
+        self
+    }
 }
 
 impl<'b, T: Clone + PartialEq + 'static> From<Combobox<'b, T>> for View<'b> {
@@ -145,7 +161,8 @@ fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contai
 fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) -> View<'b> {
     use crate::events::Key;
     use crate::looks::SelectPart;
-    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, id, style } = c;
+    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, id, style } = c;
+    let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let value = cx.place(value);
     let items = cx.derive(items);
     let disabled = cx.disabled_flag(disabled);
@@ -312,6 +329,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             .no_typeahead()
             .focus_on_hover()
             .empty(crate::strings::KitMessage::NoMatches);
+        if let Some(f) = loading { listbox = listbox.loading(move |cx| f(crate::rx::outer(cx))); }
         listbox.outside_field = true;
         listbox.name = Some(name_text.clone());
         let list = div().part(crate::name::Part::List).keeps_focus_outside().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()

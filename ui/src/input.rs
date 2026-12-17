@@ -142,6 +142,46 @@ pub enum Input<'a> {
         /// The dropped files' paths.
         paths: Vec<String>,
     },
+    /// A press on the element at `from`, dragged to `to` (at its `edge`)
+    /// and released there: by the mouse, or by a finger after a long press
+    /// (`touch`). With `hold`, the press stays down at `to` until a
+    /// [`Release`](Input::Release).
+    DragTo {
+        /// Where the press starts.
+        from: Target<'a>,
+        /// Where it goes.
+        to: Target<'a>,
+        /// Which part of `to`.
+        edge: Edge,
+        /// By a finger, after a long press.
+        touch: bool,
+        /// Kept held at `to`.
+        hold: bool,
+    },
+    /// The press held lifts where the pointer is.
+    Release,
+    /// Files dropped on the element at a target, at its `edge`.
+    DropOn(Target<'a>, Edge, Vec<String>),
+}
+
+/// Which part of an element a drag goes to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Edge {
+    /// Its middle.
+    #[default]
+    Center,
+    /// Just inside its top edge.
+    Top,
+    /// Just inside its bottom edge.
+    Bottom,
+}
+
+/// A target with an edge after it: `TARGET @top`.
+fn edged(text: &str) -> (Target<'_>, Edge) {
+    let text = text.trim();
+    if let Some(t) = text.strip_suffix(" @top") { return (target(t.trim()), Edge::Top); }
+    if let Some(t) = text.strip_suffix(" @bottom") { return (target(t.trim()), Edge::Bottom); }
+    (target(text), Edge::Center)
 }
 
 /// Where a touch is in its life.
@@ -222,10 +262,14 @@ impl<'a> Input<'a> {
     ///   `paste:TEXT`; `drop:X,Y:PATH|PATH`;
 /// - a finger's at a target: `tap:TARGET`, `long-press:TARGET`,
 ///   `touch-drag:TARGET:DX,DY`;
+/// - a drag between targets: `drag:FROM -> TO`, `TO @top` or `TO @bottom`
+///   for its edge, `long-press-drag:FROM -> TO` by a finger, `drag-hold:FROM -> TO`
+///   held until `release`; files dropped on one: `drop-on:PATH|PATH -> TO`;
 /// - the platform's text input: `replace:START,END:ANCHOR,CARET|-:TEXT`,
 ///   `select:ANCHOR,CARET`, `marks:START,END,STYLE[,thick];...`.
     pub fn parse(text: &'a str) -> Result<Self, String> {
         if text == "leave" { return Ok(Input::PointerLeave); }
+        if text == "release" { return Ok(Input::Release); }
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
         Ok(match verb {
             "click" => Input::Click(target(rest)),
@@ -290,6 +334,16 @@ impl<'a> Input<'a> {
                 let (start, end) = units(parts.next().unwrap_or("")).ok_or(usage)?;
                 let selection = match parts.next().ok_or(usage)? { "-" => None, at => Some(units(at).ok_or(usage)?) };
                 Input::ReplaceText { start, end, selection, text: Cow::Borrowed(parts.next().ok_or(usage)?) }
+            }
+            "drag" | "drag-hold" | "long-press-drag" => {
+                let (from, to) = rest.split_once(" -> ").ok_or("drag:FROM -> TO[ @top|@bottom]")?;
+                let (to, edge) = edged(to);
+                Input::DragTo { from: target(from.trim()), to, edge, touch: verb == "long-press-drag", hold: verb == "drag-hold" }
+            }
+            "drop-on" => {
+                let (paths, to) = rest.split_once(" -> ").ok_or("drop-on:PATH|PATH -> TARGET[ @top|@bottom]")?;
+                let (to, edge) = edged(to);
+                Input::DropOn(to, edge, paths.split('|').filter(|p| !p.is_empty()).map(String::from).collect())
             }
             "tap" => Input::Tap(target(rest)),
             "long-press" => Input::LongPress(target(rest)),
@@ -458,8 +512,26 @@ impl fmt::Display for Input<'_> {
                 Ok(())
             }
             Input::DropFiles { x, y, paths } => write!(f, "drop:{x},{y}:{}", paths.join("|")),
+            Input::DragTo { from, to, edge, touch, hold } => {
+                f.write_str(if *touch { "long-press-drag:" } else if *hold { "drag-hold:" } else { "drag:" })?;
+                target(f, from)?;
+                f.write_str(" -> ")?;
+                target(f, to)?;
+                edge_name(f, *edge)
+            }
+            Input::Release => f.write_str("release"),
+            Input::DropOn(to, edge, paths) => {
+                write!(f, "drop-on:{} -> ", paths.join("|"))?;
+                target(f, to)?;
+                edge_name(f, *edge)
+            }
         }
     }
+}
+
+/// An edge's suffix in the text form.
+fn edge_name(f: &mut fmt::Formatter<'_>, edge: Edge) -> fmt::Result {
+    match edge { Edge::Center => Ok(()), Edge::Top => f.write_str(" @top"), Edge::Bottom => f.write_str(" @bottom") }
 }
 
 /// A key's name in the text form.

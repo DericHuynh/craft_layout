@@ -1158,6 +1158,16 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-setsize', node.setSize === undefined ? undefined : String(node.setSize));
     // A heading's level is its tag; other roles (rows, list items) say it.
     attr(el, 'aria-level', node.level !== undefined && !/^h[1-6]$/.test(tag) ? String(node.level) : undefined);
+    // Where it stands in a grid or a tree (a windowed one shows a few rows
+    // of many): its row and column among all, their counts, its sort.
+    attr(el, 'aria-rowindex', node.rowIndex === undefined ? undefined : String(node.rowIndex));
+    attr(el, 'aria-rowcount', node.rowCount === undefined ? undefined : String(node.rowCount));
+    attr(el, 'aria-colindex', node.colIndex === undefined ? undefined : String(node.colIndex));
+    attr(el, 'aria-colcount', node.colCount === undefined ? undefined : String(node.colCount));
+    attr(el, 'aria-sort', node.sort);
+    // Loading its next page; a drop indicator says what it is.
+    attr(el, 'aria-busy', node.busy ? 'true' : undefined);
+    attr(el, 'aria-roledescription', node.roleDescription);
     el._craftActive = node.activeDescendant;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     // An anchor without a target is no link to the browser: say it is one.

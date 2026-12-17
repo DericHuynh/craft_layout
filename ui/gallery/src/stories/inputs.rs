@@ -123,10 +123,21 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // 0: put back, 1: keep, 2: create.
     let mode = cx.input(0u8);
     let disabled = cx.input(false);
+    let remote = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled]), move |_, (p, mode, off)| {
+        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote]), move |cx, (p, mode, off, remote)| {
             let c = Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone())).items_with(move |cx| cx[languages].clone())
                 .placeholder(Text::data(p)).accessibility_label(M::Language).id(Ids::Subject).w_full();
+            // Loaded as you type: the field's text is the query, each answer
+            // a moment later, a newer query refusing an older one's.
+            let c = if remote {
+                let text = cx.input(String::new());
+                let found = cx.async_items(move |cx| cx[text].clone(), |q: String, _: Option<u8>| async move {
+                    craft_ui::tasks::sleep(300.0).await;
+                    rx::Page::last(LANGUAGES.iter().filter(|l| l.to_lowercase().contains(&q.to_lowercase())).map(|l| String::from(*l)).collect())
+                });
+                c.text(text).load(found)
+            } else { c };
             let c = match mode { 1 => c.keep_unmatched_text(), 2 => c.on_create(move |cx, name| { cx[languages].push(name.clone()); cx[chosen] = Some(name); }), _ => c };
             if off { c.disabled(|_| true).into() } else { c.into() }
         }))
@@ -135,9 +146,10 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         let rule = match cx[mode] { 1 => "\n    .keep_unmatched_text()", 2 => "\n    .on_create(|cx, name| add(cx, name))", _ => "" };
-        format!("let language = cx.input(None::<String>);\nCombobox::new(language).items(LANGUAGES)\n    .placeholder({}){rule}{}", quoted(&cx[placeholder]), if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
+        let items = if cx[remote] { "\n    .text(text)\n    .load(cx.async_items(|cx| cx[text].clone(), |query, _| search(query)))" } else { ".items(LANGUAGES)" };
+        format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){rule}{}", quoted(&cx[placeholder]), if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async)] }
 }
 
 pub(super) const LABEL: Spec = Spec {
@@ -424,23 +436,32 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // Several checked: the items, kept here.
     let several = cx.input(false);
     let checked = cx.input(alloc::vec::Vec::<u8>::new());
+    // The order the items show in, which a drag changes; each section
+    // shows its own in that order.
+    let drag = cx.input(false);
+    let order = cx.input(alloc::vec![0u8, 1, 2, 3, 4]);
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(move |cx| (cx[searchable], cx[several]), move |_, (searchable, several)| {
+        .child(live(move |cx| (cx[searchable], cx[several], cx[drag]), move |_, (searchable, several, drag)| {
             let mut list = List::labeled(selected, |_, i: &u8| PRODUCE[*i as usize].clone()).label(M::Produce)
-                .sections(|_| alloc::vec![ListSection::titled(M::Fruit, [0u8, 1, 2]), ListSection::titled(M::Vegetables, [3u8, 4])])
+                .sections(move |cx| alloc::vec![
+                    ListSection::titled(M::Fruit, cx[order].iter().copied().filter(|i| *i < 3).collect::<alloc::vec::Vec<_>>()),
+                    ListSection::titled(M::Vegetables, cx[order].iter().copied().filter(|i| *i >= 3).collect::<alloc::vec::Vec<_>>()),
+                ])
                 .disabled_items(|_, i| *i == 2)
                 .on_confirm(move |cx, i| cx[confirmed] = Some(*i))
                 .id(Ids::Subject).h(px(260.0));
             if searchable { list = list.searchable(); }
             if several { list = list.checked_items(checked); }
+            if drag { list = list.on_reorder(move |cx, e| { let next = e.apply(&cx[order]); cx[order] = next; }); }
             list.into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[confirmed] { Some(i) => PRODUCE[i as usize].clone(), None => M::NothingConfirmed })))
         .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
         .into();
-    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i))\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ])\n    .disabled_items(|_, i| *i == 2){}{}\n    .on_confirm(|cx, i| …)",
-        if cx[searchable] { "\n    .searchable()" } else { "" }, if cx[several] { "\n    .checked_items(checked)" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(several, Arg::Checkboxes)] }
+    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i))\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ])\n    .disabled_items(|_, i| *i == 2){}{}{}\n    .on_confirm(|cx, i| …)",
+        if cx[searchable] { "\n    .searchable()" } else { "" }, if cx[several] { "\n    .checked_items(checked)" } else { "" },
+        if cx[drag] { "\n    .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(several, Arg::Checkboxes), bool_arg(drag, Arg::Reorder)] }
 }
 
 pub(super) const LISTBOX: Spec = Spec {
@@ -464,6 +485,7 @@ pub enum ListboxMsg {
     #[text("Selected: all")] SelectedAll,
     #[text("Selected: {0}")] SelectedCount(usize),
     #[text("No action yet")] NoAction,
+    #[text("More animals")] MoreAnimals,
 }
 
 /// The listbox's animals, by key; a long list numbers the rest.
@@ -473,19 +495,48 @@ use ListboxMsg as L;
 /// The animal of key `i`.
 fn animal(i: u16) -> L { ANIMALS.get(i as usize).cloned().unwrap_or(L::AnimalNumber(i as usize + 1)) }
 
+/// What a drop between two options does to `order`: the dragged move there.
+fn reorder<'b>(order: rx::Input<'b, alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui<'b>, &rx::drag::Reorder<u16>) + 'b {
+    move |cx, e| { let next = e.apply(&cx[order]); cx[order] = next; }
+}
+
+/// What a drop from the other list does to `order`: what came goes where
+/// it was dropped.
+fn insert<'b>(order: rx::Input<'b, alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui<'b>, &rx::drag::Insert<u16>) + 'b {
+    move |cx, e| {
+        let mut next: alloc::vec::Vec<u16> = cx[order].iter().copied().filter(|k| !e.items.keys.contains(k)).collect();
+        let after = e.target.position() == Some(craft_ui::rx::collection::DropPosition::After);
+        let at = e.target.key().and_then(|k| next.iter().position(|x| x == k)).map_or(next.len(), |i| if after { i + 1 } else { i });
+        for (n, k) in e.items.keys.iter().enumerate() { next.insert(at + n, *k); }
+        cx[order] = next;
+    }
+}
+
+/// What a move to the other list does to `order`: what left goes.
+fn ended<'b>(order: rx::Input<'b, alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui<'b>, &rx::drag::DragEnd<u16>) + 'b {
+    move |cx, e| if !e.internal && e.operation == craft_ui::rx::collection::DropOperation::Move {
+        let next: alloc::vec::Vec<u16> = cx[order].iter().copied().filter(|k| !e.keys.contains(k)).collect();
+        cx[order] = next;
+    }
+}
+
 fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let preselected = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected]));
+    let (preselected, drag, pages) = (cx.input(false), cx.input(0u8), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected))| {
+        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages))| {
             let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
             let acted = cx.input(None::<u16>);
             let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
+            // The order the options show in, which a drag changes; with two
+            // lists the first three animals here, the others in the second.
+            let order = cx.input(if drag == 2 { alloc::vec![0u16, 1, 2] } else { (0..count).collect() });
+            let others = cx.input(alloc::vec![3u16, 4]);
             let mut list = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::FavoriteAnimal)
-                .items(0..count)
+                .sections(move |cx| alloc::vec![ListSection::new(cx[order].clone())])
                 .selection(picked)
                 .mode([Mode::None, Mode::Single, Mode::Multiple][mode as usize])
                 .disabled(|_, i| *i == 3)
@@ -496,7 +547,29 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if keys > 0 { list = list.mac_keys(keys == 1); }
             if keep { list = list.escape(Escape::Keep); }
             if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
-            if long { list = list.virtualized(32.0).h(px(200.0)); }
+            if long || pages { list = list.virtualized(32.0).h(px(200.0)); }
+            if pages {
+                // Twenty animals a page, each page a moment after it is asked for.
+                let loaded = cx.async_items(|_| (), |_: (), from: Option<u16>| async move {
+                    craft_ui::tasks::sleep(600.0).await;
+                    let from = from.unwrap_or(0);
+                    let page: alloc::vec::Vec<u16> = (from..from + 20).collect();
+                    if from + 20 >= 100 { rx::Page::last(page) } else { rx::Page::more(page, from + 20) }
+                });
+                list = list.load(loaded);
+            }
+            if drag > 0 {
+                // A drop between two options puts what was dragged there; a
+                // drop from the other list takes it out of that one.
+                list = list.on_reorder(reorder(order));
+                if drag == 2 {
+                    list = list.on_insert(insert(order)).on_drag_end(ended(order));
+                    let second = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::MoreAnimals).id(Ids::Control)
+                        .sections(move |cx| alloc::vec![ListSection::new(cx[others].clone())])
+                        .on_reorder(reorder(others)).on_insert(insert(others)).on_drag_end(ended(others));
+                    return rx::column().gap_2().w_full().child(list).child(second).into();
+                }
+            }
             rx::column().gap_2().w_full()
                 .child(if preselected {
                     Button::new(L::SelectTwo).outline().on_click(move |cx| cx[picked] = [1u16, 2].into_iter().collect())
@@ -515,7 +588,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let mut code = String::from(if cx[preselected] { "let picked = cx.input(Picked::from_iter([1, 2]));\nListbox::labeled" } else { "let picked = cx.input(Picked::none());\nListbox::labeled" });
         code += "(|_, i| animal(i))\n    .label(\"Favorite animal\")";
-        code += if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
+        code += if cx[pages] { "\n    .load(cx.async_items(|_| (), |_, from| load_page(from)))" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
         code += "\n    .selection(picked)";
         code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
         code += "\n    .disabled(|_, i| *i == 3)\n    .empty(\"No animals\")";
@@ -524,7 +597,9 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
         if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
-        if cx[long] { code += "\n    .virtualized(32.0)"; }
+        if cx[long] || cx[pages] { code += "\n    .virtualized(32.0)"; }
+        if cx[drag] > 0 { code += "\n    .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))"; }
+        if cx[drag] == 2 { code += "\n    .on_insert(|cx, e| insert(cx, e))\n    .on_drag_end(|cx, e| if e.operation == DropOperation::Move { remove(cx, &e.keys) })"; }
         code
     });
     Parts { canvas, code, controls: alloc::vec![
@@ -537,6 +612,8 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(empty, Arg::Empty),
         bool_arg(long, Arg::Long),
         bool_arg(preselected, Arg::Preselected),
+        choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists]),
+        bool_arg(pages, Arg::InPages),
     ] }
 }
 

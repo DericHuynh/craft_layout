@@ -427,6 +427,11 @@ pub struct Semantics {
     pub multiline: bool,
     /// It is its composite's active descendant (`State::ActiveDescendant`).
     pub active_descendant: bool,
+    /// Its content is loading (`aria-busy`, `State::Busy`).
+    pub busy: bool,
+    /// What kind of thing it is, in words, over its role's
+    /// (`aria-roledescription`): "drop indicator".
+    pub(crate) role_description: Option<crate::graph::ElementText>,
     /// What it declares once: orientation, level, step, place in its set,
     /// why it declines focus.
     pub declared: Declared,
@@ -526,6 +531,11 @@ pub struct A11yNode {
     /// sort), as declared (`Element::aria_structure_with`); its level is
     /// `level`.
     pub structure: Structure,
+    /// Its content is loading (`aria-busy`).
+    pub busy: bool,
+    /// What kind of thing it is, in words (`aria-roledescription`); empty
+    /// when its role says.
+    pub role_description: String,
 }
 
 impl A11yNode {
@@ -579,7 +589,10 @@ pub(crate) fn relate(nodes: &mut [A11yNode]) {
     let claims: Vec<usize> = (0..nodes.len()).filter(|&i| nodes[i].is_active_descendant && !nodes[i].focused).collect();
     for claim in claims {
         let composites: Vec<usize> = ancestors(nodes, claim).into_iter().filter(|&a| nodes[a].role.owns_active_descendant()).collect();
-        let holder = focused.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c))).or(composites.first().copied());
+        // An item that has the focus itself (a drop indicator in a
+        // keyboard drag) points at no other item.
+        let holds = focused.filter(|&f| !matches!(nodes[f].role, Role::Option | Role::Row | Role::TreeItem | Role::Cell));
+        let holder = holds.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c))).or(composites.first().copied());
         if let Some(holder) = holder {
             nodes[holder].active_descendant = Some(nodes[claim].id);
         }
@@ -630,6 +643,9 @@ pub enum State {
     Required,
     /// A text field that takes several lines (`aria-multiline`).
     Multiline,
+    /// Its content is loading or changing (`aria-busy`): a list waiting
+    /// for its next page.
+    Busy,
     /// The item its composite announces as highlighted while focus stays
     /// elsewhere in it (`aria-activedescendant`): a combobox's highlighted
     /// option. One item of a composite holds it at a time.
@@ -659,6 +675,7 @@ impl State {
             state_views::Owned::Required => g::REQUIRED,
             state_views::Owned::Multiline => g::MULTILINE,
             state_views::Owned::ActiveDescendant => g::ACTIVE_DESCENDANT,
+            state_views::Owned::Busy => g::BUSY,
         }
     }
 
@@ -676,6 +693,7 @@ impl State {
                 | State::Required
                 | State::Multiline
                 | State::ActiveDescendant
+                | State::Busy
         )
     }
 }
@@ -695,6 +713,7 @@ impl Semantics {
             State::Indeterminate => self.mixed = on,
             State::Multiline => self.multiline = on,
             State::ActiveDescendant => self.active_descendant = on,
+            State::Busy => self.busy = on,
             _ => {}
         }
     }
@@ -719,7 +738,9 @@ pub(crate) fn escape(out: &mut String, s: &str) {
 /// it has of `level`, `checked` (`true`, `false` or `"mixed"`), `selected`,
 /// `expanded`, `hasPopup`, `value`, `valueStep`, `valueText`, `orientation`,
 /// `posInSet` with `setSize`, `activeDescendant` (a node id), `multiline`,
-/// `disabled`, `invalid`, `readOnly`, `required`, `href` and `scroll`.
+/// `disabled`, `invalid`, `readOnly`, `required`, `busy`, `roleDescription`,
+/// `href` and `scroll`; in a grid or tree, `rowIndex`, `rowCount`,
+/// `colIndex`, `colCount` and `sort`.
 pub fn to_json(nodes: &[A11yNode]) -> String {
     let mut out = String::from("[");
     for (i, node) in nodes.iter().enumerate() {
@@ -817,6 +838,13 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if node.required {
         out.push_str(",\"required\":true");
+    }
+    if node.busy {
+        out.push_str(",\"busy\":true");
+    }
+    if !node.role_description.is_empty() {
+        out.push_str(",\"roleDescription\":");
+        escape(out, &node.role_description);
     }
     if let Some(href) = &node.href {
         out.push_str(",\"href\":");

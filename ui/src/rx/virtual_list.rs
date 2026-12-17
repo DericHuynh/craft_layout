@@ -859,6 +859,17 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
         cx[self.window.want] = Some(key.clone());
         true
     }
+    /// Scrolls by `dy` pixels, within the content: a drag held near an
+    /// edge scrolls on. Whether it moved.
+    pub fn scroll_by(&self, cx: &mut Ctx<'b>, dy: f32) -> bool {
+        let (at, height) = self.window.view(cx);
+        let end = (self.window.read(cx, |t| t.total()) - height).max(0);
+        let next = (pixels(at) + dy).max(0.0).min(pixels(end));
+        let was = pixels(at);
+        if (next - was).abs() < 0.01 { return false; }
+        cx[self.window.offset].1 = next;
+        true
+    }
     /// Scrolls to the end: the newest row of a timeline.
     pub fn scroll_to_end(&self, cx: &mut Ctx<'b>) {
         let (at, height) = self.window.view(cx);

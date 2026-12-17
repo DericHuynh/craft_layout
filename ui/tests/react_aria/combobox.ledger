@@ -49,7 +49,7 @@ rac/ComboBox.test.js::ComboBox > should support read-only state	gap	untested: a 
 rac/ComboBox.test.js::ComboBox > should re-open the menu when controlled items go from empty to non-empty controlled items	gap	untested: the list opens when items arrive after an empty result
 rac/ComboBox.test.js::ComboBox > should re-open the menu with useAsyncList after an empty async result then backspace	gap	untested: the list reopens after an empty async result when the user edits the text
 rac/ComboBox.test.js::ComboBox > should re-open the menu when using Collection pattern (items on ListBox, not ComboBox)	n/a	React collection composition pattern
-rac/ComboBox.test.js::ComboBox > should open on first character typed with initially-empty useAsyncList (%s items)	gap	untested: the first typed character opens the list once async items arrive
+rac/ComboBox.test.js::ComboBox > should open on first character typed with initially-empty useAsyncList (%s items)	ported	gallery/tests/cases/inputs.rs::options_load_as_you_type
 rac/ComboBox.test.js::ComboBox > should not open if dismissed with Escape while initially-empty async load is pending	gap	untested: a list dismissed with Escape does not open when a pending load finishes
 rac/ComboBox.test.js::ComboBox > should still close the menu when uncontrolled items are empty	gap	untested: the list closes when no items match
 rac/ComboBox.test.js::ComboBox > should prevent the default action of Escape when it closes the popover	gap	untested: Escape that closes the list does not also close a dialog around it

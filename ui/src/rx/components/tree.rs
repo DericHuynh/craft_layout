@@ -41,12 +41,15 @@ pub struct TreeItem<K> {
     pub icon: Option<(crate::components::IconName, Option<crate::style::Color>)>,
     /// A note after its label, muted (a count, a duration).
     pub detail: Option<Text>,
+    /// A folder whose items come when it opens ([`Tree::on_expand`]):
+    /// a folder before it has any.
+    pub lazy: bool,
 }
 
 impl<K> TreeItem<K> {
     /// An item with no children.
     pub fn new(key: K, label: impl Into<Text>) -> Self {
-        TreeItem { key, label: label.into(), children: Vec::new(), expanded: false, disabled: false, icon: None, detail: None }
+        TreeItem { key, label: label.into(), children: Vec::new(), expanded: false, disabled: false, icon: None, detail: None, lazy: false }
     }
     /// With `icon` before its label.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some((icon, None)); self }
@@ -62,8 +65,10 @@ impl<K> TreeItem<K> {
     pub fn expanded(mut self, expanded: bool) -> Self { self.expanded = expanded; self }
     /// Disabled.
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
-    /// Whether it has items under it.
-    pub fn is_folder(&self) -> bool { !self.children.is_empty() }
+    /// A folder whose items load when it opens ([`Tree::on_expand`]).
+    pub fn lazy(mut self) -> Self { self.lazy = true; self }
+    /// Whether it has items under it, or will have once they load.
+    pub fn is_folder(&self) -> bool { !self.children.is_empty() || self.lazy }
 }
 
 /// What a row shows of its item.
@@ -145,6 +150,9 @@ pub struct Tree<'b, K: 'static> {
     mac: Option<bool>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
+    on_expand: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
+    loading: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
 }
 
 impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
@@ -154,8 +162,16 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
             items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: false, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
+            dnd: None, on_expand: None, loading: None,
         }
     }
+    crate::rx::drag::dnd_builders!(dnd);
+    /// Runs `f` with a folder as it opens: the place to load the items of
+    /// a [`lazy`](TreeItem::lazy) one.
+    pub fn on_expand(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_expand = Some(Box::new(f)); self }
+    /// The folders whose items are loading, while `f` holds for them: each
+    /// is busy (`aria-busy`) and shows a spinner.
+    pub fn loading(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
     /// The open folders, kept where the app says (otherwise the tree's own,
     /// starting with the items marked `expanded`).
     pub fn expanded(mut self, open: impl IntoBinding<'b, BTreeSet<K>>) -> Self { self.expanded = Some(open.into_binding()); self }
@@ -233,11 +249,14 @@ struct Rows<'b, K: 'static> {
     toggle: &'b dyn Fn(&mut Ui<'b>, K),
     this: Option<crate::rx::Scope<'b>>,
     look: &'b crate::recipe::Look,
+    zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
+    loading: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
 }
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id } = tree;
+    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading } = tree;
+    let loading: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let items = cx.derive(items);
     let open: Bound<'b, BTreeSet<K>> = match expanded {
         Some(open) => cx.place(open),
@@ -355,10 +374,54 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 
     let look = |part| kit::<crate::looks::List>(&part);
     let option_look: &'b crate::recipe::Look = cx.alloc(look(ListPart::Option));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look });
+    // A folder opening: the app's to load its items.
+    if let Some(f) = on_expand {
+        let f: &'b dyn Fn(&mut Ui<'b>, &K) = &**cx.alloc(f);
+        let was: &'b RefCell<BTreeSet<K>> = cx.alloc(RefCell::new(BTreeSet::new()));
+        cx.effect(move |cx| cx[open].clone(), move |cx, now| {
+            let opened: Vec<K> = now.difference(&was.borrow()).cloned().collect();
+            *was.borrow_mut() = now;
+            for k in opened { f(cx, &k); }
+        });
+    }
+    // Drag and drop: the tree is a zone, its rows its items; a drag
+    // resting on a closed folder opens it.
+    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
+        let w = crate::rx::drag::Wiring {
+            flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| { let _ = cx[shown]; f(&*outline.borrow()) }),
+            text: cx.alloc(move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).map(|i| i.label.words()).unwrap_or_default()),
+            focused: cx.alloc(move |cx: &Ctx<'b>| cx[focused].clone()),
+            selected: cx.alloc(move |cx: &Ctx<'b>| {
+                let _ = cx[shown];
+                let picked = read(cx);
+                outline.borrow().keys().into_iter().filter(|k| picked.has(k, |_| true)).collect()
+            }),
+            focus: cx.alloc(move |cx: &mut Ui<'b>, k: &K, _: Option<crate::view::ElementRef>| {
+                if cx[focused].as_ref() != Some(k) { cx[focused] = Some(k.clone()); }
+                if let Some(h) = handle.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }
+            }),
+            select: cx.alloc(move |cx: &mut Ui<'b>, keys: &[K]| if !coupled && mode != Mode::None {
+                write(cx, &Picked::Keys(keys.iter().take(if mode == Mode::Single { 1 } else { keys.len() }).cloned().collect()));
+            }),
+            reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }),
+            acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| folder(cx, k) || confirm.is_some()),
+            folder: Some(cx.alloc(move |cx: &Ctx<'b>, k: &K| folder(cx, k).then(|| cx[open].contains(k)))),
+            expand: Some(cx.alloc(move |cx: &mut Ui<'b>, k: &K| if !cx[open].contains(k) { cx[open].insert(k.clone()); })),
+            scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle.get().is_some_and(|h| h.scroll_by(cx, dy)))),
+            orientation: crate::a11y::Orientation::Vertical,
+            rtl,
+            mac,
+            focus_root: true,
+            role: Role::TreeItem,
+        };
+        crate::rx::drag::zone(cx, cfg, w)
+    });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading });
 
     let mut root = crate::rx::column().role(Role::Tree).focusable()
         .on(crate::rx::KeyDown, move |cx, event| {
+            // A drag's keys first, and Enter (Alt+Enter) starting one.
+            if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
             let now = crate::tasks::now();
             let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
             let at = cx[focused].clone().filter(|k| { let _ = cx[shown]; outline.borrow().is_shown(k) });
@@ -371,6 +434,12 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
                 }
                 if let Some(h) = handle.get() { h.scroll_to(cx, &k, crate::rx::Align::Nearest); }
             };
+            // A folder whose items come when it opens has none yet: the
+            // arrow toward it opens it, the other way closes it.
+            if let Some(k) = at.clone() && bare && matches!(event.key, Key::Left | Key::Right) && folder(cx, &k) && !outline.borrow().is_folder(&k) {
+                let opens = (event.key == Key::Right) != rtl;
+                if opens != cx[open].contains(&k) { if opens { cx[open].insert(k); } else { cx[open].remove(&k); } event.stop_propagation(); return; }
+            }
             // Left and Right open, close and go in or out; `*` opens the
             // folders beside the one focused.
             if let Some(k) = at.clone() {
@@ -431,6 +500,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             if outcome.handled { event.stop_propagation(); }
         });
     if let Some(name) = name { root = root.aria_label(name); }
+    if let Some(z) = zone { root = z.wrap(root); }
     match estimate {
         Some(estimate) => {
             let source = crate::rx::virtual_list::Source::Order(Box::new(Shown { tree: outline, shown }));
@@ -452,8 +522,8 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 }
 
 /// A row of the tree, for its key.
-fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(_cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) -> View<'c> {
-    let Rows { tree, built, infos, which, members, open, press, toggle, this, look } = *r;
+fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) -> View<'c> {
+    let Rows { tree, built, infos, which, members, open, press, toggle, this, look, zone, loading } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -481,7 +551,15 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(_cx: &mut Sub<'c, 'b>, key: K,
     let k = key.clone();
     item = item.aria_set_position_with(move |cx| { let _ = crate::rx::outer(cx)[built]; tree.borrow().position(&k) });
     // Only a folder says whether it is open.
-    if tree.borrow().is_folder(&key) { item = item.state(State::Expanded, is_open.clone()); }
+    if info(crate::rx::outer(cx), &key).is_some_and(|i| i.folder) { item = item.state(State::Expanded, is_open.clone()); }
+    // A folder whose items are loading is busy.
+    if let Some(f) = loading { let k = key.clone(); item = item.aria_busy(move |cx| f(crate::rx::outer(cx), &k)); }
+    let me = cx.node_ref();
+    item = item.node_ref(me);
+    if let Some(z) = zone {
+        item = z.row(cx, item, key.clone(), me);
+        if let Some(hint) = z.hint(crate::rx::outer(cx), &key) { item = item.aria_description(hint); }
+    }
     let (s, o, l, f) = (is_selected.clone(), is_off.clone(), level.clone(), is_focused.clone());
     item = item.style_with(move |cx, mut s2| {
         // Each level is indented one icon and gap further.
@@ -522,6 +600,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(_cx: &mut Sub<'c, 'b>, key: K,
         .child(icon)
         .child(div().truncate().min_w_0().child(crate::rx::text(move |cx| info(crate::rx::outer(cx), &k).map(|i| i.label).unwrap_or_default())).flex_1())
         .child(detail)
+        .child(crate::rx::show(move |cx| { let k = key.clone(); loading.is_some_and(|f| f(crate::rx::outer(cx), &k)) }).then(|_| div().pl_2().flex_shrink_0().child(super::spinner()).into()))
         .into()
 }
 

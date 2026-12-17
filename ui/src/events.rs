@@ -283,6 +283,10 @@ pub struct Handlers<'a> {
     pub(crate) shortcuts: Vec<(crate::keymap::Shortcut, crate::name::NameId)>,
     /// App events it listens for (`.on(listen::<E>(), ..)`), by type.
     pub(crate) app: Vec<(core::any::TypeId, Box<dyn Fn(&dyn core::any::Any) + 'a>)>,
+    /// Its moves do not hold a finger's press: a touch on it still pans
+    /// what scrolls, until a long press keeps it ([`keep_touch`]): a
+    /// collection's row that a long press starts dragging.
+    pub(crate) pans: bool,
 }
 
 impl Handlers<'_> {
@@ -652,6 +656,17 @@ pub fn pressed_by_touch() -> bool { TOUCHING.with(Cell::get) }
 /// How long a finger rests without moving before its press is a long
 /// press (a text field selects the word under it), in milliseconds.
 pub const LONG_PRESS_MS: f64 = 500.0;
+
+/// The finger's press, held past a long press on an element whose moves
+/// let it pan (a collection's row), is kept: its moves go to the pressed
+/// element from now on (a drag), and it no longer pans. Whether a finger
+/// was down and not yet panning.
+pub fn keep_touch() -> bool {
+    TOUCH.with(|touch| match touch.borrow_mut().as_mut() {
+        Some(t) if !t.panning => { t.keeps = true; true }
+        _ => false,
+    })
+}
 
 /// A press at `(x, y)`, by a mouse button or a finger.
 fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
@@ -1142,7 +1157,7 @@ pub fn touch_down(x: f32, y: f32, t: f64) {
     FLING.with(|f| f.borrow_mut().take());
     TOUCHING.with(|t| t.set(true));
     press(x, y, MouseButton::Left, Modifiers::default());
-    let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty()));
+    let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty() && !h.pans));
     TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)], path: Vec::new() }));
 }
 

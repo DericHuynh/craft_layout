@@ -146,6 +146,14 @@ pub struct OptionRow<'a, 'c, 'p, 'b, K: 'static> {
     pub key: K,
     /// The scopes' nesting: the row's in the section's in the listbox's.
     within: core::marker::PhantomData<(&'c &'p (), &'p &'b ())>,
+    /// Its drag and drop states.
+    states: crate::rx::drag::RowStates<'b, K>,
+}
+
+impl<'b, K: Ord + Clone + 'static> OptionRow<'_, '_, '_, 'b, K> {
+    /// Whether it is being dragged, and whether a drag is over it to drop
+    /// on it, for its content's rules to ask.
+    pub fn states(&self) -> crate::rx::drag::RowStates<'b, K> { self.states.clone() }
 }
 
 /// The selection as the listbox reads and writes it, whatever the app
@@ -160,6 +168,8 @@ type OptionFn<'b, K> = Box<dyn for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) 
 pub(crate) enum Line<K> {
     Title(usize),
     Item(K),
+    /// The row that shows a page loading.
+    Loader,
 }
 
 /// A listbox (React Aria's `ListBox`): options in sections, one or many
@@ -224,6 +234,9 @@ pub struct Listbox<'b, K: 'static> {
     placeholder: Text,
     pub(super) name: Option<Text>,
     pub(super) id: Option<crate::name::NameId>,
+    dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
+    loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    load_more: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     style: StyleRefinement,
 }
 
@@ -276,8 +289,28 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
             placeholder: Text::from(crate::strings::KitMessage::Search),
             name: None,
             id: None,
+            dnd: None,
+            loading: None,
+            load_more: None,
             style: StyleRefinement::default(),
         }
+    }
+    crate::rx::drag::dnd_builders!(dnd);
+    /// Loading while `f` holds: a row says so after the options, the
+    /// listbox is busy (`aria-busy`), and no empty state shows.
+    pub fn loading(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
+    /// Runs `f` as a windowed listbox ([`virtualized`](Self::virtualized))
+    /// scrolls near its end (React Aria's `onLoadMore`), again after each
+    /// page that lands while it is there. A listbox without a window shows
+    /// what has loaded and asks for no more.
+    pub fn on_load_more(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.load_more = Some(Box::new(f)); self }
+    /// Its items from `items`, a page at a time: loading while a page
+    /// loads, the next page asked for near the end.
+    pub fn load<C: Clone + PartialEq + 'static>(mut self, items: &'b crate::rx::AsyncItems<'b, K, C>) -> Self {
+        self.sections = Box::new(move |cx| alloc::vec![ListSection::new(items.get(cx).clone())]);
+        self.loading = Some(Box::new(move |cx| items.is_loading(cx)));
+        self.load_more = Some(Box::new(move |cx| items.load_more(cx)));
+        self
     }
     /// Its items, in one untitled section.
     pub fn items(mut self, items: impl IntoIterator<Item = K>) -> Self {
@@ -401,7 +434,9 @@ controls! {
 
 /// The listbox, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>) -> crate::rx::Element<'b> {
-    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, style: _ } = listbox;
+    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, dnd, loading, load_more, style: _ } = listbox;
+    let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let pressed: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match pressed { Some(f) => Some(&**cx.alloc(f)), None => None };
     let text: &'b dyn Fn(&Ctx<'b>, &K) -> Text = cx.alloc(text);
     let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &K| false };
@@ -617,13 +652,63 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         rove(cx, &k);
     };
     let hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)> = if hover { Some(cx.alloc(hovered)) } else { None };
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look: option_look });
+    // Drag and drop: the listbox is a zone, its options its rows.
+    let field_ref = cx.node_ref();
+    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
+        let w = crate::rx::drag::Wiring {
+            flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn crate::rx::collection::Flow<K>)| f(&cx[outline])),
+            text: cx.alloc(move |cx: &Ctx<'b>, k: &K| text(cx, k).words()),
+            focused: cx.alloc(move |cx: &Ctx<'b>| cx[focused].clone()),
+            selected: cx.alloc(move |cx: &Ctx<'b>| {
+                if mode == Mode::None { return Vec::new(); }
+                let o = &cx[outline];
+                let picked = read(cx);
+                o.keys_at(0, o.len()).into_iter().filter(|k| picked.has(k, |_| true)).collect()
+            }),
+            focus: cx.alloc(move |cx: &mut Ui<'b>, k: &K, row: Option<crate::view::ElementRef>| {
+                if cx[focused].as_ref() != Some(k) { cx[focused] = Some(k.clone()); }
+                if virtual_focus {
+                    if let Some(el) = cx[field_ref] { el.focus(); }
+                } else if let Some(el) = row { el.focus(); } else { rove(cx, k); }
+            }),
+            select: cx.alloc(move |cx: &mut Ui<'b>, keys: &[K]| if mode != Mode::None {
+                let mut picked = Picked::none();
+                if let Picked::Keys(set) = &mut picked { set.extend(keys.iter().take(if mode == Mode::Single { 1 } else { keys.len() }).cloned()); }
+                write(cx, &picked);
+            }),
+            reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle.get() { h.scroll_to(cx, &Line::Item(k.clone()), crate::rx::Align::Nearest); }),
+            acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| action.is_some() && !off(cx, k)),
+            folder: None,
+            expand: None,
+            scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle.get().is_some_and(|h| h.scroll_by(cx, dy)))),
+            orientation,
+            rtl,
+            mac,
+            focus_root: virtual_focus && !outside_field && query.is_none(),
+            role: Role::Option,
+        };
+        crate::rx::drag::zone(cx, cfg, w)
+    });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look: option_look, zone });
 
 
     // The listbox's own element: options in named groups, or a window of
     // titles and options.
     let mut list = if orientation == Orientation::Horizontal { crate::rx::row().aria_orientation(Orientation::Horizontal) } else { crate::rx::column() }.role(Role::Listbox);
     if virtual_focus && !outside_field { list = list.focusable(); }
+    if !virtual_focus {
+        // Empty (or loading its first options), the listbox itself is the
+        // tab stop; options that come while it has focus take it.
+        let held = cx.input(false);
+        list = list.focusable().tab_stop(move |cx| entry.is(cx, &None)).on(crate::rx::Focus, move |cx, on| cx[held] = *on);
+        cx.effect(move |cx| if cx[held] {
+            let o = &cx[outline];
+            (0..o.len()).filter_map(|i| o.key_at(i)).find(|k| !off(cx, k)).cloned()
+        } else { None }, move |cx, first| if let Some(k) = first {
+            cx[focused] = Some(k.clone());
+            rove(cx, &k);
+        });
+    }
     if inset { list = list.p_1(); }
     if let Some(name) = &name { list = list.aria_label(name.clone()); }
     match estimate {
@@ -634,15 +719,27 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                     if s.title.is_some() { out.push(Line::Title(g)); }
                     out.extend(s.items.iter().cloned().map(Line::Item));
                 }
+                if loading.is_some_and(|f| f(cx)) { out.push(Line::Loader); }
                 out
             }).key(|l: &Line<K>| l.clone());
             let window = lines.virtualized(cx, estimate, move |row| {
                 match row.cx.untracked(row.item).clone() {
                     Line::Title(g) => div().look(title_look).child(crate::rx::text(move |cx| cx[shown].get(g).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))).into(),
                     Line::Item(k) => option_row(row.cx, k, true, rows),
+                    Line::Loader => loader_row(),
                 }
             });
-            handle.set(Some(window.handle()));
+            let h = window.handle();
+            handle.set(Some(h));
+            // Near the end, the next page: again after each page that lands
+            // while the window is still there.
+            if let Some(more) = load_more {
+                cx.effect(move |cx| {
+                    let len = cx[outline].len();
+                    let near = h.visible(cx).end + 10 >= h.len(cx);
+                    (near && !loading.is_some_and(|f| f(cx)), len)
+                }, move |cx, (go, _)| if go { more(cx); });
+            }
             list = list.child(window.size_full());
         }
         None => {
@@ -666,16 +763,21 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                 group.child(items).into()
             });
             list = list.child(groups);
+            if let Some(loading) = loading { list = list.child(crate::rx::show(move |cx| loading(cx)).then(|_| loader_row())); }
         }
     }
+    if let Some(loading) = loading { list = list.aria_busy(loading); }
     if let Some(empty) = empty {
         // A status, read out as it shows: a search that finds nothing is
         // heard.
         let empty: &'b Text = cx.alloc(empty);
-        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty()).then(move |_| div().look(&empty_look).live().child(crate::rx::label(empty.clone())).into()));
+        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && !loading.is_some_and(|f| f(cx))).then(move |_| div().look(&empty_look).live().child(crate::rx::label(empty.clone())).into()));
     }
 
+    if let Some(z) = zone { list = z.wrap(list); }
     let mut root = crate::rx::column().gap_1().on(crate::rx::KeyDown, move |cx, event| {
+        // A drag's keys first, and Enter starting one.
+        if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
         // In a list of checks, Enter acts rather than checking.
         let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
         if checks && event.key == Key::Enter && bare {
@@ -738,7 +840,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if let Some(name) = name { root = root.aria_label(name); }
         let field = div().part(crate::name::Part::Search);
         let field = if inset { field.px_1().pt_1() } else { field };
-        root = root.child(field.child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder).input_kind(crate::editing::InputKind::Search)));
+        root = root.child(field.child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder).input_kind(crate::editing::InputKind::Search).node_ref(field_ref)));
     }
     root = root.child(list.flex_1().min_h(crate::style::px(0.0)));
     root.id = id;
@@ -765,12 +867,23 @@ struct Rows<'b, K: 'static> {
     checks: bool,
     virtual_focus: bool,
     look: &'b crate::recipe::Look,
+    zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
+}
+
+/// The row that shows the next page loading: no option the keys reach.
+fn loader_row<'c>() -> View<'c> {
+    crate::rx::row().items_center().gap_2().px_2().py_1p5().role(Role::Option).aria_label(crate::strings::KitMessage::LoadingMore)
+        .text_sm().text_color(crate::theme::colors().muted_foreground)
+        .child(super::spinner())
+        .child(crate::rx::label(crate::strings::KitMessage::LoadingMore))
+        .into()
 }
 
 /// An option, for its key; `set` declares its place in the whole set (a
 /// windowed list's).
 fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) -> View<'c> {
-    let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look } = *r;
+    let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone } = *r;
+    let me = cx.node_ref();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
     let k = key.clone();
@@ -791,8 +904,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         el = el.aria_active_descendant(is_focused.clone());
     } else {
         let k = key.clone();
-        let me = cx.node_ref();
-        el = el.focusable().node_ref(me).tab_stop(move |cx| entry.is(cx, &Some(k.clone())));
+        el = el.focusable().tab_stop(move |cx| entry.is(cx, &Some(k.clone())));
         let k = key.clone();
         el = el.on(crate::rx::Focus, move |cx, on| if *on { let k = k.clone(); crate::rx::enter(cx, this, move |cx| entered(cx, k)); });
         let f = is_focused.clone();
@@ -825,12 +937,17 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
     if check_column {
         el = el.child(div().size_4().flex_shrink_0().child(crate::rx::show(is_checked).then(|_| crate::rx::icon(crate::components::IconName::Check).into())));
     }
+    el = el.node_ref(me);
+    if let Some(z) = zone {
+        el = z.row(cx, el, key.clone(), me);
+        if description.is_none() && let Some(hint) = z.hint(crate::rx::outer(cx), &key) { el = el.aria_description(hint); }
+    }
     if let Some(line) = description.and_then(|f| f(crate::rx::outer(cx), &key)) { el = el.aria_description(line); }
     let content: View<'c> = match option {
         Some(f) => {
             let k = key.clone();
             el = el.aria_label_with(move |cx| text(crate::rx::outer(cx), &k));
-            f(OptionRow { cx, key, within: core::marker::PhantomData })
+            f(OptionRow { cx, states: crate::rx::drag::RowStates::new(zone, key.clone()), key, within: core::marker::PhantomData })
         }
         None => div().flex_1().text_no_wrap().child(crate::rx::text(move |cx| text(crate::rx::outer(cx), &key))).into(),
     };
