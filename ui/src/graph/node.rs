@@ -498,6 +498,12 @@ impl Node {
         self.resolved.as_ref().is_some_and(|r| r.layout_rules().dir == crate::style::Dir::Rtl)
     }
 
+    /// Whether its text's paragraphs choose their own direction
+    /// (`Dir::Auto`).
+    pub(crate) fn dir_auto(&self) -> bool {
+        self.resolved.as_ref().is_some_and(|r| { let rules = r.layout_rules(); rules.dir_auto || rules.dir == crate::style::Dir::Auto })
+    }
+
     /// How its min-content treats words, for its text's min-content width
     /// and its children's floor (from its layout parameters).
     pub(crate) fn floor(&self) -> crate::style::ContentFloor {

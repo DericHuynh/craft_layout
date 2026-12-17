@@ -58,6 +58,7 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::NoMatches => "Keine Treffer",
     KitMessage::ShowOptions => "Optionen anzeigen",
     KitMessage::Loading => "Wird geladen",
+    KitMessage::Progress => "Fortschritt",
     KitMessage::Required => "erforderlich",
     KitMessage::Dismiss => "Schließen",
     KitMessage::Icon(a0) => "{a0}",

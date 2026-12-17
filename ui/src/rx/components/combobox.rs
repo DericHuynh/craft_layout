@@ -225,7 +225,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         }
     };
 
-    let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at);
+    let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at).leave_up_down();
     let input = match size { Some(size) => super::Sizes::with_size(input, size), None => input };
     let input = input
         .on_change(move |cx, now| {

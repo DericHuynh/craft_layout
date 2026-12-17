@@ -96,6 +96,9 @@ pub(super) const SIDEBAR: Spec = Spec {
 
 fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let right = cx.input(false);
+    // The trigger, disabled by a rule: dimmed, out of the tab order, and
+    // a press flips nothing.
+    let locked = cx.input(false);
     // A drawer starts closed over a phone's width.
     let width = craft_ui::viewport().x;
     let collapsed = cx.input(width > 0.0 && width < 640.0);
@@ -115,16 +118,17 @@ fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if right { nav = nav.right(); }
         let edge = if right { SidebarEdge::Right } else { SidebarEdge::Left };
         let content = rx::column().flex_1().min_w_0().p_4().gap_2()
-            .child(SidebarTrigger::new(collapsed).edge(edge))
+            .child(SidebarTrigger::new(collapsed).edge(edge).disabled(move |cx| cx[locked]))
             .child(rx::div().id(Ids::Subject).text_lg().font_semibold().child(rx::text(move |cx| cx[page].clone())));
         let frame = rx::row().h(px(280.0)).w_full().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden();
         (if right { frame.child(content).child(nav) } else { frame.child(nav).child(content) }).into()
     })).into();
     let code = cx.derive(move |cx| format!(
-        "Sidebar::new(){}\n    .collapsed(move |cx| cx[collapsed])\n    .overlay_below(640.0)\n    .on_dismiss(move |cx| cx[collapsed] = true)\n    .group(SidebarGroup::new(\"Mailboxes\").children(items))\n// Beside it:\nSidebarTrigger::new(collapsed)",
+        "Sidebar::new(){}\n    .collapsed(move |cx| cx[collapsed])\n    .overlay_below(640.0)\n    .on_dismiss(move |cx| cx[collapsed] = true)\n    .group(SidebarGroup::new(\"Mailboxes\").children(items))\n// Beside it:\nSidebarTrigger::new(collapsed){}",
         if cx[right] { ".right()" } else { "" },
+        if cx[locked] { "\n    .disabled(move |cx| cx[locked])" } else { "" },
     ));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(right, Arg::Edge)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(right, Arg::Edge), bool_arg(locked, Arg::Disabled)] }
 }
 
 const SIDEBAR_CASES: &[Case] = &[
@@ -138,6 +142,13 @@ const SIDEBAR_CASES: &[Case] = &[
         s("click:@Toggle sidebar", "Collapse it (a phone: open the drawer)"),
         s("click:@Toggle sidebar", "Open it again").check(C::expanded("Toggle sidebar", true)),
     ] },
+    Case { name: "A disabled trigger", steps: || [
+        vec![
+            s("click:#Arg::Disabled", "Disable the trigger").check(C::checked("#Arg::Disabled", true)),
+            s("click:@Toggle sidebar", "A press flips nothing"),
+        ],
+        code_says(&[".disabled(move |cx| cx[locked])"]),
+    ].concat() },
     Case { name: "Right edge", steps: || [
         vec![s("click:#Arg::Edge", "Dock it to the right").check(C::checked("#Arg::Edge", true))],
         code_says(&[".right()"]),

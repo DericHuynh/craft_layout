@@ -120,6 +120,7 @@ macro_rules! pages {
                 Shell(ShellMsg),
                 Title(PageTitle),
                 Story(crate::stories::StoryMsg),
+                Unit(crate::stories::unit::UnitMsg),
                 Theme(crate::themes::ThemeMsg),
                 $($($msgs($mty),)*)*
             }
@@ -155,6 +156,9 @@ pages! {
 /// The gallery app (`craft_ui::rx`), for a host that runs one
 /// (`Harness::rx`, `WebApp::rx`, `export_app!`).
 pub fn app<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    // A panic says what failed, in the browser's console.
+    #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
+    craft_ui_gpu::web::log_panics();
     // Every story's tests, for the script protocol (`tests.list`).
     craft_ui::script::catalog(stories::all_scripts);
     shell(cx)

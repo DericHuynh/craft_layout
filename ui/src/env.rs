@@ -46,7 +46,6 @@ use alloc::rc::Rc;
 use crate::inherit::Inherit;
 use core::any::{Any, TypeId};
 use core::cell::RefCell;
-use core::ptr::NonNull;
 
 /// A value of the environment: its type, and what it is where nothing sets
 /// or provides one.
@@ -417,6 +416,8 @@ impl EnvKey for Layout {
     fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
     fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { None }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        // `Dir::Auto` keeps the direction around the scope.
+        let value = value.resolve_auto(crate::style::layout_defaults().dir);
         crate::rx::provide_with(crate::style::ScopedLayout(crate::style::new_scope(value)), children)
     }
 }

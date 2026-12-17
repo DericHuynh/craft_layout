@@ -100,7 +100,7 @@ pub(super) const SPINNER: Spec = Spec {
 };
 
 /// The spinner variants, by the order of the variant control.
-const SPINNER_VARIANTS: [(SpinnerVariant, &str); 4] = [(SpinnerVariant::Arc, "Arc"), (SpinnerVariant::Dots, "Dots"), (SpinnerVariant::Braille, "Braille"), (SpinnerVariant::Ellipsis, "Ellipsis")];
+const SPINNER_VARIANTS: [(SpinnerVariant, &str); 5] = [(SpinnerVariant::Arc, "Arc"), (SpinnerVariant::Dots, "Dots"), (SpinnerVariant::Braille, "Braille"), (SpinnerVariant::BrailleCounter, "BrailleCounter"), (SpinnerVariant::Ellipsis, "Ellipsis")];
 
 fn spinner<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let variant = cx.input(0u8);
@@ -110,7 +110,7 @@ fn spinner<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     });
     let code = cx.derive(move |cx| format!("Spinner::new().variant(SpinnerVariant::{}){}", SPINNER_VARIANTS[cx[variant] as usize].1, if cx[paused] { "\n    .paused(|_| true)" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![
-        choice(variant, Arg::Variant, &[M::Arc, M::Dots, M::Braille, M::EllipsisFrames]),
+        choice(variant, Arg::Variant, &[M::Arc, M::Dots, M::Braille, M::BrailleCounter, M::EllipsisFrames]),
         bool_arg(paused, Arg::Paused),
     ] }
 }
@@ -123,6 +123,10 @@ const SPINNER_CASES: &[Case] = &[
             s("click:Dots", "Three dots").check(C::selected("Dots")).check(C::shows("@Loading")),
         ],
         code_says(&["SpinnerVariant::Dots"]),
+    ].concat() },
+    Case { name: "Braille counter", steps: || [
+        vec![s("click:Braille counter", "A braille cell counting through its patterns").check(C::selected("Braille counter")).check(C::shows("@Loading"))],
+        code_says(&["SpinnerVariant::BrailleCounter"]),
     ].concat() },
     Case { name: "Pause", steps: || [
         vec![s("click:#Arg::Paused", "Hold it still").check(C::checked("#Arg::Paused", true))],
@@ -415,38 +419,43 @@ pub(super) const TABLE: Spec = Spec {
 };
 
 #[derive(Clone, PartialEq, Debug)]
-struct Plan { id: u32, name: &'static str, price: u32 }
+struct Plan { id: u32, name: &'static str, price: u32, best_for: &'static str }
 
 const PLANS: [Plan; 4] = [
-    Plan { id: 1, name: "Hobby", price: 0 },
-    Plan { id: 2, name: "Pro", price: 20 },
-    Plan { id: 3, name: "Team", price: 50 },
-    Plan { id: 4, name: "Enterprise", price: 200 },
+    Plan { id: 1, name: "Hobby", price: 0, best_for: "Side projects and trying things out" },
+    Plan { id: 2, name: "Pro", price: 20, best_for: "One person shipping to customers" },
+    Plan { id: 3, name: "Team", price: 50, best_for: "A team sharing projects and reviews" },
+    Plan { id: 4, name: "Enterprise", price: 200, best_for: "Single sign-on, audit logs and support" },
 ];
 
 fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let checkboxes = cx.input(true);
     let empty = cx.input(false);
+    // The "Best for" column wraps its words onto more lines, else cuts
+    // them short with an ellipsis.
+    let wrap = cx.input(false);
     let checked = cx.input(alloc::vec::Vec::<u32>::new());
     let plans = cx.keyed::<u32, Plan>();
     for p in PLANS { cx.insert(plans, p.id, p); }
     let shown = cx.filter(plans, move |cx, _| !cx[empty]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(live(move |cx| cx[checkboxes], move |_, checkboxes| {
+        .child(live(move |cx| (cx[checkboxes], cx[wrap]), move |_, (checkboxes, wrap)| {
             let table = Table::new(shown).label(M::Plans).empty(M::NoPlans)
-                .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(120.0)).flex(1.0))
-                .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(100.0)).align(Align::End));
+                .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)))
+                .column(move |c| { let c = c.text(M::BestForCol, |_, p: &Plan| Text::data(p.best_for)).width(px(96.0)).flex(1.0); if wrap { c.wrap() } else { c } })
+                .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(64.0)).align(Align::End));
             let table = if checkboxes { table.checked(checked) } else { table };
-            rx::div().h(px(220.0)).w_full().child(table).into()
+            rx::div().h(px(if wrap { 320.0 } else { 220.0 })).w_full().child(table).into()
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
         .into();
     let code = cx.derive(move |cx| format!(
-        "Table::new({}).empty(\"No plans yet\")\n    .column(|c| c.text(\"Plan\", |_, p| p.name).flex(1.0))\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End)){}",
+        "Table::new({}).empty(\"No plans yet\")\n    .column(|c| c.text(\"Plan\", |_, p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End)){}",
         if cx[empty] { "none" } else { "plans" },
+        if cx[wrap] { ".wrap()" } else { "" },
         if cx[checkboxes] { "\n    .checked(checked)" } else { "" },
     ));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(checkboxes, Arg::Checkboxes), bool_arg(empty, Arg::Empty)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty)] }
 }
 
 const TABLE_CASES: &[Case] = &[
@@ -461,6 +470,19 @@ const TABLE_CASES: &[Case] = &[
         s("key:Down", "Down to Enterprise"),
         s("key:Space", "Check it too").check(C::text("#Ids::Subject", "2 checked")),
     ] },
+    Case { name: "Shift checks a run", steps: || vec![
+        s("click:Hobby", "Select Hobby: the run starts there"),
+        s("key:shift-Down", "Shift+Down checks Hobby and Pro").check(C::text("#Ids::Subject", "2 checked")),
+        s("key:shift-Down", "And on to Team").check(C::text("#Ids::Subject", "3 checked")),
+        s("key:shift-Up", "Back up: the run is Hobby and Pro again").check(C::text("#Ids::Subject", "2 checked")),
+    ] },
+    Case { name: "Wrap a column", steps: || [
+        vec![
+            see("Long words are cut short").check(C::shows("Side projects and trying things out")),
+            s("click:#Arg::Wrap", "Wrap them onto more lines").check(C::checked("#Arg::Wrap", true)).check(C::shows("Side projects and trying things out")),
+        ],
+        code_says(&[".wrap()"]),
+    ].concat() },
     Case { name: "No rows", steps: || vec![
         s("click:#Arg::Empty", "Take the rows away").check(C::shows("No plans yet")).check(C::hides("Hobby")),
         s("click:#Arg::Empty", "Bring them back").check(C::hides("No plans yet")).check(C::shows("Hobby")),
@@ -706,17 +728,38 @@ pub(super) const MARKDOWN: Spec = Spec {
 fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let source = cx.input(rx::Text::from(M::MarkdownSample).into_words());
     let opened = cx.input(None::<String>);
+    let selection = cx.input(craft_ui::markdown::Selection::new());
+    // Streaming: the marks the document ends in shown closed, and the
+    // source cut mid-way, as a document arriving shows partway in.
+    let (close_partial, cut) = (cx.input(true), cx.input(false));
     // The sample's picture, drawn here and freed with the story.
     let picture = gradient(320, 96);
     cx.on_cleanup(move |_| craft_ui::image::remove(picture));
-    let images = move |url: &str| (url == "gradient.png").then_some(picture);
+    let args = move |cx: &rx::Ctx<'b>| (cx[close_partial], cx[cut].then(|| half(&cx[source])));
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(rx::div().id(Ids::Subject).w_full().child(Markdown::new(source).label(M::MarkdownStory).images(images).on_link(move |cx, url| cx[opened] = Some(String::from(url)))))
+        .child(live(args, move |_, (close, cut)| {
+            let images = move |url: &str| (url == "gradient.png").then_some(picture);
+            let doc = match cut { Some(part) => Markdown::new(Binding::Own(part)), None => Markdown::new(source) };
+            rx::div().id(Ids::Subject).w_full().child(doc.label(M::MarkdownStory).images(images).close_partial(close).selection(selection)
+                .on_link(move |cx, url| cx[opened] = Some(String::from(url)))).into()
+        }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[opened] { Some(url) => rx::Text::from(M::OpenedFile(url.clone())), None => rx::Text::from(M::NoLinkYet) })))
+        .child(rx::row().gap_2().items_center().flex_wrap()
+            // The app sets the selection too: the title's words.
+            .child(Button::new(M::SelectTitle).outline().with_size(Size::Small).on_click(move |cx| cx[selection].select_in_run(0, 0..13)))
+            .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[selection].text() { Some(t) => M::SelectedText(String::from(t)), None => M::NothingSelected }))))
         .into();
-    let code = cx.derive(move |_| String::from("Markdown::new(source)\n    .images(|url| pictures.get(url).copied())\n    .on_link(|cx, url| open(url))"));
+    let code = cx.derive(move |cx| format!("Markdown::new({})\n    .close_partial({})\n    .selection(selection) // a drag, a double or triple click; or the app\n    .images(|url| pictures.get(url).copied())\n    .on_link(|cx, url| open(url))",
+        if cx[cut] { "source[..source.len() / 2]" } else { "source" }, cx[close_partial]));
     let field = rx::components::TextInput::new(source).multiline(8).label(Arg::Source.label()).id(Arg::Source).into();
-    Parts { canvas, code, controls: alloc::vec![(Arg::Source, field)] }
+    Parts { canvas, code, controls: alloc::vec![(Arg::Source, field), bool_arg(close_partial, Arg::ClosePartial), bool_arg(cut, Arg::Cut)] }
+}
+
+/// The first half of `text`, cut at a character's start.
+fn half(text: &str) -> String {
+    let mut at = text.len() / 2;
+    while !text.is_char_boundary(at) { at -= 1; }
+    String::from(&text[..at])
 }
 
 /// A picture of `w` × `h` pixels, blue at the left to violet at the right.
@@ -742,6 +785,30 @@ const MARKDOWN_CASES: &[Case] = &[
     ] },
     Case { name: "A link reports its address", steps: || vec![
         s("click:Read the guide", "Click the link").check(C::text("#Ids::Value", "Opened https://example.com/guide")),
+    ] },
+    Case { name: "Alerts, footnotes and strikes", steps: || vec![
+        see("A quote marked [!NOTE] is a note").check(C::shows("Note")).check(C::shows("Alerts are quotes with a kind.")),
+        see("And [!WARNING] a warning").check(C::shows("Warning")).check(C::shows("Old themes need a new token.")),
+        see("And [!CAUTION] a caution").check(C::shows("Caution")).check(C::shows("Back up before you upgrade.")),
+        see("A footnote's mark, and the note at the end").check(C::contains("#Ids::Subject", "[spec]")).check(C::contains("#Ids::Subject", "CommonMark 0.31, with GitHub's extensions.")),
+        see("One tilde strikes, as two do").check(C::contains("#Ids::Subject", "one tilde")).check(C::hides("~one tilde~")),
+    ] },
+    Case { name: "Streaming in", steps: || [
+        vec![
+            s("click:#Arg::Cut", "Cut the source mid-way, as a stream arriving").check(C::checked("#Arg::Cut", true))
+                .check(C::shows("Release notes")).check(C::hides("600 lines")),
+            s("click:#Arg::Cut", "All of it again").check(C::shows("600 lines")),
+            s("click:#Arg::Source", "Into the source"),
+            s("key:ctrl-End", "To its end"),
+            s("type:\n\nStill **arriv", "A bold that has not closed yet: shown bold already").check(C::contains("#Ids::Subject", "Still arriv")),
+            s("click:#Arg::ClosePartial", "Leave the marks open").check(C::checked("#Arg::ClosePartial", false)).check(C::contains("#Ids::Subject", "Still **arriv")),
+        ],
+        code_says(&[".close_partial(false)"]),
+    ].concat() },
+    Case { name: "Select its text", steps: || vec![
+        see("Nothing selected").check(C::text("#Ids::Count", "Nothing selected")),
+        s("click:Select the title", "The app selects the title's words").check(C::text("#Ids::Count", "Selected: Release notes")),
+        s("click:Alerts are quotes with a kind.", "A press on other words clears it").check(C::text("#Ids::Count", "Nothing selected")),
     ] },
     Case { name: "Edits show as typed", steps: || vec![
         s("click:#Arg::Source", "Into the source").check(C::focused("#Arg::Source")),

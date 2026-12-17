@@ -359,7 +359,8 @@ export async function run(canvas, source, options = {}) {
   canvas.style.touchAction = 'none';
   canvas.addEventListener('pointermove', (e) => {
     if (touch(e)) { if (e.isPrimary) k.craft_touch(0, ...point(e), e.timeStamp); return; }
-    k.craft_pointer(0, ...point(e), button(e), modifiers(e));
+    // No button held (kind 4) ends a press whose release fell outside.
+    k.craft_pointer(e.buttons ? 0 : 4, ...point(e), button(e), modifiers(e));
   });
   // The pointer left the canvas (to the page, or to the accessibility
   // mirror's elements over it): nothing in the app stays hovered.

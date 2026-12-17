@@ -150,20 +150,8 @@ struct Select<'c> {
     next: &'c Cell<usize>,
 }
 
-/// The last press's time and place, and how many it made in a row.
-type Presses = Cell<(f64, (f32, f32), u8)>;
-
-/// A press at `at`: how many in a row it makes, at most three (a double
-/// click is two within half a second, a few pixels apart, as a text
-/// field counts them).
-fn press(presses: &Presses, at: (f32, f32)) -> u8 {
-    let now = crate::tasks::now();
-    let (then, was, count) = presses.get();
-    let again = count < 3 && now - then <= 500.0 && (at.0 - was.0).abs() < 4.0 && (at.1 - was.1).abs() < 4.0;
-    let count = if again { count + 1 } else { 1 };
-    presses.set((now, at, count));
-    count
-}
+/// The presses so far, counted as a text field counts them.
+type Presses = crate::rx::text_input::Clicks;
 
 /// The place in run `run` (its text the first text of `el`) under the
 /// pointer at `(x, y)`.
@@ -187,34 +175,10 @@ fn run<'c>(cx: &mut Ui<'c>, words: &str, content: crate::rx::Element<'c>, select
     let len = words.len();
     let words: Rc<str> = Rc::from(words);
     let sel = select.selection;
-    let marked = crate::rx::show(move |cx| cx[sel].range_in_run(n, len).is_some()).then(move |row| {
-        let cx = row.cx;
-        let asked = cx.derive(move |cx| cx[sel].range_in_run(n, len).map_or(Vec::new(), |r| alloc::vec![r.start, r.end]));
-        let places = cx.caret_places_cell(at.within(), asked);
-        let colors = crate::theme::colors();
-        let mut boxes = div().role(Role::Presentation);
-        // One box for one line, else three: the first line's end, the
-        // lines between, the last line's start.
-        for piece in 0..3u8 {
-            boxes = boxes.child(div().bg(colors.selection).style_with(move |cx, s| {
-                let rect = cx[sel].range_in_run(n, len).zip(cx[places].clone()).and_then(|(range, places)| {
-                    let (start, end) = (places.at(range.start)?, places.at(range.end)?);
-                    let right = cx[bounds].width;
-                    if (end.1 - start.1).abs() < 1.0 { return (piece == 0).then_some((start.0, start.1, (end.0 - start.0).max(1.0), start.2)); }
-                    match piece {
-                        0 => Some((start.0, start.1, (right - start.0).max(4.0), start.2)),
-                        1 => (end.1 > start.1 + start.2 + 0.5).then(|| (0.0, start.1 + start.2, right, end.1 - start.1 - start.2)),
-                        _ => Some((0.0, end.1, end.0.max(4.0), end.2)),
-                    }
-                });
-                match rect {
-                    Some((x, y, w, h)) => crate::rx::text_input::at(s.w(crate::style::px(w)).h(crate::style::px(h)), x, y),
-                    None => s.invisible().w(crate::style::px(0.0)).h(crate::style::px(0.0)),
-                }
-            }).place(crate::rx::At::overlay(|at| at)));
-        }
-        boxes.place(crate::rx::At::overlay(|at| at)).into()
-    });
+    // What is selected of it, marked behind its words, each line's from
+    // its own runs.
+    let look = crate::recipe::Look { base: StyleRefinement::default().bg(crate::theme::colors().selection), ..Default::default() };
+    let marked = crate::rx::text_input::selection_highlight(cx, at, move |cx| cx[sel].range_in_run(n, len).map(|r| (r.start, r.end)), look);
     let (over, presses) = (select.over, select.presses);
     let el = el.cursor_text().child(marked).child(content)
         .on(crate::rx::Hover, move |cx, &on| if on && let Some(el) = cx[at] { over.set(Some((n, el))) })
@@ -225,7 +189,7 @@ fn run<'c>(cx: &mut Ui<'c>, words: &str, content: crate::rx::Element<'c>, select
                 // word there, three the whole run.
                 DragPhase::Start => {
                     if let Some(el) = cx[at] { over.set(Some((n, el))); }
-                    let count = press(presses, event.position);
+                    let count = presses.press(event.position);
                     match (cx[at].and_then(|el| point_at(n, el, event.position)), count) {
                         (Some(p), 2) => cx[sel].select_in_run(n, crate::editing::word_range_at(&words, p.offset)),
                         (Some(_), 3) => cx[sel].select_in_run(n, 0..len),
@@ -234,7 +198,7 @@ fn run<'c>(cx: &mut Ui<'c>, words: &str, content: crate::rx::Element<'c>, select
                     }
                 }
                 // After a double or triple press, the word or run stays.
-                DragPhase::Move if presses.get().2 > 1 => {}
+                DragPhase::Move if presses.count() > 1 => {}
                 DragPhase::Move => {
                     let reached = over.get().and_then(|(run, el)| point_at(run, el, event.position));
                     if let Some(p) = reached { cx[sel].extend(p); }
@@ -336,10 +300,13 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
         // An alert: a quote in its kind's color, titled with its kind, and
         // named by it to assistive technology.
         Block::Quote { alert: Some(alert), blocks } => {
-            let color = match alert { Alert::Note => colors.blue, Alert::Tip => colors.green, Alert::Important => colors.magenta, Alert::Warning => colors.yellow, Alert::Caution => colors.red };
+            let color = match alert { Alert::Note => colors.blue, Alert::Tip => colors.green, Alert::Important => colors.magenta, Alert::Warning => colors.warning, Alert::Caution => colors.red };
+            // Yellow is too light for text on a light page: a warning's
+            // title takes it halfway to the text color (WCAG AA either way).
+            let title_color = if matches!(alert, Alert::Warning) { color.mix(colors.foreground, 0.5) } else { color };
             let title = Text::data(String::from(alert.title()));
             let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, color).pl_4().role(Role::Group).aria_label(title.clone())
-                .child(div().font_semibold().text_color(color).role(Role::Presentation).child(title.element()));
+                .child(div().font_semibold().text_color(title_color).role(Role::Presentation).child(title.element()));
             for b in blocks { quote = quote.child(block(cx, b, env)); }
             quote
         }
@@ -494,8 +461,11 @@ impl<'b> From<Markdown<'b>> for View<'b> {
                 let runs = crate::markdown::runs(&cx[parsed]);
                 cx[selection].selected_text(runs.iter().map(String::as_str).enumerate())
             }, move |cx, text| if cx[selection].text() != text.as_deref() { cx[selection].remember(text) });
+            // The host's copy takes the selected text while it is the
+            // window's latest selection.
+            crate::rx::text_input::copy_target(cx, move |cx| cx[selection].text().map(String::from));
             let over: &'b Cell<Option<(usize, crate::view::ElementRef)>> = cx.alloc(Cell::new(None));
-            let presses: &'b Presses = cx.alloc(Cell::new((0.0, (0.0, 0.0), 0)));
+            let presses: &'b Presses = cx.alloc(Presses::new());
             // One row per block, keyed by where it is, its first run's number
             // and what it says: an edit rebuilds the blocks it changed.
             let blocks = crate::rx::for_each(move |cx| {

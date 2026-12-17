@@ -545,8 +545,9 @@ impl Harness {
     pub fn pointer_move(&mut self, to: (f32, f32), held: bool) -> &mut Self {
         use crate::input::Input;
         self.window.enter();
-        if !held && events::current_press().is_some() {
-            self.sent(Input::PointerUp { x: to.0, y: to.1, button: MouseButton::Left, modifiers: Modifiers::default() });
+        // `events::pointer_move_held`'s rule, each step its own input.
+        if let Some(button) = events::held_button().filter(|_| !held) {
+            self.sent(Input::PointerUp { x: to.0, y: to.1, button, modifiers: Modifiers::default() });
         }
         self.sent(Input::PointerMove { x: to.0, y: to.1, modifiers: Modifiers::default() })
     }

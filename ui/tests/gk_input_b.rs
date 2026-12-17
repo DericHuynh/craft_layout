@@ -451,10 +451,11 @@ mod state {
         assert_eq!(input.content(), "!replaced");
     }
 
-    /// GPUI-Kit flips a flag on the state; a craft_ui field's read-only is
-    /// part of how it is built, so the app shows the editable field in its
-    /// place, over the same value: assistive technology hears the change,
-    /// and typing then edits.
+    /// GPUI-Kit flips a flag on the state. A craft_ui field can follow a
+    /// rule in place (`read_only_with`, `gkfix_text.rs`); here the app
+    /// instead shows an editable field where the read-only one was, over
+    /// the same value: assistive technology hears the change, and typing
+    /// then edits.
     #[test]
     fn test_read_only_can_be_lifted() {
         let lift = HostCell::new(false);

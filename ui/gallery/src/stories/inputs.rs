@@ -157,25 +157,27 @@ pub(super) const TEXT_FIELD: Spec = Spec {
 fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(String::new());
     let placeholder = cx.input(String::from("you@example.com"));
+    // Read-only by a rule: the same field locks and unlocks, keeping its
+    // text and caret, with no rebuild.
     let read_only = cx.input(false);
     let affixes = cx.input(false);
     // A text area: the same field, several lines tall.
     let multiline = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[read_only], cx[affixes], cx[multiline]);
-    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(args, move |_, (p, read_only, affixes, multiline)| {
-        let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject);
-        if read_only { field = field.read_only(); }
+    let tab_types = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types]);
+    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(args, move |_, (p, affixes, multiline, tab_types)| {
+        let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).read_only_with(move |cx| cx[read_only]);
         if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
         if multiline { field = field.multiline(4); }
+        if tab_types { field = field.tab_types(); }
         field.into()
     })).into();
     let code = cx.derive(move |cx| {
-        let (p, read_only, affixes, multiline) = args(cx);
-        format!("let email = cx.input(String::new());\nTextInput::new(email).placeholder({}){}{}{}", quoted(&p),
-            if read_only { "\n    .read_only()" } else { "" }, if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
-            if multiline { "\n    .multiline(4)" } else { "" })
+        let (p, affixes, multiline, tab_types) = args(cx);
+        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
+            if multiline { "\n    .multiline(4)" } else { "" }, if tab_types { "\n    .tab_types()" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes)] }
 }
 
 const TEXT_FIELD_CASES: &[Case] = &[
@@ -199,11 +201,17 @@ const TEXT_FIELD_CASES: &[Case] = &[
     ].concat() },
     Case { name: "Read only", steps: || [
         vec![
+            s("click:#Ids::Subject", "Press the field"),
+            s("type:ada", "Type a name").check(C::shows("ada")),
             s("click:#Arg::ReadOnly", "Make it read-only").check(C::checked("#Arg::ReadOnly", true)),
             s("click:#Ids::Subject", "Press the field"),
-            s("type:ada", "Typing changes nothing").check(C::hides("ada")),
+            s("type:xyz", "Typing changes nothing").check(C::shows("ada")).check(C::hides("adaxyz")),
+            s("click:#Arg::ReadOnly", "Unlock it: the same field, its text kept").check(C::checked("#Arg::ReadOnly", false)),
+            s("click:#Ids::Subject", "Press the field"),
+            s("key:End", "To the end"),
+            s("type:!", "It takes edits again").check(C::shows("ada!")),
         ],
-        code_says(&[".read_only()"]),
+        code_says(&["let locked = cx.input(false);", ".read_only_with(move |cx| cx[locked])"]),
     ].concat() },
     Case { name: "Prefix and suffix", steps: || [
         vec![
@@ -222,6 +230,17 @@ const TEXT_FIELD_CASES: &[Case] = &[
             s("type:Second line", "Type another").check(C::contains("#Ids::Subject", "First line\nSecond line")),
         ],
         code_says(&[".multiline(4)"]),
+    ].concat() },
+    Case { name: "Tab types a tab", steps: || [
+        vec![
+            s("click:#Arg::Multiline", "Make it a text area").check(C::checked("#Arg::Multiline", true)),
+            s("click:#Arg::TabTypes", "Let Tab type").check(C::checked("#Arg::TabTypes", true)),
+            s("click:#Ids::Subject", "Press the field"),
+            s("type:name", "Type a word"),
+            s("key:Tab", "Tab types a tab, and the focus stays").check(C::focused("#Ids::Subject")),
+            s("type:value", "Type another").check(C::contains("#Ids::Subject", "name\tvalue")),
+        ],
+        code_says(&[".multiline(4)", ".tab_types()"]),
     ].concat() },
 ];
 
@@ -479,22 +498,31 @@ pub(super) const CALENDAR: Spec = Spec {
 };
 
 fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    use craft_ui::intl::{Date, DateStyle, Weekday};
+    use craft_ui::intl::{Date, DatePart, DateStyle, Weekday};
     // A fixed today, so its tests hold on any day.
     let today = Date::new(2026, 9, 17).unwrap_or_else(|| unreachable!("a date"));
     let sunday = cx.input(0u8);
     let value = cx.input(None::<Date>);
+    // The month shown, kept here: the calendar turns it, and so does the
+    // app's Today button.
+    let shown = cx.input(today);
+    let turns = cx.input(0usize);
     let canvas = rx::column().gap_3().items_start()
         .child(live(move |cx| cx[sunday], move |_, sunday| {
-            Calendar::new(value).today(today).first_day_of_week(if sunday == 1 { Weekday::Sunday } else { Weekday::Monday }).into()
+            Calendar::new(value).today(today).first_day_of_week(if sunday == 1 { Weekday::Sunday } else { Weekday::Monday })
+                .visible_month(shown).on_month_change(move |cx, _| cx[turns] += 1).into()
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match cx[value] {
             Some(day) => M::Picked(craft_ui::intl::date(day, DateStyle::Medium)),
             None => M::NothingPicked,
         })))
+        .child(rx::row().gap_2().items_center()
+            .child(Button::new(M::TodayButton).outline().with_size(craft_ui::components::Size::Small).on_click(move |cx| cx[shown] = today))
+            .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
+                .child(rx::text(move |cx| M::MonthShown(craft_ui::intl::date_part(cx[shown], DatePart::MonthYear), cx[turns])))))
         .into();
     let code = cx.derive(move |cx| format!(
-        "let day = cx.input(None::<Date>);\nCalendar::new(day)\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{})",
+        "let day = cx.input(None::<Date>);\nlet month = cx.input(today);\nCalendar::new(day)\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{})\n    .visible_month(month)\n    .on_month_change(|cx, first| …)",
         if cx[sunday] == 1 { "Sunday" } else { "Monday" },
     ));
     Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday])] }
@@ -502,7 +530,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
 const CALENDAR_CASES: &[Case] = &[
     Case { name: "Pick a day", steps: || vec![
-        see("It opens on today's month").check(C::shows("September 2026")),
+        see("It opens on today's month").check(C::shows("September 2026")).check(C::text("#Ids::Value", "Showing September 2026, turned 0 times")),
         s("click:24", "Pick the 24th").check(C::contains("#Ids::Subject", "24")),
     ] },
     Case { name: "From the keyboard", steps: || vec![
@@ -510,6 +538,15 @@ const CALENDAR_CASES: &[Case] = &[
         s("key:Right", "On a day"),
         s("key:Enter", "Pick it").check(C::contains("#Ids::Subject", "25")),
     ] },
+    Case { name: "The month it shows", steps: || [
+        vec![
+            s("click:@Next", "Turn to the next month").check(C::shows("October 2026")).check(C::text("#Ids::Value", "Showing October 2026, turned 1 times")),
+            s("click:@Next", "And the next").check(C::text("#Ids::Value", "Showing November 2026, turned 2 times")),
+            s("click:Today", "The app turns it back").check(C::shows("September 2026")).check(C::text("#Ids::Value", "Showing September 2026, turned 3 times")),
+            s("click:@Previous", "Back a month").check(C::text("#Ids::Value", "Showing August 2026, turned 4 times")),
+        ],
+        code_says(&[".visible_month(month)", ".on_month_change("]),
+    ].concat() },
     Case { name: "Weeks from Sunday", steps: || [
         vec![s("click:Week from Sunday", "Start the weeks on Sunday").check(C::selected("Week from Sunday"))],
         code_says(&["Weekday::Sunday"]),
@@ -556,6 +593,27 @@ const SELECT_CASES: &[Case] = &[
             s("click:#Ids::Subject", "Open it"),
             s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
             s("click:@Clear", "Clear it").check(C::text("#Ids::Value", "Chosen: nothing")),
+        ],
+        code_says(&[".clearable()"]),
+    ].concat() },
+    Case { name: "Type a letter to choose", steps: || vec![
+        s("click:#Ids::Subject", "Open it"),
+        s("click:Go", "Choose Go; the list closes, the select keeps the focus").check(C::text("#Ids::Value", "Chosen: Go")),
+        s("key:h", "Closed, a letter chooses the option it starts").check(C::text("#Ids::Value", "Chosen: Haskell")).check(C::expanded("Language", false)),
+        s("key:r", "R: Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+        s("key:r", "R again: the next that starts with it").check(C::text("#Ids::Value", "Chosen: Ruby")),
+        s("key:Enter", "Open it").check(C::expanded("Language", true)),
+        s("key:p", "Open, a letter moves to the option it starts"),
+        s("key:Enter", "Enter chooses it").check(C::text("#Ids::Value", "Chosen: Python")),
+    ] },
+    Case { name: "Backspace clears it", steps: || [
+        vec![
+            s("click:#Arg::Clearable", "Let it be cleared").check(C::checked("#Arg::Clearable", true)),
+            s("click:#Ids::Subject", "Open it"),
+            s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("key:Backspace", "Backspace on the select clears it").check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("key:t", "A letter chooses again").check(C::text("#Ids::Value", "Chosen: TypeScript")),
+            s("key:Delete", "And Delete clears it too").check(C::text("#Ids::Value", "Chosen: nothing")),
         ],
         code_says(&[".clearable()"]),
     ].concat() },
@@ -765,21 +823,26 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let selected = cx.input(None::<u8>);
     let confirmed = cx.input(None::<u8>);
     let searchable = cx.input(true);
+    // Several checked: the items, kept here.
+    let several = cx.input(false);
+    let checked = cx.input(alloc::vec::Vec::<u8>::new());
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(move |cx| cx[searchable], move |_, searchable| {
+        .child(live(move |cx| (cx[searchable], cx[several]), move |_, (searchable, several)| {
             let mut list = List::labeled(selected, |_, i: &u8| PRODUCE[*i as usize].clone()).label(M::Produce)
                 .sections(|_| alloc::vec![ListSection::titled(M::Fruit, [0u8, 1, 2]), ListSection::titled(M::Vegetables, [3u8, 4])])
                 .disabled_items(|_, i| *i == 2)
                 .on_confirm(move |cx, i| cx[confirmed] = Some(*i))
                 .id(Ids::Subject).h(px(260.0));
             if searchable { list = list.searchable(); }
+            if several { list = list.checked_items(checked); }
             list.into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[confirmed] { Some(i) => PRODUCE[i as usize].clone(), None => M::NothingConfirmed })))
+        .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
         .into();
-    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i))\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ])\n    .disabled_items(|_, i| *i == 2){}\n    .on_confirm(|cx, i| …)",
-        if cx[searchable] { "\n    .searchable()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable)] }
+    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i))\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ])\n    .disabled_items(|_, i| *i == 2){}{}\n    .on_confirm(|cx, i| …)",
+        if cx[searchable] { "\n    .searchable()" } else { "" }, if cx[several] { "\n    .checked_items(checked)" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(several, Arg::Checkboxes)] }
 }
 
 const LIST_CASES: &[Case] = &[
@@ -798,6 +861,18 @@ const LIST_CASES: &[Case] = &[
         vec![s("click:#Arg::Searchable", "Turn the search off").check(C::checked("#Arg::Searchable", false)).check(C::hides("#Ids::Subject / Part::Search"))],
         code_says(&["List::labeled"]),
     ].concat() },
+    Case { name: "Check several", steps: || [
+        vec![
+            s("click:#Arg::Searchable", "No search, so Space checks").check(C::checked("#Arg::Searchable", false)),
+            s("click:#Arg::Checkboxes", "Check several").check(C::checked("#Arg::Checkboxes", true)).check(C::text("#Ids::Count", "0 checked")),
+            s("click:Apple", "Select Apple"),
+            s("key:Space", "Check it").check(C::text("#Ids::Count", "1 checked")),
+            s("key:Down", "Down to Banana"),
+            s("key:Space", "Check it too").check(C::text("#Ids::Count", "2 checked")),
+            s("key:Space", "Space again unchecks it").check(C::text("#Ids::Count", "1 checked")),
+        ],
+        code_says(&[".checked_items(checked)"]),
+    ].concat() },
 ];
 
 pub(super) const CODE_EDITOR: Spec = Spec {
@@ -813,19 +888,32 @@ const SAMPLES: [(craft_ui::highlight::Language, &str, &str); 4] = [
     (craft_ui::highlight::Language::Plain, "Plain", "Plain text keeps its own color.\nEach line is still numbered."),
 ];
 
+/// The code editor's heights, by the order of the rows control.
+const EDITOR_ROWS: [u32; 2] = [4, 9];
+
 fn code_editor<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let (language, read_only) = (cx.input(0u8), cx.input(false));
+    let (language, read_only, rows) = (cx.input(0u8), cx.input(false), cx.input(1u8));
     let canvas = rx::column().gap_3().w_full().max_w(px(640.0))
-        .child(live(move |cx| (cx[language], cx[read_only]), move |cx, (language, read_only)| {
+        .child(live(move |cx| (cx[language], cx[read_only], cx[rows]), move |cx, (language, read_only, rows)| {
             let (lang, _, sample) = SAMPLES[language as usize];
+            let rows = EDITOR_ROWS[rows as usize];
             let code = cx.input(String::from(sample));
-            let mut editor = CodeEditor::new(code).language(lang).rows(9).label(M::Snippet);
+            // The row at the top, which scrolling writes.
+            let top = cx.input(0usize);
+            let mut editor = CodeEditor::new(code).language(lang).rows(rows).label(M::Snippet).scroll_row(top);
             if read_only { editor = editor.read_only(); }
-            rx::div().id(Ids::Subject).w_full().child(editor).into()
+            rx::column().gap_2().w_full()
+                .child(rx::div().id(Ids::Subject).w_full().child(editor))
+                .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| {
+                    let shown = CodeEditor::visible_rows(&cx[code], cx[top], rows);
+                    M::LinesShown(shown.start + 1, shown.end, cx[code].matches('\n').count() + 1)
+                })))
+                .into()
         }))
         .into();
-    let code = cx.derive(move |cx| format!("CodeEditor::new(code)\n    .label(\"Snippet\")\n    .language(Language::{})\n    .rows(9){}", SAMPLES[cx[language] as usize].1, if cx[read_only] { "\n    .read_only()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![choice(language, Arg::Language, &[M::LangRust, M::LangPython, M::LangJson, M::LangPlain]), bool_arg(read_only, Arg::ReadOnly)] }
+    let code = cx.derive(move |cx| format!("let top = cx.input(0usize);\nCodeEditor::new(code)\n    .label(\"Snippet\")\n    .language(Language::{})\n    .rows({})\n    .scroll_row(top){}\n// Shown: CodeEditor::visible_rows(&code, top, {})",
+        SAMPLES[cx[language] as usize].1, EDITOR_ROWS[cx[rows] as usize], if cx[read_only] { "\n    .read_only()" } else { "" }, EDITOR_ROWS[cx[rows] as usize]));
+    Parts { canvas, code, controls: alloc::vec![choice(language, Arg::Language, &[M::LangRust, M::LangPython, M::LangJson, M::LangPlain]), choice(rows, Arg::Rows, &[M::FourRows, M::NineRows]), bool_arg(read_only, Arg::ReadOnly)] }
 }
 
 const CODE_EDITOR_CASES: &[Case] = &[
@@ -849,6 +937,17 @@ const CODE_EDITOR_CASES: &[Case] = &[
             s("click:JSON", "JSON").check(C::shows("Ln 6, Col 2")),
         ],
         code_says(&[".language(Language::Json)"]),
+    ].concat() },
+    Case { name: "Scrolling shows other lines", steps: || [
+        vec![
+            see("Nine rows show all eight lines").check(C::text("#Ids::Value", "Lines 1 to 8 of 8")),
+            s("click:4 rows", "Four rows tall").check(C::selected("4 rows")),
+            s("click:@Snippet", "Into the code"),
+            s("key:ctrl-Home", "To the start: the top rows").check(C::text("#Ids::Value", "Lines 1 to 4 of 8")),
+            s("key:ctrl-End", "To the end: it scrolls to the caret").check(C::text("#Ids::Value", "Lines 5 to 8 of 8")),
+            s("key:Up", "Up a line stays in view").check(C::text("#Ids::Value", "Lines 5 to 8 of 8")),
+        ],
+        code_says(&[".rows(4)", ".scroll_row(top)"]),
     ].concat() },
     Case { name: "Read only", steps: || [
         vec![

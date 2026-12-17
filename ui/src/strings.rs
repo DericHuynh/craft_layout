@@ -1558,6 +1558,8 @@ pub enum KitMessage {
     #[text("Show options")] ShowOptions,
     /// A spinner's name: something is loading.
     #[text("Loading")] Loading,
+    /// A progress bar's name when its app gives none.
+    #[text("Progress")] Progress,
     /// The mark of a required field, as it is read.
     #[text("required")] Required,
     /// A toast's or a dialog's close button.

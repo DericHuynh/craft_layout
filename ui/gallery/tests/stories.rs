@@ -252,30 +252,64 @@ fn every_component_test_pattern_names_a_test() {
     assert!(covered >= 50, "{covered} stories have component tests");
 }
 
-/// The Component tests card runs a story's tests in the page, marks each,
-/// and steps through one: its actions, each opening the window it left.
+/// The Component tests card runs a story's tests in the page, one a turn
+/// (the page keeps answering), and follows each as the follow-through tests
+/// are: a player shows each action's window, a step at a time, and can be
+/// paused and stopped; a test's listed action opens its window there.
 #[test]
-fn the_component_tests_card_runs_and_replays_a_test() {
+fn the_component_tests_card_runs_and_follows_its_tests() {
     let mut app = WebApp::rx(1280.0, 900.0, gallery);
-    app.frame(0.0);
+    let mut now = 0.0;
+    app.frame(now);
+    let mut wait = |app: &mut WebApp, ms: f64| { app.harness().advance(ms); now += ms; app.frame(now); };
     app.harness().click(Story::Carousel);
-    app.harness().advance(600.0);
-    app.frame(600.0);
-    let n = craft_ui_gallery::component_tests(Story::Carousel).len();
+    wait(&mut app, 600.0);
+    let tests = craft_ui_gallery::component_tests(Story::Carousel);
+    let n = tests.len();
     assert!(app.harness().exists(format!("{n} tests").as_str()), "the card counts the tests");
+    // One test, followed: its first step, then its second.
+    app.harness().click("#Ids::UnitRun(0)");
+    wait(&mut app, 50.0);
+    assert!(app.harness().exists("#UnitIds::Player"), "the player opens");
+    assert!(app.harness().exists("@After step 1"), "on the window its first action left");
+    let steps = |app: &mut WebApp| app.harness().texts().into_iter().find(|t| t.starts_with("Step ")).unwrap_or_default();
+    let first = steps(&mut app);
+    assert!(first.starts_with("Step 1 of "), "{first}");
+    let actions: usize = first.rsplit(' ').next().unwrap().parse().unwrap();
+    if actions > 1 {
+        wait(&mut app, 750.0);
+        let later = steps(&mut app);
+        assert!(!later.starts_with("Step 1 of "), "it moves on by itself: {later}");
+        // Paused, it stays.
+        app.harness().click("#UnitIds::Pause");
+        let held = steps(&mut app);
+        wait(&mut app, 2000.0);
+        assert_eq!(steps(&mut app), held, "paused");
+        app.harness().click("#UnitIds::Resume");
+    }
+    // Run all: every test runs and passes, one a turn, followed.
     app.harness().click("#Ids::UnitRunAll");
-    app.harness().advance(400.0);
-    app.frame(1000.0);
-    assert!(app.harness().exists(format!("{n} of {n} passed").as_str()), "{:?}", app.harness().texts());
-    // The first test's steps, and the window after its first action.
-    app.harness().click(format!("@{}", craft_ui_gallery::component_tests(Story::Carousel)[0].path()).as_str());
-    app.harness().advance(400.0);
-    app.frame(1400.0);
+    let passed = format!("{n} of {n} passed");
+    for _ in 0..400 {
+        if app.harness().exists(passed.as_str()) && !app.harness().exists("#UnitIds::Pause") { break; }
+        wait(&mut app, 250.0);
+    }
+    assert!(app.harness().exists(passed.as_str()), "{:?}", app.harness().texts());
+    // A test's listed action opens its window in the player (Run opened
+    // the first test's list; its name folds and unfolds it).
     assert!(app.harness().exists("#Ids::UnitStep(0, 0)"), "its actions are listed");
+    app.harness().click(format!("@{}", tests[0].path()).as_str());
+    wait(&mut app, 100.0);
+    assert!(!app.harness().exists("#Ids::UnitStep(0, 0)"), "folded");
+    app.harness().click(format!("@{}", tests[0].path()).as_str());
+    wait(&mut app, 100.0);
     app.harness().click("#Ids::UnitStep(0, 0)");
-    app.harness().advance(400.0);
-    app.frame(1800.0);
-    assert!(app.harness().exists("@After step 1"), "the window it left shows");
+    wait(&mut app, 100.0);
+    assert!(app.harness().exists("@After step 1") && app.harness().exists("Test 1 of {n}".replace("{n}", &n.to_string()).as_str()), "the window it left shows");
+    // Closed, the player goes.
+    app.harness().click("#UnitIds::Close");
+    wait(&mut app, 100.0);
+    assert!(!app.harness().exists("#UnitIds::Player"));
 }
 
 /// Parity with GPUI-Kit (`gpuikit/src/elements.rs`): each of its public
@@ -308,4 +342,25 @@ fn every_gpuikit_element_has_a_story_with_cases_and_tests() {
         if cases == 0 || tests == 0 { missing.push(format!("{module} → {story:?}: {cases} cases, {tests} unit tests")); }
     }
     assert!(missing.is_empty(), "GPUI-Kit elements without a tested story:\n{}", missing.join("\n"));
+}
+
+/// The Table story: a click selects a row and anchors a run; a
+/// Shift-click checks the rows from it to the one clicked (the story's
+/// cases do the same with Shift and the arrows).
+#[test]
+fn a_shift_click_checks_a_run_of_table_rows() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.check_frames();
+    app.frame(0.0);
+    app.harness().click(Story::Table);
+    app.harness().advance(400.0);
+    app.frame(400.0);
+    assert_eq!(app.harness().text("#Ids::Subject"), "0 checked");
+    app.harness().click("Pro");
+    app.harness().click_with("Enterprise", craft_ui::events::Modifiers { shift: true, ..Default::default() });
+    app.frame(800.0);
+    assert_eq!(app.harness().text("#Ids::Subject"), "3 checked", "Pro, Team and Enterprise");
+    app.harness().click_with("Hobby", craft_ui::events::Modifiers { shift: true, ..Default::default() });
+    app.frame(1200.0);
+    assert_eq!(app.harness().text("#Ids::Subject"), "2 checked", "the run from Pro back to Hobby, in place of the last");
 }

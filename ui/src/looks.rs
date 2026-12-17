@@ -44,12 +44,14 @@ impl Recipe<Button> for Kit {
         let padding = if o.compact || o.icon_only { 4.0 } else { o.size.padding_x() };
         let height = o.size.height();
         let (variant, outline) = (o.variant, o.outline);
+        // The gap and corners are the size's (`ControlMetrics`): 6 and 6
+        // at the default size, as the theme's radius.
         look.flex_row().items_center()
             .justify_center()
-            .gap_1p5()
+            .gap(crate::style::Axes::BOTH, px(o.size.gap()))
             .h(px(height))
             .px(px(padding))
-            .rounded_theme()
+            .rounded(px(o.size.radius()))
             .text_size(px(text_size))
             .line_height(px(leading))
             .font_medium()

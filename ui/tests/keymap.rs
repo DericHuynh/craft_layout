@@ -205,3 +205,58 @@ fn rebinding_the_arrows_moves_through_a_menu() {
     assert_eq!(focused(&app).as_deref(), Some("Two"), "j moves down, as Down did");
     keymap::reset();
 }
+
+/// A keymap file's context section, by action name: the subtree that is
+/// the context binds its keys (`Element::keymap`), and the shortcut shown
+/// for an action comes from the context's section ahead of the app's
+/// keymap (`ContextKeymap::shortcut_for`, `shortcut_named`), so a menu
+/// item shows the key that runs it there (`MenuItem::shortcut`).
+#[test]
+fn a_context_section_binds_its_subtree_and_names_its_shortcuts() {
+    use craft_ui::keymap::{KeymapFile, KeymapSection};
+    use craft_ui::rx::components::MenuItem;
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Doc { Save, Close }
+    impl Action for Doc {}
+    keymap::reset();
+    keymap::register("Save", Doc::Save);
+    keymap::register("Close", Doc::Close);
+    let mut file = KeymapFile::new();
+    file.add(KeymapSection::new([("f4", "Save"), ("f8", "Close")]));
+    file.add(KeymapSection::with_context("Editor", [("f6", "Save")]));
+    keymap::load(&file).unwrap();
+    let editor = file.context(Some("Editor")).unwrap();
+    assert_eq!(editor.name(), Some("Editor"));
+    assert_eq!(editor.shortcut_for(Doc::Save), Some(shortcut!("f6")), "the context's own binding");
+    assert_eq!(editor.shortcut_named("Save"), Some(shortcut!("f6")), "found by the action's name");
+    assert_eq!(editor.shortcut_named("Close"), Some(shortcut!("f8")), "else the app's keymap's");
+    assert_eq!(keymap::shortcut_named("Save"), Some(shortcut!("f4")), "outside the context, the app's");
+    assert_eq!(editor.shortcut_named("Nothing"), None);
+    let mut broken = KeymapFile::new();
+    broken.add(KeymapSection::with_context("Editor", [("f6", "Nothing")]));
+    assert!(broken.context(Some("Editor")).is_err(), "an unknown name is an error, as loading gives");
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let l = log.clone();
+    let mut app = Harness::rx(400.0, 300.0, move |_| {
+        let a = l.clone();
+        let keys = file.context(Some("Editor")).unwrap();
+        let hint = keys.shortcut_for(Doc::Save);
+        column()
+            .on(Doc::Save, move |_, _| a.borrow_mut().push("save"))
+            .child(column().keymap(&keys).child(Button::new(Text::untranslated("Editor")))
+                .child(DropdownMenu::new().trigger(Button::new(Text::untranslated("File")))
+                    .menu(move |menu| menu.entry(MenuItem::new(Text::untranslated("Save")).shortcut(hint)))))
+            .child(Button::new(Text::untranslated("Outside")))
+            .into()
+    });
+    app.click("Editor");
+    app.press(Key::F(6));
+    app.click("Outside");
+    app.press(Key::F(6));
+    app.press(Key::F(4));
+    assert_eq!(*log.borrow(), ["save", "save"], "F6 saves inside the context only; F4 everywhere");
+    app.click("File");
+    assert!(app.exists("F6"), "the menu shows the context's key");
+    keymap::reset();
+}

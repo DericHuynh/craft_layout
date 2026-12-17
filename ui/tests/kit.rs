@@ -2709,6 +2709,31 @@ mod combobox {
         assert!(!open(&app));
         assert_eq!(focused(&app).as_deref(), Some("Select frameworks"));
     }
+
+    /// The text combobox's field leaves Up and Down to its list: arrowing
+    /// moves the highlight and the caret stays where it was (a single-line
+    /// field alone would move it to its start or end).
+    #[test]
+    fn arrowing_the_list_leaves_the_caret_where_it_was() {
+        let mut app = Harness::rx(500.0, 400.0, move |cx| {
+            let value = cx.input(None::<&'static str>);
+            let text = cx.input(String::new());
+            column().p_4().gap_2()
+                .child(Combobox::new(value).id(Ids::Fruit).items(FRAMEWORKS.to_vec()).text(text).accessibility_label(Text::untranslated("Framework")))
+                .child(craft_ui::rx::text(move |cx| Text::data(cx[text].clone())).id(Ids::Value))
+                .into()
+        });
+        app.click(Ids::Fruit);
+        app.type_text("a");
+        app.press(Key::Left);
+        let highlighted = |app: &Harness| app.accessibility().into_iter().find(|n| n.role == Role::Option && n.selected == Some(true)).map(|n| n.name);
+        let first = highlighted(&app);
+        app.press(Key::Down);
+        assert_ne!(highlighted(&app), first, "Down moves the list's highlight");
+        app.press(Key::Up);
+        app.type_text("x");
+        assert_eq!(shown(&app), "xa", "the caret stayed before the letter while the list was arrowed");
+    }
 }
 
 mod command {

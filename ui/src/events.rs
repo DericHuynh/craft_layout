@@ -492,6 +492,11 @@ crate::local::window_local! {
 }
 
 crate::local::window_local! {
+    // The button of the held press.
+    static PRESS_BUTTON: Cell<MouseButton> = Cell::new(MouseButton::Left);
+}
+
+crate::local::window_local! {
     // The held press became a drag (`rx::Drag`, past `DRAG_SLOP`): its
     // release clicks nothing.
     static DRAGGED: Cell<bool> = Cell::new(false);
@@ -507,6 +512,25 @@ pub(crate) fn press_dragged() { DRAGGED.with(|d| d.set(true)); }
 /// its trigger does not open it again.
 pub fn current_press() -> Option<u64> {
     HELD.with(Cell::get).then(|| PRESS.with(Cell::get))
+}
+
+/// The button of the press being held; `None` between presses.
+pub fn held_button() -> Option<MouseButton> {
+    HELD.with(Cell::get).then(|| PRESS_BUTTON.with(Cell::get))
+}
+
+/// The pointer moved to `(x, y)` with a button `held` or not, as a real
+/// device reports a move. A move with no button held while a press is
+/// still held is the release the window never saw (the button let go
+/// outside the window): the press is released at `(x, y)` first, which
+/// ends its drag without a click elsewhere, and then the pointer moves.
+pub fn pointer_move_held(x: f32, y: f32, held: bool, modifiers: Modifiers) {
+    if !held {
+        if let Some(button) = held_button() {
+            pointer_up(x, y, button, modifiers);
+        }
+    }
+    pointer_move(x, y, modifiers);
 }
 
 /// The pointer moved to `(x, y)`.
@@ -604,6 +628,7 @@ pub fn pointer_leave() {
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     PRESS.with(|press| press.set(press.get().wrapping_add(1)));
     HELD.with(|held| held.set(true));
+    PRESS_BUTTON.with(|b| b.set(button));
     DRAGGED.with(|d| d.set(false));
     settle();
     let Some(hit) = graph::with(|graph| graph.hit(x, y)) else { return };

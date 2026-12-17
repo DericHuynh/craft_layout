@@ -22,7 +22,7 @@ struct Host {
     updates: Vec<i32>,
 }
 
-crate::local::window_local! {
+crate::local::ui_local! {
     static HOST: RefCell<Host> = RefCell::new(Host::default());
 }
 
@@ -77,13 +77,15 @@ pub fn pixel_scale(scale: f32) {
     with_app(|app| app.set_pixel_scale(scale));
 }
 
-/// `kind`: 0 move, 1 down, 2 up.
+/// `kind`: 0 move, 1 down, 2 up, 3 leave, 4 move with no button held
+/// (which releases a press the window never saw end).
 pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) {
     let (button, modifiers) = (button(button_code), modifiers(modifier_bits));
     with_app(|app| match kind {
         0 => app.pointer_move(x, y, modifiers),
         1 => app.pointer_down(x, y, button, modifiers),
         3 => app.pointer_leave(),
+        4 => app.pointer_move_held(x, y, false, modifiers),
         _ => app.pointer_up(x, y, button, modifiers),
     });
 }

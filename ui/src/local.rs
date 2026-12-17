@@ -92,6 +92,14 @@ impl<T: Exchange> WindowKey<T> {
     pub(crate) const fn new(store: &'static Store<Pair<T>>, init: fn() -> T) -> Self { WindowKey { store, init, app: false } }
     pub(crate) const fn app(store: &'static Store<Pair<T>>, init: fn() -> T) -> Self { WindowKey { store, init, app: true } }
 
+    /// As [`with`](Self::with), but `None` once the thread's statics are
+    /// torn down (a value dropped as the thread ends).
+    pub(crate) fn try_with<R>(&'static self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        #[cfg(feature = "std")]
+        if self.store.try_with(|_| ()).is_err() { return None; }
+        Some(self.with(f))
+    }
+
     /// Call `f` with the current window's value.
     #[inline(always)]
     pub(crate) fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {

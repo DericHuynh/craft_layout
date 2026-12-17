@@ -467,8 +467,7 @@ pub fn reset() {
 /// The shortcut `action` is bound to most recently: what menus and
 /// tooltips display.
 pub fn shortcut_for(action: impl Action) -> Option<Shortcut> {
-    let action = intern(&action);
-    KEYMAP.with(|keymap| keymap.borrow().bindings.iter().rev().find(|(_, bound)| *bound == action).map(|(shortcut, _)| *shortcut))
+    shortcut_of(intern(&action))
 }
 
 /// The actions bound to a key press, newest binding first.
@@ -662,6 +661,69 @@ impl KeymapFile {
     }
 }
 
+impl KeymapFile {
+    /// The keymaps for `context` (`None`: those that apply everywhere),
+    /// resolved: each shortcut parsed and each action found by its
+    /// registered name ([`register`]). Bind them on the subtree that is
+    /// the context with [`Element::keymap`](crate::rx::Element::keymap),
+    /// and show them with [`ContextKeymap::shortcut_for`]. An error if a
+    /// shortcut or a name is wrong, as [`load`] gives.
+    pub fn context(&self, context: Option<&str>) -> Result<ContextKeymap, KeymapFileError> {
+        let mut bindings = Vec::new();
+        for keymap in self.keymaps.iter().filter(|keymap| keymap.context.as_deref() == context) {
+            for (text, name) in &keymap.bindings {
+                let shortcut = Shortcut::parse(text).map_err(|why| KeymapFileError::Shortcut(text.clone(), why))?;
+                let action = action_named(name).ok_or_else(|| KeymapFileError::UnknownAction(name.clone()))?;
+                bindings.push((shortcut, action));
+            }
+        }
+        Ok(ContextKeymap { context: context.map(String::from), bindings })
+    }
+}
+
+/// A context's keymaps from a [`KeymapFile`], resolved
+/// ([`KeymapFile::context`]): what a subtree binds
+/// ([`Element::keymap`](crate::rx::Element::keymap)) and what its menus
+/// and hints show for an action.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContextKeymap {
+    context: Option<String>,
+    bindings: Vec<(Shortcut, NameId)>,
+}
+
+impl ContextKeymap {
+    /// The context (`None`: everywhere).
+    pub fn name(&self) -> Option<&str> { self.context.as_deref() }
+
+    /// The shortcut that runs `action` in this context: its own newest
+    /// binding of it, else the app's keymap's ([`shortcut_for`]), as a
+    /// key press inside the context finds them.
+    pub fn shortcut_for(&self, action: impl Action) -> Option<Shortcut> {
+        let id = intern(&action);
+        self.bindings.iter().rev().find(|(_, bound)| *bound == id).map(|(shortcut, _)| *shortcut).or_else(|| shortcut_for(action))
+    }
+
+    /// [`shortcut_for`](Self::shortcut_for) the action registered as
+    /// `name` ([`register`]); `None` when no action has that name.
+    pub fn shortcut_named(&self, name: &str) -> Option<Shortcut> {
+        let id = action_named(name)?;
+        self.bindings.iter().rev().find(|(_, bound)| *bound == id).map(|(shortcut, _)| *shortcut).or_else(|| shortcut_of(id))
+    }
+
+    /// Its bindings, oldest first.
+    pub(crate) fn bindings(&self) -> &[(Shortcut, NameId)] { &self.bindings }
+}
+
+/// The shortcut the action registered as `name` ([`register`]) is bound
+/// to most recently in the app's keymap, as [`shortcut_for`].
+pub fn shortcut_named(name: &str) -> Option<Shortcut> {
+    shortcut_of(action_named(name)?)
+}
+
+fn shortcut_of(action: NameId) -> Option<Shortcut> {
+    KEYMAP.with(|keymap| keymap.borrow().bindings.iter().rev().find(|(_, bound)| *bound == action).map(|(shortcut, _)| *shortcut))
+}
+
 crate::local::app_local! {
     // Action names for keymap files, newest last.
     static NAMES: RefCell<Vec<(String, NameId)>> = RefCell::new(Vec::new());
@@ -705,8 +767,7 @@ const KIT_NAMES: [(&str, KitAction); 10] = [
 /// order: each action by its registered name ([`register`]). Nothing is
 /// bound if a shortcut or a name is wrong. A keymap with a context is for
 /// the subtree that is that context: craft_ui binds a subtree's keys on
-/// the subtree (`Element::shortcut`), which reads them from
-/// [`KeymapFile::bindings`].
+/// the subtree ([`KeymapFile::context`], `Element::keymap`).
 pub fn load(file: &KeymapFile) -> Result<(), KeymapFileError> {
     let mut bound = Vec::new();
     for keymap in file.keymaps.iter().filter(|keymap| keymap.context.is_none()) {

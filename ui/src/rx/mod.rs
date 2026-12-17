@@ -145,8 +145,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use alloc::rc::Rc;
-use core::ptr::NonNull;
-use craft_planes::{Cx, Fresh, Local, Now};
+use craft_planes::{Cx, Fresh, Local};
 /// `Model` is the trait and its derive: `#[derive(Model)]` on a struct.
 pub use craft_planes::{Lens, Model, lens};
 

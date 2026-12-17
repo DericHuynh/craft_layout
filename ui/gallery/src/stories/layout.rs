@@ -147,13 +147,30 @@ pub(super) const CONTROL_SIZES: Spec = Spec {
 
 const SIZES: [Size; 4] = [Size::XSmall, Size::Small, Size::Medium, Size::Large];
 
+/// A roomier control scale than the kit's: every size taller by 8 pixels
+/// and padded by 4 more each side.
+fn roomy() -> craft_ui::theme::ControlScale {
+    let mut scale = craft_ui::theme::ControlScale::default();
+    for size in SIZES {
+        let m = scale.metrics_mut(size);
+        m.height += 8.0;
+        m.padding_x += 4.0;
+    }
+    scale
+}
+
 fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let size = cx.input(2u8);
+    // 0: the kit's control scale; 1: a roomier one, through the theme.
+    let scale = cx.input(0u8);
     let (agree, wifi, bold, plan, tab, level) = (cx.input(false), cx.input(true), cx.input(0u8), cx.input(Some(0u8)), cx.input(0u8), cx.input(40.0f32));
     let name = cx.input(String::new());
     // Every control unsized: the row's size reaches them all.
-    let canvas = rx::div().w_full().id(Ids::Subject).child(live(move |cx| cx[size], move |_, size| {
-        env::provide(env::ControlSize, Some(SIZES[size as usize]), move |_| rx::row().gap_2().flex_wrap().items_center()
+    let canvas = rx::div().w_full().id(Ids::Subject).child(live(move |cx| (cx[size], cx[scale]), move |_, (size, scale)| {
+        env::provide_rule(env::Theme, move |cx| {
+            let theme = env::get(cx, env::Theme);
+            if scale == 1 { alloc::rc::Rc::new((*theme).clone().with_controls(roomy())) } else { theme }
+        }, move |_| env::provide(env::ControlSize, Some(SIZES[size as usize]), move |_| rx::row().gap_2().flex_wrap().items_center()
             .child(Button::new(M::Upgrade).primary())
             .child(Tag::new(M::ProPlan).primary())
             .child(Kbd::combo([Text::data(String::from("Ctrl")), Text::data(String::from("K"))]))
@@ -163,12 +180,13 @@ fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(RadioGroup::new(plan).horizontal().option(0, M::Free).option(1, M::TeamPlan))
             .child(TabBar::new(tab).tab(0u8, M::Overview).tab(1, M::Activity).segmented())
             .child(TextInput::new(name).placeholder(M::SayAName).w(px(160.0)))
-            .child(rx::div().w(px(140.0)).child(Slider::new(level).accessibility_label(M::ArgValue))))
+            .child(rx::div().w(px(140.0)).child(Slider::new(level).accessibility_label(M::ArgValue)))))
     })).into();
     let code = cx.derive(move |cx| format!(
-        "env::provide(env::ControlSize, Some(Size::{:?}), |_| row()\n    .child(Button::new(\"Upgrade\"))\n    .child(Checkbox::new(agree))\n    .child(TextInput::new(name))\n    // .with_size(..) on one control wins\n)",
+        "{}env::provide(env::ControlSize, Some(Size::{:?}), |_| row()\n    .child(Button::new(\"Upgrade\"))\n    .child(Checkbox::new(agree))\n    .child(TextInput::new(name))\n    // .with_size(..) on one control wins\n)",
+        if cx[scale] == 1 { "// Every size taller and wider, through the theme:\n// theme.with_controls(roomy_scale)\n" } else { "" },
         SIZES[cx[size] as usize]));
-    Parts { canvas, code, controls: alloc::vec![choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium, M::Large])] }
+    Parts { canvas, code, controls: alloc::vec![choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium, M::Large]), choice(scale, Arg::Scale, &[M::KitScale, M::RoomyScale])] }
 }
 
 const CONTROL_SIZES_CASES: &[Case] = &[
@@ -186,6 +204,14 @@ const CONTROL_SIZES_CASES: &[Case] = &[
         s("click:Italic", "Choose in the group").check(C::selected("Italic")),
         s("click:Activity", "Choose a tab").check(C::selected("Activity")),
     ] },
+    Case { name: "A roomier scale", steps: || [
+        vec![
+            see("The kit's scale").check(C::selected("Kit")),
+            s("click:Roomy", "Every size taller and wider, through the theme").check(C::selected("Roomy")),
+            s("click:I agree to the terms", "Its controls still work").check(C::checked("I agree to the terms", true)),
+        ],
+        code_says(&["with_controls"]),
+    ].concat() },
 ];
 
 pub(super) const ACCORDION: Spec = Spec {
@@ -285,28 +311,41 @@ pub(super) const RESIZABLE: Spec = Spec {
     parts: resizable, cases: RESIZABLE_CASES,
 };
 
+/// The resizable story's sizes, by the order of the size control.
+const RESIZABLE_SIZES: [Size; 3] = [Size::XSmall, Size::Small, Size::Medium];
+
 fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let vertical = cx.input(false);
     let resized = cx.input(0usize);
+    let navigator = cx.input(112.0f32);
+    // The handle's name: the group's label, else the kit's.
+    let label = cx.input(String::new());
+    let size = cx.input(2u8);
     // At least room for the navigator a step wider and the editor at its
     // default minimum (three control heights), beside the handle.
     let canvas = rx::column().gap_3().w_full().min_w(px(272.0)).max_w(px(480.0))
-        .child(live(move |cx| cx[vertical], move |_, vertical| {
-            let group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
+        .child(live(move |cx| (cx[vertical], cx[label].clone(), cx[size]), move |_, (vertical, label, size)| {
+            let mut group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
+            if !label.is_empty() { group = group.label(Text::data(label)); }
             // Stacked, the group is taller: each panel keeps room for the
             // other's default minimum (three control heights).
             rx::div().id(Ids::Subject).w_full().h(px(if vertical { 280.0 } else { 200.0 })).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-                .child(group
+                .child(group.with_size(RESIZABLE_SIZES[size as usize])
                     .panel(ResizablePanel::new(pane(M::Navigator)).size(px(112.0)).range(80.0, 240.0))
                     .panel(ResizablePanel::new(pane(M::Editor)))
-                    .on_resize(move |cx, _| cx[resized] += 1))
+                    .on_resize(move |cx, sizes| { cx[resized] += 1; cx[navigator] = sizes[0]; }))
                 .into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::Resizes(cx[resized]))))
+        .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::NavigatorWidth(cx[navigator].round() as u32))))
         .into();
-    let code = cx.derive(move |cx| format!("Resizable::{}()\n    .panel(ResizablePanel::new(navigator).size(px(112.0)).range(80.0, 240.0))\n    .panel(ResizablePanel::new(editor))\n    .on_resize(|cx, sizes| …)",
-        if cx[vertical] { "vertical" } else { "horizontal" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical)] }
+    let code = cx.derive(move |cx| {
+        let mut s = format!("Resizable::{}()", if cx[vertical] { "vertical" } else { "horizontal" });
+        if !cx[label].is_empty() { s += &format!("\n    .label({})", quoted(&cx[label])); }
+        s += &format!("\n    .with_size(Size::{:?})", RESIZABLE_SIZES[cx[size] as usize]);
+        s + "\n    .panel(ResizablePanel::new(navigator).size(px(112.0)).range(80.0, 240.0))\n    .panel(ResizablePanel::new(editor))\n    .on_resize(|cx, sizes| …)"
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), text_arg(label, Arg::Label), choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium])] }
 }
 
 /// A resizable story's panel: its name, centered.
@@ -328,6 +367,28 @@ const RESIZABLE_CASES: &[Case] = &[
             s("key:Down", "Down moves it").check(C::text("#Ids::Value", "Resized 1 times")),
         ],
         code_says(&["Resizable::vertical()"]),
+    ].concat() },
+    Case { name: "An arrow moves it a control's height", steps: || [
+        vec![
+            s("click:@Resize", "Take the handle"),
+            s("key:Right", "Medium: 32 pixels a step").check(C::text("#Ids::Count", "Navigator 144 px wide")),
+            s("click:Small", "Small controls").check(C::selected("Small")),
+            s("click:@Resize", "Take the handle"),
+            s("key:Right", "Small: 24 pixels a step").check(C::text("#Ids::Count", "Navigator 136 px wide")),
+            s("click:Extra small", "Extra small controls").check(C::selected("Extra small")),
+            s("click:@Resize", "Take the handle"),
+            s("key:Right", "Extra small: 20 pixels a step").check(C::text("#Ids::Count", "Navigator 132 px wide")),
+        ],
+        code_says(&[".with_size(Size::XSmall)"]),
+    ].concat() },
+    Case { name: "Name the handle", steps: || [
+        vec![
+            s("click:#Arg::Label", "Into the label"),
+            s("type:Navigator width", "Name the group").check(C::shows("@Navigator width")).check(C::hides("@Resize")),
+            s("click:@Navigator width", "The handle has its name"),
+            s("key:Right", "And still moves").check(C::text("#Ids::Value", "Resized 1 times")),
+        ],
+        code_says(&[".label(\"Navigator width\")"]),
     ].concat() },
 ];
 

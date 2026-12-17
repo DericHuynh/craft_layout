@@ -310,7 +310,9 @@ impl<'b> From<Progress<'b>> for View<'b> {
                     let s = match variant { ProgressVariant::Default => s, ProgressVariant::Success => s.bg(c.success), ProgressVariant::Warning => s.bg(c.warning), ProgressVariant::Danger => s.bg(c.danger) };
                     match cx[value] { Some(v) => s.w(crate::style::relative(share(v))), None => s.w(crate::style::relative(1.0 / 3.0)) }
                 }));
-            if let Some(label) = label { bar = bar.aria_label(label.clone()); }
+            // Named by its label, else the kit's "Progress": never a
+            // quantity of nothing (`Rule::ProgressBarName`).
+            bar = bar.aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Progress.into()));
             bar.take_app_style(&style);
             bar.id = id;
             bar

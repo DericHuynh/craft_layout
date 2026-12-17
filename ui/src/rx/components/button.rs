@@ -151,7 +151,9 @@ impl<'b> From<Button<'b>> for View<'b> {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
             let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
-            let look: Look = kit::<crate::looks::Button>(&options);
+            // Made again where its style is computed if the theme's
+            // control metrics change after it is built.
+            let (look, make_look) = crate::recipe::ambient_look_maker::<crate::looks::Button>(&options);
             let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
             // The states, shared by the style, assistive technology and the
             // click. Loading counts as disabled.
@@ -162,6 +164,7 @@ impl<'b> From<Button<'b>> for View<'b> {
                 .role(Role::Button)
                 .focusable()
                 .look(&look)
+                .live_look(make_look, &style)
                 .style_with(move |cx, s| {
                     let mut s = s;
                     if off(cx) { s.refine(&when_disabled) }

@@ -280,3 +280,14 @@ fn a_row_announces_its_place_in_the_set() {
     let app = one!(rx::column().child(rx::button().aria_label(t("A")).size_8()).child(rx::button().aria_label(t("B")).size_8()));
     assert!(nodes(&app, Role::Button).iter().all(|n| n.pos_in_set.is_none()));
 }
+
+/// A kit `Progress` with no label is named "Progress" by the kit, so the
+/// audit's progress-bar rule finds nothing; its label, given, names it.
+#[test]
+fn a_kit_progress_bar_is_never_unnamed() {
+    let app = one!(Progress::new(|_| 40.0));
+    assert_eq!(node(&app, Role::ProgressBar).name, "Progress");
+    assert_eq!(findings(&app, Rule::ProgressBarName), 0, "{:?}", app.audit());
+    let app = one!(Progress::new(|_| 40.0).label(t("Upload")));
+    assert_eq!(node(&app, Role::ProgressBar).name, "Upload", "the label overrides the default");
+}

@@ -356,6 +356,9 @@ impl Default for MarginValue {
 /// and text alignment trade places, arrows and chevrons point the other
 /// way, and text runs right to left (its bidirectional base level). A
 /// layout rule (`LayoutDefaults::dir`), so it inherits as the others do.
+///
+/// [`Dir::Auto`] leaves the layout's direction as inherited and lets each
+/// paragraph of text choose its own ([`LayoutDefaults::dir_auto`]).
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Dir {
@@ -364,6 +367,17 @@ pub enum Dir {
     Ltr,
     /// Right to left.
     Rtl,
+    /// Each paragraph of text (its lines between hard breaks, `\n`) runs
+    /// the way its first strong character says, as HTML's `dir="auto"`
+    /// does for a whole element and CSS's `unicode-bidi: plaintext` per
+    /// paragraph ([`crate::intl::line_direction`]): Hebrew or Arabic first
+    /// runs right to left and starts at the right, Latin first left to
+    /// right. A paragraph with nothing strong (an empty line) takes the one
+    /// before it's direction; the first, the inherited direction. Text
+    /// alignment's start and end follow each paragraph's direction. The
+    /// layout (rows, padding, insets) keeps the inherited direction. Given
+    /// to an element, an explicit `Ltr` or `Rtl` further in turns it off.
+    Auto,
 }
 
 /// Where lines of text sit in their box.
@@ -975,8 +989,17 @@ pub struct LayoutDefaults {
     /// given on the axes it scrolls, so its content scrolls instead of
     /// growing it (CSS needs `min-h-0` for this).
     pub scroll_containers_shrink: bool,
-    /// Which way rows and text run (`Dir`).
+    /// Which way rows and text run (`Dir`). `Auto` here acts as
+    /// `.dir(Dir::Auto)` does: where the rules enter (a window's
+    /// `env::set(env::Layout, ..)`, a scope's `env::provide(env::Layout, ..)`,
+    /// a `LayoutEdit` made from them) it becomes the direction around it
+    /// (left to right for a window) with [`dir_auto`](Self::dir_auto) set,
+    /// so laid-out rules hold `Ltr` or `Rtl`.
     pub dir: Dir,
+    /// Text paragraphs choose their own direction by their first strong
+    /// character, `dir` standing for those with none ([`Dir::Auto`]).
+    /// Set by `Dir::Auto`, cleared by an explicit `Ltr` or `Rtl`.
+    pub dir_auto: bool,
 }
 
 pub(crate) use crate::inherit::{Inherit, Lookup, Terminal};
@@ -1000,8 +1023,11 @@ pub struct LayoutEdit {
     pub min_content_inherits: Option<bool>,
     /// Replaces `LayoutDefaults::scroll_containers_shrink`.
     pub scroll_containers_shrink: Option<bool>,
-    /// Replaces `LayoutDefaults::dir`.
+    /// Replaces `LayoutDefaults::dir` (`Dir::Auto` leaves it, and sets
+    /// `dir_auto`).
     pub dir: Option<Dir>,
+    /// Replaces `LayoutDefaults::dir_auto`.
+    pub dir_auto: Option<bool>,
     /// How the element inherits (and, passing down, its descendants).
     pub inherit: Option<Inherit<LayoutDefaults>>,
     /// Whether the element offers its rules to `Lookup::Parent` and
@@ -1014,7 +1040,7 @@ impl LayoutEdit {
     pub const fn new() -> Self {
         Self {
             row_items: None, row_items_keep_content: None, column_items: None, stretch_in_fitted_parent: None, min_content_inherits: None,
-            scroll_containers_shrink: None, dir: None, inherit: None, offers: None,
+            scroll_containers_shrink: None, dir: None, dir_auto: None, inherit: None, offers: None,
         }
     }
     /// How row items shrink.
@@ -1029,8 +1055,16 @@ impl LayoutEdit {
     pub const fn min_content_inherits(mut self, on: bool) -> Self { self.min_content_inherits = Some(on); self }
     /// Whether scroll containers shrink on the axes they scroll.
     pub const fn scroll_containers_shrink(mut self, on: bool) -> Self { self.scroll_containers_shrink = Some(on); self }
-    /// Which way rows and text run.
-    pub const fn dir(mut self, dir: Dir) -> Self { self.dir = Some(dir); self }
+    /// Which way rows and text run: `Ltr` or `Rtl` sets the direction (and
+    /// turns `Auto` off); `Auto` keeps the inherited direction and lets
+    /// each paragraph of text choose its own.
+    pub const fn dir(mut self, dir: Dir) -> Self {
+        match dir {
+            Dir::Auto => self.dir_auto = Some(true),
+            dir => { self.dir = Some(dir); self.dir_auto = Some(false); }
+        }
+        self
+    }
     /// How the element gets its starting rules.
     pub const fn inherit(mut self, inherit: Inherit<LayoutDefaults>) -> Self { self.inherit = Some(inherit); self }
     /// Whether the element offers its rules to descendants that look them up.
@@ -1045,7 +1079,8 @@ impl LayoutEdit {
             stretch_in_fitted_parent: self.stretch_in_fitted_parent.unwrap_or(rules.stretch_in_fitted_parent),
             min_content_inherits: self.min_content_inherits.unwrap_or(rules.min_content_inherits),
             scroll_containers_shrink: self.scroll_containers_shrink.unwrap_or(rules.scroll_containers_shrink),
-            dir: self.dir.unwrap_or(rules.dir),
+            dir: match self.dir { Some(Dir::Auto) | None => rules.dir, Some(dir) => dir },
+            dir_auto: self.dir_auto.or(match self.dir { Some(Dir::Auto) => Some(true), _ => None }).unwrap_or(rules.dir_auto),
         }
     }
 
@@ -1059,6 +1094,7 @@ impl LayoutEdit {
             min_content_inherits: later.min_content_inherits.or(self.min_content_inherits),
             scroll_containers_shrink: later.scroll_containers_shrink.or(self.scroll_containers_shrink),
             dir: later.dir.or(self.dir),
+            dir_auto: later.dir_auto.or(self.dir_auto),
             inherit: later.inherit.or(self.inherit),
             offers: later.offers.or(self.offers),
         }
@@ -1075,7 +1111,9 @@ impl From<LayoutDefaults> for LayoutEdit {
             stretch_in_fitted_parent: Some(rules.stretch_in_fitted_parent),
             min_content_inherits: Some(rules.min_content_inherits),
             scroll_containers_shrink: Some(rules.scroll_containers_shrink),
+            // `Auto` keeps the direction the edit is applied over.
             dir: Some(rules.dir),
+            dir_auto: Some(rules.dir_auto || rules.dir == Dir::Auto),
             inherit: None,
             offers: None,
         }
@@ -1108,6 +1146,7 @@ impl LayoutDefaults {
         min_content_inherits: true,
         scroll_containers_shrink: true,
         dir: Dir::Ltr,
+        dir_auto: false,
     };
 
     /// No implicit rule: items keep their size, stretched children are plain
@@ -1121,7 +1160,21 @@ impl LayoutDefaults {
         min_content_inherits: false,
         scroll_containers_shrink: false,
         dir: Dir::Ltr,
+        dir_auto: false,
     };
+}
+
+impl LayoutDefaults {
+    /// These rules with `dir: Auto` made what it means: the direction
+    /// `outer` around them (left to right if that is `Auto` too) and
+    /// `dir_auto` set. Other rules are returned as they are.
+    pub(crate) fn resolve_auto(mut self, outer: Dir) -> Self {
+        if self.dir == Dir::Auto {
+            self.dir = if outer == Dir::Auto { Dir::Ltr } else { outer };
+            self.dir_auto = true;
+        }
+        self
+    }
 }
 
 impl Default for LayoutDefaults {
@@ -1145,6 +1198,7 @@ pub fn layout_defaults() -> LayoutDefaults {
 /// Replace the window's layout rules (`Terminal::Root`): every element is
 /// laid out again.
 pub(crate) fn set_layout_defaults(defaults: LayoutDefaults) {
+    let defaults = defaults.resolve_auto(Dir::Ltr);
     crate::graph::with(|graph| graph.set_layout_defaults(defaults));
     crate::rx::env::changed(crate::rx::env::Env::Settings);
 }

@@ -610,6 +610,13 @@ impl<'b> Element<'b> {
         let action = crate::name::intern(&action);
         self.bind(move |h, _| h.shortcuts.push((shortcut, action)))
     }
+    /// The subtree is `keys`' context ([`KeymapFile::context`](crate::keymap::KeymapFile::context)):
+    /// while focus is inside it, each of the context's bindings runs its
+    /// action, as [`shortcut`](Self::shortcut) binds one.
+    pub fn keymap(self, keys: &crate::keymap::ContextKeymap) -> Self {
+        let bindings: Vec<_> = keys.bindings().to_vec();
+        self.bind(move |h, _| h.shortcuts.extend(bindings))
+    }
     /// A drag source: a press on it moved past a few pixels starts a drag
     /// carrying `f`'s data (it is in `State::Dragging` meanwhile), dropped
     /// where the pointer is released (`.on(Dropped, ..)`).
@@ -891,6 +898,36 @@ impl<'b> Element<'b> {
     pub fn style_with(mut self, f: impl Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b) -> Self {
         self.reactive.push(Box::new(f));
         self
+    }
+    /// Its look made again by `make` where its style is computed, once the
+    /// control metrics of the theme that applies to it
+    /// ([`Theme::controls`](crate::theme::Theme)) are not those it was
+    /// built with (`Theme::with_controls` after a switch): the look under
+    /// them, then `over` (the app's own style) on top. Before any other
+    /// reactive style, so states' styles still win. Free until the metrics
+    /// change.
+    pub(crate) fn live_look(self, make: impl Fn() -> crate::recipe::Look + 'b, over: &StyleRefinement) -> Self {
+        let own = crate::rx::context::subtree_theme();
+        let theme_now = move || own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
+        let built = theme_now().controls.clone();
+        let over = over.clone();
+        // The metrics last made under, and the look then (`None`: as built).
+        let made: core::cell::RefCell<(crate::theme::ControlScale, Option<StyleRefinement>)> = core::cell::RefCell::new((built, None));
+        self.style_with(move |cx, s| {
+            // Its own rule when the element has several reactive styles:
+            // it follows the window's theme itself.
+            super::env::track(cx, super::env::Env::Theme);
+            let theme = theme_now();
+            let mut made = made.borrow_mut();
+            if made.0 != theme.controls {
+                let look = crate::theme::with_theme(theme.clone(), &make).base;
+                *made = (theme.controls.clone(), Some(look));
+            }
+            match &made.1 {
+                Some(look) => { let mut s = s; s.refine(look); s.refine(&over); s }
+                None => s,
+            }
+        })
     }
 }
 

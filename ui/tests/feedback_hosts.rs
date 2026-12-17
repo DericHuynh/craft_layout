@@ -171,6 +171,36 @@ fn row64_a_drag_keeps_capture_and_logical_coordinates_across_scales() {
     assert_eq!(web.harness().text(Ids::Status), "50,50 450,330", "released, the capture ends");
 }
 
+/// A host's move with no button held while the app still holds a press
+/// (the button let go outside the window, its release never seen) ends
+/// the press there first: a later move with the button down does not
+/// carry the drag on, and the press is not held any more.
+#[test]
+fn a_host_move_with_no_button_held_releases_the_press() {
+    let mut web = WebApp::rx(400.0, 300.0, |cx| {
+        let rect = cx.input(None::<((f32, f32), (f32, f32))>);
+        let ups = cx.input(0u32);
+        column().size_full()
+            .child(column().id(Ids::Area).w(px(300.0)).h(px(200.0))
+                .on(MouseDown(MouseButton::Left), move |cx, e| cx[rect] = Some((e.position, e.position)))
+                .on(MouseUp(MouseButton::Left), move |cx, _| cx[ups] += 1)
+                .on(MouseMove, move |cx, e| if e.pressed { let cx = cx; if let Some((a, _)) = cx[rect] { cx[rect] = Some((a, e.position)); } }))
+            .child(text(move |cx| Text::data(format!("{} up {}", cx[rect].map_or(String::new(), |(a, b)| format!("{:.0},{:.0} {:.0},{:.0}", a.0, a.1, b.0, b.1)), cx[ups]))).id(Ids::Status))
+            .into()
+    });
+    web.frame(0.0);
+    let none = Modifiers::default();
+    web.pointer_move(50.0, 50.0, none);
+    web.pointer_down(50.0, 50.0, MouseButton::Left, none);
+    web.pointer_move_held(120.0, 80.0, true, none);
+    assert_eq!(web.harness().text(Ids::Status), "50,50 120,80 up 0", "a held move drags");
+    web.pointer_move_held(150.0, 90.0, false, none);
+    assert_eq!(web.harness().text(Ids::Status), "50,50 120,80 up 1", "the unseen release is delivered first, so the move drags no more");
+    assert_eq!(craft_ui::events::held_button(), None, "and no press is held");
+    web.pointer_move_held(200.0, 100.0, true, none);
+    assert_eq!(web.harness().text(Ids::Status), "50,50 120,80 up 1", "nor does a later move with the button down");
+}
+
 /// Sheet row 66, "Embed under a host-owned window or event loop": the app
 /// runs only when its host calls it (no event loop of its own). An editor
 /// opened, closed and opened again in the same host process, resized by

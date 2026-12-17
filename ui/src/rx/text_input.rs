@@ -79,6 +79,9 @@ struct Options<'b> {
     highlight: Option<Box<dyn Fn(&str) -> crate::rx::Text + 'b>>,
     /// The first row shown (several lines), the app's to read and write.
     scroll_row: Option<crate::rx::components::Binding<'b, usize>>,
+    /// One line: Up and Down are left to what is around the field (a
+    /// combobox's list), the caret staying where it is.
+    leave_up_down: bool,
 }
 
 impl<'b> TextInput<'b> {
@@ -138,6 +141,10 @@ impl<'b> TextInput<'b> {
     /// field's scrolling writes it; a write scrolls the field there (code
     /// as far as its last line at the top).
     pub(crate) fn scroll_row(mut self, row: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.scroll_row = Some(row.into_binding()); self }
+    /// One line: Up and Down do nothing in the field (the caret stays) and
+    /// go on to what is around it, as a combobox's field leaves them to
+    /// its list.
+    pub(crate) fn leave_up_down(mut self) -> Self { self.options.leave_up_down = true; self }
     /// Its text can be selected and copied, not changed: a field still,
     /// read as read-only.
     pub fn read_only(mut self) -> Self { self.options.read_only = Some(crate::rx::components::Prop::Const(true)); self }
@@ -210,9 +217,8 @@ struct Editor<'b> {
     /// started from, while the caret is still on the byte they left it on
     /// (a shorter line between does not lose the column).
     goal: Cell<Option<(usize, f32)>>,
-    /// The last press: when, where, and how many in a row it made (two
-    /// select a word, three a line).
-    presses: Cell<(f64, (f32, f32), u8)>,
+    /// The presses so far (two in a row select a word, three a line).
+    presses: Clicks,
 }
 
 impl<'b> Editor<'b> {
@@ -361,16 +367,32 @@ impl<'b> Editor<'b> {
         cx[self.preedit] = String::new();
         self.select(cx, (end, end));
     }
-    /// A press at `at`: how many in a row it makes, at most three (a
-    /// double click is two within half a second, a few pixels apart).
-    fn press(&self, at: (f32, f32)) -> u8 {
+}
+
+/// Counts presses in a row, as text counts them for its double and triple
+/// clicks: a press within [`Clicks::WITHIN_MS`] of the last and less than
+/// [`Clicks::SLOP`] pixels from it makes one more, up to three. Text fields
+/// and Markdown's selectable text share it.
+pub(crate) struct Clicks(Cell<(f64, (f32, f32), u8)>);
+
+impl Clicks {
+    /// How soon after the last press the next counts as one more.
+    pub(crate) const WITHIN_MS: f64 = 500.0;
+    /// How far from the last press (on each axis) the next may be.
+    pub(crate) const SLOP: f32 = 4.0;
+    /// No presses yet.
+    pub(crate) const fn new() -> Self { Clicks(Cell::new((f64::NEG_INFINITY, (0.0, 0.0), 0))) }
+    /// A press at `at`: how many in a row it makes, at most three.
+    pub(crate) fn press(&self, at: (f32, f32)) -> u8 {
         let now = crate::tasks::now();
-        let (then, was, count) = self.presses.get();
-        let again = count < 3 && now - then <= 500.0 && (at.0 - was.0).abs() < 4.0 && (at.1 - was.1).abs() < 4.0;
+        let (then, was, count) = self.0.get();
+        let again = count < 3 && now - then <= Self::WITHIN_MS && (at.0 - was.0).abs() < Self::SLOP && (at.1 - was.1).abs() < Self::SLOP;
         let count = if again { count + 1 } else { 1 };
-        self.presses.set((now, at, count));
+        self.0.set((now, at, count));
         count
     }
+    /// How many in a row the last press made (0 before any).
+    pub(crate) fn count(&self) -> u8 { self.0.get().2 }
 }
 
 /// `text` on one line: a line break becomes a space (`\r\n` one space).
@@ -399,11 +421,37 @@ enum OwnedOp { Copy, Cut, Paste(String), Compose(String), Caret }
 // field has gone.
 crate::local::window_local! {
     static ACTIVE: core::cell::Cell<Option<crate::rx::HandlerId<HostReq>>> = core::cell::Cell::new(None);
+    // What the host's copy asks: whichever selection was made last, a
+    // focused field's or selectable text's (a Markdown view), else the
+    // focused field.
+    static COPY: core::cell::Cell<Option<crate::rx::HandlerId<HostReq>>> = core::cell::Cell::new(None);
 }
 
-/// Asks the focused field on the new API; `None` when there is none.
+/// `id` answers the host's copy from now on (its selection is the latest).
+fn claim_copy(id: crate::rx::HandlerId<HostReq>) { COPY.with(|c| c.set(Some(id))); }
+
+/// `id` no longer answers the host's copy, if it did.
+fn release_copy(id: crate::rx::HandlerId<HostReq>) { COPY.with(|c| if c.get() == Some(id) { c.set(None) }); }
+
+/// Makes what `selected` gives a copy target in this scope: while
+/// `selected` gives text (and it gave it last of all the window's
+/// selections), the host's copy takes it. A Markdown view's selection is
+/// copied this way though the view never has focus.
+pub(crate) fn copy_target<'b>(cx: &mut Ui<'b>, selected: impl Fn(&Ctx<'b>) -> Option<String> + 'b) {
+    let selected: &'b dyn Fn(&Ctx<'b>) -> Option<String> = cx.alloc(selected);
+    let id = cx.handler(move |cx, req: &HostReq| {
+        let out = match req.op { OwnedOp::Copy => HostOut::Text(selected(cx).filter(|t| !t.is_empty())), _ => HostOut::Done };
+        *req.out.borrow_mut() = Some(out);
+    });
+    cx.effect(move |cx| selected(cx).is_some_and(|t| !t.is_empty()), move |_, some| if some { claim_copy(id) } else { release_copy(id) });
+    cx.on_cleanup(move |_| release_copy(id));
+}
+
+/// Asks the focused field on the new API (a copy, the latest selection);
+/// `None` when there is none.
 pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
-    let id = ACTIVE.with(|a| a.get())?;
+    let copy = matches!(op, HostOp::Copy).then(|| COPY.with(|c| c.get())).flatten();
+    let id = match copy { Some(id) => id, None => ACTIVE.with(|a| a.get())? };
     let op = match op {
         HostOp::Copy => OwnedOp::Copy,
         HostOp::Cut => OwnedOp::Cut,
@@ -433,13 +481,14 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let affixed = options.prefix.is_some() || options.suffix.is_some();
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
+    let leave_up_down = options.leave_up_down;
     let highlight: Option<&'b dyn Fn(&str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let known = RefCell::new(cx[value].clone());
     let ed: &'b Editor<'b> = cx.alloc(Editor {
         value, caret, anchor, preedit, history, read_only, off, multiline: rows.is_some(), known,
-        prior: RefCell::new(None), goal: Cell::new(None), presses: Cell::new((f64::NEG_INFINITY, (0.0, 0.0), 0)),
+        prior: RefCell::new(None), goal: Cell::new(None), presses: Clicks::new(),
     });
     // The app's writes to the value (and its refusals of the field's).
     cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, now));
@@ -472,7 +521,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         };
         *req.out.borrow_mut() = Some(out);
     });
-    cx.on_cleanup(move |_| ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) }));
+    cx.on_cleanup(move |_| { ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) }); release_copy(erased); });
+    // A selection made in the focused field is the one a copy takes.
+    cx.effect(move |cx| cx[focused] && { let (a, c) = ed.range(cx); a != c }, move |_, now| if now { claim_copy(erased) });
     // The value with the composition at the caret.
     let shown = move |cx: &Ctx<'b>| {
         let mut shown = cx[value].clone();
@@ -487,20 +538,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // the text there, for the bytes `asked` names.
     let place = move |cx: &Ctx<'b>, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
     let caret_place = move |cx: &Ctx<'b>| place(cx, ed.latest(cx).1 + cx[preedit].len());
-    // The selection's boxes: one on a line; across lines, the first
-    // line's rest, the lines between, and the last line's start.
-    let selection = move |cx: &Ctx<'b>, part: u8| {
+    // The selection's boxes, each line's from its own runs, while the
+    // field has focus.
+    let selection = selection_highlight(cx, text_ref, move |cx| {
         let (a, c) = ed.latest(cx);
-        if a == c || !cx[focused] { return None; }
-        let (start, end) = (place(cx, a.min(c))?, place(cx, a.max(c))?);
-        if (end.1 - start.1).abs() < 1.0 { return (part == 0).then_some((start.0, start.1, end.0 - start.0, start.2)); }
-        let right = cx[text_bounds].width.max(cx[field_bounds].width);
-        match part {
-            0 => Some((start.0, start.1, (right - start.0).max(4.0), start.2)),
-            1 => (end.1 > start.1 + start.2 + 0.5).then(|| (0.0, start.1 + start.2, right, end.1 - start.1 - start.2)),
-            _ => Some((0.0, end.1, end.0.max(4.0), end.2)),
-        }
-    };
+        (a != c && cx[focused]).then(|| (a.min(c), a.max(c)))
+    }, super::components::kit_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Selection));
     let empty = move |cx: &Ctx<'b>| cx[value].is_empty() && cx[preedit].is_empty();
     // The field scrolls sideways to follow its caret, but only after an
     // edit or a caret move: a restyle (hover, a theme switch) that moves
@@ -640,6 +683,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // One line: Up goes to its start and Down to its end, as on
                 // macOS, and the key goes on to what is around the field (a
                 // combobox's list).
+                Key::Up | Key::Down if rows.is_none() && leave_up_down => false,
                 Key::Up | Key::Down if rows.is_none() => {
                     let to = if event.key == Key::Up { 0 } else { cx[value].len() };
                     ed.set_caret(cx, to, m.shift);
@@ -681,7 +725,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
             if off.holds(cx) { return; }
             let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
-            match ed.press(event.position) {
+            match ed.presses.press(event.position) {
                 2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); }
                 3 => {
                     let text = &cx[value];
@@ -695,23 +739,21 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .on(crate::rx::MouseMove, move |cx, event| {
             // A drag from a single press selects; after a double or
             // triple one the word or line stays.
-            if !event.pressed || ed.presses.get().2 > 1 || off.holds(cx) { return; }
+            if !event.pressed || ed.presses.count() > 1 || off.holds(cx) { return; }
             if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, true); }
         })
         .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
-            if on { ACTIVE.with(|a| a.set(Some(erased))); }
+            if on { ACTIVE.with(|a| a.set(Some(erased))); claim_copy(erased); }
             else {
                 // Leaving the field keeps what was being composed, as a
                 // native field does (a number field reads its draft now).
                 ed.commit_preedit(cx);
                 ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) });
+                release_copy(erased);
             }
         })
-        .children((0..3u8).map(|part| div().look(&look(TextInputPart::Selection)).style_with(move |cx, s| match selection(cx, part) {
-            Some((x, y, w, h)) => at(s.w(px(w)).h(px(h)), x, y),
-            None => s.invisible().w(px(0.0)).h(px(0.0)),
-        }).place(crate::rx::At::overlay(|at| at))).collect::<alloc::vec::Vec<_>>())
+        .child(selection)
         // One line tall even while empty, or `rows` lines for several; the
         // placeholder overlays it.
         .child(match rows {
@@ -723,7 +765,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // Growing, it starts this many lines tall and then follows its text.
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
-        }.node_ref(text_ref).bounds(text_bounds).child(text(move |cx| match highlight { Some(f) => f(&shown(cx)), None => Text::data(shown(cx)) })))
+        // Each paragraph runs the way its first strong character says (a
+        // field typed in Hebrew or Arabic starts at the right), the
+        // field's own direction for one with none (`Dir::Auto`).
+        }.dir(crate::style::Dir::Auto).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| match highlight { Some(f) => f(&shown(cx)), None => Text::data(shown(cx)) })))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))
@@ -775,6 +820,25 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
 
 /// A line's height, as the field sizes its rows.
 const LINE: f32 = 20.0;
+
+/// The boxes behind the selected bytes (`range`, start before end) of the
+/// text in `node`, each in `look`: on each line, its selected runs where
+/// they are drawn, so a right-to-left line's selection covers its right
+/// part and a line of mixed directions may take several boxes (a selected
+/// line break is a narrow box at its line's end). An overlay over the box
+/// `node` is at the origin of. Text fields and Markdown's selectable text
+/// share it.
+pub(crate) fn selection_highlight<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::view::ElementRef>>, range: impl Fn(&Ctx<'b>) -> Option<(usize, usize)> + 'b, look: crate::recipe::Look) -> super::Element<'b> {
+    let range = cx.derive(move |cx| range(cx).filter(|(from, to)| from < to));
+    let boxes = super::layout::selection_cell(cx, node, range);
+    let look: &'b crate::recipe::Look = cx.alloc(look);
+    let rows = super::for_each(move |cx| cx[boxes].to_vec()).row(move |row| {
+        let item = row.item;
+        div().look(look).style_with(move |cx, s| { let (x, y, w, h) = cx[item]; at(s.w(px(w)).h(px(h)), x, y) })
+            .place(crate::rx::At::overlay(|at| at)).into()
+    });
+    div().role(Role::Presentation).child(rows).place(crate::rx::At::overlay(|at| at))
+}
 
 /// `style` placed at `x`, `y` in its overlay (insets follow cells here,
 /// so they are refined into the style rather than set on the item).

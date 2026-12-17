@@ -171,9 +171,30 @@ fn root_theme() -> Rc<Theme> {
     THEME.with(|t| t.borrow_mut().get_or_insert_with(|| Rc::new(Theme::light())).clone())
 }
 
+crate::local::ui_local! {
+    // The theme `theme` gives while `with_theme` runs: a look made again
+    // where a style is computed, under its element's theme.
+    static OVERRIDE: core::cell::RefCell<Option<Rc<Theme>>> = core::cell::RefCell::new(None);
+}
+
+/// Runs `f` with `theme` as what [`theme`] gives: a control's look made
+/// again, where its style is computed, under the theme that applies to
+/// its element now (`Element::live_look`).
+pub(crate) fn with_theme<R>(theme: Rc<Theme>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Rc<Theme>>);
+    impl Drop for Restore {
+        fn drop(&mut self) { let old = self.0.take(); OVERRIDE.with(|o| *o.borrow_mut() = old); }
+    }
+    let _restore = Restore(OVERRIDE.with(|o| o.borrow_mut().replace(theme)));
+    f()
+}
+
 /// The theme that applies here: the subtree's being built (`env::provide(env::Theme, ..)`,
 /// `env::refine(env::Theme, ..)`), else the window's.
 pub fn theme() -> Rc<Theme> {
+    if let Some(theme) = OVERRIDE.with(|o| o.borrow().clone()) {
+        return theme;
+    }
     if let Some(theme) = crate::rx::context::<RxTheme>() {
         return theme.now();
     }
@@ -207,7 +228,8 @@ impl ThemeEdit {
         self
     }
 
-    /// The theme radius set to `radius` pixels.
+    /// The theme radius set to `radius` pixels, and every control size's
+    /// corner radius with it ([`ControlMetrics::radius`]).
     pub fn radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
         self
@@ -237,7 +259,8 @@ impl ThemeEdit {
         for &(token, color) in &self.colors {
             theme.colors[token.index()] = color;
         }
-        if let Some(radius) = self.radius { theme.radius = radius; }
+        // Controls' corners follow (a button's is its size's radius).
+        if let Some(radius) = self.radius { theme.radius = radius; theme.controls = theme.controls.clone().with_radius(radius); }
         if let Some(dark) = self.dark { theme.dark = dark; }
         if let Some(motion) = &self.motion { theme.motion = motion.clone(); }
         theme

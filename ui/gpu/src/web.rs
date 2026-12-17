@@ -21,6 +21,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
+/// Sends panics to the browser's console (`console.error`, with where they
+/// happened) instead of only trapping: a page's failure says what failed.
+/// Once is enough; later calls do nothing.
+pub fn log_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&format!("craft_ui panicked: {info}").into()))));
+}
+
 /// What draws into the canvas.
 struct Gpu {
     // Kept alive with the device it made.

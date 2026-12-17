@@ -67,6 +67,11 @@ pub struct TextFormat {
     /// Paragraphs run right to left (the element's `Dir`): bidi's base level
     /// is right to left, so neutral characters at the ends go to its side.
     pub rtl: bool,
+    /// Each paragraph chooses its own direction by its first strong
+    /// character (`Dir::Auto`): `rtl` stands only for the first paragraphs
+    /// with nothing strong in them, and a paragraph's lines align to its
+    /// own start.
+    pub auto: bool,
     /// The font families to try, in order ([`font_stack`]); 0: any face.
     pub family: u16,
     /// OpenType features on ([`FontFeature`] bits).
@@ -77,7 +82,7 @@ pub struct TextFormat {
 
 impl Default for TextFormat {
     fn default() -> Self {
-        TextFormat { size: 16.0, weight: 400, italic: false, tracking: 0.0, line_height: 24.0, rtl: false, family: 0, features: 0, stretch: 100.0 }
+        TextFormat { size: 16.0, weight: 400, italic: false, tracking: 0.0, line_height: 24.0, rtl: false, auto: false, family: 0, features: 0, stretch: 100.0 }
     }
 }
 
@@ -111,6 +116,16 @@ pub(crate) struct TextSpan {
 /// One run's glyphs: ids, advances (ems), offsets (ems) and clusters
 /// (bytes into its text), in logical order.
 type RunOut = (Vec<u32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>);
+
+/// Whether a paragraph runs right to left: the format's direction, or
+/// under `auto` its first strong character's, else that of the paragraph
+/// before (`last`, which it updates; the format's for the first), as
+/// `intl::line_direction` has it.
+fn paragraph_rtl(paragraph: &str, format: &TextFormat, last: &mut bool) -> bool {
+    if !format.auto { return format.rtl; }
+    if let Some(dir) = crate::intl::direction(paragraph) { *last = dir == crate::style::Dir::Rtl; }
+    *last
+}
 
 /// A run's buffer, its segment properties guessed and its direction set.
 fn run_buffer(text: &str, rtl: Option<bool>) -> UnicodeBuffer {
@@ -953,12 +968,15 @@ impl TextSystem {
         for &(text, format, isolates) in texts {
             if self.blocks.iter().any(|(t, f, iso, _)| &**t == text && *f == format && **iso == *isolates) { continue; }
             let Some(font) = self.select(&format) else { continue };
-            let (rtl, features) = (format.rtl, format.features);
+            let features = format.features;
             let mut base = 0usize;
+            let mut last = format.rtl;
             for paragraph in text.split('\n') {
                 let start = base;
                 base += paragraph.len() + 1;
                 let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+                let rtl = paragraph_rtl(paragraph, &format, &mut last);
+                let format = TextFormat { rtl, ..format };
                 let local: Vec<(u32, u32)> = isolates.iter()
                     .filter_map(|&(a, b)| {
                         let (a, b) = ((a as usize).max(start), (b as usize).min(start + paragraph.len()));
@@ -1063,12 +1081,14 @@ impl TextSystem {
         }
         fonts.sort_by_key(|run| run.0);
         let mut base = 0usize;
+        let mut last = format.rtl;
         let paragraphs: Vec<Paragraph> = text
             .split('\n')
             .map(|paragraph| {
                 let start = base;
                 base += paragraph.len() + 1;
                 let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+                let rtl = paragraph_rtl(paragraph, &format, &mut last);
                 // This paragraph's isolates, from its own start.
                 let local: Vec<(u32, u32)> = isolates.iter()
                     .filter_map(|&(a, b)| {
@@ -1083,7 +1103,7 @@ impl TextSystem {
                             .then(|| ((a - start) as u32, (b - start) as u32, key))
                     })
                     .collect();
-                let shaped = self.shape(font, paragraph, &format, &local, &runs);
+                let shaped = self.shape(font, paragraph, &TextFormat { rtl, ..format }, &local, &runs);
                 let mut xs = Vec::with_capacity(shaped.len() + 1);
                 let mut x = 0.0;
                 for &advance in &shaped.advances {
@@ -1091,7 +1111,7 @@ impl TextSystem {
                     x += advance * size + tracking;
                 }
                 xs.push(x);
-                Paragraph { shaped, base: start, len: paragraph.len(), xs }
+                Paragraph { shaped, base: start, len: paragraph.len(), xs, rtl }
             })
             .collect();
         let width = paragraphs.iter().map(Paragraph::width).fold(0.0, f32::max);
@@ -1216,6 +1236,8 @@ struct Paragraph {
     len: usize,
     /// The pen position before each glyph, and the paragraph's width last.
     xs: Vec<f32>,
+    /// It runs right to left (its base level).
+    rtl: bool,
 }
 
 impl Paragraph {
@@ -1452,6 +1474,24 @@ impl GlyphPlanes {
 }
 
 impl TextBlock {
+    /// Where paragraph `paragraph`'s lines sit across their box, given
+    /// `align` for the element's direction (0 left, 0.5 centered, 1 right):
+    /// under `auto`, a paragraph that runs the other way from the element
+    /// aligns to its own start, so start and end trade sides.
+    pub(crate) fn paragraph_align(&self, paragraph: u32, align: f32) -> f32 {
+        match self.paragraphs.get(paragraph as usize) {
+            Some(p) if self.format.auto && p.rtl != self.format.rtl => 1.0 - align,
+            _ => align,
+        }
+    }
+
+    /// Where `line` starts across a box `width` wide with `align` (as
+    /// `place` puts it, without a cut).
+    fn line_left(&self, line: &Line, width: f32, align: f32) -> f32 {
+        let (x, width) = match line.shape { Some(shaped) => (shaped.offset, shaped.width), None => (0.0, width) };
+        x + (width - line.width) * self.paragraph_align(line.paragraph, align)
+    }
+
     fn empty(format: TextFormat) -> Self {
         Self { format, font: None, paragraphs: Vec::new(), width: 0.0, metrics: VMetrics::default(), lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
     }
@@ -1861,8 +1901,13 @@ impl TextBlock {
     /// gives them (`wrap`: the box width and pixel scale; `None` for no
     /// wrapping).
     ///
+    /// `aligned`: the box's width and its alignment (as `place` takes it),
+    /// for lines placed across it; `None`, each line from the left edge.
+    /// An empty line's caret is at its start: the right edge of one that
+    /// runs right to left.
+    ///
     /// [`lines_within`]: TextBlock::lines_within
-    pub(crate) fn caret(&self, byte: usize, wrap: Option<(f32, f32)>) -> (f32, f32) {
+    pub(crate) fn caret(&self, byte: usize, wrap: Option<(f32, f32)>, aligned: Option<(f32, f32)>) -> (f32, f32) {
         let lines = self.wrapped(wrap);
         let mut answer = (0.0, 0.0);
         for (index, line) in lines.iter().enumerate() {
@@ -1870,6 +1915,7 @@ impl TextBlock {
             if byte < paragraph.base {
                 break;
             }
+            let left = aligned.map_or(0.0, |(width, align)| self.line_left(line, width, align));
             let top = index as f32 * self.format.line_height;
             let xs = paragraph.visual_xs(line.start, line.end);
             let advance = |g: u32| paragraph.xs[g as usize + 1] - paragraph.xs[g as usize];
@@ -1882,16 +1928,19 @@ impl TextBlock {
             match glyph {
                 Some(g) => {
                     let x = xs[(g - line.start) as usize];
-                    return (if paragraph.rtl(g as usize) { x + advance(g) } else { x }, top);
+                    return (left + if paragraph.rtl(g as usize) { x + advance(g) } else { x }, top);
                 }
                 None if local <= paragraph.len => {
                     // After the line's last logical glyph.
                     let x = match line.end.checked_sub(1).filter(|&g| g >= line.start) {
                         Some(g) if paragraph.rtl(g as usize) => xs[(g - line.start) as usize],
                         Some(g) => xs[(g - line.start) as usize] + advance(g),
+                        // An empty line: its start, the right in a
+                        // right-to-left paragraph.
+                        None if paragraph.rtl => line.width,
                         None => 0.0,
                     };
-                    answer = (x, top);
+                    answer = (left + x, top);
                 }
                 None => {}
             }
@@ -1899,14 +1948,64 @@ impl TextBlock {
         answer
     }
 
+    /// The boxes a selection of bytes `from..to` covers, `(x, y, width,
+    /// height)` from the block's top left, with lines and `aligned` as
+    /// [`TextBlock::caret`] has them: on each line, the glyphs selected,
+    /// side by side where they are drawn, so a right-to-left line's
+    /// selection covers its right part and a line of mixed directions may
+    /// take several boxes. A selected line break is a narrow box at its
+    /// line's end (the left of a right-to-left paragraph's), so a selection
+    /// across an empty line shows on it.
+    pub(crate) fn selection(&self, from: usize, to: usize, wrap: Option<(f32, f32)>, aligned: Option<(f32, f32)>) -> Vec<(f32, f32, f32, f32)> {
+        /// A selected line break's width.
+        const BREAK: f32 = 4.0;
+        let mut out = Vec::new();
+        if from >= to { return out; }
+        let lines = self.wrapped(wrap);
+        let height = self.format.line_height;
+        for (index, line) in lines.iter().enumerate() {
+            let Some(paragraph) = self.paragraphs.get(line.paragraph as usize) else { continue };
+            if paragraph.base > to || paragraph.base + paragraph.len + 1 < from { continue; }
+            let left = aligned.map_or(0.0, |(width, align)| self.line_left(line, width, align));
+            let xs = paragraph.visual_xs(line.start, line.end);
+            let mut spans: Vec<(f32, f32)> = Vec::new();
+            for g in line.start..line.end {
+                let byte = paragraph.base + paragraph.shaped.clusters[g as usize] as usize;
+                if byte < from || byte >= to { continue; }
+                let x = left + xs[(g - line.start) as usize];
+                spans.push((x, x + paragraph.xs[g as usize + 1] - paragraph.xs[g as usize]));
+            }
+            // The break ending the paragraph, on its last line.
+            let last = lines.get(index + 1).is_none_or(|next| next.paragraph != line.paragraph);
+            let at = paragraph.base + paragraph.len;
+            if last && (line.paragraph as usize) + 1 < self.paragraphs.len() && at >= from && at < to {
+                let x = if paragraph.rtl { left - BREAK } else { left + line.width };
+                spans.push((x, x + BREAK));
+            }
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::new();
+            for (a, b) in spans {
+                match merged.last_mut() {
+                    Some(m) if a <= m.1 + 0.5 => m.1 = m.1.max(b),
+                    _ => merged.push((a, b)),
+                }
+            }
+            let top = index as f32 * height;
+            out.extend(merged.into_iter().map(|(a, b)| (a, top, b - a, height)));
+        }
+        out
+    }
+
     /// The byte nearest to `(x, y)` in the block (from its top left), with
     /// lines wrapped at `wrap`: where a click there puts the caret.
     /// The byte nearest `(x, y)`, with lines as [`TextBlock::caret`] has them.
-    pub(crate) fn byte_at(&self, x: f32, y: f32, wrap: Option<(f32, f32)>) -> usize {
+    /// `aligned` as [`TextBlock::caret`] takes it.
+    pub(crate) fn byte_at(&self, x: f32, y: f32, wrap: Option<(f32, f32)>, aligned: Option<(f32, f32)>) -> usize {
         let lines = self.wrapped(wrap);
         let index = (crate::math::floor(y / self.format.line_height.max(1.0)).max(0.0) as usize).min(lines.len() - 1);
         let line = lines[index];
         let Some(paragraph) = self.paragraphs.get(line.paragraph as usize) else { return 0 };
+        let x = x - aligned.map_or(0.0, |(width, align)| self.line_left(&line, width, align));
         let xs = paragraph.visual_xs(line.start, line.end);
         let clusters = &paragraph.shaped.clusters;
         let after = |g: u32| if (g as usize + 1) < clusters.len() && g + 1 < line.end { clusters[g as usize + 1] as usize } else if g + 1 >= line.end && line.end as usize >= clusters.len() { paragraph.len } else { clusters.get(g as usize + 1).map_or(paragraph.len, |&c| c as usize) };
@@ -1984,7 +2083,7 @@ impl TextBlock {
                 let front = paragraph.visible_width(line.start, head);
                 let back = paragraph.visible_width(tail, line.end);
                 let line_width = front + advance + back;
-                let left = x + (width - line_width) * align;
+                let left = x + (width - line_width) * self.paragraph_align(line.paragraph, align);
                 let base = y + row as f32 * self.format.line_height + baseline;
                 let origin = paragraph.xs[line.start as usize];
                 let tail_origin = if tail < line.end { paragraph.xs[tail as usize] } else { 0.0 };
@@ -2013,7 +2112,7 @@ impl TextBlock {
                 trailing = Some((glyph, start_x));
                 line_width = start_x + advance;
             }
-            let left = x + (width - line_width) * align;
+            let left = x + (width - line_width) * self.paragraph_align(line.paragraph, align);
             let top = y + row as f32 * self.format.line_height;
             let base = top + baseline;
             // x = (left - origin) + pen + dx * size; y = base - dy * size,
@@ -2084,9 +2183,9 @@ mod tests {
         let (a, alef, bet, gimel, c) = (x_of(0), x_of(3), x_of(5), x_of(7), x_of(10));
         assert!(a < gimel && gimel < bet && bet < alef && alef < c, "a {a} gimel {gimel} bet {bet} alef {alef} c {c}");
         // The caret before alef sits at its right edge; a press there finds it.
-        let (caret, _) = block.caret(3, None);
+        let (caret, _) = block.caret(3, None, None);
         assert!(caret > alef, "{caret} vs {alef}");
-        assert_eq!(block.byte_at(caret, 1.0, None) == 3 || block.byte_at(caret, 1.0, None) == 9, true);
+        assert_eq!(block.byte_at(caret, 1.0, None, None) == 3 || block.byte_at(caret, 1.0, None, None) == 9, true);
     }
 
     /// Characters the main font lacks come from the next font that has
@@ -2144,7 +2243,7 @@ mod tests {
             let snapped = natural - 0.99 / scale;
             assert_eq!(block.lines_within(snapped, scale).len(), 1, "at scale {scale}");
             let _ = block.lines(Some(0.0));
-            assert_eq!(block.caret(2, Some((snapped, scale))).1, 0.0, "the caret stays on the first line");
+            assert_eq!(block.caret(2, Some((snapped, scale)), None).1, 0.0, "the caret stays on the first line");
         }
     }
 

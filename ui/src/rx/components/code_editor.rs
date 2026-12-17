@@ -3,36 +3,30 @@
 
 use super::{Binding, Bound, IntoBinding, IntoView, Labeled, Ui, View, div};
 use crate::a11y::Role;
-use crate::highlight::{Language, Token};
-use crate::rx::{span, Text};
+use crate::highlight::{CodeHighlighting, Language, SyntaxColors, SyntaxTheme};
+use crate::rx::Text;
 use crate::strings::KitMessage;
 use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 /// `text` in `language`'s syntax colors: keywords, strings, numbers,
 /// comments, types and calls each in their own, every one readable on the
-/// theme's background (WCAG AA) in light and dark.
+/// theme's background (WCAG AA) in light and dark. The app theme's colors
+/// ([`SyntaxColors::app`]) through [`highlight::styled`](crate::highlight::styled),
+/// the one highlighting path a Markdown code block takes too.
 pub fn highlighted(language: Language, text: &str) -> Text {
-    let colors = crate::theme::colors();
-    let mut spans = Vec::new();
-    let mut at = 0;
-    for (range, token) in crate::highlight::tokens(language, text) {
-        if range.start > at { spans.push(span(Text::data(String::from(&text[at..range.start])))); }
-        let words = span(Text::data(String::from(&text[range.clone()])));
-        spans.push(match token {
-            Token::Keyword => words.text_color(colors.magenta),
-            Token::String => words.text_color(colors.red),
-            Token::Number | Token::Function => words.text_color(colors.blue),
-            Token::Comment => words.text_color(colors.muted_foreground).italic(),
-            Token::Type => words.font_semibold(),
-        });
-        at = range.end;
+    crate::highlight::styled(language, text, &SyntaxColors::app())
+}
+
+/// `text` as code is highlighted under `syntax` ([`CodeHighlighting`]):
+/// in its colors, or plain when it is off.
+fn highlighted_as(syntax: SyntaxTheme, language: Language, text: &str) -> Text {
+    match syntax.colors() {
+        Some(colors) => crate::highlight::styled(language, text, &colors),
+        None => Text::data(String::from(text)),
     }
-    if at < text.len() || spans.is_empty() { spans.push(span(Text::data(String::from(&text[at..])))); }
-    Text::spans(spans)
 }
 
 /// Where `caret` is in `text`: its line and column, from 1, the column
@@ -116,8 +110,11 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             let caret: Bound<'b, usize> = cx.bound_or(caret, len);
             let anchor = cx.input(len);
             let colors = crate::theme::colors();
+            // Code is highlighted as `CodeHighlighting` says here (provided
+            // above, else the window's), as Markdown's code blocks are.
+            let provided = crate::env::EnvKey::subtree(&CodeHighlighting, cx);
             let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
-                .highlight(move |text| highlighted(language, text))
+                .highlight(move |text| highlighted_as(provided.unwrap_or_else(|| crate::env::window(CodeHighlighting)), language, text))
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
             if let Some(f) = read_only { field = field.read_only_with(f); }
             if let Some(row) = scroll_row { field = field.scroll_row(row); }

@@ -354,7 +354,7 @@ impl Graph<'_> {
                 };
                 // An ellipsis keeps a line within the element.
                 let line_width = if resolved.ellipsis || cut { line.width.min(width) } else { line.width * ratio };
-                let x = content_x + (width - line_width) * align;
+                let x = content_x + (width - line_width) * block.paragraph_align(line.paragraph, align);
                 let height = block.format.line_height * ratio;
                 let rect = Bounds::new(x, content_y + row as f32 * height, line_width, height);
                 ink = Some(match ink {

@@ -490,6 +490,18 @@ impl WebApp {
     /// The pointer moved to `(x, y)`.
     pub fn pointer_move(&mut self, x: f32, y: f32, modifiers: Modifiers) { self.device(Input::PointerMove { x, y, modifiers }) }
 
+    /// The pointer moved to `(x, y)` with a button `held` or not (the
+    /// browser's `buttons`). A move with none held while the app still
+    /// holds a press is the release it never saw, outside the window: the
+    /// press is released there first (`events::pointer_move_held`).
+    pub fn pointer_move_held(&mut self, x: f32, y: f32, held: bool, modifiers: Modifiers) {
+        self.harness.enter_window();
+        if let Some(button) = crate::events::held_button().filter(|_| !held) {
+            self.device(Input::PointerUp { x, y, button, modifiers });
+        }
+        self.device(Input::PointerMove { x, y, modifiers })
+    }
+
     /// A mouse button went down at `(x, y)`.
     pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerDown { x, y, button, modifiers }) }
 

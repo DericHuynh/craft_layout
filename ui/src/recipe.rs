@@ -203,6 +203,27 @@ where
     look
 }
 
+/// [`ambient_look`], and a maker of it again: the same recipe (the one
+/// installed where it is built), so a look made again under another theme
+/// (`theme::with_theme`) keeps an app's recipe.
+pub(crate) fn ambient_look_maker<C: Styleable>(options: &C::Options) -> (Look, impl Fn() -> Look + 'static)
+where
+    Kit: Recipe<C>,
+    C::Options: Clone + 'static,
+{
+    let recipe = installed::<C>().or_else(crate::env::window_value::<crate::env::Looks<C>>);
+    let options = options.clone();
+    let make = move || {
+        let mut look = match &recipe {
+            Some(recipe) => recipe.look(&options, Look::default()),
+            None => Kit.look(&options, Look::default()),
+        };
+        look.source = Some(if recipe.is_some() { LookSource::Provided(core::any::type_name::<C>()) } else { LookSource::Kit(core::any::type_name::<C>()) });
+        look
+    };
+    (make(), make)
+}
+
 /// Which recipe a look came from (`Look::source`), for the inspector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookSource {

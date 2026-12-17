@@ -187,6 +187,21 @@ mod selection_keeping {
         assert_eq!(selection.borrow().range(), Some(before), "append dropped the selection");
     }
 
+    /// A document's selection is what the host's copy takes: the view has
+    /// no focus, but the latest selection in the window answers a copy.
+    #[test]
+    fn copy_takes_the_selected_text() {
+        let source = HostCell::new(String::from("First block\n\nSecond block"));
+        let (mut app, selection) = doc(source.clone());
+        assert_eq!(craft_ui::editing::copy_text(), None, "nothing selected, nothing to copy");
+        drag_across(&mut app, "First block", "Second block");
+        let selected = selection.borrow().text().map(String::from).expect("the drag selected");
+        assert_eq!(craft_ui::editing::copy_text(), Some(selected));
+        source.set(String::from("Something else"));
+        app.advance(16.0);
+        assert_eq!(craft_ui::editing::copy_text(), None, "a cleared selection gives nothing");
+    }
+
     #[test]
     fn set_source_drops_the_selection() {
         let source = HostCell::new(String::from("First block\n\nSecond block"));
@@ -556,5 +571,42 @@ mod syntax_highlighter {
         check(Language::Python, "x = 1\ndoc = '''a triple\nquoted string'''\ny = 2\n", &[("quoted", Some(Token::String)), ("y", None)]);
         check(Language::Rust, "// just a line comment\nfn after() {}\n", &[("fn", Some(Token::Keyword))]);
         check(Language::C, "int before = 1;\nint after = 2;\n", &[("int before", Some(Token::Keyword)), ("int after", Some(Token::Keyword)), ("2", Some(Token::Number))]);
+    }
+}
+
+mod code_editor_highlighting {
+    //! The code editor's colors take the one highlighting path Markdown's
+    //! code blocks take (`highlight::styled` under `CodeHighlighting`).
+    use super::*;
+    use craft_ui::rx::components::highlighted as highlighted_code;
+
+    fn editor(code: &'static str) -> Harness {
+        Harness::rx(600.0, 300.0, move |cx| {
+            let value = cx.input(String::from(code));
+            rx::column().child(CodeEditor::new(value).language(Language::Rust).rows(4)).into()
+        })
+    }
+
+    /// `highlighted` is `styled` in the app's colors; the editor follows
+    /// `CodeHighlighting`, so turning it off draws its code plain.
+    #[test]
+    fn the_editor_highlights_as_code_blocks_do() {
+        let code = "fn main() { let s = \"x\"; }";
+        assert_eq!(highlighted_code(Language::Rust, code), craft_ui::highlight::styled(Language::Rust, code, &SyntaxColors::app()));
+        let mut app = editor(code);
+        assert!(glyph_colors(&app.paint_of(code)).len() > 1, "in syntax colors by default");
+        // Turned off for the window: the code is drawn plain from its next
+        // change on.
+        env::set(CodeHighlighting, SyntaxTheme::Off);
+        app.press(Key::Tab).press(Key::End).type_text(" ");
+        let edited = format!("{code} ");
+        let plain = glyph_colors(&app.paint_of(edited.as_str())).len();
+        env::set(CodeHighlighting, SyntaxTheme::FollowApp);
+        assert_eq!(plain, 1, "plain when highlighting is off");
+        let provided = Harness::rx(600.0, 300.0, move |cx| {
+            let value = cx.input(String::from(code));
+            env::provide(CodeHighlighting, SyntaxTheme::Off, move |_| rx::column().child(CodeEditor::new(value).language(Language::Rust).rows(4)))
+        });
+        assert_eq!(glyph_colors(&provided.paint_of(code)).len(), 1, "a subtree's own value too");
     }
 }

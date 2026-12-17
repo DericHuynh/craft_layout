@@ -518,6 +518,26 @@ pub(super) fn places_cell<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::vie
     })
 }
 
+/// A selection boxes cell: the boxes that the selection of bytes `range`
+/// covers in the text of the element in `node`, `(x, y, width, height)`
+/// relative to that element, as the layout puts them now (none for no
+/// range). A rule of the caller's scope, as [`places_cell`] is.
+pub(super) fn selection_cell<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::view::ElementRef>>, range: Derived<'b, Option<(usize, usize)>>) -> Derived<'b, Rc<[(f32, f32, f32, f32)]>> {
+    let l = layout();
+    watch(cx, true);
+    cx.derive(move |cx| {
+        let none: Rc<[(f32, f32, f32, f32)]> = Rc::from([]);
+        let (Some(el), Some((from, to))) = (cx[node].map(|n| n.0), cx[range]) else { return none };
+        ensure_layout();
+        read_chain(cx, &l, el);
+        let _ = cx.get(l.subtree, &(el.slot_index() as u32));
+        super::context::layout_stratum(|| graph::with(|g| {
+            let (Some(text), Some(own)) = (g.first_text_child(el), g.bounds(el)) else { return none.clone() };
+            g.text_selection(text, from, to).into_iter().map(|b| (b.x - own.x, b.y - own.y, b.width, b.height)).collect()
+        }).unwrap_or(none.clone()))
+    })
+}
+
 /// An output cell's identity (its slot), as `KEYS` knows it.
 fn id_of<'b, T>(cell: Derived<'b, T>) -> u64 { <Derived<'b, T> as Handle<Brand<'b>>>::raw(cell) }
 

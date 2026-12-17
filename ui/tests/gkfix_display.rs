@@ -13,7 +13,7 @@ use craft_ui::style::Rgba;
 use craft_ui::theme::{ColorToken, ControlScale, Theme, ThemeExtension};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Ids { Fast, Slow, Button }
+enum Ids { Fast, Slow, Button, Fixed }
 impl Names<kind::Id> for Ids {}
 
 // ------------------------------------------------------- loading indicator
@@ -131,6 +131,25 @@ fn a_tick_wakes_only_the_views_whose_glyph_changed() {
     }
 }
 
+/// A spinner taken away stops its timer with it: the window, with nothing
+/// else to do, goes idle rather than waking once more for a frame no one
+/// shows (`tasks::sleep` dropped removes its timer).
+#[test]
+fn a_stopped_spinner_does_not_wake_the_window_again() {
+    let mut app = Harness::rx(300.0, 100.0, |cx| {
+        let spinning = cx.input(true);
+        rx::column()
+            .child(rx::div().id(Ids::Button).size_8().on(Click, move |cx, _| cx[spinning] = false))
+            .child(rx::show(move |cx| cx[spinning]).then(|_| Spinner::new().variant(SpinnerVariant::Ellipsis).into()))
+            .into()
+    });
+    app.frame();
+    assert_eq!(app.next_wakeup(), Wakeup::At(300.0), "spinning, it asks for its next frame");
+    app.click(Ids::Button);
+    app.frame();
+    assert_eq!(app.next_wakeup(), Wakeup::Idle, "stopped, nothing is left to wake for");
+}
+
 // ------------------------------------------------------------------- theme
 
 #[test]
@@ -214,6 +233,44 @@ fn a_theme_can_rescale_every_control_at_once() {
             .into()
     });
     assert_eq!(app.bounds(Ids::Button).height, 48.0);
+}
+
+/// A button's gap and corners are its size's (`ControlMetrics::gap`,
+/// `radius`), not one fixed value: 6 and 6 at the default size, as before.
+#[test]
+fn a_buttons_gap_and_corners_are_its_sizes() {
+    for size in [Size::XSmall, Size::Small, Size::Medium, Size::Large] {
+        let app = Harness::rx(400.0, 200.0, move |_| rx::column().items_start()
+            .child(Button::new(Text::untranslated("Save")).icon(craft_ui::components::IconName::Check).with_size(size).id(Ids::Button))
+            .into());
+        let style = app.computed_style(Ids::Button);
+        assert_eq!(style.radius, [size.radius(); 4], "{size:?}");
+        assert_eq!(style.gap, [size.gap(); 2], "{size:?}");
+    }
+    assert_eq!((Size::Medium.gap(), Size::Medium.radius()), (6.0, 6.0), "the default size paints as it did");
+}
+
+/// A control built before the window's theme changes its control scale
+/// takes the new metrics (its look is made again where its style is
+/// computed), and what the app set on it still wins.
+#[test]
+fn controls_follow_a_control_scale_switched_after_they_are_built() {
+    let mut app = Harness::rx(400.0, 200.0, move |_| rx::column().items_start()
+        .child(Button::new(Text::untranslated("Roomy")).id(Ids::Button))
+        .child(Button::new(Text::untranslated("Fixed")).h(px(30.0)).id(Ids::Fixed))
+        .into());
+    assert_eq!(app.bounds(Ids::Button).height, 32.0);
+    let roomy = Theme::light().with_control(Size::Medium, |m| { m.height = 44.0; m.radius = 10.0; m.gap = 9.0 });
+    env::set(env::Theme, roomy.into());
+    app.advance(16.0);
+    assert_eq!(app.bounds(Ids::Button).height, 44.0, "the new height");
+    let style = app.computed_style(Ids::Button);
+    assert_eq!((style.radius, style.gap), ([10.0; 4], [9.0; 2]), "and corners and gap");
+    assert_eq!(app.bounds(Ids::Fixed).height, 30.0, "the app's own height stays");
+    assert_eq!(app.computed_style(Ids::Fixed).radius, [10.0; 4], "under it, the new corners");
+    env::set(env::Theme, Theme::light().into());
+    app.advance(16.0);
+    assert_eq!(app.bounds(Ids::Button).height, 32.0, "and back");
 }
 
 // ------------------------------------------------------------------ keymap

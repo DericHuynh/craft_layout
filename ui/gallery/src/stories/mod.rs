@@ -18,7 +18,7 @@ mod inputs;
 mod layout;
 mod navigation;
 mod overlays;
-mod unit;
+pub(crate) mod unit;
 pub use unit::{of as component_tests, patterns as component_test_patterns};
 
 /// The stories, in the explorer's order, each with its spec in the file of
@@ -537,8 +537,8 @@ pub enum StoryMsg {
     #[text("{0} checks · {1}")] ChecksIn(usize, String),
     #[text("Markdown")] MarkdownStory,
     #[text("No link opened yet")] NoLinkYet,
-    #[text("A Markdown document shown as text: CommonMark with tables, task lists and strikethrough. Headings, lists and tables are what they are to assistive technology, links are reached by Tab and report their address, code is in its language's colors, images the app has are pictures, and a document streaming in rebuilds only the blocks that changed.")] MarkdownAbout,
-    #[text("# Release notes\n\nVersion **2.0** brings *faster* layout and ~~some~~ no flicker.\n\n[Read the guide](https://example.com/guide)\n\n![A gradient from blue to violet](gradient.png)\n\n## What is new\n\n- Markdown, with `inline code` and links\n- Tables and task lists\n  - nested lists too\n\n* [x] Write the parser\n* [ ] Color the syntax\n\n> Quotes, set off by a rule.\n\n| Part | Size |\n|:--|--:|\n| Parser | 600 lines |\n| View | 200 lines |\n\n---\n\n```rust\nlet doc = Markdown::new(source);\n```")] MarkdownSample,
+    #[text("A Markdown document shown as text: CommonMark with tables, task lists, strikethrough, footnotes and GitHub's alerts. Headings, lists and tables are what they are to assistive technology, links are reached by Tab and report their address, code is in its language's colors, images the app has are pictures, a document streaming in rebuilds only the blocks that changed and shows the marks it ends in closed, and its text can be selected across blocks.")] MarkdownAbout,
+    #[text("# Release notes\n\nVersion **2.0** brings *faster* layout and ~~some~~ no flicker.\n\n[Read the guide](https://example.com/guide)\n\n![A gradient from blue to violet](gradient.png)\n\n## What is new\n\n- Markdown, with `inline code` and links\n- Tables and task lists\n  - nested lists too\n\n* [x] Write the parser\n* [ ] Color the syntax\n\n> Quotes, set off by a rule.\n\n> [!NOTE]\n> Alerts are quotes with a kind.\n\n> [!WARNING]\n> Old themes need a new token.\n\n> [!CAUTION]\n> Back up before you upgrade.\n\nThe parser follows the spec[^spec], and ~one tilde~ strikes too.\n\n[^spec]: CommonMark 0.31, with GitHub's extensions.\n\n| Part | Size |\n|:--|--:|\n| Parser | 600 lines |\n| View | 200 lines |\n\n---\n\n```rust\nlet doc = Markdown::new(source);\n```")] MarkdownSample,
     #[text("Code editor")] CodeEditorStory,
     #[text("Snippet")] Snippet,
     #[text("A text field for code: its words in a language's colors, each line numbered and not wrapped, the caret's line marked, and a status line with the caret's line and column, what is selected, and the language. Editing is the kit's text field's: keys, pointer, undo, the clipboard and input methods.")] CodeEditorAbout,
@@ -570,6 +570,25 @@ pub enum StoryMsg {
     #[text("decimals")] ArgDigits,
     #[text("clearable")] ArgClearable,
     #[text("searchable")] ArgSearchable,
+    #[text("close partial marks")] ArgClosePartial,
+    #[text("cut mid-way")] ArgCut,
+    #[text("wrap")] ArgWrap,
+    #[text("Tab types a tab")] ArgTabTypes,
+    #[text("rows")] ArgRows,
+    #[text("control scale")] ArgScale,
+    #[text("Selected: {0}")] SelectedText(String),
+    #[text("Nothing selected")] NothingSelected,
+    #[text("Showing {0}, turned {1} times")] MonthShown(String, usize),
+    #[text("Today")] TodayButton,
+    #[text("Best for")] BestForCol,
+    #[text("Navigator {0} px wide")] NavigatorWidth(u32),
+    #[text("Lines {0} to {1} of {2}")] LinesShown(usize, usize, usize),
+    #[text("4 rows")] FourRows,
+    #[text("9 rows")] NineRows,
+    #[text("Select the title")] SelectTitle,
+    #[text("Braille counter")] BrailleCounter,
+    #[text("Kit")] KitScale,
+    #[text("Roomy")] RoomyScale,
 }
 
 use StoryMsg as M;
@@ -610,17 +629,17 @@ struct Case {
 }
 
 /// The ids this file names. In a story's canvas: `Subject`, the component;
-/// `Value`, what it reports; `Control`, one control inside the component a
+/// `Value`, what it reports; `Count`, a second thing it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value, Control, Unit(u16), UnitRun(u16), UnitRunAll, UnitStep(u16, u16), UnitCode }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value, Count, Control, Unit(u16), UnitRun(u16), UnitRunAll, UnitStep(u16, u16), UnitCode }
 
 impl Names<kind::Id> for Ids {}
 
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale }
 
 impl Names<kind::Id> for Arg {}
 
@@ -639,6 +658,7 @@ impl Arg {
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
             Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Language => M::ArgLanguage, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
+            Arg::ClosePartial => M::ArgClosePartial, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
         }
     }
 }

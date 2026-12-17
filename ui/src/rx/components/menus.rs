@@ -111,8 +111,13 @@ impl<'b> MenuItem<'b> {
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
     /// An icon before the label.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
-    /// A shortcut hint at the end of the row.
-    pub fn shortcut(mut self, keys: crate::keymap::Shortcut) -> Self { self.shortcut = Some(keys); self }
+    /// A shortcut hint at the end of the row (none for `None`, so
+    /// `ContextKeymap::shortcut_for(action)` passes straight in).
+    pub fn shortcut(mut self, keys: impl Into<Option<crate::keymap::Shortcut>>) -> Self { self.shortcut = keys.into(); self }
+    /// The hint of the shortcut the app's keymap binds `action` to
+    /// (`keymap::shortcut_for`), if any; it does not run the action (see
+    /// `PopupMenu::action_item`).
+    pub fn shortcut_for(self, action: impl crate::keymap::Action) -> Self { self.shortcut(crate::keymap::shortcut_for(action)) }
     /// What assistive technology reads instead of the label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
     /// It destroys something (Delete, Remove): shown in the danger color.

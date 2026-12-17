@@ -158,6 +158,7 @@ impl Graph<'_> {
             tracking: resolved.tracking,
             line_height: resolved.line_height,
             rtl: data.rtl(),
+            auto: data.dir_auto(),
             family: resolved.font,
             features: resolved.features,
             stretch: resolved.stretch,
@@ -204,6 +205,7 @@ impl Graph<'_> {
                 tracking: resolved.tracking,
                 line_height: resolved.line_height,
                 rtl: data.rtl(),
+                auto: data.dir_auto(),
                 family: resolved.font,
                 features: resolved.features,
                 stretch: resolved.stretch,
@@ -261,14 +263,17 @@ impl Graph<'_> {
             let text = data.kind == NodeKind::Text;
             let (was_text, was_floor) = (data.text_style(), data.floor());
             let old = data.resolved.as_ref().map(|r| r.params.clone());
-            let turned = data.rtl() != (resolved.layout_rules().dir == crate::style::Dir::Rtl);
+            let rules = resolved.layout_rules();
+            let turned = data.rtl() != (rules.dir == crate::style::Dir::Rtl);
+            // Its paragraphs start choosing their own direction, or stop.
+            let auto_turned = data.dir_auto() != (rules.dir_auto || rules.dir == crate::style::Dir::Auto);
             // Drawn mirrored when it turned, and its text runs the other way.
             let classes = if turned { class::INHERITED | class::LAYOUT | class::CLIP | class::RADIUS } else { 0 };
             let Some(data) = self.data_mut(el) else { continue };
             let change = data.resolved.set_as(Some(resolved.clone()), classes);
             self.note(el, change);
             if text {
-                self.refresh_text_with(el, was_text, resolved.text, turned);
+                self.refresh_text_with(el, was_text, resolved.text, turned || auto_turned);
             }
             after.push((el, text && was_floor != resolved.floor, old));
         }
@@ -296,8 +301,18 @@ impl Graph<'_> {
         let block = data.block()?;
         let bounds = self.bounds(el)?;
         let wrap = if data.text_style().no_wrap { None } else { Some((bounds.width, self.scale)) };
-        let (x, y) = block.caret(byte, wrap);
+        let (x, y) = block.caret(byte, wrap, Some((bounds.width, text_align(data))));
         Some(Bounds::new(bounds.x + x, bounds.y + y, 1.0, block.format.line_height))
+    }
+
+    /// The boxes a selection of bytes `from..to` of text element `el`
+    /// covers, in window coordinates (`TextBlock::selection`).
+    pub(crate) fn text_selection(&self, el: El, from: usize, to: usize) -> Vec<Bounds> {
+        let (Some(data), Some(bounds)) = (self.data(el), self.bounds(el)) else { return Vec::new() };
+        let Some(block) = data.block() else { return Vec::new() };
+        let wrap = if data.text_style().no_wrap { None } else { Some((bounds.width, self.scale)) };
+        block.selection(from, to, wrap, Some((bounds.width, text_align(data)))).into_iter()
+            .map(|(x, y, w, h)| Bounds::new(bounds.x + x, bounds.y + y, w, h)).collect()
     }
 
     /// The byte of text element `el` nearest the window point `(x, y)`.
@@ -306,7 +321,18 @@ impl Graph<'_> {
         let block = data.block()?;
         let bounds = self.bounds(el)?;
         let wrap = if data.text_style().no_wrap { None } else { Some((bounds.width, self.scale)) };
-        Some(block.byte_at(x - bounds.x, y - bounds.y, wrap).min(data.text().len()))
+        Some(block.byte_at(x - bounds.x, y - bounds.y, wrap, Some((bounds.width, text_align(data)))).min(data.text().len()))
+    }
+}
+
+/// Where a text element's lines sit across its box, as its paint puts
+/// them: 0 left, 0.5 centered, 1 right (for its left-to-right paragraphs;
+/// `TextBlock` turns it for paragraphs that run the other way).
+pub(crate) fn text_align(data: &Node) -> f32 {
+    match super::frame::sided_align(data.text_style().align, data.rtl()) {
+        crate::style::TextAlign::Left => 0.0,
+        crate::style::TextAlign::Center => 0.5,
+        crate::style::TextAlign::Right => 1.0,
     }
 }
 
