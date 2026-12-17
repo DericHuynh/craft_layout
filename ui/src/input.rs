@@ -100,6 +100,39 @@ pub enum Input<'a> {
     Commit(Cow<'a, str>),
     /// Text pasted into the focused element.
     Paste(Cow<'a, str>),
+    /// The platform's text input replaced UTF-16 positions `start..end` of
+    /// the focused field's text (an input method's word, an
+    /// autocorrection, dictation), the selection then at `selection` of
+    /// the new text or after `text` (`crate::editing::replace`).
+    ReplaceText {
+        /// Where the replaced text starts, in UTF-16 code units.
+        start: usize,
+        /// Where it ends, in UTF-16 code units.
+        end: usize,
+        /// The text put there.
+        text: Cow<'a, str>,
+        /// The anchor and caret after, in UTF-16 code units of the new text.
+        selection: Option<(usize, usize)>,
+    },
+    /// A finger's tap on the element at a target.
+    Tap(Target<'a>),
+    /// A finger resting on the element at a target past a long press
+    /// ([`LONG_PRESS_MS`](crate::events::LONG_PRESS_MS)), then lifting.
+    LongPress(Target<'a>),
+    /// A finger going down on the element at a target, moving by `dx`,
+    /// `dy` pixels, and lifting (a selection handle dragged).
+    TouchDrag(Target<'a>, f32, f32),
+    /// An input method underlines parts of what it composes in the focused
+    /// field (`crate::editing::mark_composition`).
+    MarkComposition(Vec<crate::editing::CompositionMark>),
+    /// The platform's text input selected UTF-16 positions `anchor` to
+    /// `caret` of the focused field (a selection handle dragged).
+    SelectText {
+        /// Where the selection starts, in UTF-16 code units.
+        anchor: usize,
+        /// Its moving end, in UTF-16 code units.
+        caret: usize,
+    },
     /// Files dropped at a point, by path.
     DropFiles {
         /// Window x, in pixels.
@@ -186,7 +219,11 @@ impl<'a> Input<'a> {
     ///   `leave` (the pointer left the window),
     ///   buttons `left`, `right`, `middle`; `touch:PHASE:X,Y:T` (`start`,
     ///   `move`, `end`, `cancel`); `compose:TEXT`, `commit:TEXT`,
-    ///   `paste:TEXT`; `drop:X,Y:PATH|PATH`.
+    ///   `paste:TEXT`; `drop:X,Y:PATH|PATH`;
+/// - a finger's at a target: `tap:TARGET`, `long-press:TARGET`,
+///   `touch-drag:TARGET:DX,DY`;
+/// - the platform's text input: `replace:START,END:ANCHOR,CARET|-:TEXT`,
+///   `select:ANCHOR,CARET`, `marks:START,END,STYLE[,thick];...`.
     pub fn parse(text: &'a str) -> Result<Self, String> {
         if text == "leave" { return Ok(Input::PointerLeave); }
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
@@ -247,6 +284,25 @@ impl<'a> Input<'a> {
             "compose" => Input::Compose(Cow::Borrowed(rest)),
             "commit" => Input::Commit(Cow::Borrowed(rest)),
             "paste" => Input::Paste(Cow::Borrowed(rest)),
+            "replace" => {
+                let usage = "replace:START,END:ANCHOR,CARET|-:TEXT";
+                let mut parts = rest.splitn(3, ':');
+                let (start, end) = units(parts.next().unwrap_or("")).ok_or(usage)?;
+                let selection = match parts.next().ok_or(usage)? { "-" => None, at => Some(units(at).ok_or(usage)?) };
+                Input::ReplaceText { start, end, selection, text: Cow::Borrowed(parts.next().ok_or(usage)?) }
+            }
+            "tap" => Input::Tap(target(rest)),
+            "long-press" => Input::LongPress(target(rest)),
+            "touch-drag" => {
+                let (at, by) = rest.rsplit_once(':').ok_or("touch-drag:TARGET:DX,DY")?;
+                let (dx, dy) = point(by)?;
+                Input::TouchDrag(target(at), dx, dy)
+            }
+            "marks" => Input::MarkComposition(rest.split(';').filter(|m| !m.is_empty()).map(mark).collect::<Option<Vec<_>>>().ok_or("marks:START,END,solid|dotted|dashed|wavy|none[,thick];...")?),
+            "select" => {
+                let (anchor, caret) = units(rest).ok_or("select:ANCHOR,CARET")?;
+                Input::SelectText { anchor, caret }
+            }
             "drop" => {
                 let (at, paths) = rest.split_once(':').ok_or("drop:X,Y:PATH|PATH")?;
                 let (x, y) = point(at)?;
@@ -255,6 +311,31 @@ impl<'a> Input<'a> {
             _ => return Err(format!("unknown input {verb:?}")),
         })
     }
+}
+
+/// A composition mark from `START,END,STYLE` with `,thick` after for a
+/// thick line.
+fn mark(text: &str) -> Option<crate::editing::CompositionMark> {
+    use crate::editing::UnderlineStyle;
+    let mut parts = text.split(',');
+    let start = parts.next()?.trim().parse().ok()?;
+    let end = parts.next()?.trim().parse().ok()?;
+    let style = match parts.next()?.trim() {
+        "none" => UnderlineStyle::None,
+        "solid" => UnderlineStyle::Solid,
+        "dotted" => UnderlineStyle::Dotted,
+        "dashed" => UnderlineStyle::Dashed,
+        "wavy" => UnderlineStyle::Wavy,
+        _ => return None,
+    };
+    let thick = match parts.next() { None => false, Some("thick") => true, Some(_) => return None };
+    Some(crate::editing::CompositionMark { start, end, style, thick })
+}
+
+/// `A,B` as two positions.
+fn units(text: &str) -> Option<(usize, usize)> {
+    let (a, b) = text.split_once(',')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
 /// `X,Y` as two numbers.
@@ -359,6 +440,23 @@ impl fmt::Display for Input<'_> {
             Input::Compose(text) => write!(f, "compose:{text}"),
             Input::Commit(text) => write!(f, "commit:{text}"),
             Input::Paste(text) => write!(f, "paste:{text}"),
+            Input::ReplaceText { start, end, text, selection } => match selection {
+                Some((anchor, caret)) => write!(f, "replace:{start},{end}:{anchor},{caret}:{text}"),
+                None => write!(f, "replace:{start},{end}:-:{text}"),
+            },
+            Input::SelectText { anchor, caret } => write!(f, "select:{anchor},{caret}"),
+            Input::Tap(at) => { f.write_str("tap:")?; target(f, at) }
+            Input::LongPress(at) => { f.write_str("long-press:")?; target(f, at) }
+            Input::TouchDrag(at, dx, dy) => { f.write_str("touch-drag:")?; target(f, at)?; write!(f, ":{dx},{dy}") }
+            Input::MarkComposition(marks) => {
+                use crate::editing::UnderlineStyle;
+                f.write_str("marks:")?;
+                for (i, m) in marks.iter().enumerate() {
+                    let style = match m.style { UnderlineStyle::None => "none", UnderlineStyle::Solid => "solid", UnderlineStyle::Dotted => "dotted", UnderlineStyle::Dashed => "dashed", UnderlineStyle::Wavy => "wavy" };
+                    write!(f, "{}{},{},{style}{}", if i > 0 { ";" } else { "" }, m.start, m.end, if m.thick { ",thick" } else { "" })?;
+                }
+                Ok(())
+            }
             Input::DropFiles { x, y, paths } => write!(f, "drop:{x},{y}:{}", paths.join("|")),
         }
     }

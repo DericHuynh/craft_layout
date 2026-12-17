@@ -747,6 +747,30 @@ impl WebApp {
         crate::editing::ime_rect()
     }
 
+    /// What the platform's text input sees of the focused field, for the
+    /// page to mirror into its EditContext: see
+    /// [`crate::editing::TextInputState`].
+    pub fn text_input_state(&mut self) -> Option<crate::editing::TextInputState> { self.harness.text_input_state() }
+
+    /// The boxes of the focused field's characters from UTF-16 position
+    /// `start` to `end`, in logical pixels: see [`crate::editing::char_rects`].
+    pub fn char_rects(&mut self, start: usize, end: usize) -> Vec<crate::paint::Bounds> { self.harness.char_rects(start, end) }
+
+    /// The platform replaced UTF-16 positions `start..end` of the focused
+    /// field's text with `text` (an input method's edit, an
+    /// autocorrection, dictation): `Input::ReplaceText`. Whether the field
+    /// took it.
+    pub fn replace_text(&mut self, start: usize, end: usize, text: &str, selection: Option<(usize, usize)>) -> bool {
+        crate::input::Host::send(self, Input::ReplaceText { start, end, text: text.into(), selection }).is_ok()
+    }
+
+    /// The platform selected UTF-16 positions `anchor` to `caret` of the
+    /// focused field (a selection handle dragged): `Input::SelectText`.
+    /// Whether a field took it.
+    pub fn select_text(&mut self, anchor: usize, caret: usize) -> bool {
+        crate::input::Host::send(self, Input::SelectText { anchor, caret }).is_ok()
+    }
+
     /// The underlying harness, for queries such as element bounds.
     /// The user asks to close this window: its close hooks answer
     /// (`Ui::on_close_request`). Whether it may close.

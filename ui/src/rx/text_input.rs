@@ -82,6 +82,14 @@ struct Options<'b> {
     /// One line: Up and Down are left to what is around the field (a
     /// combobox's list), the caret staying where it is.
     leave_up_down: bool,
+    /// What it takes, what Enter does, and how the keyboard helps, for the
+    /// platform's keyboard (`crate::editing::TextInputState`); unset, from
+    /// the kind of field.
+    input_kind: crate::editing::InputKind,
+    enter_action: Option<crate::editing::EnterAction>,
+    autocapitalize: Option<Option<crate::editing::Autocapitalize>>,
+    autocorrect: Option<bool>,
+    spellcheck: Option<bool>,
 }
 
 impl<'b> TextInput<'b> {
@@ -167,6 +175,20 @@ impl<'b> TextInput<'b> {
     /// A form needs its value: read as required (a
     /// [`Field`](crate::rx::components::Field)'s `required` sets it).
     pub fn required(mut self) -> Self { self.options.required = true; self }
+    /// What it takes, so a phone shows the keyboard for it (digits for a
+    /// number, `@` for an email address).
+    pub fn input_kind(mut self, kind: crate::editing::InputKind) -> Self { self.options.input_kind = kind; self }
+    /// What Enter does, for the label of a phone keyboard's Enter key.
+    pub fn enter_action(mut self, action: crate::editing::EnterAction) -> Self { self.options.enter_action = Some(action); self }
+    /// Which letters a phone keyboard capitalizes (`None`: none); by
+    /// default the platform's choice for text, none for other kinds and code.
+    pub fn autocapitalize(mut self, capitalize: Option<crate::editing::Autocapitalize>) -> Self { self.options.autocapitalize = Some(capitalize); self }
+    /// Whether the keyboard corrects words as they are typed; by default
+    /// for text and search, not for other kinds or code.
+    pub fn autocorrect(mut self, on: bool) -> Self { self.options.autocorrect = Some(on); self }
+    /// Whether the platform marks misspelled words; by default for text,
+    /// not for other kinds or code.
+    pub fn spellcheck(mut self, on: bool) -> Self { self.options.spellcheck = Some(on); self }
     /// Whether it says yet when its value is not accepted.
     pub(crate) fn has_invalid(&self) -> bool { self.options.invalid.is_some() }
     /// Runs `f` on Enter in the field: a form's submit.
@@ -191,7 +213,15 @@ impl<'b> From<TextInput<'b>> for View<'b> {
 struct Snapshot { text: String, anchor: usize, caret: usize }
 
 #[derive(Clone, Copy, PartialEq, Default)]
-enum Run { #[default] None, Typing(usize), Deleting(usize) }
+enum Run {
+    #[default]
+    None,
+    Typing(usize),
+    Deleting(usize),
+    /// The platform's replacements from one start: an input method's
+    /// composition, rewritten in place as it grows, is one step.
+    Replacing(usize),
+}
 
 #[derive(Default)]
 struct History { undo: Vec<Snapshot>, redo: Vec<Snapshot>, run: Run }
@@ -204,6 +234,9 @@ struct Editor<'b> {
     caret: crate::rx::components::Bound<'b, usize>,
     anchor: crate::rx::components::Bound<'b, usize>,
     preedit: Input<'b, String>,
+    /// How an input method underlines what it composes (bytes of the
+    /// shown text), until the next edit.
+    marks: Input<'b, Vec<(usize, usize, crate::editing::UnderlineStyle, bool)>>,
     history: &'b RefCell<History>,
     /// Its text can be selected and copied, not changed, while this holds.
     read_only: crate::rx::components::Flag<'b>,
@@ -274,6 +307,7 @@ impl<'b> Editor<'b> {
         cx[self.anchor] = anchor;
         cx[self.caret] = caret;
         cx[self.preedit] = String::new();
+        if !cx[self.marks].is_empty() { cx[self.marks] = Vec::new(); }
     }
     fn insert(&self, cx: &mut Ctx<'b>, typed: &str) {
         if !self.editable(cx) { return; }
@@ -331,6 +365,54 @@ impl<'b> Editor<'b> {
             self.history.borrow_mut().run = Run::None;
         }
         taken
+    }
+    /// The text as the field shows it (with the composition at the caret)
+    /// and the selection's anchor and caret in it.
+    fn shown(&self, cx: &Ctx<'b>) -> (String, usize, usize) {
+        let (anchor, caret) = self.latest(cx);
+        let mut text = cx[self.value].clone();
+        let pending = &cx[self.preedit];
+        if pending.is_empty() { return (text, anchor, caret); }
+        text.insert_str(caret, pending);
+        let anchor = if anchor >= caret { anchor + pending.len() } else { anchor };
+        (text, anchor, caret + pending.len())
+    }
+    /// The platform's edit: bytes `from..to` become `typed`, then the
+    /// selection goes to `selection` (bytes of the new text) or after
+    /// `typed`. A composition still shown becomes text first, so the
+    /// positions the platform saw (`shown`) are the value's. One line
+    /// takes line breaks as spaces (and the caret after them). Whether
+    /// the field took it.
+    fn replace(&self, cx: &mut Ctx<'b>, from: usize, to: usize, typed: &str, selection: Option<(usize, usize)>) -> bool {
+        if !self.editable(cx) { return false; }
+        self.commit_preedit(cx);
+        let text = &cx[self.value];
+        let (from, to) = (Self::within(text, from.min(to)), Self::within(text, from.max(to)));
+        let flat = if self.multiline { alloc::borrow::Cow::Borrowed(typed) } else { one_line(typed) };
+        let at = from + flat.len();
+        let selection = match selection {
+            Some(selection) if flat.len() == typed.len() => selection,
+            _ => (at, at),
+        };
+        if text[from..to] == *flat {
+            // Nothing to change but where the selection is.
+            self.select(cx, selection);
+            return true;
+        }
+        let (anchor, caret) = self.latest(cx);
+        // A single character typed at the caret runs on with typing; the
+        // rest are replacements, one step while they keep their start.
+        let typing = from == to && anchor == caret && caret == from && flat.chars().count() == 1;
+        let run = if typing { Run::Typing(from) } else { Run::Replacing(from) };
+        let continues = matches!(run, Run::Replacing(_)) && self.history.borrow().run == run;
+        if !continues { self.record(cx, run); }
+        let mut next = cx[self.value].clone();
+        next.replace_range(from..to, &flat);
+        // Bytes the platform gave inside a character: on its boundary.
+        let selection = (Self::within(&next, selection.0), Self::within(&next, selection.1));
+        self.write(cx, |text| *text = next, selection);
+        self.history.borrow_mut().run = if typing { Run::Typing(at) } else { run };
+        true
     }
     fn select_all(&self, cx: &mut Ctx<'b>) {
         let len = cx[self.value].len();
@@ -404,12 +486,42 @@ fn one_line(text: &str) -> alloc::borrow::Cow<'_, str> {
     if text.contains(['\n', '\r']) { alloc::borrow::Cow::Owned(text.replace('\n', " ").replace('\r', "")) } else { alloc::borrow::Cow::Borrowed(text) }
 }
 
-/// What the host asks of the focused field.
-pub(crate) enum HostOp<'a> { Copy, Cut, Paste(&'a str), Compose(&'a str), Caret }
+/// What the host asks of the focused field. Positions are UTF-16 code
+/// units, as the platform counts them; the field works in bytes.
+pub(crate) enum HostOp<'a> {
+    Copy,
+    Cut,
+    Paste(&'a str),
+    Compose(&'a str),
+    Caret,
+    /// What the platform's text input sees (`crate::editing::text_input_state`).
+    State,
+    /// Lay out caret places for positions `start..=end` (the first half of
+    /// `crate::editing::char_rects`).
+    Ask(usize, usize),
+    /// The boxes of the characters from `start` to `end`, from the places
+    /// asked for before.
+    Rects(usize, usize),
+    /// Replace `start..end` with the text, the selection then at the
+    /// given anchor and caret (or after the text).
+    Replace(usize, usize, &'a str, Option<(usize, usize)>),
+    /// Select from an anchor to a caret.
+    Select(usize, usize),
+    /// Underline parts of what an input method composes.
+    Mark(&'a [crate::editing::CompositionMark]),
+}
 
 /// What the field answers: selected text for copy and cut, the caret for
-/// the input method's window.
-pub(crate) enum HostOut { Text(Option<String>), Caret(Option<Bounds>), Done }
+/// the input method's window, the text around it and its characters'
+/// boxes for the platform's text input, whether it took an edit.
+pub(crate) enum HostOut {
+    Text(Option<String>),
+    Caret(Option<Bounds>),
+    State(crate::editing::TextInputState),
+    Rects(Vec<Bounds>),
+    Applied(bool),
+    Done,
+}
 
 /// A host request as the field's handler gets it: the operation, and a
 /// slot for its answer.
@@ -418,7 +530,7 @@ pub(crate) struct HostReq {
     out: core::cell::RefCell<Option<HostOut>>,
 }
 
-enum OwnedOp { Copy, Cut, Paste(String), Compose(String), Caret }
+enum OwnedOp { Copy, Cut, Paste(String), Compose(String), Caret, State, Ask(usize, usize), Rects(usize, usize), Replace(usize, usize, String, Option<(usize, usize)>), Select(usize, usize), Mark(Vec<crate::editing::CompositionMark>) }
 
 // The focused field's host handler, an engine node of its scope: set while
 // it has focus, cleared when it loses it; stale (does nothing) once the
@@ -462,6 +574,12 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
         HostOp::Paste(t) => OwnedOp::Paste(String::from(t)),
         HostOp::Compose(t) => OwnedOp::Compose(String::from(t)),
         HostOp::Caret => OwnedOp::Caret,
+        HostOp::State => OwnedOp::State,
+        HostOp::Ask(start, end) => OwnedOp::Ask(start, end),
+        HostOp::Rects(start, end) => OwnedOp::Rects(start, end),
+        HostOp::Replace(start, end, t, selection) => OwnedOp::Replace(start, end, String::from(t), selection),
+        HostOp::Select(anchor, caret) => OwnedOp::Select(anchor, caret),
+        HostOp::Mark(marks) => OwnedOp::Mark(marks.to_vec()),
     };
     let req = HostReq { op, out: core::cell::RefCell::new(None) };
     super::with_root(|cx| cx.call(id, &req))?;
@@ -486,12 +604,23 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
     let leave_up_down = options.leave_up_down;
+    // What the platform's keyboard is told: text gets the platform's help
+    // (corrections, capitals, spelling), code and other kinds none.
+    let keyboard = {
+        use crate::editing::InputKind;
+        let kind = options.input_kind;
+        let prose = !options.code && kind == InputKind::Text;
+        let autocorrect = options.autocorrect.unwrap_or(!options.code && matches!(kind, InputKind::Text | InputKind::Search));
+        let autocapitalize = options.autocapitalize.unwrap_or(if prose { None } else { Some(crate::editing::Autocapitalize::None) });
+        (kind, options.enter_action, autocapitalize, autocorrect, options.spellcheck.unwrap_or(prose))
+    };
     let highlight: Option<&'b dyn Fn(&Ctx<'b>, &str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let known = RefCell::new(cx[value].clone());
+    let marks = cx.input(Vec::new());
     let ed: &'b Editor<'b> = cx.alloc(Editor {
-        value, caret, anchor, preedit, history, read_only, off, multiline: rows.is_some(), known,
+        value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(), known,
         prior: RefCell::new(None), goal: Cell::new(None), presses: Clicks::new(),
     });
     // The app's writes to the value (and its refusals of the field's).
@@ -499,10 +628,15 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
     let field_bounds = cx.bounds_cell();
+    // Bytes of the shown text the host asked where they are (for the
+    // platform's character boxes), beside the caret and selection's ends.
+    let extra = cx.input(Vec::<usize>::new());
     let asked = cx.derive(move |cx| {
         let (anchor, caret) = ed.latest(cx);
         let at = caret + cx[ed.preedit].len();
         let mut bytes = alloc::vec![at, anchor.min(caret), anchor.max(caret)];
+        // And those the host asked about (`HostOp::Ask`).
+        bytes.extend_from_slice(&cx[extra]);
         bytes.sort_unstable();
         bytes.dedup();
         bytes
@@ -510,6 +644,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Where the caret and the selection's ends are, as the last layout put
     // them: a rule of this field's scope.
     let places = cx.caret_places_cell(text_ref, asked);
+    // Where a byte of the shown text is, relative to the field's content
+    // box: a layout output (`places`), written after the layout that put
+    // the text there, for the bytes `asked` names.
+    let place = move |cx: &Ctx<'b>, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
     // The host's way in while this field has focus.
     let erased = cx.handler(move |cx, req: &HostReq| {
         let cx = cx;
@@ -522,6 +660,96 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
             OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
+            OwnedOp::State => {
+                let (text, anchor, caret) = ed.shown(cx);
+                let pending = cx[ed.preedit].len();
+                let units = |byte: usize| crate::editing::utf16_of(&text, byte);
+                let selection = (units(anchor), units(caret));
+                let composition = (pending > 0).then(|| (units(caret - pending), units(caret)));
+                let origin = cx[text_bounds];
+                // The caret's box, or the selection's boxes together (as
+                // the layout draws them: right-to-left runs and wrapped
+                // lines included).
+                let selection_rect = if anchor == caret {
+                    place(cx, caret).map(|(x, y, h)| Bounds::new(origin.x + x, origin.y + y, 1.0, h))
+                } else {
+                    // A handler reads the window: the text as laid out now.
+                    cx[text_ref].and_then(|el| crate::graph::with(|g| {
+                        let text = g.first_text_child(el.0)?;
+                        g.text_selection(text, anchor.min(caret), anchor.max(caret)).into_iter().reduce(|a, b| a.union(&b))
+                    }).flatten())
+                }.unwrap_or(cx[field_bounds]);
+                let (control_rect, editable, multiline) = (cx[field_bounds], ed.editable(cx), ed.multiline);
+                // Where the text is in the field too: a scroll moves its
+                // characters' boxes.
+                // What an input method marks is what it composes in place.
+                let marked = cx[ed.marks].iter().fold(None, |range: Option<(usize, usize)>, m| Some(range.map_or((m.0, m.1), |(a, b)| (a.min(m.0), b.max(m.1)))));
+                let composition = composition.or_else(|| marked.map(|(a, b)| (units(a), units(b))));
+                let (input_kind, enter_action, autocapitalize, autocorrect, spellcheck) = keyboard;
+                let keys = [input_kind as usize, enter_action.map_or(99, |a| a as usize), autocapitalize.map_or(99, |a| a as usize), usize::from(autocorrect), usize::from(spellcheck)];
+                let version = text_input_version(&text, selection, composition, [control_rect, selection_rect, origin], editable, multiline, keys);
+                HostOut::State(crate::editing::TextInputState { text, selection, composition, control_rect, selection_rect, editable, multiline, input_kind, enter_action, autocapitalize, autocorrect, spellcheck, version })
+            }
+            OwnedOp::Ask(start, end) => {
+                // Each character's start and end.
+                let text = ed.shown(cx).0;
+                let mut wanted = alloc::vec![crate::editing::byte_of_utf16(&text, *start)];
+                wanted.extend(char_bytes(&text, *start, *end).map(|(byte, c)| byte + c.len_utf8()));
+                if cx[extra] != wanted { cx[extra] = wanted; }
+                HostOut::Done
+            }
+            OwnedOp::Rects(start, end) => {
+                let text = ed.shown(cx).0;
+                let origin = cx[text_bounds];
+                let mut rects = Vec::new();
+                let mut last = Bounds::new(origin.x, origin.y, 0.0, 0.0);
+                for (byte, c) in char_bytes(&text, *start, *end) {
+                    let rect = match (place(cx, byte), place(cx, byte + c.len_utf8())) {
+                        // On one line: from the place before it to the place
+                        // after it (leftward for right-to-left text).
+                        (Some((x0, y0, h)), Some((x1, y1, _))) if c != '\n' && (y0 - y1).abs() < 0.5 && x0 != x1 =>
+                            Bounds::new(origin.x + x0.min(x1), origin.y + y0, (x1 - x0).abs(), h),
+                        // At a line's end or where it wraps: a narrow box.
+                        (Some((x, y, h)), _) => Bounds::new(origin.x + x, origin.y + y, NARROW, h),
+                        _ => last,
+                    };
+                    last = rect;
+                    // A box per code unit: a character beyond the basic
+                    // plane takes two.
+                    for _ in 0..c.len_utf16() { rects.push(rect); }
+                }
+                HostOut::Rects(rects)
+            }
+            OwnedOp::Replace(start, end, t, selection) => {
+                let text = ed.shown(cx).0;
+                let (from, to) = (crate::editing::byte_of_utf16(&text, *start), crate::editing::byte_of_utf16(&text, *end));
+                // The selection counts in the text after the edit.
+                let after = selection.map(|(anchor, caret)| {
+                    let mut next = text.clone();
+                    next.replace_range(from.min(to)..from.max(to), t);
+                    (crate::editing::byte_of_utf16(&next, anchor), crate::editing::byte_of_utf16(&next, caret))
+                });
+                HostOut::Applied(ed.replace(cx, from, to, t, after))
+            }
+            // Selecting is for any field that takes input, read-only too.
+            OwnedOp::Select(..) if off.holds(cx) => HostOut::Applied(false),
+            OwnedOp::Mark(_) if !ed.editable(cx) => HostOut::Applied(false),
+            OwnedOp::Mark(marks) => {
+                let text = ed.shown(cx).0;
+                let byte = |at: usize| crate::editing::byte_of_utf16(&text, at);
+                let now: Vec<_> = marks.iter().filter(|m| m.start < m.end).map(|m| (byte(m.start), byte(m.end), m.style, m.thick)).collect();
+                if cx[ed.marks] != now { cx[ed.marks] = now; }
+                HostOut::Applied(true)
+            }
+            OwnedOp::Select(anchor, caret) => {
+                // A composition still shown becomes text, as a native
+                // field's does when its caret moves.
+                if ed.editable(cx) { ed.commit_preedit(cx); }
+                let text = &cx[value];
+                let (anchor, caret) = (crate::editing::byte_of_utf16(text, *anchor), crate::editing::byte_of_utf16(text, *caret));
+                if ed.latest(cx) != (anchor, caret) { ed.select(cx, (anchor, caret)); }
+                HostOut::Applied(true)
+            }
         };
         *req.out.borrow_mut() = Some(out);
     });
@@ -537,10 +765,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         }
         shown
     };
-    // Where a byte of the shown text is, relative to the field's content
-    // box: a layout output (`places`), written after the layout that put
-    // the text there, for the bytes `asked` names.
-    let place = move |cx: &Ctx<'b>, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
     let caret_place = move |cx: &Ctx<'b>| place(cx, ed.latest(cx).1 + cx[preedit].len());
     // The selection's boxes, each line's from its own runs, while the
     // field has focus.
@@ -548,6 +772,23 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         let (a, c) = ed.latest(cx);
         (a != c && cx[focused]).then(|| (a.min(c), a.max(c)))
     }, super::components::kit_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Selection));
+    // Under what an input method composes: its marks, or a composition
+    // shown apart from the text (`Compose`) underlined plainly.
+    let underlines = composition_underlines(cx, text_ref, move |cx| {
+        if !cx[ed.marks].is_empty() { return cx[ed.marks].clone(); }
+        let pending = cx[preedit].len();
+        if pending == 0 { return Vec::new(); }
+        let at = ed.latest(cx).1;
+        alloc::vec![(at, at + pending, crate::editing::UnderlineStyle::Solid, false)]
+    });
+    // A finger's selection: handles at its ends and a bar of actions
+    // above it (`touch_selection`).
+    let (touched, menu, dragging) = (cx.input(false), cx.input(false), cx.input(false));
+    let touch = cx.alloc(Touch {
+        shown: touched, menu, dragging,
+        held: Cell::new(None), long: Cell::new(false), fixed: Cell::new(0), grab: Cell::new((0.0, 0.0)),
+    });
+    let touch_ui = touch_selection(cx, ed, touch, focused, text_ref, text_bounds, field_bounds, places);
     let empty = move |cx: &Ctx<'b>| cx[value].is_empty() && cx[preedit].is_empty();
     // The field scrolls sideways to follow its caret, but only after an
     // edit or a caret move: a restyle (hover, a theme switch) that moves
@@ -583,7 +824,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     }
     // Also once the edited text is laid out (its places): the caret's
     // place is known only then.
-    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone(), cx[places].clone()), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
+    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone(), caret_place(cx)), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
     // The rule reads layout's outputs alone, and the scroll only as it
     // acts: a scroll it writes waits for the layout that puts the text
     // there, so where the text is and the scroll always agree.
@@ -640,6 +881,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // composed, so Enter submits, Tab leaves and an arrow moves past
             // what the field shows.
             ed.commit_preedit(cx);
+            // A key puts the touch bar away (typing goes on from the
+            // selection).
+            if cx[touch.menu] { cx[touch.menu] = false; }
             let m = event.modifiers;
             let command = m.control || m.platform;
             let word = m.control || m.alt;
@@ -728,36 +972,70 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // three its line (one line: all of it).
         .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
             if off.holds(cx) { return; }
+            // A finger's press shows the touch handles for what it
+            // selects; a mouse's hides them.
+            if cx[touch.shown] != event.touch { cx[touch.shown] = event.touch; }
+            if cx[touch.menu] { cx[touch.menu] = false; }
+            if cx[touch.dragging] { cx[touch.dragging] = false; }
+            touch.long.set(false);
             let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
             match ed.presses.press(event.position) {
-                2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); }
+                2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); cx[touch.menu] = event.touch; }
                 3 => {
                     let text = &cx[value];
                     let (start, end) = (line_start(text, byte), line_end(text, byte));
                     let end = if end < text.len() { end + 1 } else { end };
                     ed.select(cx, (start, end));
+                    cx[touch.menu] = event.touch;
                 }
                 _ => ed.set_caret(cx, byte, event.modifiers.shift),
             }
+            // A finger resting without moving selects the word under it,
+            // and its bar of actions shows (as a phone's long press does).
+            if event.touch {
+                let press = crate::events::current_press();
+                touch.held.set(Some(event.position));
+                cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
+                    let Some(at) = touch.held.get() else { return };
+                    if crate::events::current_press() != press { return; }
+                    let Some(byte) = byte_at(cx, text_ref, at) else { return };
+                    let word = word_range_at(&cx[value], byte);
+                    ed.select(cx, (word.start, word.end));
+                    touch.long.set(true);
+                    cx[touch.menu] = true;
+                });
+            }
         })
         .on(crate::rx::MouseMove, move |cx, event| {
-            // A drag from a single press selects; after a double or
-            // triple one the word or line stays.
-            if !event.pressed || ed.presses.count() > 1 || off.holds(cx) { return; }
+            if !event.pressed || off.holds(cx) { return; }
+            // A finger selects only after a long press, from the word it
+            // selected; moving first cancels the long press.
+            if event.touch {
+                if let Some(at) = touch.held.get() && libm::hypotf(event.position.0 - at.0, event.position.1 - at.1) > crate::events::TOUCH_SLOP { touch.held.set(None); }
+                if !touch.long.get() { return; }
+            } else if ed.presses.count() > 1 {
+                // A drag from a single press selects; after a double or
+                // triple one the word or line stays.
+                return;
+            }
             if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, true); }
         })
         .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
+            if !on && cx[touch.menu] { cx[touch.menu] = false; }
             if on { ACTIVE.with(|a| a.set(Some(erased))); claim_copy(erased); }
             else {
                 // Leaving the field keeps what was being composed, as a
                 // native field does (a number field reads its draft now).
                 ed.commit_preedit(cx);
+                if !cx[extra].is_empty() { cx[extra] = Vec::new(); }
                 ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) });
                 release_copy(erased);
             }
         })
         .child(selection)
+        .child(underlines)
+        .child(touch_ui)
         // One line tall even while empty, or `rows` lines for several; the
         // placeholder overlays it.
         .child(match rows {
@@ -862,6 +1140,36 @@ fn byte_at<'b: 'c, 'c>(cx: &Ctx<'c>, text_ref: Input<'b, Option<crate::view::Ele
     }).flatten()
 }
 
+/// The width of a character's box at a line's end or where its line
+/// wraps (`HostOp::Rects`), where there is no place after it on its line.
+const NARROW: f32 = 2.0;
+
+/// The characters of `text` from UTF-16 position `start` to `end`, at most
+/// [`crate::editing::MAX_CHAR_RECTS`] code units, with their bytes.
+fn char_bytes(text: &str, start: usize, end: usize) -> impl Iterator<Item = (usize, char)> + '_ {
+    let end = end.min(start.saturating_add(crate::editing::MAX_CHAR_RECTS));
+    let mut units = 0;
+    text.char_indices().filter_map(move |(byte, c)| {
+        let at = units;
+        units += c.len_utf16();
+        (at >= start && at < end).then_some((byte, c))
+    })
+}
+
+/// A hash of what [`crate::editing::TextInputState`] tells the host and
+/// where the field's text is (FNV-1a): equal while none of it changed.
+fn text_input_version(text: &str, selection: (usize, usize), composition: Option<(usize, usize)>, boxes: [Bounds; 3], editable: bool, multiline: bool, keyboard: [usize; 5]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    let mut feed = |bytes: &[u8]| for &b in bytes { hash = (hash ^ u32::from(b)).wrapping_mul(0x0100_0193); };
+    feed(text.as_bytes());
+    let (from, to) = composition.unwrap_or((usize::MAX, usize::MAX));
+    for n in [selection.0, selection.1, from, to] { feed(&(n as u64).to_le_bytes()); }
+    for b in boxes { for v in [b.x, b.y, b.width, b.height] { feed(&v.to_bits().to_le_bytes()); } }
+    feed(&[u8::from(editable), u8::from(multiline)]);
+    for n in keyboard { feed(&(n as u64).to_le_bytes()); }
+    hash
+}
+
 fn caret_at<'b: 'c, 'c>(cx: &Ctx<'c>, places: crate::rx::Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: crate::rx::Derived<'b, Bounds>, byte: usize) -> Option<Bounds> {
     let (x, y, height) = cx[places].as_ref()?.at(byte)?;
     let origin = cx[text_bounds];
@@ -884,4 +1192,193 @@ impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.
 
 controls! {
     { ['b] TextInput<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description; size: options.size }
+}
+
+/// Lines under what an input method composes, as `marks` says (bytes of
+/// the text in `node`, a style, thick or thin), each line's from its own
+/// runs.
+fn composition_underlines<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::view::ElementRef>>, marks: impl Fn(&Ctx<'b>) -> Vec<(usize, usize, crate::editing::UnderlineStyle, bool)> + 'b) -> super::Element<'b> {
+    use crate::editing::UnderlineStyle;
+    let marks = cx.derive(move |cx| marks(cx).into_iter().filter(|m| m.0 < m.1 && m.2 != UnderlineStyle::None).collect::<Vec<_>>());
+    let boxes = super::layout::marks_cell(cx, node, marks);
+    let rows = super::for_each(move |cx| cx[boxes].to_vec()).row(move |row| {
+        let item = row.item;
+        div().role(Role::Presentation).style_with(move |cx, s| {
+            let ((x, y, w, h), style, thick) = cx[item];
+            let line = if thick { 2.0 } else { 1.0 };
+            let color = crate::theme::colors().foreground;
+            // A little short of each end, so marks side by side read apart.
+            let s = at(s.w(px((w - 2.0).max(1.0))), x + 1.0, y + h - line);
+            match style {
+                UnderlineStyle::Dotted | UnderlineStyle::Dashed => s.h(px(0.0)).border_b(px(line)).border_dashed().border_color(crate::style::Sides::BOTTOM, color),
+                _ => s.h(px(line)).bg(color),
+            }
+        }).place(crate::rx::At::overlay(|at| at)).into()
+    });
+    div().role(Role::Presentation).child(rows).place(crate::rx::At::overlay(|at| at))
+}
+
+/// A finger's selection in a field: whether its touch handles show (the
+/// last press was a finger's), whether its bar of actions shows, and a
+/// handle's drag.
+struct Touch<'b> {
+    shown: Input<'b, bool>,
+    menu: Input<'b, bool>,
+    dragging: Input<'b, bool>,
+    /// Where a finger rests that may become a long press; `None` once it
+    /// moved.
+    held: Cell<Option<(f32, f32)>>,
+    /// A long press selected a word: the finger's moves extend it.
+    long: Cell<bool>,
+    /// The selection's end that stays while a handle is dragged, and where
+    /// the finger took the handle, from its point.
+    fixed: Cell<usize>,
+    grab: Cell<(f32, f32)>,
+}
+
+/// What a touch handle or the touch bar asks of its field.
+#[derive(Clone, Copy)]
+enum TouchOp {
+    /// A finger took the start's handle (or the end's) at a point.
+    Grab(bool, (f32, f32)),
+    /// It moved there.
+    Drag(bool, (f32, f32)),
+    /// It let go.
+    Let,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The size of a touch handle, logical pixels.
+const HANDLE: f32 = 22.0;
+/// The height of the touch bar of actions, logical pixels.
+const BAR: f32 = 40.0;
+
+/// The touch handles at a field's selection ends and its bar of actions
+/// (Cut, Copy, Paste, Select all) above the selection, below it near the
+/// window's top: drawn while a finger made the selection and the platform
+/// draws none of its own (`env::SystemTextHandles`). A handle dragged
+/// moves its end; pressing them leaves focus in the field.
+#[allow(clippy::too_many_arguments)]
+fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>, focused: Input<'b, bool>, text_ref: Input<'b, Option<crate::view::ElementRef>>, text_bounds: crate::rx::Derived<'b, Bounds>, field_bounds: crate::rx::Derived<'b, Bounds>, places: crate::rx::Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>) -> super::Element<'b> {
+    use crate::graph::Placement;
+    use crate::strings::KitMessage;
+    let on = move |cx: &Ctx<'b>| cx[touch.shown] && cx[focused] && !crate::env::get(cx, crate::env::SystemTextHandles);
+    // The selection's ends in the window, the start's first: where the
+    // caret goes at each, `(x, y, line height)`.
+    let ends = cx.derive(move |cx| {
+        let (a, c) = ed.latest(cx);
+        let origin = cx[text_bounds];
+        let at = |byte: usize| cx[places].as_ref()?.at(byte).map(|(x, y, h)| (origin.x + x, origin.y + y, h));
+        Some((at(a.min(c))?, at(a.max(c))?))
+    });
+    // Each handle hangs from the bottom of its end's caret.
+    let (start_at, end_at) = (cx.input((0.0f32, 0.0f32)), cx.input((0.0f32, 0.0f32)));
+    cx.effect(move |cx| cx[ends], move |cx, ends| if let Some(((x0, y0, h0), (x1, y1, h1))) = ends {
+        if cx[start_at] != (x0, y0 + h0) { cx[start_at] = (x0, y0 + h0); }
+        if cx[end_at] != (x1, y1 + h1) { cx[end_at] = (x1, y1 + h1); }
+    });
+    // The bar: centered over the selection, below it when there is no room
+    // above.
+    let bar_at = cx.input((0.0f32, 0.0f32));
+    cx.effect(move |cx| (cx[ends], cx[field_bounds]), move |cx, (ends, field)| if let Some(((x0, y0, h0), (x1, y1, h1))) = ends {
+        let (top, bottom) = (y0.min(y1), (y0 + h0).max(y1 + h1));
+        let x = if (y0 - y1).abs() < 0.5 { (x0 + x1) / 2.0 } else { field.x + field.width / 2.0 };
+        let above = top - BAR - 8.0;
+        let at = (x, if above >= 0.0 { above } else { bottom + HANDLE + 8.0 });
+        if cx[bar_at] != at { cx[bar_at] = at; }
+    });
+    let selected = move |cx: &Ctx<'b>| { let (a, c) = ed.range(cx); a != c };
+    // What the handles and the bar do, in this scope (they are built in
+    // scopes of their own, shown and gone).
+    let act = cx.alloc(move |cx: &mut Ui<'b>, op: TouchOp| match op {
+        TouchOp::Grab(start, at) => {
+            let (a, c) = ed.range(cx);
+            touch.fixed.set(if start { c.max(a) } else { a.min(c) });
+            let (x, y) = cx[if start { start_at } else { end_at }];
+            touch.grab.set((at.0 - x, at.1 - y));
+            cx[touch.dragging] = true;
+            if cx[touch.menu] { cx[touch.menu] = false; }
+        }
+        TouchOp::Drag(start, at) => {
+            if !cx[touch.dragging] { return; }
+            // The finger is below the handle's point: aim at the middle of
+            // the line above it.
+            let (gx, gy) = touch.grab.get();
+            let line = cx[ends].map_or(20.0, |(a, b)| if start { a.2 } else { b.2 });
+            let Some(byte) = byte_at(cx, text_ref, (at.0 - gx, at.1 - gy - line / 2.0)) else { return };
+            let fixed = touch.fixed.get();
+            if byte != fixed && ed.latest(cx) != (fixed, byte) { ed.select(cx, (fixed, byte)); }
+        }
+        TouchOp::Let => if cx[touch.dragging] { cx[touch.dragging] = false; cx[touch.menu] = true; },
+        TouchOp::Cut => {
+            let taken = ed.cut(cx);
+            if !taken.is_empty() { crate::platform::copy(&taken); }
+            cx[touch.menu] = false;
+        }
+        TouchOp::Copy => {
+            let text = ed.selected(cx);
+            if !text.is_empty() { crate::platform::copy(&text); }
+            cx[touch.menu] = false;
+        }
+        // The host reads the clipboard and pastes (`Input::Paste`).
+        TouchOp::Paste => { crate::platform::request_paste(); cx[touch.menu] = false; }
+        TouchOp::SelectAll => ed.select_all(cx),
+    });
+    let act: &'b dyn Fn(&mut Ui<'b>, TouchOp) = act;
+    let this = cx.this();
+    // Whether a handle's end shows in the field (not scrolled away).
+    let inside = move |cx: &Ctx<'b>, start: bool| {
+        let (x, y) = cx[if start { start_at } else { end_at }];
+        let field = cx[field_bounds];
+        x >= field.x - 1.0 && x <= field.x + field.width + 1.0 && y > field.y && y <= field.y + field.height + 1.0
+    };
+    // Which actions the bar offers now.
+    let offers = move |cx: &Ctx<'b>, op: TouchOp| match op {
+        TouchOp::Cut => ed.editable(cx) && selected(cx),
+        TouchOp::Copy => selected(cx),
+        TouchOp::Paste => ed.editable(cx),
+        _ => ed.range(cx) != (0, cx[ed.value].len()),
+    };
+    div().role(Role::Presentation)
+        .child(super::show(move |cx| on(cx) && selected(cx) && cx[ends].is_some()).then(move |_| {
+            let handle = |start: bool| {
+                let point = if start { start_at } else { end_at };
+                let el = div().role(Role::Image).aria_label(if start { KitMessage::SelectionStart } else { KitMessage::SelectionEnd })
+                    .w(px(HANDLE)).h(px(HANDLE)).rounded_full().bg(crate::theme::colors().primary).keeps_focus_outside()
+                    .place(crate::rx::At::at_point(point, if start { Placement::BottomEnd } else { Placement::BottomStart }));
+                // A teardrop: the corner toward the text is square.
+                let el = if start { el.rounded_tr_none() } else { el.rounded_tl_none() };
+                el.style_with(move |cx, s| if inside(super::outer(cx), start) { s } else { s.invisible() })
+                    .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
+                        let at = event.position;
+                        super::enter(cx, this, |cx| act(cx, TouchOp::Grab(start, at)));
+                        event.stop_propagation();
+                    })
+                    .on(crate::rx::MouseMove, move |cx, event| if event.pressed {
+                        let at = event.position;
+                        super::enter(cx, this, |cx| act(cx, TouchOp::Drag(start, at)));
+                    })
+                    .on(crate::rx::MouseUp(MouseButton::Left), move |cx, _| { super::enter(cx, this, |cx| act(cx, TouchOp::Let)); })
+            };
+            super::portal(div().role(Role::Presentation).child(handle(true)).child(handle(false)))
+        }))
+        .child(super::show(move |cx| on(cx) && cx[touch.menu] && !cx[touch.dragging]).then(move |_| {
+            let action = |label: KitMessage, op: TouchOp| {
+                div().role(Role::Button).aria_label(label.clone()).px_3().py_2().text_sm().text_no_wrap().cursor_pointer()
+                    .style_with(move |cx, s| if offers(super::outer(cx), op) { s } else { s.hidden() })
+                    .child(crate::rx::label(label))
+                    .on(crate::rx::Click, move |cx, _| { super::enter(cx, this, |cx| act(cx, op)); })
+            };
+            super::portal(super::row().role(Role::Group).aria_label(KitMessage::TextActions).keeps_focus_outside()
+                .look(&super::components::kit_look::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu))
+                .items_center().h(px(BAR)).px_1()
+                .place(crate::rx::At::at_point(bar_at, Placement::Bottom))
+                .child(action(KitMessage::Cut, TouchOp::Cut))
+                .child(action(KitMessage::Copy, TouchOp::Copy))
+                .child(action(KitMessage::Paste, TouchOp::Paste))
+                .child(action(KitMessage::SelectAll, TouchOp::SelectAll)))
+        }))
 }

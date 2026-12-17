@@ -450,6 +450,21 @@ impl EnvKey for WindowActive {
     fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
 }
 
+/// Whether the platform draws its own selection handles and edit menu
+/// over text fields (a browser with EditContext on a phone): the fields
+/// then draw none of their own for a finger's selection. The host sets it.
+/// Window-wide.
+pub struct SystemTextHandles;
+impl EnvKey for SystemTextHandles {
+    const SUBTREE: bool = false;
+    type Value = bool;
+    fn default() -> bool { false }
+    fn window(&self) -> bool { crate::editing::system_handles() }
+    fn set_window(&self, value: bool) { crate::editing::set_system_handles(value) }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
+}
+
 /// Whether frames record their updates for the host to flash
 /// ([`debug::set_flash_updates`](crate::debug::set_flash_updates)), read in
 /// a rule: an app's own control for the flashes follows the host's switch

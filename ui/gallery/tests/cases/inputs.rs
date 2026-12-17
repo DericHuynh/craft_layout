@@ -131,6 +131,19 @@ mod rating {
 mod text_field {
     use super::*;
 
+    /// A finger's selection: a long press takes a word, the bar of actions
+    /// cuts it, a tap elsewhere puts the handles away
+    #[test]
+    fn a_finger_selects_and_cuts() {
+        play(Story::TextField, vec![
+            s("tap:#Ids::Subject", "Tap the field").check(C::focused("#Ids::Subject")),
+            s("type:ada lovelace", "Type a name"),
+            s("long-press:#Ids::Subject", "Press and hold: the last word").check(C::shows("@Selection start")).check(C::shows("@Text actions")),
+            s("tap:@Cut", "Cut it").check(C::hides("ada lovelace")).check(C::hides("@Text actions")).check(C::hides("@Selection start")),
+            s("tap:#Ids::Subject", "Tap the field again").check(C::hides("@Selection end")),
+        ]);
+    }
+
     /// Type and delete
     #[test]
     fn type_and_delete() {
@@ -1170,6 +1183,18 @@ mod code_editor {
             s("key:Down", "A line down").check(C::shows("Ln 2, Col 1")),
             s("key:shift-End", "Select the line").check(C::shows("11 selected")),
             s("key:shift-Down", "And the next").check(C::shows("2 lines, 24 characters selected")).check(C::shows("Ln 3, Col 13")),
+        ]);
+    }
+
+    /// A finger selects code: a long press takes a word, its handles move
+    /// the ends, and the bar selects all
+    #[test]
+    fn a_finger_selects_code() {
+        play(Story::CodeEditor, vec![
+            s("long-press:@Snippet", "Press and hold in the code: the bar of actions").check(C::shows("@Text actions")),
+            s("tap:@Select all", "Select all of it: a handle at each end").check(C::shows("8 lines, 179 characters selected")).check(C::shows("@Selection start")).check(C::shows("@Selection end")),
+            s("touch-drag:@Selection end:0,-20", "Drag its end a line up").check(C::hides("8 lines, 179 characters selected")).check(C::shows("@Text actions")),
+            s("tap:@Copy", "Copy it: the bar goes").check(C::hides("@Text actions")),
         ]);
     }
 

@@ -1556,6 +1556,20 @@ pub enum KitMessage {
     #[text("No matches")] NoMatches,
     /// A combobox's button that opens its list.
     #[text("Show options")] ShowOptions,
+    /// A text field's touch actions: take the selection to the clipboard.
+    #[text("Cut")] Cut,
+    /// Put the selection on the clipboard.
+    #[text("Copy")] Copy,
+    /// Put the clipboard's text at the caret.
+    #[text("Paste")] Paste,
+    /// Select all of the field's text.
+    #[text("Select all")] SelectAll,
+    /// The bar of a text selection's touch actions.
+    #[text("Text actions")] TextActions,
+    /// The handle a finger drags to move a text selection's start.
+    #[text("Selection start")] SelectionStart,
+    /// The handle a finger drags to move a text selection's end.
+    #[text("Selection end")] SelectionEnd,
     /// A spinner's name: something is loading.
     #[text("Loading")] Loading,
     /// A progress bar's name when its app gives none.

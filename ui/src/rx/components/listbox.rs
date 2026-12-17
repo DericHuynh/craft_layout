@@ -738,7 +738,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if let Some(name) = name { root = root.aria_label(name); }
         let field = div().part(crate::name::Part::Search);
         let field = if inset { field.px_1().pt_1() } else { field };
-        root = root.child(field.child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder)));
+        root = root.child(field.child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder).input_kind(crate::editing::InputKind::Search)));
     }
     root = root.child(list.flex_1().min_h(crate::style::px(0.0)));
     root.id = id;

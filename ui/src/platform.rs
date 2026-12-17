@@ -36,6 +36,9 @@ pub trait Platform: 'static {
     fn write_clipboard(&self, text: &str) {
         let _ = text;
     }
+    /// Read the system clipboard and paste its text into the focused field
+    /// (`Input::Paste`), when the host can: a text field's touch bar asks.
+    fn request_paste(&self) {}
     /// Do `op` to the window the app is handling an event for: its own
     /// title bar's buttons and dragging ([`TitleBar`](crate::rx::components::TitleBar)).
     fn window(&self, op: WindowOp) {
@@ -90,6 +93,7 @@ pub struct Requests {
     urls: RefCell<Vec<String>>,
     clipboard: RefCell<Vec<String>>,
     window: RefCell<Vec<WindowOp>>,
+    paste: core::cell::Cell<bool>,
 }
 
 impl Platform for Requests {
@@ -101,6 +105,9 @@ impl Platform for Requests {
     }
     fn window(&self, op: WindowOp) {
         self.window.borrow_mut().push(op);
+    }
+    fn request_paste(&self) {
+        self.paste.set(true);
     }
 }
 
@@ -139,6 +146,21 @@ pub fn take_clipboard_requests() -> Vec<String> {
     PLATFORM.with(|slot| match &*slot.borrow() {
         Some(Installed::Queue(queue)) => core::mem::take(&mut *queue.clipboard.borrow_mut()),
         _ => Vec::new(),
+    })
+}
+
+/// Ask the host to paste the clipboard's text into the focused field.
+pub fn request_paste() {
+    platform().request_paste();
+}
+
+/// Whether a paste was asked for since the last call, while no host
+/// platform is installed (the web host reads it after each input and
+/// reads the clipboard; tests).
+pub fn take_paste_request() -> bool {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => queue.paste.replace(false),
+        _ => false,
     })
 }
 

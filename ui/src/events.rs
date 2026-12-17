@@ -179,6 +179,9 @@ pub struct PointerEvent {
     pub modifiers: Modifiers,
     /// Whether a button is held, so a move is a drag.
     pub pressed: bool,
+    /// Whether a finger made it (a touch), not a mouse or a pen: a text
+    /// field shows its touch handles for a finger's selection.
+    pub touch: bool,
     stopped: Cell<bool>,
 }
 
@@ -193,6 +196,7 @@ impl PointerEvent {
             button: MouseButton::Left,
             modifiers: Modifiers::default(),
             pressed: false,
+            touch: false,
             stopped: Cell::new(false),
         }
     }
@@ -422,6 +426,7 @@ fn pointer_event(position: (f32, f32), bounds: Bounds, button: MouseButton, modi
         button,
         modifiers,
         pressed,
+        touch: TOUCHING.with(Cell::get),
         stopped: Cell::new(false),
     }
 }
@@ -637,6 +642,19 @@ pub fn pointer_leave() {
 
 /// A button went down at `(x, y)`.
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+    TOUCHING.with(|t| t.set(false));
+    press(x, y, button, modifiers);
+}
+
+/// Whether the latest press was a finger's ([`PointerEvent::touch`]).
+pub fn pressed_by_touch() -> bool { TOUCHING.with(Cell::get) }
+
+/// How long a finger rests without moving before its press is a long
+/// press (a text field selects the word under it), in milliseconds.
+pub const LONG_PRESS_MS: f64 = 500.0;
+
+/// A press at `(x, y)`, by a mouse button or a finger.
+fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     PRESS.with(|press| press.set(press.get().wrapping_add(1)));
     HELD.with(|held| held.set(true));
     PRESS_BUTTON.with(|b| b.set(button));
@@ -1104,6 +1122,9 @@ crate::local::window_local! {
 
 crate::local::window_local! {
     static TOUCH: core::cell::RefCell<Option<Touch>> = const { core::cell::RefCell::new(None) };
+    // Whether the latest press was a finger's: pointer events say so until
+    // a mouse presses.
+    static TOUCHING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How far (logical pixels) a finger moves before its press becomes a pan.
@@ -1119,7 +1140,8 @@ const FLING_STOP: f32 = 0.02;
 /// a button's, until it moves past `TOUCH_SLOP`. It stops a fling.
 pub fn touch_down(x: f32, y: f32, t: f64) {
     FLING.with(|f| f.borrow_mut().take());
-    pointer_down(x, y, MouseButton::Left, Modifiers::default());
+    TOUCHING.with(|t| t.set(true));
+    press(x, y, MouseButton::Left, Modifiers::default());
     let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty()));
     TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)], path: Vec::new() }));
 }

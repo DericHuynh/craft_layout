@@ -179,7 +179,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
                     cx[query].clear();
                     event.stop_propagation();
                 }
-            }).child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search));
+            }).child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search).input_kind(crate::editing::InputKind::Search));
             // Narrower than `STACKED` (a phone), the pages' list goes above
             // what they hold, full width, so neither is squeezed.
             let frame = cx.bounds_cell();

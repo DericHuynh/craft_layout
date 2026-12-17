@@ -276,7 +276,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
                 let clean = otp_digits(&v, length);
                 if cx[draft] != clean { cx[draft] = clean; }
             });
-            let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field);
+            let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field).input_kind(crate::editing::InputKind::Number);
             input = input.label(name.clone().unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::OneTimeCode)));
             let mut cells = crate::rx::row().look(&look(OtpPart::Root))
                 .on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on)

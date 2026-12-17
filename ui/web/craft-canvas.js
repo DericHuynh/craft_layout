@@ -35,6 +35,12 @@
 //   craft_text_buffer(len) -> ptr, craft_text_ptr()   (optional: text editing)
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
 //   craft_ime() -> 1 when a field has focus, craft_ime_ptr() -> [x, y, w, h]
+//   craft_text_input() -> bytes or -1, craft_char_bounds(start, end) -> count,
+//   craft_numbers_ptr() -> f64s, craft_replace(start, end, anchor, caret),
+//   craft_select(anchor, caret)          (optional: the focused field's text,
+//                                         selection and boxes for the
+//                                         platform's text input, and its edits
+//                                         back; positions in UTF-16 units)
 //   craft_script() -> bytes (the line in craft_text_buffer), craft_locale(code)
 //                                         the page gets window.craftScript
 //                                         and window.craftCall)
@@ -58,6 +64,9 @@
 // cut and paste events go through the app's selection; an input method
 // composes through EditContext where the browser has it (else a hidden
 // textarea at the caret), with the candidate window placed at the caret.
+// The EditContext mirrors the focused field's whole text, selection and
+// character boxes, so the platform's selection handles, toolbar and
+// suggestions work on it as on a native field.
 //
 // Screen readers cannot read a canvas, so `run` mirrors the accessibility
 // tree into an invisible DOM over it (`applyAccessibility`): real buttons,
@@ -420,7 +429,10 @@ export async function run(canvas, source, options = {}) {
     a11y = document.createElement('div');
     a11y.setAttribute('aria-label', options.label || 'Application');
     a11y.setAttribute('role', 'application');
-    Object.assign(a11y.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', overflow: 'visible' });
+    // Not selectable: a long press on a phone would otherwise select the
+    // mirror's invisible text (drawn at its boxes' corners) and put the
+    // platform's selection handles there. Screen readers still read it.
+    Object.assign(a11y.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', overflow: 'visible', userSelect: 'none', webkitUserSelect: 'none', webkitTouchCallout: 'none' });
     const host = canvas.parentElement || document.body;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     host.appendChild(a11y);
@@ -467,11 +479,24 @@ export async function run(canvas, source, options = {}) {
   // Links: the app asks the platform to open URLs; the page opens them
   // here, inside the input event, where browsers allow new windows.
   function openRequested() {
+    clipboardRequested();
     if (!k.craft_open_url || !k.craft_text_ptr) return;
     const len = k.craft_open_url();
     if (len === 0) return;
     const urls = new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_text_ptr(), len));
     for (const url of urls.split('\n')) window.open(url, '_blank', 'noopener');
+  }
+  // The clipboard: what the app copied outside the clipboard events (a
+  // touch bar's Copy), written inside the gesture; and a paste it asked
+  // for (a touch bar's Paste), read from the clipboard and handed back.
+  function clipboardRequested() {
+    if (k.craft_clipboard_out) {
+      const len = k.craft_clipboard_out();
+      if (len > 0) navigator.clipboard?.writeText(readText(len)).catch(() => {});
+    }
+    if (k.craft_paste_requested && k.craft_paste_requested()) {
+      navigator.clipboard?.readText?.().then((text) => { if (text) sendText(text, k.craft_paste); }).catch(() => {});
+    }
   }
 
   // Text editing: clipboard and input methods.
@@ -552,6 +577,7 @@ export async function run(canvas, source, options = {}) {
     // does): the input method's copy is dropped, not sent to the next one.
     if (!now && dropComposition) dropComposition();
     if (!editContext) return;
+    if (now && ime && ime.attach) ime.attach();
     canvas.editContext = now ? editContext : null;
     if (now) {
       canvas.blur();
@@ -575,39 +601,174 @@ export async function run(canvas, source, options = {}) {
     openRequested();
     return true;
   };
-  if (k.craft_compose && 'EditContext' in window) {
+  // The focused field as the platform's text input sees it (the app's
+  // TextInputState): its text, selection and boxes, and the platform's
+  // edits and selection changes back.
+  const fieldText = k.craft_text_input && k.craft_char_bounds && k.craft_numbers_ptr && k.craft_replace && k.craft_select && k.craft_text_buffer ? {
+    read() {
+      const len = k.craft_text_input();
+      if (len < 0) return null;
+      const text = readText(len);
+      const n = new Float64Array(k.memory.buffer, k.craft_numbers_ptr(), 20);
+      const r = canvas.getBoundingClientRect();
+      const rect = (i) => new DOMRect(r.left + n[i], r.top + n[i + 1], n[i + 2], n[i + 3]);
+      return {
+        text, anchor: n[0], caret: n[1], composition: n[2] < 0 ? null : [n[2], n[3]],
+        control: rect(4), selection: rect(8), editable: n[12] === 1, multiline: n[13] === 1,
+        // What the keyboard is told (`craft_ui::editing`'s enums, in order).
+        keyboard: {
+          inputmode: ['text', 'decimal', 'email', 'url', 'search'][n[15]] ?? 'text',
+          enterkeyhint: ['enter', 'done', 'go', 'next', 'previous', 'search', 'send'][n[16]],
+          autocapitalize: ['none', 'sentences', 'words', 'characters'][n[17]],
+          autocorrect: n[18] === 1 ? 'on' : 'off',
+          spellcheck: n[19] === 1 ? 'true' : 'false',
+        },
+        // The canvas moving on the page moves every box too.
+        version: `${n[14]}@${r.left},${r.top}`,
+      };
+    },
+    // A box per UTF-16 code unit from `start` (at most 1024 of them).
+    rects(start, end) {
+      const count = k.craft_char_bounds(start, end);
+      const n = new Float64Array(k.memory.buffer, k.craft_numbers_ptr(), count * 4);
+      const r = canvas.getBoundingClientRect();
+      const out = [];
+      for (let i = 0; i < count; i++) out.push(new DOMRect(r.left + n[4 * i], r.top + n[4 * i + 1], n[4 * i + 2], n[4 * i + 3]));
+      return out;
+    },
+    replace(start, end, text, anchor, caret) {
+      let took = false;
+      sendText(text, () => { took = k.craft_replace(start, end, anchor, caret); });
+      return took;
+    },
+    select(anchor, caret) { return k.craft_select(anchor, caret); },
+  } : null;
+  const MAX_BOUNDS = 1024;
+  // The field's keyboard on the element the platform edits (the canvas
+  // with its edit context, or the hidden textarea): a phone shows digits
+  // for a number, `@` for an email address, its Enter key's label.
+  const KEYBOARD_ATTRS = ['inputmode', 'enterkeyhint', 'autocapitalize', 'autocorrect', 'spellcheck'];
+  const applyKeyboard = (el, keyboard) => {
+    for (const name of KEYBOARD_ATTRS) {
+      const value = keyboard?.[name];
+      if (value == null) { if (el.hasAttribute(name)) el.removeAttribute(name); } else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+    }
+  };
+  // The composition's underlines (EditContext's text formats) to the app.
+  const UNDERLINES = { None: 'none', Solid: 'solid', Dotted: 'dotted', Dashed: 'dashed', Wavy: 'wavy' };
+  const sendMarks = (formats) => {
+    if (!k.craft_mark) return;
+    const marks = formats.map((f) => `${f.rangeStart},${f.rangeEnd},${UNDERLINES[f.underlineStyle] ?? 'solid'}${f.underlineThickness === 'Thick' ? ',thick' : ''}`).join(';');
+    sendText(marks, k.craft_mark);
+  };
+  if (k.craft_compose && 'EditContext' in window && fieldText) {
     const context = new EditContext();
     // Attached only while the app has a caret (`syncEditing`): an element
     // with an edit context is editable, and on a phone focusing it opens the
     // virtual keyboard, which every tap on a button would do.
     editContext = context;
-    // The context holds only what the input method has not handed over
-    // yet: outside a composition each update is typed text, committed at
-    // once and cleared; inside one (compositionstart to compositionend) the
-    // context's text is the word being composed, shown as a preedit.
-    const clear = () => { context.updateText(0, context.text.length, ''); context.updateSelection(0, 0); };
-    context.addEventListener('compositionstart', () => { composing = true; });
-    context.addEventListener('textupdate', () => {
-      if (composing) { sendText(context.text, k.craft_compose); return; }
-      if (context.text) sendText(context.text, k.craft_commit);
-      clear();
-    });
-    finishComposition = () => {
-      composing = false;
-      if (context.text) sendText(context.text, k.craft_commit);
-      clear();
+    // The context mirrors the focused field: its whole text and selection,
+    // its box, and its characters' boxes, so the platform's input method
+    // reads around the caret (suggestions, autocorrection) and the
+    // platform puts its selection handles and toolbar on the field's
+    // selection. The platform's edits (typing, a composition rewritten in
+    // place, a correction, dictation, its deletes) come as text updates and
+    // go to the app as replacements; a selection the platform makes (a
+    // handle dragged, select all) goes to the app as a selection.
+    //
+    // What the app and the context last agreed on: the app's state version
+    // and selection, and the context's selection as last set or seen. A
+    // change on one side since then is that side's, so nothing echoes.
+    const agreed = { version: null, anchor: -1, caret: -1, start: 0, end: 0 };
+    const seen = () => { agreed.start = context.selectionStart; agreed.end = context.selectionEnd; };
+    // The boxes of the characters around the selection's ends (the
+    // platform places its handles from them before it asks), and the
+    // field's and the selection's boxes.
+    const placeBounds = (field) => {
+      context.updateControlBounds(field.control);
+      context.updateSelectionBounds(field.selection);
+      const lo = Math.min(field.anchor, field.caret), hi = Math.max(field.anchor, field.caret);
+      let from = Math.max(0, lo - 1), to = Math.min(field.text.length, hi + 1);
+      // A long selection: the characters around its moving end.
+      if (to - from > MAX_BOUNDS) { from = Math.max(0, field.caret - MAX_BOUNDS / 2); to = Math.min(field.text.length, from + MAX_BOUNDS); }
+      const rects = fieldText.rects(from, to);
+      if (rects.length) context.updateCharacterBounds(from, rects);
     };
-    context.addEventListener('compositionend', () => finishComposition());
-    dropComposition = () => { composing = false; clear(); };
-    // The context holds no committed text, so the keyboard's deletes have
-    // nothing to change there: they come as beforeinput on the canvas.
-    canvas.addEventListener('beforeinput', deleteInput);
-    context.addEventListener('textformatupdate', () => {});
-    context.addEventListener('characterboundsupdate', () => {
-      const rect = caretRect();
-      if (rect) context.updateCharacterBounds(context.text.length, [rect]);
+    // The app's state into the context, when it changed (`force`: read it
+    // whatever its version).
+    const pull = (force) => {
+      const field = fieldText.read();
+      if (!field || (!force && field.version === agreed.version)) return;
+      agreed.version = field.version;
+      // The text: only what differs, so a composition the input method has
+      // open elsewhere in it stays where it is.
+      const was = context.text, now = field.text;
+      if (was !== now) {
+        let head = 0;
+        const most = Math.min(was.length, now.length);
+        while (head < most && was.charCodeAt(head) === now.charCodeAt(head)) head++;
+        let tail = 0;
+        while (tail < most - head && was.charCodeAt(was.length - 1 - tail) === now.charCodeAt(now.length - 1 - tail)) tail++;
+        context.updateText(head, was.length - tail, now.slice(head, now.length - tail));
+      }
+      // The selection: the app's, when it moved (or the text changed under
+      // the context's).
+      const moved = field.anchor !== agreed.anchor || field.caret !== agreed.caret;
+      const lo = Math.min(field.anchor, field.caret), hi = Math.max(field.anchor, field.caret);
+      if (moved || Math.min(context.selectionStart, context.selectionEnd) !== lo || Math.max(context.selectionStart, context.selectionEnd) !== hi) {
+        context.updateSelection(field.anchor, field.caret);
+        seen();
+      }
+      agreed.anchor = field.anchor;
+      agreed.caret = field.caret;
+      applyKeyboard(canvas, field.keyboard);
+      placeBounds(field);
+    };
+    // A selection the platform made since: the app's now.
+    const push = () => {
+      if (context.selectionStart === agreed.start && context.selectionEnd === agreed.end) return;
+      seen();
+      fieldText.select(context.selectionStart, context.selectionEnd);
+      openRequested();
+    };
+    context.addEventListener('compositionstart', () => { composing = true; });
+    context.addEventListener('compositionend', () => { composing = false; sendMarks([]); });
+    context.addEventListener('textupdate', (e) => {
+      // The context's text already has the edit; the app takes it as a
+      // replacement (refusing it, read-only, puts its own text back).
+      fieldText.replace(e.updateRangeStart, e.updateRangeEnd, e.text, e.selectionStart, e.selectionEnd);
+      seen();
+      agreed.anchor = e.selectionStart;
+      agreed.caret = e.selectionEnd;
+      pull(true);
+      openRequested();
     });
-    ime = { place() { const rect = caretRect(); if (rect) { context.updateControlBounds(rect); context.updateSelectionBounds(rect); } } };
+    // How the input method underlines what it composes: the app draws it.
+    context.addEventListener('textformatupdate', (e) => sendMarks(e.getTextFormats()));
+    context.addEventListener('characterboundsupdate', (e) => {
+      const start = e.rangeStart, end = Math.min(e.rangeEnd, start + MAX_BOUNDS);
+      const rects = fieldText.rects(start, end);
+      if (rects.length) context.updateCharacterBounds(start, rects);
+    });
+    // A key reaching the app mid-composition: the composed text is the
+    // app's already.
+    finishComposition = () => { composing = false; };
+    // The field left: the context starts empty for the next.
+    dropComposition = () => {
+      composing = false;
+      context.updateText(0, context.text.length, '');
+      context.updateSelection(0, 0);
+      Object.assign(agreed, { version: null, anchor: -1, caret: -1, start: 0, end: 0 });
+    };
+    // The keyboard's deletes are text updates on the context's text: no
+    // beforeinput handling here, or a delete would act twice.
+    ime = {
+      // Before the context is attached, and after each frame that drew.
+      place() { if (editing) pull(false); },
+      attach() { pull(true); },
+      // Every tick while a field has focus: the platform's selection.
+      poll() { if (editing) push(); },
+    };
   } else if (k.craft_compose) {
     // A hidden textarea at the caret takes the input method's composition.
     const area = document.createElement('textarea');
@@ -642,6 +803,7 @@ export async function run(canvas, source, options = {}) {
         if (!rect) return;
         area.style.left = `${rect.left}px`;
         area.style.top = `${rect.top}px`;
+        if (fieldText) applyKeyboard(area, fieldText.read()?.keyboard);
         if (document.activeElement === canvas) area.focus({ preventScroll: true });
       },
     };
@@ -681,6 +843,9 @@ export async function run(canvas, source, options = {}) {
   // a toggle for them starts on too).
   if (new URLSearchParams(location.search).has('flash') && k.craft_flash_updates) k.craft_flash_updates(true);
   k.craft_start(width, height);
+  // The browser draws its own selection handles and menu over an edit
+  // context: the app then draws none of its own for a finger's selection.
+  if (editContext && k.craft_pref) k.craft_pref(7, 1);
   snap();
   // The user's reduced-motion setting, now and when it changes.
   if (k.craft_set_reduced_motion && typeof matchMedia === 'function') {
@@ -849,6 +1014,9 @@ export async function run(canvas, source, options = {}) {
       options.onFrame?.(performance.now() - t, drew);
     }
     if (drew) { frames += 1; stats.frames += 1; }
+    // A selection the platform made (a handle dragged) reaches the app
+    // whether or not anything drew.
+    if (ime && ime.poll) ime.poll();
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
     collectFlashes(now);
     drawFlashes(now);

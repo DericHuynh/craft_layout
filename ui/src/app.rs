@@ -168,6 +168,24 @@ impl Harness {
     /// Make this harness's window current (a host driving it directly).
     pub(crate) fn enter_window(&self) { self.window.enter(); }
 
+    /// What the platform's text input sees of the focused field now, as a
+    /// host mirrors it (`crate::editing::TextInputState`); `None` when no
+    /// field has focus.
+    pub fn text_input_state(&mut self) -> Option<crate::editing::TextInputState> {
+        self.window.enter();
+        settle();
+        crate::editing::text_input_state()
+    }
+
+    /// The boxes of the focused field's characters from UTF-16 position
+    /// `start` to `end`, as the platform asks for them
+    /// (`crate::editing::char_rects`).
+    pub fn char_rects(&mut self, start: usize, end: usize) -> Vec<crate::paint::Bounds> {
+        self.window.enter();
+        settle();
+        crate::editing::char_rects(start, end)
+    }
+
     /// A window of `width` × `height` running `app`, settled.
     pub fn rx(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
         // A harness is a developer's tool: its inspector says where each
@@ -1022,6 +1040,39 @@ impl crate::input::Host for Harness {
             Input::Compose(text) => crate::editing::compose(&text),
             Input::Commit(text) => crate::editing::commit(&text),
             Input::Paste(text) => crate::editing::paste(&text),
+            Input::ReplaceText { start, end, text, selection } => {
+                if !crate::editing::replace(start, end, &text, selection) { return Err(String::from("no focused field takes the edit")); }
+            }
+            Input::Tap(target) => {
+                let (x, y) = at(self, &target)?;
+                let t = crate::tasks::now();
+                events::touch_down(x, y, t);
+                events::touch_up(x, y, t + 50.0);
+            }
+            Input::LongPress(target) => {
+                let (x, y) = at(self, &target)?;
+                events::touch_down(x, y, crate::tasks::now());
+                self.advance(events::LONG_PRESS_MS + 50.0);
+                self.window.enter();
+                events::touch_up(x, y, crate::tasks::now());
+            }
+            Input::TouchDrag(target, dx, dy) => {
+                let (x, y) = at(self, &target)?;
+                let t = crate::tasks::now();
+                events::touch_down(x, y, t);
+                // In steps, as a finger moves.
+                for step in 1..=4 {
+                    let k = step as f32 / 4.0;
+                    events::touch_move(x + dx * k, y + dy * k, t + 16.0 * step as f64);
+                }
+                events::touch_up(x + dx, y + dy, t + 80.0);
+            }
+            Input::MarkComposition(marks) => {
+                if !crate::editing::mark_composition(&marks) { return Err(String::from("no focused field takes the marks")); }
+            }
+            Input::SelectText { anchor, caret } => {
+                if !crate::editing::select(anchor, caret) { return Err(String::from("no focused field takes the selection")); }
+            }
             Input::DropFiles { x, y, paths } => {
                 if !events::drop_data(x, y, events::DragData::Files(paths)) { return Err(alloc::format!("nothing at {x},{y} takes files")); }
                 settle();

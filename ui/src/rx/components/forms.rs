@@ -1083,7 +1083,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 let cx = cx;
                 if cx[editing] { cx[draft] = get(cx).map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
             });
-            let mut input = crate::rx::text_input::TextInput::new(draft);
+            let mut input = crate::rx::text_input::TextInput::new(draft).input_kind(crate::editing::InputKind::Number);
             if let Some(l) = &label { input = input.label(l.clone()); }
             let mut root = div().on(crate::rx::FocusWithin, move |cx, &on| {
                 let cx = cx;

@@ -19,6 +19,9 @@ struct Host {
     a11y: String,
     text: Vec<u8>,
     ime: [f32; 4],
+    /// Numbers for the platform's text input: [`text_input`]'s, or
+    /// [`char_bounds`]' boxes.
+    numbers: Vec<f64>,
     updates: Vec<i32>,
 }
 
@@ -264,6 +267,21 @@ pub fn open_url() -> usize {
     text_out((!urls.is_empty()).then(|| urls.join("\n")))
 }
 
+/// The texts the app asked to put on the clipboard since the last call
+/// (`platform::copy`: a touch bar's Copy), the latest in the text buffer
+/// (0 bytes for none). The page calls it after each input event, so the
+/// clipboard is written inside the user's gesture.
+pub fn clipboard_out() -> usize {
+    let texts = crate::platform::take_clipboard_requests();
+    text_out(texts.into_iter().last())
+}
+
+/// 1 when the app asked to paste the clipboard (a touch bar's Paste) since
+/// the last call: the page reads the clipboard and sends it ([`paste`]).
+pub fn paste_requested() -> u32 {
+    u32::from(crate::platform::take_paste_request())
+}
+
 /// The selection, for the platform's copy (0 bytes for none).
 pub fn copy() -> usize {
     let text = with_app(WebApp::copy_text);
@@ -315,6 +333,71 @@ pub fn ime() -> u32 {
 /// Where the caret rectangle from [`ime`] is.
 pub fn ime_ptr() -> *const f32 {
     with_host(|host| host.ime.as_ptr())
+}
+
+/// The focused field's [`TextInputState`](crate::editing::TextInputState):
+/// its text in the text buffer, the rest at [`numbers_ptr`]: `[anchor,
+/// caret, composition start, composition end (-1 for none), control x, y,
+/// width, height, selection x, y, width, height, editable, multiline,
+/// version, input kind, enter action, autocapitalize (-1 for the
+/// platform's), autocorrect, spellcheck]` (positions in UTF-16 code units,
+/// boxes in logical pixels; the codes are the enums' order in
+/// `crate::editing`).
+/// The text's length in bytes, or -1 when no field has focus.
+pub fn text_input() -> i32 {
+    let Some(s) = with_app(WebApp::text_input_state) else { return -1 };
+    with_host(|host| {
+        host.numbers.clear();
+        let (from, to) = s.composition.map_or((-1.0, -1.0), |(from, to)| (from as f64, to as f64));
+        host.numbers.extend([s.selection.0 as f64, s.selection.1 as f64, from, to]);
+        for b in [s.control_rect, s.selection_rect] { host.numbers.extend([f64::from(b.x), f64::from(b.y), f64::from(b.width), f64::from(b.height)]); }
+        host.numbers.extend([f64::from(u8::from(s.editable)), f64::from(u8::from(s.multiline)), f64::from(s.version)]);
+        let code = |n: Option<usize>| n.map_or(-1.0, |n| n as f64);
+        host.numbers.extend([s.input_kind as usize as f64, code(s.enter_action.map(|a| a as usize)), code(s.autocapitalize.map(|a| a as usize)), f64::from(u8::from(s.autocorrect)), f64::from(u8::from(s.spellcheck))]);
+    });
+    text_out(Some(s.text)) as i32
+}
+
+/// The boxes of the focused field's characters from UTF-16 position
+/// `start` to `end`, `[x, y, width, height]` each at [`numbers_ptr`], one
+/// per code unit: how many.
+pub fn char_bounds(start: u32, end: u32) -> usize {
+    let rects = with_app(|app| app.char_rects(start as usize, end as usize));
+    with_host(|host| {
+        host.numbers.clear();
+        for b in &rects { host.numbers.extend([f64::from(b.x), f64::from(b.y), f64::from(b.width), f64::from(b.height)]); }
+    });
+    rects.len()
+}
+
+/// Where the numbers from [`text_input`] and [`char_bounds`] start.
+pub fn numbers_ptr() -> *const f64 {
+    with_host(|host| host.numbers.as_ptr())
+}
+
+/// Replace UTF-16 positions `start..end` of the focused field's text with
+/// the text in the text buffer; the selection then goes to `anchor` and
+/// `caret` of the new text (or after the inserted text when either is
+/// negative). Whether the field took it.
+pub fn replace(start: u32, end: u32, anchor: i32, caret: i32) -> bool {
+    let text = text_in();
+    let selection = (anchor >= 0 && caret >= 0).then_some((anchor as usize, caret as usize));
+    with_app(|app| app.replace_text(start as usize, end as usize, &text, selection))
+}
+
+/// Underline what an input method composes in the focused field, as the
+/// text buffer says (`START,END,STYLE[,thick]` each, `;` between; empty
+/// for none: `Input::MarkComposition`'s text form). Whether a field took
+/// it.
+pub fn mark() -> bool {
+    let marks = alloc::format!("marks:{}", text_in());
+    let Ok(input) = crate::input::Input::parse(&marks) else { return false };
+    with_app(|app| crate::input::Host::send(app, input).is_ok())
+}
+
+/// Select UTF-16 positions `anchor` to `caret` of the focused field.
+pub fn select(anchor: u32, caret: u32) -> bool {
+    with_app(|app| app.select_text(anchor as usize, caret as usize))
 }
 
 /// The updates since the last call, while update flashes are on: how
@@ -389,6 +472,9 @@ pub fn pref(code: u32, on: bool) {
         5 => crate::env::set(crate::env::PrimaryIsCommand, Some(on)),
         // The page is shown and focused (`env::WindowActive`).
         6 => crate::env::set(crate::env::WindowActive, on),
+        // The platform draws its own selection handles over text fields
+        // (`env::SystemTextHandles`).
+        7 => crate::env::set(crate::env::SystemTextHandles, on),
         _ => {}
     }
 }
@@ -557,6 +643,18 @@ macro_rules! export_app {
                 h::text_ptr()
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_mark() -> bool {
+                h::mark()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_clipboard_out() -> usize {
+                h::clipboard_out()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_paste_requested() -> u32 {
+                h::paste_requested()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_copy() -> usize {
                 h::copy()
             }
@@ -587,6 +685,26 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_ime_ptr() -> *const f32 {
                 h::ime_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_text_input() -> i32 {
+                h::text_input()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_char_bounds(start: u32, end: u32) -> usize {
+                h::char_bounds(start, end)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_numbers_ptr() -> *const f64 {
+                h::numbers_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_replace(start: u32, end: u32, anchor: i32, caret: i32) -> bool {
+                h::replace(start, end, anchor, caret)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_select(anchor: u32, caret: u32) -> bool {
+                h::select(anchor, caret)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_updates() -> usize {
