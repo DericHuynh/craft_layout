@@ -14,7 +14,8 @@
 //!   the same reuse ([`parallel`], `std`). Both give exactly the tree a
 //!   fresh parse on one thread gives.
 //! - Queries ([`query`]) in tree-sitter's pattern language, and
-//!   highlighting ([`highlight`]) from highlight queries.
+//!   highlighting ([`highlight`]) from highlight queries; injections and
+//!   locals, and highlighting in layers ([`inject`]).
 //! - [`reactive`]: trees as craft_planes families and members.
 //!
 //! See DESIGN.md.
@@ -31,6 +32,7 @@ pub mod grammar;
 mod table;
 mod lexer;
 mod language;
+pub mod blob;
 mod tree;
 mod parser;
 mod doc;
@@ -38,11 +40,13 @@ pub mod scan;
 pub mod langs;
 pub mod query;
 pub mod highlight;
+pub mod inject;
 pub mod reactive;
 #[cfg(feature = "std")]
 pub mod parallel;
 
-pub use grammar::{Grammar, GrammarError, Rule, Scan, Scanner};
+pub use grammar::{Grammar, GrammarError, Rule, Scan, Scanner, TokenScanner};
+pub use blob::LoadError;
 pub use language::Language;
 pub use lexer::Token;
 pub use tree::{Tree, Node, NodeId, Children, Leaves};

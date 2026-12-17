@@ -1,6 +1,6 @@
 //! Timings: `cargo run --release --example bench [--features ts-compare]`.
 //!
-//! - building the Rust grammar's tables;
+//! - building the Rust grammar's tables, and loading the shipped ones;
 //! - a full parse of the UI crate's and craft_planes' sources as one text
 //!   (about 5 MB), on 1 thread and in parallel on 2 and 4;
 //! - highlighting it, on 1 thread and on 4;
@@ -53,13 +53,17 @@ fn best<T>(n: usize, mut f: impl FnMut() -> T) -> (Duration, T) {
     (best, out.unwrap())
 }
 
-fn ms(d: Duration) -> String { format!("{:.1} ms", d.as_secs_f64() * 1e3) }
+fn ms(d: Duration) -> String { format!("{:.2} ms", d.as_secs_f64() * 1e3) }
 fn mbs(bytes: usize, d: Duration) -> String { format!("{:.1} MB/s", bytes as f64 / d.as_secs_f64() / 1e6) }
 
 fn main() {
     let t = Instant::now();
     let lang = rust::grammar().build().unwrap();
     println!("rust tables: {} states, {} conflict cells, built in {}", lang.states(), lang.conflicts(), ms(t.elapsed()));
+    let t = Instant::now();
+    let loaded = craft_syntax::Language::from_bytes(rust::TABLES, rust::SCANNERS).unwrap();
+    println!("rust tables: loaded from {} bytes in {} (json: {} bytes)", rust::TABLES.len(), ms(t.elapsed()), craft_syntax::langs::json::TABLES.len());
+    drop(loaded);
     let lang = rust::language();
     let text = corpus();
     println!("corpus: {} bytes", text.len());
@@ -91,11 +95,12 @@ fn main() {
     println!("highlight, 1 thread: {}  4 threads: {}  x{:.2}  ({} spans)", ms(h1), ms(h4), h1.as_secs_f64() / h4.as_secs_f64(), spans.len());
 
     // A keystroke: a byte typed into a function body, then deleted.
-    let at = text.find("fn settle(").map(|i| i + text[i..].find('{').unwrap() + 1).unwrap_or(text.len() / 2);
+    // (In the UI crate's `app.rs`: a function whose text parses clean.)
+    let at = text.find("pub fn settle() {").map(|i| i + text[i..].find('{').unwrap() + 1).unwrap_or(text.len() / 2);
     let mut doc = doc;
     let mut times = Vec::new();
     let mut reused = 0;
-    for i in 0..40 {
+    for i in 0..200 {
         let t = Instant::now();
         if i % 2 == 0 { doc.edit(at..at, "x"); } else { doc.edit(at..at + 1, ""); }
         let c = doc.reparse();
@@ -127,7 +132,8 @@ fn main() {
         let mut tree = tree;
         let mut src = text.clone();
         let mut times = Vec::new();
-        let at = text.find("fn settle(").map(|i| i + text[i..].find('{').unwrap() + 1).unwrap_or(text.len() / 2);
+        // (In the UI crate's `app.rs`: a function whose text parses clean.)
+    let at = text.find("pub fn settle() {").map(|i| i + text[i..].find('{').unwrap() + 1).unwrap_or(text.len() / 2);
         for i in 0..40 {
             let t = Instant::now();
             let (edit, new_end) = if i % 2 == 0 { src.insert(at, 'x'); (1, at + 1) } else { src.remove(at); (0, at) };

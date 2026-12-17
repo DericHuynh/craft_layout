@@ -10,8 +10,11 @@
 //!   regular expression: the scanner says where the token ends and how far
 //!   it looked (what an incremental reparse must treat as read).
 //! - Lowering flattens `choice` and `optional` into alternatives and turns
-//!   each `repeat` into a hidden left-recursive helper rule, as
-//!   tree-sitter's `prepare_grammar` does.
+//!   each `repeat` into a hidden helper rule `A → A A | x`, as tree-sitter's
+//!   `prepare_grammar` does. `A A` reduces left first, so a parse reads the
+//!   items left to right; the parser keeps a long list as a balanced tree
+//!   of hidden runs, and a run of the old tree (a node of symbol `A`) can
+//!   be pushed wherever an `A` is on top (`parser.rs`).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -34,6 +37,11 @@ pub struct Scan {
 /// A named token's scanner: given the text and a start, what is there.
 /// It must examine nothing before `at`.
 pub type Scanner = fn(src: &[u8], at: usize) -> Scan;
+
+/// A named token: its name, its scanner, and which bytes it may start
+/// with. A shipped grammar lists its tokens so (the grammar and the
+/// loading of its compiled tables share the list).
+pub type TokenScanner = (&'static str, Scanner, fn(u8) -> bool);
 
 /// How a rule's operators group when precedences tie.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -155,6 +163,16 @@ pub struct Grammar {
     pub(crate) whitespace: fn(u8) -> bool,
     pub(crate) splits: Vec<(String, String, String)>,
     pub(crate) skeleton: Option<Skeleton>,
+    /// Named tokens shown as anonymous (keywords found by a scanner).
+    pub(crate) anonymous: Vec<String>,
+    /// Named tokens scanned only where the parser asks for them.
+    pub(crate) on_demand: Vec<String>,
+    /// The identifier token keywords may be read as, and the keywords
+    /// read both ways.
+    pub(crate) word: Option<(String, Vec<String>)>,
+    /// The automatic semicolon rule, and the tokens it may precede on
+    /// one line.
+    pub(crate) asi: Option<(String, Vec<String>)>,
 }
 
 fn ascii_whitespace(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c) }
@@ -162,7 +180,7 @@ fn ascii_whitespace(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 
 impl Grammar {
     /// An empty grammar. The first rule given is the start rule.
     pub fn new(name: &str) -> Grammar {
-        Grammar { name: name.to_string(), rules: Vec::new(), shown_as: BTreeMap::new(), tokens: Vec::new(), extras: Vec::new(), whitespace: ascii_whitespace, splits: Vec::new(), skeleton: None }
+        Grammar { name: name.to_string(), rules: Vec::new(), shown_as: BTreeMap::new(), tokens: Vec::new(), extras: Vec::new(), whitespace: ascii_whitespace, splits: Vec::new(), skeleton: None, anonymous: Vec::new(), on_demand: Vec::new(), word: None, asi: None }
     }
     /// A rule.
     pub fn rule(&mut self, name: &str, rule: impl Into<Rule>) -> &mut Self {
@@ -187,6 +205,43 @@ impl Grammar {
     /// `first`.
     pub fn token(&mut self, name: &str, scanner: Scanner, first: fn(u8) -> bool) -> &mut Self {
         self.tokens.push(NamedToken { name: name.to_string(), scanner, first });
+        self
+    }
+    /// Named tokens from a list.
+    pub fn tokens(&mut self, list: &[TokenScanner]) -> &mut Self {
+        for &(name, scanner, first) in list { self.token(name, scanner, first); }
+        self
+    }
+    /// Named tokens that show as anonymous ones, as keywords do: a
+    /// contextual keyword is a scanner that looks past the word for what
+    /// follows it (`union` before a name), and is a keyword to queries.
+    pub fn anonymous(&mut self, names: &[&str]) -> &mut Self {
+        self.anonymous.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+    /// Named tokens the lexer never finds by itself: where no parse can
+    /// take the token lexed but one can take such a token, the parser
+    /// scans for it there (a regular expression where `/` cannot divide,
+    /// JSX text, the rest of a template string after `}`). Context-free
+    /// lexing cannot tell these; the parser's state can.
+    pub fn on_demand(&mut self, names: &[&str]) -> &mut Self {
+        self.on_demand.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+    /// The identifier token `name`: a keyword (a literal this token's
+    /// scanner reads whole) the parser cannot take is read as `name`
+    /// (`x.default`, `{ class: 1 }`). The `contextual` keywords are read
+    /// both ways wherever both fit, the parse forking (`get`, `of`,
+    /// `async`: names as often as keywords).
+    pub fn word(&mut self, name: &str, contextual: &[&str]) -> &mut Self {
+        self.word = Some((name.to_string(), contextual.iter().map(|c| c.to_string()).collect()));
+        self
+    }
+    /// The automatic semicolon: `rule` is an empty rule ending a statement
+    /// in place of a `;`, which the parser reduces only before a token on
+    /// a later line, before one of `closers` (`}`), or at the end.
+    pub fn automatic_semicolon(&mut self, rule: &str, closers: &[&str]) -> &mut Self {
+        self.asi = Some((rule.to_string(), closers.iter().map(|c| c.to_string()).collect()));
         self
     }
     /// Tokens that may appear anywhere (comments): each is a leaf of
@@ -255,6 +310,8 @@ pub(crate) struct Production {
     /// Whether a precedence was given (else `prec` is 0 and loses to any).
     pub has_prec: bool,
     pub dynamic: i32,
+    /// A repeat's `A → A A`: the parser joins the two lists (`parser.rs`).
+    pub merge: bool,
 }
 
 /// A node kind: a symbol, or an alias's name.
@@ -278,6 +335,15 @@ pub(crate) struct Lowered {
     pub literals: Vec<(Sym, String)>,
     /// Named tokens: (symbol, scanner, first byte test).
     pub scanners: Vec<(Sym, Scanner, fn(u8) -> bool)>,
+    /// Named tokens scanned only on the parser's request.
+    pub on_demand: Vec<Sym>,
+    /// The word token, and per terminal: 0, a keyword (1), or a
+    /// contextual one (2).
+    pub word: Option<Sym>,
+    pub keywords: Vec<u8>,
+    /// The automatic semicolon rule, and the tokens it may precede on one
+    /// line.
+    pub asi: Option<(Sym, Vec<Sym>)>,
     pub extras: Vec<Sym>,
     pub whitespace: fn(u8) -> bool,
     pub splits: Vec<(Sym, Sym, Sym)>,
@@ -290,6 +356,7 @@ struct Alt {
     steps: Vec<Step>,
     prec: Option<(i32, Assoc)>,
     dynamic: i32,
+    merge: bool,
 }
 
 struct Lowering {
@@ -324,17 +391,17 @@ impl Lowering {
 
     fn expand(&mut self, rule: &Rule, owner: &str) -> Result<Vec<Alt>, GrammarError> {
         Ok(match rule {
-            Rule::Blank => vec![Alt { steps: Vec::new(), prec: None, dynamic: 0 }],
+            Rule::Blank => vec![Alt { steps: Vec::new(), prec: None, dynamic: 0, merge: false }],
             Rule::Lit(text) => {
                 let sym = self.syms[&lit_key(text)];
-                vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }], prec: None, dynamic: 0 }]
+                vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }], prec: None, dynamic: 0, merge: false }]
             }
             Rule::Sym(name) => {
                 let sym = *self.syms.get(name).ok_or_else(|| GrammarError::Undefined(name.clone()))?;
-                vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }], prec: None, dynamic: 0 }]
+                vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }], prec: None, dynamic: 0, merge: false }]
             }
             Rule::Seq(parts) => {
-                let mut alts = vec![Alt { steps: Vec::new(), prec: None, dynamic: 0 }];
+                let mut alts = vec![Alt { steps: Vec::new(), prec: None, dynamic: 0, merge: false }];
                 for part in parts {
                     let next = self.expand(part, owner)?;
                     let mut out = Vec::with_capacity(alts.len() * next.len());
@@ -347,7 +414,7 @@ impl Lowering {
                                 (Some(x), Some(y)) => Some(if y.0.abs() > x.0.abs() { y } else { x }),
                                 (x, y) => x.or(y),
                             };
-                            out.push(Alt { steps, prec, dynamic: a.dynamic + b.dynamic });
+                            out.push(Alt { steps, prec, dynamic: a.dynamic + b.dynamic, merge: false });
                         }
                     }
                     alts = out;
@@ -364,7 +431,7 @@ impl Lowering {
             }
             Rule::Optional(inner) => {
                 let mut out = self.expand(inner, owner)?;
-                out.push(Alt { steps: Vec::new(), prec: None, dynamic: 0 });
+                out.push(Alt { steps: Vec::new(), prec: None, dynamic: 0, merge: false });
                 out
             }
             Rule::Repeat(inner) => self.expand(&Rule::Optional(Box::new(Rule::Repeat1(inner.clone()))), owner)?,
@@ -380,20 +447,16 @@ impl Lowering {
                         self.nt_kinds.push(KindInfo { name, named: false, visible: false });
                         self.aux.insert((**inner).clone(), sym);
                         let body = self.expand(inner, owner)?;
-                        let mut alts = Vec::new();
-                        for b in &body {
-                            // A → A x
-                            let mut steps = vec![Step { sym, field: 0, alias: 0 }];
-                            steps.extend_from_slice(&b.steps);
-                            alts.push(Alt { steps, prec: b.prec, dynamic: b.dynamic });
-                            // A → x
-                            alts.push(b.clone());
-                        }
+                        // A → A A, reduced first where an item could also
+                        // start: the items are read left to right.
+                        let mut alts = vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }; 2], prec: Some((0, Assoc::Left)), dynamic: 0, merge: true }];
+                        // A → x
+                        alts.extend(body.iter().cloned());
                         self.pending.push((sym, alts));
                         sym
                     }
                 };
-                vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }], prec: None, dynamic: 0 }]
+                vec![Alt { steps: vec![Step { sym, field: 0, alias: 0 }], prec: None, dynamic: 0, merge: false }]
             }
             Rule::Field(name, inner) => {
                 let f = self.field(name);
@@ -473,7 +536,7 @@ impl Grammar {
         for tok in &self.tokens {
             if syms.contains_key(&tok.name) { return Err(GrammarError::Duplicate(tok.name.clone())); }
             let sym = kinds.len() as Sym;
-            kinds.push(KindInfo { name: tok.name.clone(), named: !tok.name.starts_with('_'), visible: true });
+            kinds.push(KindInfo { name: tok.name.clone(), named: !tok.name.starts_with('_') && !self.anonymous.contains(&tok.name), visible: true });
             syms.insert(tok.name.clone(), sym);
             scanners.push((sym, tok.scanner, tok.first));
         }
@@ -493,7 +556,7 @@ impl Grammar {
         }
         let rule_count = low.rule_of.len();
         let mut alts_of: Vec<(Sym, Vec<Alt>)> = Vec::new();
-        alts_of.push((NT_BASE, vec![Alt { steps: vec![Step { sym: NT_BASE + 1, field: 0, alias: 0 }], prec: None, dynamic: 0 }]));
+        alts_of.push((NT_BASE, vec![Alt { steps: vec![Step { sym: NT_BASE + 1, field: 0, alias: 0 }], prec: None, dynamic: 0, merge: false }]));
         for i in 1..rule_count {
             let rule = low.rule_of[i].clone().unwrap();
             let owner = self.rules[i - 1].0.trim_start_matches('_').to_string();
@@ -531,6 +594,7 @@ impl Grammar {
                     assoc,
                     has_prec,
                     dynamic: a.dynamic,
+                    merge: a.merge,
                 });
             }
         }
@@ -549,6 +613,32 @@ impl Grammar {
                 Some((v(&sk.open)?, v(&sk.close)?, sk.depth, v(&sk.after)?))
             }
         };
+        let on_demand = self.on_demand.iter().map(|n| {
+            if !self.tokens.iter().any(|t| &t.name == n) { return Err(GrammarError::Undefined(n.clone())); }
+            resolve(n)
+        }).collect::<Result<Vec<_>, _>>()?;
+        let mut keywords = vec![0u8; terminals];
+        let word = match &self.word {
+            None => None,
+            Some((name, contextual)) => {
+                let w = resolve(name)?;
+                let tok = self.tokens.iter().find(|t| &t.name == name).ok_or_else(|| GrammarError::Undefined(name.clone()))?;
+                for (sym, text) in &low.literals {
+                    let sym = renumber(*sym);
+                    if (sym as usize) < terminals && (tok.scanner)(text.as_bytes(), 0).end == text.len() {
+                        keywords[sym as usize] = if contextual.contains(text) { 2 } else { 1 };
+                    }
+                }
+                for c in contextual {
+                    if !low.literals.iter().any(|(_, t)| t == c) { return Err(GrammarError::Undefined(c.clone())); }
+                }
+                Some(w)
+            }
+        };
+        let asi = match &self.asi {
+            None => None,
+            Some((rule, closers)) => Some((resolve(rule)?, closers.iter().map(|c| lit(c)).collect::<Result<Vec<_>, _>>()?)),
+        };
         Ok(Lowered {
             name: self.name.clone(),
             terminals,
@@ -557,6 +647,10 @@ impl Grammar {
             productions,
             literals: low.literals,
             scanners,
+            on_demand,
+            word,
+            keywords,
+            asi,
             extras,
             whitespace: self.whitespace,
             splits,

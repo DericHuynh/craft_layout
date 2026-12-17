@@ -71,7 +71,7 @@ pub(crate) struct Tables {
 }
 
 /// The actions of one table cell.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Actions<'t> {
     None,
     One(Action),
@@ -99,6 +99,157 @@ impl Tables {
     /// Whether `terminal` has any action in `state`.
     #[inline]
     pub fn has_action(&self, state: u16, terminal: Sym) -> bool { self.action[state as usize * self.terminals + terminal as usize] != 0 }
+}
+
+impl Tables {
+    /// The tables as sparse rows (each distinct row once).
+    pub(crate) fn encode(&self, w: &mut crate::blob::Writer) {
+        w.len(self.states);
+        w.len(self.terminals);
+        w.len(self.nonterminals);
+        w.len(self.conflicts);
+        encode_rows(w, self.states, self.terminals, |i| self.action[i], |w, x| w.u32(x), 0);
+        encode_rows(w, self.states, self.nonterminals, |i| self.goto[i], |w, x| w.u16(x), u16::MAX);
+        w.len(self.multi.len());
+        for m in &self.multi {
+            w.len(m.len());
+            for a in m { w.u32(a.encode()); }
+        }
+    }
+
+    /// Tables written by [`Tables::encode`].
+    pub(crate) fn decode(r: &mut crate::blob::Reader) -> Result<Tables, crate::blob::LoadError> {
+        use crate::blob::LoadError;
+        let states = r.u32()? as usize;
+        let terminals = r.u32()? as usize;
+        let nonterminals = r.u32()? as usize;
+        let conflicts = r.u32()? as usize;
+        if states >= u16::MAX as usize || terminals + nonterminals >= 0x8000 { return Err(LoadError::Corrupt("table sizes")); }
+        let action = decode_rows(r, states, terminals, |r| r.u32(), 0u32, 4)?;
+        let goto = decode_rows(r, states, nonterminals, |r| r.u16(), u16::MAX, 2)?;
+        let n = r.len(2)?;
+        let mut multi = Vec::with_capacity(n);
+        for _ in 0..n {
+            let k = r.len(4)?;
+            let mut m = Vec::with_capacity(k);
+            for _ in 0..k { m.push(Action::decode(r.u32()?)); }
+            multi.push(m);
+        }
+        // Every cell names a state, production or multi entry in range.
+        for &x in &action {
+            let ok = match x & TAG_MASK {
+                0 => x == 0,
+                TAG_SHIFT => ((x & !TAG_MASK) as usize) < states,
+                TAG_MULTI => ((x & !TAG_MASK) as usize) < multi.len(),
+                TAG_REDUCE | TAG_ACCEPT | TAG_EXTRA => true,
+                _ => false,
+            };
+            if !ok { return Err(LoadError::Corrupt("an action")); }
+        }
+        if goto.iter().any(|&g| g != u16::MAX && g as usize >= states) { return Err(LoadError::Corrupt("a goto")); }
+        Ok(Tables { states, terminals, nonterminals, action, multi, goto, conflicts })
+    }
+
+    /// The highest production any reduction names (checked against the
+    /// productions when a language is read).
+    pub(crate) fn max_production(&self) -> Option<u32> {
+        let one = |a: Action| if let Action::Reduce(p) = a { Some(p) } else { None };
+        let cells = self.action.iter().filter(|&&x| x & TAG_MASK == TAG_REDUCE).map(|&x| x & !TAG_MASK);
+        let multi = self.multi.iter().flatten().filter_map(|&a| one(a));
+        cells.chain(multi).max()
+    }
+}
+
+/// A dense table (`rows × width`, `none` the empty cell) as its distinct
+/// rows, each the (column, value) of its cells, and each row's index.
+/// Writes a `rows` x `width` table whose empty cells hold `none`. Equal
+/// rows are written once. A row is its filled columns, as a list or a
+/// bitset (whichever is smaller), then its most common value, then the
+/// cells that differ from it: an LALR row mostly repeats one reduction.
+fn encode_rows<T: Copy + PartialEq>(w: &mut crate::blob::Writer, rows: usize, width: usize, cell: impl Fn(usize) -> T, put: impl Fn(&mut crate::blob::Writer, T), none: T) {
+    let mut distinct: Vec<Vec<(u16, T)>> = Vec::new();
+    let mut index: BTreeMap<Vec<u8>, u32> = BTreeMap::new();
+    let mut of_row = Vec::with_capacity(rows);
+    for s in 0..rows {
+        let row: Vec<(u16, T)> = (0..width).filter_map(|c| { let x = cell(s * width + c); (x != none).then_some((c as u16, x)) }).collect();
+        // Rows are compared by their bytes.
+        let mut key = crate::blob::Writer::default();
+        for &(c, x) in &row { key.u16(c); put(&mut key, x); }
+        let n = distinct.len() as u32;
+        let i = *index.entry(key.out).or_insert_with(|| { distinct.push(row); n });
+        of_row.push(i);
+    }
+    w.len(distinct.len());
+    for row in &distinct {
+        w.len(row.len());
+        let Some(&(_, first)) = row.first() else { continue };
+        if row.len() * 16 <= width {
+            w.u8(0);
+            for &(c, _) in row { w.u16(c); }
+        } else {
+            w.u8(1);
+            let mut filled = vec![false; width];
+            for &(c, _) in row { filled[c as usize] = true; }
+            w.bits(filled.into_iter());
+        }
+        let mut common = first;
+        let mut most = 0;
+        for &(_, x) in row {
+            let k = row.iter().filter(|&&(_, y)| y == x).count();
+            if k > most { most = k; common = x; }
+        }
+        put(w, common);
+        let odd: Vec<(usize, T)> = row.iter().enumerate().filter(|(_, (_, x))| *x != common).map(|(i, &(_, x))| (i, x)).collect();
+        w.len(odd.len());
+        for (i, x) in odd { w.u16(i as u16); put(w, x); }
+    }
+    for i in of_row { w.u32(i); }
+}
+
+/// A table written by [`encode_rows`].
+fn decode_rows<T: Copy>(r: &mut crate::blob::Reader, rows: usize, width: usize, get: impl Fn(&mut crate::blob::Reader) -> Result<T, crate::blob::LoadError>, none: T, size: usize) -> Result<Vec<T>, crate::blob::LoadError> {
+    use crate::blob::LoadError;
+    let n = r.len(4)?;
+    let mut distinct: Vec<Vec<(u16, T)>> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let k = r.u32()? as usize;
+        if k > width { return Err(LoadError::Corrupt("a table row's length")); }
+        if k == 0 { distinct.push(Vec::new()); continue; }
+        let cols: Vec<u16> = match r.u8()? {
+            0 => {
+                let mut cols = Vec::with_capacity(k);
+                for _ in 0..k {
+                    let c = r.u16()?;
+                    if c as usize >= width { return Err(LoadError::Corrupt("a table column")); }
+                    cols.push(c);
+                }
+                cols
+            }
+            1 => {
+                let bits = r.bits()?;
+                if bits.len() != width { return Err(LoadError::Corrupt("a table row's width")); }
+                bits.iter().enumerate().filter(|(_, b)| **b).map(|(c, _)| c as u16).collect()
+            }
+            _ => return Err(LoadError::Corrupt("a table row's form")),
+        };
+        if cols.len() != k { return Err(LoadError::Corrupt("a table row's length")); }
+        let common = get(r)?;
+        let mut row: Vec<(u16, T)> = cols.into_iter().map(|c| (c, common)).collect();
+        let odd = r.len(2 + size)?;
+        for _ in 0..odd {
+            let i = r.u16()? as usize;
+            let x = get(r)?;
+            row.get_mut(i).ok_or(LoadError::Corrupt("a table cell"))?.1 = x;
+        }
+        distinct.push(row);
+    }
+    let mut out = vec![none; rows * width];
+    for s in 0..rows {
+        let i = r.u32()? as usize;
+        let row = distinct.get(i).ok_or(LoadError::Corrupt("a table row"))?;
+        for &(c, x) in row { out[s * width + c as usize] = x; }
+    }
+    Ok(out)
 }
 
 /// A set of terminals, plus one bit (`terminals`) standing for `#`.

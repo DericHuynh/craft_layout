@@ -14,6 +14,8 @@ pub(crate) struct Prod {
     pub dynamic: i32,
     /// Its steps' fields and aliases: `steps[at..at + len]`.
     pub at: u32,
+    /// A repeat's `A → A A`.
+    pub merge: bool,
 }
 
 /// The skeleton pass's tokens, by symbol.
@@ -41,6 +43,14 @@ pub struct Language {
     pub(crate) skeleton: Option<SkeletonTokens>,
     /// Per symbol: makes a node (else its children go to the parent).
     pub(crate) visible: Vec<bool>,
+    /// The identifier token keywords may be read as ([`crate::Grammar::word`]).
+    pub(crate) word: Option<Sym>,
+    /// Per terminal: 0, a keyword (1), a contextual keyword (2).
+    pub(crate) keywords: Vec<u8>,
+    /// The automatic semicolon's symbol, and per terminal: whether it may
+    /// precede it on one line ([`crate::Grammar::automatic_semicolon`]).
+    pub(crate) asi: Option<Sym>,
+    pub(crate) asi_closers: Vec<bool>,
 }
 
 impl Grammar {
@@ -53,7 +63,7 @@ impl Grammar {
         let prods = low.productions.iter().map(|p| {
             let at = steps.len() as u32;
             steps.extend_from_slice(&p.steps);
-            Prod { lhs: p.lhs, len: p.steps.len() as u16, dynamic: p.dynamic, at }
+            Prod { lhs: p.lhs, len: p.steps.len() as u16, dynamic: p.dynamic, at, merge: p.merge }
         }).collect();
         let t = low.terminals;
         let mut extra = vec![false; t];
@@ -73,7 +83,10 @@ impl Grammar {
         });
         let nsyms = t + tables.nonterminals;
         let visible = (0..nsyms).map(|s| low.kinds[s].visible).collect();
-        Ok(Language { name: low.name, kinds: low.kinds, fields: low.fields, terminals: t, prods, steps, tables, lexer, extra, splits, skeleton, visible })
+        let mut asi_closers = vec![false; t];
+        for &c in low.asi.iter().flat_map(|(_, cs)| cs) { asi_closers[c as usize] = true; }
+        let asi = low.asi.as_ref().map(|(a, _)| *a);
+        Ok(Language { name: low.name, kinds: low.kinds, fields: low.fields, terminals: t, prods, steps, tables, lexer, extra, splits, skeleton, visible, word: low.word, keywords: low.keywords, asi, asi_closers })
     }
 }
 
@@ -89,6 +102,125 @@ impl Grammar {
 }
 
 impl Language {
+    /// The compiled language as bytes ([`crate::blob`]): what `build.rs`
+    /// writes for the shipped grammars, and what a grammar shipped as a
+    /// data file holds. [`Language::from_bytes`] reads it back.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut w = crate::blob::Writer::default();
+        w.out.extend_from_slice(crate::blob::MAGIC);
+        w.u32(crate::blob::VERSION);
+        w.str(&self.name);
+        w.len(self.kinds.len());
+        for k in &self.kinds { w.str(&k.name); w.u8(k.named as u8 | (k.visible as u8) << 1); }
+        w.len(self.fields.len());
+        for f in &self.fields { w.str(f); }
+        w.len(self.terminals);
+        w.len(self.prods.len());
+        for p in &self.prods { w.u16(p.lhs); w.u16(p.len); w.i32(p.dynamic); w.u32(p.at); w.u8(p.merge as u8); }
+        w.len(self.steps.len());
+        for s in &self.steps { w.u16(s.sym); w.u16(s.field); w.u16(s.alias); }
+        self.tables.encode(&mut w);
+        self.lexer.encode(&mut w, &self.kinds);
+        w.bits(self.extra.iter().copied());
+        w.len(self.splits.len());
+        for sp in &self.splits {
+            match sp {
+                None => w.u8(0),
+                Some((a, b, n)) => { w.u8(1); w.u16(*a); w.u16(*b); w.u32(*n); }
+            }
+        }
+        match &self.skeleton {
+            None => w.u8(0),
+            Some(sk) => {
+                w.u8(1);
+                w.len(sk.depth.len());
+                for &d in &sk.depth { w.u8(d as u8); }
+                w.bits(sk.after.iter().copied());
+                w.u32(sk.at_depth);
+            }
+        }
+        w.bits(self.visible.iter().copied());
+        w.u16(self.word.unwrap_or(u16::MAX));
+        w.bytes(&self.keywords);
+        w.u16(self.asi.unwrap_or(u16::MAX));
+        w.bits(self.asi_closers.iter().copied());
+        w.out
+    }
+
+    /// A language from [`Language::to_bytes`]' bytes, its named tokens
+    /// scanned by `scanners` (found by name): no table is built. Damaged
+    /// bytes fail here, not in a parse.
+    pub fn from_bytes(bytes: &[u8], scanners: &[crate::grammar::TokenScanner]) -> Result<Language, crate::blob::LoadError> {
+        use crate::blob::{LoadError, Reader, VERSION};
+        if bytes.get(..4) != Some(&crate::blob::MAGIC[..]) { return Err(LoadError::NotALanguage); }
+        let mut r = Reader::new(&bytes[4..]);
+        let version = r.u32()?;
+        if version != VERSION { return Err(LoadError::Version(version)); }
+        let name = r.str()?;
+        let n = r.len(5)?;
+        let mut kinds = Vec::with_capacity(n);
+        for _ in 0..n {
+            let name = r.str()?;
+            let f = r.u8()?;
+            kinds.push(KindInfo { name, named: f & 1 != 0, visible: f & 2 != 0 });
+        }
+        let n = r.len(4)?;
+        let mut fields = Vec::with_capacity(n);
+        for _ in 0..n { fields.push(r.str()?); }
+        let terminals = r.u32()? as usize;
+        let n = r.len(13)?;
+        let mut prods = Vec::with_capacity(n);
+        for _ in 0..n { prods.push(Prod { lhs: r.u16()?, len: r.u16()?, dynamic: r.i32()?, at: r.u32()?, merge: r.u8()? != 0 }); }
+        let n = r.len(6)?;
+        let mut steps = Vec::with_capacity(n);
+        for _ in 0..n { steps.push(Step { sym: r.u16()?, field: r.u16()?, alias: r.u16()? }); }
+        let tables = Tables::decode(&mut r)?;
+        let lexer = Lexer::decode(&mut r, terminals, scanners)?;
+        let extra = r.bits()?;
+        let n = r.len(1)?;
+        let mut splits = Vec::with_capacity(n);
+        for _ in 0..n {
+            splits.push(match r.u8()? {
+                0 => None,
+                _ => Some((r.u16()?, r.u16()?, r.u32()?)),
+            });
+        }
+        let skeleton = match r.u8()? {
+            0 => None,
+            _ => {
+                let n = r.len(1)?;
+                let mut depth = Vec::with_capacity(n);
+                for _ in 0..n { depth.push(r.u8()? as i8); }
+                let after = r.bits()?;
+                Some(SkeletonTokens { depth, after, at_depth: r.u32()? })
+            }
+        };
+        let visible = r.bits()?;
+        let word = match r.u16()? { u16::MAX => None, w => Some(w) };
+        let keywords = r.bytes()?.to_vec();
+        let asi = match r.u16()? { u16::MAX => None, a => Some(a) };
+        let asi_closers = r.bits()?;
+        if !r.done() { return Err(LoadError::Corrupt("bytes after the end")); }
+        // Everything the parser indexes by is in range.
+        let nsyms = terminals + tables.nonterminals;
+        let ok = terminals == tables.terminals
+            && kinds.len() >= nsyms
+            && visible.len() == nsyms
+            && extra.len() == terminals
+            && splits.len() == terminals
+            && keywords.len() == terminals && keywords.iter().all(|&k| k <= 2)
+            && word.is_none_or(|w| (w as usize) < terminals)
+            && asi.is_none_or(|a| (a as usize) < nsyms && a as usize >= terminals)
+            && asi_closers.len() == terminals
+            && splits.iter().flatten().all(|&(a, b, _)| (a as usize) < terminals && (b as usize) < terminals)
+            && skeleton.as_ref().is_none_or(|sk| sk.depth.len() == terminals && sk.after.len() == terminals)
+            && prods.iter().all(|p| (p.lhs as usize) < nsyms && p.lhs as usize >= terminals && p.at as usize + p.len as usize <= steps.len())
+            && steps.iter().all(|s| (s.sym as usize) < nsyms && (s.alias as usize) < kinds.len() && (s.field as usize) <= fields.len())
+            && tables.max_production().is_none_or(|p| (p as usize) < prods.len());
+        if !ok { return Err(LoadError::Corrupt("an index out of range")); }
+        Ok(Language { name, kinds, fields, terminals, prods, steps, tables, lexer, extra, splits, skeleton, visible, word, keywords, asi, asi_closers })
+    }
+
     /// The grammar's name.
     pub fn name(&self) -> &str { &self.name }
     /// How many node kinds (symbols, then aliases).
@@ -121,6 +253,13 @@ impl Language {
     pub fn conflicts(&self) -> usize { self.tables.conflicts }
     /// How many productions.
     pub fn productions(&self) -> usize { self.prods.len() }
+    /// A table cell's actions, for debugging a grammar.
+    #[doc(hidden)]
+    pub fn debug_cell(&self, state: u16, token: &str) -> alloc::string::String {
+        let Some(sym) = self.kind_id(token, false).or_else(|| self.kind_id(token, true)) else { return "no such token".into() };
+        alloc::format!("{:?}", self.tables.actions(state, sym))
+    }
+
     /// Whether the grammar has a skeleton (parallel parsing splits it).
     pub fn has_skeleton(&self) -> bool { self.skeleton.is_some() }
     pub(crate) fn prod_steps(&self, p: &Prod) -> &[Step] { &self.steps[p.at as usize..p.at as usize + p.len as usize] }

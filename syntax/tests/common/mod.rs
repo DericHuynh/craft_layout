@@ -81,3 +81,95 @@ pub fn check_ids(tree: &craft_syntax::Tree) {
         for (c, _) in n.children() { stack.push(c); }
     }
 }
+
+/// The first error or missing node of a tree, as "line N: kind text".
+pub fn first_error(tree: &craft_syntax::Tree, text: &str) -> Option<String> {
+    if !tree.has_error() { return None; }
+    let mut first: Option<(usize, String)> = None;
+    let mut stack = vec![tree.root()];
+    while let Some(n) = stack.pop() {
+        if n.is_error() || n.is_missing() {
+            if first.as_ref().is_none_or(|(s, _)| n.start() < *s) {
+                let line = text[..n.start()].matches('\n').count() + 1;
+                let near: String = text[n.start()..].chars().take(50).collect();
+                first = Some((n.start(), format!("line {line}: {} {near:?}", n.kind())));
+            }
+        } else if n.has_error() {
+            stack.extend(n.children().map(|(c, _)| c));
+        }
+    }
+    first.map(|f| f.1)
+}
+
+/// Files under the worktree (`wt`) and the external clones (`ext`, next
+/// to it, if there) whose extension is one of `exts`, skipping paths
+/// containing any of `skip`.
+pub fn corpus_files(exts: &[&str], skip: &[&str]) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, exts: &[&str], skip: &[&str], out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let s = p.to_string_lossy();
+            if skip.iter().any(|k| s.contains(k)) { continue; }
+            if p.is_dir() {
+                walk(&p, exts, skip, out);
+            } else if p.extension().is_some_and(|x| exts.iter().any(|e| x == *e)) {
+                out.push(p);
+            }
+        }
+    }
+    let wt = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut out = Vec::new();
+    let always = ["/target", "/node_modules", "/.git/"];
+    let skip: Vec<&str> = skip.iter().copied().chain(always).collect();
+    walk(&wt, exts, &skip, &mut out);
+    walk(&wt.join("../ext"), exts, &skip, &mut out);
+    out.sort();
+    out
+}
+
+/// Parses every file: returns (files, bytes, the failures as "path:
+/// first error"). Files that are not UTF-8 are skipped.
+pub fn parse_corpus(lang: &Arc<Language>, files: &[std::path::PathBuf]) -> (usize, usize, Vec<String>) {
+    let mut failed = Vec::new();
+    let (mut n, mut bytes) = (0, 0);
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(f) else { continue };
+        n += 1;
+        bytes += text.len();
+        let doc = Document::parse(lang.clone(), text.as_str());
+        if let Some(e) = first_error(doc.tree(), &text) { failed.push(format!("{}: {e}", f.display())); }
+    }
+    (n, bytes, failed)
+}
+
+/// Fails unless the failures are exactly those `expected` names (path
+/// suffixes): each exception listed, and none left over.
+pub fn assert_failures(failed: &[String], expected: &[&str]) {
+    for f in failed { println!("FAIL {f}"); }
+    let unexpected: Vec<&String> = failed.iter().filter(|f| !expected.iter().any(|e| f.split(": ").next().unwrap().ends_with(e))).collect();
+    let fixed: Vec<&&str> = expected.iter().filter(|e| !failed.iter().any(|f| f.split(": ").next().unwrap().ends_with(*e))).collect();
+    assert!(unexpected.is_empty(), "{} unexpected failures: {unexpected:#?}", unexpected.len());
+    assert!(fixed.is_empty(), "listed as failing but parse: {fixed:?}");
+}
+
+/// A parallel parse equals one on one thread.
+pub fn assert_parallel_same(lang: &Arc<Language>, text: &str, threads: usize) {
+    let one = Document::parse(lang.clone(), text);
+    let (tree, _) = craft_syntax::parallel::parse_with_stats(lang, text, craft_planes::Pool::of(threads));
+    let (a, b) = (one.tree().to_sexp(), tree.to_sexp());
+    if a != b {
+        let at = a.bytes().zip(b.bytes()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+        panic!("parallel differs ({threads} threads) at sexp byte {at}:\none:      {}\nparallel: {}", &a[at.saturating_sub(200)..(at + 200).min(a.len())], &b[at.saturating_sub(200)..(at + 200).min(b.len())]);
+    }
+}
+
+/// The corpus files' texts joined (UTF-8 ones), up to `max` bytes.
+pub fn joined(files: &[std::path::PathBuf], max: usize) -> String {
+    let mut s = String::new();
+    for f in files {
+        if s.len() >= max { break; }
+        if let Ok(t) = std::fs::read_to_string(f) { s.push_str(&t); if !s.ends_with('\n') { s.push('\n'); } }
+    }
+    s
+}

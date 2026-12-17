@@ -43,6 +43,8 @@ pub(crate) struct Lexer {
     /// Scanner indices by first byte, in declaration order.
     scan_by_first: Vec<Vec<u16>>,
     scanners: Vec<(Sym, Scanner)>,
+    /// Scanners (indices) run only on the parser's request, not by `lex`.
+    pub(crate) on_demand: Vec<u16>,
     ws: [bool; 256],
 }
 
@@ -55,12 +57,76 @@ impl Lexer {
         }
         for v in &mut by_first { v.sort_by_key(|&i| core::cmp::Reverse(lits[i as usize].1.len())); }
         let mut scan_by_first = vec![Vec::new(); 256];
+        let on_demand: Vec<u16> = g.scanners.iter().enumerate().filter(|(_, (s, _, _))| g.on_demand.contains(s)).map(|(i, _)| i as u16).collect();
         for (i, (_, _, first)) in g.scanners.iter().enumerate() {
+            if on_demand.contains(&(i as u16)) { continue; }
             for b in 0..=255u8 { if first(b) { scan_by_first[b as usize].push(i as u16); } }
         }
         let mut ws = [false; 256];
         for b in 0..=255u8 { ws[b as usize] = (g.whitespace)(b); }
-        Lexer { by_first, lits, scan_by_first, scanners: g.scanners.iter().map(|(s, f, _)| (*s, *f)).collect(), ws }
+        Lexer { by_first, lits, scan_by_first, scanners: g.scanners.iter().map(|(s, f, _)| (*s, *f)).collect(), on_demand, ws }
+    }
+
+    /// The lexer's data; scanners by their names (`kinds`).
+    pub(crate) fn encode(&self, w: &mut crate::blob::Writer, kinds: &[crate::grammar::KindInfo]) {
+        w.len(self.lits.len());
+        for (sym, text) in &self.lits { w.u16(*sym); w.bytes(text); }
+        encode_firsts(w, &self.by_first);
+        w.len(self.scanners.len());
+        for (sym, _) in &self.scanners { w.u16(*sym); w.str(&kinds[*sym as usize].name); }
+        encode_firsts(w, &self.scan_by_first);
+        w.len(self.on_demand.len());
+        for &i in &self.on_demand { w.u16(i); }
+        w.bits(self.ws.iter().copied());
+    }
+
+    /// A lexer written by [`Lexer::encode`], each named token's scanner
+    /// found by name in `scanners`.
+    pub(crate) fn decode(r: &mut crate::blob::Reader, terminals: usize, scanners: &[crate::grammar::TokenScanner]) -> Result<Lexer, crate::blob::LoadError> {
+        use crate::blob::LoadError;
+        let n = r.len(6)?;
+        let mut lits = Vec::with_capacity(n);
+        for _ in 0..n {
+            let sym = r.u16()?;
+            if sym as usize >= terminals { return Err(LoadError::Corrupt("a literal's symbol")); }
+            lits.push((sym, Box::from(r.bytes()?)));
+        }
+        let by_first = decode_firsts(r, lits.len())?;
+        let n = r.len(6)?;
+        let mut scans = Vec::with_capacity(n);
+        for _ in 0..n {
+            let sym = r.u16()?;
+            if sym as usize >= terminals { return Err(LoadError::Corrupt("a token's symbol")); }
+            let name = r.str()?;
+            let Some(&(_, scan, _)) = scanners.iter().find(|(n, _, _)| *n == name) else { return Err(LoadError::NoScanner(name)) };
+            scans.push((sym, scan));
+        }
+        let scan_by_first = decode_firsts(r, scans.len())?;
+        let n = r.len(2)?;
+        let mut on_demand = Vec::with_capacity(n);
+        for _ in 0..n {
+            let i = r.u16()?;
+            if i as usize >= scans.len() { return Err(LoadError::Corrupt("an on-demand token")); }
+            on_demand.push(i);
+        }
+        let ws_bits = r.bits()?;
+        if ws_bits.len() != 256 { return Err(LoadError::Corrupt("whitespace")); }
+        let mut ws = [false; 256];
+        ws.copy_from_slice(&ws_bits);
+        Ok(Lexer { by_first, lits, scan_by_first, scanners: scans, on_demand, ws })
+    }
+
+    /// The on-demand tokens, as (symbol, index for [`Lexer::scan_as`]).
+    pub fn on_demand(&self) -> impl Iterator<Item = (Sym, u16)> + '_ {
+        self.on_demand.iter().map(|&i| (self.scanners[i as usize].0, i))
+    }
+
+    /// The on-demand token `i` where `tok` starts (its padding kept), if
+    /// its scanner finds one; it reaches as far as either looked.
+    pub fn scan_as(&self, src: &[u8], tok: &Token, i: u16) -> Option<Token> {
+        let (kind, scan) = self.scanners[i as usize];
+        let s = scan(src, tok.start as usize);
+        (s.end > tok.start as usize).then(|| Token { kind, from: tok.from, start: tok.start, end: s.end as u32, peek: tok.peek.max(s.peek as u32).max(s.end as u32) })
     }
 
     /// The token lexing finds from `from` (whitespace skipped first).
@@ -140,6 +206,29 @@ impl Lexer {
         let pieces = run(&starts, &lex_piece);
         stitch(self, src, pieces)
     }
+}
+
+/// Per first byte, a list of indices.
+fn encode_firsts(w: &mut crate::blob::Writer, lists: &[Vec<u16>]) {
+    for l in lists {
+        w.len(l.len());
+        for &i in l { w.u16(i); }
+    }
+}
+
+fn decode_firsts(r: &mut crate::blob::Reader, bound: usize) -> Result<Vec<Vec<u16>>, crate::blob::LoadError> {
+    let mut out = Vec::with_capacity(256);
+    for _ in 0..256 {
+        let n = r.len(2)?;
+        let mut l = Vec::with_capacity(n);
+        for _ in 0..n {
+            let i = r.u16()?;
+            if i as usize >= bound { return Err(crate::blob::LoadError::Corrupt("a first-byte list")); }
+            l.push(i);
+        }
+        out.push(l);
+    }
+    Ok(out)
 }
 
 /// Joins chunks lexed apart into the true token stream.

@@ -1,7 +1,7 @@
 //! The query engine and highlighting.
 
 use craft_syntax::highlight::{Class, Highlighter};
-use craft_syntax::langs::{json, rust};
+use craft_syntax::langs::{json, markdown, rust};
 use craft_syntax::query::Query;
 use craft_syntax::Document;
 
@@ -111,4 +111,112 @@ fn spans_are_ordered_and_disjoint_on_the_corpus_and_parallel_agrees() {
         }
     }
     assert!(files > 20);
+}
+
+#[test]
+fn anchors() {
+    let src = r#"[1, "x", [2, 3], {}]"#;
+    assert_eq!(captures(json::language(), "(array . (_) @first)", src), ["first=1", "first=2"]);
+    assert_eq!(captures(json::language(), "(array (_) @last .)", src), ["last={}", "last=3"]);
+    assert_eq!(captures(json::language(), "(array (number) @a . (string) @b)", src), ["a=1", "b=\"x\""]);
+    assert_eq!(captures(json::language(), "(array (number) @a . (array) @b)", src), Vec::<String>::new());
+    // Anonymous nodes between do not count.
+    assert_eq!(captures(json::language(), "(array \"[\" . (number) @n)", src), ["n=1", "n=2"]);
+}
+
+#[test]
+fn sibling_sequences_and_groups() {
+    let src = r#"[1, "x", [2, 3], {}]"#;
+    // At the top level, under any node.
+    assert_eq!(captures(json::language(), "((number) @a . (number) @b)", src), ["a=2", "b=3"]);
+    assert_eq!(captures(json::language(), "((string) @s (object) @o)", src), ["s=\"x\"", "o={}"]);
+    // Among children, with a quantifier over the group.
+    assert_eq!(captures(json::language(), "(array ((number) @n \",\")+ (array))", src), ["n=1"]);
+    assert_eq!(captures(json::language(), "(array . \"[\" ((_) @e \",\")* (_) @tail .)", src), ["e=1", "e=\"x\"", "e=[2, 3]", "tail={}", "e=2", "tail=3"]);
+    let q = Query::new(json::language(), "((number) @n (#set! kind \"num\") (#set! flag))").unwrap();
+    assert_eq!(q.property(0, "kind"), Some(Some("num")));
+    assert_eq!(q.property(0, "flag"), Some(None));
+    assert_eq!(q.property(0, "other"), None);
+    assert!(Query::new(json::language(), "((number) (string)) @x").is_err(), "a sequence is not captured");
+}
+
+#[test]
+fn every_shipped_query_compiles() {
+    for name in craft_syntax::langs::NAMES {
+        assert!(craft_syntax::langs::highlight_config(name).is_some(), "{name}");
+        assert_eq!(craft_syntax::langs::canonical(name), Some(name));
+    }
+    assert_eq!(craft_syntax::langs::canonical("RS"), Some("rust"));
+    assert_eq!(craft_syntax::langs::canonical("md"), Some("markdown"));
+    assert_eq!(craft_syntax::langs::canonical("cobol"), None);
+}
+
+/// The shipped highlight configs, and a resolver over them.
+fn configs() -> Vec<(&'static str, craft_syntax::inject::HighlightConfig)> {
+    craft_syntax::langs::NAMES.iter().map(|n| (*n, craft_syntax::langs::highlight_config(n).unwrap())).collect()
+}
+
+/// The capture name of the span covering `needle`'s first byte (found
+/// from `from`).
+fn name_at<'a>(spans: &'a [craft_syntax::inject::NamedSpan<'a>], text: &str, needle: &str) -> Option<&'a str> {
+    let at = text.find(needle).unwrap();
+    spans.iter().find(|s| s.range.start <= at && at < s.range.end).map(|s| s.name)
+}
+
+#[test]
+fn injections_and_layers() {
+    use craft_syntax::inject::{highlight, injections};
+    let cfgs = configs();
+    let resolve = |n: &str| craft_syntax::langs::canonical(n).and_then(|c| cfgs.iter().find(|(m, _)| *m == c)).map(|(_, c)| c);
+    // Rust doc comments: Markdown, the comments' text joined.
+    let src = "/// # Title\n/// Some `code` and a [link](https://x.dev).\n/// ```\n/// let y = 2;\n/// ```\nfn f() {}\n";
+    let rust_cfg = resolve("rust").unwrap();
+    let doc = Document::parse(rust::language(), src);
+    let inj = injections(rust_cfg.injections.as_ref().unwrap(), doc.tree(), src);
+    assert_eq!(inj.len(), 1);
+    assert_eq!(inj[0].language, "markdown");
+    assert_eq!(inj[0].ranges.iter().map(|r| &src[r.clone()]).collect::<Vec<_>>(), [" # Title", " Some `code` and a [link](https://x.dev).", " ```", " let y = 2;", " ```"]);
+    let spans = highlight(rust_cfg, doc.tree(), src, &resolve);
+    assert_eq!(name_at(&spans, src, "Title"), Some("text.title"));
+    assert_eq!(name_at(&spans, src, "`code`"), Some("text.literal"));
+    assert_eq!(name_at(&spans, src, "https://"), Some("text.uri"));
+    assert_eq!(name_at(&spans, src, "fn f"), Some("keyword"));
+    // The joins do not leak: the comment's slashes stay a comment.
+    assert_eq!(name_at(&spans, src, "///"), Some("comment"));
+    for w in spans.windows(2) { assert!(w[0].range.end <= w[1].range.start, "{spans:?}"); }
+
+    // Markdown: inline text, and a fence's code in its language.
+    let md = "# Head\n\nSome *em* and `x`.\n\n```rust\nfn main() { let s = \"str\"; }\n```\n\n```js\nconst a = 1;\n```\n";
+    let md_cfg = resolve("markdown").unwrap();
+    let doc = Document::parse(markdown::language(), md);
+    let spans = highlight(md_cfg, doc.tree(), md, &resolve);
+    assert_eq!(name_at(&spans, md, "Head"), Some("text.title"));
+    assert_eq!(name_at(&spans, md, "em*"), Some("text.emphasis"));
+    assert_eq!(name_at(&spans, md, "`x`"), Some("text.literal"));
+    assert_eq!(name_at(&spans, md, "fn main"), Some("keyword"));
+    assert_eq!(name_at(&spans, md, "\"str\""), Some("string"));
+    assert_eq!(name_at(&spans, md, "const"), Some("keyword"));
+    assert_eq!(name_at(&spans, md, "```rust"), Some("punctuation.delimiter"));
+}
+
+#[test]
+fn locals_resolve_references() {
+    use craft_syntax::inject::{highlight, Locals};
+    let src = "fn f(a: u32) -> u32 { let b = a; let c = |a| a + 1; b + a }";
+    let locals = Locals::new(rust::language(), rust::LOCALS).unwrap();
+    let doc = Document::parse(rust::language(), src);
+    let pairs: Vec<(usize, usize)> = locals.resolve(doc.tree(), src).into_iter().map(|r| (r.reference.start, r.definition.start)).collect();
+    let a_param = src.find("a:").unwrap();
+    let b_def = src.find("b =").unwrap();
+    let closure_a = src.find("|a|").unwrap() + 1;
+    let uses: Vec<usize> = src.match_indices('a').map(|(i, _)| i).filter(|&i| src[i..].starts_with("a;") || src[i..].starts_with("a +") || src[i..].starts_with("a }")).collect();
+    assert_eq!(pairs, [(uses[0], a_param), (uses[1], closure_a), (src.find("b +").unwrap(), b_def), (uses[2], a_param)]);
+    // A parameter's uses color as the parameter.
+    let cfgs = configs();
+    let resolve = |n: &str| craft_syntax::langs::canonical(n).and_then(|c| cfgs.iter().find(|(m, _)| *m == c)).map(|(_, c)| c);
+    let spans = highlight(resolve("rust").unwrap(), doc.tree(), src, &resolve);
+    let at = |i: usize| spans.iter().find(|s| s.range.start <= i && i < s.range.end).map(|s| s.name);
+    assert_eq!(at(a_param), Some("variable.parameter"));
+    assert_eq!(at(uses[0]), Some("variable.parameter"));
+    assert_eq!(at(uses[2]), Some("variable.parameter"));
 }

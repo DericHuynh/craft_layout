@@ -51,6 +51,15 @@ pub(crate) const F_SPLIT: u16 = 32;
 pub(crate) const F_DEAD: u16 = 64;
 /// Reached by the walk after a parse (cleared after).
 pub(crate) const F_MARK: u16 = 128;
+/// A run: a hidden node over consecutive items of a repeat, made so a
+/// long list is a balanced tree a reparse reuses in large pieces. Runs
+/// never show: the public API walks through them to their children.
+pub(crate) const F_RUN: u16 = 512;
+/// A run's height (items are 0, a run over items 1, …) is kept in the
+/// flags' top bits.
+const HEIGHT_SHIFT: u16 = 11;
+/// The greatest height a run records.
+pub(crate) const MAX_HEIGHT: u32 = 31;
 
 /// A node record.
 #[derive(Clone, Copy, Debug)]
@@ -75,11 +84,24 @@ pub(crate) struct Rec {
     /// Its padding's start, from its parent's padding's start.
     pub offset: u32,
     pub generation: u32,
+    /// How many children it shows: its children, with each run among
+    /// them counted as the children it holds.
+    pub count: u32,
 }
 
 impl Rec {
     #[inline]
     pub fn total(&self) -> u32 { self.padding + self.size }
+    /// A run (hidden; see [`F_RUN`]).
+    #[inline]
+    pub fn is_run(&self) -> bool { self.flags & F_RUN != 0 }
+    /// A run's height (0 for any other node).
+    #[inline]
+    pub fn height(&self) -> u32 { if self.is_run() { (self.flags >> HEIGHT_SHIFT) as u32 } else { 0 } }
+    /// How many children this node stands for in its parent's list: a
+    /// run its count, any other node one.
+    #[inline]
+    pub fn shown(&self) -> u32 { if self.is_run() { self.count } else { 1 } }
 }
 
 /// Node records, children lists and a free list.
@@ -117,7 +139,7 @@ impl Arena {
 
     /// A leaf.
     pub fn leaf(&mut self, kind: u16, state: u16, flags: u16, padding: u32, size: u32, la: u32) -> u32 {
-        self.alloc(Rec { kind, sym: kind, state, flags, padding, size, la, kids: 0, nkids: 0, parent: NONE, offset: 0, generation: 0 })
+        self.alloc(Rec { kind, sym: kind, state, flags, padding, size, la, kids: 0, nkids: 0, parent: NONE, offset: 0, generation: 0, count: 0 })
     }
 
     /// A node over `kids` (with their fields), its dependency reaching
@@ -126,10 +148,12 @@ impl Arena {
     pub fn node(&mut self, kind: u16, sym: u16, state: u16, flags: u16, kids: &[(u32, u16)], la: u32) -> u32 {
         let at = self.kids.len() as u32;
         let mut total = 0u32;
+        let mut count = 0u32;
         let mut f = flags;
         for &(k, field) in kids {
             let r = &self.recs[k as usize];
             total += r.total();
+            count = count.saturating_add(r.shown());
             if r.flags & (F_ERROR | F_MISSING | F_HAS_ERROR) != 0 { f |= F_HAS_ERROR; }
             // Made, in part, while the parse had several versions: not
             // reused.
@@ -139,7 +163,14 @@ impl Arena {
         }
         let padding = kids.first().map_or(0, |&(k, _)| self.recs[k as usize].padding);
         if let Some(&(last, _)) = kids.last() && self.recs[last as usize].flags & F_SPLIT != 0 { f |= F_SPLIT; }
-        self.alloc(Rec { kind, sym, state, flags: f, padding, size: total - padding, la, kids: at, nkids: kids.len() as u32, parent: NONE, offset: 0, generation: 0 })
+        self.alloc(Rec { kind, sym, state, flags: f, padding, size: total - padding, la, kids: at, nkids: kids.len() as u32, parent: NONE, offset: 0, generation: 0, count })
+    }
+
+    /// A run of height `height` over `kids` (items, or runs of lower
+    /// height), of repeat symbol `sym`, its first item begun in `state`.
+    pub fn run(&mut self, sym: u16, state: u16, fragile: bool, kids: &[(u32, u16)], la: u32, height: u32) -> u32 {
+        let flags = F_RUN | ((height.min(MAX_HEIGHT) as u16) << HEIGHT_SHIFT) | if fragile { F_FRAGILE } else { 0 };
+        self.node(sym, sym, state, flags, kids, la)
     }
 
     /// The same node shown as another kind (an alias): a new node with the
@@ -326,8 +357,10 @@ impl Tree {
     /// The grammar.
     pub fn language(&self) -> &Arc<Language> { &self.lang }
     /// A live node by id, with its position (found through its parents).
+    /// Runs are not nodes of the tree as it shows: none for their ids.
     pub fn node(&self, id: NodeId) -> Option<Node<'_>> {
         let s = self.arena.live(id)?;
+        if self.arena.rec(s).is_run() { return None; }
         let mut at = 0u32;
         let mut x = s;
         while x != self.root {
@@ -360,6 +393,23 @@ impl Tree {
     pub fn has_error(&self) -> bool {
         let r = self.arena.rec(self.root);
         r.flags & (F_ERROR | F_MISSING | F_HAS_ERROR) != 0
+    }
+
+    /// How the tree is kept, for tests and tuning: the root's children in
+    /// the arena (runs counted as one), the deepest nesting of runs, and
+    /// how many runs.
+    #[doc(hidden)]
+    pub fn shape(&self) -> (usize, usize, usize) {
+        let a = &self.arena;
+        let (mut deepest, mut runs) = (0, 0);
+        let mut stack = alloc::vec![(self.root, 0usize)];
+        while let Some((s, d)) = stack.pop() {
+            let r = a.rec(s);
+            let d = if r.is_run() { runs += 1; d + 1 } else { 0 };
+            deepest = deepest.max(d);
+            for &k in a.kids_of(s) { stack.push((k, d)); }
+        }
+        (a.kids_of(self.root).len(), deepest, runs)
     }
 
     /// The leaves in order (what a token-level diff compares).
@@ -419,25 +469,18 @@ impl<'t> Node<'t> {
     pub fn start(&self) -> usize { (self.at + self.rec().padding) as usize }
     pub fn end(&self) -> usize { (self.at + self.rec().total()) as usize }
     /// How many children.
-    pub fn child_count(&self) -> usize { self.rec().nkids as usize }
+    pub fn child_count(&self) -> usize { self.rec().count as usize }
     /// Its children, with their fields.
     pub fn children(&self) -> Children<'t> {
-        Children { tree: self.tree, kids: self.tree.arena.kids_of(self.slot), fields: self.tree.arena.fields_of(self.slot), at: self.at, i: 0 }
+        Children { tree: self.tree, flat: Flat::new(&self.tree.arena, self.slot), at: self.at }
     }
     /// Its children from the first that ends past byte `at` (its padding
     /// counted as its own), found by binary search over the children's
-    /// offsets: for walking down to a byte range without visiting the
-    /// children before it.
+    /// offsets (and down through runs): for walking down to a byte range
+    /// without visiting the children before it.
     pub fn children_from(&self, at: usize) -> Children<'t> {
-        let a = &self.tree.arena;
-        let kids = a.kids_of(self.slot);
-        let fields = a.fields_of(self.slot);
-        let i = kids.partition_point(|&k| {
-            let r = a.rec(k);
-            (self.at + r.offset + r.total()) as usize <= at
-        });
-        let start = kids.get(i).map_or(self.at + self.rec().total(), |&k| self.at + a.rec(k).offset);
-        Children { tree: self.tree, kids: &kids[i..], fields: &fields[i..], at: start, i: 0 }
+        let (flat, start) = Flat::from_byte(&self.tree.arena, self.slot, self.at, at);
+        Children { tree: self.tree, flat, at: start }
     }
     /// Its named children.
     pub fn named_children(&self) -> impl Iterator<Item = Node<'t>> { self.children().map(|(n, _)| n).filter(|n| n.is_named()) }
@@ -446,14 +489,20 @@ impl<'t> Node<'t> {
         let f = self.tree.lang.field_id(field)?;
         self.children().find(|(_, g)| *g == f).map(|(n, _)| n)
     }
-    /// Its parent (none at the root).
+    /// Its parent (none at the root): the nearest node above it that is
+    /// not a run.
     pub fn parent(&self) -> Option<Node<'t>> {
         if self.slot == self.tree.root { return None; }
-        let r = self.rec();
-        if r.parent == NONE { return None; }
-        let p = self.tree.arena.rec(r.parent);
-        let _ = p;
-        Some(Node { tree: self.tree, slot: r.parent, at: self.at - r.offset })
+        let a = &self.tree.arena;
+        let mut r = self.rec();
+        let mut at = self.at;
+        loop {
+            if r.parent == NONE { return None; }
+            at -= r.offset;
+            let p = a.rec(r.parent);
+            if !p.is_run() { return Some(Node { tree: self.tree, slot: r.parent, at }); }
+            r = p;
+        }
     }
     /// The kinds from the root down to it (a diff's node path).
     pub fn path(&self) -> Vec<u16> {
@@ -502,20 +551,137 @@ impl core::fmt::Debug for Node<'_> {
 /// A node's children with their field numbers.
 pub struct Children<'t> {
     tree: &'t Tree,
-    kids: &'t [u32],
-    fields: &'t [u16],
+    flat: Flat<'t>,
+    /// Where the next child's padding starts.
     at: u32,
-    i: usize,
 }
 
 impl<'t> Iterator for Children<'t> {
     type Item = (Node<'t>, u16);
     fn next(&mut self) -> Option<(Node<'t>, u16)> {
-        let &k = self.kids.get(self.i)?;
+        let (k, f) = self.flat.next()?;
         let n = Node { tree: self.tree, slot: k, at: self.at };
         self.at += self.tree.arena.rec(k).total();
-        let f = self.fields[self.i];
-        self.i += 1;
         Some((n, f))
+    }
+}
+
+/// One level of a walk through a node's children: the node or run whose
+/// children are walked, the next one's index, and the field its parent
+/// gave the run (its children without a field of their own take it).
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    slot: u32,
+    i: u32,
+    field: u16,
+}
+
+/// Levels kept in place; deeper walks (runs nested past this) spill.
+const FRAMES: usize = 8;
+
+/// The children of a node as it shows them: its children in the arena,
+/// with every run among them replaced by the run's children.
+#[derive(Clone)]
+pub(crate) struct Flat<'a> {
+    arena: &'a Arena,
+    frames: [Frame; FRAMES],
+    depth: usize,
+    spill: Vec<Frame>,
+}
+
+impl<'a> Flat<'a> {
+    pub fn new(arena: &'a Arena, slot: u32) -> Flat<'a> {
+        let mut f = Flat { arena, frames: [Frame::default(); FRAMES], depth: 0, spill: Vec::new() };
+        f.push(Frame { slot, i: 0, field: 0 });
+        f
+    }
+
+    fn push(&mut self, fr: Frame) {
+        if self.depth < FRAMES { self.frames[self.depth] = fr } else { self.spill.push(fr) }
+        self.depth += 1;
+    }
+    fn pop(&mut self) {
+        self.depth -= 1;
+        if self.depth >= FRAMES { self.spill.pop(); }
+    }
+    fn top(&mut self) -> &mut Frame {
+        if self.depth > FRAMES { self.spill.last_mut().unwrap() } else { &mut self.frames[self.depth - 1] }
+    }
+
+    /// The walk of `slot`'s children from the first that ends past byte
+    /// `at`, where `slot`'s padding starts at `start`; also where that
+    /// child's padding starts.
+    pub fn from_byte(arena: &'a Arena, slot: u32, start: u32, at: usize) -> (Flat<'a>, u32) {
+        let mut f = Flat { arena, frames: [Frame::default(); FRAMES], depth: 0, spill: Vec::new() };
+        let (mut s, mut base, mut field) = (slot, start, 0u16);
+        loop {
+            let kids = arena.kids_of(s);
+            let fields = arena.fields_of(s);
+            let i = kids.partition_point(|&k| {
+                let r = arena.rec(k);
+                (base + r.offset + r.total()) as usize <= at
+            });
+            f.push(Frame { slot: s, i: i as u32, field });
+            let Some(&k) = kids.get(i) else {
+                // None ends past `at`: the walk is over, at the end.
+                return (f, base + arena.rec(s).total());
+            };
+            let r = arena.rec(k);
+            let kid_at = base + r.offset;
+            if !r.is_run() { return (f, kid_at); }
+            // Into the run: its children follow it in the walk.
+            f.top().i += 1;
+            field = if fields[i] == 0 { field } else { fields[i] };
+            s = k;
+            base = kid_at;
+        }
+    }
+
+    /// The walk of `slot`'s children from the `index`th it shows.
+    pub fn from_index(arena: &'a Arena, slot: u32, index: u32) -> Flat<'a> {
+        let mut f = Flat { arena, frames: [Frame::default(); FRAMES], depth: 0, spill: Vec::new() };
+        let (mut s, mut left, mut field) = (slot, index, 0u16);
+        loop {
+            let kids = arena.kids_of(s);
+            let fields = arena.fields_of(s);
+            let mut i = 0;
+            while i < kids.len() {
+                let n = arena.rec(kids[i]).shown();
+                if left < n { break; }
+                left -= n;
+                i += 1;
+            }
+            f.push(Frame { slot: s, i: i as u32, field });
+            let Some(&k) = kids.get(i) else { return f };
+            if !arena.rec(k).is_run() { return f; }
+            f.top().i += 1;
+            field = if fields[i] == 0 { field } else { fields[i] };
+            s = k;
+        }
+    }
+}
+
+impl Iterator for Flat<'_> {
+    /// A child and its field.
+    type Item = (u32, u16);
+    fn next(&mut self) -> Option<(u32, u16)> {
+        loop {
+            if self.depth == 0 { return None; }
+            let arena = self.arena;
+            let fr = *self.top();
+            let kids = arena.kids_of(fr.slot);
+            let Some(&k) = kids.get(fr.i as usize) else {
+                self.pop();
+                continue;
+            };
+            let own = arena.fields_of(fr.slot)[fr.i as usize];
+            let field = if own == 0 { fr.field } else { own };
+            self.top().i += 1;
+            if arena.rec(k).is_run() {
+                self.push(Frame { slot: k, i: 0, field });
+                continue;
+            }
+            return Some((k, field));
+        }
     }
 }

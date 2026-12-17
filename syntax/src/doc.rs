@@ -132,7 +132,8 @@ pub(crate) fn settle(arena: &mut Arena, root: u32, old_root: Option<u32>, change
     for &(s, at) in &reached {
         let r = *arena.rec(s);
         if r.flags & F_BORN == 0 { continue; }
-        changes.added.push(arena.id(s));
+        // Runs are hidden: not reported.
+        if !r.is_run() { changes.added.push(arena.id(s)); }
         if r.nkids == 0 && r.size > 0 {
             let (a, b) = ((at + r.padding) as usize, (at + r.total()) as usize);
             match changes.ranges.last_mut() {
@@ -146,7 +147,7 @@ pub(crate) fn settle(arena: &mut Arena, root: u32, old_root: Option<u32>, change
         while let Some(s) = stack.pop() {
             let r = *arena.rec(s);
             if r.flags & (F_MARK | F_DEAD) != 0 { continue; }
-            changes.removed.push(arena.id(s));
+            if !r.is_run() { changes.removed.push(arena.id(s)); }
             stack.extend_from_slice(arena.kids_of(s));
             arena.free_slot(s);
         }
@@ -162,17 +163,61 @@ pub(crate) fn settle(arena: &mut Arena, root: u32, old_root: Option<u32>, change
     if arena.kid_garbage > 4096 && arena.kid_garbage > arena.kids.len() / 2 { arena.compact_kids(); }
 }
 
-/// The root's children, old against new, as splices: the common start
-/// and end kept, the middle out and in.
+/// The root's children (as the tree shows them), old against new, as
+/// splices: the common start and end kept, the middle out and in. Runs
+/// the two share are skipped whole (by their counts), so this costs the
+/// runs and items an edit made, not the list's length.
 fn splices(arena: &Arena, old: u32, new: u32) -> Vec<Splice<NodeId>> {
-    let a = arena.kids_of(old);
-    let b = arena.kids_of(new);
-    let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let post = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (n_old, n_new) = (arena.rec(old).count, arena.rec(new).count);
+    let pre = common(arena, old, new, false);
+    let post = common(arena, old, new, true).min(n_old - pre).min(n_new - pre);
     let mut out = Vec::new();
-    for _ in pre..a.len() - post { out.push(Splice::Out(pre)); }
-    for (i, &k) in b[pre..b.len() - post].iter().enumerate() { out.push(Splice::In(pre + i, arena.id(k))); }
+    for _ in pre..n_old - post { out.push(Splice::Out(pre as usize)); }
+    let mut flat = Flat::from_index(arena, new, pre);
+    for i in 0..n_new - post - pre {
+        let Some((k, _)) = flat.next() else { break };
+        out.push(Splice::In((pre + i) as usize, arena.id(k)));
+    }
     out
+}
+
+/// How many children nodes `a` and `b` show alike, from their first (or,
+/// `from_end`, their last): a walk of both through their runs, skipping
+/// what they share.
+fn common(arena: &Arena, a: u32, b: u32, from_end: bool) -> u32 {
+    /// A walk's levels: (node or run, children done).
+    type Walk = Vec<(u32, usize)>;
+    let current = |w: &mut Walk| -> Option<u32> {
+        loop {
+            let &(s, i) = w.last()?;
+            let kids = arena.kids_of(s);
+            if i >= kids.len() { w.pop(); continue; }
+            return Some(kids[if from_end { kids.len() - 1 - i } else { i }]);
+        }
+    };
+    let step = |w: &mut Walk| { if let Some(top) = w.last_mut() { top.1 += 1; } };
+    let (mut x, mut y): (Walk, Walk) = (vec![(a, 0)], vec![(b, 0)]);
+    let mut n = 0;
+    while let (Some(p), Some(q)) = (current(&mut x), current(&mut y)) {
+        if p == q {
+            n += arena.rec(p).shown();
+            step(&mut x);
+            step(&mut y);
+            continue;
+        }
+        let (rp, rq) = (arena.rec(p), arena.rec(q));
+        // Into the larger run, to meet the other side's pieces.
+        if rp.is_run() && (!rq.is_run() || rp.count >= rq.count) {
+            step(&mut x);
+            x.push((p, 0));
+        } else if rq.is_run() {
+            step(&mut y);
+            y.push((q, 0));
+        } else {
+            break;
+        }
+    }
+    n
 }
 
 /// Notes an edit of the current text (`s..e` replaced by `n` bytes) in a
@@ -254,10 +299,14 @@ impl OldTree<'_> {
         if r.nkids == 0 || r.size == 0 || r.state != state { return false; }
         if r.flags & (F_ERROR | F_MISSING | F_HAS_ERROR | F_FRAGILE | F_SPLIT | F_EXTRA) != 0 { return false; }
         if s == self.root { return false; }
+        // An aliased node is renamed where a parent takes it, but not in an
+        // error node: shown as it was, it might be wrong there.
+        if r.kind != r.sym { return false; }
         let hi = start as usize + r.total() as usize + r.la as usize;
         if !self.clean(start as usize, hi) { return false; }
         let leaf = arena.rec(arena.first_leaf(s));
-        leaf.kind == la.kind && leaf.padding == la.start - la.from && leaf.size == la.end - la.start
+        // (By symbol: an aliased token shows as another kind.)
+        leaf.sym == la.kind && leaf.padding == la.start - la.from && leaf.size == la.end - la.start
     }
 }
 

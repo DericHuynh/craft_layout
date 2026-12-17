@@ -9,8 +9,15 @@
 //!   (fewest errors win, then the greater dynamic precedence, then the
 //!   older version).
 //! - **Hidden rules** make no node: their entry holds a list of children
-//!   that the parent takes in. A repeat (a hidden left-recursive helper)
-//!   is one list that grows in place.
+//!   that the parent takes in. A repeat (a hidden helper `A → A A | x`) is
+//!   one list that grows in place.
+//! - **Runs.** A long repeat's list is kept as a balanced tree: its items
+//!   are grouped into hidden *runs* of [`RUN_WIDTH`] items, runs of that
+//!   many runs into higher runs, and so on (a counter in base
+//!   `RUN_WIDTH`). A run is a node of the repeat's symbol, so a reparse
+//!   takes a run of the old tree whole where an `A` is on top: an edit in
+//!   a list of n items reparses O(log n) runs, not n items (see
+//!   [`Parser::join`] for why that is exact).
 //! - **Extras** (comments, error nodes) are pushed without a state change;
 //!   a reduction takes those between its children and leaves those after
 //!   its last child on the stack.
@@ -40,6 +47,8 @@ use alloc::vec::Vec;
 pub(crate) trait Source {
     /// The token lexing finds from `at`.
     fn token(&mut self, at: u32) -> Token;
+    /// The text.
+    fn text(&self) -> &[u8];
 }
 
 /// Tokens lexed on demand.
@@ -51,6 +60,7 @@ pub(crate) struct Lazy<'a> {
 impl Source for Lazy<'_> {
     #[inline]
     fn token(&mut self, at: u32) -> Token { self.lang.lexer.lex(self.src, at as usize) }
+    fn text(&self) -> &[u8] { self.src }
 }
 
 /// Tokens lexed before.
@@ -72,6 +82,7 @@ impl Source for Array<'_> {
         if let Some(x) = t.get(j) && x.from == at { self.i = j; return *x; }
         self.lang.lexer.lex(self.src, at as usize)
     }
+    fn text(&self) -> &[u8] { self.src }
 }
 
 /// Nodes a parse may take whole.
@@ -144,6 +155,9 @@ pub(crate) struct Parser<'l> {
     lists: Vec<Vec<(u32, u16)>>,
     /// Per list: made or grown while the parse had several versions.
     lists_fragile: Vec<bool>,
+    /// Per list: its pieces, when it is a repeat's list that has been
+    /// joined (`A → A A`); empty, the whole list is one item.
+    pieces: Vec<Vec<Piece>>,
     free_lists: Vec<u32>,
     versions: Vec<Version>,
     /// Several versions this step: what is made is fragile, and lists are
@@ -153,6 +167,8 @@ pub(crate) struct Parser<'l> {
     /// first part: reductions must leave the stacks and lists as they
     /// were, for the retry, or for recovery when both fail.
     keep_entries: bool,
+    /// Whether a line break is in the lookahead's padding.
+    la_newline: bool,
     /// The bottom is a guess (speculation): reductions below it end the
     /// parse.
     speculative: bool,
@@ -167,14 +183,29 @@ pub(crate) struct Parser<'l> {
     pub reused: usize,
 }
 
+/// Items (or runs) a run groups: a list of fewer makes no run.
+pub(crate) const RUN_WIDTH: usize = 16;
+
+/// A piece of a repeat's list: an item (its nodes, with the extras after
+/// it) or a run, from `at` in the list to the next piece.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    at: u32,
+    /// 0 for an item, a run's height otherwise.
+    height: u32,
+    /// Its item ended (its `A` was reduced) while the parse had several
+    /// versions or was recovering: a run over it is not reused.
+    fragile: bool,
+}
+
 /// The most versions kept at once.
-const MAX_VERSIONS: usize = 6;
+const MAX_VERSIONS: usize = 10;
 /// The deepest pop an error recovery tries.
 const MAX_POP: usize = 8;
 
 impl<'l> Parser<'l> {
     pub fn new(lang: &'l Language) -> Parser<'l> {
-        Parser { lang, entries: Vec::new(), lists: Vec::new(), lists_fragile: Vec::new(), free_lists: Vec::new(), versions: Vec::new(), multi: false, keep_entries: false, speculative: false, recovering: false, kids: Vec::new(), popped: Vec::new(), recoveries: 0, reused: 0 }
+        Parser { lang, entries: Vec::new(), lists: Vec::new(), lists_fragile: Vec::new(), pieces: Vec::new(), free_lists: Vec::new(), versions: Vec::new(), multi: false, keep_entries: false, la_newline: false, speculative: false, recovering: false, kids: Vec::new(), popped: Vec::new(), recoveries: 0, reused: 0 }
     }
 
     /// Parses from `at` in `state` (0 and the text's start for a whole
@@ -184,6 +215,7 @@ impl<'l> Parser<'l> {
         self.entries.clear();
         self.lists.clear();
         self.lists_fragile.clear();
+        self.pieces.clear();
         self.free_lists.clear();
         self.speculative = speculative;
         self.recovering = false;
@@ -202,7 +234,10 @@ impl<'l> Parser<'l> {
             self.multi = self.versions.len() > 1;
             #[cfg(feature = "std")]
             if trace() { std::eprintln!("at {at} la {:?} {:?} versions {:?}", la.kind, self.lang.kind_name(la.kind), self.versions.iter().map(|v| self.states_of(v.top)).collect::<Vec<_>>()); }
-            self.keep_entries = self.lang.splits[la.kind as usize].is_some();
+            self.la_newline = self.lang.asi.is_some() && src.text()[la.from as usize..la.start as usize].contains(&b'\n');
+            // A token that may be read again keeps the entries the first
+            // reading would free.
+            self.keep_entries = self.lang.splits[la.kind as usize].is_some() || self.may_reread(&la);
             let (mut ready, mut accepted, mut failed, mut below) = self.process(arena, &la);
             if ready.is_empty() && accepted.is_empty() && below.is_empty()
                 && let Some((a, b, len)) = self.lang.splits[la.kind as usize]
@@ -216,6 +251,60 @@ impl<'l> Parser<'l> {
                     la = first;
                     split = true;
                     (ready, accepted, failed, below) = (r2, a2, f2, b2);
+                }
+            }
+            if self.keep_entries && ready.is_empty() && accepted.is_empty() && below.is_empty() && !self.lang.lexer.on_demand.is_empty() {
+                // A token only the parser's state tells: scanned here.
+                let tops: Vec<u16> = self.versions.iter().map(|v| self.entries[v.top as usize].state).collect();
+                let wanted: Vec<u16> = self.lang.lexer.on_demand()
+                    .filter(|&(sym, _)| tops.iter().any(|&s| !matches!(self.lang.tables.actions(s, sym), Actions::None)))
+                    .map(|(_, i)| i).collect();
+                for i in wanted {
+                    let Some(tok) = self.lang.lexer.scan_as(src.text(), &la, i) else { continue };
+                    self.multi = self.versions.len() > 1;
+                    let (r2, a2, f2, b2) = self.process(arena, &tok);
+                    if !r2.is_empty() || !a2.is_empty() || !b2.is_empty() {
+                        la = tok;
+                        (ready, accepted, failed, below) = (r2, a2, f2, b2);
+                        break;
+                    }
+                }
+            }
+            // A keyword read as the word token: where nothing takes the
+            // keyword, or (a contextual keyword) as a second reading.
+            let mut alt: Option<(Token, Vec<(Version, Action)>)> = None;
+            if self.keep_entries && let Some(word) = self.lang.word && self.lang.keywords.get(la.kind as usize).is_some_and(|&k| k != 0) {
+                let w = Token { kind: word, ..la };
+                if ready.is_empty() && accepted.is_empty() && below.is_empty() {
+                    self.multi = self.versions.len() > 1;
+                    let (r2, a2, f2, b2) = self.process(arena, &w);
+                    if !r2.is_empty() || !a2.is_empty() || !b2.is_empty() {
+                        la = w;
+                        (ready, accepted, failed, below) = (r2, a2, f2, b2);
+                    }
+                } else if accepted.is_empty() && below.is_empty() {
+                    // The versions to read the word: all, for a contextual
+                    // keyword; else those the keyword fails (`=> void` in a
+                    // type while an arrow function's body takes `void`).
+                    let base = self.versions.clone();
+                    let mut words = Vec::new();
+                    if self.lang.keywords[la.kind as usize] == 2 {
+                        words = base.clone();
+                    } else if base.len() > 1 {
+                        for &v in &base {
+                            self.versions = alloc::vec![v];
+                            let (r, a, _, b) = self.process(arena, &la);
+                            if r.is_empty() && a.is_empty() && b.is_empty() { words.push(v); }
+                        }
+                    }
+                    if !words.is_empty() {
+                        self.versions = words;
+                        self.multi = true;
+                        let (r2, a2, _, b2) = self.process(arena, &w);
+                        if !r2.is_empty() && a2.is_empty() && b2.is_empty() { alt = Some((w, r2)); }
+                    }
+                    self.versions = base;
+                    self.multi = true;
                 }
             }
             self.keep_entries = false;
@@ -271,13 +360,15 @@ impl<'l> Parser<'l> {
                 continue;
             }
             // Some versions are ready to shift.
-            self.versions = ready.iter().map(|(v, _)| *v).collect();
+            let mut alt_ready = match &mut alt { Some((_, r)) => core::mem::take(r), None => Vec::new() };
+            self.versions = ready.iter().chain(&alt_ready).map(|(v, _)| *v).collect();
             if !skipped.is_empty() {
                 // Tokens skipped before this one: an error node, as an
                 // extra, after what the reductions made.
                 self.flush_skipped(arena, &mut skipped, skipped_end);
-                for (i, (v, _)) in ready.iter_mut().enumerate() { *v = self.versions[i]; }
+                for (i, (v, _)) in ready.iter_mut().chain(alt_ready.iter_mut()).enumerate() { *v = self.versions[i]; }
             }
+            if !alt_ready.is_empty() { self.multi = true; }
             if ready.len() == 1 && !self.multi && pending.is_none() && !split && la.kind != END
                 && let (v, Action::Shift(_)) = ready[0]
             {
@@ -323,12 +414,34 @@ impl<'l> Parser<'l> {
                 let top = self.push(Entry { state, extra, item: leaf, prev: v.top, end: la.end });
                 next.push(Version { top, ..v });
             }
+            if let Some((w, _)) = alt {
+                // The other reading's leaf, for the versions that took it.
+                let state = alt_ready.iter().find(|(_, a)| matches!(a, Action::Shift(_))).map_or(0, |(v, _)| self.entries[v.top as usize].state);
+                let leaf = self.make_leaf(arena, &w, state, split);
+                for (v, a) in alt_ready {
+                    let (state, extra) = match a {
+                        Action::Shift(s) => (s, false),
+                        _ => (self.entries[v.top as usize].state, true),
+                    };
+                    if extra { arena.recs[leaf as usize].flags |= F_EXTRA; }
+                    let top = self.push(Entry { state, extra, item: leaf, prev: v.top, end: w.end });
+                    next.push(Version { top, ..v });
+                }
+            }
             self.versions = next;
             self.merge();
             self.recovering = false;
             at = la.end;
             la = match pending.take() { Some(p) => p, None => { split = false; src.token(at) } };
         }
+    }
+
+    /// Whether the token at `la` may get a second reading: an on-demand
+    /// token, or a keyword's word, that some version's state takes.
+    fn may_reread(&self, la: &Token) -> bool {
+        let takes = |sym: Sym| self.versions.iter().any(|v| !matches!(self.lang.tables.actions(self.entries[v.top as usize].state, sym), Actions::None));
+        if let Some(w) = self.lang.word && self.lang.keywords.get(la.kind as usize).is_some_and(|&k| k != 0) && takes(w) { return true; }
+        self.lang.lexer.on_demand().any(|(sym, _)| takes(sym))
     }
 
     fn complete(&mut self, arena: &mut Arena, ready: &[(Version, Action)], accepted: &[Version], below: &[Version]) -> Outcome {
@@ -410,6 +523,10 @@ impl<'l> Parser<'l> {
         match a {
             Action::Shift(_) | Action::ShiftExtra => Step::Ready(v, a),
             Action::Accept => Step::Accept(v),
+            // The automatic semicolon only before a line break, a closer,
+            // or the end.
+            Action::Reduce(p) if self.lang.asi.is_some_and(|a| self.lang.prods[p as usize].lhs == a)
+                && !self.la_newline && la.kind != END && !self.lang.asi_closers[la.kind as usize] => Step::Fail(v),
             Action::Reduce(p) => match self.reduce(arena, v, p, la) {
                 Some(Ok(w)) => Step::Continue(w),
                 Some(Err(w)) => Step::Fail(w),
@@ -430,6 +547,7 @@ impl<'l> Parser<'l> {
     fn reduce(&mut self, arena: &mut Arena, v: Version, p: u32, la: &Token) -> Option<Result<Version, Version>> {
         let lang = self.lang;
         let prod = &lang.prods[p as usize];
+        if prod.merge { return self.join(arena, v, p, la); }
         let n = prod.len as usize;
         // Extras on top stay on top.
         let mut e = v.top;
@@ -474,6 +592,8 @@ impl<'l> Parser<'l> {
             if self.lists_fragile[li] { fragile = true; }
             let f = steps[0].field;
             let mut list = core::mem::take(&mut self.lists[li]);
+            // No longer a repeat's list (or a new item of one).
+            self.pieces[li].clear();
             if f != 0 { for x in &mut list { if x.1 == 0 { x.1 = f; } } }
             core::mem::swap(&mut list, &mut self.kids);
             grown = Some(li);
@@ -490,12 +610,13 @@ impl<'l> Parser<'l> {
                     let (k, f) = self.lists[li][j];
                     self.kids.push((k, if f == 0 { field } else { f }));
                 }
-                if !self.multi && !self.keep_entries { self.lists[li].clear(); self.free_lists.push(li as u32); }
+                if !self.multi && !self.keep_entries { self.free_list(li); }
             } else {
                 let mut k = en.item;
                 let r = arena.rec(k);
                 if r.flags & F_FRAGILE != 0 { fragile = true; }
-                if !en.extra {
+                // A run is never shown, so never renamed.
+                if !en.extra && !r.is_run() {
                     let want = if alias != 0 { alias } else { r.sym };
                     if r.kind != want { k = arena.renamed(k, want); }
                 }
@@ -520,13 +641,8 @@ impl<'l> Parser<'l> {
             self.lists_fragile[li] = fragile;
             li as u32 | LIST
         } else {
-            let li = match self.free_lists.pop() {
-                Some(li) => li,
-                None => { self.lists.push(Vec::new()); self.lists_fragile.push(false); (self.lists.len() - 1) as u32 }
-            };
-            let l = &mut self.lists[li as usize];
-            l.clear();
-            l.extend_from_slice(&self.kids);
+            let li = self.new_list();
+            self.lists[li as usize].extend_from_slice(&self.kids);
             self.lists_fragile[li as usize] = fragile;
             li | LIST
         };
@@ -557,6 +673,206 @@ impl<'l> Parser<'l> {
             e = p;
         }
         true
+    }
+
+    /// An empty list.
+    fn new_list(&mut self) -> u32 {
+        match self.free_lists.pop() {
+            Some(li) => li,
+            None => {
+                self.lists.push(Vec::new());
+                self.lists_fragile.push(false);
+                self.pieces.push(Vec::new());
+                (self.lists.len() - 1) as u32
+            }
+        }
+    }
+
+    /// Frees a list (emptied) for reuse.
+    fn free_list(&mut self, li: usize) {
+        self.lists[li].clear();
+        self.pieces[li].clear();
+        self.lists_fragile[li] = false;
+        self.free_lists.push(li as u32);
+    }
+
+    /// The pieces of an `A`'s item on the stack: a list (its pieces, or
+    /// one item) or a run pushed whole.
+    fn pieces_of(&self, arena: &Arena, item: u32) -> (Vec<(u32, u16)>, Vec<Piece>) {
+        if item & LIST != 0 {
+            let li = (item & !LIST) as usize;
+            let list = self.lists[li].clone();
+            let pieces = if !self.pieces[li].is_empty() {
+                self.pieces[li].clone()
+            } else if list.is_empty() {
+                Vec::new()
+            } else {
+                vec![Piece { at: 0, height: 0, fragile: self.lists_fragile[li] }]
+            };
+            (list, pieces)
+        } else {
+            let r = arena.rec(item);
+            (vec![(item, 0)], vec![Piece { at: 0, height: r.height(), fragile: r.flags & F_FRAGILE != 0 }])
+        }
+    }
+
+    /// Reduces a repeat's `A → A A` on version `v`: the right `A` (an
+    /// item's list, or a run of an old tree pushed whole) joins the left
+    /// one's list as a piece, and full groups of pieces become runs.
+    ///
+    /// **The counter.** The pieces of a list have heights that never
+    /// increase along it, and there are fewer than [`RUN_WIDTH`] of each
+    /// height but the last (which may hold `RUN_WIDTH`, waiting). Before a
+    /// piece joins, the waiting group becomes a run one higher (and so on
+    /// up, as a counter carries). A piece higher than the last first takes
+    /// the lower pieces before it into a run of its own height. A fresh
+    /// parse so makes runs of exactly `RUN_WIDTH` items, `RUN_WIDTH` runs,
+    /// …; a reparse joins the old tree's runs with new items and stays
+    /// balanced (a height is only made by a full group).
+    ///
+    /// **Why a run is reused exactly.** Every item of a repeat after the
+    /// first is parsed from the state `S` an `A` on top leaves (all
+    /// transitions into a state are on one symbol, so its top is an `A`),
+    /// and after each item `A A → A` brings the stack back to `S`: an item
+    /// never looks below the `A`. So the items of a run, parsed again from
+    /// `S` over the same tokens and lookahead, end in the same places and
+    /// leave `S` with an `A` on top, as pushing the run does (its goto
+    /// from `S` is the `A A` state, as after an item). A run is made with
+    /// the state its first item began in, and reach to the first token
+    /// after it (which ended its last item), and is reused only where
+    /// those hold: the rule for any node (see `doc.rs`).
+    ///
+    /// **Extras** between the two join the left's last item (a run never
+    /// starts with one, so runs start where a reparse can take them).
+    fn join(&mut self, arena: &mut Arena, v: Version, p: u32, _la: &Token) -> Option<Result<Version, Version>> {
+        let lang = self.lang;
+        let prod = &lang.prods[p as usize];
+        let mut e = v.top;
+        let mut trailing = 0usize;
+        self.popped.clear();
+        while self.entries[e as usize].extra {
+            self.popped.push(e);
+            trailing += 1;
+            e = self.entries[e as usize].prev;
+        }
+        let end = self.entries[e as usize].end;
+        let mut count = 0;
+        while count < 2 {
+            if e == 0 { return None; }
+            let en = self.entries[e as usize];
+            self.popped.push(e);
+            if !en.extra { count += 1; }
+            e = en.prev;
+        }
+        let below = e;
+        let goto = lang.tables.goto(self.entries[below as usize].state, prod.lhs);
+        if goto == u16::MAX { return Some(Err(v)); }
+        let left = self.entries[*self.popped.last().unwrap() as usize];
+        let right = self.entries[self.popped[trailing] as usize];
+        // Where the right `A` starts: the end of what is below it.
+        let right_start = self.entries[self.popped[trailing + 1] as usize].end;
+        let moving = !self.multi && !self.keep_entries;
+        let now_fragile = self.multi || self.recovering;
+
+        // The left list: taken over in place with one version, else copied.
+        let (li, mut list, mut pieces) = if moving && left.item & LIST != 0 {
+            let li = (left.item & !LIST) as usize;
+            let list = core::mem::take(&mut self.lists[li]);
+            let mut pieces = core::mem::take(&mut self.pieces[li]);
+            if pieces.is_empty() && !list.is_empty() { pieces.push(Piece { at: 0, height: 0, fragile: self.lists_fragile[li] }); }
+            (li, list, pieces)
+        } else {
+            let li = self.new_list() as usize;
+            let (list, pieces) = self.pieces_of(arena, left.item);
+            (li, list, pieces)
+        };
+        let mut fragile = self.lists_fragile[li] || now_fragile || left.item & LIST != 0 && self.lists_fragile[(left.item & !LIST) as usize];
+        // The extras between: the end of the left's last item.
+        for i in (trailing + 1..self.popped.len() - 1).rev() {
+            let x = self.entries[self.popped[i] as usize];
+            if pieces.last().is_none_or(|p| p.height != 0) { pieces.push(Piece { at: list.len() as u32, height: 0, fragile: now_fragile }); }
+            if now_fragile { pieces.last_mut().unwrap().fragile = true; }
+            list.push((x.item, 0));
+        }
+        // The right piece.
+        let (right_kids, right_height, right_fragile) = if right.item & LIST != 0 {
+            let ri = (right.item & !LIST) as usize;
+            let (k, ps) = self.pieces_of(arena, right.item);
+            let h = ps.iter().map(|p| p.height).max().unwrap_or(0);
+            let f = self.lists_fragile[ri] || now_fragile;
+            if moving { self.free_list(ri); }
+            // A joined list on the right (not made by this parser's
+            // reductions, which join left first): its pieces as runs.
+            if ps.len() > 1 { (k, h, f) } else { (k, 0, f) }
+        } else {
+            let r = arena.rec(right.item);
+            (vec![(right.item, 0)], r.height(), r.flags & F_FRAGILE != 0 || now_fragile)
+        };
+        fragile |= right_fragile;
+        // The runs made now end where the right begins; their last item
+        // ended on the right's first token.
+        let first = right_kids.first().map(|&(k, _)| arena.rec(arena.first_leaf(k)));
+        let next_peek = first.map_or(right_start, |r| right_start + r.padding + r.size + r.la);
+        self.seal(arena, prod.lhs, &mut list, &mut pieces, right_start, next_peek);
+        if pieces.last().is_some_and(|p| p.height < right_height) {
+            // Lower pieces before a higher one: one run of its height.
+            let g = pieces.iter().rposition(|p| p.height >= right_height).map_or(0, |i| i + 1);
+            self.make_run(arena, prod.lhs, &mut list, &mut pieces, g, right_height, right_start, next_peek);
+            self.seal(arena, prod.lhs, &mut list, &mut pieces, right_start, next_peek);
+        }
+        pieces.push(Piece { at: list.len() as u32, height: right_height, fragile: right_fragile });
+        list.extend_from_slice(&right_kids);
+        self.lists[li] = list;
+        self.pieces[li] = pieces;
+        self.lists_fragile[li] = fragile;
+        let item = li as u32 | LIST;
+        if moving && self.versions.len() <= 1 && v.top as usize == self.entries.len() - 1 && self.contiguous(v.top, below) {
+            let trailing_items: Vec<Entry> = self.popped[..trailing].iter().rev().map(|&t| self.entries[t as usize]).collect();
+            self.entries.truncate(below as usize + 1);
+            let mut top = self.push(Entry { state: goto, extra: false, item, prev: below, end });
+            for t in trailing_items { top = self.push(Entry { state: goto, extra: true, item: t.item, prev: top, end: t.end }); }
+            return Some(Ok(Version { top, cost: v.cost, dynamic: v.dynamic + prod.dynamic }));
+        }
+        let mut top = self.push(Entry { state: goto, extra: false, item, prev: below, end });
+        for i in (0..trailing).rev() {
+            let t = self.entries[self.popped[i] as usize];
+            top = self.push(Entry { state: goto, extra: true, item: t.item, prev: top, end: t.end });
+        }
+        Some(Ok(Version { top, cost: v.cost, dynamic: v.dynamic + prod.dynamic }))
+    }
+
+    /// Makes the waiting group (the last `RUN_WIDTH` pieces of one height)
+    /// a run one higher, and so on up.
+    fn seal(&mut self, arena: &mut Arena, sym: Sym, list: &mut Vec<(u32, u16)>, pieces: &mut Vec<Piece>, end: u32, next_peek: u32) {
+        while let Some(last) = pieces.last() {
+            let h = last.height;
+            let g = pieces.iter().rposition(|p| p.height != h).map_or(0, |i| i + 1);
+            if pieces.len() - g < RUN_WIDTH { break; }
+            self.make_run(arena, sym, list, pieces, g, h + 1, end, next_peek);
+        }
+    }
+
+    /// Replaces the pieces from `g` on (they end at `end`) by one run of
+    /// `height`.
+    #[allow(clippy::too_many_arguments)]
+    fn make_run(&mut self, arena: &mut Arena, sym: Sym, list: &mut Vec<(u32, u16)>, pieces: &mut Vec<Piece>, g: usize, height: u32, end: u32, next_peek: u32) {
+        let at = pieces[g].at as usize;
+        let fragile = pieces[g..].iter().any(|p| p.fragile);
+        let kids = &list[at..];
+        // How far past its end the parse of it looked.
+        let mut dep = next_peek;
+        let mut kid_end = end;
+        for &(k, _) in kids.iter().rev() {
+            let r = arena.rec(k);
+            dep = dep.max(kid_end + r.la);
+            kid_end -= r.total();
+        }
+        let state = arena.rec(kids[0].0).state;
+        let run = arena.run(sym, state, fragile, kids, dep.saturating_sub(end), height);
+        list.truncate(at);
+        list.push((run, 0));
+        pieces.truncate(g);
+        pieces.push(Piece { at: at as u32, height, fragile });
     }
 
     fn make_leaf(&mut self, arena: &mut Arena, la: &Token, state: u16, split: bool) -> u32 {
@@ -658,6 +974,8 @@ impl<'l> Parser<'l> {
                 Action::Accept => return Some(u16::MAX),
                 Action::Reduce(p) => {
                     let prod = &self.lang.prods[p as usize];
+                    // As `apply` would: no automatic semicolon on one line.
+                    if self.lang.asi == Some(prod.lhs) && !self.la_newline && tok != END && !self.lang.asi_closers[tok as usize] { return None; }
                     let n = prod.len as usize;
                     if n >= states.len() { return None; }
                     states.truncate(states.len() - n);

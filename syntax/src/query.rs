@@ -9,13 +9,22 @@
 //! - predicates `#eq?`, `#not-eq?`, `#match?`, `#not-match?` and
 //!   `#any-of?`, anywhere in a pattern (`#match?` takes the small regular
 //!   expression language of [`Regex`]);
-//! - a top-level group `((pattern) (#predicate…))`.
+//! - groups: `((pattern) (#predicate…))`, sibling sequences at the top
+//!   level `((comment) (function_item))` and among children, with a
+//!   quantifier `(array ((number) ",")*)`;
+//! - anchors `.`: before the first child pattern (the first named
+//!   child), between two (adjacent named siblings) and after the last
+//!   (the last named child);
+//! - directives `#set!` (a pattern's properties, as injection queries use
+//!   them) and `#offset!` (a capture's range moved, in bytes, along a
+//!   line).
 //!
 //! Child patterns match children in order, others between them allowed
-//! (no anchors). Each way a pattern fits at a node is a match (a pattern
-//! with one child pattern matches once per child that fits); a repeated
-//! pattern takes every child it can, and an optional one is left out only
-//! when it cannot be in.
+//! unless an anchor says otherwise (anonymous nodes are always allowed).
+//! Each way a pattern fits at a node is a match (a pattern with one child
+//! pattern matches once per child that fits); a repeated pattern takes
+//! every child it can, and an optional one is left out only when it
+//! cannot be in. A top-level sibling sequence matches under any node.
 
 use crate::language::Language;
 use crate::tree::{Node, NodeId, Tree};
@@ -55,10 +64,20 @@ struct Pat {
     options: Vec<Pat>,
     quant: Quant,
     captures: Vec<u16>,
+    /// A sibling sequence: `kids` in order, with no node of its own.
+    group: bool,
+    /// Matches the first named child after the previous pattern's (`.`
+    /// before it).
+    anchor: bool,
+    /// Its last child pattern matches the last named child (`.` after
+    /// it).
+    end_anchor: bool,
 }
 
 impl Pat {
-    fn new() -> Pat { Pat { kinds: Vec::new(), any: false, named: false, field: 0, kids: Vec::new(), options: Vec::new(), quant: Quant::One, captures: Vec::new() } }
+    fn new() -> Pat {
+        Pat { kinds: Vec::new(), any: false, named: false, field: 0, kids: Vec::new(), options: Vec::new(), quant: Quant::One, captures: Vec::new(), group: false, anchor: false, end_anchor: false }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +94,18 @@ enum Pred {
 struct Pattern {
     root: Pat,
     preds: Vec<Pred>,
+    /// `#set!` key and value pairs.
+    props: Vec<(String, Option<String>)>,
+    /// `#offset!`: a capture's start and end moved by bytes.
+    offsets: Vec<(u16, i32, i32)>,
+}
+
+/// A pattern's directives, gathered while compiling it.
+#[derive(Default)]
+struct Directives {
+    preds: Vec<Pred>,
+    props: Vec<(String, Option<String>)>,
+    offsets: Vec<(u16, i32, i32)>,
 }
 
 /// A compiled query.
@@ -126,9 +157,9 @@ impl Query {
         loop {
             p.skip();
             if p.at >= p.src.len() { break; }
-            let mut preds = Vec::new();
-            let root = p.top(&mut preds)?;
-            patterns.push(Pattern { root, preds });
+            let mut d = Directives::default();
+            let root = p.top(&mut d)?;
+            patterns.push(Pattern { root, preds: d.preds, props: d.props, offsets: d.offsets });
         }
         let mut by_kind = vec![Vec::new(); lang.kind_count()];
         let mut any_kind = Vec::new();
@@ -155,6 +186,25 @@ impl Query {
     pub fn depth(&self) -> usize { self.depth }
     /// The language it was compiled for.
     pub fn language(&self) -> &Arc<Language> { &self.lang }
+    /// A pattern's properties, from its `#set!` directives: key and value.
+    pub fn properties(&self, pattern: u32) -> &[(String, Option<String>)] { &self.patterns[pattern as usize].props }
+    /// A pattern's property `key`: `Some(None)` when set without a value.
+    pub fn property(&self, pattern: u32, key: &str) -> Option<Option<&str>> {
+        self.properties(pattern).iter().find(|(k, _)| k == key).map(|(_, v)| v.as_deref())
+    }
+    /// A capture's range in a match, moved as the pattern's `#offset!`
+    /// says (start and end in bytes; never past each other).
+    pub fn range_of(&self, pattern: u32, capture: &Capture) -> Range<usize> {
+        let r = capture.range.clone();
+        match self.patterns[pattern as usize].offsets.iter().find(|o| o.0 == capture.index) {
+            Some(&(_, a, b)) => {
+                let start = (r.start as i64 + a as i64).max(0) as usize;
+                let end = ((r.end as i64 + b as i64).max(0) as usize).max(start);
+                start..end
+            }
+            None => r,
+        }
+    }
 
     /// The matches of patterns that start at `node`, in pattern order.
     pub fn matches_at(&self, node: Node<'_>, text: &str, out: &mut Vec<Match>) {
@@ -169,17 +219,19 @@ impl Query {
     /// [`Query::matches_at`] without making the matches: `f` is handed
     /// each one's pattern and captures.
     pub fn visit_at(&self, node: Node<'_>, text: &str, f: &mut dyn FnMut(u32, &[Capture])) {
-        self.visit_at_depth(node, 0, text, &mut Vec::new(), f)
+        self.visit_at_depth(node, 0, text, &mut Vec::new(), &mut Vec::new(), f)
     }
 
     /// [`Query::matches_under`] without making the matches.
     pub fn visit_under(&self, node: Node<'_>, text: &str, f: &mut dyn FnMut(u32, &[Capture])) {
+        // One buffer each for every node's matching.
         let mut seen = Vec::new();
+        let mut caps = Vec::new();
         let mut stack = vec![(node, 0u16)];
         while let Some((n, d)) = stack.pop() {
             let k = n.kind_id() as usize;
             if !self.any_kind.is_empty() || self.by_kind.get(k).is_some_and(|l| !l.is_empty()) {
-                self.visit_at_depth(n, d, text, &mut seen, f);
+                self.visit_at_depth(n, d, text, &mut seen, &mut caps, f);
             }
             let at = stack.len();
             stack.extend(n.children().map(|(c, _)| (c, d + 1)));
@@ -190,17 +242,17 @@ impl Query {
     /// The matches at `node`, `depth` below where the search started;
     /// `seen` holds a pattern's matches so far (a pattern that fits two
     /// ways alike reports one).
-    fn visit_at_depth(&self, node: Node<'_>, depth: u16, text: &str, seen: &mut Vec<Vec<Capture>>, f: &mut dyn FnMut(u32, &[Capture])) {
+    fn visit_at_depth(&self, node: Node<'_>, depth: u16, text: &str, seen: &mut Vec<Vec<Capture>>, caps: &mut Vec<Capture>, f: &mut dyn FnMut(u32, &[Capture])) {
         let k = node.kind_id() as usize;
         let list = self.by_kind.get(k).map_or(&[][..], |v| &v[..]);
         let (mut i, mut j) = (0, 0);
-        let mut caps = Vec::new();
+        caps.clear();
         // Merge the two sorted lists, for pattern order.
         while i < list.len() || j < self.any_kind.len() {
             let p = if j >= self.any_kind.len() || (i < list.len() && list[i] < self.any_kind[j]) { i += 1; list[i - 1] } else { j += 1; self.any_kind[j - 1] };
             let pattern = &self.patterns[p as usize];
             let mut n = 0;
-            match_one(&pattern.root, node, 0, depth, &mut caps, &mut |caps| {
+            match_one(&pattern.root, node, 0, depth, caps, &mut |caps| {
                 if !self.holds(&pattern.preds, caps, text) || seen[..n].iter().any(|s| s == caps) { return; }
                 if seen.len() == n { seen.push(Vec::new()); }
                 seen[n].clear();
@@ -279,60 +331,99 @@ fn match_one(p: &Pat, node: Node<'_>, field: u16, depth: u16, caps: &mut Vec<Cap
         // Most nodes have few children: those on the stack.
         let n = node.child_count();
         let mut it = node.children();
+        let end_anchor = p.end_anchor;
+        let mut done = |kids: &[(Node<'_>, u16)], caps: &mut Vec<Capture>, j: usize| {
+            if !end_anchor || kids[j..].iter().all(|(c, _)| !c.is_named()) { k(caps) }
+        };
         if n <= 16 {
             let first = it.next().expect("a child");
             let mut kids = [first; 16];
             for (i, c) in it.enumerate() { kids[i + 1] = c; }
-            match_seq(&p.kids, &kids[..n], 0, depth + 1, caps, k);
+            let kids = &kids[..n];
+            match_seq(&p.kids, kids, 0, depth + 1, caps, &mut |caps, j| done(kids, caps, j));
         } else {
             let kids: Vec<(Node<'_>, u16)> = it.collect();
-            match_seq(&p.kids, &kids, 0, depth + 1, caps, k);
+            match_seq(&p.kids, &kids, 0, depth + 1, caps, &mut |caps, j| done(&kids, caps, j));
         }
     }
     caps.truncate(mark);
 }
 
+/// The children an anchored pattern may match from `from`: up to the
+/// first named one.
+fn anchored_end(kids: &[(Node<'_>, u16)], from: usize) -> usize {
+    match kids[from..].iter().position(|(c, _)| c.is_named()) { Some(i) => from + i + 1, None => kids.len() }
+}
+
 /// Calls `k` for each way `pats` match `kids[from..]` in order (others
-/// between allowed). A repeated pattern takes as many children as it can
-/// (backing off only as far as the rest needs); an optional one is left
-/// out only when it cannot be in.
-fn match_seq(pats: &[Pat], kids: &[(Node<'_>, u16)], from: usize, depth: u16, caps: &mut Vec<Capture>, k: &mut dyn FnMut(&mut Vec<Capture>)) {
-    let Some(p) = pats.first() else { k(caps); return };
+/// between allowed, but for anchors), with where the matched children
+/// end. A repeated pattern takes as many children as it can (backing off
+/// only as far as the rest needs); an optional one is left out only when
+/// it cannot be in.
+fn match_seq(pats: &[Pat], kids: &[(Node<'_>, u16)], from: usize, depth: u16, caps: &mut Vec<Capture>, k: &mut dyn FnMut(&mut Vec<Capture>, usize)) {
+    let Some(p) = pats.first() else { k(caps, from); return };
     let rest = &pats[1..];
+    if p.group { return match_group(p, rest, kids, from, 0, depth, caps, k); }
+    let to = if p.anchor { anchored_end(kids, from) } else { kids.len() };
     match p.quant {
         Quant::One => {
-            for j in from..kids.len() {
+            for j in from..to {
                 match_one(p, kids[j].0, kids[j].1, depth, caps, &mut |caps| match_seq(rest, kids, j + 1, depth, caps, k));
             }
         }
         Quant::Optional => {
             let mut found = false;
-            for j in from..kids.len() {
-                match_one(p, kids[j].0, kids[j].1, depth, caps, &mut |caps| match_seq(rest, kids, j + 1, depth, caps, &mut |caps| { found = true; k(caps) }));
+            for j in from..to {
+                match_one(p, kids[j].0, kids[j].1, depth, caps, &mut |caps| match_seq(rest, kids, j + 1, depth, caps, &mut |caps, e| { found = true; k(caps, e) }));
             }
             if !found { match_seq(rest, kids, from, depth, caps, k); }
         }
         Quant::Star | Quant::Plus => {
-            // The children it matches, each with its captures (first way).
-            let mut taken: Vec<(usize, Vec<Capture>)> = Vec::new();
-            for j in from..kids.len() {
-                let mut got = None;
-                match_one(p, kids[j].0, kids[j].1, depth, &mut Vec::new(), &mut |c| if got.is_none() { got = Some(c.clone()) });
-                if let Some(c) = got { taken.push((j, c)); }
+            // The children it matches, with each one's captures (first
+            // way), in one buffer: `taken` holds (child, end of its
+            // captures in `found`).
+            let mut taken: Vec<(usize, usize)> = Vec::new();
+            let mut found: Vec<Capture> = Vec::new();
+            for j in from..to {
+                let mark = caps.len();
+                let mut got = false;
+                match_one(p, kids[j].0, kids[j].1, depth, caps, &mut |c| if !got { got = true; found.extend_from_slice(&c[mark..]) });
+                if got { taken.push((j, found.len())); }
             }
             let least = if p.quant == Quant::Plus { 1 } else { 0 };
             // The most taken for which the rest matches.
             for n in (least..=taken.len()).rev() {
                 let mark = caps.len();
-                for (_, c) in &taken[..n] { caps.extend_from_slice(c); }
+                caps.extend_from_slice(&found[..if n == 0 { 0 } else { taken[n - 1].1 }]);
                 let after = if n == 0 { from } else { taken[n - 1].0 + 1 };
-                let mut found = false;
-                match_seq(rest, kids, after, depth, caps, &mut |caps| { found = true; k(caps) });
+                let mut ok = false;
+                match_seq(rest, kids, after, depth, caps, &mut |caps, e| { ok = true; k(caps, e) });
                 caps.truncate(mark);
-                if found { break; }
+                if ok { break; }
             }
         }
     }
+}
+
+/// Matches a sibling sequence `g` from `from`, `count` times so far, then
+/// `rest`: as many times as it fits (each time over at least one child),
+/// the fewest its quantifier allows only when more cannot be. A
+/// quantified group takes its first way that leads to a match (the
+/// earliest children), as a quantified pattern takes every child.
+#[allow(clippy::too_many_arguments)]
+fn match_group(g: &Pat, rest: &[Pat], kids: &[(Node<'_>, u16)], from: usize, count: usize, depth: u16, caps: &mut Vec<Capture>, k: &mut dyn FnMut(&mut Vec<Capture>, usize)) {
+    let most = match g.quant { Quant::One | Quant::Optional => 1, _ => usize::MAX };
+    let least = match g.quant { Quant::One | Quant::Plus => 1, _ => 0 };
+    let mut found = false;
+    if count < most {
+        let end_anchor = g.end_anchor;
+        let first_only = g.quant != Quant::One;
+        match_seq(&g.kids, kids, from, depth, caps, &mut |caps, j| {
+            if (first_only && found) || j == from || (end_anchor && kids[j..].iter().any(|(c, _)| c.is_named())) { return; }
+            match_group(g, rest, kids, j, count + 1, depth, caps, &mut |caps, e| { found = true; k(caps, e) });
+        });
+    }
+    if !found && count >= least { match_seq(rest, kids, from, depth, caps, k); }
 }
 
 /// The query text being compiled.
@@ -399,28 +490,72 @@ impl Parse<'_> {
         }
     }
 
-    /// A top-level pattern, or a group `((pattern) predicates…)`.
-    fn top(&mut self, preds: &mut Vec<Pred>) -> Result<Pat, QueryError> {
-        if self.peek() == Some(b'(') && self.peek2_after_paren() == Some(b'(') {
-            // A group: one pattern with predicates.
-            self.eat(b'(')?;
-            let mut found: Option<Pat> = None;
-            loop {
-                match self.peek() {
-                    Some(b')') => { self.at += 1; break; }
-                    Some(b'(') if self.peek2_after_paren() == Some(b'#') => self.predicate(preds)?,
-                    None => return self.err("unclosed group"),
-                    _ => {
-                        if found.is_some() { return self.err("groups of several sibling patterns are not supported"); }
-                        found = Some(self.pattern(preds)?);
+    /// A top-level pattern, or a group: `((pattern) predicates…)`, or a
+    /// sibling sequence (under a node of any kind).
+    fn top(&mut self, d: &mut Directives) -> Result<Pat, QueryError> {
+        if self.at_group() {
+            let mut g = self.group(d)?;
+            if g.kids.len() == 1 && !g.kids[0].anchor && !g.end_anchor && g.quant == Quant::One {
+                // One pattern: its captures after the group are its own.
+                let mut pat = g.kids.pop().expect("one pattern");
+                pat.captures.extend(g.captures);
+                return Ok(pat);
+            }
+            if !g.captures.is_empty() { return self.err("a group cannot be captured"); }
+            // Siblings under any node: the sequence is its only child.
+            let mut root = Pat::new();
+            root.any = true;
+            root.kids.push(g);
+            return Ok(root);
+        }
+        self.pattern(d)
+    }
+
+    /// Whether a group starts here: `(` then a pattern (not a name).
+    fn at_group(&mut self) -> bool {
+        self.peek() == Some(b'(') && matches!(self.peek2_after_paren(), Some(b'(' | b'[' | b'"' | b'.'))
+    }
+
+    /// A group `( … )` of sibling patterns, anchors and predicates, with
+    /// its quantifier.
+    fn group(&mut self, d: &mut Directives) -> Result<Pat, QueryError> {
+        self.eat(b'(')?;
+        let mut g = Pat::new();
+        g.group = true;
+        self.children(&mut g, d)?;
+        if g.kids.is_empty() { return self.err("empty group"); }
+        self.suffixes(&mut g)?;
+        Ok(g)
+    }
+
+    /// Child patterns, anchors and predicates up to `)`, into `parent`.
+    fn children(&mut self, parent: &mut Pat, d: &mut Directives) -> Result<(), QueryError> {
+        let mut anchor = false;
+        loop {
+            match self.peek() {
+                Some(b')') => {
+                    self.at += 1;
+                    if anchor {
+                        if parent.kids.is_empty() { return self.err("an anchor needs a pattern"); }
+                        parent.end_anchor = true;
                     }
+                    return Ok(());
+                }
+                Some(b'.') => { self.at += 1; anchor = true; }
+                Some(b'(') if self.peek2_after_paren() == Some(b'#') => self.predicate(d)?,
+                None => return self.err("unclosed pattern"),
+                _ => {
+                    let mut kid = if self.at_group() { self.group(d)? } else { self.child(d)? };
+                    if kid.group && !kid.captures.is_empty() { return self.err("a group cannot be captured"); }
+                    if anchor {
+                        // A group's anchor is its first pattern's.
+                        if kid.group { kid.kids[0].anchor = true } else { kid.anchor = true }
+                        anchor = false;
+                    }
+                    parent.kids.push(kid);
                 }
             }
-            let Some(mut pat) = found else { return self.err("empty group") };
-            self.suffixes(&mut pat)?;
-            return Ok(pat);
         }
-        self.pattern(preds)
     }
 
     /// The byte after a `(` at the cursor, past whitespace.
@@ -433,7 +568,7 @@ impl Parse<'_> {
     }
 
     /// A pattern with its quantifier and captures.
-    fn pattern(&mut self, preds: &mut Vec<Pred>) -> Result<Pat, QueryError> {
+    fn pattern(&mut self, d: &mut Directives) -> Result<Pat, QueryError> {
         let mut pat = match self.peek() {
             Some(b'(') => {
                 self.at += 1;
@@ -446,17 +581,7 @@ impl Parse<'_> {
                     pat.kinds = self.lang.kind_ids(&name, true);
                     if pat.kinds.is_empty() { return self.err(format!("unknown node kind {name:?}")); }
                 }
-                loop {
-                    match self.peek() {
-                        Some(b')') => { self.at += 1; break; }
-                        Some(b'(') if self.peek2_after_paren() == Some(b'#') => self.predicate(preds)?,
-                        None => return self.err("unclosed pattern"),
-                        _ => {
-                            let kid = self.child(preds)?;
-                            pat.kids.push(kid);
-                        }
-                    }
-                }
+                self.children(&mut pat, d)?;
                 pat
             }
             Some(b'[') => {
@@ -466,7 +591,7 @@ impl Parse<'_> {
                     match self.peek() {
                         Some(b']') => { self.at += 1; break; }
                         None => return self.err("unclosed alternation"),
-                        _ => { let o = self.pattern(preds)?; pat.options.push(o); }
+                        _ => { let o = self.pattern(d)?; pat.options.push(o); }
                     }
                 }
                 if pat.options.is_empty() { return self.err("empty alternation"); }
@@ -492,7 +617,7 @@ impl Parse<'_> {
     }
 
     /// A child pattern: perhaps under a field.
-    fn child(&mut self, preds: &mut Vec<Pred>) -> Result<Pat, QueryError> {
+    fn child(&mut self, d: &mut Directives) -> Result<Pat, QueryError> {
         self.skip();
         // `field: pattern`
         let save = self.at;
@@ -501,14 +626,14 @@ impl Parse<'_> {
             if self.peek() == Some(b':') {
                 self.at += 1;
                 let Some(f) = self.lang.field_id(&name) else { return self.err(format!("unknown field {name:?}")) };
-                let mut pat = self.pattern(preds)?;
+                let mut pat = self.pattern(d)?;
                 pat.field = f;
                 return Ok(pat);
             }
             self.at = save;
             return self.err(format!("expected a pattern, found {name:?}"));
         }
-        self.pattern(preds)
+        self.pattern(d)
     }
 
     /// A quantifier and captures after a pattern.
@@ -532,8 +657,8 @@ impl Parse<'_> {
         }
     }
 
-    /// A predicate `(#name? args…)`.
-    fn predicate(&mut self, preds: &mut Vec<Pred>) -> Result<(), QueryError> {
+    /// A predicate `(#name? args…)`, or a directive `(#name! args…)`.
+    fn predicate(&mut self, d: &mut Directives) -> Result<(), QueryError> {
         self.eat(b'(')?;
         self.eat(b'#')?;
         let name = self.name()?;
@@ -544,8 +669,21 @@ impl Parse<'_> {
                 Some(b'@') => { self.at += 1; let n = self.name()?; args.push(Arg::Capture(self.capture(&n))); }
                 Some(b'"') => args.push(Arg::Text(self.string()?)),
                 None => return self.err("unclosed predicate"),
+                Some(b'-') => {
+                    // A negative number.
+                    self.at += 1;
+                    let n = self.name()?;
+                    args.push(Arg::Text(format!("-{n}")));
+                }
                 _ => args.push(Arg::Text(self.name()?)),
             }
+        }
+        if name == "set!" {
+            let text = |a: Option<&Arg>| match a { Some(Arg::Text(t)) => Some(t.clone()), _ => None };
+            let Some(key) = text(args.first()) else { return self.err("#set! takes a key") };
+            if args.len() > 2 { return self.err("#set! takes a key and a value"); }
+            d.props.push((key, text(args.get(1))));
+            return Ok(());
         }
         let Some(Arg::Capture(c)) = args.first().cloned() else { return self.err("a predicate's first argument is a capture") };
         let text = |a: &Arg| match a { Arg::Text(t) => Some(t.clone()), _ => None };
@@ -562,9 +700,18 @@ impl Parse<'_> {
                 for a in &args[1..] { let Some(t) = text(a) else { return self.err("#any-of? takes strings") }; list.push(t); }
                 Pred::AnyOf(c, list)
             }
+            ("offset!", 5) => {
+                // Rows must stay: the moves are in bytes along the line.
+                let num = |a: &Arg| match a { Arg::Text(t) => t.parse::<i32>().ok(), _ => None };
+                let n: Vec<Option<i32>> = args[1..].iter().map(num).collect();
+                let (Some(r0), Some(c0), Some(r1), Some(c1)) = (n[0], n[1], n[2], n[3]) else { return self.err("#offset! takes four numbers") };
+                if r0 != 0 || r1 != 0 { return self.err("#offset! moves along a line only (rows 0)"); }
+                d.offsets.push((c, c0, c1));
+                return Ok(());
+            }
             _ => return self.err(format!("unknown predicate #{name} with {} arguments", args.len())),
         };
-        preds.push(pred);
+        d.preds.push(pred);
         Ok(())
     }
 }

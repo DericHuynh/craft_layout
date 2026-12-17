@@ -291,7 +291,8 @@ Each phase is shippable on its own and tested by oracles.
 | Phase | Delivers | Tests |
 |---|---|---|
 | **1 (this change)** | Engine: DSL, LALR(1) + GLR tables, lexer, parser with recovery, incremental reparse, trees with stable ids. JSON and Rust grammars good enough for highlighting. Query engine, highlight queries for both. Parallel lex + speculative parse + parallel highlight. Reactive layer: highlight family, changed members, items splice log (`Changes::top`). Benchmarks. | Incremental = fresh (random edits); parallel = sequential; JSON = serde_json; Rust parses the repo's sources; query unit tests; rerun counting. |
-| 2 | Wire into craft_ui: `CodeEditor`'s `highlight_with` from a `Document` kept per editor, updated from text edits; Markdown code blocks; the craft_diff `Tokens` adapter. | Highlight spans equal before/after edits; UI census shows rows rerun only for edited lines. |
+| **2 (built)** | Balanced repeats (O(log n) keystrokes); `build.rs` tables as plain bytes; injections, locals, anchors, sibling sequences and groups in queries; Markdown (block and inline), TOML, JavaScript/TypeScript/TSX; Rust deviations fixed. See §10. | The same oracles for every grammar; corpus tests on the repo's and the external clones' files; shipped tables equal runtime-built ones. |
+| next | Wire into craft_ui: `CodeEditor`'s `highlight_with` from a `Document` kept per editor, updated from text edits; Markdown code blocks; the craft_diff `Tokens` adapter. | Highlight spans equal before/after edits; UI census shows rows rerun only for edited lines. |
 | 3 | `build.rs` tables; balanced repeat chunks (reuse runs of items in O(log n)); parallel incremental reparse of separate edits; `captured(name)` member sets; locals queries. | Keystroke reparse independent of item count; same oracles. |
 | 4 | Injections (Markdown fences, Rust doc comments, `format!` strings); more grammars (TOML, Markdown block structure, Python with an indent scanner); row/column points. | Injection oracle: parse of a block equals a standalone parse. |
 
@@ -308,8 +309,9 @@ Phase 1 is built. See §9 for the numbers from the last run of `examples/bench.r
 - **Primitive types are `type_identifier`.** The highlight query tells them apart with `#match?`.
 - **Splits.** `>>`, `>>=`, `>=`, `<<`, `&&` and `||` are split by the parser where the whole token does not fit (`Grammar::split`).
 - **Precedence.** Shift precedence comes from items in progress (dot past 0) whose next symbol is the token or has it in its FIRST set, as in tree-sitter. Seven conflict cells remain and fork at run time (`Grammar::conflict_report`, `SHOW_CONFLICTS=1 cargo test grammar_conflicts`).
-- **Known limitation.** `pub (A, B)` as a tuple-struct field (a visibility followed by a parenthesised tuple type) parses `(` as part of `pub(...)`. `visibility_modifier` is `prec_right` so that `pub(crate)` never forks; rustc has the same ambiguity and resolves it the same way except for this form.
-- **Not covered:** contextual keywords as identifiers (`union`, `default`, `auto`, `raw` used as names), and macro bodies other than token trees.
+- **`pub` has two token kinds** (phase 2): before `(` and `crate`, `self`, `super` or `in` it is the scoped visibility's, otherwise plain; both show as `pub`. So `pub (A, B)` as a tuple-struct field is a visibility and a tuple type, and `pub(crate)` never forks (a fork would make the node fragile, never reused, and cost every keystroke a descent to it). `pub (crate::X)` as a field type reads as a visibility, as rustc reads it.
+- **Contextual keywords** (phase 2): `union`, `default`, `auto`, `raw` and `safe` are scanner tokens, declared before `identifier`, that match only where the next word makes them keywords (`union Name`, `default fn`, `auto trait`, `&raw const`, `safe fn`), and are shown as anonymous. Elsewhere they are identifiers. `default` covers functions, consts and `unsafe`/`async`/`extern` items only.
+- **Not covered:** macro bodies other than token trees.
 
 All 228 `.rs` files under `ui/src` and `reactive/planes/src` (4.5 MB) parse with no ERROR or MISSING nodes.
 
@@ -362,4 +364,88 @@ So on one thread we parse about 1.9× faster than tree-sitter, and on four about
 | `tests/reactive.rs` | 3: an edit in one function matches only its chunks again; spans after random edits equal a fresh highlight; changed nodes as members |
 | `tests/rust_corpus.rs` | conflicts are few; all 228 corpus files parse with no ERROR nodes |
 
-**Deferred:** balanced repeats (O(log n) keystrokes in huge files), `build.rs` tables, parallel incremental reparse, `captured(name)` member sets, query anchors (`.`), top-level sibling sequences and groups of more than one pattern, injections and locals, a `Measured` order of items in the reactive layer, `Cx<Shared>` settling, more grammars.
+**Deferred after phase 1** (most done in phase 2, §10): parallel incremental reparse, `captured(name)` member sets, a `Measured` order of items in the reactive layer, `Cx<Shared>` settling.
+
+---
+
+## 10. Phase 2
+
+### 10.1 O(log n) keystrokes: balanced repeats
+
+A `repeat` lowers to `A → A A` merge productions; the parser builds the items of a repeat into hidden **runs** (`F_RUN`, at most `RUN_WIDTH` = 16 children each, a height in the flags) so a list of n items is a balanced tree of depth log₁₆ n, not a left spine. A reparse reuses every run the edit left alone, so it re-parses one path of runs. Runs are never shown: `Node::children`, `child_count`, ids and queries see the items (`Flat` walks through runs; `Tree::shape()` reports depth). Runs are made in the same places by a fresh, an incremental and a parallel parse, so the trees stay equal.
+
+Reuse compares a subtree's first leaf by **symbol**, not by the kind it shows: a token aliased by its parent (`pub`'s two kinds, Markdown's fence delimiters) otherwise never matched the freshly lexed token, and every subtree starting with one was rebuilt on every keystroke. A node that is itself aliased is not reused (in an error node nothing would rename it back).
+
+### 10.2 Tables at build time
+
+`build.rs` compiles every shipped grammar (`build/langs.rs` includes the grammar files by path) with the same table generator and writes `OUT_DIR/<name>.lang`; `langs::<name>::language()` reads it with `Language::from_bytes` (once per process with `std`), and `langs::<name>::TABLES` is the bytes, for shipping a grammar as a separately fetched data file (see `ui/docs/design/WASM_SPLIT.md`, data chunks). `Grammar::build` stays for tests and custom grammars; `tests/tables.rs` checks shipped == built at run time, a byte round trip, parses from loaded tables, and that damaged bytes fail cleanly.
+
+Format (`blob.rs`, `CSYN` version 3, little-endian): header, symbols and their names, flags, productions, action and goto rows **deduplicated and sparse** (each row: a list or a bitset of filled columns, the most common value, then the exceptions), lexer literals, scanner names (scanner functions are paired by name at load, so code and data can ship apart), splits, skeleton, word/keyword and automatic-semicolon data.
+
+| Grammar | Blob | States | Conflict cells |
+|---|---|---|---|
+| JSON | 4.4 KB | — | 0 |
+| TOML | 8.1 KB | — | 0 |
+| Markdown (block) | 19 KB | — | 0 |
+| Markdown (inline) | 72 KB | 145 | GLR by design (emphasis) |
+| Rust | 285 KB (504 KB before the sparse rows) | 2,463 | 7 |
+| JavaScript | 215 KB | ~1,520 | ~500 (forks for the cover grammar, ASI, arrows) |
+| TypeScript / TSX | 360 / 371 KB | ~2,630 | — |
+
+### 10.3 Engine features added for the new grammars
+
+- `Grammar::anonymous(names)`: named tokens shown as anonymous (contextual keywords found by scanners).
+- `Grammar::on_demand(names)`: tokens the lexer never produces; where no version takes the lexed token but one takes such a token, the parser scans for it there (JS regexes, JSX text, template continuations; Markdown fence info, fence content, link destinations and titles). Limitation: if any version takes the lexed token, no on-demand scan happens; grammars are written so that versions agree there.
+- `Grammar::word(name, contextual)`: a keyword no version can take is read as the identifier; contextual keywords fork both readings; a reserved keyword falls back per version.
+- `Grammar::automatic_semicolon(rule, closers)`: an empty rule reduced only before a line break, the end, or a closer (JavaScript ASI), in `apply` and in recovery's `simulate`.
+- `Source::text()`; `MAX_VERSIONS` 6 → 10 (TypeScript's arrow/type forks).
+- Scanners may read back over their own padding to the previous token's last byte (Markdown's "at the start of a line", flanking runs). Safe for reuse: a reparse lexes a subtree's first token afresh, and any other token's previous token is in the same subtree.
+
+### 10.4 Queries, injections, locals
+
+`query.rs` adds **anchors** (`.` before the first child pattern, between two, after the last; anonymous nodes are skipped), **sibling sequences** at the top level (`((comment) . (function_item))`, matched under any node) and **groups** among children with quantifiers (`(array ((number) ",")+)`; a quantified group takes its first way that leads to a match), and the directives `#set!` (pattern properties) and `#offset!` (column moves). Matching allocates less: one capture buffer for a whole `visit_under` walk, and repeated patterns keep their captures in one flat buffer instead of a `Vec` per child.
+
+`inject.rs` (new): `injections(query, tree, text)` (`@injection.content`, `@injection.language` or `#set! injection.language`, `injection.combined` joins all of a pattern's ranges with line breaks into one parse); `Locals` (`@local.scope`, `@local.definition`, `@local.reference`: a reference resolves to the latest earlier definition of the same text in its scope or an enclosing one); `HighlightConfig` and `highlight(config, tree, text, resolve)`: the language's spans, references painted as their definitions, and each injection parsed with the language `resolve` names and painted over the host, up to `MAX_LAYERS` = 4 deep. `langs::{NAMES, canonical, by_name, queries, highlight_config}` name the shipped languages (with aliases such as `rs`, `js`, `md`).
+
+Shipped queries: Rust doc comments (`///`, `//!`) → Markdown (combined, `#offset!` past the slashes); Markdown `inline` and table cells → `markdown_inline`, fenced code → the fence's language; locals for Rust and JavaScript/TypeScript.
+
+Not done: `injection.include-children`, `#is?`/`#is-not? local`, injections in the reactive layer (`reactive::Syntax` highlights one layer), incremental reparse of injected layers (each layer is parsed afresh per call).
+
+### 10.5 Grammars
+
+- **TOML** (`langs/toml.rs`): TOML 1.0 with 1.1's trailing commas, tree-sitter-toml names. Deviations: newlines are whitespace; a key that lexes as a number, date or boolean is a `bare_key` around it.
+- **JavaScript / TypeScript / TSX** (`langs/javascript.rs`, one grammar built per dialect): ES2024 with JSX, `using` declarations, and the TypeScript forms highlighting needs (annotations, generics, interfaces, aliases, enums, namespaces, `declare`, modifiers, `as`/`satisfies`/`!`, decorators, type forms incl. `typeof import('x')` and `import('x').T`). Deviations are listed in the module doc: expression statements' lead copy, cover grammar for destructuring, ASI weighs less, `return`/`throw` take the next line, no `<T>x` casts, an arrow's body may be a function or class expression only whole.
+- **Markdown** (`langs/markdown.rs`, `langs/markdown_inline.rs`), tree-sitter-markdown names, covering what craft_ui's Markdown component reads: ATX and setext headings, paragraphs, fenced code (backticks and tildes, lengths 3/4/5+, info string and language), indented code, block quotes (with alerts as text), bullet/ordered/task lists, thematic breaks, GFM tables; inline code spans, emphasis, strong, strikethrough, inline/reference/shortcut links, images, footnote references (as shortcut links), autolinks, HTML tags, escapes, entities, hard breaks. Line structure is in the tokens: a line break's kind says what the next line is (blank, text and its indentation, a block marker, a list item, a quote, a table head, a setext underline). Deviations: flat lists (nested items are items of the outer list), quotes hold paragraphs only, no HTML blocks or link reference definitions, delimiter rows are one token, code spans are one token, emphasis runs read two at a time, a fence opened on the very last line is an error, a table needs a line break before it.
+
+### 10.6 Measurements (this run; shared 4-core machine under load, machine check ×1.5)
+
+| Measure | Before phase 2 | Now |
+|---|---|---|
+| Keystroke reparse, 5 MB Rust text (a byte typed into `pub fn settle() {` in `ui/src/app.rs`) | median 5.2 ms (7,892 subtrees reused) | median 0.27 ms, best 0.23 ms (75 subtrees reused) |
+| Keystroke reparse, 28 KB file | 0.1 ms | 0.11 ms |
+| Startup, Rust language | 25–40 ms (table build) | 3.3 ms (load 285 KB) |
+| Parse 5 MB, 1 thread | 385 ms | 419–530 ms under load (no grammar-independent engine change measured as a slowdown in an unloaded A/B; not re-measured unloaded) |
+| Highlight 5 MB, 1 thread | 234 ms | 276–453 ms under load (too noisy to compare) |
+
+The bench used to type into the first `fn settle(` of the corpus; that now lands in another crate's verification specs (`open spec fn`), which are not Rust and recover from errors on every reparse, so the bench now types into `app.rs`'s `settle`. Two causes of slow keystrokes were found and fixed on the way: fragile (forked) `pub(crate)` fields everywhere in the file, and aliased first leaves never matching.
+
+Corpus results (all with incremental == fresh and parallel == sequential oracles):
+
+| Corpus | Files | Bytes | Errors |
+|---|---|---|---|
+| Rust (`ui/src`, `reactive/planes/src`) | 230 | 4.6 MB | 0 |
+| JavaScript (`.js/.mjs/.cjs` in wt and ext, not `.min.js`) | 371 | 7.5 MB | 0 |
+| TypeScript (`.ts`, not `.d.ts`) | 549 | 7.2 MB | 1, listed: `BitChartLegacy.ts` (an old `<T>x` cast) |
+| TSX | 69 | 1.1 MB | 0 |
+| TOML | all in wt and ext | — | 0 |
+| Markdown, block | 3,792 | 12.9 MB (parsed in 0.6–1.1 s) | 0 |
+| Markdown, inline (every `inline` node and table cell of those files) | — | — | 0 |
+
+### 10.7 Deferred
+
+- Error recovery cascades (one missing token can turn a long tail into one ERROR node), and subtrees with errors are never reused, so a file with errors pays for re-recovering them on every keystroke.
+- `Rec` is 48 bytes (was 44) with the run fields.
+- JavaScript: the cover grammar's patterns, ASI deviations, version forks (`MAX_VERSIONS` 10).
+- Markdown: nested lists, containers inside quotes, HTML blocks, link reference definitions.
+- Injections: `include-children`, `#is-not? local`, injected layers in `reactive`, incremental reparse of layers.
+- The on-demand scan happens only when no version takes the lexed token.

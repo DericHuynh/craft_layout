@@ -6,21 +6,34 @@
 use crate::grammar::Scan;
 
 /// Reads bytes, remembering how far it read.
-struct Cur<'a> {
-    s: &'a [u8],
-    peek: usize,
+pub(crate) struct Cur<'a> {
+    pub s: &'a [u8],
+    pub peek: usize,
 }
 
-impl Cur<'_> {
+impl<'a> Cur<'a> {
+    pub fn new(s: &'a [u8], at: usize) -> Cur<'a> { Cur { s, peek: at } }
     #[inline]
-    fn get(&mut self, i: usize) -> Option<u8> {
+    pub fn get(&mut self, i: usize) -> Option<u8> {
         if i + 1 > self.peek { self.peek = i + 1; }
         self.s.get(i).copied()
     }
     #[inline]
-    fn is(&mut self, i: usize, f: impl Fn(u8) -> bool) -> bool { self.get(i).is_some_and(f) }
-    fn ok(self, end: usize) -> Scan { Scan { end, peek: self.peek.max(end) } }
-    fn none(self, at: usize) -> Scan { Scan { end: at, peek: self.peek.max(at + 1) } }
+    pub fn is(&mut self, i: usize, f: impl Fn(u8) -> bool) -> bool { self.get(i).is_some_and(f) }
+    pub fn ok(self, end: usize) -> Scan { Scan { end, peek: self.peek.max(end) } }
+    pub fn none(self, at: usize) -> Scan { Scan { end: at, peek: self.peek.max(at + 1) } }
+    /// Whether `word` is at `i`.
+    pub fn at(&mut self, i: usize, word: &[u8]) -> bool {
+        for (k, &b) in word.iter().enumerate() {
+            if self.get(i + k) != Some(b) { return false; }
+        }
+        true
+    }
+    /// Where the line from `i` ends (its `\n`, or the end).
+    pub fn line_end(&mut self, mut i: usize) -> usize {
+        while let Some(b) = self.get(i) { if b == b'\n' { break; } i += 1; }
+        i
+    }
 }
 
 fn digit(b: u8) -> bool { b.is_ascii_digit() }
@@ -108,6 +121,75 @@ fn ident_start(b: u8) -> bool { b.is_ascii_alphabetic() || b == b'_' || b >= 0x8
 fn ident_char(b: u8) -> bool { b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80 }
 
 pub fn starts_ident(b: u8) -> bool { ident_start(b) }
+
+/// A contextual keyword: `word`, then whitespace, then one of `next` (a
+/// whole word; an empty one stands for any identifier). Elsewhere the
+/// word is an identifier, as rustc reads `union`, `default`, `auto`,
+/// `raw` and `safe`.
+fn contextual(s: &[u8], at: usize, word: &[u8], next: &[&[u8]]) -> Scan {
+    let mut c = Cur { s, peek: at };
+    for (k, &b) in word.iter().enumerate() {
+        if c.get(at + k) != Some(b) { return c.none(at); }
+    }
+    let end = at + word.len();
+    if c.is(end, ident_char) { return c.none(at); }
+    let mut i = end;
+    while c.is(i, |b| b.is_ascii_whitespace()) { i += 1; }
+    if i == end { return c.none(at); }
+    for n in next {
+        if n.is_empty() {
+            if c.is(i, ident_start) { return c.ok(end); }
+            continue;
+        }
+        let mut fits = true;
+        for (k, &b) in n.iter().enumerate() {
+            if c.get(i + k) != Some(b) { fits = false; break; }
+        }
+        if fits && !c.is(i + n.len(), ident_char) { return c.ok(end); }
+    }
+    c.none(at)
+}
+
+/// `union` before a name (a union item).
+pub fn rust_union(s: &[u8], at: usize) -> Scan { contextual(s, at, b"union", &[b""]) }
+/// `default` before a function in an impl (`default fn`).
+pub fn rust_default(s: &[u8], at: usize) -> Scan {
+    contextual(s, at, b"default", &[b"fn", b"const", b"unsafe", b"async", b"extern"])
+}
+/// `auto` before `trait`.
+pub fn rust_auto(s: &[u8], at: usize) -> Scan { contextual(s, at, b"auto", &[b"trait", b"unsafe"]) }
+/// `raw` before `const` or `mut` (`&raw const x`).
+pub fn rust_raw(s: &[u8], at: usize) -> Scan { contextual(s, at, b"raw", &[b"const", b"mut"]) }
+/// `safe` before `fn` or `static` (in an `unsafe extern` block).
+pub fn rust_safe(s: &[u8], at: usize) -> Scan { contextual(s, at, b"safe", &[b"fn", b"static"]) }
+/// `pub`, the keyword.
+pub fn rust_pub(s: &[u8], at: usize) -> Scan {
+    let mut c = Cur { s, peek: at };
+    if c.at(at, b"pub") && !c.is(at + 3, ident_char) { c.ok(at + 3) } else { c.none(at) }
+}
+
+/// `pub` before `(` and `crate`, `self`, `super` or `in`: a scoped
+/// visibility's (so a tuple field's `pub (A, B)` needs no fork).
+pub fn rust_pub_scoped(s: &[u8], at: usize) -> Scan {
+    let mut c = Cur { s, peek: at };
+    if !c.at(at, b"pub") || c.is(at + 3, ident_char) { return c.none(at); }
+    let mut i = at + 3;
+    while c.is(i, |b| b.is_ascii_whitespace()) { i += 1; }
+    if c.get(i) != Some(b'(') { return c.none(at); }
+    let open = i + 1;
+    let mut k = open;
+    while c.is(k, |b| b.is_ascii_whitespace()) { k += 1; }
+    for w in [&b"crate"[..], b"self", b"super", b"in"] {
+        if c.at(k, w) && !c.is(k + w.len(), ident_char) { return c.ok(at + 3); }
+    }
+    c.none(at)
+}
+pub fn starts_p(b: u8) -> bool { b == b'p' }
+pub fn starts_u(b: u8) -> bool { b == b'u' }
+pub fn starts_d(b: u8) -> bool { b == b'd' }
+pub fn starts_a(b: u8) -> bool { b == b'a' }
+pub fn starts_r(b: u8) -> bool { b == b'r' }
+pub fn starts_s(b: u8) -> bool { b == b's' }
 
 /// An identifier (bytes past ASCII count as letters), or a raw one
 /// (`r#match`).
@@ -309,7 +391,7 @@ pub fn block_comment(s: &[u8], at: usize) -> Scan {
 
 pub fn starts_slash(b: u8) -> bool { b == b'/' }
 
-fn utf8_len(b: u8) -> usize {
+pub(crate) fn utf8_len(b: u8) -> usize {
     match b { 0..=0x7f => 1, 0xc0..=0xdf => 2, 0xe0..=0xef => 3, 0xf0..=0xff => 4, _ => 1 }
 }
 

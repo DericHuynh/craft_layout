@@ -17,15 +17,23 @@ pub fn grammar() -> Grammar {
         .rule("true", "true")
         .rule("false", "false")
         .rule("null", "null")
-        .token("string", scan::json_string, scan::starts_quote)
-        .token("number", scan::json_number, scan::starts_json_number)
+        .tokens(SCANNERS)
         .whitespace(scan::json_whitespace)
         .skeleton(&["{", "["], &["}", "]"], 1, &[","]);
     g
 }
 
-/// The compiled language.
-pub fn language() -> Arc<Language> { super::cached!(grammar) }
+/// The named tokens.
+pub const SCANNERS: &[TokenScanner] = &[
+    ("string", scan::json_string, scan::starts_quote),
+    ("number", scan::json_number, scan::starts_json_number),
+];
+
+/// The compiled language, read from the tables `build.rs` compiled.
+pub fn language() -> Arc<Language> { super::shipped!("json", SCANNERS) }
+
+/// The compiled tables, as bytes (a data file's contents).
+pub const TABLES: &[u8] = super::tables!("json");
 
 /// Highlights, tree-sitter-json's names.
 pub const HIGHLIGHTS: &str = r#"

@@ -14,6 +14,11 @@
 //! - A struct literal's or struct pattern's name is the expression path
 //!   (`identifier`, `scoped_identifier`), which keeps the LALR states of
 //!   expression paths apart from those of type paths.
+//! - The contextual keywords `union`, `default`, `auto`, `raw` and `safe`
+//!   are keywords where the next word makes them one (`union U`,
+//!   `default fn`, `auto trait`, `&raw const`, `safe fn`), as rustc reads
+//!   them, and identifiers elsewhere: their scanners look ahead. Of
+//!   specialization's `default`, only `default fn` is covered.
 
 use crate::grammar::*;
 use crate::scan;
@@ -65,15 +70,8 @@ pub fn grammar() -> Grammar {
     expressions(&mut g, false);
     expressions(&mut g, true);
     macros(&mut g);
-    g.token("identifier", scan::rust_ident, scan::starts_ident)
-        .token("lifetime", scan::rust_lifetime, scan::starts_lifetime)
-        .token("char_literal", scan::rust_char, scan::starts_char)
-        .token("string_literal", scan::rust_string, scan::starts_string)
-        .token("raw_string_literal", scan::rust_raw_string, scan::starts_raw_string)
-        .token("float_literal", scan::rust_float, scan::starts_digit)
-        .token("integer_literal", scan::rust_integer, scan::starts_digit)
-        .token("line_comment", scan::line_comment, scan::starts_slash)
-        .token("block_comment", scan::block_comment, scan::starts_slash)
+    g.tokens(SCANNERS)
+        .anonymous(&["union", "default", "auto", "raw", "safe"])
         .extras(&["line_comment", "block_comment"])
         .whitespace(|b| b.is_ascii_whitespace())
         .split(">>", ">", ">")
@@ -96,7 +94,8 @@ fn items(g: &mut Grammar) {
         s("attribute_item"), s("inner_attribute_item"), s("mod_item"), s("foreign_mod_item"),
         s("struct_item"), s("enum_item"), s("type_item"), s("function_item"),
         s("function_signature_item"), s("impl_item"), s("trait_item"), s("associated_type"),
-        s("let_declaration"), s("use_declaration"), s("extern_crate_declaration"), s("static_item")
+        s("let_declaration"), s("use_declaration"), s("extern_crate_declaration"), s("static_item"),
+        s("union_item")
     ])
     .rule("empty_statement", ";")
     .rule("attribute_item", seq!["#", "[", s("attribute"), "]"])
@@ -105,9 +104,13 @@ fn items(g: &mut Grammar) {
         seq![s("_path"), opt(choice![seq!["=", field("value", s("_expression"))], field("arguments", s("token_tree"))])],
         seq!["unsafe", field("arguments", s("token_tree"))]
     ])
-    // `pub(crate)`: the `(` is the visibility's (as Rust reads it; a
-    // tuple field `pub (A, B)` needs no space-sensitive rule here).
-    .rule("visibility_modifier", prec_right(0, seq!["pub", opt(seq!["(", choice![s("self"), s("super"), s("crate"), seq!["in", s("_path")]], ")"])]))
+    // `pub(crate)`: `pub` is a token of its own kind where `(` and then
+    // `crate`, `self`, `super` or `in` follow (both kinds shown as
+    // `pub`), so a tuple struct's field can start with a tuple type
+    // (`pub (A, B)`) without a fork.
+    .rule("visibility_modifier", choice![pub_kw("_pub"), seq![pub_kw("_pub_scoped"), s("_visibility_scope")]])
+    .rule("field_visibility", choice![pub_kw("_pub"), seq![pub_kw("_pub_scoped"), s("_visibility_scope")]])
+    .rule("_visibility_scope", seq!["(", choice![s("self"), s("super"), s("crate"), seq!["in", s("_path")]], ")"])
     .rule("mod_item", seq![vis(), "mod", field("name", s("identifier")), choice![";", field("body", s("declaration_list"))]])
     .rule("foreign_mod_item", seq![vis(), opt("unsafe"), s("extern_modifier"), choice![";", field("body", s("declaration_list"))]])
     .rule("declaration_list", seq!["{", repeat(s("_declaration_statement")), "}"])
@@ -121,7 +124,10 @@ fn items(g: &mut Grammar) {
     ])
     .rule("field_declaration_list", seq!["{", list(attributed(s("field_declaration"))), "}"])
     .rule("field_declaration", seq![vis(), field("name", field_id()), ":", field("type", s("_type"))])
-    .rule("ordered_field_declaration_list", seq!["(", list(attributed(seq![vis(), field("type", s("_type"))])), ")"])
+    .rule("ordered_field_declaration_list", seq!["(", list(attributed(seq![
+        opt(alias(s("field_visibility"), "visibility_modifier")), field("type", s("_type"))
+    ])), ")"])
+    .rule("union_item", seq![vis(), s("union"), field("name", type_id()), tparams(), where_(), field("body", s("field_declaration_list"))])
     .rule("enum_item", seq![vis(), "enum", field("name", type_id()), tparams(), where_(), field("body", s("enum_variant_list"))])
     .rule("enum_variant_list", seq!["{", list(attributed(s("enum_variant"))), "}"])
     .rule("enum_variant", seq![
@@ -138,7 +144,7 @@ fn items(g: &mut Grammar) {
         opt(seq!["=", field("value", s("_expression"))]), ";"
     ])
     .rule("static_item", seq![
-        vis(), "static", opt("ref"), opt(s("mutable_specifier")), field("name", s("identifier")), ":", field("type", s("_type")),
+        vis(), opt(s("safe")), "static", opt("ref"), opt(s("mutable_specifier")), field("name", s("identifier")), ":", field("type", s("_type")),
         opt(seq!["=", field("value", s("_expression"))]), ";"
     ])
     .rule("function_item", seq![
@@ -150,7 +156,7 @@ fn items(g: &mut Grammar) {
         vis(), opt(s("function_modifiers")), "fn", field("name", s("identifier")), tparams(),
         field("parameters", s("parameters")), opt(seq!["->", field("return_type", s("_type"))]), where_(), ";"
     ])
-    .rule("function_modifiers", repeat1(choice!["async", "const", "unsafe", "safe", s("extern_modifier")]))
+    .rule("function_modifiers", repeat1(choice!["async", s("default"), "const", "unsafe", s("safe"), s("extern_modifier")]))
     .rule("extern_modifier", seq!["extern", opt(s("string_literal"))])
     .rule("parameters", seq!["(", list(attributed(choice![s("self_parameter"), s("parameter"), s("variadic_parameter"), "_"])), ")"])
     .rule("self_parameter", seq![opt("&"), opt(s("lifetime")), opt(s("mutable_specifier")), s("self")])
@@ -163,7 +169,7 @@ fn items(g: &mut Grammar) {
         choice![field("body", s("declaration_list")), ";"]
     ])
     .rule("trait_item", seq![
-        vis(), opt("unsafe"), "trait", field("name", type_id()), tparams(),
+        vis(), opt("unsafe"), opt(s("auto")), "trait", field("name", type_id()), tparams(),
         opt(field("bounds", s("trait_bounds"))), where_(), field("body", s("declaration_list"))
     ])
     .rule("use_declaration", seq![vis(), "use", field("argument", s("_use_clause")), ";"])
@@ -348,7 +354,9 @@ fn expressions(g: &mut Grammar, ns: bool) {
     }
     g.rule(&n("_expression"), Rule::Choice(forms));
     rule(g, "unary_expression", prec(UNARY, seq![choice!["-", "*", "!"], e()]));
-    rule(g, "reference_expression", prec(UNARY, seq!["&", opt(s("mutable_specifier")), field("value", e())]));
+    rule(g, "reference_expression", prec(UNARY, seq![
+        "&", choice![seq![s("raw"), choice!["const", s("mutable_specifier")]], opt(s("mutable_specifier"))], field("value", e())
+    ]));
     rule(g, "try_expression", prec(TRY, seq![e(), "?"]));
     let binary = |op: &str, p: i32| prec_left(p, seq![field("left", e()), field("operator", Rule::Lit(op.to_string())), field("right", e())]);
     let mut ops = Vec::new();
@@ -490,6 +498,9 @@ fn macros(g: &mut Grammar) {
 
 /// Inside a token tree, any token but a delimiter: every literal the
 /// grammar names, every named token, and the punctuation only macros use.
+/// A `pub` token, shown as the keyword.
+fn pub_kw(token: &str) -> Rule { Rule::Alias("pub".into(), false, alloc::boxed::Box::new(s(token))) }
+
 fn token_tree_tokens(g: &mut Grammar) {
     let mut tokens: Vec<Rule> = Vec::new();
     let mut lits = g.literals();
@@ -507,8 +518,33 @@ fn token_tree_tokens(g: &mut Grammar) {
     g.rule("_tt_token", Rule::Choice(tokens));
 }
 
-/// The compiled language.
-pub fn language() -> Arc<Language> { super::cached!(grammar) }
+/// The named tokens.
+/// Contextual keywords come before `identifier`: a scanner declared
+/// first wins a tie.
+pub const SCANNERS: &[TokenScanner] = &[
+    ("_pub_scoped", scan::rust_pub_scoped, scan::starts_p),
+    ("_pub", scan::rust_pub, scan::starts_p),
+    ("union", scan::rust_union, scan::starts_u),
+    ("default", scan::rust_default, scan::starts_d),
+    ("auto", scan::rust_auto, scan::starts_a),
+    ("raw", scan::rust_raw, scan::starts_r),
+    ("safe", scan::rust_safe, scan::starts_s),
+    ("identifier", scan::rust_ident, scan::starts_ident),
+    ("lifetime", scan::rust_lifetime, scan::starts_lifetime),
+    ("char_literal", scan::rust_char, scan::starts_char),
+    ("string_literal", scan::rust_string, scan::starts_string),
+    ("raw_string_literal", scan::rust_raw_string, scan::starts_raw_string),
+    ("float_literal", scan::rust_float, scan::starts_digit),
+    ("integer_literal", scan::rust_integer, scan::starts_digit),
+    ("line_comment", scan::line_comment, scan::starts_slash),
+    ("block_comment", scan::block_comment, scan::starts_slash),
+];
+
+/// The compiled language, read from the tables `build.rs` compiled.
+pub fn language() -> Arc<Language> { super::shipped!("rust", SCANNERS) }
+
+/// The compiled tables, as bytes (a data file's contents).
+pub const TABLES: &[u8] = super::tables!("rust");
 
 /// Highlights, with tree-sitter-rust's capture names. A node takes the
 /// first pattern that captures it, so the specific patterns come first.
@@ -563,7 +599,7 @@ pub const HIGHLIGHTS: &str = r#"
 [
   "as" "async" "await" "break" "const" "continue" "dyn" "else" "enum" "extern" "fn" "for" "if"
   "impl" "in" "let" "loop" "macro_rules!" "match" "mod" "move" "pub" "ref" "return" "static"
-  "struct" "trait" "type" "unsafe" "use" "where" "while" "Self" "safe"
+  "struct" "trait" "type" "unsafe" "use" "where" "while" "Self" "safe" "union" "default" "auto" "raw"
 ] @keyword
 (crate) @keyword
 (super) @keyword
@@ -571,4 +607,27 @@ pub const HIGHLIGHTS: &str = r#"
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 ["," "." ":" "::" ";"] @punctuation.delimiter
+"#;
+
+/// Injections: doc comments (`///`, `//!`) as Markdown, all of a file's
+/// as one text.
+pub const INJECTIONS: &str = r#"
+((line_comment) @injection.content
+  (#match? @injection.content "^//[/!]")
+  (#not-match? @injection.content "^////")
+  (#offset! @injection.content 0 3 0 0)
+  (#set! injection.language "markdown")
+  (#set! injection.combined))
+"#;
+
+/// Locals: scopes, the names that parameters, `let`, closures, `for`
+/// and match arms bind, and the identifiers that use them.
+pub const LOCALS: &str = r#"
+[(block) (function_item) (closure_expression) (for_expression) (match_arm)] @local.scope
+(parameter pattern: (identifier) @local.definition)
+(closure_parameters (identifier) @local.definition)
+(let_declaration pattern: (identifier) @local.definition)
+(let_condition pattern: (identifier) @local.definition)
+(for_expression pattern: (identifier) @local.definition)
+(identifier) @local.reference
 "#;
