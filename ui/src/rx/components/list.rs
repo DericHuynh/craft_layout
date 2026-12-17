@@ -288,7 +288,10 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
             // now, so a search changes them in place.
             let rows = crate::rx::for_each(move |cx| 0..cx[shown].len()).row(move |section| {
                 let index = section.cx[section.item];
-                let mut group = crate::rx::column();
+                // A group to assistive technology, named by its title: its
+                // options are counted within it ("2 of 3" in Fruit).
+                let mut group = crate::rx::column().role(Role::Group)
+                    .aria_label_with(move |cx| cx[shown].get(index).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())));
                 group = group.child(crate::rx::show(move |cx| cx[shown].get(index).and_then(|s| s.title.clone())).then(move |title| {
                     div().look(title_look).child(crate::rx::text(move |cx| cx[title.item].clone())).into()
                 }));
@@ -297,6 +300,8 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                     let off = row.cx.reader(move |cx| disabled(crate::rx::outer(cx), &cx[item]));
                     let mut option = crate::rx::row().items_center().role(Role::Option)
                         .state(State::Selected, move |cx| cx[selected].as_ref() == Some(&cx[item]))
+                        // Focus stays on the listbox; the highlight is announced.
+                        .aria_active_descendant(move |cx| cx[selected].as_ref() == Some(&cx[item]))
                         .state(State::Disabled, off)
                         .look(&option_look.interactions())
                         .on(crate::rx::Click, move |cx, event| {

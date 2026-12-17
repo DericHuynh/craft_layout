@@ -130,6 +130,59 @@ fn an_active_descendant_is_declared_rather_than_read_back() {
     assert_eq!(node(&quiet, Role::Listbox).active_descendant, None);
 }
 
+/// A List, Table or Tree keeps focus on itself and moves a highlight: the
+/// highlighted row claims the active descendant, so the focused composite
+/// points at it and a screen reader announces each move.
+#[test]
+fn list_table_and_tree_announce_their_highlight() {
+    // The focused composite's active descendant, by name.
+    fn pointed(app: &Harness, row: Role) -> Option<String> {
+        let all = app.accessibility();
+        let focused = all.iter().find(|n| n.focused).expect("the composite has focus");
+        let at = focused.active_descendant?;
+        let claimant = all.iter().find(|n| n.id == at).expect("it points at a node");
+        assert_eq!(claimant.role, row);
+        assert_eq!(all.iter().filter(|n| n.is_active_descendant).count(), 1, "one claim at a time");
+        Some(if claimant.name.is_empty() { all.iter().filter(|n| n.parent == Some(claimant.id)).map(|n| n.name.clone()).collect::<Vec<_>>().join(" ") } else { claimant.name.clone() })
+    }
+    let mut list = Harness::rx(400.0, 400.0, |cx| rx::column().child(List::new(cx.input(None::<&'static str>)).items(["One", "Two", "Three"]).label(t("Rows")).id(Ids::Fruit)).into());
+    list.press(Key::Tab);
+    list.press(Key::Down);
+    list.press(Key::Down);
+    assert_eq!(pointed(&list, Role::Option).as_deref(), Some("Two"));
+
+    let mut tree = Harness::rx(400.0, 400.0, |cx| rx::column().child(Tree::new(cx.input(None::<&'static str>), |_| vec![TreeItem::new("a", t("Alpha")), TreeItem::new("b", t("Beta"))]).id(Ids::Fruit)).into());
+    tree.press(Key::Tab);
+    tree.press(Key::Down);
+    tree.press(Key::Down);
+    assert_eq!(pointed(&tree, Role::TreeItem).as_deref(), Some("Beta"));
+
+    let mut table = Harness::rx(600.0, 600.0, |cx| {
+        let data = cx.keyed::<u32, String>();
+        for (i, name) in ["alpha", "beta", "gamma"].into_iter().enumerate() { cx.insert(data, i as u32, String::from(name)); }
+        rx::column().child(rx::div().h(px(400.0)).w(px(600.0)).child(Table::new(data).label(t("Repos")).id(Ids::Fruit)
+            .column(|c| c.text(t("Name"), |_, s: &String| Text::data(s.clone())).width(px(200.0))))).into()
+    });
+    table.press(Key::Tab);
+    table.press(Key::Down);
+    table.press(Key::Down);
+    assert_eq!(pointed(&table, Role::Row).as_deref(), Some("beta"));
+}
+
+/// A List's titled sections are groups named by their titles, and each
+/// option is counted within its own section.
+#[test]
+fn list_sections_are_named_groups() {
+    let app = Harness::rx(400.0, 400.0, |cx| rx::column().child(List::new(cx.input(None::<&'static str>)).label(t("Food"))
+        .sections(|_| vec![ListSection::titled(t("Fruit"), ["Apple", "Pear"]), ListSection::titled(t("Bread"), ["Rye", "Spelt", "Wheat"])])).into());
+    let all = app.accessibility();
+    let groups: Vec<&A11yNode> = all.iter().filter(|n| n.role == Role::Group).collect();
+    assert_eq!(groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Fruit", "Bread"]);
+    let spelt = all.iter().find(|n| n.role == Role::Option && n.name == "Spelt").expect("an option");
+    assert_eq!(spelt.parent, Some(groups[1].id), "in its section's group");
+    assert_eq!((spelt.pos_in_set, spelt.size_of_set), (Some(2), Some(3)), "counted within Bread");
+}
+
 /// AccessKit's `Click` comes from a click listener, not from a role: a
 /// button nothing listens to offers nothing to activate.
 #[test]

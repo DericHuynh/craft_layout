@@ -206,6 +206,8 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                 let is_selected = row.cx.reader(move |cx| cx[selected].as_ref() == Some(&cx[entry].key));
                 let mut item = crate::rx::row().items_center().role(Role::TreeItem)
                     .state(State::Selected, is_selected)
+                    // Focus stays on the tree; the highlighted item is announced.
+                    .aria_active_descendant(is_selected)
                     .state(State::Expanded, move |cx| cx[entry].expanded)
                     .state(State::Disabled, move |cx| cx[entry].disabled)
                     .look(&option_look.interactions())

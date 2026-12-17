@@ -324,6 +324,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 let is_selected = { let k = k.clone(); row.cx.reader(move |cx| cx[selected].as_ref() == Some(&k)) };
                 let mut line = crate::rx::row().role(Role::Row).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
                     .state(State::Selected, is_selected.clone())
+                    // Focus stays on the table; the highlighted row is announced.
+                    .aria_active_descendant({ let is_selected = is_selected.clone(); move |cx| is_selected(cx) })
                     .when(State::Hover, move |s| s.bg(colors.list_hover))
                     .style_with(move |cx, s| if is_selected(cx) { s.bg(colors.accent) } else { s })
                     .on(crate::rx::Click, { let k = k.clone(); move |cx, event| {
