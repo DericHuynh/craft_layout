@@ -1,5 +1,12 @@
 //! A code editor: a text field for code, with syntax colors, numbered
 //! lines and a status line, after the kit's `Editor`.
+//!
+//! With the `syntax` feature, Rust, JSON, TOML and JavaScript are parsed by craft_syntax and
+//! kept parsed as the code is edited ([`LiveHighlight`](crate::highlight::LiveHighlight)):
+//! a keystroke reparses around itself and matches the highlight query
+//! again only on the chunks of the tree it made (the function typed in,
+//! and the few large nodes above it). Other languages, and builds without
+//! the feature, go through the tokenizer ([`crate::highlight::tokens`]).
 
 use super::{Binding, Bound, IntoBinding, IntoView, Labeled, Ui, View, div};
 use crate::a11y::Role;
@@ -27,6 +34,31 @@ fn highlighted_as(syntax: SyntaxTheme, language: Language, text: &str) -> Text {
         Some(colors) => crate::highlight::styled(language, text, &colors),
         None => Text::data(String::from(text)),
     }
+}
+
+/// What an editor keeps to highlight its code through edits: its parse,
+/// with the `syntax` feature.
+#[cfg(feature = "syntax")]
+pub(crate) type Live = core::cell::RefCell<Option<crate::highlight::LiveHighlight>>;
+#[cfg(not(feature = "syntax"))]
+pub(crate) type Live = ();
+
+/// `text` as an editor highlights it under `syntax`: Rust, JSON, TOML and JavaScript from its
+/// parse kept in `live` (made at the first call), with the `syntax`
+/// feature; every other language, and without the feature, as
+/// [`highlighted_as`].
+pub(crate) fn highlighted_live(live: &Live, syntax: SyntaxTheme, language: Language, text: &str) -> Text {
+    #[cfg(feature = "syntax")]
+    if let Some(colors) = syntax.colors() && crate::highlight::LiveHighlight::covers(language) {
+        let mut live = live.borrow_mut();
+        if live.is_none() { *live = crate::highlight::LiveHighlight::new(language, text); }
+        if let Some(h) = live.as_mut() {
+            let tokens = h.tokens(text);
+            return crate::highlight::styled_tokens(text, tokens.iter().cloned(), &colors);
+        }
+    }
+    let _ = live;
+    highlighted_as(syntax, language, text)
 }
 
 /// Where `caret` is in `text`: its line and column, from 1, the column
@@ -114,8 +146,10 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             // above, else the window's, followed as it changes), as
             // Markdown's code blocks are.
             let provided = crate::env::EnvKey::subtree(&CodeHighlighting, cx);
+            // The parse kept through edits (Rust, JSON, TOML, JavaScript; `syntax`).
+            let live: alloc::rc::Rc<Live> = alloc::rc::Rc::new(Default::default());
             let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
-                .highlight_with(move |cx, text| highlighted_as(provided.unwrap_or_else(|| crate::env::get(cx, CodeHighlighting)), language, text))
+                .highlight_with(move |cx, text| highlighted_live(&live, provided.unwrap_or_else(|| crate::env::get(cx, CodeHighlighting)), language, text))
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
             if let Some(f) = read_only { field = field.read_only_with(f); }
             if let Some(row) = scroll_row { field = field.scroll_row(row); }
@@ -156,6 +190,66 @@ mod tests {
         assert_eq!(line_column("ab\ncd", 5), (2, 3));
         assert_eq!(line_column("é😀x", "é😀".len()), (1, 3));
         assert_eq!(line_column("ab", 99), (1, 3), "past the end is the end");
+    }
+
+    /// Rust source of `n` functions.
+    #[cfg(feature = "syntax")]
+    fn functions(n: usize) -> String {
+        let mut s = String::from("//! Functions.\n\n");
+        for i in 0..n {
+            s.push_str(&alloc::format!("/// Number {i}.\npub fn f{i}(x: u32) -> Option<String> {{\n    let v = vec![1, 2, {i}];\n    if x > {i} {{ return Some(format!(\"{{}}\", v.len())); }}\n    None\n}}\n\n"));
+        }
+        s
+    }
+
+    /// The editor's highlighting of Rust is craft_syntax's: a keystroke in
+    /// one function matches again only the chunks over it (its function's
+    /// and the few large nodes above), and the colors are a fresh parse's.
+    /// (Keystrokes that leave a syntax error can match a few more: error
+    /// recovery reshapes the nodes around the error.)
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn a_keystroke_in_one_function_highlights_only_its_chunks_again() {
+        let live: Live = Default::default();
+        let mut text = functions(40);
+        let theme = SyntaxTheme::Pinned(SyntaxColors::app());
+        let first = highlighted_live(&live, theme, Language::Rust, &text);
+        assert_eq!(first.words(), text);
+        let all = live.borrow_mut().as_mut().unwrap().take_matched();
+        assert!(all > 40, "every chunk at first: {all}");
+        // Typing a longer name for f17's `v`: each keystroke leaves the
+        // source valid.
+        for (k, key) in "alues".chars().enumerate() {
+            let at = text.find("pub fn f17(").unwrap();
+            let at = at + text[at..].find("let v").unwrap() + "let v".len() + k;
+            text.insert(at, key);
+            let shown = highlighted_live(&live, theme, Language::Rust, &text);
+            assert_eq!(shown.words(), text);
+            let matched = live.borrow_mut().as_mut().unwrap().take_matched();
+            assert!((1..=3).contains(&matched), "keystroke {k}: {matched} chunks matched again");
+            // The same tokens as a parse from scratch.
+            let fresh = crate::highlight::LiveHighlight::new(Language::Rust, &text).unwrap().tokens(&text);
+            assert_eq!(*live.borrow_mut().as_mut().unwrap().tokens(&text), *fresh);
+        }
+        // JSON too; Python is the tokenizer's.
+        let json: Live = Default::default();
+        let t = highlighted_live(&json, theme, Language::Json, "{\"a\": [1, true]}");
+        assert_eq!(t.words(), "{\"a\": [1, true]}");
+        assert!(json.borrow().is_some());
+        // TOML and JavaScript too, the same tokens as a fresh parse after an edit.
+        for (language, start, edited) in [(Language::Toml, "[a]\nb = 1\n", "[a]\nb = 12\n"), (Language::JavaScript, "function f(x) { return x + 1; }\n", "function f(x) { return x + 21; }\n")] {
+            let kept: Live = Default::default();
+            let _ = highlighted_live(&kept, theme, language, start);
+            assert!(kept.borrow().is_some(), "{language:?} is kept parsed");
+            let t = highlighted_live(&kept, theme, language, edited);
+            assert_eq!(t.words(), edited);
+            let fresh = crate::highlight::LiveHighlight::new(language, edited).unwrap().tokens(edited);
+            assert_eq!(*kept.borrow_mut().as_mut().unwrap().tokens(edited), *fresh);
+            assert!(!fresh.is_empty(), "{language:?} has colors");
+        }
+        let py: Live = Default::default();
+        let _ = highlighted_live(&py, theme, Language::Python, "def f(): pass");
+        assert!(py.borrow().is_none());
     }
 
     #[test]

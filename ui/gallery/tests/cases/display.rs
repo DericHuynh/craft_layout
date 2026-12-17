@@ -707,3 +707,68 @@ mod markdown {
         ]);
     }
 }
+
+mod diff_view {
+    use super::*;
+
+    /// Unified, then side by side
+    #[test]
+    fn unified_then_side_by_side() {
+        play(Story::DiffView, [
+            vec![
+                see("Unified: each side's line number, then the code").check(C::shows("Old line")).check(C::shows("New line")).check(C::shows("Changes: 2")),
+                s("click:Side by side", "Side by side: the before text on the left").check(C::selected("Side by side")).check(C::shows("Before")),
+            ],
+            code_says(&["DiffMode::SideBySide", ".structural(true)"]),
+        ].concat());
+    }
+
+    /// From change to change by key
+    #[test]
+    fn from_change_to_change_by_key() {
+        play(Story::DiffView, vec![
+            s("click:Old line", "Into the diff").check(C::focused("@Changes")),
+            s("key:n", "The next change").check(C::shows("Change 1 of 2")),
+            s("key:F7", "F7 too").check(C::shows("Change 2 of 2")),
+            s("key:shift-F7", "Shift+F7 goes back").check(C::shows("Change 1 of 2")),
+        ]);
+    }
+
+    /// A folded stretch opens
+    #[test]
+    fn a_folded_stretch_opens() {
+        play(Story::DiffView, vec![
+            s("click:JSON change", "The JSON change: its last lines folded").check(C::shows("Show 6 unchanged lines")),
+            s("click:Show 6 unchanged lines", "Open the fold").check(C::contains("#Ids::Subject", "aarch64-apple-ios")),
+        ]);
+    }
+
+    /// Live editing diffs as you type
+    #[test]
+    fn live_editing_diffs_as_you_type() {
+        play(Story::DiffView, [
+            vec![
+                s("click:JSON change", "The JSON change"),
+                s("click:#Arg::LiveEdit", "Edit the after text").check(C::checked("#Arg::LiveEdit", true)),
+                s("click:@After", "Into the editor"),
+                s("key:ctrl-End", "To its end"),
+                s("type:\n", "A new last line").check(C::shows("Changes: 5")),
+            ],
+            code_says(&[".live(true)"]),
+        ].concat());
+    }
+
+    /// Colors by another language, and the line diff alone
+    #[test]
+    fn colors_by_another_language_and_the_line_diff_alone() {
+        play(Story::DiffView, [
+            vec![
+                s("click:JSON", "Color it as JSON").check(C::selected("JSON")),
+                s("click:Plain text", "No colors").check(C::selected("Plain text")),
+                s("click:Rust", "As Rust again").check(C::selected("Rust")),
+                s("click:#Arg::Structural", "By lines, not syntax").check(C::checked("#Arg::Structural", false)).check(C::shows("Changes: 2")),
+            ],
+            code_says(&[".language(Language::Rust)"]),
+        ].concat());
+    }
+}

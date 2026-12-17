@@ -97,7 +97,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selecti
         let from = order.since;
         log.begin(from);
         let per_key = order.catch_up_or(cx, self.ranks, |sorted, key, old, new| {
-            log.ops.extend(place(sorted, key, old, new));
+            log.extend(place(sorted, key, old, new));
         }, Some(|last: &BTreeMap<K, S>| last.iter().map(|(k, s)| (s.clone(), k.clone())).collect::<Ranked<_>>()), defer);
         let len = order.state.len();
         log.end(order.since, per_key, len);
@@ -203,14 +203,9 @@ impl<K: Ord + Clone + 'static, C: Clone + 'static, St: Default> Tally<K, C, St> 
 }
 
 /// A change to a list's order by place, as a windowed list replays it on
-/// its rows' heights: the key at a place went out, or a key came in at
-/// one (each place in the order as it is just then).
+/// its rows' heights (craft_planes' shared shape).
 #[doc(hidden)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Splice<K> {
-    Out(usize),
-    In(usize, K),
-}
+pub use craft_planes::Splice;
 
 /// `key`'s entry in `sorted` moved from rank `old` to rank `new` (either
 /// none): the splices that does.
@@ -230,38 +225,8 @@ fn place<S: Ord + Clone, K: Ord + Clone>(sorted: &mut Ranked<(S, K)>, key: &K, o
     out.into_iter().chain(put)
 }
 
-/// The splices of an order's last catch-ups, to replay from any count
-/// they started at: none past a catch-up that built the order whole, nor
-/// more than a share of the order (a reader that far behind builds its
-/// rows again).
-struct Log<T> {
-    /// Each catch-up's count before it, and its first op.
-    marks: Vec<(u64, usize)>,
-    ops: Vec<T>,
-    /// The count after the last.
-    to: u64,
-}
-
-impl<T: Clone> Log<T> {
-    fn new() -> Self { Log { marks: Vec::new(), ops: Vec::new(), to: 0 } }
-    /// A catch-up from count `from`.
-    fn begin(&mut self, from: u64) {
-        if self.to != from { self.marks.clear(); self.ops.clear(); }
-        self.marks.push((from, self.ops.len()));
-    }
-    /// It ended at count `to`, per key or not, the order `len` long.
-    fn end(&mut self, to: u64, per_key: bool, len: usize) {
-        if !per_key || self.ops.len() > 64 + len / 4 { self.marks.clear(); self.ops.clear(); }
-        if let Some(&(from, at)) = self.marks.last() && from == to && at == self.ops.len() { self.marks.pop(); }
-        self.to = to;
-    }
-    /// The ops since count `since`: none when not kept.
-    fn since(&self, since: u64) -> Option<Vec<T>> {
-        if since == self.to { return Some(Vec::new()); }
-        let &(_, at) = self.marks.iter().find(|(from, _)| *from == since)?;
-        Some(self.ops[at..].to_vec())
-    }
-}
+/// The splices of an order's last catch-ups (craft_planes' `SpliceLog`).
+type Log<T> = craft_planes::SpliceLog<T>;
 
 /// A collection's entries in groups ([`Ui::group_by`]): each group's
 /// entries in the source's order, the groups in their own. A group is
@@ -281,11 +246,11 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
         log.begin(tally.since);
         let per_key = tally.catch_up_or(cx, self.of, |groups, key, old, new| {
             if let Some((g, r)) = old && let Some(set) = groups.get_mut(g) {
-                log.ops.extend(place(set, key, Some(r), None).map(|op| (g.clone(), op)));
+                log.extend(place(set, key, Some(r), None).map(|op| (g.clone(), op)));
                 if set.is_empty() { groups.remove(g); }
             }
             if let Some((g, r)) = new {
-                log.ops.extend(place(groups.entry(g.clone()).or_default(), key, None, Some(r)).map(|op| (g.clone(), op)));
+                log.extend(place(groups.entry(g.clone()).or_default(), key, None, Some(r)).map(|op| (g.clone(), op)));
             }
         }, None::<fn(&BTreeMap<K, (G, R)>) -> BTreeMap<G, Ranked<(R, K)>>>, false);
         let len = tally.last.len();
@@ -380,52 +345,21 @@ pub trait Shown<'b, K, V> {
 }
 
 /// What a delta region reads of a list kept per changed key: which keys
-/// changed since a count, and where a key now stands (the shown key after
-/// it).
+/// changed since a count, and where a key now stands. craft_planes'
+/// [`Order`](craft_planes::Order) in this view's context: implement that
+/// one (for `Brand<'b>`); every implementation is one of these.
 #[doc(hidden)]
-pub trait Order<'b, K> {
-    /// The change count now, following every change (for a rule).
-    fn stamp(&self, cx: &Ctx<'b>) -> u64;
-    /// The keys changed since count `since` (`None`: not known, read
-    /// all) and the count now.
-    fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64);
-    /// Where `key` stands: `None` when not shown, else the shown key after
-    /// it (`None` when last).
-    fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>>;
-    /// The shown keys, in order.
-    fn keys(&self, cx: &Ctx<'b>) -> Vec<K>;
-    /// Whether none is shown.
-    fn is_empty(&self, cx: &Ctx<'b>) -> bool;
-    /// `keys`, all shown, put in order.
-    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>);
-    /// The source collection's change count now, following every change
-    /// to it (for a rule): a region keeping rows whose keys left learns
-    /// when a key leaves the source too.
-    fn source_stamp(&self, cx: &Ctx<'b>) -> u64;
-    /// The source's keys changed since count `since` (`None`: not known)
-    /// and its count now.
-    fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64);
-    /// Whether the source holds `key`.
-    fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool;
-    /// How many keys show.
-    fn len(&self, cx: &Ctx<'b>) -> usize;
-    /// The shown keys at places `a..b`.
-    fn keys_at(&self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K>;
-    /// Where `key` shows, from 0: O(log n).
-    fn place(&self, cx: &Ctx<'b>, key: &K) -> Option<usize>;
-    /// The order's changes by place since count `since` (`None`: not
-    /// kept, read it whole), and the count now: the count is `stamp`'s.
-    fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64);
-}
+pub trait Order<'b, K>: craft_planes::Order<K, Brand<'b>> {}
+impl<'b, K, T: craft_planes::Order<K, Brand<'b>> + ?Sized> Order<'b, K> for T {}
 
-impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Order<'b, K> for &'s Selection<'s, K, V, S> {
+impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> craft_planes::Order<K, Brand<'b>> for &'s Selection<'s, K, V, S> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.ranks, u64::MAX).1 }
     fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
         self.catch_up(cx, true);
         cx.changed_since(self.ranks, since)
     }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
-        let i = Order::place(self, cx, key)?;
+        let i = craft_planes::Order::place(self, cx, key)?;
         Some(self.sorted(cx, |s| s.nth(i + 1).map(|(_, k)| k.clone())))
     }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { Selection::keys(self, cx) }
@@ -445,11 +379,11 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>
     fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64) {
         self.catch_up(cx, false);
         let log = self.log.borrow();
-        (log.since(since), log.to)
+        (log.since(since), log.to())
     }
 }
 
-impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> Order<'b, K> for Group<'b, K, V, G, R> {
+impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> craft_planes::Order<K, Brand<'b>> for Group<'b, K, V, G, R> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.groups.of, u64::MAX).1 }
     fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
         self.groups.read(cx, |_| ());
@@ -480,7 +414,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
     fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64) {
         self.groups.read(cx, |_| ());
         let log = self.groups.log.borrow();
-        (log.since(since).map(|ops| ops.into_iter().filter(|(g, _)| *g == self.group).map(|(_, op)| op).collect()), log.to)
+        (log.since(since).map(|ops| ops.into_iter().filter(|(g, _)| *g == self.group).map(|(_, op)| op).collect()), log.to())
     }
 }
 

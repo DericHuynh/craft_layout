@@ -84,10 +84,14 @@ mod ranked;
 pub use ranked::Ranked;
 mod members;
 pub use members::{Members, MemberSet, KeySet};
+mod pset;
+pub use pset::PersistentSet;
+mod splice;
+pub use splice::{Splice, SpliceLog, Order, apply_splices};
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
 #[cfg(feature = "std")]
-pub use par::Pool;
+pub use par::{Pool, Part, Spawner};
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use par::__parallel_runs;
@@ -3323,7 +3327,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             match index.get(key) {
                 Some(s) => (s, false),
                 None => {
-                    let s = if fam.transient && !fam.free.is_empty() { self.reuse_member::<K, V>(f, key) } else { None };
+                    // A transient family's members nothing reads, or a
+                    // family's forgotten ones (`forget`): reused.
+                    let s = if !fam.free.is_empty() { self.reuse_member::<K, V>(f, key) } else { None };
                     let fam = &mut self.g().fams[f as usize];
                     let s = match s {
                         Some(s) => s,
@@ -3348,6 +3354,43 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Drops `key`'s member of family `h` when nothing reads it: its value
+    /// goes, it stops reading its sources, and its slot is taken by a key
+    /// read later. Whether it went (`false`: no member of `key`, or a rule
+    /// reads it, as a rule that read it last run does until it runs
+    /// again).
+    ///
+    /// For families keyed by what comes and goes (a parse's node ids, a
+    /// document's lines): a key that will not be asked again need not keep
+    /// its member. Read again, a forgotten key's member is made afresh.
+    pub fn forget<K: Ord + Clone, V: PartialEq, H: Under<B>>(&mut self, h: Family<K, V, H>, key: &K) -> bool {
+        let f = fam_of(h.of(self));
+        let g = self.g.get_mut();
+        let fam = &g.fams[f as usize];
+        // SAFETY: a family's column begins with its keys and values
+        // (`repr(C)`), whatever its task's type: `MemberCol<K, V>`.
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
+        // SAFETY: no rule runs (`&mut self`): nothing else holds the index.
+        let index = unsafe { &mut *col.space.index.get() };
+        let Some(s) = index.get(key) else { return false };
+        if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) || fam.proxy != NO_PROXY { return false; }
+        let x = id(f, s);
+        let mut k = 0;
+        while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
+        let fam = &mut g.fams[f as usize];
+        let w = &mut fam.sources[s as usize];
+        if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
+        *w = NONE;
+        // SAFETY: a present slot holds its value; its key stays in the slot
+        // (dropped when the slot is reused or the family goes).
+        if fam.marks.get(PRESENT, s) { unsafe { (*col.vals.at(s)).assume_init_drop() } }
+        index.remove(key);
+        let (b, bit) = fam.marks.block(s);
+        for p in b.iter_mut() { *p &= !bit; }
+        fam.free.push(s);
+        true
+    }
+
     /// A freed member of transient family `f` nothing reads, made blank:
     /// cut from its sources, its value and key dropped (the key taken off
     /// the index). Those read again since are passed over.
@@ -3372,7 +3415,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             unsafe {
                 if fam.marks.get(PRESENT, s) { (*col.vals.at(s)).assume_init_drop() }
                 let index = &mut *col.space.index.get();
-                index.remove(&*col.space.keys.at(s));
+                // A forgotten member's key is off the index already, and may
+                // be another slot's since.
+                if index.get(&*col.space.keys.at(s)) == Some(s) { index.remove(&*col.space.keys.at(s)); }
                 core::ptr::drop_in_place(col.space.keys.at(s));
                 col.space.keys.put(s, key.clone());
                 index.get_or_insert(key.clone(), || s);

@@ -101,3 +101,36 @@ fn changed_nodes_as_members() {
         assert!(!cx[ask]);
     });
 }
+
+/// Members of chunks an edit replaced are dropped once the spans no
+/// longer read them: after many edits the family holds about the live
+/// chunks, not every chunk ever made.
+#[test]
+fn members_of_gone_chunks_are_dropped() {
+    craft_planes::root(|cx| {
+        let text = functions(30);
+        let syntax = Syntax::new(cx, rust::language(), rust::HIGHLIGHTS, text.clone()).unwrap();
+        let _ = cx[syntax.spans()].clone();
+        let live = |s: &Syntax| { let d = s.document(); s.highlighter().chunks(d.tree()).len() };
+        let mut rng = Rng::new(3);
+        let mut last = live(&syntax);
+        for _ in 0..300 {
+            // A space after a `;` or a newline: the code stays valid.
+            let spots: Vec<usize> = syntax.document().text().match_indices([';', '\n']).map(|(i, _)| i + 1).collect();
+            let at = spots[rng.below(spots.len())];
+            syntax.edit(cx, at..at, " ");
+            let _ = cx[syntax.spans()].clone();
+            // At most the chunks of this tree and the last one's.
+            assert!(syntax.kept() <= live(&syntax) + last, "kept {} for {} live chunks", syntax.kept(), live(&syntax));
+            last = live(&syntax);
+        }
+        // An edit after the spans ran on this tree: what they no longer
+        // read goes (a reparse makes a new root and the containers above
+        // the edit, read until the spans run again).
+        syntax.edit(cx, 0..0, " ");
+        let _ = cx[syntax.spans()].clone();
+        syntax.edit(cx, 0..1, "");
+        let _ = cx[syntax.spans()].clone();
+        assert!(syntax.kept() <= live(&syntax) + 4, "kept {} for {} live chunks", syntax.kept(), live(&syntax));
+    });
+}

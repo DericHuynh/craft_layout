@@ -16,7 +16,7 @@ default = ["std", "font-inter"]
 # (`WebApp::check_frames`) and layout split over threads.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std"]
+std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std", "craft_syntax?/std"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
@@ -32,6 +32,15 @@ compact = ["craft_planes/compact"]
 # (built without std). The module is then built with the `wasm-bindgen`
 # CLI, at the version in Cargo.lock.
 bindgen = ["dep:wasm-bindgen"]
+# Code highlighting by craft_syntax (`../syntax`): `CodeEditor` parses
+# Rust and JSON and, as the code is edited, highlights again only the
+# chunks of the tree an edit made (`highlight::LiveHighlight`). Without it,
+# every language goes through the tokenizer (`highlight::tokens`). With
+# `diff` too, `DiffView` diffs by syntax tree.
+syntax = ["dep:craft_syntax", "craft_diff?/syntax"]
+# `DiffView` (`rx::components::diff_view`): a diff of two texts on
+# craft_diff (`../diff`), kept through edits.
+diff = ["dep:craft_diff"]
 # Tailwind's names (`p_4`, `rounded_lg`, `items_center`) over the style
 # core (`padding(Sides::ALL, space(4.0))`), as `style::tailwind`'s traits.
 tailwind = []
@@ -51,6 +60,10 @@ craft_flat = { path = "../flat" }
 # (`scene/README.md`): craft_ui's style and layout (`ARCHITECTURE.md`).
 craft_scene = { path = "scene" }
 craft_space = { path = "../space", default-features = false }
+# Parsing for highlighting (feature `syntax`).
+craft_syntax = { path = "../syntax", default-features = false, optional = true }
+# Diffs (feature `diff`).
+craft_diff = { path = "../diff", default-features = false, optional = true }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.
 craft_macros = { path = "../reactive/macros" }
 slotmap = { version = "1.0", default-features = false }
@@ -80,7 +93,7 @@ fixed_decimal = { version = "0.7", features = ["ryu"] }
 [dev-dependencies]
 # The tests and examples write Tailwind's names; the accessibility tests
 # read the tree as AccessKit's platform adapters do.
-craft_ui = { path = ".", features = ["tailwind", "accesskit"] }
+craft_ui = { path = ".", features = ["tailwind", "accesskit", "syntax", "diff"] }
 accesskit_consumer = "0.39"
 # Compile-error snapshots: a mistake in a view names itself (`tests/errors`).
 trybuild = "1.0.115"

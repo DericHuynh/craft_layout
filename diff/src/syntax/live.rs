@@ -33,7 +33,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
-use craft_planes::{Cx, Input, Members};
+use craft_planes::{Brand, Cx, Dynamic, Input, Local, Members, Outlives, Under};
 use craft_syntax::{Document, Language};
 
 /// The sets kept: changed and moved tokens, changed lines, per side.
@@ -41,32 +41,33 @@ const SETS: usize = 6;
 
 /// Two documents, their line diff and their structural diff, kept through
 /// edits (see the module docs).
-pub struct LiveSyntax {
+pub struct LiveSyntax<B: Brand = Dynamic> {
     /// The line diff, its documents and its sets.
-    pub lines: LiveDiff,
+    pub lines: LiveDiff<B>,
     docs: [Document; 2],
     starts: [Vec<usize>; 2],
     matcher: Matcher,
     structure: Structure,
-    inputs: [Input<LineSet>; SETS],
+    inputs: [Input<LineSet, B>; SETS],
     sets: [LineSet; SETS],
     keys: [Vec<u64>; SETS],
     /// Tokens (node ids) that truly changed, per side.
-    pub changed: [Members<u64, LineSet>; 2],
+    pub changed: [Members<u64, LineSet, B>; 2],
     /// Tokens (node ids) that moved, per side.
-    pub moved: [Members<u64, LineSet>; 2],
+    pub moved: [Members<u64, LineSet, B>; 2],
     /// Lines (keys) holding a token that truly changed, per side.
-    pub changed_lines: [Members<u64, LineSet>; 2],
+    pub changed_lines: [Members<u64, LineSet, B>; 2],
 }
 
-impl LiveSyntax {
-    /// Parses and diffs two texts, and puts the answers in `cx`.
-    pub fn new(cx: &mut Cx, lang: Arc<Language>, before: &str, after: &str) -> Self {
+impl<B: Brand + Under<B>> LiveSyntax<B> where u64: Outlives<B>, String: Outlives<B>, LineSet: Outlives<B> {
+    /// Parses and diffs two texts, and puts the answers in `cx` (of any
+    /// brand: a UI's context, whose rows read the answers).
+    pub fn new(cx: &mut Cx<Local, B>, lang: Arc<Language>, before: &str, after: &str) -> Self {
         let lines = LiveDiff::new(cx, before.as_bytes(), after.as_bytes());
         let docs = [Document::parse(lang.clone(), String::from(before)), Document::parse(lang, String::from(after))];
         let starts = [line_starts(before.as_bytes()), line_starts(after.as_bytes())];
-        let inputs: [Input<LineSet>; SETS] = core::array::from_fn(|_| cx.input(LineSet::new()));
-        let member = |cx: &mut Cx, i: usize| { let input = inputs[i]; cx.members(move |cx| cx[input].clone()) };
+        let inputs: [Input<LineSet, B>; SETS] = core::array::from_fn(|_| cx.input(LineSet::new()));
+        let member = |cx: &mut Cx<Local, B>, i: usize| cx.members_of(inputs[i]);
         let changed = [member(cx, 0), member(cx, 1)];
         let moved = [member(cx, 2), member(cx, 3)];
         let changed_lines = [member(cx, 4), member(cx, 5)];
@@ -85,7 +86,7 @@ impl LiveSyntax {
 
     /// Replaces bytes `range` of `side` by `with` (on char boundaries),
     /// and updates both diffs and the sets in one transaction.
-    pub fn edit(&mut self, cx: &mut Cx, side: Side, range: Range<usize>, with: &str) {
+    pub fn edit(&mut self, cx: &mut Cx<Local, B>, side: Side, range: Range<usize>, with: &str) {
         let s = side as usize;
         let text = self.docs[s].text();
         let starts = &self.starts[s];
@@ -114,7 +115,7 @@ impl LiveSyntax {
 
     /// The structural diff again (the matcher reusing what stands), and
     /// the sets by their differences.
-    fn update(&mut self, cx: &mut Cx) {
+    fn update(&mut self, cx: &mut Cx<Local, B>) {
         let sides: [SideText<'_>; 2] = core::array::from_fn(|s| SideText { text: self.docs[s].text(), tree: self.docs[s].tree(), starts: &self.starts[s] });
         let hunks = self.lines.engine().hunks();
         self.structure = self.matcher.diff(sides, &hunks);
@@ -130,7 +131,7 @@ impl LiveSyntax {
                 for r in m.changed() {
                     for l in line_of(r.start)..=line_of(r.end - 1) {
                         let Some(k) = engine.order(side).key_at(l) else { continue };
-                        if engine.changed(side).contains(k) { keys[4 + s].push(k); }
+                        if engine.changed(side).contains(&k) { keys[4 + s].push(k); }
                     }
                 }
             }
@@ -145,8 +146,8 @@ impl LiveSyntax {
             while a < old.len() || b < new.len() {
                 match (old.get(a), new.get(b)) {
                     (Some(x), Some(y)) if x == y => { a += 1; b += 1; }
-                    (Some(x), Some(y)) if x < y => { self.sets[i].remove(*x); a += 1; }
-                    (Some(x), None) => { self.sets[i].remove(*x); a += 1; }
+                    (Some(x), Some(y)) if x < y => { self.sets[i].remove(x); a += 1; }
+                    (Some(x), None) => { self.sets[i].remove(x); a += 1; }
                     (_, Some(y)) => { self.sets[i].insert(*y); b += 1; }
                     (None, None) => unreachable!(),
                 }

@@ -403,6 +403,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Carousel => &["kit::carousel::*"],
         Markdown => &["kit::markdown::*"],
         CodeEditor => &["kit::code_editor::*", "textarea::*"],
+        DiffView => &["kit::diff_view::*"],
         Chart => &["kit::chart::*", "kit::chart_more::*"],
         Card => &["kit::display::a_card_*"],
         AspectRatio => &["kit::display::an_aspect_ratio_*", "kit::display::a_contained_child_*"],

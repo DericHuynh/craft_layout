@@ -134,7 +134,7 @@ fn rows_rerun_only_where_membership_flips() {
                 live.splice(cx, Side::After, at, out, &refs);
                 let now: Vec<(bool, bool)> = rows.iter().map(|&h| cx[h]).collect();
                 for r in 0..keys.len() {
-                    let want = (live.engine().changed(Side::Before).contains(keys[r]), live.engine().moved().contains(keys[r]));
+                    let want = (live.engine().changed(Side::Before).contains(&keys[r]), live.engine().moved().contains(&keys[r]));
                     assert_eq!(now[r], want, "seed {seed} step {step} row {r}");
                     let ran = runs[r].get() != before_runs[r];
                     assert_eq!(ran, now[r] != was[r], "seed {seed} step {step} row {r}: reran only if its answer flipped");

@@ -100,7 +100,7 @@ fn line_set_is_a_btree_set_and_compares_by_shape() {
         let mut versions = Vec::new();
         for _ in 0..200 {
             let k = rng.below(64);
-            if rng.chance(55) { assert_eq!(set.insert(k), model.insert(k)); } else { assert_eq!(set.remove(k), model.remove(&k)); }
+            if rng.chance(55) { assert_eq!(set.insert(k), model.insert(k)); } else { assert_eq!(set.remove(&k), model.remove(&k)); }
             versions.push((set.clone(), model.clone()));
         }
         assert_eq!(set.iter().copied().collect::<Vec<_>>(), model.iter().copied().collect::<Vec<_>>());

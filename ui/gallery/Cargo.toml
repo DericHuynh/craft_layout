@@ -22,7 +22,7 @@ component-tests = []
 gpu = ["dep:craft_ui_gpu"]
 
 [dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "bindgen", "tailwind"] }
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "bindgen", "tailwind", "syntax", "diff"] }
 craft_ui_gpu = { path = "../gpu", optional = true }
 # Float rounding without `std`.
 libm = "0.2"
@@ -32,7 +32,7 @@ libm = "0.2"
 dlmalloc = { version = "0.2", features = ["global"] }
 
 [dev-dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "std", "tailwind"] }
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "std", "tailwind", "syntax", "diff"] }
 
 [profile.release]
 # Debug sections only: wasm-bindgen reads the target_features section.

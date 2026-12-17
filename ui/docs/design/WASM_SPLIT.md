@@ -543,6 +543,56 @@ does the same. Compile the primary while fetching, then compile chunks in parall
    - **Offline:** after the idle prefetch, go offline and visit every page.
 5. **A size budget** in CI on the primary's brotli size and on each chunk, using the twiggy grouping (`agg.py`).
 
+### 3.11 Splitting along the domain model: pure kernels
+
+The split points in §3.2 come from the UI (a page, a story, a component). Many of the expensive parts
+are not UI at all: they are pure functions over craft_planes data, such as parsing, diffing, highlighting,
+text shaping and search. Splitting can follow that domain model in two tiers.
+
+**Tier A: the planes graph picks the partition (same module, same memory).**
+- Each family, rule and component is a node in the planes dependency graph. The partition tool reads that
+  graph (exported by a build feature) instead of guessing from the call graph. A rule and the functions it
+  alone reaches move into the chunk of the page that first reads it.
+- A rule whose chunk has not loaded yet returns `Pending`, the same value an async load returns (§3.2,
+  COLLECTIONS.md Phase 6). Nothing new for components: a pending rule already renders a placeholder.
+- This is Binaryen `--multi-split` with a better partition. It shares the main memory and allocator, so it
+  only works within one build: chunks are not reusable across builds.
+
+**Tier B: pure kernels as standalone wasm modules (own memory, versioned ABI).**
+- A kernel is a crate with no UI dependency, no globals and no allocator shared with the app. It exports
+  one entry point that takes bytes and returns bytes:
+  `fn call(op: u32, input: &[u8]) -> Vec<u8>`, with input and output in a fixed, versioned encoding.
+- Because it shares nothing with the app, a kernel is its own `cdylib`, built once and hashed by its own
+  source. It is reused across app builds until the kernel itself changes: the CDN and the service worker
+  keep it while the app updates around it (§3.7).
+- It is isolated: a kernel can't corrupt the app's heap, and it can run in a Web Worker with no change.
+  That gives real parallelism on the web for craft_syntax's parallel parse.
+- On native, the same kernel is an ordinary function call. The ABI only exists on the web.
+- The cost is copying input and output. That suits coarse operations (parse a file, diff two texts,
+  shape a paragraph), not per-node calls. Incremental work keeps its state inside the kernel's memory
+  between calls, addressed by a handle, so a keystroke sends only the edit.
+
+**First kernels.**
+- **craft_syntax:** parse, reparse after an edit, query. Grammar tables are data chunks (§3.5) that the
+  kernel loads; each language is its own table, so `langs::by_name` no longer links all of them into the
+  app (the integration grew the main module by 1.9 MB, mostly for this).
+- **craft_diff:** line diff, structural diff (which calls the syntax kernel through the app, not
+  directly, so each stays independent).
+
+**Declaring an op.** One macro per operation keeps the three faces in step:
+```rust
+#[op(kernel = "syntax", version = 1)]
+pub fn reparse(tree: TreeHandle, edit: Edit) -> Changes { .. }
+```
+- Native: a plain function.
+- Web, in the app: a stub that encodes the arguments, calls the kernel (inline or in a worker) and
+  returns a `Pending` rule value until the reply arrives as an input event (PLATFORM.md §2).
+- Web, in the kernel: the decoder and dispatch entry.
+- The ABI version is in the kernel's manifest entry. A mismatch is the same build-id error as §3.6.
+
+**What stays out.** Anything that reads families directly, renders, or needs the app's allocator stays in
+Tier A. A kernel receives values, never handles into the app's graph.
+
 ---
 
 ## 4. Phased plan, smallest first
@@ -577,7 +627,7 @@ does the same. Compile the primary while fetching, then compile chunks in parall
 - Restructure `Spec.parts`, `Page::view` and the `StoryMsg` tables so the primary holds only metadata.
 - Signature-based chunk dedup and merge heuristics; prefetch on hover.
 
-**Phase 5: libraries.** craft_syntax engine (code) plus grammars (data), craft_diff, and ICU for non-default locales
+**Phase 5: libraries, as pure kernels (§3.11).** First the `#[op]` macro and the bytes-in/bytes-out ABI, then craft_syntax engine (code) plus grammars (data), craft_diff, and ICU for non-default locales
 if it is measurably worth it.
 
 **Phase 6, optional and probably never:** profile-guided "startup set" splitting à la Emscripten. Any function not

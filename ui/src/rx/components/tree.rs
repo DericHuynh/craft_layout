@@ -12,10 +12,12 @@ use crate::a11y::{Role, State, Structure};
 use crate::events::{Key, Modifiers};
 use crate::looks::ListPart;
 use crate::rx::collection::{self, Behavior, DisabledBehavior, Escape, ItemPress, KeyOptions, KeyState, Keyed as KeyedItems, Mode, Paging, Picked, Pointer, Press, SelectionLogic, TreeDelegate, TreeMove, TreeOutline, Typeahead};
-use crate::rx::{Order, Splice, Sub, Text};
+use crate::rx::{Splice, Sub, Text};
 use super::SelectionValue;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
+#[allow(unused_imports)]
+use craft_planes::Order as _;
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -530,7 +532,7 @@ struct Shown<'b, K: 'static> {
     shown: crate::rx::Derived<'b, u64>,
 }
 
-impl<'b, K: Ord + Clone + 'static> Order<'b, K> for Shown<'b, K> {
+impl<'b, K: Ord + Clone + 'static> craft_planes::Order<K, crate::rx::Brand<'b>> for Shown<'b, K> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx[self.shown] }
     fn changed(&self, cx: &Ctx<'b>, _: u64) -> (Option<Vec<K>>, u64) { (None, cx[self.shown]) }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {

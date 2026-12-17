@@ -189,3 +189,54 @@ fn chains_followed() {
         assert_eq!(la.lock().unwrap().len(), 150 * (v as usize - 1) + 150);
     }
 }
+
+/// `fill` writes each part in place, in order, on several threads; a part
+/// left short panics and leaves the vector as it was.
+#[test]
+fn fill_writes_disjoint_parts_in_order() {
+    let pool = craft_planes::Pool::new(4);
+    let lengths = [3usize, 0, 1000, 7, 250];
+    let mut out: Vec<String> = vec!["head".to_string()];
+    pool.fill(&mut out, &lengths, |k, part| { for i in 0..lengths[k] { part.push(format!("{k}:{i}")); } assert_eq!(part.len(), part.capacity()); });
+    let want: Vec<String> = std::iter::once("head".to_string()).chain(lengths.iter().enumerate().flat_map(|(k, &n)| (0..n).map(move |i| format!("{k}:{i}")))).collect();
+    assert_eq!(out, want);
+    for threads in [1, 4] {
+        let pool = craft_planes::Pool::new(threads);
+        let mut v: Vec<String> = vec!["x".into()];
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.fill(&mut v, &[2, 3], |k, part| { part.push("a".into()); if k == 0 { part.push("b".into()); } })));
+        assert!(r.is_err(), "a short part panics");
+        assert_eq!(v, vec!["x".to_string()]);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.fill(&mut v, &[1], |_, part| { part.push("a".into()); part.push("b".into()); })));
+        assert!(r.is_err(), "pushing past a part panics");
+        assert_eq!(v, vec!["x".to_string()]);
+    }
+}
+
+/// `map_with` keeps one state per run and gives `map`'s answers; `scope`
+/// runs uneven tasks over disjoint parts of one slice.
+#[test]
+fn map_with_and_scope() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let pool = craft_planes::Pool::new(4);
+    let items: Vec<u64> = (0..10_000).collect();
+    let inits = AtomicUsize::new(0);
+    let got = pool.map_with(&items, 64, || { inits.fetch_add(1, Ordering::Relaxed); Vec::<u64>::new() }, |buf, &x| { buf.clear(); buf.push(x); buf[0] * 3 });
+    assert_eq!(got, items.iter().map(|x| x * 3).collect::<Vec<_>>());
+    assert!(inits.load(Ordering::Relaxed) <= 16, "a state per run, not per item");
+    let mut data = vec![0u32; 1000];
+    let sizes = [1usize, 600, 2, 397];
+    pool.scope(|s| {
+        let mut rest = &mut data[..];
+        for (k, &n) in sizes.iter().enumerate() {
+            let (part, tail) = std::mem::take(&mut rest).split_at_mut(n);
+            rest = tail;
+            s.spawn(move |s| {
+                let (a, b) = part.split_at_mut(n / 2);
+                s.spawn(move |_| for x in a { *x = k as u32 + 1; });
+                for x in b { *x = k as u32 + 1; }
+            });
+        }
+    });
+    let mut at = 0;
+    for (k, &n) in sizes.iter().enumerate() { assert!(data[at..at + n].iter().all(|&x| x == k as u32 + 1)); at += n; }
+}

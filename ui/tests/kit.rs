@@ -4617,3 +4617,168 @@ mod appearance_checks {
         assert!(Check::near("@Profile", Side::Left).holds(&app).is_err(), "neither side");
     }
 }
+
+mod diff_view {
+    //! The diff view (`DiffView`, on craft_diff): its rows, folds, roles
+    //! and keys, and what an edit of the after text runs again.
+    use super::*;
+    use craft_ui::highlight::Language;
+
+    /// `n` numbered lines of Rust, line `i` saying `i`.
+    fn source(n: usize) -> String {
+        (0..n).map(|i| format!("    let v{i} = {i};\n")).collect()
+    }
+
+    /// `text` with line `at` (from 0) replaced by `with`.
+    fn replace_line(text: &str, at: usize, with: &str) -> String {
+        text.lines().enumerate().map(|(i, l)| if i == at { format!("{with}\n") } else { format!("{l}\n") }).collect()
+    }
+
+    /// A diff of `before` and `after`, with buttons that write `edits` to
+    /// the after text in turn, and the count of its rows' code runs.
+    fn diff(before: String, after: String, edits: Vec<String>, build: impl for<'b> Fn(DiffView<'b>) -> DiffView<'b> + 'static) -> (Rc<Cell<usize>>, Harness) {
+        let runs = Rc::new(Cell::new(0usize));
+        let counted = runs.clone();
+        let app = Harness::rx(900.0, 700.0, move |cx| {
+            let (b, a) = (cx.input(before.clone()), cx.input(after.clone()));
+            let next = cx.input(0usize);
+            let edits = edits.clone();
+            column()
+                .child(Button::new(Text::untranslated("Edit")).id(Ids::D).on_click(move |cx| {
+                    if let Some(e) = edits.get(cx[next]) { cx[a] = e.clone(); cx[next] += 1; }
+                }))
+                .child(build(DiffView::new(b, a).count_runs(counted.clone()).rows(30)))
+                .into()
+        });
+        (runs, app)
+    }
+
+    /// The rows and their parts are a table: a row per line, the numbers
+    /// row headers, a changed line's code an insertion or a deletion.
+    #[test]
+    fn rows_are_a_table_with_line_numbers_as_row_headers() {
+        let before = source(40);
+        let after = replace_line(&before, 20, "    let v20 = 2000;");
+        let (_, app) = diff(before, after, vec![], |d| d);
+        assert_eq!(node(&app, Role::Table).name, "Changes");
+        assert!(nodes(&app, Role::RowHeader).iter().any(|n| n.name == "21"), "line 21 numbered: {:?}", nodes(&app, Role::RowHeader).iter().map(|n| n.name.clone()).collect::<Vec<_>>());
+        assert!(app.texts().iter().any(|t| t.starts_with("+ ") && t.contains("let v20 = 2000;")), "{:?}", app.texts());
+        assert_eq!(node(&app, Role::Insertion).description, "added");
+        assert_eq!(node(&app, Role::Deletion).description, "deleted");
+        // Three lines of context each way, the rest folded.
+        assert!(app.exists("Show 17 unchanged lines"), "{:?}", app.texts());
+        assert!(app.exists("Show 16 unchanged lines"));
+        assert!(app.exists("Changes: 1"));
+    }
+
+    /// A fold opens to the lines it hid.
+    #[test]
+    fn a_fold_opens() {
+        let before = source(40);
+        let after = replace_line(&before, 20, "    let v20 = 2000;");
+        let (_, mut app) = diff(before, after, vec![], |d| d);
+        assert!(!app.texts().iter().any(|t| t.contains("let v2 = 2;")));
+        app.click("Show 17 unchanged lines");
+        assert!(!app.exists("Show 17 unchanged lines"));
+        assert!(app.texts().iter().any(|t| t.contains("let v2 = 2;")), "{:?}", app.texts());
+    }
+
+    /// An edit of one line runs again its rows alone, not the shown file.
+    #[test]
+    fn an_edit_of_one_line_runs_only_its_rows_again() {
+        let mut before = String::new();
+        for i in 0..200 { before += &format!("fn f{i}() -> u32 {{ {i} }}\n"); }
+        // Changes every ten lines: many rows shown.
+        let mut after = before.clone();
+        for i in (5..200).step_by(10) { after = replace_line(&after, i, &format!("fn f{i}() -> u32 {{ {i} + 1 }}")); }
+        let edited = replace_line(&after, 25, "fn f25() -> u32 { 25 + 2 }");
+        let again = replace_line(&edited, 25, "fn f25() -> u32 { 25 + 3 }");
+        let (runs, mut app) = diff(before, after, vec![edited, again], |d| d.language(Language::Rust));
+        let shown = nodes(&app, Role::Row).len();
+        assert!(shown > 20, "{shown} rows shown");
+        let lines = nodes(&app, Role::RowHeader).len() / 2;
+        let first = runs.get();
+        assert!(first >= lines && lines > 20, "every line's code ran once: {first} for {lines}");
+        runs.set(0);
+        app.click(Ids::D);
+        assert!(app.texts().iter().any(|t| t.contains("25 + 2")), "{:?}", app.texts());
+        assert!(runs.get() <= 3, "{} rows' code ran again for a one-line edit", runs.get());
+        runs.set(0);
+        app.click(Ids::D);
+        assert!(app.texts().iter().any(|t| t.contains("25 + 3")));
+        assert!(runs.get() <= 3, "{} rows' code ran again", runs.get());
+    }
+
+    /// Side by side, a changed line is across from what it became: one
+    /// row fewer than unified.
+    #[test]
+    fn side_by_side_pairs_a_line_with_what_it_became() {
+        let before = source(10);
+        let after = replace_line(&before, 4, "    let v4 = 400;");
+        let (_, unified) = diff(before.clone(), after.clone(), vec![], |d| d);
+        let (_, app) = diff(before, after, vec![], |d| d.mode(Binding::Own(DiffMode::SideBySide)));
+        assert_eq!(nodes(&app, Role::Row).len() + 1, nodes(&unified, Role::Row).len());
+        assert!(app.exists("Before") && app.exists("After"));
+        assert_eq!(nodes(&app, Role::Insertion).len(), 1);
+        assert_eq!(nodes(&app, Role::Deletion).len(), 1);
+    }
+
+    /// The layout bound to the app's input: switching it builds the rows
+    /// again in the other layout.
+    #[test]
+    fn switching_the_layout_builds_the_rows_again() {
+        let before = source(10);
+        let after = replace_line(&before, 4, "    let v4 = 400;");
+        let mut app = Harness::rx(900.0, 700.0, move |cx| {
+            let (b, a) = (cx.input(before.clone()), cx.input(after.clone()));
+            let mode = cx.input(DiffMode::Unified);
+            column()
+                .child(Button::new(Text::untranslated("Wide")).id(Ids::D).on_click(move |cx| cx[mode] = DiffMode::SideBySide))
+                .child(DiffView::new(b, a).mode(mode))
+                .into()
+        });
+        let unified = nodes(&app, Role::Row).len();
+        app.click(Ids::D);
+        assert_eq!(nodes(&app, Role::Row).len() + 1, unified, "the changed line and what it became in one row");
+        assert!(app.exists("Before"));
+        // The header and two folds have no numbers.
+        assert_eq!(nodes(&app, Role::RowHeader).len(), 2 * (nodes(&app, Role::Row).len() - 3), "every line row numbered on both sides");
+    }
+
+    /// `n` and F7 go to the next change, `p` and Shift+F7 back; the status
+    /// line says which.
+    #[test]
+    fn keys_go_from_change_to_change() {
+        let before = source(120);
+        let mut after = replace_line(&before, 10, "    let v10 = 1;");
+        after = replace_line(&after, 60, "    let v60 = 1;");
+        after = replace_line(&after, 110, "    let v110 = 1;");
+        let (_, mut app) = diff(before, after, vec![], |d| d.rows(8));
+        assert!(app.exists("Changes: 3"));
+        app.focus("@Changes");
+        app.press(Key::Char('n'));
+        assert!(app.exists("Change 1 of 3"));
+        app.press(Key::F(7)).press(Key::F(7));
+        assert!(app.exists("Change 3 of 3"));
+        assert!(app.texts().iter().any(|t| t.contains("let v110 = 1;")), "the last change scrolled into view");
+        app.press_with(Key::F(7), Modifiers { shift: true, ..Modifiers::default() });
+        assert!(app.exists("Change 2 of 3"));
+        app.press(Key::Char('p'));
+        assert!(app.exists("Change 1 of 3"));
+    }
+
+    /// Live: the after text in an editor, the diff following what is typed.
+    #[test]
+    fn live_typing_diffs_again() {
+        let before = String::from("{\n  \"a\": 1,\n  \"b\": 2\n}\n");
+        let (_, mut app) = diff(before.clone(), before, vec![], |d| d.live(true).language(Language::Json).structural(true));
+        assert!(app.exists("No changes"), "{:?}", app.texts());
+        app.click("@After");
+        app.press_with(Key::Home, Modifiers { control: true, ..Modifiers::default() });
+        app.press(Key::Down).press(Key::End).press(Key::Left);
+        app.type_text("0");
+        assert!(app.exists("Changes: 1"), "{:?}", app.texts());
+        assert!(app.texts().iter().any(|t| t.starts_with("+ ") && t.contains("\"a\": 10,")), "{:?}", app.texts());
+        assert_eq!(node(&app, Role::Insertion).description, "added");
+    }
+}

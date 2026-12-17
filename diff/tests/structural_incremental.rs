@@ -92,7 +92,7 @@ fn changed_lines(live: &LiveSyntax, side: Side) -> std::collections::HashSet<u64
         for r in m.changed() {
             for l in line_of(r.start)..=line_of(r.end - 1) {
                 let k = e.order(side).key_at(l).unwrap();
-                if e.changed(side).contains(k) { out.insert(k); }
+                if e.changed(side).contains(&k) { out.insert(k); }
             }
         }
     }

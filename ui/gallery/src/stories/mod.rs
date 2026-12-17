@@ -43,6 +43,7 @@ stories! {
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
     Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, CodeEditor => inputs::CODE_EDITOR,
+    DiffView => display::DIFF_VIEW,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
     Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART, Markdown => display::MARKDOWN,
     Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR, Resizable => layout::RESIZABLE, ScrollArea => layout::SCROLL_AREA, TitleBar => layout::TITLE_BAR, StatusBar => layout::STATUS_BAR, Header => layout::HEADER,
@@ -558,7 +559,18 @@ pub enum StoryMsg {
     #[text("# Release notes\n\nVersion **2.0** brings *faster* layout and ~~some~~ no flicker.\n\n[Read the guide](https://example.com/guide)\n\n![A gradient from blue to violet](gradient.png)\n\n## What is new\n\n- Markdown, with `inline code` and links\n- Tables and task lists\n  - nested lists too\n\n* [x] Write the parser\n* [ ] Color the syntax\n\n> Quotes, set off by a rule.\n\n> [!NOTE]\n> Alerts are quotes with a kind.\n\n> [!WARNING]\n> Old themes need a new token.\n\n> [!CAUTION]\n> Back up before you upgrade.\n\nThe parser follows the spec[^spec], and ~one tilde~ strikes too.\n\nעברית נקראת מימין לשמאל, וכל פסקה בכיוון שלה.\n\n- רשימה: הסימן בצד ימין\n\n> ציטוט: הקו בצד ימין\n\n[^spec]: CommonMark 0.31, with GitHub's extensions.\n\n| Part | Size |\n|:--|--:|\n| Parser | 600 lines |\n| View | 200 lines |\n\n---\n\n```rust\nlet doc = Markdown::new(source);\n```")] MarkdownSample,
     #[text("Code editor")] CodeEditorStory,
     #[text("Snippet")] Snippet,
-    #[text("A text field for code: its words in a language's colors, each line numbered and not wrapped, the caret's line marked, and a status line with the caret's line and column, what is selected, and the language. Editing is the kit's text field's: keys, pointer, undo, the clipboard and input methods.")] CodeEditorAbout,
+    #[text("A text field for code: its words in a language's colors, each line numbered and not wrapped, the caret's line marked, and a status line with the caret's line and column, what is selected, and the language. Rust and JSON are parsed by craft_syntax and kept parsed as you type: a keystroke colors again only the part of the tree it touched. Editing is the kit's text field's: keys, pointer, undo, the clipboard and input methods.")] CodeEditorAbout,
+    #[text("Diff view")] DiffViewStory,
+    #[text("Two texts compared, on craft_diff: unified or side by side, numbered, the words that changed marked in each changed line, moved lines set apart and unchanged stretches folded. With syntax on, Rust and JSON are compared by their syntax trees. Live, the after text is an editor and the diff follows each keystroke, running again only the rows it changed. To assistive technology it is a table whose row headers are the line numbers, its changes insertions and deletions; n and F7 go to the next change, p and Shift+F7 back.")] DiffViewAbout,
+    #[text("Layout")] ArgDiffLayout,
+    #[text("syntax")] ArgStructural,
+    #[text("Change")] ArgSample,
+    #[text("live editing")] ArgLiveEdit,
+    #[text("Unified")] DiffUnified,
+    #[text("Side by side")] DiffSideBySide,
+    #[text("Rust change")] SampleRust,
+    #[text("JSON change")] SampleJson,
+    #[text("The change's")] LangOfSample,
     #[text("Rust")] LangRust,
     #[text("Python")] LangPython,
     #[text("JSON")] LangJson,
@@ -648,7 +660,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit }
 
 impl Names<kind::Id> for Arg {}
 
@@ -670,6 +682,7 @@ impl Arg {
             Arg::ClosePartial => M::ArgClosePartial, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
             Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
             Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
+            Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,
         }
     }
 }

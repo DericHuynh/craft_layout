@@ -445,10 +445,18 @@ impl crate::env::EnvKey for CodeHighlighting {
 /// comments and calls each in their own color, types in semibold,
 /// comments in italics.
 pub fn styled(language: Language, text: &str, colors: &SyntaxColors) -> crate::rx::Text {
+    styled_tokens(text, tokens(language, text), colors)
+}
+
+/// `text` drawn in `colors` by `tokens` (in order, without overlaps), as
+/// [`styled`] draws a language's: from another highlighter (craft_syntax's,
+/// `LiveHighlight` with the `syntax` feature).
+pub fn styled_tokens(text: &str, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> crate::rx::Text {
     use crate::rx::{span, Text};
     let mut spans = Vec::new();
     let mut at = 0;
-    for (range, token) in tokens(language, text) {
+    for (range, token) in tokens {
+        if range.start < at || range.end > text.len() || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) { continue; }
         if range.start > at { spans.push(span(Text::data(String::from(&text[at..range.start])))); }
         let words = span(Text::data(String::from(&text[range.clone()])));
         spans.push(match token {
@@ -463,6 +471,130 @@ pub fn styled(language: Language, text: &str, colors: &SyntaxColors) -> crate::r
     }
     if at < text.len() || spans.is_empty() { spans.push(span(Text::data(String::from(&text[at..])))); }
     Text::spans(spans)
+}
+
+#[cfg(feature = "syntax")]
+pub use live::LiveHighlight;
+
+/// Highlighting by craft_syntax (feature `syntax`): Rust, JSON, TOML and JavaScript parsed,
+/// and kept through edits.
+#[cfg(feature = "syntax")]
+mod live {
+    use super::{Language, Token};
+    use alloc::rc::Rc;
+    use alloc::string::String;
+    use alloc::sync::Arc;
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+    use core::ops::Range;
+    use craft_syntax::highlight::{Class, Highlighter};
+    use craft_syntax::reactive::Syntax;
+
+    type Compiled = Option<(Arc<craft_syntax::Language>, Rc<Highlighter>)>;
+
+    /// The languages kept parsed, by their craft_syntax names.
+    const SHIPPED: [(Language, &str); 4] = [(Language::Rust, "rust"), (Language::Json, "json"), (Language::Toml, "toml"), (Language::JavaScript, "javascript")];
+
+    crate::local::ui_local! {
+        /// Each language's grammar and highlight query, compiled once.
+        static COMPILED: RefCell<[Option<Compiled>; 4]> = RefCell::new([None, None, None, None]);
+    }
+
+    /// `language`'s grammar and highlighter (`langs::by_name` and its
+    /// highlight query), compiled at the first call.
+    fn compiled(language: Language) -> Compiled {
+        let i = SHIPPED.iter().position(|(l, _)| *l == language)?;
+        COMPILED.with(|c| {
+            let mut c = c.borrow_mut();
+            if c[i].is_none() {
+                let name = SHIPPED[i].1;
+                let made = (|| {
+                    let lang = craft_syntax::langs::by_name(name)?;
+                    let (query, _, _) = craft_syntax::langs::queries(name)?;
+                    let h = Highlighter::new(lang.clone(), query).ok()?;
+                    Some((lang, Rc::new(h)))
+                })();
+                c[i] = Some(made);
+            }
+            c[i].clone().flatten()
+        })
+    }
+
+    fn token(class: Class) -> Token {
+        match class {
+            Class::Comment => Token::Comment,
+            Class::String => Token::String,
+            Class::Number => Token::Number,
+            Class::Keyword => Token::Keyword,
+            Class::Type => Token::Type,
+            Class::Function => Token::Function,
+        }
+    }
+
+    /// A text kept parsed through edits, its highlight spans kept per chunk
+    /// of its tree (craft_syntax's reactive layer, in a context of its
+    /// own). A new text is compared with the last (the bytes between their
+    /// common start and end are the edit), that edit is reparsed, and only
+    /// the chunks it made are matched again.
+    pub struct LiveHighlight {
+        cx: craft_planes::Cx,
+        syntax: Syntax,
+        text: String,
+        tokens: Rc<Vec<(Range<usize>, Token)>>,
+        /// Chunks matched since [`LiveHighlight::take_matched`].
+        matched: usize,
+    }
+
+    impl LiveHighlight {
+        /// Parses `text` as `language`: `None` for a language craft_syntax
+        /// has no grammar for (all but Rust, JSON, TOML and JavaScript).
+        pub fn new(language: Language, text: &str) -> Option<LiveHighlight> {
+            let (lang, highlighter) = compiled(language)?;
+            let mut cx = craft_planes::Cx::new();
+            let syntax = Syntax::with_highlighter(&mut cx, lang, highlighter, String::from(text));
+            let mut live = LiveHighlight { cx, syntax, text: String::from(text), tokens: Rc::new(Vec::new()), matched: 0 };
+            live.refresh();
+            Some(live)
+        }
+
+        /// Whether `language` is highlighted this way.
+        pub fn covers(language: Language) -> bool { compiled(language).is_some() }
+
+        /// The tokens of `text`, which replaces the last text: the change
+        /// between them reparsed and matched again alone.
+        pub fn tokens(&mut self, text: &str) -> Rc<Vec<(Range<usize>, Token)>> {
+            if text != self.text {
+                let (old, new) = (self.text.as_bytes(), text.as_bytes());
+                let mut pre = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+                while !text.is_char_boundary(pre) || !self.text.is_char_boundary(pre) { pre -= 1; }
+                let most = old.len().min(new.len()) - pre;
+                let mut post = old.iter().rev().zip(new.iter().rev()).take(most).take_while(|(a, b)| a == b).count();
+                while !text.is_char_boundary(new.len() - post) || !self.text.is_char_boundary(old.len() - post) { post -= 1; }
+                self.syntax.edit(&mut self.cx, pre..old.len() - post, &text[pre..new.len() - post]);
+                self.text = String::from(text);
+                self.refresh();
+            }
+            self.tokens.clone()
+        }
+
+        fn refresh(&mut self) {
+            let spans = self.cx[self.syntax.spans()].clone();
+            let h = self.syntax.highlighter();
+            self.tokens = Rc::new(spans.iter().filter_map(|s| Some((s.range.clone(), token(h.class(s.capture)?)))).collect());
+            self.matched += self.syntax.take_matched().len();
+        }
+
+        /// How many chunks were matched since the last call: the whole
+        /// tree's at first, an edit's few after.
+        pub fn take_matched(&mut self) -> usize { core::mem::take(&mut self.matched) }
+
+        /// How many chunks the tree has now.
+        pub fn chunks(&self) -> usize { let doc = self.syntax.document(); self.syntax.highlighter().chunks(doc.tree()).len() }
+
+        /// How many chunks have captures kept (the live ones, and the last
+        /// tree's until the next edit).
+        pub fn kept(&self) -> usize { self.syntax.kept() }
+    }
 }
 
 #[cfg(test)]

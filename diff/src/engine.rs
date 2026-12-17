@@ -225,8 +225,8 @@ impl Engine {
             if let Some(p) = line.partner() && let Some(pl) = self.sides[o].get_mut(p) { pl.partner = NONE; }
             self.drop_gram(s, line.g1, *key, &mut rechecks);
             self.drop_gram(s, line.g2, *key, &mut rechecks);
-            self.changed[s].remove(*key);
-            self.moved.remove(*key);
+            self.changed[s].remove(key);
+            self.moved.remove(key);
         }
         for (key, line) in &new {
             touch(self, line.id, &mut touched);

@@ -25,14 +25,9 @@ pub struct Edit {
     pub new: Range<usize>,
 }
 
-/// A change to a list by place, as a windowed list replays it: the item
-/// at a place went out, or an item came in at one (each place as the list
-/// is just then).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Splice<K> {
-    Out(usize),
-    In(usize, K),
-}
+/// A change to a list by place, as a windowed list replays it (craft_planes'
+/// shared shape): the item at a place went out, or an item came in at one.
+pub use craft_planes::Splice;
 
 /// What a reparse changed.
 #[derive(Clone, Debug, Default)]

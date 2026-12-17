@@ -102,6 +102,12 @@ pub enum Role {
     ColumnHeader,
     /// A table cell (`cell`).
     Cell,
+    /// A cell that heads its row (`rowheader`): a line number in a diff.
+    RowHeader,
+    /// Content inserted, as a diff shows it (`insertion`).
+    Insertion,
+    /// Content deleted, as a diff shows it (`deletion`).
+    Deletion,
     /// A tree view (`tree`).
     Tree,
     /// An item in a tree (`treeitem`).
@@ -133,7 +139,7 @@ impl Role {
     pub fn named_by_content(self) -> bool {
         matches!(
             self,
-            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell
+            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell | Role::RowHeader
         )
     }
 
@@ -177,11 +183,12 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 44] = [
+        const ROLES: [Role; 47] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
+            Role::RowHeader, Role::Insertion, Role::Deletion,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -226,6 +233,9 @@ impl Role {
             Role::Row => "row",
             Role::ColumnHeader => "columnheader",
             Role::Cell => "cell",
+            Role::RowHeader => "rowheader",
+            Role::Insertion => "insertion",
+            Role::Deletion => "deletion",
             Role::Tree => "tree",
             Role::TreeItem => "treeitem",
             Role::Separator => "separator",

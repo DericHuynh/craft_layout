@@ -14,9 +14,8 @@
 //!   the last reparse made the node, and a rule asking runs again only when
 //!   that answer moves.
 //!
-//! Members of nodes gone stay in the family (craft_planes has no removal
-//! of one member): when they outnumber the live chunks the family is made
-//! anew (DESIGN.md §8).
+//! Members of chunks gone are dropped by key (`Cx::forget`) at the next
+//! edit, once the spans no longer read them.
 
 use crate::doc::{Changes, Document};
 use crate::highlight::{paint, Captured, Highlighter, Span};
@@ -29,18 +28,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::ops::Range;
-use craft_planes::{Cx, Derived, Family, Input, MemberSet, Members};
+use craft_planes::{Cx, Derived, Family, Input, Members};
 use alloc::sync::Arc;
 
 /// The nodes a reparse made: a set shared, so the members' copy of it is a
-/// count.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Made(pub Rc<BTreeSet<NodeId>>);
-
-impl MemberSet<NodeId> for Made {
-    fn has(&self, key: &NodeId) -> bool { self.0.contains(key) }
-    fn listed<'s>(&'s self) -> Option<(usize, impl Iterator<Item = &'s NodeId>)> where NodeId: 's { Some((self.0.len(), self.0.iter())) }
-}
+/// count (craft_planes' `MemberSet` for `Rc`).
+pub type Made = Rc<BTreeSet<NodeId>>;
 
 /// A document with its highlight spans and changed nodes as cells.
 pub struct Syntax {
@@ -79,6 +72,12 @@ impl Syntax {
     /// `highlights`.
     pub fn new(cx: &mut Cx, lang: Arc<Language>, highlights: &str, text: String) -> Result<Syntax, QueryError> {
         let highlighter = Rc::new(Highlighter::new(lang.clone(), highlights)?);
+        Ok(Syntax::with_highlighter(cx, lang, highlighter, text))
+    }
+
+    /// [`Syntax::new`] with a highlighter compiled already (shared by
+    /// several documents of a language).
+    pub fn with_highlighter(cx: &mut Cx, lang: Arc<Language>, highlighter: Rc<Highlighter>, text: String) -> Syntax {
         let doc = Rc::new(RefCell::new(Document::parse(lang, text)));
         let keys = Rc::new(RefCell::new(BTreeSet::new()));
         let matched = Rc::new(RefCell::new(Vec::new()));
@@ -96,8 +95,8 @@ impl Syntax {
             })
         };
         let added = cx.input(Made::default());
-        let changed = cx.members(move |cx| cx[added].clone());
-        Ok(Syntax { doc, highlighter, version, family, spans, added, changed, keys, matched })
+        let changed = cx.members_of(added);
+        Syntax { doc, highlighter, version, family, spans, added, changed, keys, matched }
     }
 
     /// The document (borrowed: no edit while it is held).
@@ -124,18 +123,25 @@ impl Syntax {
             for (r, w) in edits { doc.edit(r.clone(), w); }
             doc.reparse()
         };
-        // Members of nodes gone outnumber the chunks: a new family.
-        let live = { let doc = self.doc.borrow(); self.highlighter.chunks(doc.tree()).len() };
-        if self.keys.borrow().len() > 2 * live + 64 {
-            self.keys.borrow_mut().clear();
-            self.family.set(captures_family(cx, &self.doc, &self.highlighter, &self.keys, &self.matched));
+        // Members of chunks gone: dropped, once nothing reads them (the
+        // spans read the chunks of their last run until they run again;
+        // those are tried at the next edit).
+        {
+            let doc = self.doc.borrow();
+            let live: BTreeSet<NodeId> = self.highlighter.chunks(doc.tree()).iter().map(|c| c.node).collect();
+            let fam = self.family.get();
+            self.keys.borrow_mut().retain(|id| live.contains(id) || !cx.forget(fam, id));
         }
         cx.transaction(|cx| {
             cx[self.version] += 1;
-            cx[self.added] = Made(Rc::new(changes.added.iter().copied().collect()));
+            cx[self.added] = Rc::new(changes.added.iter().copied().collect());
         });
         changes
     }
+
+    /// How many chunks have captures kept (live ones, and those of the
+    /// last edit's tree still read until the spans run again).
+    pub fn kept(&self) -> usize { self.keys.borrow().len() }
 
     /// The chunks whose captures were computed since the last call (for
     /// tests and tuning).

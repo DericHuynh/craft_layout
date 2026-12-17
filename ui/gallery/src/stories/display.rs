@@ -497,3 +497,45 @@ fn gradient(w: u32, h: u32) -> craft_ui::image::ImageId {
     craft_ui::image::add(w, h, rgba)
 }
 
+
+pub(super) const DIFF_VIEW: Spec = Spec {
+    group: Group::Display, title: M::DiffViewStory, name: "DiffView", key: "diff view changes compare unified side by side patch review moved", icon: IconName::File, about: M::DiffViewAbout,
+    parts: diff_view,
+};
+
+/// The changes the story shows: a real one from this repository (the
+/// highlighter's colors split from its tokenizer, so craft_syntax's tokens
+/// can be drawn too) and a JSON one with a moved key.
+const DIFF_SAMPLES: [(craft_ui::highlight::Language, &str, &str); 2] = [
+    (craft_ui::highlight::Language::Rust, include_str!("samples/highlight_before.rs.txt"), include_str!("samples/highlight_after.rs.txt")),
+    (craft_ui::highlight::Language::Json, include_str!("samples/config_before.json.txt"), include_str!("samples/config_after.json.txt")),
+];
+
+fn diff_view<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::highlight::Language;
+    let (layout, structural, language, sample, live_edit) = (cx.input(0u8), cx.input(true), cx.input(0u8), cx.input(0u8), cx.input(false));
+    let language_of = move |language: u8, sample: u8| match language { 1 => Language::Rust, 2 => Language::Json, 3 => Language::Plain, _ => DIFF_SAMPLES[sample as usize].0 };
+    let canvas = rx::column().gap_3().w_full()
+        .child(live(move |cx| (cx[structural], cx[language], cx[sample], cx[live_edit]), move |cx, (structural, language, sample, live_edit)| {
+            let (_, before, after) = DIFF_SAMPLES[sample as usize];
+            let (before, after) = (cx.input(String::from(before)), cx.input(String::from(after)));
+            let mode = Binding::split(move |cx| if cx[layout] == 1 { DiffMode::SideBySide } else { DiffMode::Unified }, move |cx, m| cx[layout] = (m == DiffMode::SideBySide) as u8);
+            let view = DiffView::new(before, after).mode(mode).language(language_of(language, sample)).structural(structural).live(live_edit).rows(18);
+            rx::div().id(Ids::Subject).w_full().child(view).into()
+        }))
+        .into();
+    let code = cx.derive(move |cx| {
+        let lang = match language_of(cx[language], cx[sample]) { Language::Rust => "Rust", Language::Json => "Json", _ => "Plain" };
+        let mut code = format!("let mode = cx.input(DiffMode::{});\nDiffView::new(before, after)\n    .mode(mode)\n    .language(Language::{lang})", if cx[layout] == 1 { "SideBySide" } else { "Unified" });
+        if cx[structural] { code += "\n    .structural(true)"; }
+        if cx[live_edit] { code += "\n    .live(true)"; }
+        code + "\n    .rows(18)"
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(layout, Arg::DiffLayout, &[M::DiffUnified, M::DiffSideBySide]),
+        choice(sample, Arg::Sample, &[M::SampleRust, M::SampleJson]),
+        choice(language, Arg::Language, &[M::LangOfSample, M::LangRust, M::LangJson, M::LangPlain]),
+        bool_arg(structural, Arg::Structural),
+        bool_arg(live_edit, Arg::LiveEdit),
+    ] }
+}

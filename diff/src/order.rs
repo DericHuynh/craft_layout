@@ -15,12 +15,9 @@ use hashbrown::HashMap;
 const BLOCK: usize = 64;
 
 /// A change to the order by place: the key at a place went out, or a key
-/// came in at one (each place as the order is just then).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Splice<K> {
-    Out(usize),
-    In(usize, K),
-}
+/// came in at one (each place as the order is just then). craft_planes'
+/// shared shape, as craft_ui's lists and craft_syntax's items report it.
+pub use craft_planes::Splice;
 
 struct Block<T> { keys: Vec<u64>, vals: Vec<T> }
 

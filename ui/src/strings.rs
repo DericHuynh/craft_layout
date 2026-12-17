@@ -1526,6 +1526,25 @@ pub enum KitMessage {
     #[text("{0} selected")] SelectedChars(usize),
     #[text("{0} lines, {1} characters selected")] SelectedLines(usize, usize),
     #[text("Plain text")] PlainText,
+    /// A diff view's name, unless the app gives one.
+    #[text("Changes")] Changes,
+    /// A diff view's columns: the line numbers, and the code.
+    #[text("Old line")] OldLine,
+    #[text("New line")] NewLine,
+    #[text("Code")] DiffCode,
+    /// A side-by-side diff's columns, and a live diff's editor.
+    #[text("Before")] BeforeText,
+    #[text("After")] AfterText,
+    /// What a diff's changed line is, read after its code.
+    #[text("added")] AddedLine,
+    #[text("deleted")] DeletedLine,
+    #[text("moved")] MovedLine,
+    /// A diff's folded unchanged lines.
+    #[text("Show {0} unchanged lines")] ShowUnchanged(usize),
+    /// Which change a diff is at, and how many it has.
+    #[text("Change {0} of {1}")] ChangeOf(usize, usize),
+    #[text("Changes: {0}")] ChangeCount(usize),
+    #[text("No changes")] NoChanges,
     /// A slide's name: its number and the count.
     #[text("Slide {0} of {1}")] SlideOf(usize, usize),
     /// How a table's column sorts, read with its heading.

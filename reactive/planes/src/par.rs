@@ -235,6 +235,92 @@ impl Pool {
         out
     }
 
+    /// [`map`](Self::map) with state per run: `init` makes it once per
+    /// run (a buffer, a parser), and `f` takes it with each item, so a run
+    /// allocates once, not once per item.
+    pub fn map_with<T: Sync, S, R: Send>(&self, items: &[T], least: usize, init: impl Fn() -> S + Sync, f: impl Fn(&mut S, &T) -> R + Sync) -> Vec<R> {
+        let runs = self.runs(items.len(), least);
+        if runs < 2 {
+            let mut state = init();
+            return items.iter().map(|i| f(&mut state, i)).collect();
+        }
+        let per = items.len().div_ceil(runs);
+        let lengths: Vec<usize> = items.chunks(per).map(|c| c.len()).collect();
+        let mut out = Vec::with_capacity(items.len());
+        self.fill(&mut out, &lengths, |k, part| {
+            let mut state = init();
+            for i in &items[k * per..k * per + lengths[k]] { part.push(f(&mut state, i)); }
+        });
+        out
+    }
+
+    /// Tasks of uneven sizes on the pool's threads: `f` spawns them on
+    /// the [`Spawner`] it is handed (each may spawn more), and the call
+    /// returns when every one has. They may borrow what outlives the call
+    /// (disjoint `&mut` parts of one slice, each moved into its task). A
+    /// task's panic is the call's.
+    pub fn scope<'s, R: Send>(&self, f: impl FnOnce(&Spawner<'_, 's>) -> R + Send) -> R {
+        self.pool.scope(|s| f(&Spawner { scope: s }))
+    }
+
+    /// Appends to `out`, in parallel, a part per entry of `lengths`, in
+    /// order: run `k` fills part `k`, room for exactly `lengths[k]` values,
+    /// with [`Part::push`]. Each run writes its own range of `out`, with no
+    /// copy after and no unsafe code at the caller. A part left short (or
+    /// pushed past) panics, once every run is done, and `out` is as it
+    /// was (a part left short has its values dropped; a run that panics
+    /// drops its own, and the others' leak).
+    pub fn fill<T: Send>(&self, out: &mut Vec<T>, lengths: &[usize], f: impl Fn(usize, &mut Part<'_, T>) + Sync) {
+        let total: usize = lengths.iter().sum();
+        out.reserve(total);
+        let base = out.len();
+        let mut filled = alloc::vec![0usize; lengths.len()];
+        {
+            let mut rest = &mut out.spare_capacity_mut()[..total];
+            let mut parts = Vec::with_capacity(lengths.len());
+            for &n in lengths {
+                let (a, b) = core::mem::take(&mut rest).split_at_mut(n);
+                parts.push(Part { room: a, len: 0 });
+                rest = b;
+            }
+            let f = &f;
+            if self.threads < 2 || lengths.len() < 2 {
+                for ((k, mut part), done) in parts.into_iter().enumerate().zip(filled.iter_mut()) {
+                    f(k, &mut part);
+                    *done = part.len;
+                    core::mem::forget(part);
+                }
+            } else {
+                self.pool.scope(|s| {
+                    for ((k, mut part), done) in parts.into_iter().enumerate().zip(filled.iter_mut()) {
+                        s.spawn(move |_| {
+                            // A panicking run drops what it wrote (the
+                            // part's own drop); the scope then panics.
+                            f(k, &mut part);
+                            *done = part.len;
+                            core::mem::forget(part);
+                        });
+                    }
+                });
+            }
+        }
+        if filled.iter().zip(lengths).any(|(a, b)| a != b) {
+            // Drop what was written, part by part, then fail.
+            let mut at = base;
+            for (&n, &w) in lengths.iter().zip(&filled) {
+                for slot in &mut out.spare_capacity_mut()[at - base..at - base + w] {
+                    // SAFETY: the run wrote its part's first `w` places.
+                    unsafe { slot.assume_init_drop() }
+                }
+                at += n;
+            }
+            panic!("Pool::fill: a part was not filled to its length");
+        }
+        // SAFETY: every part was filled to its length (checked above), and
+        // the parts are the `total` places after `base`, in order.
+        unsafe { out.set_len(base + total) };
+    }
+
     /// How many runs `n` items of at least `least` each make on this pool:
     /// below two, they are done on the calling thread.
     fn runs(&self, n: usize, least: usize) -> usize {
@@ -336,6 +422,49 @@ impl Pool {
     }
 }
 
+
+/// Where [`Pool::scope`]'s tasks are spawned.
+pub struct Spawner<'p, 's> { scope: &'p rayon_core::Scope<'s> }
+
+impl<'s> Spawner<'_, 's> {
+    /// Runs `f` on the pool, before the scope's call returns.
+    pub fn spawn(&self, f: impl FnOnce(&Spawner<'_, 's>) + Send + 's) {
+        self.scope.spawn(move |s| f(&Spawner { scope: s }))
+    }
+}
+
+/// A run's part of [`Pool::fill`]: room for a fixed number of values,
+/// filled in order.
+pub struct Part<'a, T> { room: &'a mut [core::mem::MaybeUninit<T>], len: usize }
+
+impl<T> Part<'_, T> {
+    /// Puts `v` next. Past the part's room, panics.
+    #[inline]
+    pub fn push(&mut self, v: T) {
+        assert!(self.len < self.room.len(), "Pool::fill: pushed past a part's length");
+        self.room[self.len].write(v);
+        self.len += 1;
+    }
+    /// How many values it holds.
+    pub fn len(&self) -> usize { self.len }
+    /// Whether it holds none.
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    /// How many values it takes.
+    pub fn capacity(&self) -> usize { self.room.len() }
+    fn drop_written(&mut self) {
+        for slot in &mut self.room[..self.len] {
+            // SAFETY: the first `len` places were written by `push`.
+            unsafe { slot.assume_init_drop() }
+        }
+        self.len = 0;
+    }
+}
+
+/// A part dropped by a panicking run drops what it wrote; a run that
+/// returns forgets its part (`fill` keeps or drops its values).
+impl<T> Drop for Part<'_, T> {
+    fn drop(&mut self) { self.drop_written() }
+}
 
 /// A column's address, handed to the runs of [`Pool::each_distinct`].
 struct Places<T>(*mut T);

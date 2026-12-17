@@ -33,7 +33,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use alloc::string::String;
 use craft_planes::Pool;
-use std::sync::Mutex;
 
 /// Texts shorter than this are parsed on one thread.
 pub const MIN_PARALLEL_BYTES: usize = 64 * 1024;
@@ -282,46 +281,21 @@ fn join(results: Vec<Speculated>, pool: &Pool) -> (Arena, Vec<(u32, u32)>) {
         kids += r.arena.kids.len();
     }
     let mut arena = Arena { recs: Vec::with_capacity(recs), kids: Vec::with_capacity(kids), fields: Vec::with_capacity(kids), ..Arena::default() };
-    {
-        // Each part's places in the three vectors.
-        let mut rec_parts = Vec::with_capacity(results.len());
-        let mut kid_parts = Vec::with_capacity(results.len());
-        let mut field_parts = Vec::with_capacity(results.len());
-        let (mut r_rest, mut k_rest, mut f_rest) = (&mut arena.recs.spare_capacity_mut()[..recs], &mut arena.kids.spare_capacity_mut()[..kids], &mut arena.fields.spare_capacity_mut()[..kids]);
-        for p in &results {
-            let (a, b) = r_rest.split_at_mut(p.arena.recs.len());
-            rec_parts.push(Mutex::new(a));
-            r_rest = b;
-            let (a, b) = k_rest.split_at_mut(p.arena.kids.len());
-            kid_parts.push(Mutex::new(a));
-            k_rest = b;
-            let (a, b) = f_rest.split_at_mut(p.arena.fields.len());
-            field_parts.push(Mutex::new(a));
-            f_rest = b;
+    // Each part offset and written in place, on a thread of its own: the
+    // pool hands each run its range of the vector (`Pool::fill`).
+    let rec_lens: Vec<usize> = results.iter().map(|r| r.arena.recs.len()).collect();
+    let kid_lens: Vec<usize> = results.iter().map(|r| r.arena.kids.len()).collect();
+    pool.fill(&mut arena.recs, &rec_lens, |k, part| {
+        let (ro, ko) = (rec_at[k] as u32, kid_at[k] as u32);
+        for r in &results[k].arena.recs {
+            let mut r = *r;
+            r.kids += ko;
+            if r.parent != NONE { r.parent += ro; }
+            part.push(r);
         }
-        pool.run(results.len(), &|k| {
-            let p = &results[k].arena;
-            let (ro, ko) = (rec_at[k] as u32, kid_at[k] as u32);
-            for (d, r) in rec_parts[k].lock().unwrap().iter_mut().zip(&p.recs) {
-                let mut r = *r;
-                r.kids += ko;
-                if r.parent != NONE { r.parent += ro; }
-                d.write(r);
-            }
-            for (d, &x) in kid_parts[k].lock().unwrap().iter_mut().zip(&p.kids) { d.write(x + ro); }
-            for (d, &x) in field_parts[k].lock().unwrap().iter_mut().zip(&p.fields) { d.write(x); }
-        });
-    }
-    // SAFETY: the parts cover the first `recs` (and `kids`) places of the
-    // spare capacity, each written in full by its run (the zips are as
-    // long as both sides: a part is as long as its arena's vector), and
-    // `run` returned, so every run ended (a run's panic is `run`'s, before
-    // this).
-    unsafe {
-        arena.recs.set_len(recs);
-        arena.kids.set_len(kids);
-        arena.fields.set_len(kids);
-    }
+    });
+    pool.fill(&mut arena.kids, &kid_lens, |k, part| { let ro = rec_at[k] as u32; for &x in &results[k].arena.kids { part.push(x + ro); } });
+    pool.fill(&mut arena.fields, &kid_lens, |k, part| { for &x in &results[k].arena.fields { part.push(x); } });
     let mut candidates = Vec::new();
     for (k, p) in results.iter().enumerate() {
         let ro = rec_at[k] as u32;

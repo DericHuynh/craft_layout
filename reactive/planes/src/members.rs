@@ -44,6 +44,36 @@ pub trait MemberSet<K>: PartialEq + Clone {
     /// listed (every key, every key but some), whose changes are found by
     /// asking each member.
     fn listed<'s>(&'s self) -> Option<(usize, impl Iterator<Item = &'s K>)> where K: 's { None::<(usize, core::iter::Empty<&'s K>)> }
+    /// Calls `f` with each key in exactly one of `self` and `old` (an
+    /// earlier version of the set), when the set can find them cheaper
+    /// than by walking both lists: whether it did. A persistent set
+    /// ([`PersistentSet`](crate::PersistentSet)) walks only where two
+    /// versions stop sharing nodes. `false` (the default): the members
+    /// find the change by `listed` or by asking.
+    fn changes_since(&self, _old: &Self, _f: &mut dyn FnMut(&K)) -> bool { false }
+}
+
+/// A shared set: the members' copy of it is a count, and two versions
+/// that are one allocation are equal without a look.
+impl<K, S: MemberSet<K>> MemberSet<K> for alloc::rc::Rc<S> {
+    #[inline]
+    fn has(&self, key: &K) -> bool { (**self).has(key) }
+    fn listed<'s>(&'s self) -> Option<(usize, impl Iterator<Item = &'s K>)> where K: 's { (**self).listed() }
+    fn changes_since(&self, old: &Self, f: &mut dyn FnMut(&K)) -> bool {
+        if alloc::rc::Rc::ptr_eq(self, old) { return true; }
+        (**self).changes_since(old, f)
+    }
+}
+
+/// As for `Rc`.
+impl<K, S: MemberSet<K>> MemberSet<K> for Arc<S> {
+    #[inline]
+    fn has(&self, key: &K) -> bool { (**self).has(key) }
+    fn listed<'s>(&'s self) -> Option<(usize, impl Iterator<Item = &'s K>)> where K: 's { (**self).listed() }
+    fn changes_since(&self, old: &Self, f: &mut dyn FnMut(&K)) -> bool {
+        if Arc::ptr_eq(self, old) { return true; }
+        (**self).changes_since(old, f)
+    }
 }
 
 /// Some keys, or every key: a selection that can be "all" without
@@ -118,6 +148,15 @@ impl<M: Mode, B: Brand, K: Ord + Clone, S: MemberSet<K>> Work<M, B, Keys<K>, boo
             if fam.readers[s as usize] != NONE { cx.g().work.push(id(f, s)); raised = true; }
         };
         let members = cx.gr().fams[f as usize].readers.len();
+        // A set that finds its own change (a persistent one): only the
+        // keys that moved, whatever the set's size.
+        let mut differ = false;
+        if now.changes_since(last, &mut |key| { differ = true; if let Some(s) = index.get(key) { raise(s) } }) {
+            if !differ { return; }
+            if raised { cx.propagate(); }
+            last.clone_from(now);
+            return;
+        }
         match (last.listed(), now.listed()) {
             (Some((a, old)), Some((b, new))) if a + b <= members => {
                 // The walk is the comparison: equal sets differ nowhere.
@@ -183,6 +222,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// rows ask whether they are selected, and a new selection runs the
     /// rows whose answer changed, not all (`which` for a set).
     pub fn members<K: Ord + Clone + Shares<M> + Outlives<B>, S: MemberSet<K> + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> S + Holds<M> + Outlives<B>>(&mut self, source: F) -> Members<K, S, B> {
+        self.members_in(source)
+    }
+
+    /// [`members`](Self::members) of the set an input holds: a source a
+    /// generic caller can name (no closure of its own to bound).
+    pub fn members_of<K: Ord + Clone + Shares<M> + Outlives<B>, S: MemberSet<K> + Shares<M> + Outlives<B>, H: Under<B>>(&mut self, input: Input<S, H>) -> Members<K, S, B> {
+        // A handle is `Send` and `Sync`; the bounds on `S` are checked
+        // above.
+        self.members_in(move |cx: &Cx<M, B>| cx[input].clone())
+    }
+
+    /// `members`, its bounds checked by the caller.
+    fn members_in<K: Ord + Clone, S: MemberSet<K>, F: Fn(&Cx<M, B>) -> S>(&mut self, source: F) -> Members<K, S, B> {
         let ran = Arc::new(AtomicBool::new(false));
         let mark = ran.clone();
         // `Holds<M>` whenever `source` is (an `Arc<AtomicBool>` is `Send`).
