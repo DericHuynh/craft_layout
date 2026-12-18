@@ -63,6 +63,11 @@ impl<'b, T: PartialEq + Clone + 'static, K: Ord + Clone + PartialEq + 'static> F
     /// `motion`'s duration (none under reduced motion); a row reads its
     /// progress from [`Row::presence`].
     pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
+    /// Like [`row`](Self::row), returning an element directly.
+    #[track_caller]
+    pub fn row_element(self, build: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> Element<'c> + 'b) -> View<'b> {
+        self.row(move |row| build(row).into_view())
+    }
     /// The list, each row built by `row`.
     #[track_caller]
     pub fn row(self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b) -> View<'b> {
@@ -178,6 +183,11 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
         }
     }
 
+    /// Like [`row`](Self::row), returning an element directly.
+    #[track_caller]
+    pub fn row_element(self, build: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> Element<'c> + 'b) -> View<'b> {
+        self.row(move |row| build(row).into_view())
+    }
     /// The list, each row built by `row`.
     pub fn row(self, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
         let ForEachIn { source, keys, order, empty, presence } = self;

@@ -121,6 +121,8 @@ pub use actions::NamedAction;
 pub(crate) use actions::{enabled, enabled_now};
 pub use context::*;
 pub use regions::*;
+mod within;
+pub use within::{ScopeFamily, Within};
 pub use lists::*;
 pub use shared::Shared;
 pub(crate) use shared::pull as pull_shared;

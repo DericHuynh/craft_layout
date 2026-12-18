@@ -228,3 +228,60 @@ pub fn name(args: TokenStream, input: TokenStream) -> TokenStream {
     out.unwrap_or_else(Error::into_compile_error).into()
 }
 
+
+/// Rebuild a UI state struct with its handles narrowed to the current scope.
+/// Fields containing a direct scope lifetime argument use their own
+/// `within`. Move plain values and references without conversion.
+#[proc_macro_derive(Within, attributes(within))]
+pub fn derive_within(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    expand_within(&input).unwrap_or_else(Error::into_compile_error).into()
+}
+
+fn expand_within(input: &DeriveInput) -> syn::Result<Tokens> {
+    let name = &input.ident;
+    let Data::Struct(data) = &input.data else {
+        return Err(Error::new_spanned(name, "Within needs a struct of component state"));
+    };
+    let mut lifetimes = input.generics.lifetimes();
+    let (Some(scope), None) = (lifetimes.next(), lifetimes.next()) else {
+        return Err(Error::new_spanned(name, "Within needs one scope lifetime, e.g. Editor<'b>"));
+    };
+    let child = if scope.lifetime.ident == "__child" {
+        syn::Lifetime::new("'__inner", name.span())
+    } else {
+        syn::Lifetime::new("'__child", name.span())
+    };
+    let (params, args, bounds) = input.generics.split_for_impl();
+    let mut narrowed = input.generics.clone();
+    narrowed.lifetimes_mut().next().unwrap().lifetime = child.clone();
+    let (_, inner, _) = narrowed.split_for_impl();
+    let mut assignments = Vec::new();
+    for (i, field) in data.fields.iter().enumerate() {
+        let member = field.ident.clone().map(syn::Member::Named)
+            .unwrap_or_else(|| syn::Member::Unnamed(i.into()));
+        let mut narrow = matches!(&field.ty, syn::Type::Path(path) if path.path.segments.iter().any(|s|
+            matches!(&s.arguments, syn::PathArguments::AngleBracketed(a) if a.args.iter().any(|arg|
+                matches!(arg, syn::GenericArgument::Lifetime(l) if l == &scope.lifetime)))));
+        for attr in field.attrs.iter().filter(|a| a.path().is_ident("within")) {
+            attr.parse_nested_meta(|meta| {
+                if !meta.path.is_ident("skip") { return Err(meta.error("expected #[within(skip)]")); }
+                narrow = false;
+                Ok(())
+            })?;
+        }
+        let value = if narrow { quote!(self.#member.within()) } else { quote!(self.#member) };
+        assignments.push(quote!(#member: #value));
+    }
+    Ok(quote! {
+        impl #params ::craft_ui::rx::ScopeFamily for #name #args #bounds {
+            type Scoped<#child> = #name #inner;
+        }
+        impl #params ::craft_ui::rx::Within for #name #args #bounds {
+            fn within<#child>(self) -> #name #inner where Self: #child {
+                use ::craft_ui::rx::Within as _;
+                #name { #(#assignments),* }
+            }
+        }
+    })
+}

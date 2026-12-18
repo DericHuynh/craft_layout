@@ -441,3 +441,7 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
 controls! {
     { ['b, K: Ord + Clone + 'static] TagGroup<'b, K> => id: id; label: label }
 }
+
+impl<'b, K: Ord + Clone + 'static> crate::rx::IntoView<'b> for TagGroup<'b, K> {
+    fn into_view(self) -> View<'b> { self.into() }
+}

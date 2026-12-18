@@ -14,6 +14,39 @@ pub fn view<'b, V: IntoView<'b>>(component: impl FnOnce(&mut Ui<'b>) -> V + 'b) 
     View(Inner::Component(Box::new(component)))
 }
 
+/// One child scope keyed by a reactive value. Equal keys keep the child,
+/// including local state and focus. Changing the key disposes the old
+/// child and runs `build` in a fresh scope. Keep persistent state above
+/// this call. For changes to a property alone use a rule like `style_with`.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
+///     let page = cx.input(1u32);
+///     dynamic(move |cx| cx[page], |_, n| label(Text::data(n.to_string())).into())
+/// }
+/// ```
+pub fn dynamic<'b, K: Ord + Clone + 'static>(
+    key: impl Fn(&Ctx<'b>) -> K + 'b,
+    build: impl for<'c> Fn(&mut Sub<'c, 'b>, K) -> View<'c> + 'b,
+) -> View<'b> {
+    region(move |cx| {
+        let k = key(cx);
+        vec![((k.clone(), 0), k)]
+    }, move |Row { cx, item, .. }| {
+        let key = cx.untracked(item).clone();
+        build(cx, key)
+    }, None)
+}
+
+/// [`dynamic`] for builders that return an [`Element`] directly.
+pub fn dynamic_element<'b, K: Ord + Clone + 'static>(
+    key: impl Fn(&Ctx<'b>) -> K + 'b,
+    build: impl for<'c> Fn(&mut Sub<'c, 'b>, K) -> Element<'c> + 'b,
+) -> View<'b> {
+    dynamic(key, move |cx, k| build(cx, k).into_view())
+}
+
 /// `view` with every id inside it under `key` (`Page::Issues / Issues::Row(42)`):
 /// what a page or feature mounts in, so it composes without knowing where.
 pub fn id_scope<'b>(key: impl crate::name::Names<crate::name::kind::Id>, view: impl IntoView<'b>) -> View<'b> {
@@ -872,7 +905,32 @@ impl<C: Branch> Styled for Show<'_, C> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
+impl<'b> Show<'b, bool> {
+    /// Like [`then`](Self::then), passing component state narrowed to the
+    /// visible branch's scope. The original state survives a hide and show.
+    pub fn then_with<S: Within + Copy + 'b>(self, state: S,
+        build: impl for<'c> Fn(&mut Sub<'c, 'b>, S::Scoped<'c>) -> View<'c> + 'b,
+    ) -> Self {
+        self.then(move |row| build(row.cx, state.within()))
+    }
+
+    /// Like [`otherwise`](Self::otherwise), with scoped component state.
+    pub fn otherwise_with<S: Within + Copy + 'b>(self, state: S,
+        build: impl for<'c> Fn(&mut Sub<'c, 'b>, S::Scoped<'c>) -> View<'c> + 'b,
+    ) -> Self {
+        self.otherwise(move |row| build(row.cx, state.within()))
+    }
+}
+
 impl<'b, C: Branch> Show<'b, C> {
+    /// A branch returning an element directly, e.g. `.then_element(|_| row())`.
+    pub fn then_element(self, build: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, C::Then>) -> Element<'c> + 'b) -> Self {
+        self.then(move |row| build(row).into_view())
+    }
+    /// The alternative branch returning an element directly.
+    pub fn otherwise_element(self, build: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, C::Else>) -> Element<'c> + 'b) -> Self {
+        self.otherwise(move |row| build(row).into_view())
+    }
     /// Shown while `when` holds, its row's item the payload.
     pub fn then(mut self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, C::Then>) -> View<'c> + 'b) -> Self { self.then = Some(Box::new(row)); self }
     /// Shown while it does not, its row's item the error for a `Result`.

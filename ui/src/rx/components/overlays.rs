@@ -55,6 +55,10 @@ impl<'b> Popover<'b> {
     pub fn trigger(mut self, trigger: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(trigger.into_view()); self }
     /// What it shows while open, built in its own scope.
     pub fn content(mut self, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(content)); self }
+    /// Like [`content`](Self::content), returning an element directly.
+    pub fn content_element(self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.content(move |cx| build(cx).into_view())
+    }
     /// Where it sits against its trigger (below, start-aligned by default).
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// How far it sits from its trigger (4 pixels by default).
@@ -163,8 +167,16 @@ impl<'b> Dialog<'b> {
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
     /// Its body, built in its own scope while open.
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
+    /// Like [`content`](Self::content), returning an element directly.
+    pub fn content_element(self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.content(move |cx| build(cx).into_view())
+    }
     /// Its buttons, in a row at the end of its bottom, built while open.
     pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
+    /// Like [`footer`](Self::footer), returning an element directly.
+    pub fn footer_element(self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.footer(move |cx| build(cx).into_view())
+    }
     /// Its width (480 px by default).
     pub fn width(mut self, width: crate::style::Px) -> Self { self.width = width.0; self }
     /// How it comes in and goes out ([`DialogEntrance::SlideDown`] by
@@ -478,8 +490,16 @@ impl<'b> Sheet<'b> {
     pub fn title(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.title(text)) }
     /// Its body, built in its own scope while open.
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
+    /// Like [`content`](Self::content), returning an element directly.
+    pub fn content_element(self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.content(move |cx| build(cx).into_view())
+    }
     /// Its buttons, in a row at the end of its bottom, built while open.
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
+    /// Like [`footer`](Self::footer), returning an element directly.
+    pub fn footer_element(self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.footer(move |cx| build(cx).into_view())
+    }
     /// See [`Dialog::on_close_request`].
     pub fn on_close_request(self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { Sheet(self.0.on_close_request(f)) }
     /// Its default action ([`Dialog::on_submit`]).
