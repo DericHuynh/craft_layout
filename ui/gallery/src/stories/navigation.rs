@@ -166,11 +166,18 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use alloc::string::ToString;
     let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (moves, lazy) = (cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[many], cx[rtl], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy]);
-    let canvas = rx::column().gap_3().w_full().max_w(px(300.0))
-        .child(live(args, move |cx, (many, rtl, long, keep, wrap, moves, lazy)| {
+    // Controls in each row: none, or a field and a button the keys reach.
+    let controls = cx.input(0u8);
+    // The whole tree disabled; names and descriptions; checkboxes; rows
+    // that are links (a navigation tree).
+    let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let on_release = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[rtl], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[off], cx[described], cx[boxes], cx[links], cx[on_release]));
+    let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
+        .child(live(args, move |cx, ((many, rtl, long, keep, wrap, moves, lazy, controls), (off, described, boxes, links, on_release))| {
             let selected = cx.input(None::<String>);
-            let opened = cx.input(None::<String>);
+            // In a navigation tree, the file shown: view.rs to start.
+            let opened = cx.input(links.then(|| String::from("view.rs")));
             let picked = cx.input(Picked::<String>::none());
             // Each file's folder ("" at the top), which a move changes, in
             // the order they show; the lazy folder's files once they came.
@@ -194,16 +201,40 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 top.extend(files(""));
                 top
             } else {
+                // Linked in a navigation tree (ui is a folder alone);
+                // named and described when asked.
+                let file = |name: &str| if links { item(name).link() } else { item(name) };
+                let (mut src, mut readme) = (file("src"), file("README.md"));
+                if described { src = src.name(M::SourceCode).detail(M::FolderOfTwo); readme = readme.detail(M::ReadMeFirst); }
                 alloc::vec![
-                    item("src").child(item("main.rs")).child(item("ui").child(item("view.rs")).child(item("theme.rs"))),
+                    src.child(file("main.rs")).child(item("ui").child(file("view.rs")).child(file("theme.rs"))),
                     item("target").disabled(true),
-                    item("README.md"),
+                    readme,
                 ]
             }).label(M::Files).on_confirm(move |cx, k: &String| cx[opened] = Some(k.clone())).rtl(rtl).id(Ids::Subject);
             if many { tree = tree.selection(picked); }
             if keep { tree = tree.escape(Escape::Keep); }
             if wrap { tree = tree.wrap(); }
             if long { tree = tree.virtualized(28.0); }
+            if off { tree = tree.disabled(); }
+            if boxes { tree = tree.checkboxes(); }
+            if on_release { tree = tree.select_on_press_up(); }
+            if links { tree = tree.navigation(move |cx| cx[opened].clone()); }
+            if controls > 0 {
+                // Arrows go along two buttons; Tab, along a field and a button.
+                let field = matches!(controls, 2..=4);
+                tree = tree.row_controls(move |cx, k: &String| {
+                    let (note, done) = (cx.input(String::new()), cx.input(false));
+                    rx::row().gap_1().items_center()
+                        .child(if field { TextInput::new(note).label(M::NotesFor(k.clone())).w(px(80.0)).into_view() } else { Button::new(M::EditFor(k.clone())).ghost().compact().on_click(move |cx| cx[done] = true).into_view() })
+                        .child(Button::new(M::DetailsFor(k.clone())).ghost().compact().on_click(move |cx| cx[done] = true))
+                        .child(rx::show(move |cx| cx[done]).then(|_| rx::div().text_xs().child(rx::label(M::DetailsShown)).into()))
+                        .into()
+                });
+                if field { tree = tree.tab_keys(); }
+                if matches!(controls, 3 | 5) { tree = tree.focus_children(); }
+                if controls == 4 { tree = tree.focus_children().arrows_from_controls(); }
+            }
             if moves {
                 // Into a folder, or beside an item in its folder.
                 tree = tree.drag_and_drop(rx::drag::DragAndDrop::new()
@@ -252,6 +283,15 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[keep] { code += "\n.escape(Escape::Keep)"; }
         if cx[wrap] { code += "\n.wrap()"; }
         if cx[long] { code += "\n.virtualized(28.0)"; }
+        if cx[off] { code += "\n.disabled()"; }
+        if cx[described] { code += "\n// TreeItem::new(\"src\", \"src\").name(\"Source code\").detail(\"2 items\")"; }
+        if cx[boxes] { code += "\n.checkboxes()"; }
+        if cx[on_release] { code += "\n.select_on_press_up()"; }
+        if cx[links] { code += "\n.navigation(|cx| cx[opened].clone()) // files are TreeItem::link()"; }
+        if cx[controls] > 0 {
+            code += "\n.row_controls(|cx, file| edit_and_details(cx, file))";
+            code += ["", "", "\n.tab_keys()", "\n.tab_keys().focus_children()", "\n.tab_keys().focus_children().arrows_from_controls()", "\n.focus_children()"][cx[controls] as usize];
+        }
         if cx[moves] { code += "\n.on_move(|cx, e| move_files(cx, &e.keys, &e.target))"; }
         if cx[lazy] { code += "\n.loading(|cx, k| cx[fetching].contains(k))\n.on_expand(|cx, k| fetch_children(cx, k))"; }
         code
@@ -264,6 +304,12 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(keep, Arg::EscapeKeeps),
         bool_arg(wrap, Arg::FocusWrap),
         bool_arg(long, Arg::Long),
+        bool_arg(off, Arg::Disabled),
+        bool_arg(described, Arg::Description),
+        bool_arg(boxes, Arg::Checkboxes),
+        bool_arg(links, Arg::Links),
+        bool_arg(on_release, Arg::OnRelease),
+        choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
     ] }
 }
 

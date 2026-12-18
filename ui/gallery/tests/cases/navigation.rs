@@ -393,6 +393,247 @@ mod tree {
             s("wait:600", "Its children came").check(C::shows("notes.md")).check(C::structure("notes.md", "level 2")),
         ]);
     }
+    /// RA Tree: keyboard interactions > left and right arrows should
+    /// navigate between interactive elements in the row; AriaTree: should
+    /// have the base set of aria and data attributes
+    #[test]
+    fn a_rows_controls_are_reached_by_the_arrows() {
+        play(Story::Tree, [
+            vec![
+                s("click:arrows go in", "Each row holds two buttons").check(C::aria("treegrid \"Files\"")),
+                s("click:src", "Open src").check(C::expanded("src", true)).check(C::selected("src")).check(C::structure("src", "level 1")),
+                s("key:Right", "Right on an open folder goes into its controls").check(C::focused("@Edit src")),
+                s("key:Right", "Along them").check(C::focused("@Details for src")),
+                s("key:Right", "Past the last, the row").check(C::focused("@Files")).check(C::expanded("src", true)),
+                s("key:Left", "Left on the open folder closes it").check(C::expanded("src", false)).check(C::focused("@Files")),
+                s("key:Right", "Right opens it again").check(C::expanded("src", true)).check(C::focused("@Files")),
+                s("key:Left", "Closed"),
+                s("key:Left", "Left on a closed one comes in from the end").check(C::focused("@Details for src")),
+                s("key:Left", "Back along").check(C::focused("@Edit src")),
+                s("key:Down", "Down: the next row, focus back on the tree").check(C::focused("@Files")).check(C::selected("README.md")),
+                s("click:@Edit README.md", "A click on a control is the control's").check(C::shows("shown")).check(C::selected("README.md")),
+            ],
+            code_says(&[".row_controls(|cx, file| edit_and_details(cx, file))"]),
+        ].concat());
+    }
+
+    /// RA Tree: tab navigation and textfields > should not navigate rows
+    /// when arrow keys are pressed while a text input child has focus;
+    /// should not trigger typeahead when typing in a text input child;
+    /// should not trigger selection when pressing Space in a text input
+    /// child of a leaf row; should allow typing space in the text input
+    /// child of a parent row; focusMode="row" (default) with tab
+    /// navigation > Tab into tree focuses row, Tab from row enters child,
+    /// Shift+Tab returns to row
+    #[test]
+    fn with_tab_keys_tab_goes_into_a_rows_controls() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::PickMany", "Select any number"),
+                s("click:Tab goes in", "Tab reaches each row's field and button"),
+                s("click:README.md", "A file: a click opens it").check(C::text("#Ids::Value", "Opened README.md")).check(C::focused("@Files")),
+                s("key:Tab", "Tab goes to its field").check(C::focused("@README.md notes")),
+                s("key:Down", "The field keeps Down").check(C::focused("@README.md notes")),
+                s("key:Up", "Up").check(C::focused("@README.md notes")),
+                s("key:Right", "Right").check(C::focused("@README.md notes")),
+                s("key:Left", "And Left").check(C::focused("@README.md notes")),
+                s("type:row", "Typing writes, it finds no row").check(C::shows("row")).check(C::focused("@README.md notes")),
+                s("key:Space", "Space writes too, selecting nothing").check(C::text("#Ids::Count", "Selected: 0")),
+                s("key:Tab", "Tab: the button").check(C::focused("@Details for README.md")),
+                s("key:shift-Tab", "Shift+Tab back").check(C::focused("@README.md notes")),
+                s("key:shift-Tab", "And to the row").check(C::focused("@Files")),
+                s("click:src", "A folder").check(C::text("#Ids::Count", "Selected: 1")),
+                s("key:Right", "Right still opens it").check(C::expanded("src", true)).check(C::focused("@Files")),
+                s("key:Tab", "Tab: its field").check(C::focused("@src notes")),
+                s("key:Space", "A space in a folder's field").check(C::text("#Ids::Count", "Selected: 1")).check(C::expanded("src", true)),
+            ],
+            code_says(&[".tab_keys()"]),
+        ].concat());
+    }
+
+    /// RA Tree: focusMode and allowsArrowNavigation > focusMode="child"
+    /// auto-focuses first child when item receives focus; focusMode="child"
+    /// with default arrow navigation > ArrowDown from child navigates to
+    /// first child of next item; ArrowUp from child navigates to first child
+    /// of previous item
+    #[test]
+    fn rows_can_send_focus_straight_to_their_controls() {
+        play(Story::Tree, [
+            vec![
+                s("click:straight to them", "Rows send focus to their controls"),
+                s("click:README.md", "A row").check(C::focused("@Edit README.md")),
+                s("key:Up", "Up: the row before (the disabled one passed), its first control").check(C::focused("@Edit src")),
+                s("key:Down", "Down").check(C::focused("@Edit README.md")),
+                s("key:Right", "Along").check(C::focused("@Details for README.md")),
+                s("key:Right", "The end keeps it").check(C::focused("@Details for README.md")),
+                s("key:shift-Tab", "Shift+Tab leaves the tree").check(C::unfocused("@Details for README.md")).check(C::unfocused("@Files")),
+            ],
+            code_says(&[".focus_children()"]),
+        ].concat());
+    }
+
+    /// RA Tree: focusMode and allowsArrowNavigation > allowsArrowNavigation
+    /// allows arrow key navigation when focused on child
+    #[test]
+    fn with_tab_keys_up_and_down_can_still_move_rows() {
+        play(Story::Tree, [
+            vec![
+                s("click:Tab, straight to them", "Tab's keys, rows sending focus on"),
+                s("click:README.md", "A row: its field").check(C::focused("@README.md notes")),
+                s("key:Tab", "The button").check(C::focused("@Details for README.md")),
+                s("key:Up", "Up is the button's").check(C::focused("@Details for README.md")),
+                s("key:shift-Tab", "Back").check(C::focused("@README.md notes")),
+                s("key:shift-Tab", "And past the row, out").check(C::unfocused("@README.md notes")).check(C::unfocused("@Files")),
+                s("click:Tab, arrows move rows", "Now the arrows move rows"),
+                s("click:README.md", "The field again").check(C::focused("@README.md notes")),
+                s("key:Tab", "The button"),
+                s("key:Up", "Up: src's field").check(C::focused("@src notes")),
+            ],
+            code_says(&[".tab_keys().focus_children().arrows_from_controls()"]),
+        ].concat());
+    }
+
+
+    /// RA AriaTree: all interactions disabled > should not be able to
+    /// interact with the tree
+    #[test]
+    fn a_disabled_tree_opens_and_selects_nothing() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::Disabled", "The whole tree disabled").check(C::says("Files", "disabled")),
+                s("click:src", "A click opens nothing, selects nothing").check(C::expanded("src", false)).check(C::aria("treeitem \"src\" [disabled] [level=1]:")),
+                s("click:@Expand src", "Nor does its chevron").check(C::expanded("src", false)),
+                s("key:Down", "Nor do the keys").check(C::aria("treeitem \"src\" [disabled] [level=1]:")),
+            ],
+            code_says(&[".disabled()"]),
+        ].concat());
+    }
+
+    /// RA Tree: descriptions > includes the description in the row name;
+    /// includes the description with an explicit item aria-label; keeps
+    /// the row name when there is no description
+    #[test]
+    fn an_items_name_and_detail_name_its_row() {
+        play(Story::Tree, vec![
+            s("click:#Arg::Description", "Names and descriptions")
+                .check(C::aria("treeitem \"Source code 2 items\""))
+                .check(C::aria("treeitem \"README.md Read me first\""))
+                .check(C::aria("treeitem \"target\"")),
+        ]);
+    }
+
+    /// RA Tree: should render checkboxes for selection using %s
+    #[test]
+    fn checkboxes_select_rows() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::Checkboxes", "A checkbox in each row").check(C::aria("treegrid \"Files\"")).check(C::checked("Select row", false)),
+                s("click:@Select row", "src's checkbox selects it").check(C::checked("Select row", true)).check(C::selected("src")),
+                s("click:README.md", "Another row: the one selected").check(C::selected("README.md")).check(C::checked("Select row", false)),
+            ],
+            code_says(&[".checkboxes()"]),
+        ].concat());
+    }
+
+    /// RA NavigationTree: renders a treegrid with default classes and
+    /// nested items; expands and collapses a level with the chevron; marks
+    /// the link matching selectedRoute with aria-current and data-current
+    /// on the row; toggles expansion when pressing the label (a no-href
+    /// Link) of a parent row
+    #[test]
+    fn a_navigation_trees_rows_are_links() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::Links", "Files are links").check(C::aria("treegrid \"Files\"")).check(C::aria("link \"README.md\"")).check(C::expanded("src", false)).check(C::hides("main.rs")),
+                s("click:@Expand src", "The chevron opens src").check(C::expanded("src", true)).check(C::aria("link \"main.rs\"")),
+                s("click:@Expand ui", "And ui: view.rs is the page shown").check(C::says("view.rs", "current")),
+                s("click:ui", "A folder that is no link: its label opens and closes it").check(C::expanded("ui", false)),
+                s("click:@README.md", "A link opens its file").check(C::text("#Ids::Value", "Opened README.md")).check(C::says("README.md", "current")).check(C::expanded("src", true)),
+            ],
+            code_says(&[".navigation(|cx| cx[opened].clone())"]),
+        ].concat());
+    }
+
+    /// RA NavigationTree: initial focus moves to the selected route; falls
+    /// back to the closest visible ancestor when selectedRoute is under a
+    /// collapsed parent; skips an expanded-but-hidden (by something higher
+    /// up) ancestor and lands on the closest rendered ancestor; takes one
+    /// tab to leave the NavigationTree from a link; takes one shift+tab to
+    /// leave the NavigationTree from a link
+    #[test]
+    fn tab_goes_to_the_current_link_or_the_folder_it_is_in() {
+        // A phone's page has no control before the tree to Tab from.
+        play_sized(Story::Tree, |wide| if !wide { vec![s("click:#Arg::Links", "Files are links")] } else { [
+            vec![
+                s("click:#Arg::Links", "Files are links; view.rs is shown, src closed"),
+                s("click:@Full width", "Start before the tree"),
+                s("key:Tab", "Tab: src's link, the nearest folder that shows").check(C::focused("@src")),
+                s("key:shift-Tab", "One Shift+Tab leaves").check(C::unfocused("@src")).check(C::unfocused("@Files")),
+                s("click:@Expand src", "Open src"),
+                s("click:@Expand ui", "And ui"),
+                s("click:@Full width", "Before the tree again"),
+                s("key:Tab", "Tab: the current link").check(C::focused("@view.rs")),
+                s("key:Tab", "One Tab leaves").check(C::unfocused("@view.rs")).check(C::unfocused("@Files")),
+                s("click:@Collapse src", "Close src: ui stays open, hidden"),
+                s("click:@Full width", "Before the tree"),
+                s("key:Tab", "Tab: src, past the hidden ui").check(C::focused("@src")),
+            ],
+        ].concat() });
+    }
+
+    /// RA NavigationTree: expands/collapses with ArrowRight/ArrowLeft on
+    /// the link; arrow left from a deep leaf steps to parent, collapses it,
+    /// then moves to the grandparent; keeps focus on the row (not a
+    /// secondary action) for an item with no href/link
+    #[test]
+    fn the_arrows_move_through_links_and_open_folders() {
+        play(Story::Tree, vec![
+            s("click:#Arg::Links", "Files are links"),
+            s("click:@README.md", "A link").check(C::focused("@README.md")),
+            s("key:Up", "Up: src's link, the disabled row passed").check(C::focused("@src")),
+            s("key:Right", "Right opens src, focus stays").check(C::expanded("src", true)).check(C::focused("@src")),
+            s("key:Down", "Down: main.rs").check(C::focused("@main.rs")),
+            s("key:Down", "ui is no link: the row has focus").check(C::focused("@Files")).check(C::active("ui")),
+            s("key:Right", "Open it").check(C::expanded("ui", true)),
+            s("key:Down", "view.rs").check(C::focused("@view.rs")),
+            s("key:Left", "Left: its folder").check(C::focused("@Files")).check(C::active("ui")),
+            s("key:Left", "Closes it").check(C::expanded("ui", false)),
+            s("key:Left", "Then its folder's link").check(C::focused("@src")),
+            s("key:Left", "Which closes").check(C::expanded("src", false)).check(C::focused("@src")),
+        ]);
+    }
+
+
+    /// RA Tree: shouldSelectOnPressUp > should select an item on pressing
+    /// down when shouldSelectOnPressUp is not provided; should select an
+    /// item on pressing down when shouldSelectOnPressUp is false; should
+    /// select an item on pressing up when shouldSelectOnPressUp is true
+    #[test]
+    fn a_press_selects_as_it_goes_down_unless_told_otherwise() {
+        play(Story::Tree, [
+            vec![
+                s("click:#Arg::PickMany", "Select any number"),
+                s("press:src", "Press a folder and hold: selected").check(C::text("#Ids::Count", "Selected: 1")),
+                s("release", "Let go: selected once").check(C::text("#Ids::Count", "Selected: 1")).check(C::expanded("src", false)),
+                s("click:#Arg::OnRelease", "Select as the button comes up"),
+                s("press:src", "Press and hold: nothing yet").check(C::text("#Ids::Count", "Selected: 0")),
+                s("release", "Let go: selected").check(C::text("#Ids::Count", "Selected: 1")),
+            ],
+            code_says(&[".select_on_press_up()"]),
+        ].concat());
+    }
+
+    /// RA Tree: expanding and collapsing > should not expand when
+    /// clicking/using Enter on the row if the row has a link
+    #[test]
+    fn a_folders_link_opens_its_page_not_the_folder() {
+        play(Story::Tree, vec![
+            s("click:#Arg::Links", "Files are links"),
+            s("click:@src", "src's link").check(C::text("#Ids::Value", "Opened src")).check(C::expanded("src", false)),
+            s("key:Enter", "Enter on it").check(C::text("#Ids::Value", "Opened src")).check(C::expanded("src", false)),
+        ]);
+    }
+
 }
 
 mod settings {

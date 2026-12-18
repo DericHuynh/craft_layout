@@ -328,6 +328,25 @@ pub(crate) fn next_control(item: crate::view::ElementRef, on: bool) -> Option<cr
     if on { usable.get(at + 1).copied() } else { at.checked_sub(1).map(|i| usable[i]) }
 }
 
+/// A mouse press that selected an item as the button went down (React
+/// Aria selects on press down; a finger, as it lifts): the click that
+/// ends that press selects no more.
+pub(crate) struct DownPress<K>(core::cell::RefCell<Option<(K, u64)>>);
+
+impl<K: PartialEq + Clone> DownPress<K> {
+    pub(crate) fn new() -> Self { DownPress(core::cell::RefCell::new(None)) }
+    /// Whether a press going down now selects: a mouse's (not a
+    /// finger's), when the collection does not select on the way up.
+    pub(crate) fn selects_down() -> bool { !crate::events::pressed_by_touch() }
+    /// The press held now selected `key`.
+    pub(crate) fn mark(&self, key: &K) { if let Some(id) = crate::events::current_press() { *self.0.borrow_mut() = Some((key.clone(), id)); } }
+    /// Whether the press ending now already selected `key`.
+    pub(crate) fn took(&self, key: &K) -> bool {
+        let id = crate::events::current_press();
+        self.0.borrow_mut().take().is_some_and(|(was, at)| was == *key && Some(at) == id)
+    }
+}
+
 /// The first (or last) control inside `item` that takes focus.
 pub(crate) fn end_control(item: crate::view::ElementRef, first: bool) -> Option<crate::view::ElementRef> {
     let (stops, _) = item.focus_stops();

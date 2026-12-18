@@ -2617,6 +2617,26 @@ mod grid_list {
             code_says(&[".arrows_from_controls()"]),
         ].concat());
     }
+
+    /// RA GridList: shouldSelectOnPressUp > should select an item on
+    /// pressing down when shouldSelectOnPressUp is not provided; should
+    /// select an item on pressing down when shouldSelectOnPressUp is false;
+    /// should select an item on pressing up when shouldSelectOnPressUp is
+    /// true
+    #[test]
+    fn a_press_selects_a_row_as_it_goes_down_unless_told_otherwise() {
+        play(Story::GridList, [
+            vec![
+                s("press:Dog", "Press a row and hold: selected").check(C::text("#Ids::Value", "Selected: 1")),
+                s("release", "Let go: selected once").check(C::text("#Ids::Value", "Selected: 1")),
+                s("click:#Arg::OnRelease", "Select as the button comes up"),
+                s("press:Dog", "Press and hold: nothing yet").check(C::text("#Ids::Value", "Selected: 0")),
+                s("release", "Let go: selected").check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+            code_says(&[".select_on_press_up()"]),
+        ].concat());
+    }
+
 }
 
 mod token_field {

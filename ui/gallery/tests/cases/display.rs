@@ -983,6 +983,25 @@ mod table {
             code_says(&[".focus_children(true).arrows_from_controls()"]),
         ].concat());
     }
+
+    /// RA Table: shouldSelectOnPressUp > should select an item on pressing
+    /// down when shouldSelectOnPressUp is not provided; should select an
+    /// item on pressing down when shouldSelectOnPressUp is false; should
+    /// select an item on pressing up when shouldSelectOnPressUp is true
+    #[test]
+    fn a_press_checks_a_row_as_it_goes_down_unless_told_otherwise() {
+        play(Story::Table, [
+            vec![
+                s("press:Pro", "Press a row and hold: checked").check(C::text("#Ids::Subject", "1 checked")),
+                s("release", "Let go: checked once").check(C::text("#Ids::Subject", "1 checked")),
+                s("click:#Arg::OnRelease", "Select as the button comes up"),
+                s("press:Team", "Press and hold: nothing yet").check(C::text("#Ids::Subject", "1 checked")),
+                s("release", "Let go: checked").check(C::text("#Ids::Subject", "2 checked")),
+            ],
+            code_says(&[".select_on_press_up()"]),
+        ].concat());
+    }
+
 }
 
 mod badge {

@@ -44,12 +44,17 @@ pub struct TreeItem<K> {
     /// A folder whose items come when it opens ([`Tree::on_expand`]):
     /// a folder before it has any.
     pub lazy: bool,
+    /// What assistive technology calls it, in place of its label.
+    pub name: Option<Text>,
+    /// In a [navigation](Tree::navigation) tree, its label is a link that
+    /// runs [`Tree::on_confirm`].
+    pub link: bool,
 }
 
 impl<K> TreeItem<K> {
     /// An item with no children.
     pub fn new(key: K, label: impl Into<Text>) -> Self {
-        TreeItem { key, label: label.into(), children: Vec::new(), expanded: false, disabled: false, icon: None, detail: None, lazy: false }
+        TreeItem { key, label: label.into(), children: Vec::new(), expanded: false, disabled: false, icon: None, detail: None, lazy: false, name: None, link: false }
     }
     /// With `icon` before its label.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some((icon, None)); self }
@@ -67,6 +72,12 @@ impl<K> TreeItem<K> {
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
     /// A folder whose items load when it opens ([`Tree::on_expand`]).
     pub fn lazy(mut self) -> Self { self.lazy = true; self }
+    /// Called `name` by assistive technology, in place of its label (its
+    /// detail still follows).
+    pub fn name(mut self, name: impl Into<Text>) -> Self { self.name = Some(name.into()); self }
+    /// In a [navigation](Tree::navigation) tree, a link (React Aria's
+    /// `href`): pressing it, or Enter on it, runs [`Tree::on_confirm`].
+    pub fn link(mut self) -> Self { self.link = true; self }
     /// Whether it has items under it, or will have once they load.
     pub fn is_folder(&self) -> bool { !self.children.is_empty() || self.lazy }
 }
@@ -79,6 +90,8 @@ struct Info {
     disabled: bool,
     icon: Option<(crate::components::IconName, Option<crate::style::Color>)>,
     detail: Option<Text>,
+    name: Option<Text>,
+    link: bool,
 }
 
 /// Every item, depth first, with the key of its folder and what its row
@@ -86,7 +99,7 @@ struct Info {
 fn flat<K: Clone>(items: &[TreeItem<K>]) -> Vec<(K, Option<K>, Info)> {
     fn go<K: Clone>(items: &[TreeItem<K>], parent: Option<&K>, out: &mut Vec<(K, Option<K>, Info)>) {
         for item in items {
-            out.push((item.key.clone(), parent.cloned(), Info { label: item.label.clone(), folder: item.is_folder(), disabled: item.disabled, icon: item.icon, detail: item.detail.clone() }));
+            out.push((item.key.clone(), parent.cloned(), Info { label: item.label.clone(), folder: item.is_folder(), disabled: item.disabled, icon: item.icon, detail: item.detail.clone(), name: item.name.clone(), link: item.link }));
             go(&item.children, Some(&item.key), out);
         }
     }
@@ -153,7 +166,18 @@ pub struct Tree<'b, K: 'static> {
     dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
     on_expand: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     loading: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    controls: Option<RowControls<'b, K>>,
+    tab_keys: bool,
+    child_focus: bool,
+    arrows_from_controls: bool,
+    current: Option<Box<dyn Fn(&Ctx<'b>) -> Option<K> + 'b>>,
+    all_disabled: bool,
+    checkboxes: bool,
+    press_up: bool,
 }
+
+/// The controls at the end of a row, for its key.
+type RowControls<'b, K> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>, &K) -> View<'c> + 'b>;
 
 impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A tree of `items` (following cells), selecting into `selected`.
@@ -162,7 +186,7 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
             items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: false, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
-            dnd: None, on_expand: None, loading: None,
+            dnd: None, on_expand: None, loading: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: false, checkboxes: false, press_up: false,
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
@@ -225,6 +249,35 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// Takes modifiers as a Mac does (`true`) or as Windows and Linux do,
     /// whatever the platform says.
     pub fn mac_keys(mut self, on: bool) -> Self { self.mac = Some(on); self }
+    /// Controls at the end of each row (React Aria's tree is a treegrid):
+    /// focus stays on the tree until Right on an open folder or an item
+    /// goes into them, on along them and back to the row past the last;
+    /// Left on a closed one comes in from the end. Tab leaves the tree.
+    pub fn row_controls(mut self, f: impl for<'c> Fn(&mut Sub<'c, 'b>, &K) -> View<'c> + 'b) -> Self { self.controls = Some(Box::new(f)); self }
+    /// Tab, not the arrows, goes into a row's controls, along them and out
+    /// of the tree; Shift+Tab comes back to the row (React Aria's
+    /// `keyboardNavigationBehavior="tab"`).
+    pub fn tab_keys(mut self) -> Self { self.tab_keys = true; self }
+    /// A row sends focus straight to its first control, whenever it would
+    /// take it (React Aria's `focusMode="child"`).
+    pub fn focus_children(mut self) -> Self { self.child_focus = true; self }
+    /// With [`tab_keys`](Self::tab_keys), Up and Down from a control still
+    /// move rows (React Aria's `allowsArrowNavigation`).
+    pub fn arrows_from_controls(mut self) -> Self { self.arrows_from_controls = true; self }
+    /// A navigation tree (React Aria's `NavigationTree`): items marked
+    /// [`link`](TreeItem::link) show their label as a link, which takes
+    /// focus as the row does; `current` is the item shown now, whose link
+    /// says so (`aria-current="page"`). Tab into the tree goes to it, or
+    /// to the nearest folder around it that shows; one Tab leaves.
+    pub fn navigation(mut self, current: impl Fn(&Ctx<'b>) -> Option<K> + 'b) -> Self { self.current = Some(Box::new(current)); self }
+    /// Nothing in it can be focused, selected or opened.
+    pub fn disabled(mut self) -> Self { self.all_disabled = true; self }
+    /// A checkbox at the end of each row selects it (React Aria's
+    /// selection checkbox); the arrows reach it as a row's control.
+    pub fn checkboxes(mut self) -> Self { self.checkboxes = true; self }
+    /// A mouse press selects as the button comes up, not as it goes down
+    /// (React Aria's `shouldSelectOnPressUp`).
+    pub fn select_on_press_up(mut self) -> Self { self.press_up = true; self }
 }
 
 impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
@@ -245,17 +298,39 @@ struct Rows<'b, K: 'static> {
     which: crate::rx::Which<'b, Option<K>>,
     members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     open: craft_planes::Members<K, BTreeSet<K>, crate::rx::Brand<'b>>,
-    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers),
+    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool),
+    on_down: bool,
     toggle: &'b dyn Fn(&mut Ui<'b>, K),
     this: Option<crate::rx::Scope<'b>>,
     look: &'b crate::recipe::Look,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
     loading: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
+    controls: Option<&'b RowControls<'b, K>>,
+    steer: &'b Cell<bool>,
+    child_focus: bool,
+    root_ref: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
+    focused: Bound<'b, Option<K>>,
+    grid: bool,
+    current: Option<&'b dyn Fn(&Ctx<'b>) -> Option<K>>,
+    confirm: Option<&'b dyn Fn(&mut Ui<'b>, &K)>,
+    check: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
+    read: Reads<'b, K>,
 }
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading } = tree;
+    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up } = tree;
+    let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
+    let current: Option<&'b dyn Fn(&Ctx<'b>) -> Option<K>> = match current { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let nav = current.is_some();
+    let grid = controls.is_some() || nav || checkboxes;
+    // A key brought focus to a row: on to its control (its link, in a
+    // navigation tree).
+    let enters = child_focus || nav;
+    let root_ref = cx.node_ref();
+    // A key moved focus from a control, or toward one: the row it reaches
+    // sends it on (into its controls, or back to the tree).
+    let steer: &'b Cell<bool> = cx.alloc(Cell::new(false));
     let loading: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let items = cx.derive(items);
     let open: Bound<'b, BTreeSet<K>> = match expanded {
@@ -305,7 +380,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             if cx.get(infos, &k) != Some(&info) { cx.insert(infos, k, info); }
         }
     });
-    let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = cx.alloc(move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).is_some_and(|i| i.disabled));
+    let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = cx.alloc(move |cx: &Ctx<'b>, k: &K| all_disabled || cx.get(infos, k).is_some_and(|i| i.disabled));
     let folder = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).is_some_and(|i| i.folder);
     let selectable = move |cx: &Ctx<'b>, k: &K| outline.borrow().contains(k) && !off(cx, k);
     let all: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = cx.alloc(move |cx: &Ctx<'b>| {
@@ -333,6 +408,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         if path.iter().any(|k| !cx[open].contains(k)) { cx[open].extend(path); }
     });
     let toggle = move |cx: &mut Ui<'b>, key: K| {
+        if all_disabled { return; }
         if !cx[open].remove(&key) { cx[open].insert(key); }
     };
     let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
@@ -347,30 +423,37 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     // press, or the item's action when that is what a press does. With
     // one selected item, a folder opens or closes too.
     let last_press: &'b RefCell<Option<(K, f64)>> = cx.alloc(RefCell::new(None));
-    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers| {
+    // A mouse press selects as it goes down (React Aria's default; a
+    // finger's, as it lifts), unless the tree selects on the way up; the
+    // click that ends it then does the rest.
+    let downed: &'b super::DownPress<K> = cx.alloc(super::DownPress::new());
+    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers, down: bool| {
         if logic.borrow().is_disabled(off(cx, &k)) { return; }
         if off(cx, &k) && coupled { return; }
         if cx[focused].as_ref() != Some(&k) && !coupled { cx[focused] = Some(k.clone()); }
+        let selected_down = !down && downed.took(&k);
         let now = crate::tasks::now();
-        let again = last_press.replace(Some((k.clone(), now))).is_some_and(|(was, at)| was == k && now - at < 500.0);
+        let again = !down && last_press.replace(Some((k.clone(), now))).is_some_and(|(was, at)| was == k && now - at < 500.0);
         let mut picked = read(cx);
         // A selectable folder is selected by a press, not opened (React
         // Aria's tree); one that cannot be opens or closes.
         let acts = |k: &K| if folder(cx, k) { mode == Mode::None } else { confirm.is_some() };
         let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
-        if p.selects && !(p.primary && !coupled) {
+        if p.selects && !(p.primary && !coupled) && !selected_down {
+            if down { downed.mark(&k); }
             let toggle = if mac { modifiers.platform } else { modifiers.control };
             let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
             { let o = outline.borrow(); logic.borrow_mut().press(&mut picked, &k, press, &*o, |k| selectable(cx, k)); }
             write(cx, &picked);
         }
+        if down { return; }
         if coupled {
             if folder(cx, &k) { toggle(cx, k.clone()); }
         } else if p.primary || (p.secondary && again) {
             act(cx, &k);
         }
     };
-    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers) = cx.alloc(press);
+    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool) = cx.alloc(press);
 
     let look = |part| kit::<crate::looks::List>(&part);
     let option_look: &'b crate::recipe::Look = cx.alloc(look(ListPart::Option));
@@ -412,19 +495,85 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             rtl,
             mac,
             focus_root: true,
-            role: Role::TreeItem,
+            role: if grid { Role::Row } else { Role::TreeItem },
         };
         crate::rx::drag::zone(cx, cfg, w)
     });
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading });
+    // A row's checkbox: the row in or out of the selection.
+    let check: Option<&'b dyn Fn(&mut Ui<'b>, K)> = checkboxes.then(|| &*cx.alloc(move |cx: &mut Ui<'b>, k: K| {
+        if off(cx, &k) { return; }
+        let mut picked = read(cx);
+        { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
+        write(cx, &picked);
+    }) as &'b dyn Fn(&mut Ui<'b>, K));
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, current, confirm, check, read });
 
-    let mut root = crate::rx::column().role(Role::Tree).focusable()
+    let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref)
         .on(crate::rx::KeyDown, move |cx, event| {
             // A drag's keys first, and Enter (Alt+Enter) starting one.
             if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
             let now = crate::tasks::now();
             let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
             let at = cx[focused].clone().filter(|k| { let _ = cx[shown]; outline.borrow().is_shown(k) });
+            // A row's controls (React Aria's treegrid).
+            steer.set(false);
+            if grid {
+                let root_el = cx[root_ref];
+                let inside = root_el.and_then(|r| r.focused_inside());
+                let row_el = root_el.and_then(|r| r.active_item());
+                if event.key == Key::Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform {
+                    let back = event.modifiers.shift;
+                    let (Some(row), Some(root)) = (row_el, root_el) else { return };
+                    match inside {
+                        None if tab_keys && !back => if let Some(first) = super::end_control(row, true) { first.focus(); event.stop_propagation(); },
+                        None => {}
+                        Some(_) => {
+                            if tab_keys && let Some(next) = super::next_control(row, !back) { next.focus(); }
+                            else if back && tab_keys && !child_focus { root.focus(); }
+                            else { root.tab_past(!back); }
+                            event.stop_propagation();
+                        }
+                    }
+                    return;
+                }
+                if nav && let Some(now) = inside && now.role() == Some(Role::Link) {
+                    // A navigation tree's link is its row: the tree's keys,
+                    // and focus on to the link of the row they reach. Enter
+                    // and Space are the link's.
+                    if matches!(event.key, Key::Enter | Key::Space | Key::Char(' ')) { return; }
+                    steer.set(true);
+                } else if let Some(now) = inside {
+                    // A text field keeps its keys; another control, all but
+                    // the arrows that leave it.
+                    if now.edits_text() || !bare { return; }
+                    let (Some(row), Some(root)) = (row_el, root_el) else { return };
+                    let vertical = matches!(event.key, Key::Up | Key::Down);
+                    if tab_keys && !(vertical && arrows_from_controls) { return; }
+                    let side = match event.key { Key::Right => Some(!rtl), Key::Left => Some(rtl), _ => None };
+                    if let Some(on) = side {
+                        // Along the controls; past either end, the row (a
+                        // row that sends focus on keeps it at the end).
+                        match super::next_control(row, on) { Some(next) => next.focus(), None => if !child_focus { root.focus(); } }
+                        event.stop_propagation();
+                        return;
+                    }
+                    if !vertical { return; }
+                    // Up and Down from a control: the next row, and its
+                    // controls or the tree.
+                    steer.set(true);
+                } else if bare && !tab_keys && !nav && let (Some(row), Some(k)) = (row_el, at.clone()) && matches!(event.key, Key::Left | Key::Right) {
+                    // Right on an open folder or an item goes into its
+                    // controls, Left on a closed one or an item to the last.
+                    let opens = (event.key == Key::Right) != rtl;
+                    let is_folder = folder(cx, &k);
+                    let is_open = is_folder && cx[open].contains(&k);
+                    if (opens && (is_open || !is_folder)) || (!opens && !is_open) {
+                        if let Some(c) = super::end_control(row, opens) { c.focus(); event.stop_propagation(); return; }
+                    }
+                } else if enters && matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::Left | Key::Right) {
+                    steer.set(true);
+                }
+            }
             let move_to = |cx: &mut Ui<'b>, k: K| {
                 if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k.clone()); }
                 if select_on_focus && mode != Mode::None {
@@ -500,6 +649,35 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             if outcome.handled { event.stop_propagation(); }
         });
     if let Some(name) = name { root = root.aria_label(name); }
+    root = if all_disabled { root.state(State::Disabled, |_| true) } else { root.focusable() };
+    if grid {
+        // The rows' controls are reached by the keys, not by Tab's own
+        // order: Tab leaves the tree.
+        root = root.state(State::ArrowsOnly, |_| true);
+        // Rows that send focus on: Tab into the tree goes to the focused
+        // row's first control (the first row's, with none focused).
+        if enters {
+            root = root.on(crate::rx::FocusWithin, move |cx, on| if *on {
+                // A press on a row sends focus on itself.
+                if crate::events::current_press().is_some() { return; }
+                let Some(root) = cx[root_ref] else { return };
+                if root.focused_inside().is_some() { return; }
+                // The current item, or the nearest folder around it that
+                // shows; else the focused row, else the first.
+                let target = {
+                    let _ = cx[shown];
+                    let o = outline.borrow();
+                    let now = current.and_then(|f| f(cx)).filter(|k| o.contains(k));
+                    let shown_now = now.and_then(|k| if o.is_shown(&k) { Some(k) } else { o.ancestors(&k).into_iter().rev().find(|a| o.is_shown(a)) });
+                    shown_now.or_else(|| cx[focused].clone().filter(|k| o.is_shown(k))).or_else(|| o.keys().into_iter().find(|k| !off(cx, k)))
+                };
+                let Some(k) = target else { return };
+                if cx[focused].as_ref() == Some(&k) {
+                    if let Some(row) = root.active_item() && let Some(c) = super::end_control(row, true) && (!nav || c.role() == Some(Role::Link)) { c.focus(); }
+                } else { steer.set(true); cx[focused] = Some(k); }
+            });
+        }
+    }
     if let Some(z) = zone { root = z.wrap(root); }
     match estimate {
         Some(estimate) => {
@@ -523,7 +701,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 
 /// A row of the tree, for its key.
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) -> View<'c> {
-    let Rows { tree, built, infos, which, members, open, press, toggle, this, look, zone, loading } = *r;
+    let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, current, confirm, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -540,7 +718,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     // Its level and place among its siblings change only as the items do.
     let k = key.clone();
     let level = move |cx: &Ctx<'c>| { let _ = crate::rx::outer(cx)[built]; tree.borrow().level(&k).unwrap_or(1) };
-    let mut item = crate::rx::row().items_center().role(Role::TreeItem)
+    let mut item = crate::rx::row().items_center().role(if grid { Role::Row } else { Role::TreeItem })
         .state(State::Selected, is_selected.clone())
         // Focus stays on the tree; the focused item is announced.
         .aria_active_descendant(is_focused.clone())
@@ -569,7 +747,52 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         s2
     });
     let k = key.clone();
-    item = item.on(crate::rx::Click, move |cx, event| { let (k, m) = (k.clone(), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, k, m)); });
+    item = item.on(crate::rx::Click, move |cx, event| {
+        // A click on a control in the row is the control's.
+        if cx[me].and_then(|r| r.focused_inside()).is_some() { return; }
+        let (k, m) = (k.clone(), event.modifiers);
+        crate::rx::enter(cx, this, move |cx| press(cx, k, m, false));
+        if child_focus && let Some(el) = cx[me] && let Some(c) = super::end_control(el, true) && (current.is_none() || c.role() == Some(Role::Link)) { c.focus(); }
+    });
+    if on_down {
+        let k = key.clone();
+        item = item.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+            // A finger's press selects as it lifts; one on a control is the
+            // control's.
+            if !super::DownPress::<K>::selects_down() || cx[me].and_then(|r| r.focused_inside()).is_some() { return; }
+            let (k, m) = (k.clone(), event.modifiers);
+            crate::rx::enter(cx, this, move |cx| press(cx, k, m, true));
+        });
+    }
+    if grid || info(crate::rx::outer(cx), &key).is_some_and(|i| i.name.is_some()) {
+        // Named by its name (or label) and its detail, not its controls'
+        // names.
+        let k = key.clone();
+        item = item.aria_label_with(move |cx| match info(crate::rx::outer(cx), &k) {
+            Some(i) => {
+                let name = i.name.unwrap_or(i.label);
+                match i.detail { Some(d) => Text::data(alloc::format!("{} {}", name.words(), d.words())), None => name }
+            }
+            None => Text::default(),
+        });
+    }
+    if grid {
+        // Focus going into a control of the row: the row is where focus is.
+        let k = key.clone();
+        item = item.on(crate::rx::FocusWithin, move |cx, on| if *on {
+            let k = k.clone();
+            crate::rx::enter(cx, this, move |cx| if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k); });
+        });
+        // A key brought focus here from a control, or toward one: into
+        // this row's controls, or back to the tree.
+        let f = is_focused.clone();
+        cx.effect(move |cx| f(cx) && cx[me].is_some(), move |cx, now| {
+            if !now || !steer.replace(false) { return; }
+            let Some(el) = cx[me] else { return };
+            if child_focus && let Some(c) = super::end_control(el, true) && (current.is_none() || c.role() == Some(Role::Link)) { c.focus(); return; }
+            if let Some(root) = crate::rx::outer(cx)[root_ref] && root.focused_inside().is_some() { root.focus(); }
+        });
+    }
     item.style.refine(&look.base);
     // A folder's chevron points down while it is open; a press on it
     // opens or closes the folder alone.
@@ -608,12 +831,37 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         .text_color(crate::theme::colors().muted_foreground)
         .child(crate::rx::text({ let k2 = k2.clone(); move |cx| info(crate::rx::outer(cx), &k2).and_then(|i| i.detail).unwrap_or_default() })).into());
     let k = key.clone();
-    item.child(chevron)
+    let mut label = div().truncate().min_w_0().child(crate::rx::text(move |cx| info(crate::rx::outer(cx), &k).map(|i| i.label).unwrap_or_default()));
+    if current.is_some() && info(crate::rx::outer(cx), &key).is_some_and(|i| i.link) {
+        // A navigation tree's link: it runs the item's confirm, and says
+        // whether it is the current page.
+        let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
+        let o = is_off.clone();
+        label = label.role(Role::Link).focusable().look(&kit::<crate::looks::Link>(&()))
+            .aria_label_with(move |cx| info(crate::rx::outer(cx), &k3).map(|i| i.label).unwrap_or_default())
+            .state(State::Current, move |cx| current.is_some_and(|f| f(crate::rx::outer(cx)).as_ref() == Some(&k1)))
+            .state(State::Disabled, move |cx| o(cx))
+            .on(crate::rx::Click, move |cx, event| {
+                event.stop_propagation();
+                let k = k2.clone();
+                if let Some(f) = confirm { crate::rx::enter(cx, this, move |cx| if !info(cx, &k).is_some_and(|i| i.disabled) { f(cx, &k) }); }
+            });
+    }
+    item = item.child(chevron)
         .child(icon)
-        .child(div().truncate().min_w_0().child(crate::rx::text(move |cx| info(crate::rx::outer(cx), &k).map(|i| i.label).unwrap_or_default())).flex_1())
+        .child(label.flex_1())
         .child(detail)
-        .child(crate::rx::show(move |cx| { let k = key.clone(); loading.is_some_and(|f| f(crate::rx::outer(cx), &k)) }).then(|_| div().pl_2().flex_shrink_0().child(super::spinner()).into()))
-        .into()
+        .child(crate::rx::show({ let key = key.clone(); move |cx| { let k = key.clone(); loading.is_some_and(|f| f(crate::rx::outer(cx), &k)) } }).then(|_| div().pl_2().flex_shrink_0().child(super::spinner()).into()));
+    if let Some(f) = controls { item = item.child(crate::rx::row().items_center().gap_1().pl_2().flex_shrink_0().child(f(cx, &key))); }
+    if let Some(check) = check {
+        let (k1, k2) = (key.clone(), key.clone());
+        let mine = super::Checkbox::new(Binding::split(move |cx| read(crate::rx::outer(cx)).has(&k1, |_| true), move |cx, _| {
+            let k = k2.clone();
+            crate::rx::enter(cx, this, move |cx| check(cx, k));
+        })).accessibility_label(crate::strings::KitMessage::SelectRow);
+        item = item.child(div().pl_2().flex_shrink_0().on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine));
+    }
+    item.into()
 }
 
 /// What a windowed tree shows, as its window reads it: the outline's

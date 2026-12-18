@@ -267,6 +267,9 @@ struct GridRows {
     /// Up and Down from a row's control move between rows even when Tab
     /// reaches the controls (React Aria's `allowsArrowNavigation`).
     arrows: bool,
+    /// A mouse press selects as the button comes up, not down (React
+    /// Aria's `shouldSelectOnPressUp`).
+    press_up: bool,
 }
 
 impl<'b, K: 'static> Styled for Listbox<'b, K> {
@@ -524,6 +527,9 @@ impl<'b, K: Ord + Clone + 'static> GridList<'b, K> {
     /// With [`tab_keys`](Self::tab_keys), Up and Down from a row's control
     /// still move between rows (React Aria's `allowsArrowNavigation`).
     pub fn arrows_from_controls(self) -> Self { self.rows(|g| g.arrows = true) }
+    /// A mouse press selects as the button comes up, not as it goes down
+    /// (React Aria's `shouldSelectOnPressUp`).
+    pub fn select_on_press_up(self) -> Self { self.rows(|g| g.press_up = true) }
     /// Builds each row's content beside its checkbox: its text, and its
     /// controls.
     pub fn row(self, f: impl for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b) -> Self { GridList { list: self.list.option(f) } }
@@ -783,15 +789,19 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     // after on an option that both selects and acts runs the action (a
     // double click).
     let field_ref = cx.node_ref();
-    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers| {
+    // A grid list's mouse press selects as it goes down; the click that
+    // ends it does the rest.
+    let downed: &'b super::DownPress<K> = cx.alloc(super::DownPress::new());
+    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers, down: bool| {
         // As an autocomplete, focus stays in (or goes back to) the field.
         if autocomplete && let Some(el) = cx[field_ref] { el.focus(); }
         if logic.borrow().is_disabled(off(cx, &k)) { return; }
         if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k.clone()); }
         rove(cx, &k);
         let now = crate::tasks::now();
-        let again = last_press.replace(Some((k.clone(), now))).is_some_and(|(was, at)| was == k && now - at < 500.0);
+        let again = !down && last_press.replace(Some((k.clone(), now))).is_some_and(|(was, at)| was == k && now - at < 500.0);
         let mut picked = read(cx);
+        if checks && down { return; }
         if checks {
             if modifiers.shift && mode == Mode::Multiple {
                 logic.borrow_mut().extend(&mut picked, &k, &cx[outline], |k| selectable(cx, k));
@@ -805,16 +815,19 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         let acts = |k: &K| action.is_some() && !logic.borrow().is_disabled(off(cx, k));
         let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
         let picked_by_focus = focus_picked.take().is_some_and(|f| f == k);
-        if p.selects && !p.primary && !picked_by_focus {
+        let selected_down = !down && downed.took(&k);
+        if down && p.selects && !p.primary { downed.mark(&k); }
+        if p.selects && !p.primary && !picked_by_focus && !selected_down {
             let toggle = if mac { modifiers.platform } else { modifiers.control };
             let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
             logic.borrow_mut().press(&mut picked, &k, press, &cx[outline], |k| selectable(cx, k));
             write(cx, &picked);
         }
+        if down { return; }
         if (p.primary || (p.secondary && again)) && let Some(f) = action { f(cx, &k); }
         if let Some(f) = pressed { f(cx, &k); }
     };
-    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers) = cx.alloc(press);
+    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool) = cx.alloc(press);
     // A grid list's row checkbox: toggles its row, whatever presses do.
     let toggle = move |cx: &mut Ui<'b>, k: K| {
         let mut picked = read(cx);
@@ -1125,7 +1138,7 @@ struct Rows<'b, K: 'static> {
     members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     entry: crate::rx::Which<'b, Option<K>>,
     entered: &'b dyn Fn(&mut Ui<'b>, K),
-    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers),
+    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool),
     hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
     steer: &'b Cell<bool>,
     this: Option<crate::rx::Scope<'b>>,
@@ -1227,8 +1240,18 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         // A click on a control in a grid's row is the control's.
         if grid.is_some() && cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
         let (k, m) = (k.clone(), event.modifiers);
-        crate::rx::enter(cx, this, move |cx| press(cx, k, m));
+        crate::rx::enter(cx, this, move |cx| press(cx, k, m, false));
     });
+    // A row that drags selects as the press ends (React Aria's draggable
+    // items), so a drag starts from what was selected.
+    if grid.is_some_and(|g| !g.press_up) && zone.is_none() {
+        let k = key.clone();
+        el = el.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+            if !super::DownPress::<K>::selects_down() || cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
+            let (k, m) = (k.clone(), event.modifiers);
+            crate::rx::enter(cx, this, move |cx| press(cx, k, m, true));
+        });
+    }
     if let Some(n) = lines {
         // A grid layout's item: a share of its line.
         el = if horizontal { el.h(crate::style::px(40.0)) } else { el.w(crate::style::Length::Frac(1.0 / n as f32)) };
@@ -1274,7 +1297,8 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
             crate::rx::enter(cx, this, move |cx| toggle(cx, k));
         })).accessibility_label(crate::strings::KitMessage::SelectRow);
         // Its click checks; it does not press the row.
-        cell = cell.child(div().flex_shrink_0().on(crate::rx::Click, |_, event| event.stop_propagation()).child(check));
+        cell = cell.child(div().flex_shrink_0().on(crate::rx::Click, |_, event| event.stop_propagation())
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(check));
     }
     // A disabled row's controls are disabled with it.
     let cell: View<'c> = cell.child(content).into();

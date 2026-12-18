@@ -351,9 +351,10 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // A column of controls: a note field and a button in each cell.
     let controls = cx.input(0u8);
     let keep = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep]);
+    let on_release = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep)| {
+        .child(live(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release)| {
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
             table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
                 .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
@@ -381,6 +382,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if cells { table = table.focus_mode(FocusMode::Cell); }
             if disabled { table = table.disabled(|_, k| *k == 4); }
             if keep { table = table.escape(craft_ui::rx::collection::Escape::Keep); }
+            if on_release { table = table.select_on_press_up(); }
             if drag {
                 table = table.on_reorder(move |cx, e| { let next = e.apply(&cx[ranks]); cx[ranks] = next; });
             }
@@ -405,6 +407,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[rtl] { code += "\n    .rtl(true)"; }
         if cx[disabled] { code += "\n    .disabled(|_, plan| *plan == ENTERPRISE)"; }
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
+        if cx[on_release] { code += "\n    .select_on_press_up()"; }
         if cx[drag] { code += "\n    .on_reorder(|cx, e| cx[ranks] = e.apply(&cx[ranks]))"; }
         if cx[controls] > 0 {
             code += "\n    .column(|c| c.view_with_row(\"Notes\", |cx, _, row| notes_and_details(cx, row))";
@@ -416,7 +419,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     });
     Parts { canvas, code, controls: alloc::vec![
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
-        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps),
+        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
     ] }
 }

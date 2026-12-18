@@ -138,9 +138,9 @@ rac/Table.test.js::Table > Suspense > should not render excessively in React Sus
 rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
 rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
 rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
-rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	untested: a row is selected on pointer down
-rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	untested: a row is selected on pointer down
-rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: an option to select on pointer up
+rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
+rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
+rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
 rac/Table.test.js::Table > supports removing a column and adding it back static	n/a	React column removal
 rac/Table.test.js::Table > supports removing a column and adding it back dynamic	n/a	React column removal
 rac/Table.test.js::Table > should support table footer	gap	missing: a table footer exposed as its own row group

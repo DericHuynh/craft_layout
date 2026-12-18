@@ -69,9 +69,9 @@ rac/GridList.test.js::GridList > links > %s [each] > should support links with s
 rac/GridList.test.js::GridList > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	gap	missing in GridList: rows that are links, in every selection mode
 rac/GridList.test.js::GridList > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	gap	missing in GridList: rows that are links, in every selection mode
 rac/GridList.test.js::GridList > links > %s [each] > should work with RouterProvider	n/a	client router integration
-rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	missing in GridList: a row is selected on pointer down
-rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	missing in GridList: a row is selected on pointer down
-rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing in GridList: an option to select on pointer up
+rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_row_as_it_goes_down_unless_told_otherwise
+rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_row_as_it_goes_down_unless_told_otherwise
+rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_row_as_it_goes_down_unless_told_otherwise
 rac/GridList.test.js::GridList > async loading > should render the loading element when loading	ported	gallery/tests/cases/inputs.rs::rows_arriving_while_the_list_has_focus_take_it
 rac/GridList.test.js::GridList > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/GridList.test.js::GridList > async loading > should properly render the renderEmptyState if gridlist is empty	gap	missing in GridList: an empty state exposed to assistive technology

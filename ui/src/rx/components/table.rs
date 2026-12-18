@@ -250,6 +250,7 @@ pub struct Table<'b, K: 'static, V: 'static> {
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     load_more: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     tab_keys: bool,
+    press_up: bool,
     style: StyleRefinement,
 }
 
@@ -267,7 +268,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
             on_activate: None, on_row_click: None, checked: None, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
             focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, page: None, mac: None,
-            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, style: StyleRefinement::default(),
+            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, style: StyleRefinement::default(),
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
@@ -340,6 +341,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// the cell (React Aria's `keyboardNavigationBehavior="tab"`). Else
     /// the arrows reach a cell's controls, and Tab leaves the table.
     pub fn tab_keys(mut self) -> Self { self.tab_keys = true; self }
+    /// A mouse press selects as the button comes up, not as it goes down
+    /// (React Aria's `shouldSelectOnPressUp`).
+    pub fn select_on_press_up(mut self) -> Self { self.press_up = true; self }
     /// Typing letters does not search.
     pub fn no_typeahead(mut self) -> Self { self.typeahead = false; self }
     /// Page Up and Down move `rows` rows; by default a page of the view.
@@ -423,7 +427,8 @@ struct Shared<'b, K: 'static, V: 'static> {
     cursor: crate::rx::Which<'b, Option<K>>,
     members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
-    press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers),
+    press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers, bool),
+    on_down: bool,
     toggle: &'b dyn Fn(&mut Ui<'b>, K),
     this: Option<crate::rx::Scope<'b>>,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
@@ -456,7 +461,7 @@ fn check_box<'c>() -> crate::rx::Element<'c> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, style: _ } = table;
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, style: _ } = table;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -584,26 +589,32 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     // press soon after on a row that both selects and acts runs the action
     // (a double click).
     let last_press: &'b RefCell<Option<(K, f64)>> = cx.alloc(RefCell::new(None));
-    let press = move |cx: &mut Ui<'b>, at: GridKey<K>, modifiers: Modifiers| {
+    // A mouse press selects as it goes down, unless the table selects on
+    // the way up; the click that ends it does the rest.
+    let downed: &'b super::DownPress<K> = cx.alloc(super::DownPress::new());
+    let press = move |cx: &mut Ui<'b>, at: GridKey<K>, modifiers: Modifiers, down: bool| {
         let Some(k) = at.row().cloned() else { return };
         if logic.borrow().is_disabled(off(cx, &k)) { return; }
         let to = if focus_mode == FocusMode::Cell && matches!(at, GridKey::Row(_)) { GridKey::Cell(k.clone(), 0) } else { at };
         set_focus(cx, to);
+        let selected_down = !down && downed.took(&k);
         let now = crate::tasks::now();
-        let again = last_press.replace(Some((k.clone(), now))).is_some_and(|(was, t)| was == k && now - t < 500.0);
+        let again = !down && last_press.replace(Some((k.clone(), now))).is_some_and(|(was, t)| was == k && now - t < 500.0);
         let mut picked = read(cx);
         let acts = |k: &K| on_activate.is_some() && !logic.borrow().is_disabled(off(cx, k));
         let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
-        if p.selects && !p.primary {
+        if p.selects && !p.primary && !selected_down {
+            if down { downed.mark(&k); }
             let toggle = if mac { modifiers.platform } else { modifiers.control };
             let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
             { let c: &Ctx<'b> = cx; logic.borrow_mut().press(&mut picked, &k, press, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
             write(cx, &picked);
         }
+        if down { return; }
         if (p.primary || (p.secondary && again)) && let Some(f) = on_activate { let k = k.clone(); crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
         if !modifiers.shift && let Some(f) = on_row_click { crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
     };
-    let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers) = cx.alloc(press);
+    let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers, bool) = cx.alloc(press);
     // Drag and drop: the table is a zone, its body rows its items.
     let handle_cell: &'b core::cell::Cell<Option<crate::rx::ListHandle<'b, K>>> = cx.alloc(core::cell::Cell::new(None));
     let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
@@ -641,7 +652,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         crate::rx::drag::zone(cx, cfg, w)
     });
     let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
@@ -851,7 +862,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 
 /// A body row, for its key.
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) -> View<'c> {
-    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
+    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off };
@@ -878,9 +889,17 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let s = s.cursor_pointer();
             if sel(cx) || cur(cx) { s.bg(colors.accent) } else { s }
         })
-        .on(crate::rx::Click, { let k = k.clone(); move |cx, event| { let (g, m) = (GridKey::Row(k.clone()), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, g, m)); } });
+        .on(crate::rx::Click, { let k = k.clone(); move |cx, event| { let (g, m) = (GridKey::Row(k.clone()), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, g, m, false)); } });
     let me = cx.node_ref();
     line = line.node_ref(me);
+    if on_down {
+        line = line.on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let k = k.clone(); move |cx, event| {
+            // A press on the row's checkbox is the checkbox's.
+            if !super::DownPress::<K>::selects_down() || cx[me].and_then(|r| r.focused_inside()).is_some() { return; }
+            let (g, m) = (GridKey::Row(k.clone()), event.modifiers);
+            crate::rx::enter(cx, this, move |cx| press(cx, g, m, true));
+        } });
+    }
     if let Some(z) = zone {
         line = z.row(cx, line, k.clone(), me);
         if let Some(hint) = z.hint(crate::rx::outer(cx), &k) { line = line.aria_description(hint); }
@@ -891,7 +910,8 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let k = set.clone();
             crate::rx::enter(cx, this, move |cx| toggle(cx, k));
         })).accessibility_label(crate::strings::KitMessage::SelectRow);
-        line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() }).child(mine));
+        line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine));
     }
     for i in 0..texts.len() {
         let me = GridKey::Cell(k.clone(), i);
@@ -904,7 +924,14 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
                 // A click on a control in the cell is the control's.
                 if cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
                 let (g, m) = (me.clone(), event.modifiers);
-                crate::rx::enter(cx, this, move |cx| press(cx, g, m));
+                crate::rx::enter(cx, this, move |cx| press(cx, g, m, false));
+            } })
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let me = me.clone(); move |cx, event| {
+                if !on_down { return; }
+                event.stop_propagation();
+                if !super::DownPress::<K>::selects_down() || cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
+                let (g, m) = (me.clone(), event.modifiers);
+                crate::rx::enter(cx, this, move |cx| press(cx, g, m, true));
             } })
             // Focus going into a control of the cell: the cell is where focus is.
             .on(crate::rx::FocusWithin, { let me = me.clone(); move |cx, on| if *on {

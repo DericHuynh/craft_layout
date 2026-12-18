@@ -890,9 +890,10 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, checks, tabs, focusing, layout, horizontal, rtl) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
     let (keep, actions, empty, long, sections, pages) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages]));
+    let on_release = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages], cx[on_release]));
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
-        .child(live(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages))| {
+        .child(live(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release))| {
             let picked = cx.input(Picked::<u16>::none());
             let acted = cx.input(None::<u16>);
             let shown = cx.input(None::<u16>);
@@ -926,6 +927,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if horizontal { list = list.orientation(Orientation::Horizontal); }
             if rtl { list = list.rtl(true); }
             if keep { list = list.escape(Escape::Keep); }
+            if on_release { list = list.select_on_press_up(); }
             if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
             if empty == 1 { list = list.empty(L::NoAnimals); }
             if empty == 2 {
@@ -975,6 +977,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[horizontal] { code += "\n    .orientation(Orientation::Horizontal)"; }
         if cx[rtl] { code += "\n    .rtl(true)"; }
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
+        if cx[on_release] { code += "\n    .select_on_press_up()"; }
         if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
         if cx[empty] == 1 { code += "\n    .empty(\"No animals\")"; }
         if cx[empty] == 2 { code += "\n    .empty_view(|_| add_or_import())"; }
@@ -996,6 +999,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(long, Arg::Long),
         bool_arg(sections, Arg::Sections),
         bool_arg(pages, Arg::InPages),
+        bool_arg(on_release, Arg::OnRelease),
     ] }
 }
 
