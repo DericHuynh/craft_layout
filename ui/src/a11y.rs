@@ -157,6 +157,8 @@ pub enum Role {
     Search,
     /// A text field for a search (`searchbox`): Escape clears it.
     Searchbox,
+    /// A tooltip's bubble (`tooltip`): it describes what it is shown for.
+    Tooltip,
 }
 
 impl Role {
@@ -216,12 +218,12 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 58] = [
+        const ROLES: [Role; 59] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
-            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox,
+            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox, Role::Tooltip,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -247,6 +249,7 @@ impl Role {
             Role::MenuBar => "menubar",
             Role::Toolbar => "toolbar",
             Role::Searchbox => "searchbox",
+            Role::Tooltip => "tooltip",
             Role::Radio => "radio",
             Role::RadioGroup => "radiogroup",
             Role::Slider => "slider",
@@ -375,6 +378,12 @@ pub struct Declared {
     /// While it is invalid, it holds back the submit of the form it is in
     /// (native validation), which then focuses it.
     pub blocks_submit: bool,
+    /// With no name of its own, named by the words of the element it is
+    /// anchored to (a popover or a hover card by its trigger).
+    pub named_by_anchor: bool,
+    /// An anchored overlay that closes (is dismissed) when a scroll moves
+    /// what it is anchored to (a tooltip, a popover).
+    pub closes_on_scroll: bool,
 }
 
 /// Which way a column's rows are sorted (`aria-sort`).

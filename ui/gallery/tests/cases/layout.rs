@@ -84,6 +84,73 @@ mod collapsible {
         ]);
     }
 
+    /// RAC Disclosure: should support aria label (its trigger in a heading,
+    /// its panel a group named by it)
+    #[test]
+    fn a_heading_over_a_named_panel() {
+        play(Story::Collapsible, vec![
+            see("Its trigger sits in a heading").check(C::aria("heading \"Order details\"")),
+            s("click:Order details", "Open it: its panel is a group named by the trigger").check(C::aria("group \"Order details\"")),
+        ]);
+    }
+
+    /// RA useDisclosure: should keep panel hidden when toggling disabled
+    /// state
+    #[test]
+    fn toggling_disabled_keeps_it_closed() {
+        play(Story::Collapsible, [
+            vec![
+                s("click:#Arg::Disabled", "Disable it").check(C::says("Order details", "disabled")),
+                s("click:Order details", "A press does nothing").check(C::expanded("Order details", false)).check(C::hides("#Ids::Subject")),
+                s("click:#Arg::Disabled", "Enable it again: still closed").check(C::never_says("Order details", "disabled")).check(C::hides("#Ids::Subject")),
+            ],
+            code_says(&[".disabled(|_| false)"]),
+        ].concat());
+    }
+
+    /// RAC Disclosure: should expand a disabled disclosure via isExpanded
+    #[test]
+    fn the_app_opens_a_disabled_one() {
+        play(Story::Collapsible, vec![
+            s("click:#Arg::Disabled", "Disable it").check(C::says("Order details", "disabled")),
+            s("click:#Arg::Checked", "The app opens it").check(C::shows("#Ids::Subject")).check(C::expanded("Order details", true)),
+        ]);
+    }
+
+    /// RAC Disclosure: should support interactive elements adjacent to
+    /// heading
+    #[test]
+    fn a_control_beside_its_trigger() {
+        play(Story::Collapsible, vec![
+            s("click:@Copy order number", "Press the button beside it").check(C::text("#Ids::Count", "Order number copied 1 times"))
+                .check(C::expanded("Order details", false)).check(C::hides("#Ids::Subject")),
+        ]);
+    }
+
+    /// RAC Disclosure: should support nested Disclosures
+    #[test]
+    fn one_inside_another() {
+        play(Story::Collapsible, vec![
+            s("click:Order details", "Open the outer one: the inner stays closed").check(C::shows("#Ids::Subject")).check(C::hides("#Ids::Value")),
+            s("click:Boxes", "Open the inner one").check(C::shows("#Ids::Value")).check(C::expanded("Order details", true)),
+            s("click:Boxes", "Close it again").check(C::hides("#Ids::Value")).check(C::shows("#Ids::Subject")),
+        ]);
+    }
+
+    /// RAC Disclosure: should not expand or collapse on repeat keydown
+    /// events
+    #[test]
+    fn a_held_key_toggles_once() {
+        play(Story::Collapsible, vec![
+            s("click:Order details", "Open it").check(C::shows("#Ids::Subject")),
+            s("key:Enter", "Enter closes it").check(C::hides("#Ids::Subject")),
+            s("key-repeat:Enter", "Held, it does not open again").check(C::hides("#Ids::Subject")),
+            s("key-repeat:Enter", "Still held").check(C::hides("#Ids::Subject")),
+            s("key:Enter", "Pressed again: it opens").check(C::shows("#Ids::Subject")),
+            s("key-repeat:Enter", "Held, it stays open").check(C::shows("#Ids::Subject")),
+        ]);
+    }
+
     /// Without its chevron
     #[test]
     fn without_its_chevron() {
@@ -160,6 +227,29 @@ mod accordion {
             ],
             code_says(&[".multiple(true)"]),
         ].concat());
+    }
+
+    /// RAC DisclosureGroup: should disable all Disclosures when
+    /// DisclosureGroup is disabled; stately: should respect isDisabled
+    #[test]
+    fn all_disabled_together() {
+        play(Story::Accordion, [
+            vec![
+                s("click:#Arg::Disabled", "Disable the accordion").check(C::says("Shipping", "disabled")).check(C::says("Returns", "disabled")),
+                s("click:Shipping", "Its headers do nothing").check(C::expanded("Shipping", false)).check(C::hides("We ship within two working days.")),
+            ],
+            code_says(&[".disabled(|_| true)"]),
+        ].concat());
+    }
+
+    /// RAC DisclosureGroup: should support nested DisclosureGroups
+    #[test]
+    fn an_accordion_inside_another() {
+        play(Story::Accordion, vec![
+            s("click:Returns", "Open the section holding another accordion").check(C::shows("By mail")).check(C::hides("Print the label and drop the box at any post office.")),
+            s("click:By mail", "Open the inner section").check(C::shows("Print the label and drop the box at any post office.")).check(C::expanded("Returns", true)),
+            s("click:By mail", "Close it").check(C::hides("Print the label and drop the box at any post office.")).check(C::shows("Send it back within thirty days.")),
+        ]);
     }
 }
 

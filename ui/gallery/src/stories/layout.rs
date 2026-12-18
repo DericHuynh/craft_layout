@@ -76,15 +76,26 @@ pub(super) const COLLAPSIBLE: Spec = Spec {
 };
 
 fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let open = cx.input(false);
+    let (open, boxes) = (cx.input(false), cx.input(false));
     let indicator = cx.input(true);
-    let canvas = rx::div().w_full().max_w(px(420.0)).child(live(move |cx| cx[indicator], move |_, indicator| {
+    let disabled = cx.input(false);
+    let copied = cx.input(0u64);
+    let canvas = rx::column().gap_2().w_full().max_w(px(420.0)).child(live(move |cx| cx[indicator], move |_, indicator| {
         Collapsible::new(open).trigger_label(M::OrderDetails).show_indicator(indicator)
-            .content(|_| rx::div().pt_2().text_sm().id(Ids::Subject).child(rx::label(M::OrderBody)).into())
+            .disabled(move |cx| cx[disabled])
+            .beside(Button::icon_only(IconName::Copy, M::CopyOrderNumber).ghost().on_click(move |cx| cx[copied] += 1))
+            .content(move |_| rx::column().pt_2().gap_2()
+                .child(rx::div().text_sm().id(Ids::Subject).child(rx::label(M::OrderBody)))
+                // Another inside it, opening on its own.
+                .child(Collapsible::new(boxes).trigger_label(M::BoxesInOrder)
+                    .content(|_| rx::div().pt_2().text_sm().id(Ids::Value).child(rx::label(M::BoxesBody)).into()))
+                .into())
             .into()
-    })).into();
-    let code = cx.derive(move |cx| format!("let open = cx.input({});\nCollapsible::new(open)\n    .trigger_label(\"Order details\"){}\n    .content(|_| details())", cx[open], if cx[indicator] { "" } else { "\n    .show_indicator(false)" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(open, Arg::Checked), bool_arg(indicator, Arg::Indicator)] }
+    }))
+        .child(rx::div().text_xs().id(Ids::Count).text_color(craft_ui::theme::colors().muted_foreground).child(rx::text(move |cx| M::CopiedTimes(cx[copied]))))
+        .into();
+    let code = cx.derive(move |cx| format!("let open = cx.input({});\nCollapsible::new(open)\n    .trigger_label(\"Order details\"){}\n    .disabled(|_| {})\n    .beside(Button::icon_only(IconName::Copy, \"Copy order number\"))\n    .content(|_| column()\n        .child(details())\n        .child(Collapsible::new(boxes).trigger_label(\"Boxes\")))", cx[open], if cx[indicator] { "" } else { "\n    .show_indicator(false)" }, cx[disabled]));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(open, Arg::Checked), bool_arg(indicator, Arg::Indicator), bool_arg(disabled, Arg::Disabled)] }
 }
 
 pub(super) const CONTROL_SIZES: Spec = Spec {
@@ -143,15 +154,22 @@ pub(super) const ACCORDION: Spec = Spec {
 
 fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let open = cx.input(alloc::vec::Vec::<u8>::new());
-    let (multiple, bordered) = (cx.input(false), cx.input(true));
+    let inner = cx.input(alloc::vec::Vec::<u8>::new());
+    let (multiple, bordered, disabled) = (cx.input(false), cx.input(true), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(420.0)).child(live(move |cx| (cx[multiple], cx[bordered]), move |_, (multiple, bordered)| Accordion::new(open).multiple(multiple).bordered(bordered)
+        .disabled(move |cx| cx[disabled])
         .section(0u8, M::ShippingQ, |_| rx::label(M::ShippingA).into())
-        .section(1, M::ReturnsQ, |_| rx::label(M::ReturnsA).into())
+        // Another accordion inside a section, opening on its own.
+        .section(1, M::ReturnsQ, move |_| rx::column().gap_2().child(rx::label(M::ReturnsA))
+            .child(Accordion::new(inner).bordered(false)
+                .section(0u8, M::ReturnsByMail, |_| rx::label(M::ByMailA).into())
+                .section(1, M::ReturnsInStore, |_| rx::label(M::InStoreA).into()))
+            .into())
         .disabled_section(2, M::WarrantyQ)
         .into())).into();
-    let code = cx.derive(move |cx| format!("Accordion::new(open){}{}\n    .section(0, \"Shipping\", |_| shipping())\n    .section(1, \"Returns\", |_| returns())\n    .disabled_section(2, \"Warranty\")",
-        if cx[multiple] { ".multiple(true)" } else { "" }, if cx[bordered] { "" } else { ".bordered(false)" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(multiple, Arg::Multiple), bool_arg(bordered, Arg::Bordered)] }
+    let code = cx.derive(move |cx| format!("Accordion::new(open){}{}{}\n    .section(0, \"Shipping\", |_| shipping())\n    .section(1, \"Returns\", |_| returns_with(Accordion::new(ways)))\n    .disabled_section(2, \"Warranty\")",
+        if cx[multiple] { ".multiple(true)" } else { "" }, if cx[bordered] { "" } else { ".bordered(false)" }, if cx[disabled] { ".disabled(|_| true)" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(multiple, Arg::Multiple), bool_arg(bordered, Arg::Bordered), bool_arg(disabled, Arg::Disabled)] }
 }
 
 pub(super) const GROUP_BOX: Spec = Spec {

@@ -116,6 +116,77 @@ mod alert_dialog {
 mod popover {
     use super::*;
 
+    /// RAC Popover: works with a dialog; labels a standalone popover by
+    /// its trigger when no aria-label is provided; prefers aria-label over
+    /// the trigger label
+    #[test]
+    fn a_dialog_named_by_its_trigger() {
+        play(Story::Popover, [
+            vec![
+                s("click:Filters", "Open it: a dialog named by its trigger").check(C::aria("dialog \"Filters\"")),
+                s("key:Escape", "Close it"),
+                s("click:#Arg::Label", "Give it a label of its own").check(C::checked("#Arg::Label", true)),
+                s("click:Filters", "Open it: named by its label").check(C::aria("dialog \"Filter options\"")),
+            ],
+            code_says(&[".label(\"Filter options\")"]),
+        ].concat());
+    }
+
+    /// RAC Popover: should handle focus
+    #[test]
+    fn focus_goes_in_and_back() {
+        play(Story::Popover, vec![
+            s("click:Filters", "Open it: focus goes in").check(C::focused("@Only unread")),
+            s("key:Escape", "Close it: focus back on the trigger").check(C::hides("Only unread")).check(C::focused("@Filters")),
+            s("click:Filters", "Open it again").check(C::focused("@Only unread")),
+            s("click:#Ids::Panel", "A press outside closes it").check(C::hides("Only unread")),
+        ]);
+    }
+
+    /// RA DismissButton: should have a default aria-label; should accept an
+    /// aria-label; should accept an aria-labelledby (with and without an
+    /// aria-label)
+    #[test]
+    fn hidden_dismiss_buttons_at_its_ends() {
+        play(Story::Popover, [
+            vec![
+                s("click:Filters", "Open it: a Dismiss button for screen readers").check(C::aria("button \"Dismiss\"")).check(C::drawn("@Dismiss", false)),
+                s("key:Escape", "Close it"),
+                s("click:Close filters", "Name it").check(C::selected("Close filters")),
+                s("click:Filters", "Open it").check(C::aria("button \"Close filters\"")),
+                s("key:Escape", "Close it"),
+                s("click:By the heading", "Name it by the heading").check(C::selected("By the heading")),
+                s("click:Filters", "Open it").check(C::aria("button \"Filter by Dismiss\"")),
+                s("click:@Filter by Dismiss", "Use it: it closes").check(C::hides("Only unread")),
+            ],
+            code_says(&[".dismiss_labelled_by("]),
+        ].concat());
+    }
+
+    /// RA useOverlayPosition: should close the overlay when the trigger
+    /// scrolls (and the body, the document, the window: whatever scroll
+    /// container holds the trigger); useOverlayTrigger: the same with
+    /// useOverlayPosition
+    #[test]
+    fn scrolling_its_trigger_closes_it() {
+        play(Story::Popover, vec![
+            s("click:Filters", "Open it").check(C::shows("Only unread")),
+            s("scroll:#Ids::Subject:40", "Scroll what holds the trigger (over the trigger): it closes").check(C::hides("Only unread")),
+        ]);
+    }
+
+    /// RA useOverlayPosition and useOverlayTrigger: should not close the
+    /// overlay when an adjacent scrollable region scrolls; usePopover:
+    /// should not close popover on scroll (of its own content)
+    #[test]
+    fn other_scrolling_keeps_it_open() {
+        play(Story::Popover, vec![
+            s("click:Filters", "Open it").check(C::shows("Only unread")),
+            s("scroll:#Ids::Beside:60", "Scroll the area beside it: it stays").check(C::shows("Only unread")),
+            s("scroll:#Ids::Inner:30", "Scroll its own list: it stays").check(C::shows("Only unread")),
+        ]);
+    }
+
     /// Open, use and close
     #[test]
     fn open_use_and_close() {
@@ -180,6 +251,105 @@ mod tooltip {
             s("hover:#Ids::Panel", "Move away").check(C::hides("Copies the page's address")),
         ]);
     }
+
+    /// RA useTooltip: opens tooltip immediately on hover with `delay: 0`
+    #[test]
+    fn no_delay_shows_it_at_once() {
+        play(Story::Tooltip, vec![
+            s("click:No delay", "No delay").check(C::selected("No delay")),
+            s("hover:Copy link", "The pointer comes: it shows at once").check(C::shows("Copies the page's address")),
+        ]);
+    }
+
+    /// RA useTooltip: keeps tooltip open when it gets hovered; hides
+    /// tooltip when hover leaves; keeps tooltip open when hover returns to
+    /// trigger from the tooltip
+    #[test]
+    fn the_pointer_may_rest_on_it() {
+        play(Story::Tooltip, vec![
+            s("hover:Copy link", "Rest the pointer on the button"),
+            see("It shows").check(C::shows("Copies the page's address")),
+            s("hover:Copies the page's address", "Move onto the tooltip: it stays").check(C::shows("Copies the page's address")),
+            s("hover:Copy link", "Back to the button: it stays").check(C::shows("Copies the page's address")),
+            s("hover:Copies the page's address", "Onto it again"),
+            s("hover:#Ids::Panel", "Away from both: it goes").check(C::hides("Copies the page's address")),
+        ]);
+    }
+
+    /// RAC Tooltip: shows on hover when button has isPending
+    #[test]
+    fn a_pending_button_shows_it_too() {
+        play(Story::Tooltip, vec![
+            s("click:#Arg::Loading", "The button is pending").check(C::says("Copy link", "busy")),
+            s("hover:Copy link", "Rest the pointer on it"),
+            see("Its tooltip shows").check(C::shows("Copies the page's address")),
+        ]);
+    }
+
+    /// RAC Tooltip: shows on focus; should support custom Focusable trigger
+    /// on focus
+    #[test]
+    fn keyboard_focus_shows_it_at_once() {
+        play(Story::Tooltip, vec![
+            s("click:Share", "Click the other button: a pointer's focus shows nothing").check(C::hides("Copies the page's address")),
+            s("key:shift-Tab", "Tab back to Copy link: its tooltip shows at once").check(C::focused("@Copy link")).check(C::shows("Copies the page's address"))
+                .check(C::aria("tooltip")).check(C::says("Copy link", "described \"Copies the page's address\"")),
+            s("key:Tab", "Tab away: it goes").check(C::hides("Copies the page's address")),
+        ]);
+    }
+
+    /// RAC Tooltip: should hide tooltip on scroll
+    #[test]
+    fn a_scroll_hides_it() {
+        play(Story::Tooltip, vec![
+            s("hover:Copy link", "Rest the pointer on the button"),
+            see("It shows").check(C::shows("Copies the page's address")),
+            s("scroll:#Ids::Scroller:60", "Scroll what holds the button: it goes").check(C::hides("Copies the page's address")),
+        ]);
+    }
+
+    /// RA useTooltipTriggerState: closes with a custom close delay less
+    /// than the default
+    #[test]
+    fn a_short_close_delay() {
+        play(Story::Tooltip, vec![
+            s("click:Closes after 450 ms", "A short close delay").check(C::selected("Closes after 450 ms")),
+            s("hover:Copy link", "Rest the pointer on the button"),
+            see("It shows").check(C::shows("Copies the page's address")),
+            s("hover:#Ids::Panel", "Move away: it stays a moment").check(C::shows("Copies the page's address")),
+            see("Then goes").check(C::hides("Copies the page's address")),
+        ]);
+    }
+
+    /// RA useTooltipTriggerState: closes with a custom close delay more
+    /// than the default
+    #[test]
+    fn a_long_close_delay() {
+        play(Story::Tooltip, vec![
+            s("click:Closes after 1.5 s", "A long close delay").check(C::selected("Closes after 1.5 s")),
+            s("hover:Copy link", "Rest the pointer on the button"),
+            see("It shows").check(C::shows("Copies the page's address")),
+            s("hover:#Ids::Panel", "Move away: it stays").check(C::shows("Copies the page's address")),
+            see("Still there").check(C::shows("Copies the page's address")),
+            see("Still there").check(C::shows("Copies the page's address")),
+            see("Gone").check(C::hides("Copies the page's address")),
+        ]);
+    }
+
+    /// RA useTooltipTriggerState: clears previous warmup timeout when open
+    /// is called multiple times rapidly; does not open immediately when
+    /// open() is called twice during warmup
+    #[test]
+    fn coming_back_starts_the_wait_again() {
+        play(Story::Tooltip, vec![
+            s("click:Waits a second", "A one-second delay").check(C::selected("Waits a second")),
+            s("hover:Copy link", "The pointer comes"),
+            s("hover:#Ids::Panel", "Leaves before the second"),
+            s("hover:Copy link", "Comes back: the first wait does not count").check(C::hides("Copies the page's address")),
+            see("Not yet").check(C::hides("Copies the page's address")),
+            see("A second after it came back").check(C::shows("Copies the page's address")),
+        ]);
+    }
 }
 
 mod hover_card {
@@ -192,6 +362,108 @@ mod hover_card {
             s("hover:#Ids::Subject", "Rest the pointer on the name"),
             see("After a moment, the card shows").check(C::shows("Wrote the first program, in 1843.")),
             s("hover:#Ids::Panel", "Move away").check(C::hides("Wrote the first program, in 1843.")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: opens on keyboard focus; delays opening on
+    /// keyboard focus
+    #[test]
+    fn keyboard_focus_opens_it_after_a_moment() {
+        play(Story::HoverCard, vec![
+            s("click:Previous", "Start before it"),
+            s("key:Tab", "Tab to the name: not at once").check(C::focused("#Ids::Subject")).check(C::hides("Wrote the first program, in 1843.")),
+            see("After a moment, the card shows").check(C::shows("Wrote the first program, in 1843.")).check(C::expanded("#Ids::Subject", true)),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: does not open when tabbing through before the
+    /// delay elapses
+    #[test]
+    fn tabbing_past_opens_nothing() {
+        play(Story::HoverCard, vec![
+            s("click:Previous", "Start before it"),
+            s("key:Tab", "Tab to the name"),
+            s("key:Tab", "And on past it before the delay").check(C::focused("@Next")),
+            see("Nothing opened").check(C::hides("Wrote the first program, in 1843.")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: moves focus into the preview when tabbing from
+    /// the link; stays open while focus is inside the preview; tabs out of
+    /// the preview to the element after the trigger
+    #[test]
+    fn tab_goes_through_it() {
+        play(Story::HoverCard, vec![
+            s("click:Previous", "Start before it"),
+            s("key:Tab", "Tab to the name"),
+            see("The card shows").check(C::shows("Wrote the first program, in 1843.")),
+            s("key:Tab", "Tab goes into the card").check(C::focused("@Follow")),
+            see("It stays open while focus is inside").check(C::shows("Wrote the first program, in 1843.")),
+            s("key:Tab", "Tab out: to what follows the name, and it closes").check(C::focused("@Next")).check(C::hides("Wrote the first program, in 1843.")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: closes on Escape and restores focus to the link;
+    /// does not reopen when closed (focus restore)
+    #[test]
+    fn escape_closes_it_and_focus_goes_back() {
+        play(Story::HoverCard, vec![
+            s("click:Previous", "Start before it"),
+            s("key:Tab", "Tab to the name"),
+            see("The card shows").check(C::shows("Wrote the first program, in 1843.")),
+            s("key:Tab", "Into the card").check(C::focused("@Follow")),
+            s("key:Escape", "Escape: it closes, focus back on the name").check(C::hides("Wrote the first program, in 1843.")).check(C::focused("#Ids::Subject")),
+            see("Focus coming back does not open it again").check(C::hides("Wrote the first program, in 1843.")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: does not open when disabled
+    #[test]
+    fn a_disabled_one_never_opens() {
+        play(Story::HoverCard, vec![
+            s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
+            s("hover:#Ids::Subject", "Rest the pointer on the name"),
+            see("Nothing").check(C::hides("Wrote the first program, in 1843.")),
+            see("Still nothing").check(C::hides("Wrote the first program, in 1843.")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: is non-modal (no underlay); opens on hover,
+    /// stays open across the safe area, and closes when the pointer leaves
+    #[test]
+    fn the_pointer_may_move_onto_it() {
+        play(Story::HoverCard, vec![
+            s("hover:#Ids::Subject", "Rest the pointer on the name"),
+            see("The card shows, the rest of the page still there").check(C::shows("Wrote the first program, in 1843.")).check(C::aria("button \"Previous\"")).check(C::aria("dialog")),
+            s("hover:Wrote the first program, in 1843.", "Onto the card: it stays").check(C::shows("Wrote the first program, in 1843.")),
+            s("hover:#Ids::Panel", "Away from both: it goes").check(C::hides("Wrote the first program, in 1843.")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: labels the preview dialog by its trigger by
+    /// default; labels it by a trigger with its own id; prefers an
+    /// aria-label, and an aria-labelledby, on the Popover over the trigger
+    #[test]
+    fn named_by_its_trigger_or_its_own() {
+        play(Story::HoverCard, vec![
+            s("hover:#Ids::Subject", "Rest the pointer on the name"),
+            see("A dialog named by its trigger").check(C::aria("dialog \"Ada Lovelace\"")),
+            s("click:By a label", "Its own label").check(C::selected("By a label")),
+            s("hover:#Ids::Subject", "Rest on the name again"),
+            see("Named by its label").check(C::aria("dialog \"Profile preview\"")),
+            s("click:By its heading", "Named by its heading").check(C::selected("By its heading")),
+            s("hover:#Ids::Subject", "Rest on the name again"),
+            see("Named by its heading").check(C::aria("dialog \"Countess of Lovelace\"")),
+        ]);
+    }
+
+    /// RAC PreviewTrigger: long press (touch): opens on long press and
+    /// moves focus into the popover
+    #[test]
+    fn a_long_press_opens_it_with_focus_inside() {
+        play(Story::HoverCard, vec![
+            s("touch-hold:#Ids::Subject", "A finger rests on the name"),
+            s("wait:300", "Past the long press").check(C::shows("Wrote the first program, in 1843.")).check(C::focused("@Follow")),
         ]);
     }
 }

@@ -81,6 +81,8 @@ struct More<'b> {
     auto_focus: bool,
     /// A click submits the form it is in.
     submit: bool,
+    /// Its tooltip with its own timing.
+    tooltip: Option<super::Tooltip>,
     /// Another role than a button's: a radio of a toggle group that
     /// chooses one (its pressed state then `aria-checked`).
     role: Option<Role>,
@@ -130,6 +132,9 @@ impl<'b> Button<'b> {
     pub fn dropdown_caret(mut self) -> Self { self.caret = true; self }
     /// A tooltip, shown after the hover delay; an icon button's name.
     pub fn tooltip(mut self, text: impl Into<crate::rx::Text>) -> Self { self.tooltip = Some(text.into()); self }
+    /// A tooltip with its own timing ([`Tooltip`](super::Tooltip)); its
+    /// words name an icon button as [`tooltip`](Self::tooltip)'s do.
+    pub fn tooltip_with(mut self, tooltip: super::Tooltip) -> Self { self.tooltip = Some(tooltip.tip.clone()); self.more.tooltip = Some(tooltip); self }
     /// Named as a part of the component around it (`<id> / part`).
     pub fn part(mut self, part: crate::name::Part) -> Self { self.part = Some(part); self }
     /// Fills `slot` with a handle to the mounted button (to focus it).
@@ -198,7 +203,7 @@ impl<'b> Button<'b> {
 impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = button;
-        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit } = more;
+        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit, tooltip: timed } = more;
         crate::rx::view(move |cx| {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
@@ -270,9 +275,10 @@ impl<'b> From<Button<'b>> for View<'b> {
                     if let Some(form) = form { form.submit(cx) }
                 });
             }
-            match tooltip {
-                Some(tip) => with_tooltip(root, tip.clone()),
-                None => root.into(),
+            match (timed, tooltip) {
+                (Some(t), _) => t.on(root),
+                (None, Some(tip)) => with_tooltip(root, tip.clone()),
+                (None, None) => root.into(),
             }
         })
     }

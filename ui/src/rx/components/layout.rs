@@ -226,13 +226,21 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
 /// trigger is the app's view ([`trigger`](Self::trigger), which opens it
 /// as it likes), or the kit's ([`trigger_label`](Self::trigger_label)): a
 /// button that opens and closes it, read as expanded or not, with a
-/// chevron that turns.
+/// chevron that turns, in a heading (React Aria's `Disclosure`). Its open
+/// content is a group named by the trigger's words.
 pub struct Collapsible<'b> {
     open: super::Binding<'b, bool>,
     trigger: Option<View<'b>>,
     label: Option<crate::rx::Text>,
     indicator: bool,
     content: Option<Part<'b>>,
+    /// The kit's trigger does nothing while it holds; the content still
+    /// follows the open cell.
+    disabled: Option<super::Prop<'b, bool>>,
+    /// The content's name, over the trigger's words.
+    panel_label: Option<crate::rx::Text>,
+    /// Controls beside the kit's trigger, outside it (a menu button).
+    beside: Option<View<'b>>,
     style: StyleRefinement,
 }
 
@@ -242,7 +250,14 @@ impl Styled for Collapsible<'_> {
 
 impl<'b> Collapsible<'b> {
     /// A collapsible bound to the cell that says whether it is open.
-    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, label: None, indicator: true, content: None, style: StyleRefinement::default() } }
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, label: None, indicator: true, content: None, disabled: None, panel_label: None, beside: None, style: StyleRefinement::default() } }
+    /// Its trigger does nothing while `f` holds (read as disabled); the
+    /// app may still open it.
+    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
+    /// The open content's name, in place of the trigger's words.
+    pub fn panel_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.panel_label = Some(text.into()); self }
+    /// A control beside the kit's trigger, which does not open or close it.
+    pub fn beside(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.beside = Some(view.into_view()); self }
     /// The view that sits above the content, such as a button.
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     /// The kit's trigger, saying `text`: a press, Enter or Space opens
@@ -258,26 +273,40 @@ impl<'b> Collapsible<'b> {
 impl<'b> From<Collapsible<'b>> for View<'b> {
     fn from(c: Collapsible<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Collapsible { open, trigger, label, indicator, content, style } = c;
+            let Collapsible { open, trigger, label, indicator, content, disabled, panel_label, beside, style } = c;
             let open = cx.place(open);
             let content = cx.alloc(content);
+            let off = cx.disabled_flag(disabled);
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
+            let name = panel_label.or_else(|| label.clone());
             if let Some(label) = label {
+                // A press, Enter or Space activates it as a button: once,
+                // however long a key is held.
                 let mut button = crate::rx::row().items_center().gap_1().role(Role::Button).focusable().cursor_pointer()
                     .text_sm().font_medium().rounded_sm()
                     .state(State::Expanded, move |cx| cx[open])
-                    .on(crate::rx::Click, move |cx, _| { let next = !cx[open]; cx[open] = next; })
-                    .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { let next = !cx[open]; cx[open] = next; event.stop_propagation(); });
+                    .state(State::Disabled, move |cx| off.holds(cx))
+                    .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s })
+                    .on(crate::rx::Click, move |cx, _| if !off.holds(cx) { let next = !cx[open]; cx[open] = next; });
                 if indicator {
                     // Right while closed, down while open.
                     button = button.child(div().role(Role::Presentation).text_color(crate::theme::colors().muted_foreground)
                         .child(crate::rx::show(move |cx| !cx[open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronRight).into()))
                         .child(crate::rx::show(move |cx| cx[open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
                 }
-                root = root.child(button.child(label.element()));
+                // In a heading, named by its button's words.
+                let heading = div().role(Role::Heading(3)).child(button.child(label.element()));
+                root = root.child(match beside {
+                    Some(beside) => crate::rx::row().items_center().justify_between().gap_2().child(heading).child(beside).into(),
+                    None => View::from(heading),
+                });
             }
-            root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| match content { Some(f) => f(cx), None => View::empty() }));
+            let name: &'b Option<crate::rx::Text> = cx.alloc(name);
+            root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+                let inner = match content { Some(f) => f(cx), None => View::empty() };
+                match name { Some(n) => div().role(Role::Group).aria_label(n.clone()).child(inner).into(), None => inner }
+            }));
             root.take_app_style(&style);
             root
         })
@@ -376,6 +405,8 @@ pub struct Accordion<'b, V: 'static> {
     sections: Vec<(V, crate::rx::Text, bool, Option<Part<'b>>)>,
     multiple: bool,
     bordered: bool,
+    /// Every section's header disabled while it holds.
+    disabled: Option<super::Prop<'b, bool>>,
     style: StyleRefinement,
 }
 
@@ -386,8 +417,11 @@ impl<V: 'static> Styled for Accordion<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
     /// An accordion bound to the cell holding the open sections' values.
     pub fn new(open: impl super::IntoBinding<'b, Vec<V>>) -> Self {
-        Accordion { value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
+        Accordion { value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, disabled: None, style: StyleRefinement::default() }
     }
+    /// Every section's header disabled while `f` holds (React Aria's
+    /// disabled `DisclosureGroup`): open sections stay open.
+    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// Adds a section with `value`, a title, and the content built while it is open.
     pub fn section(mut self, value: V, title: impl Into<crate::rx::Text>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, title.into(), false, Some(Box::new(content)))); self }
     /// Adds a section that cannot be opened.
@@ -402,7 +436,8 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
     fn from(a: Accordion<'b, V>) -> View<'b> {
         crate::rx::view(move |cx| {
             use crate::looks::{AccordionOptions, AccordionPart};
-            let Accordion { value, sections, multiple, bordered, style } = a;
+            let Accordion { value, sections, multiple, bordered, disabled: all_off, style } = a;
+            let all_off = cx.disabled_flag(all_off);
             let value = cx.place(value);
             let get = move |cx: &Ctx<'b>| cx[value].clone();
             let set = move |cx: &mut Ui<'b>, v: Vec<V>| cx[value] = v;
@@ -422,7 +457,12 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                     header = header.state(State::Disabled, |_| true);
                     header.style.refine(&header_look.disabled);
                 } else {
-                    header = header.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| {
+                    let when_off = header_look.disabled.clone();
+                    header = header.focusable().cursor_pointer()
+                        .state(State::Disabled, move |cx| all_off.holds(cx))
+                        .style_with(move |cx, s| if all_off.holds(cx) { let mut s = s; s.refine(&when_off); s } else { s })
+                        .on(crate::rx::Click, move |cx, _| {
+                        if all_off.holds(cx) { return; }
                         let mut now = cx[open].clone();
                         if now.contains(value) { now.retain(|v| v != value); } else { if !multiple { now.clear(); } now.push(value.clone()); }
                         set(cx, now);

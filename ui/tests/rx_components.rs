@@ -765,7 +765,8 @@ fn a_sheet_slides_from_its_edge_and_a_hover_card_waits() {
     app.advance(2000.0);
     let (card, person) = (app.bounds("Compiler pioneer"), app.bounds(Over::Person));
     assert!(card.y >= person.bottom(), "below its trigger");
-    app.hover(Over::Away);
+    // Away from the name and the card (which the pointer may move onto).
+    app.hover(Over::Open);
     assert!(!app.exists("Compiler pioneer"));
 }
 

@@ -772,6 +772,13 @@ impl<'b> Element<'b> {
     /// While invalid, it holds back the submit of the form it is in, which
     /// focuses it instead (a native form's validation).
     pub(crate) fn blocks_submit(mut self) -> Self { self.semantics_part().declared.blocks_submit = true; self }
+    /// With no name of its own, it is named by the words of the element it
+    /// is anchored to (a popover by its trigger).
+    pub fn named_by_anchor(mut self) -> Self { self.semantics_part().declared.named_by_anchor = true; self }
+    /// An anchored overlay dismissed (`.on(Dismiss, ..)`) when a scroll
+    /// moves what it is anchored to; a scroll elsewhere, or inside it,
+    /// leaves it open.
+    pub fn closes_on_scroll(mut self) -> Self { self.semantics_part().declared.closes_on_scroll = true; self }
     /// Named first by the words of the element with id `key` (the nearest
     /// such), then by its own name (`aria-labelledby` naming another
     /// element and itself): a field in a section named by the section's

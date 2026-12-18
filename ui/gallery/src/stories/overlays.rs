@@ -9,6 +9,13 @@ use craft_ui::components::{Edge, IconName};
 use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, bool_arg};
 
 
+/// Twelve lines of `make(n)`, to scroll.
+fn lines<'c>(make: fn(u64) -> M) -> rx::Element<'c> {
+    let mut c = rx::column().gap_2();
+    for n in 1..=12u64 { c = c.child(rx::div().text_sm().child(rx::label(make(n)))); }
+    c
+}
+
 /// What the last action did, under the canvas.
 fn said<'b>(text: impl Fn(&rx::Ctx<'b>) -> M + 'b) -> rx::Element<'b> {
     rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(text))
@@ -71,13 +78,33 @@ pub(super) const POPOVER: Spec = Spec {
 
 fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let unread = cx.input(false);
+    let (named, dismiss) = (cx.input(false), cx.input(0u8));
+    // Lines under the trigger and beside it, to scroll.
     let canvas = rx::column().gap_3().items_start()
-        .child(Popover::new().trigger(Button::new(M::Filters).outline().icon(IconName::Filter).id(Ids::Subject))
-            .content(move |_| rx::column().p_3().gap_2().child(Checkbox::new(unread).label(M::OnlyUnread)).into()))
+        .child(rx::row().gap_4().items_start()
+            // The trigger in a scroll area of its own: scrolling it closes the popover.
+            .child(rx::column().id(Ids::Scroller).h(px(140.0)).w(px(180.0)).scroll_y().gap_2().p_1()
+                .child(live(move |cx| (cx[named], cx[dismiss]), move |_, (named, dismiss)| {
+                    let mut p = Popover::new().dialog().trigger(Button::new(M::Filters).outline().icon(IconName::Filter).id(Ids::Subject))
+                        .content(move |_| rx::column().p_3().gap_2()
+                            .child(rx::div().id(Ids::Heading).text_sm().font_semibold().child(rx::label(M::FilterBy)))
+                            .child(Checkbox::new(unread).label(M::OnlyUnread))
+                            // Its own scrolling list: scrolling it keeps it open.
+                            .child(rx::column().id(Ids::Inner).h(px(60.0)).scroll_y().gap_1().child(lines(M::LabelN)))
+                            .into());
+                    if named { p = p.label(M::FilterOptions); }
+                    p = match dismiss { 1 => p.dismiss_label(M::CloseFilters), 2 => p.dismiss_labelled_by(Ids::Heading), _ => p };
+                    p.into()
+                }))
+                .child(lines(M::FolderN)))
+            // A scroll area beside it: scrolling it keeps the popover open.
+            .child(rx::column().id(Ids::Beside).h(px(140.0)).w(px(160.0)).scroll_y().p_1().child(lines(M::ActivityN))))
         .child(said(move |cx| if cx[unread] { M::On } else { M::Off }))
         .into();
-    let code = cx.derive(|_| String::from("Popover::new()\n    .trigger(Button::new(\"Filters\").outline())\n    .content(|_| Checkbox::new(unread).label(\"Only unread\").into())"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    let code = cx.derive(move |cx| format!("Popover::new().dialog(){}{}\n    .trigger(Button::new(\"Filters\").outline())\n    .content(|_| Checkbox::new(unread).label(\"Only unread\").into())",
+        if cx[named] { "\n    .label(\"Filter options\")" } else { "" },
+        match cx[dismiss] { 1 => "\n    .dismiss_label(\"Close filters\")", 2 => "\n    .dismiss_labelled_by(Ids::Heading)", _ => "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(named, Arg::Label), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading])] }
 }
 
 pub(super) const TOOLTIP: Spec = Spec {
@@ -86,9 +113,25 @@ pub(super) const TOOLTIP: Spec = Spec {
 };
 
 fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let canvas = rx::row().gap_3().p_4().child(Button::new(M::CopyLink).outline().icon(IconName::Copy).tooltip(M::CopiesAddress).id(Ids::Subject)).into();
-    let code = cx.derive(|_| String::from("Button::new(\"Copy link\")\n    .tooltip(\"Copies the page's address\")\n// any element: with_tooltip(div().child(..), \"Hint\")"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    let (delay, close, pending) = (cx.input(0u8), cx.input(0u8), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[delay], cx[close]);
+    // In a scroll area: scrolling it hides the tooltip.
+    let canvas = rx::column().id(Ids::Scroller).h(px(160.0)).w_full().max_w(px(420.0)).scroll_y().child(live(args, move |_, (delay, close)| {
+        let mut tip = Tooltip::new(M::CopiesAddress);
+        if let Some(ms) = [None, Some(0.0), Some(1000.0)][delay as usize] { tip = tip.delay(ms); }
+        tip = tip.close_delay([0.0, 450.0, 1500.0][close as usize]);
+        rx::row().gap_3().p_4().pt(px(40.0))
+            .child(Button::new(M::CopyLink).outline().icon(IconName::Copy).tooltip_with(tip).loading(move |cx| cx[pending]).id(Ids::Subject))
+            .child(Button::new(M::SharePage).outline().tooltip(M::SendsPage))
+            .into()
+    })).child(rx::div().h(px(320.0))).into();
+    let code = cx.derive(move |cx| format!("Button::new(\"Copy link\")\n    .tooltip_with(Tooltip::new(\"Copies the page's address\"){}{})\n    .loading(|_| {})\n// any element: with_tooltip(div().child(..), \"Hint\")",
+        ["", ".delay(0.0)", ".delay(1000.0)"][cx[delay] as usize], ["", ".close_delay(450.0)", ".close_delay(1500.0)"][cx[close] as usize], cx[pending]));
+    Parts { canvas, code, controls: alloc::vec![
+        choice(delay, Arg::TipDelay, &[M::ThemeDelay, M::NoDelay, M::WaitsASecond]),
+        choice(close, Arg::CloseDelay, &[M::ClosesAtOnce, M::ClosesSoon, M::ClosesLate]),
+        bool_arg(pending, Arg::Loading),
+    ] }
 }
 
 pub(super) const HOVER_CARD: Spec = Spec {
@@ -97,10 +140,25 @@ pub(super) const HOVER_CARD: Spec = Spec {
 };
 
 fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let canvas = rx::row().p_4().child(HoverCard::new(rx::div().id(Ids::Subject).text_sm().font_medium().underline().child(rx::label(M::AdaLovelace)),
-        |_| rx::column().p_3().gap_1().max_w(px(240.0)).child(rx::div().font_medium().child(rx::label(M::AdaLovelace))).child(rx::div().text_sm().child(rx::label(M::AdaCard))).into())).into();
-    let code = cx.derive(|_| String::from("HoverCard::new(div().child(\"Ada Lovelace\"), |_| column()\n    .child(\"Ada Lovelace\")\n    .child(\"Wrote the first program, in 1843.\").into())"));
-    Parts { canvas, code, controls: alloc::vec![] }
+    let (disabled, named_by) = (cx.input(false), cx.input(0u8));
+    let canvas = rx::row().p_4().gap_3().items_center()
+        .child(Button::new(M::PreviousPerson).ghost())
+        .child(live(move |cx| cx[named_by], move |_, named_by| {
+            // A link-like name, reached by Tab.
+            let name = rx::div().id(Ids::Subject).role(Role::Link).focusable().text_sm().font_medium().underline().child(rx::label(M::AdaLovelace));
+            let card = HoverCard::new(name, |_| rx::column().p_3().gap_1().max_w(px(240.0))
+                .child(rx::div().font_medium().id(Ids::Heading).child(rx::label(M::AdaHeading)))
+                .child(rx::div().text_sm().child(rx::label(M::AdaCard)))
+                .child(Button::new(M::FollowPerson).outline())
+                .into())
+                .disabled(move |cx| cx[disabled]);
+            match named_by { 1 => card.label(M::ProfilePreview), 2 => card.labelled_by(Ids::Heading), _ => card }.into()
+        }))
+        .child(Button::new(M::NextPerson).ghost())
+        .into();
+    let code = cx.derive(move |cx| format!("HoverCard::new(div().role(Role::Link).focusable().child(\"Ada Lovelace\"), |_| column()\n    .child(\"Countess of Lovelace\")\n    .child(\"Wrote the first program, in 1843.\")\n    .child(Button::new(\"Follow\")).into()){}\n    .disabled(|_| {})",
+        ["", "\n    .label(\"Profile preview\")", "\n    .labelled_by(Ids::Heading)"][cx[named_by] as usize], cx[disabled]));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), choice(named_by, Arg::NamedBy, &[M::ByTrigger, M::ByLabel, M::ByHeading])] }
 }
 
 pub(super) const SHEET: Spec = Spec {

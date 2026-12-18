@@ -908,8 +908,14 @@ fn scroll_path(path: &[El], (x, y): (f32, f32), delta: (f32, f32), modifiers: Mo
             {
                 graph.scroll_to(el, *offset);
                 graph.geometry_changed();
+                // What hangs from something that moved closes.
+                return graph.scrolled_away(el);
             }
-        });
+            Vec::new()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .for_each(|dismiss| (dismiss.get())());
     }
     settle();
 }
@@ -943,6 +949,12 @@ fn scroll_next(graph: &graph::Graph, el: El, delta: (f32, f32)) -> Option<(f32, 
     let step = |offset: f32, delta: f32, max: f32| graph::clamp_offset(if delta.is_nan() { offset } else { offset + delta }, max);
     let next = (step(scroll.offset.0, delta.0, max.0), step(scroll.offset.1, delta.1, max.1));
     (next != scroll.offset).then_some(next)
+}
+
+/// Whether the focused element shows a focus ring: the keyboard moved
+/// focus there, not a pointer.
+pub(crate) fn focus_is_visible() -> bool {
+    graph::with(|graph| graph.focus.focused.and_then(|el| graph.data(el)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0)).unwrap_or(false)
 }
 
 /// Focus `el` from assistive technology or the host (keyboard-like: it

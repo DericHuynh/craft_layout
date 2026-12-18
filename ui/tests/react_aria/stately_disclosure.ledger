@@ -6,7 +6,7 @@ stately/disclosure/useDisclosureGroupState.test.ts::useDisclosureGroupState > sh
 stately/disclosure/useDisclosureGroupState.test.ts::useDisclosureGroupState > should toggle key correctly when allowsMultipleExpanded is true	ported	tests/kit.rs::pointer_requests_next_controlled_state_and_respects_disabled
 stately/disclosure/useDisclosureGroupState.test.ts::useDisclosureGroupState > should call onExpandedChange when expanded keys change	n/a	React change callback
 stately/disclosure/useDisclosureGroupState.test.ts::useDisclosureGroupState > should not expand more than one key when allowsMultipleExpanded is false	ported	tests/rx_components.rs::an_accordion_opens_one_section_at_a_time_and_matches_the_old_one
-stately/disclosure/useDisclosureGroupState.test.ts::useDisclosureGroupState > should respect isDisabled prop	gap	missing: a disabled accordion, every section's trigger disabled (Accordion only disables single sections)
+stately/disclosure/useDisclosureGroupState.test.ts::useDisclosureGroupState > should respect isDisabled prop	ported	gallery/tests/cases/layout.rs::all_disabled_together
 stately/disclosure/useDisclosureState.test.ts::useDisclosureState > should initialize as not expanded by default	n/a	state hook defaults; craft_ui's open sections are the app's cell
 stately/disclosure/useDisclosureState.test.ts::useDisclosureState > should initialize with defaultExpanded when provided	n/a	state hook defaults; craft_ui's open sections are the app's cell
 stately/disclosure/useDisclosureState.test.ts::useDisclosureState > should allow controlled isExpanded prop	n/a	React controlled/uncontrolled state hook

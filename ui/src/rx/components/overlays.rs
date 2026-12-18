@@ -19,6 +19,13 @@ pub struct Popover<'b> {
     /// The space between it and its trigger.
     offset: f32,
     open: Option<super::Binding<'b, bool>>,
+    /// It holds a dialog: named, focus goes in, Dismiss buttons at its ends.
+    dialog: bool,
+    /// Its name, over its trigger's words.
+    label: Option<crate::rx::Text>,
+    /// Its Dismiss buttons' name, or the element naming them.
+    dismiss_label: Option<crate::rx::Text>,
+    dismiss_labelled_by: Option<crate::name::NameId>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -30,7 +37,20 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, id: None, style: StyleRefinement::default() } }
+    /// It holds a dialog (React Aria's `Popover` with a `Dialog`): a dialog
+    /// named by its trigger's words (or [`label`](Self::label)); focus goes
+    /// into it as it opens and back to the trigger as it closes; a hidden
+    /// Dismiss button at its start and end closes it for screen-reader
+    /// users.
+    pub fn dialog(mut self) -> Self { self.dialog = true; self }
+    /// Its name, in place of its trigger's words.
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
+    /// Its Dismiss buttons' name (the kit's "Dismiss" by default).
+    pub fn dismiss_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dismiss_label = Some(text.into()); self }
+    /// Its Dismiss buttons named first by the words of the element with id
+    /// `key`, then by their own name.
+    pub fn dismiss_labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.dismiss_labelled_by = Some(crate::name::intern(&key)); self }
     /// What opens it when pressed.
     pub fn trigger(mut self, trigger: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(trigger.into_view()); self }
     /// What it shows while open, built in its own scope.
@@ -50,7 +70,8 @@ impl Default for Popover<'_> {
 impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, offset, open, id, style } = p;
+            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, id, style } = p;
+            let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
             let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
             // it does not open it again.
@@ -67,12 +88,23 @@ impl<'b> From<Popover<'b>> for View<'b> {
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).on(crate::rx::Dismiss, move |cx, _| {
+                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).closes_on_scroll().on(crate::rx::Dismiss, move |cx, _| {
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
                 });
                 panel.style.refine(style);
+                // A hidden button that closes it, for screen-reader users.
+                let dismiss = move || {
+                    let mut b = div().role(Role::Button).visually_hidden().aria_label(dismiss_label.clone()).on(crate::rx::Click, move |cx, _| cx[open] = false);
+                    if let Some(by) = dismiss_labelled_by { b.semantics_part().declared.labelled_by = Some(by); }
+                    b
+                };
+                if dialog {
+                    panel = panel.role(Role::Dialog).focus_scope().child(dismiss());
+                    panel = match label { Some(l) => panel.aria_label(l.clone()), None => panel.named_by_anchor() };
+                }
                 if let Some(content) = content { panel = panel.child(content(cx)); }
+                if dialog { panel = panel.child(dismiss()); }
                 crate::rx::portal(panel)
             }));
             root.id = id;
@@ -460,46 +492,115 @@ impl<'b> From<Sheet<'b>> for View<'b> {
     fn from(s: Sheet<'b>) -> View<'b> { s.0.into() }
 }
 
-/// A card under a trigger, shown a moment after the pointer enters it and
-/// hidden when it leaves, after the kit's `HoverCard`. The content is built
-/// in its own scope while shown.
-pub struct HoverCard<'b> { trigger: Element<'b>, content: Part<'b>, placement: crate::graph::Placement, open: Option<super::Binding<'b, bool>>, style: StyleRefinement }
+/// A card under a trigger, after React Aria's `PreviewTrigger` (the kit's
+/// `HoverCard`): shown a moment after the pointer enters the trigger or
+/// the keyboard focuses it, or on a long press (which moves focus into
+/// it); it stays while the pointer is over the trigger or the card, or
+/// focus is in either, and goes when none holds it, on Escape or a press
+/// outside (focus back to the trigger, which does not open it again until
+/// it is left), or when a scroll moves the trigger. Non-modal: Tab goes from
+/// the trigger into it and on out of it to what follows the trigger. It is
+/// a dialog named by its trigger's words. The content is built in its own
+/// scope while shown.
+pub struct HoverCard<'b> {
+    trigger: Element<'b>,
+    content: Part<'b>,
+    placement: crate::graph::Placement,
+    open: Option<super::Binding<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
+    label: Option<crate::rx::Text>,
+    labelled_by: Option<crate::name::NameId>,
+    delay: Option<f64>,
+    style: StyleRefinement,
+}
 
 impl Styled for HoverCard<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> HoverCard<'b> {
-    /// A hover card that shows `content` while the pointer is over `trigger`.
+    /// A hover card that shows `content` for `trigger`.
     pub fn new(trigger: Element<'b>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
-        HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, open: None, style: StyleRefinement::default() }
+        HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, open: None, disabled: None, label: None, labelled_by: None, delay: None, style: StyleRefinement::default() }
     }
     /// Where the card sits against its trigger (below, start-aligned by
     /// default).
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether the card shows, kept where the app says: written `true`, it
-    /// shows until the pointer leaves the trigger (or the app closes it).
+    /// shows until nothing holds it (or the app closes it).
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    /// It never opens while `f` holds.
+    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
+    /// The card's name, in place of its trigger's words.
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
+    /// The card named by the words of the element with id `key`, in place
+    /// of its trigger's.
+    pub fn labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.labelled_by = Some(crate::name::intern(&key)); self }
+    /// How long the pointer rests (or keyboard focus stays) on the trigger
+    /// before the card shows, in milliseconds (the theme's tooltip delay
+    /// by default).
+    pub fn delay(mut self, ms: f64) -> Self { self.delay = Some(ms); self }
 }
 
 impl<'b> From<HoverCard<'b>> for View<'b> {
     fn from(h: HoverCard<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let HoverCard { trigger, content, placement, open, style } = h;
-            let hovered = cx.input(false);
+            let HoverCard { trigger, content, placement, open, disabled, label, labelled_by, delay, style } = h;
+            let (hovered, over_card, focused, within, dismissed) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
             let open = cx.bound_or(open, false);
-            let anchor = cx.node_ref();
-            let trigger = trigger.node_ref(anchor).on(crate::rx::Hover, move |cx, &on| {
-                cx[hovered] = on;
-                if !on { cx[open] = false; return; }
-                cx.task(crate::tasks::sleep(crate::components::tooltip::tooltip_delay()), move |cx, ()| if cx[hovered] { cx[open] = true });
+            let off = cx.disabled_flag(disabled);
+            let (anchor, card) = (cx.node_ref(), cx.node_ref());
+            let delay = delay.unwrap_or_else(crate::components::tooltip::tooltip_delay);
+            // Each enter or leave starts a new wait: an older one does nothing.
+            let wait: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+            let wanted = move |cx: &Ctx<'b>| cx[hovered] || cx[over_card] || cx[focused] || cx[within];
+            let enter: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
+                let run = wait.get() + 1;
+                wait.set(run);
+                if cx[open] || cx[dismissed] || off.holds(cx) { return; }
+                cx.task(crate::tasks::sleep(delay), move |cx, ()| if wait.get() == run && wanted(cx) && !cx[dismissed] && !off.holds(cx) { cx[open] = true });
             });
+            let leave: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
+                let run = wait.get() + 1;
+                wait.set(run);
+                cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { cx[open] = false });
+            });
+            let trigger = trigger.node_ref(anchor)
+                .aria_haspopup(crate::a11y::Popup::Dialog)
+                .state(State::Expanded, move |cx| cx[open])
+                .on(crate::rx::Hover, move |cx, &on| {
+                    cx[hovered] = on;
+                    if on { enter(cx) } else { cx[dismissed] = false; leave(cx) }
+                })
+                // Keyboard focus opens it after the delay, a pointer's does not.
+                .on(crate::rx::Focus, move |cx, &on| {
+                    if on && crate::events::focus_is_visible() { cx[focused] = true; enter(cx) }
+                    else if !on { cx[focused] = false; cx[dismissed] = false; leave(cx) }
+                })
+                // A long press (a finger's) opens it at once, focus inside.
+                .on_long_press(crate::events::LONG_PRESS_MS, move |cx| {
+                    if off.holds(cx) { return; }
+                    cx[open] = true;
+                    cx.on_settled(move |cx| if let Some(r) = cx[card] && let Some(first) = crate::graph::with(|g| g.first_focusable(r.0)).flatten() { crate::events::focus_with(Some(first), true) });
+                });
             let (content, style) = (cx.alloc(content), cx.alloc(style));
-            let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard));
+            let (label, surface) = (cx.alloc(label), cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard)));
+            let this = cx.this();
             div().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut card = div().look(surface).p_4().w_64().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0))).child(content(cx));
-                card.style.refine(style);
-                crate::rx::portal(card)
+                let mut card_el = div().look(surface).p_4().w_64().node_ref(card).role(Role::Dialog).closes_on_scroll()
+                    .place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0)))
+                    .on(crate::rx::Hover, move |cx, &on| { cx[over_card] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
+                    .on(crate::rx::FocusWithin, move |cx, &on| { cx[within] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
+                    // Escape or a press outside: closed until the trigger is left.
+                    .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed] = true; cx[within] = false; cx[open] = false; })
+                    .child(content(cx));
+                card_el = match (label, labelled_by) {
+                    (Some(l), _) => card_el.aria_label(l.clone()),
+                    (None, Some(by)) => { card_el.semantics_part().declared.labelled_by = Some(by); card_el }
+                    (None, None) => card_el.named_by_anchor(),
+                };
+                card_el.style.refine(style);
+                crate::rx::portal(card_el)
             }))
         })
     }

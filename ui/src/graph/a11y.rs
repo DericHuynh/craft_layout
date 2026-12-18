@@ -19,6 +19,29 @@ impl Graph<'_> {
         (!words.is_empty()).then_some(words)
     }
 
+    /// The words of what overlay `el` is anchored to: its name, else its
+    /// text.
+    fn anchor_words(&self, el: El) -> Option<String> {
+        let to = self.data(el)?.anchor()?.to?;
+        let data = self.data(to)?;
+        let label = data.extra().and_then(|extra| extra.semantics.as_deref()).and_then(|s| s.label.as_ref()).map(|l| l.as_str().to_string());
+        let words = label.unwrap_or_else(|| self.text_content(to));
+        (!words.is_empty()).then_some(words)
+    }
+
+    /// The dismissals of the overlays that close on a scroll
+    /// (`Declared::closes_on_scroll`) and are anchored inside `container`,
+    /// which just scrolled: what they hang from moved.
+    pub(crate) fn scrolled_away(&self, container: El) -> Vec<Held<Box<dyn Fn()>>> {
+        self.anchored_overlays().into_iter()
+            .filter(|&(anchor, root)| {
+                let closes = self.data(root).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.declared.closes_on_scroll);
+                closes && self.path(anchor).contains(&container) && !self.path(container).contains(&root)
+            })
+            .filter_map(|(_, root)| self.data(root).and_then(|data| data.dismiss()))
+            .collect()
+    }
+
     /// `el` and its ancestors, `el` first.
     fn ancestors_and_self(&self, el: El) -> Vec<El> {
         let mut out = alloc::vec![el];
@@ -103,6 +126,8 @@ impl Graph<'_> {
                     Some(first) => alloc::format!("{first} {name}"),
                     None => name,
                 };
+                // An overlay with no name of its own: its anchor's words.
+                let name = if name.is_empty() && declared.named_by_anchor { self.anchor_words(el).unwrap_or(name) } else { name };
                 out.push(A11yNode {
                     id,
                     parent,

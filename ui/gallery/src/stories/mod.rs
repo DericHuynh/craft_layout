@@ -121,6 +121,14 @@ pub enum StoryMsg {
     #[text("Content that opens and closes under a trigger that says whether it is open.")] CollapsibleAbout,
     #[text("Order details")] OrderDetails,
     #[text("Shipped in two boxes; the second leaves on Friday.")] OrderBody,
+    #[text("Boxes")] BoxesInOrder,
+    #[text("A notebook and a pen in one, a lamp in the other.")] BoxesBody,
+    #[text("Copy order number")] CopyOrderNumber,
+    #[text("Order number copied {0} times")] CopiedTimes(u64),
+    #[text("By mail")] ReturnsByMail,
+    #[text("Print the label and drop the box at any post office.")] ByMailA,
+    #[text("In a store")] ReturnsInStore,
+    #[text("Bring it to any of our stores with the receipt.")] InStoreA,
     #[text("A control's caption: a press on it focuses the control; it can say the control is required.")] LabelAbout,
     #[text("Email")] Email,
     #[text("Spinner")] Spinner,
@@ -358,6 +366,34 @@ pub enum StoryMsg {
     #[text("A short hint shown while the pointer rests on a control.")] TooltipAbout,
     #[text("Copy link")] CopyLink,
     #[text("Copies the page's address")] CopiesAddress,
+    #[text("Share")] SharePage,
+    #[text("Sends the page to someone")] SendsPage,
+    #[text("Theme's delay")] ThemeDelay,
+    #[text("No delay")] NoDelay,
+    #[text("Waits a second")] WaitsASecond,
+    #[text("Closes at once")] ClosesAtOnce,
+    #[text("Closes after 450 ms")] ClosesSoon,
+    #[text("Closes after 1.5 s")] ClosesLate,
+    #[text("delay")] ArgTipDelay,
+    #[text("close delay")] ArgCloseDelay,
+    #[text("named by")] ArgNamedBy,
+    #[text("dismiss button's name")] ArgDismissName,
+    #[text("Previous")] PreviousPerson,
+    #[text("Next")] NextPerson,
+    #[text("Follow")] FollowPerson,
+    #[text("Countess of Lovelace")] AdaHeading,
+    #[text("Profile preview")] ProfilePreview,
+    #[text("By its trigger")] ByTrigger,
+    #[text("By a label")] ByLabel,
+    #[text("By its heading")] ByHeading,
+    #[text("Filter by")] FilterBy,
+    #[text("Filter options")] FilterOptions,
+    #[text("Kit's Dismiss")] KitDismiss,
+    #[text("Close filters")] CloseFilters,
+    #[text("By the heading")] DismissByHeading,
+    #[text("Folder {0}")] FolderN(u64),
+    #[text("Activity {0}")] ActivityN(u64),
+    #[text("Label {0}")] LabelN(u64),
     #[text("Hover card")] HoverCardStory,
     #[text("A preview card shown while the pointer rests on a name or a link.")] HoverCardAbout,
     #[text("Ada Lovelace")] AdaLovelace,
@@ -819,14 +855,14 @@ struct Spec {
 /// `Value`, what it reports; `Count`, a second thing it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, Value, Count, Control, Group }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, Value, Count, Control, Group, Scroller, Beside, Inner, Heading }
 
 impl Names<kind::Id> for Ids {}
 
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, Validation, GroupValidation, BoxValidation }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, Validation, GroupValidation, BoxValidation, TipDelay, CloseDelay, NamedBy, DismissName }
 
 impl Names<kind::Id> for Arg {}
 
@@ -854,6 +890,7 @@ impl Arg {
             Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,
             Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
             Arg::CellControls => M::ArgCellControls,
+            Arg::TipDelay => M::ArgTipDelay, Arg::CloseDelay => M::ArgCloseDelay, Arg::NamedBy => M::ArgNamedBy, Arg::DismissName => M::ArgDismissName,
             Arg::Validation => M::ArgValidation, Arg::GroupValidation => M::ArgGroupValidation, Arg::BoxValidation => M::ArgBoxValidation,
         }
     }
