@@ -90,7 +90,7 @@ rac/Popover.test.js::Popover > portalContainer > should render the dialog in the
 rac/Popover.test.js::Popover > should support custom Pressable trigger	n/a	render props, styles, portals, React context and controlled props
 rac/PreviewTrigger.test.js::PreviewTrigger > safe area > opens on hover, stays open across the safe area, and closes when the pointer leaves	ported	gallery/tests/cases/overlays.rs::the_pointer_may_move_onto_it
 rac/PreviewTrigger.test.js::PreviewTrigger > opens on keyboard focus	ported	gallery/tests/cases/overlays.rs::keyboard_focus_opens_it_after_a_moment
-rac/PreviewTrigger.test.js::PreviewTrigger > exposes aria-haspopup, aria-expanded, and aria-controls on the trigger	gap	missing: aria-haspopup and aria-controls on a trigger (craft_ui exposes aria-expanded only)
+rac/PreviewTrigger.test.js::PreviewTrigger > exposes aria-haspopup, aria-expanded, and aria-controls on the trigger	ported	gallery/tests/cases/overlays.rs::trigger_controls_the_mounted_preview
 rac/PreviewTrigger.test.js::PreviewTrigger > labels the preview dialog by its trigger by default	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own
 rac/PreviewTrigger.test.js::PreviewTrigger > labels the preview dialog by a trigger with its own id	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own
 rac/PreviewTrigger.test.js::PreviewTrigger > prefers an aria-label on the Popover over the trigger	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own

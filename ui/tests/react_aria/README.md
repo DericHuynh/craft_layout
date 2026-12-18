@@ -49,6 +49,7 @@ the gallery's test explorer with each step and check. Its line cites it as
 `gallery/tests/cases/<group>.rs::<fn>`. The story language has the checks
 accessibility needs: `C::aria("option \"Two\" [selected]")` (a line of
 the ARIA snapshot), `C::position(name, place, of)`, `C::active(name)` (focus
-or the active descendant), `C::announced(text)`, besides `focused`,
+or the active descendant), `C::controls(name, role, target)` (the exact
+mounted popup, not just an expanded state), `C::announced(text)`, besides `focused`,
 `selected`, `checked`, `expanded` and `value`. Lines that cite a test in
 `tests/` are older; `BESIDE_STORIES_AT_MOST` counts them and only goes down.

@@ -96,7 +96,7 @@ fn content(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>
     if matches!(n.role, Role::Button | Role::Link | Role::Heading(_) | Role::Text) {
         out.push_str(&n.name);
     }
-    if holds(n.role) {
+    if holds(n) {
         let mut inside = Vec::new();
         dom_children(nodes, kids, i, &mut inside);
         for j in inside {
@@ -112,7 +112,7 @@ fn content(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>
 fn dom_children(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>>, i: usize, out: &mut Vec<usize>) {
     for &c in kids.get(&Some(nodes[i].id)).map_or(&[][..], Vec::as_slice) {
         out.push(c);
-        if !holds(nodes[c].role) {
+        if !holds(&nodes[c]) {
             dom_children(nodes, kids, c, out);
         }
     }
@@ -125,7 +125,7 @@ fn descendant(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usi
         Role::Text => n.name.clone(),
         // A field gives its value; the mirror's text boxes and menus show none.
         Role::TextInput | Role::Searchbox | Role::Combobox | Role::Listbox | Role::Menu => String::new(),
-        Role::Slider | Role::SpinButton | Role::ProgressBar => match (&n.value_text, n.value) {
+        Role::Slider | Role::SpinButton | Role::ProgressBar | Role::Meter => match (&n.value_text, n.value) {
             (Some(text), _) => text.clone(),
             (None, Some([now, ..])) => alloc::format!("{now}"),
             (None, None) => String::new(),
@@ -139,8 +139,8 @@ fn descendant(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usi
 
 /// Whether the mirror's element for `role` holds its children (a button,
 /// a link, text and inputs do not: theirs follow them).
-fn holds(role: Role) -> bool {
-    !matches!(role, Role::Button | Role::Link | Role::Text | Role::TextInput | Role::Searchbox | Role::Checkbox)
+fn holds(n: &A11yNode) -> bool {
+    !matches!(n.role, Role::Button | Role::Link | Role::Text | Role::TextInput | Role::Searchbox | Role::Checkbox) && !(n.role == Role::Combobox && n.autocomplete.is_some())
 }
 
 /// The tree as Playwright's ARIA snapshot YAML of the web mirror.
@@ -237,7 +237,7 @@ fn visit(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usize>>,
             if matches!(role, Role::Button | Role::Link | Role::Heading(_)) {
                 node.children.push(Item::Text(n.name.clone()));
             }
-            if holds(role) {
+            if holds(n) {
                 into_children(&mut node.children, disabled_here);
                 merge(&mut node.children, &node.name);
                 out.push(Item::Node(node));

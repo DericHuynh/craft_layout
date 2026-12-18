@@ -107,6 +107,8 @@ struct Options<'b> {
     /// Escape and its clear button (not every field of the search kind,
     /// such as a listbox's or palette's, whose Escape closes what holds it).
     search_field: bool,
+    /// An editable combobox: this field is the actual focused ARIA combobox.
+    combobox: Option<(super::Derived<'b, bool>, Input<'b, Option<crate::view::ElementRef>>)>,
     /// A search field's clear (Escape, or its clear button), besides
     /// emptying it.
     on_clear: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
@@ -131,6 +133,10 @@ impl<'b> TextInput<'b> {
             let value = cx.place(value);
             field(cx, value, options)
         }), options: Options::default() }
+    }
+    pub(crate) fn editable_combobox(mut self, showing: super::Derived<'b, bool>, list: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.options.combobox = Some((showing, list));
+        self
     }
     /// A search field (React Aria's `SearchField`): read as a search box;
     /// Escape empties it (once empty, the key goes on to what is around
@@ -1040,13 +1046,18 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let name = options.label.clone().or_else(|| Some(options.placeholder.clone()).filter(|p| !p.is_empty()));
     let mut root = div()
         .focusable()
-        .role(if plain { Role::Text } else if search { Role::Searchbox } else { Role::TextInput })
+        .role(if plain { Role::Text } else if options.combobox.is_some() { Role::Combobox } else if search { Role::Searchbox } else { Role::TextInput })
         .overflow_hidden()
         // Disabled: out of the tab order and unfocusable, so no key or
         // host edit reaches it.
         .state(crate::a11y::State::Disabled, move |cx| off.holds(cx))
         .state(crate::a11y::State::Invalid, move |cx| bad.holds(cx))
         .tab_stop(move |cx| !off.holds(cx));
+    if let Some((showing, list)) = options.combobox {
+        root = root.aria_haspopup(crate::a11y::Popup::Listbox)
+            .aria_autocomplete(crate::a11y::Autocomplete::List)
+            .aria_controls(list).expanded(move |cx| cx[showing]);
+    }
     // Its value, as screen readers read a field's (and `Harness::value`).
     if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
     if !plain { root = root.state(crate::a11y::State::ReadOnly, move |cx| read_only.holds(cx)); }

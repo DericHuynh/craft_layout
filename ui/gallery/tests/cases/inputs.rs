@@ -152,6 +152,35 @@ mod checkbox {
 mod slider {
     use super::*;
 
+    #[test]
+    fn vertical_slider_keys_and_track() {
+        play(Story::Slider, vec![
+            see("Named volume slider").check(C::aria("slider \"Volume\"")).check(C::says("Volume", "horizontal")),
+            s("click:#Arg::Vertical", "Set vertical orientation").check(C::says("Volume", "vertical")),
+            s("click:#Ids::Subject", "Press halfway up the track").check(C::value("Volume", 50.0)).check(C::ring("#Ids::Subject", false)),
+            s("key:Up", "Increase").check(C::value("Volume", 51.0)),
+            s("key:Down", "Decrease").check(C::value("Volume", 50.0)),
+            s("key:Home", "Minimum").check(C::value("Volume", 0.0)),
+            s("key:Down", "Clamp at bottom").check(C::value("Volume", 0.0)),
+            s("key:Left", "Still at bottom").check(C::value("Volume", 0.0)),
+            s("key:End", "Maximum").check(C::value("Volume", 100.0)),
+            s("key:Up", "Clamp at top").check(C::value("Volume", 100.0)),
+            s("drag:#Ids::Subject -> #Ids::Subject @bottom", "Drag near the bottom of the track").check(C::value("Volume", 2.0)),
+            s("key:Home", "Return to the exact lower bound").check(C::value("Volume", 0.0)),
+        ]);
+    }
+
+    #[test]
+    fn page_keys_move_by_large_steps() {
+        play(Story::Slider, vec![
+            s("click:#Ids::Subject", "Start at halfway"),
+            s("key:PageUp", "Large step up").check(C::value("Volume", 60.0)),
+            s("key-repeat:PageUp", "Held PageUp repeats").check(C::value("Volume", 70.0)),
+            s("key:PageDown", "Large step down").check(C::value("Volume", 60.0)),
+            s("key-repeat:PageDown", "Held PageDown repeats").check(C::value("Volume", 50.0)),
+        ]);
+    }
+
     /// Pointer and keys
     #[test]
     fn pointer_and_keys() {
@@ -161,6 +190,8 @@ mod slider {
             s("key:Right", "The arrow key steps it").check(C::shows("51 of 100")),
             s("key:End", "End goes to the most").check(C::shows("100 of 100")),
             s("key:Home", "Home goes to the least").check(C::shows("0 of 100")),
+            s("key:Left", "At the minimum Left does nothing").check(C::value("Volume", 0.0)),
+            s("key:Down", "At the minimum Down does nothing").check(C::value("Volume", 0.0)),
         ]);
     }
 
@@ -373,6 +404,16 @@ mod text_field {
 
 mod combobox {
     use super::*;
+
+    #[test]
+    fn editable_field_and_button_control_the_listbox() {
+        play(Story::Combobox, vec![
+            see("A text-completing combobox and its popup button").check(C::aria("combobox \"Language\"")).check(C::says("Language", "autocomplete list")).check(C::popup("Language", "listbox")).check(C::popup("Show options", "listbox")).check(C::expanded("Show options", false)),
+            s("click:#Ids::Subject", "Focus the field").check(C::says("Language", "tab stop")),
+            s("key:Down", "Open suggestions and move virtual focus").check(C::controls("Language", "listbox", "Language")).check(C::controls("Show options", "listbox", "Language")).check(C::expanded("Show options", true)).check(C::active("Rust")),
+            s("key:Escape", "Close suggestions").check(C::expanded("Show options", false)).check(C::never_says("Show options", "controls")),
+        ]);
+    }
 
     /// Type to filter and choose
     #[test]
@@ -1029,6 +1070,15 @@ mod search_field {
 
 mod select {
     use super::*;
+
+    #[test]
+    fn trigger_controls_the_mounted_listbox() {
+        play(Story::Select, vec![
+            see("Closed").check(C::never_says("Language", "controls")),
+            s("click:#Ids::Subject", "Open").check(C::controls("Language", "listbox", "Language")),
+            s("key:Escape", "Close").check(C::never_says("Language", "controls")),
+        ]);
+    }
 
     /// Open and choose
     #[test]

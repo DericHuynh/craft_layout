@@ -588,7 +588,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
                 cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { cx[open] = false });
             });
             let trigger = trigger.node_ref(anchor)
-                .aria_haspopup(crate::a11y::Popup::Dialog)
+                .aria_haspopup(crate::a11y::Popup::Dialog).aria_controls(card)
                 .state(State::Expanded, move |cx| cx[open])
                 .on(crate::rx::Hover, move |cx, &on| {
                     cx[hovered] = on;

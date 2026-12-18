@@ -768,6 +768,18 @@ mod menu {
         ]);
     }
 
+    /// RA useMenuTrigger: the open menu is named by its trigger and
+    /// the trigger controls that specific mounted menu.
+    #[test]
+    fn popup_relationships_follow_mount_and_unmount() {
+        play(Story::Menu, vec![
+            see("No menu to control yet").check(C::never_says("File", "controls")),
+            s("click:File", "Open the menu").check(C::controls("File", "menu", "File")).check(C::says("File", "labelled by")),
+            s("key:Escape", "Close it").check(C::never_says("File", "controls")).check(C::no_aria("menu \"File\"")),
+            s("key:Down", "Reopen from the keyboard").check(C::controls("File", "menu", "File")),
+        ]);
+    }
+
     /// RA AriaMenuTrigger: can open the menu display via ArrowUp key
     #[test]
     fn up_opens_on_the_last_item() {

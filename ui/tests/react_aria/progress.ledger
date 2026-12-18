@@ -1,13 +1,13 @@
 progress/useProgressBar.test.js::useProgressBar > with default props if no props are provided	ported	tests/kit.rs::clamps_and_projects_numeric_accessibility
 progress/useProgressBar.test.js::useProgressBar > supports labeling	ported	tests/kit.rs::progress_projects_its_accessible_name
-progress/useProgressBar.test.js::useProgressBar > with value of 25%	gap	missing: a progress bar's value announced as formatted text (aria-valuetext "25%", localized, or the app's own text such as "¥25")
+progress/useProgressBar.test.js::useProgressBar > with value of 25%	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
 progress/useProgressBar.test.js::useProgressBar > with indeterminate prop	ported	tests/kit.rs::indeterminate_progress_omits_numeric_value
-progress/useProgressBar.test.js::useProgressBar > with custom text value	gap	missing: a progress bar's value announced as formatted text (aria-valuetext "25%", localized, or the app's own text such as "¥25")
+progress/useProgressBar.test.js::useProgressBar > with custom text value	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
 progress/useProgressBar.test.js::useProgressBar > with custom label	ported	tests/kit.rs::progress_projects_its_accessible_name
-rac/ProgressBar.test.js::ProgressBar > renders	gap	missing: a progress bar's value announced as formatted text (aria-valuetext "25%", localized, or the app's own text such as "¥25")
-rac/ProgressBar.test.js::ProgressBar > supports a custom range	gap	missing: a progress bar over a custom range (min and max other than 0 and 100; an empty range reads 0%)
-rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range	gap	missing: a progress bar over a custom range (min and max other than 0 and 100; an empty range reads 0%)
-rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range with a non-zero bound	gap	missing: a progress bar over a custom range (min and max other than 0 and 100; an empty range reads 0%)
+rac/ProgressBar.test.js::ProgressBar > renders	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > supports a custom range	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range with a non-zero bound	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
 rac/ProgressBar.test.js::ProgressBar > supports indeterminate state	ported	tests/kit.rs::indeterminate_progress_omits_numeric_value
 rac/ProgressBar.test.js::ProgressBar > should support slot	n/a	class names, DOM props, render functions and slots
 rac/ProgressBar.test.js::ProgressBar > should support custom render function	n/a	class names, DOM props, render functions and slots

@@ -52,6 +52,8 @@ pub(crate) enum Attr {
     Label(ElementText, Option<crate::name::NameId>),
     /// The value as text, for assistive technology.
     ValueText(ElementText),
+    /// The node operated by this control.
+    Controls(Option<crate::view::ElementRef>),
     /// Its description (`aria-description`); empty: none.
     Description(ElementText),
     /// A range's value, minimum and maximum, for assistive technology.
@@ -159,6 +161,9 @@ impl Graph<'_> {
                     semantics.label = Some(text);
                     semantics.label_message = key;
                 }
+            }
+            Attr::Controls(target) => {
+                if let Some(data) = self.data_mut(el) { data.extra_mut().semantics.get_or_insert_with(Default::default).controls = target; }
             }
             Attr::ValueText(text) => {
                 if let Some(data) = self.data_mut(el) {

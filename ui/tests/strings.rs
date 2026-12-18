@@ -100,6 +100,7 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::SelectionEnd => "Fin de la sélection".into(),
             exhaustive::KitMessageRef::Loading => "Chargement".into(),
             exhaustive::KitMessageRef::Progress => "Progression".into(),
+            exhaustive::KitMessageRef::Meter => "Mesure".into(),
             exhaustive::KitMessageRef::Required => "obligatoire".into(),
             exhaustive::KitMessageRef::ChooseAnOption => "Choisissez l’une de ces options.".into(),
             exhaustive::KitMessageRef::Dismiss => "Ignorer".into(),

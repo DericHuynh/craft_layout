@@ -155,7 +155,7 @@ impl Rule {
             Role::TextInput | Role::Searchbox | Role::Combobox | Role::Slider | Role::SpinButton | Role::Listbox | Role::Separator => Some(Rule::Label),
             Role::Checkbox | Role::Switch | Role::Radio => Some(Rule::ToggleName),
             Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem => Some(Rule::CommandName),
-            Role::ProgressBar => Some(Rule::ProgressBarName),
+            Role::ProgressBar | Role::Meter => Some(Rule::ProgressBarName),
             Role::Dialog | Role::AlertDialog => Some(Rule::DialogName),
             Role::Image => Some(Rule::ImageAlt),
             _ => None,

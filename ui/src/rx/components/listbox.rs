@@ -12,7 +12,7 @@ use crate::events::{Key, Modifiers};
 use crate::alloc_prelude::*;
 use crate::looks::ListPart;
 use crate::rx::collection::{self, Behavior, DisabledBehavior, Escape, ItemPress, KeyOptions, KeyState, Keyed, ListDelegate, Mode, Outline, Paging, Picked, Pointer, Press, SelectionLogic, Typeahead};
-use crate::rx::{Sub, Text};
+use crate::rx::{Input, Sub, Text};
 use crate::style::{StyleRefinement, Styled};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -236,6 +236,7 @@ pub struct Listbox<'b, K: 'static> {
     pub(super) option_look: Option<crate::recipe::Look>,
     placeholder: Text,
     pub(super) name: Option<Text>,
+    pub(super) list_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     pub(super) id: Option<crate::name::NameId>,
     dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
@@ -321,6 +322,7 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
             option_look: None,
             placeholder: Text::from(crate::strings::KitMessage::Search),
             name: None,
+            list_ref: None,
             id: None,
             dnd: None,
             loading: None,
@@ -606,7 +608,7 @@ controls! {
 
 /// The listbox, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>) -> crate::rx::Element<'b> {
-    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, autocomplete, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
+    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, autocomplete, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, list_ref, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let pressed: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match pressed { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -923,7 +925,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
 
     // The listbox's own element: options in named groups, or a window of
     // titles and options.
-    let list_ref = cx.node_ref();
+    let list_ref = list_ref.unwrap_or_else(|| cx.node_ref());
     let item_role = if grid.is_some() { Role::Row } else { Role::Option };
     let mut list = if orientation == Orientation::Horizontal { crate::rx::row().aria_orientation(Orientation::Horizontal) } else { crate::rx::column() }
         .role(if grid.is_some() { Role::Grid } else { Role::Listbox }).node_ref(list_ref);

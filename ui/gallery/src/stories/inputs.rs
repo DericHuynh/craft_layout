@@ -109,18 +109,21 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(40.0f32);
     let step = cx.input(0u8);
     let shown = cx.input(false);
+    let vertical = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(dynamic(move |cx| (cx[step], cx[shown]), move |_, (step, shown)| {
+        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical]), move |_, (step, shown, vertical)| {
             let slider = Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).label(M::Volume).id(Ids::Subject);
+            let slider = if vertical { slider.orientation(craft_ui::a11y::Orientation::Vertical) } else { slider };
             if shown { slider.show_value().into() } else { slider.into() }
         }))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))))
         .into();
-    let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0){}", cx[value], [1, 10, 25][cx[step] as usize], if cx[shown] { ".show_value()" } else { "" }));
+    let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0){}{}", cx[value], [1, 10, 25][cx[step] as usize], if cx[shown] { ".show_value()" } else { "" }, if cx[vertical] { ".orientation(Orientation::Vertical)" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![
         (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
         choice(step, Arg::Step, &[M::Percent(1), M::Percent(10), M::Percent(25)]),
         bool_arg(shown, Arg::ShowValue),
+        bool_arg(vertical, Arg::Vertical),
     ] }
 }
 

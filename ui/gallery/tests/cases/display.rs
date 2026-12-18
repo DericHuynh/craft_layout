@@ -319,6 +319,30 @@ mod tag_group {
 mod progress {
     use super::*;
 
+    #[test]
+    fn progress_formats_value_and_custom_range() {
+        play(Story::Progress, vec![
+            see("A named progress bar").check(C::aria("progressbar \"Progress\"")).check(C::says("#Ids::Subject", "value text \"64%\"")),
+            s("click:20–60", "Give it a custom range").check(C::says("#Ids::Subject", "range 20..60")).check(C::value("#Ids::Subject", 45.6)).check(C::says("#Ids::Subject", "value text \"64%\"")),
+            s("click:#Arg::Value", "Focus the value control"),
+            s("key:Home", "At the start").check(C::value("#Ids::Subject", 20.0)).check(C::says("#Ids::Subject", "value text \"0%\"")),
+            s("key:End", "At the end").check(C::value("#Ids::Subject", 60.0)).check(C::says("#Ids::Subject", "value text \"100%\"")),
+            s("click:#Arg::Description", "Read a custom value").check(C::says("#Ids::Subject", "value text \"60 of 60\"")),
+            s("click:#Arg::Description", "Use percentage again"),
+            s("click:0–0", "Empty zero range").check(C::value("#Ids::Subject", 0.0)).check(C::says("#Ids::Subject", "value text \"0%\"")),
+            s("click:20–20", "Empty nonzero range").check(C::value("#Ids::Subject", 20.0)).check(C::says("#Ids::Subject", "value text \"0%\"")),
+        ]);
+    }
+
+    #[test]
+    fn meter_reports_a_measurement() {
+        play(Story::Progress, vec![
+            s("click:#Arg::Meter", "A meter measures a quantity").check(C::aria("meter \"Meter\"")).check(C::says("#Ids::Subject", "value text \"64%\"")).check(C::never_says("#Ids::Subject", "tab stop")),
+            s("click:20–60", "Custom range").check(C::says("#Ids::Subject", "range 20..60")).check(C::value("#Ids::Subject", 45.6)),
+            s("click:0–0", "Empty range").check(C::value("#Ids::Subject", 0.0)).check(C::says("#Ids::Subject", "value text \"0%\"")),
+        ]);
+    }
+
     /// Value
     #[test]
     fn value() {

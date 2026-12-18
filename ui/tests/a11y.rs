@@ -263,3 +263,87 @@ fn retained_updates_send_only_what_changed() {
         Err(error) => eprintln!("skipping the JS mirror check: no node ({error})"),
     }
 }
+
+/// Retained relations must name the exact mounted node, including when a
+/// popup is reopened and receives a new id. The editable combobox itself
+/// has focus and owns the highlighted option (not a surrounding wrapper).
+#[test]
+fn popup_relationships_survive_retained_updates() {
+    use craft_ui::a11y::{Autocomplete, Retained};
+    use craft_ui::rx::components::{Combobox, DropdownMenu};
+    let mut web = WebApp::rx(420.0, 360.0, |cx| {
+        let choice = cx.input(None::<String>);
+        column()
+            .child(DropdownMenu::new().trigger(Button::new(Text::untranslated("File")))
+                .menu(|m| m.item(Text::untranslated("Rename"), |_| {})))
+            .child(Combobox::new(choice).items(["Apple".to_string(), "Apricot".to_string()]).accessibility_label(Text::untranslated("Fruit")))
+            .into()
+    });
+    let mut retained = Retained::new();
+    let mut steps = Vec::new();
+    let mut step = |web: &mut WebApp| {
+        let tree = web.harness().accessibility();
+        let update = retained.update(tree.clone());
+        steps.push(format!("{{\"update\":{},\"tree\":{},\"fresh\":{}}}", update.to_json(), craft_ui::a11y::to_json(&tree), Retained::new().update(tree.clone()).to_json()));
+        for n in &tree {
+            for target in [n.controls, n.labelled_by, n.active_descendant].into_iter().flatten() {
+                assert!(target != n.id && tree.iter().any(|t| t.id == target));
+            }
+        }
+        (tree, update)
+    };
+    let node = |tree: &[craft_ui::a11y::A11yNode], role: Role| tree.iter().find(|n| n.role == role).unwrap().clone();
+    web.frame(0.0);
+    let (tree, _) = step(&mut web);
+    let combo = node(&tree, Role::Combobox);
+    assert!(combo.focusable && combo.autocomplete == Some(Autocomplete::List));
+    let file = tree.iter().find(|n| n.name == "File" && n.role == Role::Button).unwrap().id;
+    web.a11y_action(file, 0);
+    web.frame(16.0);
+    let (tree, _) = step(&mut web);
+    let menu = node(&tree, Role::Menu);
+    assert_eq!(menu.labelled_by, Some(file));
+    assert_eq!(menu.name, "File");
+    assert_eq!(tree.iter().find(|n| n.id == file).unwrap().controls, Some(menu.id));
+    web.key_down(Key::Escape, Modifiers::default());
+    web.frame(320.0);
+    let (tree, _) = step(&mut web);
+    assert_eq!(tree.iter().find(|n| n.id == file).unwrap().controls, None);
+    web.a11y_action(combo.id, 1);
+    web.key_down(Key::Down, Modifiers::default());
+    web.frame(336.0);
+    let (tree, _) = step(&mut web);
+    let list = node(&tree, Role::Listbox);
+    let field = node(&tree, Role::Combobox);
+    assert!(field.focused);
+    assert_eq!(field.controls, Some(list.id));
+    let toggle = tree.iter().find(|n| n.name == "Show options").unwrap();
+    assert_eq!(toggle.controls, Some(list.id));
+    let active = field.active_descendant.expect("the field owns virtual focus");
+    assert_eq!(tree.iter().find(|n| n.id == active).unwrap().name, "Apple");
+    web.key_down(Key::Down, Modifiers::default());
+    web.frame(352.0);
+    let (tree, _) = step(&mut web);
+    assert_ne!(node(&tree, Role::Combobox).active_descendant, Some(active));
+    web.key_down(Key::Escape, Modifiers::default());
+    web.frame(368.0);
+    let (tree, update) = step(&mut web);
+    assert_eq!(node(&tree, Role::Combobox).controls, None);
+    assert_eq!(node(&tree, Role::Combobox).active_descendant, None);
+    assert!(update.removed.contains(&list.id));
+    web.key_down(Key::Down, Modifiers::default());
+    web.frame(384.0);
+    let (tree, _) = step(&mut web);
+    let reopened = node(&tree, Role::Listbox);
+    assert_ne!(reopened.id, list.id);
+    assert_eq!(node(&tree, Role::Combobox).controls, Some(reopened.id));
+    assert!(step(&mut web).1.is_empty());
+
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("a11y-popup-updates.json");
+    std::fs::write(&path, format!("[{}]", steps.join(","))).unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a11y_update.mjs");
+    match std::process::Command::new("node").arg(&script).arg(&path).output() {
+        Ok(out) => assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        Err(error) => eprintln!("skipping the JS mirror check: no node ({error})"),
+    }
+}

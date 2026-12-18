@@ -41,7 +41,7 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
     }
     for entry in &update.nodes {
         let n = &entry.node;
-        let mut node = Node::new(if n.role == Role::TextInput && n.multiline { accesskit::Role::MultilineTextInput } else { role(n.role) });
+        let mut node = Node::new(if n.role == Role::TextInput && n.multiline { accesskit::Role::MultilineTextInput } else if n.role == Role::Combobox && n.autocomplete.is_some() { accesskit::Role::EditableComboBox } else { role(n.role) });
         let (sx, sy) = n.scroll.unwrap_or((0.0, 0.0));
         let (x, y) = (f64::from(n.bounds.x - sx), f64::from(n.bounds.y - sy));
         if x != 0.0 || y != 0.0 {
@@ -96,6 +96,16 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         }
         if let Some(id) = n.active_descendant {
             node.set_active_descendant(NodeId(id));
+        }
+        if let Some(id) = n.controls { node.set_controls(alloc::vec![NodeId(id)]); }
+        if let Some(id) = n.labelled_by { node.set_labelled_by(alloc::vec![NodeId(id)]); }
+        if let Some(a) = n.autocomplete {
+            use crate::a11y::Autocomplete;
+            node.set_auto_complete(match a {
+                Autocomplete::List => accesskit::AutoComplete::List,
+                Autocomplete::Inline => accesskit::AutoComplete::Inline,
+                Autocomplete::Both => accesskit::AutoComplete::Both,
+            });
         }
         if let Some(selected) = n.selected {
             node.set_selected(selected);
@@ -201,6 +211,7 @@ fn role(role: Role) -> accesskit::Role {
         Role::Slider => A::Slider,
         Role::SpinButton => A::SpinButton,
         Role::ProgressBar => A::ProgressIndicator,
+        Role::Meter => A::Meter,
         Role::Tab => A::Tab,
         Role::TabList => A::TabList,
         Role::TabPanel => A::TabPanel,

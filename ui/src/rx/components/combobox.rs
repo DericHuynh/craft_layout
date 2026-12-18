@@ -201,6 +201,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     let dismissed_by = cx.input(None::<u64>);
     let anchor = cx.node_ref();
     let field = cx.node_ref();
+    let list_ref = cx.node_ref();
     let this = cx.this();
 
     // The field shows the value: a new choice writes its name; a choice
@@ -254,7 +255,9 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         }
     };
 
-    let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at).leave_up_down();
+    let name_text = accessibility_label.unwrap_or_else(|| placeholder.clone());
+    let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at).leave_up_down()
+        .label(name_text.clone()).editable_combobox(showing, list_ref);
     let input = match size { Some(size) => super::Sizes::with_size(input, size), None => input };
     let input = input
         .on_change(move |cx, now| {
@@ -279,15 +282,8 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         cx[open] = now;
         if let Some(el) = cx[field] { el.focus(); }
     };
-    // Its name, which its list shares: what it is for.
-    let name_text = accessibility_label.unwrap_or_else(|| placeholder.clone());
-    let value_text = move |cx: &Ctx<'b>| crate::rx::Text::data(cx[text].clone());
-    let mut root = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox)
-        .not_focusable("its text field takes focus, and points at the highlighted option")
-        .aria_name(Prop::Const(name_text.clone()))
-        .aria_value_text(value_text)
-        .state(State::Expanded, move |cx| cx[showing])
-        .state(State::ReadOnly, move |_| read_only)
+    // The editable field itself owns the combobox role and popup.
+    let mut root = crate::rx::row().items_center().node_ref(anchor)
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -343,6 +339,8 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         .child(input)
         .child(div().place(crate::rx::At::overlay(|at| at.right(crate::style::px(4.0)).top(crate::style::relative(0.5)).translate_center_y())).look(&kit::<crate::looks::Select>(&SelectPart::Chevron)).role(Role::Button).cursor_pointer()
             .aria_label(crate::strings::KitMessage::ShowOptions)
+            .aria_haspopup(crate::a11y::Popup::Listbox).aria_controls(list_ref)
+            .expanded(move |cx| cx[showing]).state(State::Disabled, move |cx| disabled.holds(cx) || read_only)
             .not_focusable("the pointer's way to open the list; the field's arrow keys open it from the keyboard")
             .on(crate::rx::Click, move |cx, _| toggle(cx))
             .child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
@@ -365,6 +363,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             .focus_on_hover()
             .empty(crate::strings::KitMessage::NoMatches);
         if let Some(f) = loading { listbox = listbox.loading(move |cx| f(crate::rx::outer(cx))); }
+        listbox.list_ref = Some(list_ref.within());
         listbox.outside_field = true;
         listbox.name = Some(name_text.clone());
         let list = div().part(crate::name::Part::List).keeps_focus_outside().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()

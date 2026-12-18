@@ -169,7 +169,12 @@ pub enum StoryMsg {
     #[text("Keep")] KeepText,
     #[text("Create")] CreateIt,
     #[text("A short label for a status or a category.")] TagAbout,
-    #[text("How much of a task is done.")] ProgressAbout,
+    #[text("How much of a task is done, or a measurement within a known range.")] ProgressAbout,
+    #[text("Meter")] Meter,
+    #[text("0–100")] RangeDefault,
+    #[text("20–60")] RangeCustom,
+    #[text("0–0")] RangeZero,
+    #[text("20–20")] RangeEqual,
     #[text("A message that asks for attention, in the tone of what it says.")] AlertAbout,
     #[text("A person, shown by their initials.")] AvatarAbout,
     #[text("Keys to press, as the platform writes them.")] KbdAbout,
@@ -870,7 +875,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter }
 
 impl Names<kind::Id> for Arg {}
 
@@ -880,7 +885,7 @@ impl Arg {
             Arg::Label => M::ArgLabel, Arg::Variant => M::ArgVariant, Arg::Size => M::ArgSize, Arg::Icon => M::ArgIcon, Arg::Loading => M::ArgLoading,
             Arg::Style => M::ArgStyle, Arg::Checked => M::ArgChecked, Arg::Mixed => M::ArgMixed, Arg::Value => M::ArgValue, Arg::Step => M::ArgStep,
             Arg::Stars => M::ArgStars, Arg::Placeholder => M::ArgPlaceholder, Arg::Title => M::ArgTitle, Arg::Name => M::ArgName, Arg::Keys => M::ArgKeys,
-            Arg::Vertical => M::ArgVertical, Arg::Description => M::ArgDescription, Arg::Footer => M::ArgFooter, Arg::Ratio => M::ArgRatio,
+            Arg::Meter => M::Meter, Arg::Vertical => M::ArgVertical, Arg::Description => M::ArgDescription, Arg::Footer => M::ArgFooter, Arg::Ratio => M::ArgRatio,
             Arg::Choose => M::ArgChoose, Arg::Kind => M::ArgKind, Arg::Tone => M::ArgTone, Arg::Text => M::ArgText, Arg::Truncate => M::ArgTruncate,
             Arg::Contain => M::ArgContain, Arg::Unmatched => M::ArgUnmatched, Arg::Disabled => M::ArgDisabled,
             Arg::Dismissible => M::ArgDismissible, Arg::Combo => M::ArgCombo, Arg::Bold => M::ArgBold, Arg::Paused => M::ArgPaused,

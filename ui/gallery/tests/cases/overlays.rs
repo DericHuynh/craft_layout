@@ -355,6 +355,16 @@ mod tooltip {
 mod hover_card {
     use super::*;
 
+    #[test]
+    fn trigger_controls_the_mounted_preview() {
+        play(Story::HoverCard, vec![
+            see("The unmounted preview has no target").check(C::popup("#Ids::Subject", "dialog")).check(C::expanded("#Ids::Subject", false)).check(C::never_says("#Ids::Subject", "controls")),
+            s("hover:#Ids::Subject", "Rest the pointer"),
+            see("The trigger identifies its mounted preview").check(C::expanded("#Ids::Subject", true)).check(C::controls("Ada Lovelace", "dialog", "Ada Lovelace")),
+            s("hover:#Ids::Panel", "Move away").check(C::expanded("#Ids::Subject", false)).check(C::never_says("#Ids::Subject", "controls")),
+        ]);
+    }
+
     /// Shown after a rest
     #[test]
     fn shown_after_a_rest() {

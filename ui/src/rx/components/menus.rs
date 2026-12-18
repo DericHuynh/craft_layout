@@ -165,6 +165,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             let open = cx.bound_or(open, false);
             let dismissed_by = cx.input(None::<u64>);
             let anchor = cx.node_ref();
+            let panel_ref = cx.node_ref();
             // A menu with no items does not open.
             let empty = menu.is_empty();
             let menu = cx.alloc(menu);
@@ -174,7 +175,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             let from_end = cx.input(false);
             // Its button opens a menu, and says whether it is open (React
             // Aria's `MenuTrigger`: `aria-haspopup`, `aria-expanded`).
-            let mut root = div().node_ref(anchor).lend_to_control().aria_haspopup(crate::a11y::Popup::Menu).state(State::Expanded, move |cx| cx[open]).on(crate::rx::Click, move |cx, _| {
+            let mut root = div().node_ref(anchor).lend_to_control().aria_haspopup(crate::a11y::Popup::Menu).aria_controls(panel_ref).state(State::Expanded, move |cx| cx[open]).on(crate::rx::Click, move |cx, _| {
                 if empty { return; }
                 let press = crate::events::current_press();
                 if press.is_some() && cx[dismissed_by] == press { return; }
@@ -195,7 +196,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open] && !empty).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
-                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), open, dismissed_by.within(), close, shown, None, None, Some(from_end.within())))
+                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), open, dismissed_by.within(), close, shown, None, None, Some(from_end.within()), Some(panel_ref.within())))
             }));
             root.id = id;
             root
@@ -220,6 +221,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     parent: Option<Parent<'c>>,
     sideways: Option<&'c dyn for<'x> Fn(&mut crate::rx::Sub<'x, 'o>, isize)>,
     from_end: Option<Input<'c, bool>>,
+    panel_ref: Option<Input<'c, Option<crate::view::ElementRef>>>,
 ) {
     use crate::looks::ListPart;
     let look = |part| kit::<crate::looks::List>(&part);
@@ -293,6 +295,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
             if let Some(t) = outcome.focus { focus(cx, t); }
             if outcome.handled { event.stop_propagation(); }
         });
+    if let Some(slot) = panel_ref { panel = panel.node_ref(slot); }
     panel = match anchor {
         MenuAnchor::Element(to) => panel.place(crate::rx::At::anchored(to, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0))),
         MenuAnchor::Point(at) => panel.place(crate::rx::At::at_point(at, crate::graph::Placement::BottomStart)),
@@ -364,13 +367,14 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 index += 1;
                 let item = refs[at];
                 let sub_open = cx.input(false);
+                let sub_ref = cx.node_ref();
                 let sub_dismissed = cx.input(None::<u64>);
                 let by_key = cx.input(false);
                 subs.borrow_mut().push(sub_open);
                 let others = subs;
                 let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item)
                     .focusable().tab_stop(move |cx| entry_at(cx, at)).cursor_pointer().look(&row_look.interactions())
-                    .aria_haspopup(crate::a11y::Popup::Menu)
+                    .aria_haspopup(crate::a11y::Popup::Menu).aria_controls(sub_ref)
                     .expanded(move |cx| cx[sub_open])
                     .on(crate::rx::Hover, move |cx, &over| if over {
                         if let Some(el) = cx[item] { el.focus(); }
@@ -394,7 +398,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));
                     let sub_open: Input<'_, bool> = sub_open.within();
                     let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
-                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within() }), None, None))
+                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within() }), None, None, Some(sub_ref.within())))
                 }));
                 panel = panel.child(row);
             }
@@ -506,7 +510,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
             for child in children { root = root.child(child); }
             root = root.child(crate::rx::show(move |cx| cx[open] && !empty).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
-                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None, None))
+                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None, None, None))
             }));
             root.take_app_style(&style);
             root.id = id;
@@ -552,6 +556,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
             let mut root = crate::rx::row().role(Role::MenuBar).gap_1();
             for (i, (title, menu)) in menus.iter().enumerate() {
                 let anchor = cx.node_ref();
+                let panel_ref = cx.node_ref();
                 // A menu with no items does not open.
                 let empty = menu.is_empty();
                 let shown = cx.input(false);
@@ -559,7 +564,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                 // This menu's open cell follows the bar's, both ways.
                 cx.effect(move |cx| cx[open] == Some(i), move |cx, on| { let cx = cx; if cx[shown] != on { cx[shown] = on; } });
                 cx.effect(move |cx| cx[shown], move |cx, on| { let cx = cx; if !on && cx[open] == Some(i) { cx[open] = None; } });
-                let trigger = div().role(Role::MenuItem).focusable().node_ref(anchor).look(&look).aria_haspopup(crate::a11y::Popup::Menu).expanded(move |cx| cx[open] == Some(i))
+                let trigger = div().role(Role::MenuItem).focusable().node_ref(anchor).look(&look).aria_haspopup(crate::a11y::Popup::Menu).aria_controls(panel_ref).expanded(move |cx| cx[open] == Some(i))
                     .on(crate::rx::Click, move |cx, _| {
                         let press = crate::events::current_press();
                         if press.is_some() && cx[dismissed_by] == press { return; }
@@ -583,7 +588,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                         }));
                         let shown: Input<'_, bool> = shown.within();
                         let place: super::Bound<'_, bool> = cx.alloc(shown);
-                        crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), place, dismissed_by.within(), close, presence, None, Some(sideways), None))
+                        crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), place, dismissed_by.within(), close, presence, None, Some(sideways), None, Some(panel_ref.within())))
                     }));
                 root = root.child(trigger);
             }

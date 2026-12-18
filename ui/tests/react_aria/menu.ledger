@@ -4,7 +4,7 @@ menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-setsiz
 menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets global aria-posinset across sections	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
 menu/useMenu.test.tsx::useMenuItem with isVirtualized > labels a section group via aria-label when the section has no heading	gap	untested: an untitled menu section is a group named by an explicit label
 menu/useMenuTrigger.test.js::useMenuTrigger > should return default props for menu and menu trigger	ported	gallery/tests/cases/actions.rs::the_trigger_says_it_opens_a_menu
-menu/useMenuTrigger.test.js::useMenuTrigger > should return proper aria props for menu and menu trigger if menu is open	gap	missing: an open menu labelled by its trigger and the trigger pointing at it (aria-controls)
+menu/useMenuTrigger.test.js::useMenuTrigger > should return proper aria props for menu and menu trigger if menu is open	ported	gallery/tests/cases/actions.rs::popup_relationships_follow_mount_and_unmount
 menu/useMenuTrigger.test.js::useMenuTrigger > returns the proper aria-haspopup based on the menu's type	ported	gallery/tests/cases/inputs.rs::the_trigger_says_it_opens_a_listbox
 menu/useMenuTrigger.test.js::useMenuTrigger > returns a onPress for the menuTrigger	n/a	hook return value
 menu/useMenuTrigger.test.js::useMenuTrigger > doesn't toggle the menu if isDisabled	gap	untested: a disabled menu trigger does not open its menu

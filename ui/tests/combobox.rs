@@ -58,7 +58,7 @@ fn typing_filters_highlights_the_first_match_and_enter_chooses_it() {
     assert_eq!(app.text(Ids::State), "Some(Apricot)");
     assert_eq!(field_text(&app), "Apricot", "the field shows the choice's name");
     assert!(!is_open(&app), "choosing closes the list");
-    assert!(app.is_focused(Ids::Box) || app.accessibility().iter().any(|n| n.focused && n.role == Role::TextInput), "focus stays in the field");
+    assert!(app.is_focused(Ids::Box) || app.accessibility().iter().any(|n| n.focused && n.role == Role::Combobox), "focus stays in the field");
 }
 
 #[test]

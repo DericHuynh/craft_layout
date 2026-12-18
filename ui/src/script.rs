@@ -93,6 +93,8 @@ pub enum Check {
     /// The control named the first opens a popup of the second kind
     /// (`aria-haspopup`: `menu`, `listbox`, `dialog`).
     Popup(&'static str, &'static str),
+    /// A control points at the exposed target of the given role and name.
+    Controls(&'static str, &'static str, &'static str),
     /// Where the control named the first stands in a tree or a grid says
     /// the second: `row 2 of 5`, `column 3`, `sorted ascending`, `level 2`
     /// (as [`Structure`](crate::a11y::Structure) writes it).
@@ -192,6 +194,8 @@ impl Check {
     /// The control named `name` opens a popup of kind `kind`
     /// (`aria-haspopup`: `menu`, `listbox`, `dialog`).
     pub const fn popup(name: &'static str, kind: &'static str) -> Check { Check::Popup(name, kind) }
+    /// Check the actual aria-controls relationship, resolving the target id.
+    pub const fn controls(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::Controls(name, role, target) }
     /// Where the control named `name` stands in a tree or a grid says
     /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
     pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
@@ -324,6 +328,12 @@ impl Check {
                 let n = named(name, |n| n.has_popup.is_some())?;
                 match n.has_popup { Some(p) if p.aria() == kind => Ok(()), got => Err(alloc::format!("{name:?} opens {:?}, not a {kind}", got.map(|p| p.aria()))) }
             }
+            Check::Controls(name, role, target) => {
+                let nodes = harness.accessibility();
+                if nodes.iter().any(|n| n.name == name && n.controls.is_some_and(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))) {
+                    Ok(())
+                } else { Err(alloc::format!("{name:?} does not control {role} {target:?}")) }
+            }
             Check::Structure(name, part) => {
                 let says = |n: &crate::a11y::A11yNode| alloc::format!("{}", crate::a11y::Structure { level: n.level, ..n.structure });
                 let n = named(name, |n| n.structure != crate::a11y::Structure::default())?;
@@ -411,6 +421,7 @@ impl core::fmt::Display for Check {
             Check::Active(name) => write!(f, "{name} is the active item"),
             Check::Announced(text) => write!(f, "{text:?} is announced"),
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
+            Check::Controls(name, role, target) => write!(f, "{name} controls {role} {target}"),
             Check::Structure(name, part) => write!(f, "{name} says {part}"),
             Check::State(target, state, on) => {
                 let what = match state { crate::a11y::State::Hover => "hovered", crate::a11y::State::Pressed => "pressed", crate::a11y::State::FocusVisible => "showing a focus ring", crate::a11y::State::FocusWithin => "holding focus", _ => "in its state" };
@@ -440,6 +451,11 @@ pub fn facts(n: &crate::a11y::A11yNode) -> Vec<String> {
         if on { out.push(String::from(fact)); }
     }
     if n.role == crate::a11y::Role::Button && let Some(on) = n.checked { out.push(String::from(if on { "pressed" } else { "not pressed" })); }
+    if n.controls.is_some() { out.push(String::from("controls")); }
+    if n.labelled_by.is_some() { out.push(String::from("labelled by")); }
+    if let Some(a) = n.autocomplete { out.push(alloc::format!("autocomplete {}", a.aria())); }
+    if let Some([_, min, max]) = n.value { out.push(alloc::format!("range {min}..{max}")); }
+    if let Some(text) = &n.value_text { out.push(alloc::format!("value text {text:?}")); }
     if let Some(o) = n.orientation { out.push(String::from(o.aria())); }
     if n.focusable { out.push(String::from(if n.skip_tab { "focusable" } else { "tab stop" })); }
     out

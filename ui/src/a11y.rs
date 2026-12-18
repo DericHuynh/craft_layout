@@ -70,6 +70,8 @@ pub enum Role {
     SpinButton,
     /// A progress bar (`progressbar`).
     ProgressBar,
+    /// A measurement of a known range (meter).
+    Meter,
     /// A tab (`tab`).
     Tab,
     /// A row of tabs (`tablist`).
@@ -218,9 +220,9 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 59] = [
+        const ROLES: [Role; 60] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
-            Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
+            Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Meter, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
             Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox, Role::Tooltip,
@@ -255,6 +257,7 @@ impl Role {
             Role::Slider => "slider",
             Role::SpinButton => "spinbutton",
             Role::ProgressBar => "progressbar",
+            Role::Meter => "meter",
             Role::Tab => "tab",
             Role::TabList => "tablist",
             Role::TabPanel => "tabpanel",
@@ -343,6 +346,24 @@ impl Orientation {
     }
 }
 
+/// How an editable combobox completes its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Autocomplete {
+    /// Suggestions in a list.
+    List,
+    /// Completion inline in the field.
+    Inline,
+    /// Both a list and an inline completion.
+    Both,
+}
+
+impl Autocomplete {
+    /// Its ARIA token.
+    pub fn aria(self) -> &'static str {
+        match self { Self::List => "list", Self::Inline => "inline", Self::Both => "both" }
+    }
+}
+
 /// What an element declares about itself once, when it is built, beyond
 /// its role and name: which way it runs, its level, its value's step, its
 /// place in its set, and why it declines focus. Each is `None` until a
@@ -366,6 +387,8 @@ pub struct Declared {
     pub focus_declined: Option<&'static str>,
     /// The kind of popup it opens (`aria-haspopup`).
     pub has_popup: Option<Popup>,
+    /// How an editable combobox completes text.
+    pub autocomplete: Option<Autocomplete>,
     /// Its popup and expanded states are the first control's inside it
     /// (a menu's trigger, the app's button): it is not exposed for them.
     pub lends: bool,
@@ -487,6 +510,8 @@ pub struct Semantics {
     pub multiline: bool,
     /// It is its composite's active descendant (`State::ActiveDescendant`).
     pub active_descendant: bool,
+    /// The mounted element this control operates.
+    pub(crate) controls: Option<crate::view::ElementRef>,
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
     /// The current item of its set (`aria-current="page"`,
@@ -576,6 +601,12 @@ pub struct A11yNode {
     pub focus_declined: Option<&'static str>,
     /// The kind of popup it opens (`aria-haspopup`).
     pub has_popup: Option<Popup>,
+    /// The exposed node this control operates (aria-controls).
+    pub controls: Option<u64>,
+    /// The exposed node supplying this popup's name (aria-labelledby).
+    pub labelled_by: Option<u64>,
+    /// How an editable combobox completes text.
+    pub autocomplete: Option<Autocomplete>,
     /// Whether it lays out right to left: its reading order runs from
     /// the right (the focus-order audit's).
     pub rtl: bool,
@@ -657,7 +688,7 @@ pub(crate) fn relate(nodes: &mut [A11yNode]) {
         // An item that has the focus itself (a drop indicator in a
         // keyboard drag) points at no other item.
         let holds = focused.filter(|&f| !matches!(nodes[f].role, Role::Option | Role::Row | Role::TreeItem | Role::Cell | Role::GridCell));
-        let holder = holds.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c))).or(composites.first().copied());
+        let holder = holds.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c) || nodes[f].controls == Some(nodes[c].id))).or(composites.first().copied());
         if let Some(holder) = holder {
             nodes[holder].active_descendant = Some(nodes[claim].id);
         }
@@ -876,6 +907,12 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     if let Some(popup) = node.has_popup {
         out.push_str(",\"hasPopup\":");
         escape(out, popup.aria());
+    }
+    if let Some(id) = node.controls { out.push_str(&alloc::format!(",\"controls\":{id}")); }
+    if let Some(id) = node.labelled_by { out.push_str(&alloc::format!(",\"labelledBy\":{id}")); }
+    if let Some(a) = node.autocomplete {
+        out.push_str(",\"autocomplete\":");
+        escape(out, a.aria());
     }
     if let Some([now, min, max]) = node.value {
         out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));

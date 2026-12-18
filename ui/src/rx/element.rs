@@ -336,6 +336,7 @@ pub(crate) struct Semantics<'b> {
     pub(crate) value: Option<Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>>,
     /// Its value as text, for assistive technology.
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
+    pub(crate) controls: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
     /// Its description, following cells (`aria_description_with`).
     pub(crate) description_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
@@ -870,6 +871,18 @@ impl<'b> Element<'b> {
     /// The kind of popup it opens (`aria-haspopup`): a menu button's
     /// menu, a select's listbox.
     pub fn aria_haspopup(mut self, popup: crate::a11y::Popup) -> Self { self.semantics_part().declared.has_popup = Some(popup); self }
+    /// The node this control operates (`aria-controls`). A node ref is
+    /// filled when its target mounts and cleared when it goes away.
+    /// Hidden or unmounted targets are never advertised.
+    pub fn aria_controls(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.semantics_part().controls = Some(Box::new(move |cx| cx[target]));
+        self
+    }
+    /// How this editable combobox completes its text.
+    pub fn aria_autocomplete(mut self, autocomplete: crate::a11y::Autocomplete) -> Self {
+        self.semantics_part().declared.autocomplete = Some(autocomplete);
+        self
+    }
     /// Its popup (`aria_haspopup`) and expanded state belong to the first
     /// control inside it: a wrapper around a trigger the app built (a
     /// dropdown menu's button), as React Aria's `MenuTrigger` hands them

@@ -73,12 +73,14 @@ impl Graph<'_> {
         // Wrappers lending their popup and expanded state to the first
         // control inside them.
         let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();
+        let mut links = Vec::new();
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) {
                 continue;
             }
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+            if let Some(target) = semantics.and_then(|s| s.controls) { links.push((el, target.0)); }
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
                 lenders.push((el, s.declared.has_popup, s.expanded));
             }
@@ -149,7 +151,9 @@ impl Graph<'_> {
                     multiline: semantics.is_some_and(|s| s.multiline),
                     value: semantics.and_then(|s| s.value),
                     value_step: declared.value_step,
-                    value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
+                    value_text: semantics.and_then(|s| {
+                        if matches!(role, Role::ProgressBar | Role::Meter) && s.value.is_none() { None } else { s.value_text.as_ref() }
+                    }).map(|text| text.as_str().to_string()),
                     orientation: declared.orientation,
                     level: declared.structure.level.or(declared.level).or(match role { Role::Heading(level) => Some(usize::from(level)), _ => None }),
                     pos_in_set: declared.set_position.map(|(pos, _)| pos),
@@ -159,6 +163,9 @@ impl Graph<'_> {
                     clickable,
                     focus_declined: declared.focus_declined,
                     has_popup: declared.has_popup,
+                    controls: None,
+                    labelled_by: None,
+                    autocomplete: declared.autocomplete,
                     rtl: data.rtl(),
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
                     element: el,
@@ -180,10 +187,29 @@ impl Graph<'_> {
             stack.extend(kids.iter().map(|&child| (child, next_parent, names_children)));
             stack[from..].reverse();
         }
-        for (lender, popup, expanded) in lenders {
-            let Some(node) = out.iter_mut().find(|n| n.focusable && n.element != lender && self.path(n.element).contains(&lender)) else { continue };
-            if node.has_popup.is_none() { node.has_popup = popup; }
-            if node.expanded.is_none() { node.expanded = expanded; }
+        // Resolve node refs against this exposed tree. An old reference,
+        // a hidden target, or an overlay fading out must never dangle.
+        if !links.is_empty() || !lenders.is_empty() {
+            let mut index: hashbrown::HashMap<El, usize> = out.iter().enumerate().map(|(i, n)| (n.element, i)).collect();
+            for (lender, popup, expanded) in lenders {
+                // Disabled controls have no focus but still own the disclosure.
+                let Some(i) = out.iter().position(|n| (n.focusable || n.disabled && n.role == Role::Button) && n.element != lender && self.path(n.element).contains(&lender)) else { continue };
+                let node = &mut out[i];
+                if node.has_popup.is_none() { node.has_popup = popup; }
+                if node.expanded.is_none() { node.expanded = expanded; }
+                index.insert(lender, i);
+            }
+            for (from, to) in links {
+                let (Some(&from), Some(&to)) = (index.get(&from), index.get(&to)) else { continue };
+                if from == to || out[from].expanded == Some(false) { continue; }
+                out[from].controls = Some(out[to].id);
+                // An unlabelled menu takes the name of the button or item
+                // that opened it. Context menus have no such controller.
+                if out[to].role == Role::Menu && out[to].name.is_empty() && !out[from].name.is_empty() {
+                    out[to].name = out[from].name.clone();
+                    out[to].labelled_by = Some(out[from].id);
+                }
+            }
         }
         crate::a11y::relate(&mut out);
         out

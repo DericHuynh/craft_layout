@@ -100,3 +100,37 @@ fn updates_keep_the_accesskit_tree_where_the_app_draws() {
     step(&mut web, &mut kit);
     assert_eq!(kit.state().focus().map(|node| node.locate().0.0), Some(add));
 }
+
+#[test]
+fn an_editable_combobox_projects_popup_and_virtual_focus_to_accesskit() {
+    use craft_ui::rx::components::Combobox;
+    let mut web = WebApp::rx(300.0, 300.0, |cx| {
+        let value = cx.input(None::<String>);
+        Combobox::new(value).items(["One".to_string(), "Two".to_string()]).accessibility_label(Text::untranslated("Choice")).into()
+    });
+    web.frame(0.0);
+    let mut retained = Retained::new();
+    let tree = web.harness().accessibility();
+    let id = tree.iter().find(|n| n.role == Role::Combobox).unwrap().id;
+    let mut kit = Tree::new(to_accesskit(&retained.update(tree), 1.0, true), true);
+    web.a11y_action(id, 1);
+    web.key_down(Key::Down, Modifiers::default());
+    web.frame(16.0);
+    let tree = web.harness().accessibility();
+    let list = tree.iter().find(|n| n.role == Role::Listbox).unwrap().id;
+    let field = tree.iter().find(|n| n.id == id).unwrap();
+    let active = field.active_descendant.unwrap();
+    let update = to_accesskit(&retained.update(tree), 1.0, false);
+    let node = &update.nodes.iter().find(|(key, _)| key.0 == id).unwrap().1;
+    assert_eq!(node.role(), accesskit::Role::EditableComboBox);
+    assert_eq!(node.controls(), &[accesskit::NodeId(list)]);
+    assert_eq!(node.active_descendant(), Some(accesskit::NodeId(active)));
+    assert_eq!(node.auto_complete(), Some(accesskit::AutoComplete::List));
+    kit.update_and_process_changes(update, &mut Changes::default());
+    web.key_down(Key::Escape, Modifiers::default());
+    web.frame(32.0);
+    let update = to_accesskit(&retained.update(web.harness().accessibility()), 1.0, false);
+    let node = &update.nodes.iter().find(|(key, _)| key.0 == id).unwrap().1;
+    assert!(node.controls().is_empty() && node.active_descendant().is_none());
+    kit.update_and_process_changes(update, &mut Changes::default());
+}

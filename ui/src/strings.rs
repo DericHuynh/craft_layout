@@ -1593,6 +1593,8 @@ pub enum KitMessage {
     #[text("Loading")] Loading,
     /// A progress bar's name when its app gives none.
     #[text("Progress")] Progress,
+    /// A measured quantity.
+    #[text("Meter")] Meter,
     /// The mark of a required field, as it is read.
     #[text("required")] Required,
     /// What a required radio group left unchosen says, once its form was

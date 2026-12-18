@@ -160,7 +160,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             } else {
                 reactive
             };
-            let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
+            let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, controls, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas, flash } = drawing.map(|p| *p).unwrap_or_default();
@@ -396,6 +396,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if let Some(f) = structure_rule {
                 cx.bind(families.structure, el, f);
             }
+            if let Some(f) = controls { cx.bind(families.controls, el, f); }
             if let Some(f) = value_text {
                 cx.bind(families.value_text, el, f);
             }

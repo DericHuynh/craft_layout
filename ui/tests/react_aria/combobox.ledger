@@ -1,5 +1,5 @@
 combobox/useComboBox.test.js::useComboBox > should not infinite loop when children is an inline function	n/a	React render loop regression
-combobox/useComboBox.test.js::useComboBox > should return default props for all the button group elements	gap	missing: aria-autocomplete, aria-controls and aria-haspopup on a combobox and its button (name and expanded are tests/combobox.rs::it_reads_as_a_combobox_named_for_its_purpose)
+combobox/useComboBox.test.js::useComboBox > should return default props for all the button group elements	ported	gallery/tests/cases/inputs.rs::editable_field_and_button_control_the_listbox
 combobox/useComboBox.test.js::useComboBox > should prevent default on Enter if isOpen	gap	untested: Enter that chooses in an open combobox does not reach a form or handler around it
 combobox/useComboBox.test.js::useComboBox > should only call commit on Tab when the menu is open	ported	gallery/tests/cases/inputs.rs::tab_takes_the_highlighted_option
 combobox/useComboBox.test.js::useComboBox > calls open and toggle with the expected parameters when arrow down/up/trigger button is pressed	ported	gallery/tests/cases/inputs.rs::down_up_and_the_button_open_it

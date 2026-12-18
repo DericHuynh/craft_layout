@@ -53,8 +53,8 @@ const snapshot = (layer) => {
   const walk = (e, depth) => {
     for (const c of e.children) {
       const [x, y] = at(c, layer);
-      const attrs = Object.entries(c.attrs).filter(([k]) => k !== 'id').sort();
-      out.push(JSON.stringify([depth, c.tagName, attrs, c.textContent, c.tabIndex ?? null, c.style.width ?? null, c.style.height ?? null, Math.round(x * 100) / 100, Math.round(y * 100) / 100]));
+      const attrs = Object.entries(c.attrs).filter(([k]) => k !== 'id').map(([k,v]) => [k, v.replace(/^craft-a11y-\d+-/, 'craft-a11y-')]).sort();
+      out.push(JSON.stringify([depth, c.tagName, attrs, c.textContent, c.value ?? null, c.tabIndex ?? null, c.style.width ?? null, c.style.height ?? null, Math.round(x * 100) / 100, Math.round(y * 100) / 100]));
       walk(c, depth + 1);
     }
   };
@@ -79,6 +79,12 @@ steps.forEach((step, i) => {
   const byId = layer._craft;
   for (const node of step.tree) {
     const el = byId.get(node.id) || fail(`step ${i}: no element for node ${node.id} ${node.name}`);
+    for (const [property, attr] of [['activeDescendant','aria-activedescendant'], ['controls','aria-controls'], ['labelledBy','aria-labelledby']]) {
+      const target = node[property] == null ? null : byId.get(node[property]);
+      if (node[property] != null && !target?.id) fail(`step ${i}: dangling ${property} for ${node.name}`);
+      if (el.getAttribute(attr) !== (target?.id ?? null)) fail(`step ${i}: wrong ${attr} for ${node.name}`);
+    }
+    if (node.autocomplete && (el.tagName !== 'INPUT' || el.getAttribute('role') !== 'combobox' || el.getAttribute('aria-autocomplete') !== node.autocomplete || el.value !== node.valueText)) fail(`step ${i}: editable combobox not mirrored`);
     const [x, y] = at(el, layer);
     if (Math.abs(x - node.x) > 0.01 || Math.abs(y - node.y) > 0.01) fail(`step ${i}: ${node.role} ${node.name} at ${x},${y}, its node at ${node.x},${node.y}`);
   }

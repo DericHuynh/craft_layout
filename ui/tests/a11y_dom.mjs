@@ -26,7 +26,7 @@ class El {
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); this.parentElement = null; }
   contains(x) { for (let e = x; e; e = e.parentElement) if (e === this) return true; return false; }
   focus() { globalThis.document.activeElement = this; for (const f of this.listeners.focus || []) f({}); }
-  fire(t) { for (const f of this.listeners[t] || []) f({ preventDefault() {} }); }
+  fire(t) { for (const f of this.listeners[t] || []) f({ preventDefault() {}, stopPropagation() {} }); }
 }
 // DOM writes, to check that a sync that changes nothing writes nothing.
 let writes = 0;

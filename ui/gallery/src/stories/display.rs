@@ -117,17 +117,37 @@ const PROGRESS_VARIANTS: [(ProgressVariant, &str); 4] = [(ProgressVariant::Defau
 fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(64.0f32);
     let variant = cx.input(0u8);
+    let range = cx.input(0u8);
+    let custom = cx.input(false);
+    let meter = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_2()
-        .child(rx::row().justify_between().text_sm().child(rx::label(M::Progress)).child(rx::div().font_semibold().child(rx::text(move |cx| M::Percent(round(cx[value]) as u32)))))
-        .child(dynamic(move |cx| cx[variant], move |_, variant| Progress::new(move |cx| Some(cx[value])).label(M::Progress).variant(PROGRESS_VARIANTS[variant as usize].0).into()))
+        .child(rx::row().justify_between().text_sm().child(rx::text(move |cx| if cx[meter] { M::Meter } else { M::Progress })).child(rx::div().font_semibold().child(rx::text(move |cx| M::Percent(if cx[range] >= 2 { 0 } else { round(cx[value]) as u32 })))))
+        .child(dynamic(move |cx| (cx[variant], cx[range], cx[custom], cx[meter]), move |cx, (variant, range, custom, meter)| {
+            let (min, max) = [(0.0, 100.0), (20.0, 60.0), (0.0, 0.0), (20.0, 20.0)][range as usize];
+            let current = cx.derive(move |cx| min + (max - min) * cx[value] / 100.0);
+            let tone = PROGRESS_VARIANTS[variant as usize].0;
+            if meter {
+                let m = Meter::new(move |cx| cx[current]).range(min, max).label(M::Meter).variant(tone).id(Ids::Subject);
+                if custom { m.value_text(move |cx| M::OutOf(round(cx[current]) as u32, max as u32)).into() } else { m.into() }
+            } else {
+                let p = Progress::new(move |cx| cx[current]).range(min, max).label(M::Progress).variant(tone).id(Ids::Subject);
+                if custom { p.value_text(move |cx| M::OutOf(round(cx[current]) as u32, max as u32)).into() } else { p.into() }
+            }
+        }))
         .into();
     let code = cx.derive(move |cx| {
         let variant = match cx[variant] { 0 => String::new(), v => format!("\n    .variant(ProgressVariant::{})", PROGRESS_VARIANTS[v as usize].1) };
-        format!("Progress::new(move |cx| cx[done]).label(M::Progress){variant} // {:.0}", cx[value])
+        let range = match cx[range] { 1 => ".range(20.0, 60.0)", 2 => ".range(0.0, 0.0)", 3 => ".range(20.0, 20.0)", _ => "" };
+        let custom = if cx[custom] { ".value_text(move |cx| M::OutOf(done(cx), total))" } else { "" };
+        let kind = if cx[meter] { "Meter" } else { "Progress" };
+        format!("{kind}::new(move |cx| cx[done]).label(M::{kind}){range}{variant}{custom} // {:.0}", cx[value])
     });
     Parts { canvas, code, controls: alloc::vec![
         (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
         choice(variant, Arg::Variant, &[M::DefaultTone, M::Success, M::Warning, M::Danger]),
+        choice(range, Arg::Range, &[M::RangeDefault, M::RangeCustom, M::RangeZero, M::RangeEqual]),
+        bool_arg(custom, Arg::Description),
+        bool_arg(meter, Arg::Meter),
     ] }
 }
 

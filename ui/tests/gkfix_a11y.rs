@@ -106,7 +106,7 @@ fn an_active_descendant_is_declared_rather_than_read_back() {
     }).into());
     app.click(Ids::Fruit);
     let field = app.accessibility().into_iter().find(|n| n.focused).expect("the field has focus");
-    assert_eq!(field.role, Role::TextInput);
+    assert_eq!(field.role, Role::Combobox);
     assert_eq!(field.active_descendant, None, "nothing claims it until an option is highlighted: {:#?}", app.accessibility());
     app.press(Key::Down);
     app.press(Key::Down);

@@ -275,7 +275,16 @@ impl<'b> From<Badge<'b>> for View<'b> {
 
 /// A progress bar, after the kit's `Progress`: a share of 0 to 100 that
 /// follows cells, or indeterminate (`None`).
-pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<crate::rx::Text>, variant: ProgressVariant, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Progress<'b> {
+    value: Rule<'b, Option<f32>>,
+    min: f32,
+    max: f32,
+    value_text: Option<Rule<'b, crate::rx::Text>>,
+    label: Option<crate::rx::Text>,
+    variant: ProgressVariant,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
 
 /// What a progress bar's fill says by its color.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -299,35 +308,93 @@ impl<'b> Progress<'b> {
     /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
     /// share from 0 to 1 use [`fraction`](Self::fraction).
     /// The closure may give a plain number (`cx[done]`) or an `Option`.
-    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { value: Box::new(move |cx| value(cx).into()), label: None, variant: ProgressVariant::Default, id: None, style: StyleRefinement::default() } }
+    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { value: Box::new(move |cx| value(cx).into()), min: 0.0, max: 100.0, value_text: None, label: None, variant: ProgressVariant::Default, id: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
+    /// The measured range (default 0 to 100). A range with equal bounds
+    /// has zero completion. Values outside the range are clamped.
+    pub fn range(mut self, min: f32, max: f32) -> Self {
+        assert!(min.is_finite() && max.is_finite() && min <= max, "invalid progress range");
+        self.min = min;
+        self.max = max;
+        self
+    }
+    /// The value announced by assistive technology, for example "25 of 40
+    /// files". By default a determinate bar announces a percentage.
+    pub fn value_text<T: Into<crate::rx::Text>>(mut self, text: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
+        self.value_text = Some(Box::new(move |cx| text(cx).into()));
+        self
+    }
     /// Its fill's color, by what it says.
     pub fn variant(mut self, variant: ProgressVariant) -> Self { self.variant = variant; self }
 }
 
-fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 100.0) / 100.0 } }
+fn range_value(value: f32, min: f32, max: f32) -> f32 {
+    if value.is_nan() { min } else { value.clamp(min, max) }
+}
+
+fn range_share(value: f32, min: f32, max: f32) -> f32 {
+    if min == max { 0.0 } else { ((f64::from(range_value(value, min, max)) - f64::from(min)) / (f64::from(max) - f64::from(min))) as f32 }
+}
 
 impl<'b> From<Progress<'b>> for View<'b> {
-    fn from(p: Progress<'b>) -> View<'b> {
-        let Progress { value, label, variant, id, style } = p;
+    fn from(p: Progress<'b>) -> View<'b> { range_bar(p, Role::ProgressBar) }
+}
+
+fn range_bar<'b>(p: Progress<'b>, role: Role) -> View<'b> {
+        let Progress { value, min, max, value_text, label, variant, id, style } = p;
         crate::rx::view(move |cx| {
             let value = cx.derive(value);
-            let mut bar = div().role(Role::ProgressBar).look(&kit::<crate::looks::Progress>(&false))
-                .aria_value(move |cx| cx[value].map(|v| [share(v) * 100.0, 0.0, 100.0]))
+            let mut bar = div().role(role).look(&kit::<crate::looks::Progress>(&false))
+                .aria_value(move |cx| cx[value].map(|v| [range_value(v, min, max), min, max]))
+                .aria_value_text(move |cx| match cx[value] {
+                    Some(v) => match &value_text {
+                        Some(text) => text(cx),
+                        None => crate::rx::Text::data(alloc::format!("{}%", crate::intl::number(crate::math::round(range_share(v, min, max) * 100.0) as u32))),
+                    },
+                    None => crate::rx::Text::data(""),
+                })
                 .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| {
                     let c = crate::theme::colors();
                     let s = match variant { ProgressVariant::Default => s, ProgressVariant::Success => s.bg(c.success), ProgressVariant::Warning => s.bg(c.warning), ProgressVariant::Danger => s.bg(c.danger) };
-                    match cx[value] { Some(v) => s.w(crate::style::relative(share(v))), None => s.w(crate::style::relative(1.0 / 3.0)) }
+                    match cx[value] { Some(v) => s.w(crate::style::relative(range_share(v, min, max))), None => s.w(crate::style::relative(1.0 / 3.0)) }
                 }));
             // Named by its label, else the kit's "Progress": never a
             // quantity of nothing (`Rule::ProgressBarName`).
-            bar = bar.aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Progress.into()));
+            bar = bar.aria_label(label.clone().unwrap_or_else(|| if role == Role::Meter { crate::strings::KitMessage::Meter.into() } else { crate::strings::KitMessage::Progress.into() }));
             bar.take_app_style(&style);
             bar.id = id;
             bar
         })
-    }
+}
+
+/// A read-only measurement within a range, such as disk usage or signal
+/// strength. Unlike a progress bar it does not describe completion of a
+/// task and is never indeterminate. Give it a label describing the quantity.
+pub struct Meter<'b>(Progress<'b>);
+
+impl<'b> Meter<'b> {
+    /// A measurement in the default range 0 to 100.
+    pub fn new(value: impl Fn(&Ctx<'b>) -> f32 + 'b) -> Self { Self(Progress::new(value)) }
+    /// Set its minimum and maximum.
+    pub fn range(self, min: f32, max: f32) -> Self { Self(self.0.range(min, max)) }
+    /// The announced value, when a percentage is not appropriate.
+    pub fn value_text<T: Into<crate::rx::Text>>(self, text: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { Self(self.0.value_text(text)) }
+    /// Its fill color's meaning.
+    pub fn variant(self, variant: ProgressVariant) -> Self { Self(self.0.variant(variant)) }
+}
+
+impl Styled for Meter<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.0.style }
+}
+impl<'b> super::Labeled for Meter<'b> {
+    fn label_slot(&mut self) -> &mut Option<crate::rx::Text> { &mut self.0.label }
+}
+impl super::Control for Meter<'_> {
+    fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.0.id }
+}
+impl<'b> From<Meter<'b>> for View<'b> {
+    fn from(m: Meter<'b>) -> View<'b> { range_bar(m.0, Role::Meter) }
 }
 
 /// A message with an icon by its kind, after the kit's `Alert`: its

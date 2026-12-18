@@ -647,6 +647,7 @@ pub struct Slider<'b> {
     min: f32,
     max: f32,
     step: f32,
+    orientation: crate::a11y::Orientation,
     /// Its value shown beside it.
     show_value: bool,
     disabled: Option<super::Prop<'b, bool>>,
@@ -664,7 +665,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, show_value: false, disabled: None, name: None, size: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, disabled: None, name: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -674,6 +675,8 @@ impl<'b> Slider<'b> {
     pub fn max(mut self, max: f32) -> Self { self.max = max; self }
     /// How far one step moves it (1 by default).
     pub fn step(mut self, step: f32) -> Self { self.step = step; self }
+    /// Which way its track runs. Vertical sliders increase from bottom to top.
+    pub fn orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.orientation = orientation; self }
     /// Its value shown beside it, with as many decimals as its step has.
     pub fn show_value(mut self) -> Self { self.show_value = true; self }
     /// What assistive technology calls it: a slider shows no words of its
@@ -683,7 +686,7 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, show_value, disabled, name, size, id, style } = s;
+        let Slider { value, min, max, step, orientation, show_value, disabled, name, size, id, style } = s;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -698,13 +701,20 @@ impl<'b> From<Slider<'b>> for View<'b> {
             // Every way in goes through `put`, which snaps, and does nothing while disabled.
             let put: &'b dyn Fn(&mut Ui<'b>, f32) = cx.alloc(move |cx: &mut Ui<'b>, v: f32| if !disabled.holds(cx) { set(cx, snap(v, min, max, step)) });
             let look = |part| kit::<crate::looks::Slider>(&part);
-            let at = move |event: &crate::events::PointerEvent| if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 };
+            let vertical = orientation == crate::a11y::Orientation::Vertical;
+            let at = move |event: &crate::events::PointerEvent| {
+                if vertical {
+                    if event.bounds.height > 0.0 { 1.0 - event.local.1 / event.bounds.height } else { 0.0 }
+                } else if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 }
+            };
             // Whether the thumb is held: from a press to its release (or a
             // move with no button held, the release having gone elsewhere).
             // The thumb shows it, so a press that leaves the value alone
             // still changes what is on screen.
             let dragging = cx.input(false);
             let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
+                .aria_orientation(orientation).aria_value_step(step)
+                .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .tab_stop(move |cx| !disabled.holds(cx))
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
@@ -718,29 +728,47 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .on(crate::rx::KeyDown, move |cx, event| {
                     let now = cx[value];
                     let by = if step > 0.0 { step } else { (max - min) / 100.0 };
-                    let next = match event.kit_action() {
+                    let page = if by > 0.0 { (crate::math::round((max - min) / 10.0 / by) * by).max(by) } else { 0.0 };
+                    let next = match event.key {
+                        crate::events::Key::PageUp => now + page,
+                        crate::events::Key::PageDown => now - page,
+                        _ => match event.kit_action() {
                         Some(crate::keymap::KitAction::Left | crate::keymap::KitAction::Down) => now - by,
                         Some(crate::keymap::KitAction::Right | crate::keymap::KitAction::Up) => now + by,
                         Some(crate::keymap::KitAction::First) => min,
                         Some(crate::keymap::KitAction::Last) => max,
                         _ => return,
+                        },
                     };
                     put(cx, next);
                     event.stop_propagation();
                 })
-                .child(div().look(&look(SliderPart::Track)).child(div().look(&look(SliderPart::Fill)).style_with(move |cx, s| s.w(crate::style::relative(cx[share])))));
+                .child({
+                    let track = div().look(&look(SliderPart::Track));
+                    let fill = div().look(&look(SliderPart::Fill));
+                    if vertical {
+                        track.w_1p5().h_full().flex_col().justify_end().child(fill.w_full().style_with(move |cx, s| s.h(crate::style::relative(cx[share]))))
+                    } else {
+                        track.child(fill.style_with(move |cx, s| s.w(crate::style::relative(cx[share]))))
+                    }
+                });
             // The thumb, centered on the value along the track's middle.
             // Centered by layout (not a transform: an element with one
             // makes the window's first one repaint the whole canvas).
-            let mut root = sized::maybe(root, size, |r, size| r.h(crate::style::px(size.height())));
+            let mut root = if vertical {
+                sized::maybe(root.w_5().h_32().flex_col().items_center(), size, |r, size| r.w(crate::style::px(size.height())))
+            } else { sized::maybe(root, size, |r, size| r.h(crate::style::px(size.height()))) };
             // Its pressed look while dragged, held or not over it.
             let thumb_look = look(SliderPart::Thumb);
             let held = thumb_look.active.clone();
             let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
                 .state(State::Dragging, move |cx| cx[dragging]).when(State::Dragging, move |mut s| { s.refine(&held); s });
             let thumb = sized::maybe(thumb, size, sized::indicator)
-                .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
-            root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_x().translate_center_y())));
+                .place(crate::rx::At::overlay_with(move |cx, at| {
+                    if vertical { at.left(crate::style::relative(0.5)).top(crate::style::relative(1.0 - cx[share])) }
+                    else { at.left(crate::style::relative(cx[share])).top(crate::style::relative(0.5)) }
+                }));
+            root = root.child(thumb.place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y())));
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             if !show_value {
@@ -750,7 +778,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             // The value beside it: shown, not read (the slider reads it).
             let decimals = slider_decimals(step);
             let mut row = crate::rx::row().items_center().gap_3()
-                .child(root.flex_1().min_w(crate::style::px(0.0)))
+                .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
                 .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
                     .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])))));
             row.take_app_style(&style);
@@ -943,6 +971,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let bound_query: Option<super::Bound<'b, String>> = bound_query.map(|q| cx.place(q));
     let dismissed_by = cx.input(None::<u64>);
     let anchor = match node_ref { Some(slot) => slot, None => cx.node_ref() };
+    let list_ref = cx.node_ref();
     let this = cx.this();
     if auto_focus {
         cx.effect(move |cx| cx[anchor].is_some(), move |cx, shown| if shown && let Some(el) = cx[anchor] { el.focus(); });
@@ -986,7 +1015,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let accessible: &'b super::Prop<'b, crate::rx::Text> = cx.alloc(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())));
     let trigger = named(crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox), accessible)
         .aria_value_text(value_text)
-        .aria_haspopup(crate::a11y::Popup::Listbox)
+        .aria_haspopup(crate::a11y::Popup::Listbox).aria_controls(list_ref)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .focusable().cursor_pointer().look(&trigger_look)
@@ -1113,6 +1142,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             listbox = listbox.search(query).follow_search()
                 .matching(move |cx, &i, _| crate::intl::fold(&name(crate::rx::outer(cx), &all[i]).words()).contains(&crate::intl::fold(&cx[query])));
         }
+        listbox.list_ref = Some(list_ref.within());
         listbox.option_look = Some(option_look);
         listbox.inset = true;
         // One item chosen closes the list (the one chosen already too).

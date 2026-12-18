@@ -1112,10 +1112,12 @@ const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', tex
 // DOM focus focuses it (`act(id, 1)`), and the app's focus takes DOM focus
 // (a focused text box points the canvas at it instead, where typing
 // arrives). Each element carries its element id in `testId`.
+let a11yMirrorSerial = 0;
 export function applyAccessibility(layer, update, act, canvas = null, testId = 'data-testid') {
   const active = document.activeElement;
   const appHasFocus = !active || active === document.body || active === canvas || layer.contains(active);
   const byId = layer._craft || (layer._craft = new Map());
+  const prefix = layer._craftIdPrefix || (layer._craftIdPrefix = `craft-a11y-${++a11yMirrorSerial}-`);
   if (!byId.has(0)) { byId.set(0, layer); layer._craftKids = []; layer._craftRel = [0, 0]; }
   const attr = (el, name, value) => {
     if (value === undefined || value === null) { if (el.hasAttribute(name)) el.removeAttribute(name); }
@@ -1128,7 +1130,8 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   const touched = [];
   for (const node of update.nodes) {
     if (node.id === 0) { layer._craftKids = node.children; touched.push(layer); continue; }
-    let tag = A11Y_TAGS[node.role] || 'div';
+    const editableCombo = node.role === 'combobox' && node.autocomplete != null;
+    let tag = editableCombo ? 'input' : A11Y_TAGS[node.role] || 'div';
     if (tag === 'h') tag = `h${Math.min(Math.max(node.level || 2, 1), 6)}`;
     let el = byId.get(node.id);
     if (!el || el.tagName.toLowerCase() !== tag) {
@@ -1136,7 +1139,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
       if (el) { el.remove(); const parent = byId.get(node.parent ?? 0); if (parent) touched.push(parent); }
       el = document.createElement(tag);
       const id = node.id;
-      el.addEventListener('click', (e) => { e.preventDefault(); act(id, 0); });
+      el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); act(id, 0); });
       el.addEventListener('focus', () => { if (!el._craftFocusing) act(id, 1); });
       Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
       // Clipped but never scrolled: the browser scrolls a hidden overflow
@@ -1147,6 +1150,8 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
       byId.set(node.id, el);
     }
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
+    if (tag === 'input') attr(el, 'role', editableCombo ? 'combobox' : undefined);
+    if (editableCombo && el.value !== (node.valueText || '')) el.value = node.valueText || '';
     if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : node.role === 'searchbox' ? 'search' : 'text'; if (el.type !== type) el.type = type; }
     // A native checkbox reads its `checked` property, not `aria-checked`.
     // Mixed is neither: the native box shows it as indeterminate.
@@ -1161,12 +1166,13 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
     attr(el, 'aria-expanded', node.expanded === undefined ? undefined : String(node.expanded));
     attr(el, 'aria-haspopup', node.hasPopup);
+    attr(el, 'aria-autocomplete', node.autocomplete);
     attr(el, 'aria-disabled', node.disabled ? 'true' : undefined);
     attr(el, 'aria-invalid', node.invalid ? 'true' : undefined);
     attr(el, 'aria-readonly', node.readOnly ? 'true' : undefined);
     attr(el, 'aria-required', node.required ? 'true' : undefined);
     attr(el, 'aria-live', node.live);
-    attr(el, 'aria-valuetext', node.valueText);
+    attr(el, 'aria-valuetext', editableCombo ? undefined : node.valueText);
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
     attr(el, 'aria-orientation', node.orientation);
     attr(el, 'aria-multiline', node.multiline ? 'true' : undefined);
@@ -1186,6 +1192,8 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-current', node.current ? 'page' : undefined);
     attr(el, 'aria-roledescription', node.roleDescription);
     el._craftActive = node.activeDescendant;
+    el._craftControls = node.controls;
+    el._craftLabelledBy = node.labelledBy;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     // An anchor without a target is no link to the browser: say it is one.
     if (tag === 'a') attr(el, 'role', node.href ? undefined : 'link');
@@ -1225,15 +1233,17 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   // An active descendant names an element by id, once every node of the
   // update has its element.
   for (const el of touched) {
-    const target = el._craftActive == null ? null : byId.get(el._craftActive);
-    if (target && !target.id) target.id = `craft-a11y-${el._craftActive}`;
-    attr(el, 'aria-activedescendant', target ? target.id : undefined);
+    for (const [name, id] of [['aria-activedescendant', el._craftActive], ['aria-controls', el._craftControls], ['aria-labelledby', el._craftLabelledBy]]) {
+      const target = id == null ? null : byId.get(id);
+      if (target && !target.id) target.id = prefix + id;
+      attr(el, name, target ? target.id : undefined);
+    }
   }
   if (update.focus != null) {
     const el = byId.get(update.focus);
     const node = update.nodes.find((n) => n.id === update.focus);
-    if (el && node && (node.role === 'textbox' || node.role === 'searchbox') && canvas) {
-      if (!el.id) el.id = `craft-a11y-${update.focus}`;
+    if (el && node && (node.role === 'textbox' || node.role === 'searchbox' || node.role === 'combobox' && node.autocomplete != null) && canvas) {
+      if (!el.id) el.id = prefix + update.focus;
       canvas.setAttribute('aria-activedescendant', el.id);
       if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });
     } else if (el && node) {
