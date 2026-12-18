@@ -1,24 +1,24 @@
 slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting label	gap	untested: a slider is named by its visible label
-slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting aria-label	gap	untested: a slider named by an explicit label
+slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting aria-label	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
 slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSlider.test.js::useSlider > interactions on track > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
 slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track (vertical)	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
 slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
-slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when thumbs stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
-slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when thumbs stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
-slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when many thumbs and stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
-slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when many thumbs and stacked	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when thumbs stacked	ported	gallery/tests/cases/inputs.rs::the_track_moves_the_thumb_on_the_clicked_side_of_a_stack
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when thumbs stacked	ported	gallery/tests/cases/inputs.rs::the_track_moves_the_thumb_on_the_clicked_side_of_a_stack
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when many thumbs and stacked	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when many thumbs and stacked	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
 slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
 slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider-level label	gap	untested: a slider's thumb is named by the slider's label
-slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb label	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
-slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb aria-label	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb label	gap	missing: combining a visible thumb label with the group name in the thumb’s accessible name
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb aria-label	gap	missing: combining an explicit thumb label with the group name in the thumb’s accessible name
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using MouseEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
-slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging (vertical)	gap	missing: vertical sliders (aria-orientation vertical, Up/Down, drag along the height)
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging (vertical)	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys at the beginning of the slider	ported	gallery/tests/cases/inputs.rs::pointer_and_keys
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys at the end of the slider	ported	tests/kit.rs::accessibility_steps_land_on_the_step_grid
@@ -32,15 +32,15 @@ rac/Slider.test.js::Slider > should support DOM props	n/a	class names, DOM props
 rac/Slider.test.js::Slider > should support custom render function	n/a	class names, DOM props, render functions, render props and slots
 rac/Slider.test.js::Slider > should support render props	n/a	class names, DOM props, render functions, render props and slots
 rac/Slider.test.js::Slider > should support slot	n/a	class names, DOM props, render functions, render props and slots
-rac/Slider.test.js::Slider > should support focus ring	gap	untested: a keyboard-focused slider thumb shows a focus ring, a pointer-focused one does not
-rac/Slider.test.js::Slider > should show the focus ring on the thumb when clicking the label	gap	untested: clicking a slider's label focuses its thumb with focus visible
+rac/Slider.test.js::Slider > should support focus ring	ported	gallery/tests/cases/inputs.rs::tab_focus_draws_the_slider_focus_ring
+rac/Slider.test.js::Slider > should show the focus ring on the thumb when clicking the label	ported	gallery/tests/cases/inputs.rs::pressing_the_visible_label_focuses_the_named_slider
 rac/Slider.test.js::Slider > should support dragging state	n/a	dragging and hover render-state data attributes
 rac/Slider.test.js::Slider > should support hover state	n/a	dragging and hover render-state data attributes
 rac/Slider.test.js::Slider > should support disabled state	ported	tests/kit.rs::a_disabled_thumb_marks_its_node_disabled
 rac/Slider.test.js::Slider > should support orientation	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
-rac/Slider.test.js::Slider > should support two thumbs	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
-rac/Slider.test.js::Slider > should support three thumbs	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
-rac/Slider.test.js::Slider > should support multiple thumbs (controlled)	gap	missing: multi-thumb (range) sliders, each thumb its own labelled slider
+rac/Slider.test.js::Slider > should support two thumbs	ported	gallery/tests/cases/inputs.rs::two_thumbs_have_independent_names_and_neighbor_bounds
+rac/Slider.test.js::Slider > should support three thumbs	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+rac/Slider.test.js::Slider > should support multiple thumbs (controlled)	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
 rac/Slider.test.js::Slider > should support repeat keydown events when holding Page Up/Page Down	ported	gallery/tests/cases/inputs.rs::page_keys_move_by_large_steps
 rac/Slider.test.js::Slider > should support clicking on the track to move the thumb	ported	tests/kit.rs::pointer_updates_the_migrated_state
 rac/Slider.test.js::Slider > should support input ref	n/a	input ref and form attribute

@@ -132,6 +132,8 @@ pub enum Role {
     ScrollRegion,
     /// A group of related elements (`group`).
     Group,
+    /// An interactive area with its own keyboard navigation (`application`).
+    Application,
     /// Present only for its look: not exposed itself, and the text in
     /// it is not read (a separator, a caption that already names its
     /// control); controls in it still are.
@@ -169,7 +171,7 @@ impl Role {
     pub fn named_by_content(self) -> bool {
         matches!(
             self,
-            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell | Role::GridCell | Role::RowHeader
+            Role::Button | Role::Link | Role::Heading(_) | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem | Role::Cell | Role::GridCell | Role::RowHeader | Role::Tooltip
         )
     }
 
@@ -220,12 +222,12 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 60] = [
+        const ROLES: [Role; 61] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Meter, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
-            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox, Role::Tooltip,
+            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox, Role::Tooltip, Role::Application,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -286,6 +288,7 @@ impl Role {
             Role::Region => "region",
             Role::ScrollRegion => "region",
             Role::Group => "group",
+            Role::Application => "application",
             Role::Presentation => "presentation",
             Role::Main => "main",
             Role::Banner => "banner",

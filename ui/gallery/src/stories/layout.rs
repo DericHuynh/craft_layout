@@ -204,7 +204,7 @@ fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .child(ToolbarGroup::new(M::TextStyle)
                     .child(Toggle::new(bold).icon(IconName::Bold).label(M::Bold))
                     .child(Toggle::new(italic).icon(IconName::Italic).label(M::Italic)))
-                .child(if vertical { Separator::horizontal() } else { Separator::vertical() })
+                .child((if vertical { Separator::horizontal() } else { Separator::vertical() }).id(Ids::Inner))
                 .child(Button::new(M::UndoTool).icon(IconName::Undo).ghost().on_click(move |cx| cx[undone] = true));
             if disabled { bar = bar.child(Button::new(M::RedoStr).icon(IconName::Redo).ghost().disabled(|_| true)); }
             if vertical { bar = bar.vertical(); }

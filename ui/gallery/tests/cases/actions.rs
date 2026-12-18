@@ -506,6 +506,113 @@ mod shortcuts {
 mod tabs {
     use super::*;
 
+    #[test]
+    fn tabs_show_keyboard_focus() {
+        play(Story::Tabs, vec![
+            s("click:@Overview", "Pointer focus").check(C::focused("@Overview")).check(C::ring("@Overview", false)),
+            s("key:Right", "Keyboard focus").check(C::focused("@Activity")).check(C::ring("@Activity", true)),
+            s("key:Tab", "Tab out of the tab list").check(C::ring("@Activity", false)),
+        ]);
+    }
+
+    #[test]
+    fn the_first_enabled_tab_is_selected_when_there_is_no_selection() {
+        play(Story::Tabs, vec![
+            s("click:First tab disabled", "Disable the first tab before a choice is made")
+                .check(C::aria("tab \"Overview\" [disabled]")).check(C::selected("Activity")),
+        ]);
+    }
+
+    #[test]
+    fn an_entire_disabled_tab_list_cannot_be_focused() {
+        play(Story::Tabs, vec![
+            s("click:All tabs disabled", "Disable all tabs before a choice is made")
+                .check(C::says("Overview", "disabled")).check(C::says("Activity", "disabled")).check(C::says("Settings", "disabled"))
+                .check(C::selected("Overview")),
+            s("click:@Activity", "Disabled tabs refuse focus and activation")
+                .check(C::unfocused("@Activity")).check(C::selected("Overview")),
+        ]);
+    }
+
+    #[test]
+    fn the_active_panel_has_a_name_and_a_tab_that_controls_it() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the panels").check(C::aria("tabpanel \"Overview\""))
+                .check(C::controls("Overview", "tabpanel", "Overview")),
+            s("click:@Activity", "Show the panel with an explicit label").check(C::aria("tabpanel \"Activity log\""))
+                .check(C::controls("Activity", "tabpanel", "Activity log")).check(C::no_aria("tabpanel \"Overview\"")),
+        ]);
+    }
+
+    #[test]
+    fn nested_tabs_keep_their_own_arrow_keys() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the nested tab list in Overview").check(C::selected("Overview")).check(C::selected("Summary")),
+            s("click:@Summary", "Focus the nested tab list"),
+            s("key:Right", "Change only the nested selection").check(C::selected("Details")).check(C::selected("Overview")),
+            s("click:@Overview", "Focus the outer tab list"),
+            s("key:Right", "Change the outer selection").check(C::selected("Activity")).check(C::no_aria("tab \"Details\"")),
+            s("key:Left", "Return to the nested tab list").check(C::selected("Overview")).check(C::selected("Details")),
+        ]);
+    }
+
+    #[test]
+    fn a_tabs_tooltip_is_shown_and_describes_the_tab() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the tabs with panels"),
+            s("hover:@Settings", "Hover the tab with a tooltip"),
+            s("wait:1000", "Wait for the tooltip").check(C::aria("tooltip \"Settings for this workspace\""))
+                .check(C::described("Settings", "Settings for this workspace")),
+        ]);
+    }
+
+    #[test]
+    fn a_menu_inside_a_panel_keeps_its_arrow_keys() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the panels"),
+            s("click:@Activity", "Show the activity panel"),
+            s("click:@File", "Open its menu").check(C::aria("menuitem \"Rename\"")).check(C::aria("menuitem \"Duplicate\"")),
+            s("key:Down", "Move within the menu").check(C::active("Duplicate")).check(C::selected("Activity")),
+            s("key:Escape", "Dismiss it").check(C::focused("@File")).check(C::hides("@Duplicate")),
+        ]);
+    }
+
+    #[test]
+    fn a_select_inside_a_panel_keeps_its_arrow_keys() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the panels"),
+            s("click:@Activity", "Show the activity panel"),
+            s("click:@Fruit", "Open its select").check(C::aria("option \"Apple\""))
+                .check(C::aria("option \"Banana\"")).check(C::aria("option \"Cherry\"")),
+            s("key:Down", "Move within the select").check(C::active("Banana")).check(C::selected("Activity")),
+            s("key:Escape", "Dismiss it").check(C::focused("@Fruit")).check(C::hides("@Banana")),
+        ]);
+    }
+
+    #[test]
+    fn a_combobox_inside_a_panel_keeps_its_arrow_keys() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the panels"),
+            s("click:@Activity", "Show the activity panel"),
+            s("click:@Vegetables", "Focus its combobox"),
+            s("key:Down", "Open its list").check(C::active("Carrot")).check(C::aria("option \"Pea\"")).check(C::aria("option \"Broccoli\"")),
+            s("key:Down", "Move within the combobox").check(C::active("Pea")).check(C::selected("Activity")),
+            s("key:Escape", "Dismiss it").check(C::focused("@Vegetables")).check(C::hides("@Pea")),
+        ]);
+    }
+
+    #[test]
+    fn a_popover_dialog_inside_a_panel_returns_focus_to_its_trigger() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::Panels", "Show the panels"),
+            s("click:@Settings", "Show the settings panel"),
+            s("click:@Filter by", "Open its dialog").check(C::aria_tree("- dialog \"Filter by\":\n  - button \"Cancel\"\n  - button \"Save\""))
+                .check(C::focused("@Cancel")),
+            s("key:Tab", "Move between the dialog's controls").check(C::focused("@Save")).check(C::selected("Settings")),
+            s("key:Escape", "Dismiss the dialog").check(C::focused("@Filter by")).check(C::no_aria("dialog \"Filter by\"")),
+        ]);
+    }
+
     /// Choose a tab
     #[test]
     fn choose_a_tab() {
@@ -653,7 +760,7 @@ mod toggle_group {
     #[test]
     fn stacked() {
         play(Story::ToggleGroup, [
-            vec![s("click:#Arg::Vertical", "Stack them").check(C::checked("#Arg::Vertical", true))],
+            vec![s("click:#Arg::Vertical", "Stack them").check(C::checked("#Arg::Vertical", true)).check(C::says("Text style", "vertical"))],
             code_says(&[".vertical()"]),
         ].concat());
     }
@@ -699,8 +806,10 @@ mod toggle_group {
     fn disabled_with_all_its_buttons() {
         play(Story::ToggleGroup, [
             vec![
-                s("click:#Arg::Disabled", "Disable the group").check(C::says("Text style", "disabled")).check(C::says("Bold", "disabled")).check(C::says("Underline", "disabled")),
-                s("click:@Bold", "A press does nothing").check(C::text("#Ids::Subject", "Plain")),
+                s("click:#Arg::Disabled", "Disable the group").check(C::says("Text style", "disabled"))
+                    .check(C::says("Bold", "disabled")).check(C::says("Italic", "disabled")).check(C::says("Underline", "disabled"))
+                    .check(C::never_says("Bold", "tab stop")).check(C::never_says("Italic", "tab stop")).check(C::never_says("Underline", "tab stop")),
+                s("click:@Bold", "A press does nothing").check(C::text("#Ids::Subject", "Plain")).check(C::unfocused("@Bold")),
             ],
             code_says(&[".disabled(|_| true)"]),
         ].concat());

@@ -110,20 +110,55 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let step = cx.input(0u8);
     let shown = cx.input(false);
     let vertical = cx.input(false);
+    let labelled = cx.input(false);
+    let thumbs = cx.input(0u8);
+    let pair = cx.input([25.0, 75.0]);
+    let triple = cx.input([25.0, 50.0, 75.0]);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical]), move |_, (step, shown, vertical)| {
-            let slider = Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).label(M::Volume).id(Ids::Subject);
-            let slider = if vertical { slider.orientation(craft_ui::a11y::Orientation::Vertical) } else { slider };
-            if shown { slider.show_value().into() } else { slider.into() }
+        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs]), move |cx, (step, shown, vertical, labelled, thumbs)| {
+            let step = [1.0, 10.0, 25.0][step as usize];
+            let orientation = if vertical { craft_ui::a11y::Orientation::Vertical } else { craft_ui::a11y::Orientation::Horizontal };
+            if thumbs != 0 {
+                let range: rx::View<'_> = if thumbs == 1 {
+                    let slider = RangeSlider::new(pair, [M::MinVolume, M::MaxVolume]).step(step).orientation(orientation).label(M::Volume).id(Ids::Subject);
+                    if shown { slider.show_value().into() } else { slider.into() }
+                } else {
+                    let slider = RangeSlider::new(triple, [M::MinVolume, M::MidVolume, M::MaxVolume]).step(step).orientation(orientation).label(M::Volume).id(Ids::Subject);
+                    if shown { slider.show_value().into() } else { slider.into() }
+                };
+                return rx::column().gap_2().child(range)
+                    .child(rx::row().gap_2()
+                        .child(Button::new(M::StackLow).outline().on_click(move |cx| { cx[pair] = [25.0; 2]; cx[triple] = [25.0; 3]; }))
+                        .child(Button::new(M::StackHigh).outline().on_click(move |cx| { cx[pair] = [75.0; 2]; cx[triple] = [75.0; 3]; })))
+                    .into();
+            }
+            let slot = cx.node_ref();
+            let slider = Slider::new(value).range(0.0, 100.0).step(step).orientation(orientation).label(M::Volume).id(Ids::Subject).node_ref(slot);
+            let slider = if shown { slider.show_value() } else { slider };
+            if labelled {
+                rx::column().gap_1p5().child(rx::div().id(Ids::Control).child(Label::new(M::Volume).for_control(slot))).child(slider).into()
+            } else { slider.into() }
         }))
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))))
+        .child(rx::show(move |cx| cx[thumbs] == 0).then(move |_| rx::div().text_sm().text_color(colors().muted_foreground)
+            .child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))).into()))
         .into();
-    let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0){}{}", cx[value], [1, 10, 25][cx[step] as usize], if cx[shown] { ".show_value()" } else { "" }, if cx[vertical] { ".orientation(Orientation::Vertical)" } else { "" }));
+    let code = cx.derive(move |cx| {
+        let step = [1, 10, 25][cx[step] as usize];
+        let orientation = if cx[vertical] { ".orientation(Orientation::Vertical)" } else { "" };
+        let output = if cx[shown] { ".show_value()" } else { "" };
+        match cx[thumbs] {
+            1 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Maximum volume\"])\n    .step({step}.0){orientation}{output}"),
+            2 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Middle volume\", \"Maximum volume\"])\n    .step({step}.0){orientation}{output}"),
+            _ => format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({step}.0){output}{orientation}", cx[value]),
+        }
+    });
     Parts { canvas, code, controls: alloc::vec![
         (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
         choice(step, Arg::Step, &[M::Percent(1), M::Percent(10), M::Percent(25)]),
         bool_arg(shown, Arg::ShowValue),
         bool_arg(vertical, Arg::Vertical),
+        bool_arg(labelled, Arg::Label),
+        choice(thumbs, Arg::Range, &[M::OneThumb, M::TwoThumbs, M::ThreeThumbs]),
     ] }
 }
 
@@ -390,21 +425,37 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let today = Date::new(2026, 9, 17).unwrap_or_else(|| unreachable!("a date"));
     let sunday = cx.input(0u8);
     let value = cx.input(None::<Date>);
+    let days = cx.input(None::<DateRange>);
+    let (range, disabled, invalid) = (cx.input(false), cx.input(false), cx.input(false));
     // The month shown, kept here: the calendar turns it, and so does the
     // app's Today button.
     let shown = cx.input(today);
     let turns = cx.input(0usize);
     let canvas = rx::column().gap_3().items_start()
-        .child(dynamic(move |cx| cx[sunday], move |_, sunday| {
-            Calendar::new(value).today(today).first_day_of_week(if sunday == 1 { Weekday::Sunday } else { Weekday::Monday })
-                .visible_month(shown).on_month_change(move |cx, _| cx[turns] += 1).into()
+        .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid]), move |_, (sunday, range, invalid)| {
+            let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
+            if range {
+                let mut calendar = Calendar::new(days).today(today).first_day_of_week(first).visible_month(shown)
+                    .disabled(move |cx| cx[disabled]).on_month_change(move |cx, _| cx[turns] += 1);
+                if invalid { calendar = calendar.error(M::InvalidValue); }
+                calendar.into()
+            } else {
+                let mut calendar = Calendar::new(value).today(today).first_day_of_week(first).visible_month(shown)
+                    .disabled(move |cx| cx[disabled]).disabled_dates(|day| day.day() == 15)
+                    .on_month_change(move |cx, _| cx[turns] += 1);
+                if invalid { calendar = calendar.error(M::InvalidValue); }
+                calendar.into()
+            }
         }))
-        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match cx[value] {
-            Some(day) => M::Picked(craft_ui::intl::date(day, DateStyle::Medium)),
-            None => M::NothingPicked,
+        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| {
+            use craft_ui::rx::components::DateValue;
+            let picked = if cx[range] { cx[days].written() } else { cx[value].map(|day| craft_ui::intl::date(day, DateStyle::Medium)) };
+            picked.map_or(M::NothingPicked, M::Picked)
         })))
         .child(rx::row().gap_2().items_center()
             .child(Button::new(M::TodayButton).outline().with_size(craft_ui::components::Size::Small).on_click(move |cx| cx[shown] = today))
+            .child(rx::show(move |cx| cx[range]).then(move |_| Button::new(M::ResetDates).outline()
+                .with_size(craft_ui::components::Size::Small).on_click(move |cx| cx[days] = None).into()))
             .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
                 .child(rx::text(move |cx| M::MonthShown(craft_ui::intl::date_part(cx[shown], DatePart::MonthYear), cx[turns])))))
         .into();
@@ -412,7 +463,8 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         "let day = cx.input(None::<Date>);\nlet month = cx.input(today);\nCalendar::new(day)\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{})\n    .visible_month(month)\n    .on_month_change(|cx, first| …)",
         if cx[sunday] == 1 { "Sunday" } else { "Monday" },
     ));
-    Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday])] }
+    Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday]),
+        bool_arg(range, Arg::Range), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
 }
 
 pub(super) const TOKEN_FIELD: Spec = Spec {
@@ -562,7 +614,7 @@ pub(super) const NUMBER_INPUT: Spec = Spec {
 };
 
 fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let amount = cx.input(12.5f64);
+    let amount = cx.input(Some(12.5f64));
     let digits = cx.input(1u8);
     let (stepping, readonly, grouping, invalid, disabled) = (cx.input(false), cx.input(false), cx.input(true), cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
@@ -572,9 +624,10 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
             if stepping { n.stepper(0.0, 100.0, 0.5).into() } else { n.into() }
         }))
-        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Chosen(format!("{}", cx[amount])))))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
+            .child(rx::text(move |cx| cx[amount].map_or(M::NothingChosen, |value| M::Chosen(format!("{value}"))))))
         .into();
-    let code = cx.derive(move |cx| format!("let amount = cx.input(12.5);\nNumberInput::new(amount).label(\"Amount\"){}", if cx[digits] == 1 { "\n    .fraction_digits(2)" } else { "" }));
+    let code = cx.derive(move |cx| format!("let amount = cx.input(Some(12.5));\nNumberInput::new(amount).label(\"Amount\"){}", if cx[digits] == 1 { "\n    .fraction_digits(2)" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]), bool_arg(stepping, Arg::Step), bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled)] }
 }
 
@@ -632,16 +685,16 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::Date;
     let september = Date::new(2026, 9, 1).unwrap_or_else(|| unreachable!("a date"));
     let (day, days) = (cx.input(None::<Date>), cx.input(None::<DateRange>));
-    let range = cx.input(false);
+    let (range, close) = (cx.input(false), cx.input(true));
     let canvas = rx::div().w_full().max_w(px(320.0))
-        .child(dynamic(move |cx| cx[range], move |_, range| if range {
-            DatePicker::new(days).month(september).id(Ids::Subject).into()
+        .child(dynamic(move |cx| (cx[range], cx[close]), move |_, (range, close)| if range {
+            DatePicker::new(days).month(september).close_on_select(close).id(Ids::Subject).into()
         } else {
-            DatePicker::new(day).month(september).id(Ids::Subject).into()
+            DatePicker::new(day).month(september).close_on_select(close).id(Ids::Subject).into()
         }))
         .into();
-    let code = cx.derive(move |cx| format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0})", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range)] }
+    let code = cx.derive(move |cx| format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0}){2}", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" }, if cx[close] { "" } else { "\n    .close_on_select(false)" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range), bool_arg(close, Arg::CloseOnSelect)] }
 }
 
 pub(super) const COLOR_PICKER: Spec = Spec {
@@ -767,9 +820,10 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (preselected, drag, pages, layout, search) = (cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(0u8));
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search]));
+    let (rtl, refuses_drop) = (cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search))| {
+        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop))| {
             let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
             let acted = cx.input(None::<u16>);
             let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
@@ -786,6 +840,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .id(Ids::Subject);
             if replace { list = list.behavior(Behavior::Replace); }
             if horizontal { list = list.orientation(Orientation::Horizontal); }
+            if rtl { list = list.rtl(true); }
             if layout { list = list.grid_layout(2); }
             if keys > 0 { list = list.mac_keys(keys == 1); }
             if keep { list = list.escape(Escape::Keep); }
@@ -816,10 +871,17 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     let second = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::MoreAnimals).id(Ids::Control)
                         .sections(move |cx| alloc::vec![ListSection::new(cx[others].clone())])
                         .on_reorder(reorder(others)).on_insert(insert(others)).on_drag_end(ended(others));
-                    return rx::column().gap_2().w_full().child(list).child(second).into();
+                    let mut lists = rx::column().gap_2().w_full().child(list);
+                    if refuses_drop {
+                        let unavailable = Listbox::labeled(|_, _: &u16| L::NoAnimals).label(L::NoAnimals).empty(L::NoAnimals)
+                            .drag_and_drop(rx::drag::DragAndDrop::new().on_root_drop(|_, _| {})
+                                .preferred_operation(craft_ui::rx::collection::DropOperation::Cancel));
+                        lists = lists.child(unavailable);
+                    }
+                    return super::directed(rtl, lists.child(second).into());
                 }
             }
-            rx::column().gap_2().w_full()
+            let sample = rx::column().gap_2().w_full()
                 .child(if preselected {
                     Button::new(L::SelectTwo).outline().on_click(move |cx| cx[picked] = [1u16, 2].into_iter().collect())
                 } else {
@@ -831,7 +893,8 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     Picked::Keys(k) => L::SelectedCount(k.len()),
                 })))
                 .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[acted] { Some(i) => animal(i), None => L::NoAction })))
-                .into()
+                .into();
+            super::directed(rtl, sample)
         }))
         .into();
     let code = cx.derive(move |cx| {
@@ -843,6 +906,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code += "\n    .disabled(|_, i| *i == 3)\n    .empty(\"No animals\")";
         if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
         if cx[horizontal] { code += "\n    .orientation(Orientation::Horizontal)"; }
+        if cx[rtl] { code += "\n    .rtl(true)"; }
         if cx[layout] { code += "\n    .grid_layout(2)"; }
         code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
@@ -857,6 +921,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
         bool_arg(replace, Arg::Replace),
         bool_arg(horizontal, Arg::Horizontal),
+        bool_arg(rtl, Arg::Rtl),
         choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]),
         bool_arg(keep, Arg::EscapeKeeps),
         bool_arg(actions, Arg::Actions),
@@ -864,6 +929,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(long, Arg::Long),
         bool_arg(preselected, Arg::Preselected),
         choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists]),
+        bool_arg(refuses_drop, Arg::Disabled),
         bool_arg(pages, Arg::InPages),
         bool_arg(layout, Arg::GridLayout),
         choice(search, Arg::Searchable, &[M::SearchNone, M::SearchField, M::SearchStarted]),

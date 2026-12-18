@@ -62,6 +62,15 @@ mod stepper {
 mod breadcrumb {
     use super::*;
 
+    #[test]
+    fn a_path_built_from_data_is_read_in_list_order() {
+        play(Story::Breadcrumb, vec![
+            see("The path's items are read in order inside the navigation landmark").check(C::aria_tree(
+                "- navigation \"Breadcrumb\":\n  - list:\n    - listitem:\n      - link \"Home\"\n    - listitem:\n      - link \"Library\"\n    - listitem:\n      - link \"Data\"",
+            )),
+        ]);
+    }
+
     /// Go back a step
     #[test]
     fn go_back_a_step() {

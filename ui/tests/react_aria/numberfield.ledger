@@ -1,11 +1,11 @@
 numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > with default numberField props if no props are provided	gap	missing: number field stepping: arrow keys and increment/decrement buttons, min and max, step, aria-roledescription
-numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > with appropriate props if placeholder is defined	gap	missing: a placeholder on the number field
+numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > with appropriate props if placeholder is defined	ported	gallery/tests/cases/inputs.rs::an_empty_number_field_shows_its_placeholder
 numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > all events are merged into the input element	n/a	prop merging
 rac/NumberField.test.js::NumberField > provides slots	n/a	class names, DOM props, render functions and slots
 rac/NumberField.test.js::NumberField > should support slot	n/a	class names, DOM props, render functions and slots
 rac/NumberField.test.js::NumberField > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/NumberField.test.js::NumberField > should support hover state	n/a	hover render-state data attribute
-rac/NumberField.test.js::NumberField > should support focus visible state	gap	untested: a keyboard-focused number field shows a focus ring
+rac/NumberField.test.js::NumberField > should support focus visible state	ported	gallery/tests/cases/inputs.rs::keyboard_focus_shows_the_number_field_focus_ring
 rac/NumberField.test.js::NumberField > should support read-only state	ported	gallery/tests/cases/inputs.rs::read_only_and_invalid
 rac/NumberField.test.js::NumberField > should support render props	n/a	class names, DOM props, render functions and slots
 rac/NumberField.test.js::NumberField > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)

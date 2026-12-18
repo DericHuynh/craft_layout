@@ -909,6 +909,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             }),
             reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle.get() { h.scroll_to(cx, &Line::Item(k.clone()), crate::rx::Align::Nearest); }),
             acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| action.is_some() && !off(cx, k)),
+            disabled: off,
             folder: None,
             expand: None,
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle.get().is_some_and(|h| h.scroll_by(cx, dy)))),

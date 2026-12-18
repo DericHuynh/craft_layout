@@ -27,7 +27,7 @@ try {
     await settle(page);
     // The application element is the mirror's root: its children are the
     // app's top-level nodes.
-    const theirs = (await page.locator('[role=application]').ariaSnapshot()).split('\n').slice(1).map((l) => l.slice(2)).join('\n');
+    const theirs = (await page.locator('[role=application]').first().ariaSnapshot()).split('\n').slice(1).map((l) => l.slice(2)).join('\n');
     const ours = await page.evaluate(() => craftCall('aria'));
     if (ours === theirs) {
       console.log(`${id}: ${ours.split('\n').length} lines agree`);

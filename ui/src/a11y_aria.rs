@@ -5,7 +5,7 @@
 //! host's mirror of it (`applyAccessibility` in `craft-canvas.js`), line for
 //! line, so one template checks the app in a headless test
 //! (`Harness::assert_aria_snapshot`) and in a browser
-//! (`expect(page.locator('[role=application]')).toMatchAriaSnapshot(..)`):
+//! (`expect(page.locator('[role=application]').first()).toMatchAriaSnapshot(..)`):
 //!
 //! ```yaml
 //! - heading "Settings" [level=1]

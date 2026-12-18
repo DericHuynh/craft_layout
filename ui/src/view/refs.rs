@@ -43,6 +43,11 @@ impl ElementRef {
         crate::events::focus(Some(self.0));
     }
 
+    /// Whether this element is visible and in the active focus scope.
+    pub(crate) fn exposed_to_focus(&self) -> bool {
+        graph::with(|g| g.focus_exposed(self.0) && g.top_modal().is_none_or(|modal| g.scope_contains(modal, self.0))).unwrap_or(false)
+    }
+
     /// Focus the first focusable element in it (itself, if it takes
     /// focus): a row whose control should take focus.
     pub fn focus_within(&self) {

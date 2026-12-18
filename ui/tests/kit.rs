@@ -3344,8 +3344,9 @@ mod calendar {
         app.click(Role::Button.labeled("Monday, September 7, 2026"));
         assert_eq!(shown(&app), "Some((2026, 9, 7))");
         assert_eq!(*picks.borrow(), [day(2026, 9, 7)]);
-        let picked = app.accessibility().into_iter().find(|n| n.name == "Monday, September 7, 2026").unwrap();
-        assert_eq!(picked.selected, Some(true));
+        let nodes = app.accessibility();
+        let picked = nodes.iter().find(|n| n.role == Role::Button && n.name == "Monday, September 7, 2026").unwrap();
+        assert!(nodes.iter().any(|n| n.role == Role::GridCell && n.selected == Some(true) && Some(n.id) == picked.parent));
     }
 
     /// `disabled_date_is_rejected`.
@@ -3407,8 +3408,11 @@ mod calendar {
         assert_eq!(wholes.get(), 0, "a start alone is not whole");
         app.click(Role::Button.labeled("Tuesday, April 8, 2025"));
         assert_eq!(wholes.get(), 1);
-        let selected: Vec<_> = app.accessibility().into_iter().filter(|n| n.selected == Some(true)).map(|n| n.name).collect();
-        assert_eq!(selected, ["Friday, April 4, 2025", "Tuesday, April 8, 2025"]);
+        let nodes = app.accessibility();
+        let selected: Vec<_> = nodes.iter().filter(|n| n.role == Role::Button && nodes.iter().any(|cell| {
+            cell.role == Role::GridCell && Some(cell.id) == n.parent && cell.selected == Some(true)
+        })).map(|n| n.name.as_str()).collect();
+        assert_eq!(selected, ["Friday, April 4, 2025", "Saturday, April 5, 2025", "Sunday, April 6, 2025", "Monday, April 7, 2025", "Tuesday, April 8, 2025"]);
     }
 
     #[test]

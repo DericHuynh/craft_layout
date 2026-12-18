@@ -273,6 +273,17 @@ mod group_box {
 mod toolbar {
     use super::*;
 
+    #[test]
+    fn its_divider_is_exposed_across_the_toolbar() {
+        play(Story::Toolbar, vec![
+            see("The horizontal toolbar has a vertical divider").check(C::says("#Ids::Subject", "horizontal"))
+                .check(C::aria("separator")).check(C::says("#Ids::Inner", "vertical")),
+            s("click:#Arg::Vertical", "The vertical toolbar has a horizontal divider")
+                .check(C::says("#Ids::Subject", "vertical")).check(C::aria("separator"))
+                .check(C::never_says("#Ids::Inner", "vertical")),
+        ]);
+    }
+
     /// Arrow keys move between tools
     #[test]
     fn arrow_keys_move_between_tools() {

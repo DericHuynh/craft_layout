@@ -1482,6 +1482,8 @@ pub enum KitMessage {
     #[text("Resize")] ResizeHandle,
     /// A calendar's name.
     #[text("Calendar")] Calendar,
+    /// Names the current day in a calendar grid.
+    #[text("Today, {0}")] TodayDate(String),
     /// A date picker's field while nothing is picked.
     #[text("Pick a date")] PickDate,
     /// A sidebar's trigger, which opens and closes it.

@@ -639,6 +639,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             }),
             reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle_cell.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }),
             acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| on_activate.is_some() && !off(cx, k)),
+            disabled: off,
             folder: None,
             expand: None,
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle_cell.get().is_some_and(|h| h.scroll_by(cx, dy)))),

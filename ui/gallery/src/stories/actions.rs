@@ -124,17 +124,36 @@ pub(super) const TABS: Spec = Spec {
 
 fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let style = cx.input(0u8);
-    let tab = cx.input(0u8);
+    let tab = cx.input(u8::MAX);
     let vertical = cx.input(false);
     let manual = cx.input(false);
     let wrap = cx.input(true);
     let rtl = cx.input(false);
     let disabled = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled]);
-    let canvas = dynamic(args, move |_, (style, vertical, manual, wrap, rtl, disabled)| {
-        let t = TabBar::new(tab).tab(0u8, M::Overview);
+    let (availability, panels) = (cx.input(0u8), cx.input(false));
+    let nested = cx.input(0u8);
+    let (selection, suggestion) = (cx.input(None::<usize>), cx.input(None::<usize>));
+    let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled], cx[availability], cx[panels]);
+    let canvas = dynamic(args, move |_, (style, vertical, manual, wrap, rtl, disabled, availability, panels)| {
+        let t = TabBar::new(tab).disabled(move |_| availability == 2);
+        let t = if availability == 1 { t.disabled_tab(0u8, M::Overview) } else { t.tab(0u8, M::Overview) };
         let t = if disabled { t.disabled_tab(1, M::Activity) } else { t.tab(1, M::Activity) };
         let mut t = t.tab(2, M::SettingsTab);
+        if panels {
+            let filters = rx::column().gap_2()
+                .child(DropdownMenu::new().trigger(Button::new(M::FileMenu).outline())
+                    .menu(|menu| menu.item(M::RenameIt, |_| {}).item(M::DuplicateIt, |_| {})))
+                .child(Select::labeled(selection, |_, item: &usize| [M::Apple, M::Banana, M::Cherry][*item].clone()).items(0..3)
+                    .accessibility_label(M::Fruit).placeholder(M::PickFruit))
+                .child(Combobox::labeled(suggestion, |_, item: &usize| [M::Carrot, M::Pea, M::Broccoli][*item].clone()).items(0..3)
+                    .accessibility_label(M::Vegetables).placeholder(M::PickVegetable));
+            let options = Popover::new().dialog().trigger(Button::new(M::FilterBy).outline())
+                .content_element(|_| rx::column().gap_1().child(Button::new(M::CancelIt)).child(Button::new(M::SaveIt)));
+            t = t.tab_tooltip(M::SettingsTabHint)
+                .panel(0, TabBar::new(nested).tab(0, M::SummaryTab).tab(1, M::DetailsTab))
+                .named_panel(1, M::ActivityPanel, filters)
+                .panel(2, options);
+        }
         t = match style { 1 => t.pill(), 2 => t.segmented(), _ => t };
         if vertical { t = t.vertical(); }
         if manual { t = t.activation(Activation::Manual); }
@@ -142,13 +161,16 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         super::directed(rtl, t.into())
     });
     let code = cx.derive(move |cx| {
-        let (style, vertical, manual, wrap, rtl, disabled) = args(cx);
-        super::directed_code(rtl, format!("TabBar::new(tab){}{}{}{}\n    .tab(0, \"Overview\")\n    .{}(1, \"Activity\")\n    .tab(2, \"Settings\")",
+        let (style, vertical, manual, wrap, rtl, disabled, availability, panels) = args(cx);
+        super::directed_code(rtl, format!("TabBar::new(tab){}{}{}{}{}\n    .{}(0, \"Overview\")\n    .{}(1, \"Activity\")\n    .tab(2, \"Settings\"){}",
             ["", ".pill()", ".segmented()"][style as usize],
             if vertical { ".vertical()" } else { "" },
             if manual { ".activation(Activation::Manual)" } else { "" },
             if wrap { "" } else { ".no_wrap()" },
-            if disabled { "disabled_tab" } else { "tab" }))
+            if availability == 2 { ".disabled(|_| true)" } else { "" },
+            if availability == 1 { "disabled_tab" } else { "tab" },
+            if disabled { "disabled_tab" } else { "tab" },
+            if panels { "\n    .panel(0, overview)\n    .named_panel(1, \"Activity log\", activity)\n    .panel(2, settings)" } else { "" }))
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented]),
@@ -157,6 +179,8 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(wrap, Arg::FocusWrap),
         bool_arg(rtl, Arg::Rtl),
         bool_arg(disabled, Arg::Disabled),
+        choice(availability, Arg::TabAvailability, &[M::AllTabsEnabled, M::FirstTabDisabled, M::AllTabsDisabled]),
+        bool_arg(panels, Arg::Panels),
     ] }
 }
 

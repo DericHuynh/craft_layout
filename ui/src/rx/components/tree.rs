@@ -508,6 +508,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             }),
             reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }),
             acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| folder(cx, k) || confirm.is_some()),
+            disabled: off,
             folder: Some(cx.alloc(move |cx: &Ctx<'b>, k: &K| folder(cx, k).then(|| cx[open].contains(k)))),
             expand: Some(cx.alloc(move |cx: &mut Ui<'b>, k: &K| if !cx[open].contains(k) { cx[open].insert(k.clone()); })),
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle.get().is_some_and(|h| h.scroll_by(cx, dy)))),

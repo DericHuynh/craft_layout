@@ -3,7 +3,7 @@ rac/Toolbar.test.tsx::Toolbar > renders a custom classname and data-attributes	n
 rac/Toolbar.test.tsx::Toolbar > should support custom render function	n/a	class names, data attributes, render functions, slots and render props
 rac/Toolbar.test.tsx::Toolbar > supports slots	n/a	class names, data attributes, render functions, slots and render props
 rac/Toolbar.test.tsx::Toolbar > support render props	n/a	class names, data attributes, render functions, slots and render props
-rac/Toolbar.test.tsx::Toolbar > renders dividers	gap	untested: a divider in a toolbar is exposed as a separator across the toolbar's orientation
+rac/Toolbar.test.tsx::Toolbar > renders dividers	ported	gallery/tests/cases/layout.rs::its_divider_is_exposed_across_the_toolbar
 rac/Toolbar.test.tsx::Toolbar > sets aria-label	ported	tests/kit.rs::snapshot_reports_the_toolbar_role_label_and_focus
 rac/Toolbar.test.tsx::Toolbar > supports keyboard navigation	ported	tests/kit.rs::arrow_keys_rove_focus_across_items
 rac/Toolbar.test.tsx::Toolbar > restores focus only on keyboard entry with %s buttons	gap	untested: Tab back into a toolbar returns to the item last focused there (keyboard entry only)

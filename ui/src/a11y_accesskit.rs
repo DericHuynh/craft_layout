@@ -253,6 +253,7 @@ fn role(role: Role) -> accesskit::Role {
         Role::Region => A::Region,
         Role::ScrollRegion => A::ScrollView,
         Role::Group => A::Group,
+        Role::Application => A::Application,
         Role::Presentation => A::GenericContainer,
     }
 }

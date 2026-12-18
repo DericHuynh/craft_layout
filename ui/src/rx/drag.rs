@@ -242,6 +242,8 @@ pub(crate) struct Wiring<'b, K: 'static> {
     pub focused: &'b dyn Fn(&Ctx<'b>) -> Option<K>,
     /// The selected items, in order.
     pub selected: &'b dyn Fn(&Ctx<'b>) -> Vec<K>,
+    /// Whether the collection disables this row.
+    pub disabled: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
     /// Focuses an item (and its row, mounted here, as the collection's
     /// focus goes).
     pub focus: &'b dyn Fn(&mut Ui<'b>, &K, Option<ElementRef>),
@@ -281,7 +283,7 @@ pub(crate) enum Call {
     /// Drop on its target.
     Drop,
     /// A keyboard drag comes to it, by Tab or Shift+Tab.
-    Arrive(bool),
+    Arrive { from: u64, forward: bool },
     /// The drag is over: forget it.
     End,
     /// A drag from it ended: what the drop did.
@@ -294,6 +296,8 @@ struct Session {
     source: u64,
     /// The keys, as a `Vec` of the source's key type.
     keys: Rc<dyn Any>,
+    /// The item that started the drag, even when the selection starts elsewhere.
+    origin: Box<dyn Any>,
     /// Their names.
     texts: Vec<String>,
     /// What it may do where it drops.
@@ -348,7 +352,12 @@ fn zone_at(x: f32, y: f32) -> Option<u64> {
 /// Tab takes a keyboard drag.
 fn zones_in_order() -> Vec<u64> {
     let all: Vec<Entry> = ZONES.with(|z| z.borrow().clone());
-    let mut placed: Vec<(f32, f32, u64)> = all.iter().filter_map(|e| { let b = e.root.get()?.bounds(); Some((b.y, b.x, e.id)) }).collect();
+    let mut placed: Vec<(f32, f32, u64)> = all.iter().filter_map(|e| {
+        let root = e.root.get()?;
+        if !root.exposed_to_focus() { return None; }
+        let bounds = root.bounds();
+        Some((bounds.y, bounds.x, e.id))
+    }).collect();
     placed.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
     placed.into_iter().map(|p| p.2).collect()
 }
@@ -505,7 +514,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     }
 
     fn draggable(&self, cx: &Ctx<'b>, k: &K) -> bool {
-        self.cfg.drags && self.cfg.draggable.as_ref().is_none_or(|f| f(cx, k))
+        self.cfg.drags && !(self.w.disabled)(cx, k) && self.cfg.draggable.as_ref().is_none_or(|f| f(cx, k))
     }
 
     /// What the drag going on brings here.
@@ -533,7 +542,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         match t {
             DropTarget::Root => c.on_root_drop.is_some(),
             DropTarget::Item(k, DropPosition::On) => {
-                if dragged(k) || inside_dragged(k) { return false; }
+                if dragged(k) || inside_dragged(k) || (self.w.disabled)(cx, k) { return false; }
                 if c.item_droppable.as_ref().is_some_and(|f| !f(cx, k)) { return false; }
                 c.on_item_drop.is_some() || (inc.internal && c.on_move.is_some() && self.w.folder.is_some_and(|f| f(cx, k).is_some()))
             }
@@ -550,12 +559,13 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// The target under a window point.
     fn target_at(&self, cx: &Ctx<'b>, inc: &Incoming<K>, x: f32, y: f32) -> Option<DropTarget<K>> {
         let horizontal = self.w.orientation == Orientation::Horizontal;
+        let rtl = horizontal && self.w.rtl.holds(cx);
         let mut rows: Vec<(K, f32, f32)> = self.rows.borrow().iter().map(|(k, r)| {
             let b = r.bounds();
-            if horizontal { (k.clone(), b.x, b.width) } else { (k.clone(), b.y, b.height) }
+            if horizontal { (k.clone(), if rtl { -(b.x + b.width) } else { b.x }, b.width) } else { (k.clone(), b.y, b.height) }
         }).filter(|r| r.2 > 0.0).collect();
         rows.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal));
-        let at = if horizontal { x } else { y };
+        let at = if horizontal { if rtl { -x } else { x } } else { y };
         self.with_flow(cx, |flow| {
             let valid = |t: &DropTarget<K>| self.valid(cx, flow, inc, t);
             let t = dnd::target_at(&rows, at, &valid);
@@ -594,7 +604,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let keys: Vec<K> = if selected.contains(key) { selected.into_iter().filter(|k| self.draggable(cx, k)).collect() } else { alloc::vec![key.clone()] };
         let texts: Vec<String> = keys.iter().map(|k| (self.w.text)(cx, k)).collect();
         let shown = if keys.len() == 1 { texts[0].clone() } else { Text::from(KitMessage::DraggedItems(keys.len())).into_words() };
-        SESSION.with(|s| *s.borrow_mut() = Some(Session { source: self.id, keys: Rc::new(keys.clone()), texts, ops: self.cfg.operations, keyboard, over: None, modifiers, result: DropOperation::Cancel }));
+        SESSION.with(|s| *s.borrow_mut() = Some(Session { source: self.id, keys: Rc::new(keys.clone()), origin: Box::new(key.clone()), texts, ops: self.cfg.operations, keyboard, over: None, modifiers, result: DropOperation::Cancel }));
         cx[self.dragged] = keys.iter().cloned().collect();
         if cx[self.waiting] { cx[self.waiting] = false; }
         if let Some(f) = &self.cfg.on_drag_start { f(cx, &keys); }
@@ -610,8 +620,12 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
 
     /// A keyboard drag comes here: to the default target when it started
     /// here, else to the first (or, by Shift+Tab, the last) that takes it.
-    fn arrive(&'b self, cx: &mut Ui<'b>, forward: Option<bool>) {
-        let Some(inc) = self.incoming() else { return };
+    fn arrive(&'b self, cx: &mut Ui<'b>, forward: Option<bool>) -> bool {
+        let Some(inc) = self.incoming() else { return false };
+        if forward.is_some() {
+            let ops = SESSION.with(|s| s.borrow().as_ref().map_or(Operations::NONE, |s| s.ops));
+            if dnd::choose_operation(ops, Modifiers::default(), self.w.mac, self.cfg.preferred) == DropOperation::Cancel { return false; }
+        }
         let focused = (self.w.focused)(cx);
         let selected = (self.w.selected)(cx);
         let t = self.with_flow(cx, |flow| {
@@ -621,8 +635,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 Some(f) => dnd::next_valid(flow, None, f, &valid, false),
             }
         });
+        if t.is_none() && forward.is_some() { return false; }
         cx[self.keyboard] = true;
         self.aim(cx, t);
+        true
     }
 
     /// The target is now `t`: its row scrolled into view.
@@ -640,6 +656,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let c = &self.cfg;
         let internal = inc.internal;
         let keys = items.keys.clone();
+        let before = (!internal).then(|| self.keys_now(cx).into_iter().collect());
         let folder = |cx: &Ctx<'b>, k: &K| self.w.folder.is_some_and(|f| f(cx, k).is_some());
         match &t {
             DropTarget::Root => if let Some(f) = &c.on_root_drop { f(cx, &RootDrop { items, internal, operation }) },
@@ -667,8 +684,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
             }
         } else {
-            let before: BTreeSet<K> = self.keys_now(cx).into_iter().collect();
-            self.before.replace(Some(before));
+            self.before.replace(before);
             cx[self.waiting] = true;
         }
         operation
@@ -691,6 +707,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             Call::Leave => {
                 self.rest(cx, None);
                 if cx[self.target].is_some() { cx[self.target] = None; }
+                if cx[self.keyboard] { cx[self.keyboard] = false; }
             }
             Call::Drop => {
                 let Some(inc) = self.incoming() else { return };
@@ -701,7 +718,15 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.result = op; });
                 if keyboard { self.say(cx, if op == DropOperation::Cancel { KitMessage::DropCanceled } else { KitMessage::DropComplete }); }
             }
-            Call::Arrive(forward) => self.arrive(cx, Some(*forward)),
+            Call::Arrive { from, forward } => {
+                // Zone handlers can run after the key handler returns. Only
+                // the first candidate that accepts the drag takes it.
+                let pending = SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.over == Some(*from)));
+                if pending && self.arrive(cx, Some(*forward)) {
+                    SESSION.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); } });
+                    send(*from, Call::Leave);
+                }
+            }
             Call::End => {
                 self.rest(cx, None);
                 if cx[self.target].is_some() { cx[self.target] = None; }
@@ -718,7 +743,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 if session.result == DropOperation::Cancel && session.keyboard {
                     // Back where it started.
                     self.say(cx, KitMessage::DropCanceled);
-                    if let Some(k) = keys.first() {
+                    if let Some(k) = session.origin.downcast_ref::<K>() {
                         self.refocus.replace(Some(k.clone()));
                         if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
                     }
@@ -800,10 +825,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     }
 
     /// The pointer let go of a row.
-    fn pointer_up(&'b self, cx: &mut Ui<'b>, at: (f32, f32)) {
+    fn pointer_up(&'b self, cx: &mut Ui<'b>, at: (f32, f32), modifiers: Modifiers) {
         let started = self.press.take().is_some_and(|p| p.started);
         if !started { return; }
-        self.moved(cx, at, Modifiers::default());
+        self.moved(cx, at, modifiers);
         self.finish(true);
     }
 
@@ -826,18 +851,18 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 });
                 match step {
                     DropKey::Target(t) => self.aim(cx, Some(t)),
-                    DropKey::Drop => self.finish(true),
+                    DropKey::Drop => {
+                        SESSION.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.modifiers = event.modifiers; } });
+                        self.finish(true);
+                    }
                     DropKey::Cancel => self.finish(false),
                     DropKey::Leave { forward } => {
                         let order = zones_in_order();
                         let Some(i) = order.iter().position(|&id| id == self.id) else { return true };
                         let n = order.len();
-                        let next = order[if forward { (i + 1) % n } else { (i + n - 1) % n }];
-                        if next != self.id {
-                            cx[self.keyboard] = false;
-                            cx[self.target] = None;
-                            SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(next); });
-                            send(next, Call::Arrive(forward));
+                        for step in 1..n {
+                            let next = order[if forward { (i + step) % n } else { (i + n - step) % n }];
+                            send(next, Call::Arrive { from: self.id, forward });
                         }
                     }
                     DropKey::Ignore => {}
@@ -917,8 +942,15 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let edge = if p == DropPosition::Before { -1.0 } else { 0.0 };
                 if horizontal {
                     d = d.w(px(2.0));
-                    let at = OverlayItem::out_of_flow().top(px(0.0)).bottom(px(0.0));
-                    if p == DropPosition::Before { at.left(px(edge)) } else { at.right(px(-1.0)) }
+                    let line = move |rtl| {
+                        let at = OverlayItem::out_of_flow().top(px(0.0)).bottom(px(0.0));
+                        if (p == DropPosition::Before) != rtl { at.left(px(-1.0)) } else { at.right(px(-1.0)) }
+                    };
+                    d = d.style_with(move |cx, mut s| {
+                        s.refine(&line(zone.w.rtl.holds(crate::rx::outer(cx))).into_spec().base);
+                        s
+                    });
+                    OverlayItem::out_of_flow()
                 } else {
                     d = d.h(px(2.0));
                     let at = OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0));
@@ -965,7 +997,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let k2 = k.clone();
                 let down = cx.handler(move |cx, e: &PointerEvent| { let k = k2.clone(); let at = e.position; crate::rx::enter(cx, this, move |cx| zone.pointer_down(cx, k, at)); });
                 let moved = cx.handler(move |cx, e: &PointerEvent| if e.pressed { let (at, m) = (e.position, e.modifiers); crate::rx::enter(cx, this, move |cx| zone.pointer_move(cx, at, m)); });
-                let up = cx.handler(move |cx, e: &PointerEvent| { let at = e.position; crate::rx::enter(cx, this, move |cx| zone.pointer_up(cx, at)); });
+                let up = cx.handler(move |cx, e: &PointerEvent| { let (at, m) = (e.position, e.modifiers); crate::rx::enter(cx, this, move |cx| zone.pointer_up(cx, at, m)); });
                 h.mouse_down.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(down, e))));
                 h.mouse_move.push(Box::new(move |e| crate::rx::element::call_handler(moved, e)));
                 h.mouse_up.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(up, e))));

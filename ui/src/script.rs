@@ -77,6 +77,8 @@ pub enum Check {
     /// The window's ARIA snapshot (Playwright's form) has a line with this
     /// in it: `option "Two" [selected]`, `button "Bold" [pressed]`.
     Aria(&'static str),
+    /// A Playwright-style accessibility snapshot template matches the window's tree.
+    AriaTree(&'static str),
     /// No line of the ARIA snapshot has this in it.
     NoAria(&'static str),
     /// Whether the target is drawn bigger than a pixel (`false`: visually
@@ -179,6 +181,8 @@ impl Check {
     pub const fn icons(target: &'static str, count: usize) -> Check { Check::Icons(target, count) }
     /// The ARIA snapshot has a line with `line` in it.
     pub const fn aria(line: &'static str) -> Check { Check::Aria(line) }
+    /// The window's accessibility tree matches this snapshot template.
+    pub const fn aria_tree(template: &'static str) -> Check { Check::AriaTree(template) }
     /// No line of the ARIA snapshot has `line` in it.
     pub const fn no_aria(line: &'static str) -> Check { Check::NoAria(line) }
     /// The target is drawn (`true`), or is visually hidden: there, but no
@@ -304,6 +308,7 @@ impl Check {
                 let snapshot = harness.aria_snapshot();
                 if snapshot.lines().any(|l| l.contains(line)) { Ok(()) } else { Err(alloc::format!("no line of the ARIA snapshot has {line:?}:\n{snapshot}")) }
             }
+            Check::AriaTree(template) => crate::a11y::aria::matches(&harness.accessibility(), template),
             Check::Drawn(target, want) => {
                 if !harness.exists(target_of(target)) { return Err(missing(harness, target)); }
                 let b = harness.bounds(target_of(target));
@@ -414,6 +419,7 @@ impl core::fmt::Display for Check {
             Check::Near(target, side) => write!(f, "{target} is toward {}", side.name()),
             Check::Icons(target, count) => write!(f, "{target} draws {count} icon{}", if count == 1 { "" } else { "s" }),
             Check::Aria(line) => write!(f, "the accessibility tree has {line}"),
+            Check::AriaTree(template) => write!(f, "the accessibility tree matches:\n{template}"),
             Check::NoAria(line) => write!(f, "the accessibility tree has no {line}"),
             Check::Drawn(target, true) => write!(f, "{target} is drawn"),
             Check::Drawn(target, false) => write!(f, "{target} is visually hidden"),

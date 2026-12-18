@@ -37,6 +37,7 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::CloseWindow => "Fermer la fenêtre".into(),
             exhaustive::KitMessageRef::ResizeHandle => "Redimensionner".into(),
             exhaustive::KitMessageRef::Calendar => "Calendrier".into(),
+            exhaustive::KitMessageRef::TodayDate(date) => format!("Aujourd’hui, {date}"),
             exhaustive::KitMessageRef::PickDate => "Choisir une date".into(),
             exhaustive::KitMessageRef::ToggleSidebar => "Afficher ou masquer la barre latérale".into(),
             exhaustive::KitMessageRef::SelectAllRows => "Sélectionner toutes les lignes".into(),

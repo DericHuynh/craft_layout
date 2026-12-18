@@ -653,6 +653,7 @@ pub struct Slider<'b> {
     disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
     name: Option<crate::rx::Text>,
+    node_ref: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -665,7 +666,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, disabled: None, name: None, size: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, disabled: None, name: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -682,11 +683,16 @@ impl<'b> Slider<'b> {
     /// What assistive technology calls it: a slider shows no words of its
     /// own, so one without a name is read as just "slider".
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
+    /// References the focusable slider, for example from a visible [`Label`].
+    pub fn node_ref<'a: 'b>(mut self, slot: crate::rx::Input<'a, Option<crate::view::ElementRef>>) -> Self {
+        self.node_ref = Some(slot.within());
+        self
+    }
 }
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, orientation, show_value, disabled, name, size, id, style } = s;
+        let Slider { value, min, max, step, orientation, show_value, disabled, name, node_ref, size, id, style } = s;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -770,6 +776,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y())));
             if let Some(name) = name { root = root.aria_label(name); }
+            if let Some(slot) = node_ref { root = root.node_ref(slot); }
             root.id = id;
             if !show_value {
                 root.take_app_style(&style);
@@ -788,7 +795,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
 }
 
 /// As many decimals as `step` has, up to three: a step of 0.25 shows two.
-fn slider_decimals(step: f32) -> usize {
+pub(super) fn slider_decimals(step: f32) -> usize {
     (0..3).find(|&d| { let scaled = step * libm::powf(10.0, d as f32); (scaled - libm::roundf(scaled)).abs() < 1e-4 }).unwrap_or(3)
 }
 

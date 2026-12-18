@@ -153,6 +153,76 @@ mod slider {
     use super::*;
 
     #[test]
+    fn tab_focus_draws_the_slider_focus_ring() {
+        play(Story::Slider, vec![
+            s("click:#Ids::Subject", "Focus the slider by pointer").check(C::ring("#Ids::Subject", false)),
+            s("key:Tab", "Tab to the next control").check(C::unfocused("#Ids::Subject")),
+            s("key:shift-Tab", "Return by keyboard").check(C::focused("#Ids::Subject")).check(C::ring("#Ids::Subject", true)),
+            s("key:Tab", "Tab away again").check(C::ring("#Ids::Subject", false)),
+        ]);
+    }
+
+    #[test]
+    fn pressing_the_visible_label_focuses_the_named_slider() {
+        play(Story::Slider, vec![
+            s("click:#Arg::Label", "Show the label").check(C::aria("slider \"Volume\"")),
+            s("click:#Ids::Control", "Press the visible label").check(C::focused("#Ids::Subject"))
+                .check(C::ring("#Ids::Subject", true)).check(C::value("Volume", 40.0)),
+        ]);
+    }
+
+    #[test]
+    fn two_thumbs_have_independent_names_and_neighbor_bounds() {
+        play(Story::Slider, vec![
+            s("click:Two thumbs", "Show two individually named sliders")
+                .check(C::aria("slider \"Minimum volume\"")).check(C::aria("slider \"Maximum volume\""))
+                .check(C::says("Minimum volume", "range 0..75")).check(C::says("Maximum volume", "range 25..100")),
+            s("click:#Arg::ShowValue", "Expose the two values as an output").check(C::aria_tree("- status:\n  - text: 25–75")),
+            s("click:@Minimum volume", "Focus the lower thumb"),
+            s("key:End", "The lower thumb stops at its neighbor").check(C::value("Minimum volume", 75.0)).check(C::value("Maximum volume", 75.0)),
+            s("key:Tab", "Tab to the other thumb").check(C::focused("@Maximum volume")),
+            s("key:Down", "The upper thumb cannot cross the lower thumb").check(C::value("Maximum volume", 75.0)),
+            s("key:End", "The upper thumb can reach the end of the track").check(C::value("Maximum volume", 100.0))
+                .check(C::says("Maximum volume", "value text \"100\"")),
+        ]);
+    }
+
+    #[test]
+    fn three_controlled_thumbs_snap_to_the_shared_step_grid() {
+        play(Story::Slider, vec![
+            s("click:Three thumbs", "Show three individually named sliders").check(C::aria("slider \"Middle volume\"")),
+            s("click:#Arg::ShowValue", "Expose all three values").check(C::aria_tree("- status:\n  - text: 25, 50, 75")),
+            s("click:10%", "Snap to ten-unit steps"),
+            s("click:@Middle volume", "Focus the middle thumb").check(C::says("Middle volume", "range 30..80")),
+            s("key:Right", "Move the middle thumb by one step").check(C::value("Middle volume", 60.0))
+                .check(C::value("Minimum volume", 30.0)).check(C::value("Maximum volume", 80.0)),
+            s("key:End", "Clamp to the upper neighbor").check(C::value("Middle volume", 80.0)),
+            s("click:@Stack at 25", "Write all three values from the app")
+                .check(C::value("Minimum volume", 30.0)).check(C::value("Middle volume", 30.0)).check(C::value("Maximum volume", 30.0)),
+            s("click:#Ids::Subject", "A press beyond stacked thumbs moves the last one")
+                .check(C::value("Minimum volume", 30.0)).check(C::value("Middle volume", 30.0)).check(C::value("Maximum volume", 50.0)),
+            s("click:@Stack at 75", "Stack the thumbs beyond the midpoint"),
+            s("click:#Ids::Subject", "A press before stacked thumbs moves the first one")
+                .check(C::value("Minimum volume", 50.0)).check(C::value("Middle volume", 80.0)).check(C::value("Maximum volume", 80.0)),
+        ]);
+    }
+
+    #[test]
+    fn the_track_moves_the_thumb_on_the_clicked_side_of_a_stack() {
+        play(Story::Slider, vec![
+            s("click:Two thumbs", "Show the range slider"),
+            s("click:@Stack at 25", "Stack both thumbs below the midpoint"),
+            s("click:#Ids::Subject", "Press after the stack")
+                .check(C::value("Minimum volume", 25.0)).check(C::value("Maximum volume", 50.0)).check(C::focused("@Maximum volume")),
+            s("click:@Stack at 75", "Stack both thumbs above the midpoint"),
+            s("click:#Ids::Subject", "Press before the stack")
+                .check(C::value("Minimum volume", 50.0)).check(C::value("Maximum volume", 75.0)).check(C::focused("@Minimum volume")),
+            s("click:10%", "Both values snap to the new step grid")
+                .check(C::value("Minimum volume", 50.0)).check(C::value("Maximum volume", 80.0)),
+        ]);
+    }
+
+    #[test]
     fn vertical_slider_keys_and_track() {
         play(Story::Slider, vec![
             see("Named volume slider").check(C::aria("slider \"Volume\"")).check(C::says("Volume", "horizontal")),
@@ -967,6 +1037,116 @@ mod form {
 mod calendar {
     use super::*;
 
+    #[test]
+    fn day_focus_follows_the_input_method() {
+        play(Story::Calendar, vec![
+            see("The calendar exposes its grid and today").check(C::aria("application \"Calendar\"")).check(C::aria("grid \"September 2026\""))
+                .check(C::says("Today, Thursday, September 17, 2026", "current date")),
+            s("click:@Wednesday, September 16, 2026", "Pointer focus").check(C::active("Wednesday, September 16, 2026"))
+                .check(C::ring("@Wednesday, September 16, 2026", false)),
+            s("key:Right", "Arrow focus").check(C::active("Today, Thursday, September 17, 2026"))
+                .check(C::ring("@Today, Thursday, September 17, 2026", true)),
+            s("key:Tab", "Tab out of the grid").check(C::ring("@Today, Thursday, September 17, 2026", false)),
+        ]);
+    }
+
+    #[test]
+    fn range_day_focus_follows_the_input_method() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Range", "Choose a range"),
+            s("click:@Monday, September 7, 2026", "Start by pointer").check(C::active("Monday, September 7, 2026"))
+                .check(C::ring("@Monday, September 7, 2026", false)),
+            s("key:Right", "Continue by keyboard").check(C::active("Tuesday, September 8, 2026"))
+                .check(C::ring("@Tuesday, September 8, 2026", true)),
+            s("key:Tab", "Tab out of the grid").check(C::ring("@Tuesday, September 8, 2026", false)),
+        ]);
+    }
+
+    #[test]
+    fn unavailable_day_keeps_the_previous_selection() {
+        play(Story::Calendar, vec![
+            s("click:@Wednesday, September 16, 2026", "Pick the 16th").check(C::contains("#Ids::Subject", "Sep 16")),
+            s("key:Left", "The unavailable date remains reachable").check(C::active("Tuesday, September 15, 2026")),
+            s("key:Enter", "Enter cannot choose it").check(C::contains("#Ids::Subject", "Sep 16")),
+            s("key:Space", "Space cannot choose it").check(C::contains("#Ids::Subject", "Sep 16")),
+        ]);
+    }
+
+    #[test]
+    fn repeated_arrow_keys_keep_moving() {
+        play(Story::Calendar, vec![
+            s("click:@Thursday, September 24, 2026", "Pick the 24th"),
+            s("key:Right", "Advance once").check(C::active("Friday, September 25, 2026")),
+            s("key-repeat:Right", "Advance again on repeat").check(C::active("Saturday, September 26, 2026")),
+        ]);
+    }
+
+    #[test]
+    fn changing_the_visible_month_leaves_focus_on_the_external_button() {
+        play(Story::Calendar, vec![
+            s("click:@Next", "Show the next month").check(C::shows("October 2026")),
+            s("click:@Today", "Change the visible month from outside the calendar")
+                .check(C::focused("@Today")).check(C::aria("grid \"September 2026\"")),
+            s("key:shift-Tab", "Return to the calendar using Tab").check(C::active("Today, Thursday, September 17, 2026")),
+        ]);
+    }
+
+    #[test]
+    fn disabled_single_and_range_calendars_refuse_focus_and_selection() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Disabled", "Disable the single-date calendar")
+                .check(C::aria("button \"Monday, September 7, 2026\" [disabled]"))
+                .check(C::aria("button \"Previous\" [disabled]")).check(C::aria("button \"Next\" [disabled]")),
+            s("click:@Monday, September 7, 2026", "A disabled date cannot be chosen")
+                .check(C::unfocused("@Monday, September 7, 2026")).check(C::text("#Ids::Subject", "Picked: nothing")),
+            s("click:#Arg::Range", "Switch to a disabled range calendar")
+                .check(C::aria("button \"Monday, September 7, 2026\" [disabled]")).check(C::aria("button \"Next\" [disabled]")),
+        ]);
+    }
+
+    #[test]
+    fn invalid_dates_expose_the_error() {
+        play(Story::Calendar, vec![
+            s("click:@Monday, September 7, 2026", "Choose a date"),
+            s("click:#Arg::Invalid", "Report a validation error")
+                .check(C::says("Monday, September 7, 2026", "invalid"))
+                .check(C::says("Monday, September 7, 2026", "described \"Enter a valid value.\""))
+                .check(C::never_says("Tuesday, September 8, 2026", "invalid")),
+            s("click:#Arg::Range", "Check the same error on a range"),
+            s("click:@Monday, September 7, 2026", "Choose the start"),
+            s("click:@Friday, September 11, 2026", "Choose the end")
+                .check(C::says("Friday, September 11, 2026", "invalid"))
+                .check(C::says("Wednesday, September 9, 2026", "described \"Enter a valid value.\""))
+                .check(C::never_says("Saturday, September 12, 2026", "invalid")),
+        ]);
+    }
+
+    #[test]
+    fn all_days_of_the_selected_range_are_exposed_until_reset() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Range", "Choose a range"),
+            s("click:@Monday, September 7, 2026", "Only the start is selected").check(C::aria("gridcell \"7\" [selected]"))
+                .check(C::no_aria("gridcell \"9\" [selected]")),
+            s("click:@Friday, September 11, 2026", "Expose the whole range").check(C::aria("gridcell \"11\" [selected]"))
+                .check(C::aria("gridcell \"9\" [selected]"))
+                .check(C::no_aria("gridcell \"12\" [selected]")),
+            s("click:@Reset dates", "Clear the app's selection").check(C::no_aria("gridcell \"7\" [selected]"))
+                .check(C::no_aria("gridcell \"9\" [selected]"))
+                .check(C::no_aria("gridcell \"11\" [selected]")),
+        ]);
+    }
+
+    #[test]
+    fn changing_months_while_selecting_keeps_the_range_start() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Range", "Choose a range"),
+            s("click:@Monday, September 7, 2026", "Set its start"),
+            s("click:@September 2026", "Open the month view"),
+            s("click:@Oct", "Show October").check(C::aria("grid \"October 2026\"")),
+            s("click:@Friday, October 9, 2026", "Complete the range").check(C::text("#Ids::Subject", "Picked: Sep 7, 2026 – Oct 9, 2026")),
+        ]);
+    }
+
     /// Pick a day
     #[test]
     fn pick_a_day() {
@@ -1354,6 +1534,25 @@ mod select {
 mod number_input {
     use super::*;
 
+    #[test]
+    fn an_empty_number_field_shows_its_placeholder() {
+        play(Story::NumberInput, vec![
+            s("click:#Ids::Subject", "Focus the numeric editor"),
+            s("key:shift-Home", "Select the existing value"),
+            s("key:Backspace", "Remove the selected number").check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("key:Tab", "Leave the field empty").check(C::text("#Ids::Subject", "Amount")),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_focus_shows_the_number_field_focus_ring() {
+        play(Story::NumberInput, vec![
+            s("click:@Amount", "The pointer focuses the field").check(C::focused("@Amount")).check(C::ring("@Amount", false)),
+            s("key:Tab", "Leave the field").check(C::unfocused("@Amount")),
+            s("key:shift-Tab", "Tab back into the field").check(C::focused("@Amount")).check(C::ring("@Amount", true)),
+        ]);
+    }
+
     /// Type a number
     #[test]
     fn type_a_number() {
@@ -1502,6 +1701,21 @@ mod time_field {
 
 mod date_picker {
     use super::*;
+
+    #[test]
+    fn single_and_range_pickers_can_stay_open_after_selection() {
+        play(Story::DatePicker, vec![
+            s("click:#Arg::CloseOnSelect", "Keep the popup open on selection"),
+            s("click:#Ids::Subject", "Open the single-date picker"),
+            s("click:@Monday, September 7, 2026", "Pick a date").check(C::shows("Sep 7, 2026")).check(C::aria("grid \"September 2026\"")),
+            s("key:Escape", "Dismiss the popup").check(C::no_aria("grid \"September 2026\"")),
+            s("click:#Arg::Range", "Switch to a range"),
+            s("click:#Ids::Subject", "Open the range picker"),
+            s("click:@Monday, September 7, 2026", "Pick the start"),
+            s("click:@Friday, September 11, 2026", "Pick the end")
+                .check(C::shows("Sep 7, 2026 – Sep 11, 2026")).check(C::aria("grid \"September 2026\"")),
+        ]);
+    }
 
     /// Pick a day
     #[test]
@@ -2216,6 +2430,64 @@ mod listbox {
             s("key:Enter", "Start a drag").check(C::active("Insert before Dog")),
             s("key:Tab", "Tab: on to the other list").check(C::active("Insert before Panda")),
             s("key:Enter", "Drop it there").check(C::position("Dog", 1, 4)).check(C::position("Kangaroo", 1, 1)).check(C::announced("Drop complete.")),
+        ]);
+    }
+
+    #[test]
+    fn horizontal_drop_positions_follow_reading_direction() {
+        play(Story::Listbox, vec![
+            s("click:none", "Use action-only options"),
+            s("click:reorder", "Enable reordering"),
+            s("click:#Arg::Horizontal", "Lay out the options horizontally"),
+            s("click:Dog", "Focus the item to drag"),
+            s("key:Enter", "Pick it up").check(C::active("Insert between Dog and Kangaroo")),
+            s("key:Right", "Right advances in left-to-right order").check(C::active("Insert between Kangaroo and Panda")),
+            s("key:Left", "Left goes backward").check(C::active("Insert between Dog and Kangaroo")),
+            s("key:Escape", "Cancel"),
+            s("click:#Arg::Rtl", "Reverse the reading direction"),
+            s("click:Dog", "Focus the same item"),
+            s("key:Enter", "Pick it up again").check(C::active("Insert between Dog and Kangaroo")),
+            s("key:Left", "Left advances in right-to-left order").check(C::active("Insert between Kangaroo and Panda")),
+            s("key:Right", "Right goes backward").check(C::active("Insert between Dog and Kangaroo")),
+            s("key:Escape", "Cancel and restore focus").check(C::focused("@Dog")),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_drag_skips_collections_that_refuse_the_drop() {
+        play(Story::Listbox, vec![
+            s("click:none", "Use action-only options"),
+            s("click:two lists", "Enable moves between lists"),
+            s("click:#Arg::Disabled", "Place a collection that refuses drops between them").check(C::aria("listbox \"No animals\"")),
+            s("click:Dog", "Focus an item to move"),
+            s("key:Enter", "Start a drag").check(C::active("Insert between Dog and Kangaroo")),
+            s("key:Tab", "Skip the collection that refuses the drop").check(C::active("Insert before Panda")),
+            s("key:shift-Tab", "Skip it again going backward").check(C::active("Insert after Kangaroo")),
+            s("key:shift-Tab", "Wrap backward to the far end of the other list").check(C::active("Insert after Snake")),
+            s("key:Escape", "Cancel and focus the item that started the drag").check(C::focused("@Dog")),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_option_cannot_start_a_pointer_drag() {
+        play(Story::Listbox, vec![
+            s("click:none", "Use action-only options"),
+            s("click:reorder", "Enable reordering").check(C::aria("option \"Panda\" [disabled]")).check(C::position("Cat", 1, 5)),
+            s("drag-hold:@Panda -> @Panda", "Move the pointer while pressing the disabled option")
+                .check(C::no_aria("option \"Insert")),
+            s("release", "Release the pointer").check(C::position("Panda", 4, 5)).check(C::position("Cat", 1, 5)),
+        ]);
+    }
+
+    #[test]
+    fn cancel_returns_to_the_item_that_started_a_multi_item_drag() {
+        play(Story::Listbox, vec![
+            s("click:reorder", "Enable reordering"),
+            s("click:Cat", "Select Cat"),
+            s("click:Dog", "Select Dog as well").check(C::text("#Ids::Value", "Selected: 2")),
+            s("key:Enter", "Start the drag from Dog").check(C::announced("Started dragging.")),
+            s("key:End", "Move the drop indicator").check(C::active("Insert after Snake")),
+            s("key:Escape", "Restore focus to Dog").check(C::focused("@Dog")).check(C::text("#Ids::Value", "Selected: 2")),
         ]);
     }
 

@@ -18,6 +18,7 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::CloseWindow => "Fenster schließen",
     KitMessage::ResizeHandle => "Größe ändern",
     KitMessage::Calendar => "Kalender",
+    KitMessage::TodayDate(a0) => "Heute, {a0}",
     KitMessage::PickDate => "Datum wählen",
     KitMessage::ToggleSidebar => "Seitenleiste ein-/ausblenden",
     KitMessage::SelectAllRows => "Alle Zeilen auswählen",

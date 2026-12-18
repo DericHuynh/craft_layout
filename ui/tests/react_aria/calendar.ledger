@@ -19,18 +19,18 @@ rac/Calendar.test.js::Calendar > should render with default classes	n/a	class na
 rac/Calendar.test.js::Calendar > should render with custom classes	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support DOM props	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support custom render function	n/a	class names, DOM props, render functions and slots
-rac/Calendar.test.js::Calendar > should support aria props on the Calendar	gap	missing: the calendar as a named application group (aria-label/labelledby/describedby on it); craft_ui's root carries a label but no role, and its grid is a table of buttons
+rac/Calendar.test.js::Calendar > should support aria props on the Calendar	gap	missing: labelled-by, description and details references on the calendar application group
 rac/Calendar.test.js::Calendar > should support custom CalendarGridHeader	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support slot	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support multi-month calendars	gap	missing: multi-month calendars (several grids, paged together)
 rac/Calendar.test.js::Calendar > should align the initial value $name	gap	missing: multi-month calendars (several grids, paged together)
 rac/Calendar.test.js::Calendar > should support hover	n/a	hover render-state data attribute
-rac/Calendar.test.js::Calendar > should support focus ring	gap	untested: a keyboard-focused day cell shows a focus ring, a pointer-focused one does not
+rac/Calendar.test.js::Calendar > should support focus ring	ported	gallery/tests/cases/inputs.rs::day_focus_follows_the_input_method
 rac/Calendar.test.js::Calendar > should support press state	n/a	render-state data attributes
 rac/Calendar.test.js::Calendar > should support selected state	ported	tests/kit.rs::days_are_named_by_their_date_and_a_click_picks_one
 rac/Calendar.test.js::Calendar > should support unavailable state	ported	tests/gk_elements_d.rs::a_disabled_day_cannot_be_chosen
-rac/Calendar.test.js::Calendar > should support disabled state	gap	missing: a disabled calendar: every cell and the previous/next buttons disabled
-rac/Calendar.test.js::Calendar > should support invalid state	gap	missing: an invalid calendar: its selected cells expose aria-invalid, with an error message
+rac/Calendar.test.js::Calendar > should support disabled state	ported	gallery/tests/cases/inputs.rs::disabled_single_and_range_calendars_refuse_focus_and_selection
+rac/Calendar.test.js::Calendar > should support invalid state	ported	gallery/tests/cases/inputs.rs::invalid_dates_expose_the_error
 rac/Calendar.test.js::Calendar > should support render props	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support weekdayStyle	n/a	display option for the weekday headers' text
 rac/Calendar.test.js::Calendar > should support setting "null" for method setValue	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
@@ -38,9 +38,9 @@ rac/Calendar.test.js::Calendar > selectDate > selects a date before the visible 
 rac/Calendar.test.js::Calendar > selectDate > selects a date after the visible range when isDateUnavailable is provided	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
 rac/Calendar.test.js::Calendar > selectDate > selects the nearest earlier available date when the focused date is unavailable	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
 rac/Calendar.test.js::Calendar > selectDate > does not select anything when the focused date is unavailable and no earlier date in the visible range is available	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
-rac/Calendar.test.js::Calendar > should not modify selection when trying to select an unavailable date by keyboard	gap	untested: Enter or Space on a ruled-out day selects nothing (only a click is tested)
-rac/Calendar.test.js::Calendar > should support repeat keydown events when holding an arrow key	gap	untested: a held arrow key's repeats keep moving the focused day
-rac/Calendar.test.js::Calendar > should not become focused just by setting the focused date	gap	untested: turning the calendar from outside (visible_month) does not move focus into it
+rac/Calendar.test.js::Calendar > should not modify selection when trying to select an unavailable date by keyboard	ported	gallery/tests/cases/inputs.rs::unavailable_day_keeps_the_previous_selection
+rac/Calendar.test.js::Calendar > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::repeated_arrow_keys_keep_moving
+rac/Calendar.test.js::Calendar > should not become focused just by setting the focused date	ported	gallery/tests/cases/inputs.rs::changing_the_visible_month_leaves_focus_on_the_external_button
 rac/Calendar.test.js::Calendar > should support multiple selection	gap	missing: a calendar that picks several separate days
 rac/Calendar.test.js::Calendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
 rac/Calendar.test.js::Calendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
@@ -51,7 +51,7 @@ rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHead
 rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
 rac/Calendar.test.js::Calendar > supports minValue and maxValue	gap	missing: day-granular minimum and maximum dates (craft_ui bounds by whole years); untested: the previous/next buttons disabled at the bounds
 rac/Calendar.test.js::Calendar > should render the final supported year once	n/a	year dropdown option-list duplication; craft_ui's year pages end at the last year (tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back)
-rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	gap	missing: today's cell is announced as today ('Today, ...'); craft_ui only draws it apart, and has no time zones
+rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by clicking two dates	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by dragging	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should not commit the selection when pressing the month navigation buttons	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
@@ -71,18 +71,18 @@ rac/RangeCalendar.test.tsx::RangeCalendar > should support render props	n/a	clas
 rac/RangeCalendar.test.tsx::RangeCalendar > should support multi-month calendars	gap	missing: multi-month calendars (several grids, paged together)
 rac/RangeCalendar.test.tsx::RangeCalendar > should align the initial value $name	gap	missing: multi-month calendars (several grids, paged together)
 rac/RangeCalendar.test.tsx::RangeCalendar > should support hover	n/a	hover render-state data attribute
-rac/RangeCalendar.test.tsx::RangeCalendar > should support focus ring	gap	untested: a keyboard-focused day cell shows a focus ring, a pointer-focused one does not
+rac/RangeCalendar.test.tsx::RangeCalendar > should support focus ring	ported	gallery/tests/cases/inputs.rs::range_day_focus_follows_the_input_method
 rac/RangeCalendar.test.tsx::RangeCalendar > should support press state	n/a	render-state data attributes
 rac/RangeCalendar.test.tsx::RangeCalendar > should support selected state	ported	tests/kit.rs::a_range_takes_two_picks_and_reports_when_whole
-rac/RangeCalendar.test.tsx::RangeCalendar > should support selected range states	gap	missing: days inside a picked range are exposed as selected (craft_ui marks only its two ends, the rest only drawn)
-rac/RangeCalendar.test.tsx::RangeCalendar > should support controlled selected range states	gap	missing: days inside a picked range are exposed as selected (craft_ui marks only its two ends, the rest only drawn)
+rac/RangeCalendar.test.tsx::RangeCalendar > should support selected range states	ported	gallery/tests/cases/inputs.rs::all_days_of_the_selected_range_are_exposed_until_reset
+rac/RangeCalendar.test.tsx::RangeCalendar > should support controlled selected range states	ported	gallery/tests/cases/inputs.rs::all_days_of_the_selected_range_are_exposed_until_reset
 rac/RangeCalendar.test.tsx::RangeCalendar > should support unavailable state	ported	tests/gk_elements_d.rs::a_disabled_day_cannot_be_chosen
 rac/RangeCalendar.test.tsx::RangeCalendar > should allow changing the unavailable dates based on the anchor date	gap	missing: days ruled out depending on the range's start, once one is picked
-rac/RangeCalendar.test.tsx::RangeCalendar > should support disabled state	gap	missing: a disabled calendar: every cell and the previous/next buttons disabled
-rac/RangeCalendar.test.tsx::RangeCalendar > should support invalid state	gap	missing: an invalid calendar: its selected cells expose aria-invalid, with an error message
+rac/RangeCalendar.test.tsx::RangeCalendar > should support disabled state	ported	gallery/tests/cases/inputs.rs::disabled_single_and_range_calendars_refuse_focus_and_selection
+rac/RangeCalendar.test.tsx::RangeCalendar > should support invalid state	ported	gallery/tests/cases/inputs.rs::invalid_dates_expose_the_error
 rac/RangeCalendar.test.tsx::RangeCalendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
-rac/RangeCalendar.test.tsx::RangeCalendar > should keep the anchor date when selecting a month from a popover picker	gap	untested: picking another month in the month view mid-range keeps the range's start
+rac/RangeCalendar.test.tsx::RangeCalendar > should keep the anchor date when selecting a month from a popover picker	ported	gallery/tests/cases/inputs.rs::changing_months_while_selecting_keeps_the_range_start
 rac/RangeCalendar.test.tsx::RangeCalendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
 rac/RangeCalendar.test.tsx::RangeCalendar > should support week view	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
 rac/RangeCalendar.test.tsx::RangeCalendar > should support day view	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-rac/RangeCalendar.test.tsx::RangeCalendar > timeZone > should mark the current date in %s as today	gap	missing: today's cell is announced as today ('Today, ...'); craft_ui only draws it apart, and has no time zones
+rac/RangeCalendar.test.tsx::RangeCalendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone

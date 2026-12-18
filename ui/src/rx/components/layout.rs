@@ -57,6 +57,14 @@ impl<'b> From<Header<'b>> for View<'b> {
 /// What a tab shows.
 enum TabContent { Text(crate::rx::Text), Icon(crate::components::IconName, crate::rx::Text) }
 
+struct TabSpec<V> {
+    value: V,
+    content: TabContent,
+    disabled: bool,
+    id: Option<crate::name::NameId>,
+    tooltip: Option<crate::rx::Text>,
+}
+
 /// How a tab bar's arrow keys choose (React Aria's `keyboardActivation`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activation {
@@ -76,8 +84,8 @@ pub enum Activation {
 /// [`Activation::Manual`], waits for Enter or Space. The chosen tab is the
 /// bar's one Tab stop.
 pub struct TabBar<'b, V: 'static> {
-    /// Each tab: its value, what it shows, whether it is disabled, its id.
-    tabs: Vec<(V, TabContent, bool, Option<crate::name::NameId>)>,
+    tabs: Vec<TabSpec<V>>,
+    panels: Vec<(V, Option<crate::rx::Text>, View<'b>)>,
     value: super::Binding<'b, V>,
     variant: crate::components::TabVariant,
     /// Before and after the tabs, in the bar.
@@ -88,6 +96,7 @@ pub struct TabBar<'b, V: 'static> {
     orientation: crate::a11y::Orientation,
     activation: Activation,
     focus_wrap: bool,
+    disabled: Option<super::Prop<'b, bool>>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -100,14 +109,29 @@ impl<V: 'static> Styled for TabBar<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     /// A tab bar bound to the cell holding the selected tab's value.
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
-        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, orientation: crate::a11y::Orientation::Horizontal, activation: Activation::Automatic, focus_wrap: true, size: None, id: None, style: StyleRefinement::default() }
+        TabBar { tabs: Vec::new(), panels: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, orientation: crate::a11y::Orientation::Horizontal, activation: Activation::Automatic, focus_wrap: true, disabled: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a tab with `value` and a text label.
-    pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false, None)); self }
+    pub fn tab(self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.add_tab(value, TabContent::Text(label.into()), false) }
+    /// The content shown when this tab is selected. The panel takes its name from the tab.
+    pub fn panel(mut self, value: V, content: impl crate::rx::IntoView<'b>) -> Self {
+        self.panels.push((value, None, content.into_view()));
+        self
+    }
+    /// A panel with its own accessible name.
+    pub fn named_panel(mut self, value: V, label: impl Into<crate::rx::Text>, content: impl crate::rx::IntoView<'b>) -> Self {
+        self.panels.push((value, Some(label.into()), content.into_view()));
+        self
+    }
     /// The id of the tab added last, for a test or a script to find it by
     /// (`click:#Ids::CodeTab`) whatever its label says.
     pub fn tab_id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self {
-        if let Some(tab) = self.tabs.last_mut() { tab.3 = Some(crate::name::intern(&key)); }
+        if let Some(tab) = self.tabs.last_mut() { tab.id = Some(crate::name::intern(&key)); }
+        self
+    }
+    /// A description shown on focus or hover, for the tab added last.
+    pub fn tab_tooltip(mut self, tooltip: impl Into<crate::rx::Text>) -> Self {
+        if let Some(tab) = self.tabs.last_mut() { tab.tooltip = Some(tooltip.into()); }
         self
     }
     /// Shown in the bar before the tabs.
@@ -115,10 +139,14 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     /// Shown in the bar after the tabs.
     pub fn suffix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.suffix = Some(view.into_view()); self }
     /// Adds a tab that cannot be selected.
-    pub fn disabled_tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), true, None)); self }
-    /// A disabled tab labelled by a message.
+    pub fn disabled_tab(self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.add_tab(value, TabContent::Text(label.into()), true) }
     /// A tab showing only an icon, named `name` for assistive technology.
-    pub fn icon_tab(mut self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Icon(icon, name.into()), false, None)); self }
+    pub fn icon_tab(self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.add_tab(value, TabContent::Icon(icon, name.into()), false) }
+
+    fn add_tab(mut self, value: V, content: TabContent, disabled: bool) -> Self {
+        self.tabs.push(TabSpec { value, content, disabled, id: None, tooltip: None });
+        self
+    }
     /// Tabs as pills.
     pub fn pill(self) -> Self { self.with_variant(crate::components::TabVariant::Pill) }
     /// Tabs as a segmented control.
@@ -148,8 +176,9 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     use crate::a11y::Orientation;
     use crate::looks::{TabPart, TabsOptions};
     use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
-    let TabBar { tabs, value, variant, prefix, suffix, wrap, orientation, activation, focus_wrap, size, id, style } = bar;
+    let TabBar { tabs, panels, value, variant, prefix, suffix, wrap, orientation, activation, focus_wrap, disabled, size, id, style } = bar;
     let size = crate::env::control_size(cx, size);
+    let disabled = cx.disabled_flag(disabled);
     let rtl = super::rtl_here();
     // At a size the bar is that tall: a segmented list's tabs sit inside
     // its padding, underlined tabs over the bar's line.
@@ -162,21 +191,33 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
 
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
     let tab_look = sized::maybe(look(TabPart::Tab), size, |l, size| sized::text(l.h(tab_height(size)), size).selected(|s| s.h(tab_height(size))));
-    let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, ..)| v.clone()).collect::<Vec<V>>());
-    let usable: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off, _)| !*off).collect::<Vec<bool>>());
+    let values: &'b [V] = cx.alloc(tabs.iter().map(|tab| tab.value.clone()).collect::<Vec<V>>());
+    let usable: &'b [bool] = cx.alloc(tabs.iter().map(|tab| !tab.disabled).collect::<Vec<bool>>());
     let refs: Vec<_> = tabs.iter().map(|_| cx.node_ref()).collect();
     let refs: &'b [_] = cx.alloc(refs);
+    let mut panel_refs = alloc::vec![None; tabs.len()];
+    let mut panel_views = Vec::new();
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(set);
     let typeahead: &'b core::cell::RefCell<Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(Typeahead::new()));
     // The chosen tab: what every tab reads. With nothing chosen that is
     // there, the first tab that can be (React Aria's first enabled tab).
     let first = usable.iter().position(|&u| u).unwrap_or(0);
     let chosen = cx.derive(move |cx| { let v = get(cx); values.iter().position(|x| *x == v).unwrap_or(first) });
+    for (value, name, content) in panels {
+        let Some(index) = values.iter().position(|tab| *tab == value) else { continue };
+        if panel_refs[index].is_some() { continue; }
+        let target = cx.node_ref();
+        panel_refs[index] = Some(target);
+        let panel = div().role(Role::TabPanel).node_ref(target).child(content)
+            .style_with(move |cx, s| if cx[chosen] == index { s } else { s.hidden() });
+        panel_views.push(match name { Some(name) => panel.aria_label(name), None => panel.named_by_controller() });
+    }
     let vertical = orientation == Orientation::Vertical;
     let list = if vertical { crate::rx::column().items_stretch() } else { crate::rx::row().items_center() };
     let mut list = sized::maybe(list.role(Role::TabList).look(&look(TabPart::List)), size.filter(|_| segmented && !vertical), |l, size| l.h(crate::style::px(size.height())))
+        .disabled(move |cx| disabled.holds(cx))
         .on(crate::rx::KeyDown, move |cx, event| {
-            if values.is_empty() { return; }
+            if values.is_empty() || disabled.holds(cx) { return; }
             // The tab focus is on (the arrows go on from it), else the
             // chosen one.
             let here = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())).unwrap_or(cx[chosen]);
@@ -192,31 +233,41 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
         });
     if vertical { list = list.aria_orientation(Orientation::Vertical); }
     if wrap { list = list.flex_wrap().min_w_0(); }
-    for (index, (_, content, off, tab_id)) in tabs.into_iter().enumerate() {
+    for (index, TabSpec { content, disabled: off, id: tab_id, tooltip, .. }) in tabs.into_iter().enumerate() {
         let selected_style = tab_look.selected.clone();
         let mut tab = crate::rx::row().items_center().role(Role::Tab).node_ref(refs[index]).look(&tab_look)
             .state(State::Selected, move |cx| cx[chosen] == index)
-            .tab_stop(move |cx| cx[chosen] == index)
-            .style_with(move |cx, s| { let mut s = s; if cx[chosen] == index { s.refine(&selected_style) } s });
+            .tab_stop(move |cx| cx[chosen] == index && !disabled.holds(cx))
+            .state(State::Disabled, move |cx| off || disabled.holds(cx))
+            .style_with(move |cx, mut s| { if cx[chosen] == index { s.refine(&selected_style) } s });
+        if let Some(target) = panel_refs[index] { tab = tab.aria_controls(target); }
         tab = match content {
             TabContent::Text(text) => tab.child(text.element()),
             TabContent::Icon(icon, name) => tab.aria_label(name.clone()).child(crate::rx::icon(icon)),
         };
         if off {
-            tab = tab.state(State::Disabled, |_| true);
             tab.style.refine(&tab_look.disabled);
         } else {
             // A press, Enter or Space chooses it (with manual activation,
             // the arrows only bring focus here).
-            tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()));
+            tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| {
+                if !disabled.holds(cx) { set(cx, values[index].clone()); }
+            });
         }
         tab.id = tab_id;
-        list = list.child(tab.flex_shrink_0());
+        tab = tab.flex_shrink_0();
+        list = list.child(match tooltip { Some(tip) => super::with_tooltip(tab, tip), None => tab.into() });
     }
     let mut root = if vertical { crate::rx::column() } else { crate::rx::row().items_center() }.look(&look(TabPart::Bar));
     if let Some(prefix) = prefix { root = root.child(prefix); }
     root = root.child(list);
     if let Some(suffix) = suffix { root = root.child(suffix); }
+    if !panel_views.is_empty() {
+        let mut tabs = if vertical { crate::rx::row().items_start() } else { crate::rx::column() };
+        tabs = tabs.child(root);
+        for panel in panel_views { tabs = tabs.child(panel); }
+        root = tabs;
+    }
     root.take_app_style(&style);
     root.id = id;
     root
@@ -606,7 +657,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) {
 controls! {
     { ['b] Breadcrumb<'b> => label: label }
     { ['b] Header<'b> => id: id }
-    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id; size: size }
+    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id; size: size; disabled: disabled }
     { ['b] Pagination<'b> => value(usize): value; id: id; label: label }
 }
 

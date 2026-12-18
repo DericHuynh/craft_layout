@@ -45,8 +45,11 @@ fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (disabled, custom) = (cx.input(false), cx.input(false));
     let canvas = rx::div().gap_3()
         .child(dynamic(move |cx| (cx[separator], cx[disabled], cx[custom]), move |_, (separator, disabled, custom)| {
-            let b = Breadcrumb::new().separator(SEPARATORS[separator as usize].0).step(M::Home, move |cx| cx[went] = Some(M::Home));
-            let b = if disabled { b.disabled_step(M::Library) } else { b.step(M::Library, move |cx| cx[went] = Some(M::Library)) };
+            let mut b = Breadcrumb::new().separator(SEPARATORS[separator as usize].0);
+            for page in [M::Home, M::Library] {
+                b = if disabled && page == M::Library { b.disabled_step(page) }
+                    else { b.step(page.clone(), move |cx| cx[went] = Some(page.clone())) };
+            }
             let b = if custom { b.label(M::Library) } else { b };
             b.current(M::Data).into()
         }))

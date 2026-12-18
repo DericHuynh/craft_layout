@@ -19,7 +19,7 @@ rac/Dialog.test.js::Dialog > should set aria-describedby when Text slot="descrip
 rac/Dialog.test.js::Dialog > works with modal and custom underlay	n/a	custom underlay element
 rac/Dialog.test.js::Dialog > has dismiss button when isDismissable	ported	tests/kit.rs::close_trigger_supplies_accessible_button
 rac/Dialog.test.js::Dialog > works with popover	gap	missing: a dialog in a popover takes focus when it opens and gives it back when it closes
-rac/Dialog.test.js::Dialog > should get default aria label from trigger	gap	missing: a dialog named after its trigger when it has no title (aria-labelledby)
+rac/Dialog.test.js::Dialog > should get default aria label from trigger	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
 rac/Dialog.test.js::Dialog > should support render props	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
 rac/Dialog.test.js::Dialog > should support Modal being used standalone	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
 rac/Dialog.test.js::Dialog > isOpen and defaultOpen should override state from context	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals

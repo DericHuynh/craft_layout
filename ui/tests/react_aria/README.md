@@ -34,12 +34,12 @@ math. Each `n/a` says why.
 React Aria's wording in the ledger, not in the test name. `gap` says what is
 missing. `todo` is not yet judged.
 
-`tests/react_aria_ledger.rs` checks that every id is unique, every `ported`
+`tests/react_aria_ledger.rs` checks that the inventory count matches, every id is unique, every `ported`
 line names a `fn` that exists in its file, every `n/a` and `gap` gives a
 reason, and that `gap` + `todo` never grows past `OPEN_AT_MOST`.
 
 To regenerate a ledger from a newer react-spectrum commit, keep the
-classified lines and add new ids as `todo`.
+classified lines, add new ids as `todo`, and update `INVENTORY_CASES`.
 
 ## Ported means a story case
 

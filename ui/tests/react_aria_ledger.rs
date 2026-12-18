@@ -6,8 +6,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Cases in the pinned upstream inventory, including the cases marked n/a.
+const INVENTORY_CASES: usize = 3353;
+
 /// How many lines may still say `gap` or `todo`: lower it as they close.
-const OPEN_AT_MOST: usize = 644;
+const OPEN_AT_MOST: usize = 589;
 
 /// A case is ported as a story case (`gallery/tests/cases/`), so it plays
 /// in the gallery's test explorer, step by step, on the component's own
@@ -52,6 +55,7 @@ fn every_react_aria_case_is_accounted_for() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(seen.len(), INVENTORY_CASES, "the ledger must account for the full upstream inventory");
     let open = gaps + todo;
     eprintln!("React Aria tests: {ported} ported, {not_applicable} not applicable, {gaps} gaps, {todo} to judge");
     assert!(open <= OPEN_AT_MOST, "{open} open; at most {OPEN_AT_MOST}");

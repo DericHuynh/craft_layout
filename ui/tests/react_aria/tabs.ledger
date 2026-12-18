@@ -9,16 +9,16 @@ rac/Tabs.test.js::Tabs > should support custom render function as a link	n/a	ren
 rac/Tabs.test.js::Tabs > should support render props	n/a	render functions and render props
 rac/Tabs.test.js::Tabs > should support hover	n/a	hover render-state data attributes
 rac/Tabs.test.js::Tabs > should not show hover state when item is not interactive	n/a	hover render-state data attributes
-rac/Tabs.test.js::Tabs > should support focus ring	gap	untested: the keyboard-focused tab shows a focus ring, a pointer-focused one does not
+rac/Tabs.test.js::Tabs > should support focus ring	ported	gallery/tests/cases/actions.rs::tabs_show_keyboard_focus
 rac/Tabs.test.js::Tabs > should support press state	n/a	press render-state data attribute
-rac/Tabs.test.js::Tabs > should support disabled state on all tabs	gap	untested: a disabled tab list exposes every tab disabled and takes no focus
+rac/Tabs.test.js::Tabs > should support disabled state on all tabs	ported	gallery/tests/cases/actions.rs::an_entire_disabled_tab_list_cannot_be_focused
 rac/Tabs.test.js::Tabs > should support disabled state on tab	ported	tests/kit.rs::disabled_tab_suppresses_selection_and_its_click
 rac/Tabs.test.js::Tabs > should support isDisabled prop on tab	ported	tests/kit.rs::disabled_tab_suppresses_selection_and_its_click
-rac/Tabs.test.js::Tabs > finds the first non-disabled tab	gap	untested: with no selection given, the first enabled tab is selected
+rac/Tabs.test.js::Tabs > finds the first non-disabled tab	ported	gallery/tests/cases/actions.rs::the_first_enabled_tab_is_selected_when_there_is_no_selection
 rac/Tabs.test.js::Tabs > skips disabled tabs when wrapping focus	ported	tests/kit.rs::arrows_move_the_one_tab_stop_and_skip_disabled_tabs
-rac/Tabs.test.js::Tabs > selects first tab if all tabs are disabled	gap	untested: with every tab disabled, the first tab is selected
+rac/Tabs.test.js::Tabs > selects first tab if all tabs are disabled	ported	gallery/tests/cases/actions.rs::an_entire_disabled_tab_list_cannot_be_focused
 rac/Tabs.test.js::Tabs > should support selected state	ported	tests/kit.rs::choosing_a_tab_selects_its_value_and_the_tab_hears_its_click
-rac/Tabs.test.js::Tabs > should update TabPanel ID when current tab is changed	gap	missing: relations between a tab and its panel (aria-controls on the tab, the panel labelled by its tab)
+rac/Tabs.test.js::Tabs > should update TabPanel ID when current tab is changed	ported	gallery/tests/cases/actions.rs::the_active_panel_has_a_name_and_a_tab_that_controls_it
 rac/Tabs.test.js::Tabs > should support orientation	ported	gallery/tests/cases/actions.rs::vertical_tabs_move_with_up_and_down
 rac/Tabs.test.js::Tabs > allows user to change tab item selection via arrow keys with vertical tabs (rtl)	ported	gallery/tests/cases/actions.rs::right_to_left_tabs_run_the_other_way
 rac/Tabs.test.js::Tabs > wraps focus between the first and last tabs by default	ported	tests/kit.rs::arrows_move_the_one_tab_stop_and_skip_disabled_tabs
@@ -30,15 +30,15 @@ rac/Tabs.test.js::Tabs > should support keyboardActivation=manual	ported	gallery
 rac/Tabs.test.js::Tabs > should support tabs as links	gap	missing: tabs that are links
 rac/Tabs.test.js::Tabs > should navigate linked tabs on click rather than mouse down	gap	missing: linked tabs navigate on click, not on press down
 rac/Tabs.test.js::Tabs > should render tab with aria-label	ported	tests/kit.rs::explicit_a11y_label_overrides_visible_label
-rac/Tabs.test.js::Tabs > supports nested tabs	gap	untested: nested tab lists keep their own arrows and selection
+rac/Tabs.test.js::Tabs > supports nested tabs	ported	gallery/tests/cases/actions.rs::nested_tabs_keep_their_own_arrow_keys
 rac/Tabs.test.js::Tabs > can add tabs and keep the current selected key	n/a	React collection update
-rac/Tabs.test.js::Tabs > should support tabpanels with aria-labels	gap	untested: a tab panel is exposed as a tabpanel, named by its tab or an explicit label
+rac/Tabs.test.js::Tabs > should support tabpanels with aria-labels	ported	gallery/tests/cases/actions.rs::the_active_panel_has_a_name_and_a_tab_that_controls_it
 rac/Tabs.test.js::Tabs > should support tabpanels with custom styles	n/a	styles and transition sizing
 rac/Tabs.test.js::Tabs > should detect block-size in transition for TabPanels	n/a	styles and transition sizing
 rac/Tabs.test.js::Tabs > should detect inline-size in transition for TabPanels	n/a	styles and transition sizing
-rac/Tabs.test.js::Tabs > supports tooltips	gap	untested: a tab's tooltip reaches assistive technology as its description
+rac/Tabs.test.js::Tabs > supports tooltips	ported	gallery/tests/cases/actions.rs::a_tabs_tooltip_is_shown_and_describes_the_tab
 rac/Tabs.test.js::Tabs > supports Activity	n/a	React Activity
-rac/Tabs.test.js::Tabs > supports Menu inside Tabs	gap	untested: a menu, select, combobox or dialog inside a tab panel keeps its own arrow keys (the tab list does not switch)
-rac/Tabs.test.js::Tabs > supports Select inside Tabs	gap	untested: a menu, select, combobox or dialog inside a tab panel keeps its own arrow keys (the tab list does not switch)
-rac/Tabs.test.js::Tabs > supports ComboBox inside Tabs	gap	untested: a menu, select, combobox or dialog inside a tab panel keeps its own arrow keys (the tab list does not switch)
-rac/Tabs.test.js::Tabs > supports DialogTrigger inside Tabs	gap	untested: a menu, select, combobox or dialog inside a tab panel keeps its own arrow keys (the tab list does not switch)
+rac/Tabs.test.js::Tabs > supports Menu inside Tabs	ported	gallery/tests/cases/actions.rs::a_menu_inside_a_panel_keeps_its_arrow_keys
+rac/Tabs.test.js::Tabs > supports Select inside Tabs	ported	gallery/tests/cases/actions.rs::a_select_inside_a_panel_keeps_its_arrow_keys
+rac/Tabs.test.js::Tabs > supports ComboBox inside Tabs	ported	gallery/tests/cases/actions.rs::a_combobox_inside_a_panel_keeps_its_arrow_keys
+rac/Tabs.test.js::Tabs > supports DialogTrigger inside Tabs	ported	gallery/tests/cases/actions.rs::a_popover_dialog_inside_a_panel_returns_focus_to_its_trigger

@@ -73,7 +73,9 @@ fn a_breadcrumb_separates_its_steps_as_asked() {
             Some(mark) => assert_eq!(app.texts().iter().filter(|t| *t == mark).count(), 2, "{separator:?}"),
             None => assert!(painted(&app, IconName::ArrowRight) && !painted(&app, IconName::ChevronRight)),
         }
-        assert_eq!(nodes(&app, Role::Link).len(), 2, "the steps stay links");
+        let links = nodes(&app, Role::Link);
+        assert_eq!(links.len(), 3, "each step is exposed as a link");
+        assert!(links.iter().any(|link| link.name == "Install" && link.current && !link.focusable));
         assert!(!app.accessibility().iter().any(|n| n.name == "/" || n.name == "·"), "separators are not read");
     }
 }

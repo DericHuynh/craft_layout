@@ -411,6 +411,7 @@ mod listbox;
 mod markdown;
 mod menus;
 mod overlays;
+mod range_slider;
 mod resizable;
 mod scroll_area;
 mod settings;
@@ -441,6 +442,7 @@ pub use listbox::{AutoFocus, Focus, GridList, ListSection, Listbox, Marks, Optio
 pub use markdown::Markdown;
 pub use menus::*;
 pub use overlays::*;
+pub use range_slider::RangeSlider;
 pub use resizable::{Resizable, ResizablePanel};
 pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
