@@ -819,6 +819,199 @@ mod toggle_group {
 mod menu {
     use super::*;
 
+    #[test]
+    fn a_disabled_trigger_refuses_a_press_and_is_skipped_by_tab() {
+        play(Story::Menu, vec![
+            s("click:#Arg::SecondMenu", "Show neighboring controls"),
+            s("click:#Arg::Disabled", "Disable the menu trigger").check(C::aria("button \"File\" [disabled]")),
+            s("click:@File", "Pressing the unavailable trigger leaves the menu closed").check(C::expanded("File", false)).check(C::hides("@Rename")),
+            s("click:@Before the menu", "Focus the preceding control"),
+            s("key:Tab", "Tab skips the disabled trigger").check(C::focused("@Filter by")),
+        ]);
+    }
+
+    #[test]
+    fn the_screen_reader_can_dismiss_an_open_menu() {
+        play(Story::Menu, vec![
+            s("click:@File", "Open the menu").check(C::aria_tree("- button \"Dismiss\"\n- menu \"File\"\n- button \"Dismiss\""))
+                .check(C::drawn("@Dismiss", false)),
+            s("a11y-activate:@Dismiss", "Activate the hidden Dismiss control").check(C::expanded("File", false))
+                .check(C::no_aria("button \"Dismiss\"")).check(C::focused("@File")),
+        ]);
+    }
+
+    #[test]
+    fn single_selection_can_choose_by_pointer_or_keyboard() {
+        play(Story::Menu, vec![
+            s("click:single", "Use a single-selection menu"),
+            s("click:@File", "Open the menu").check(C::aria("menuitemradio \"Name\"")).check(C::checked("Name", false)),
+            s("click:@Date", "Choose Date by pointer").check(C::expanded("File", false)),
+            s("key:Down", "Reopen from the keyboard").check(C::checked("Date", true)).check(C::focused("@Date")),
+            s("key:Up", "Focus Name"),
+            s("key:Space", "Select Name and keep the menu open").check(C::aria("menuitemradio \"Name\" [checked]")).check(C::checked("Date", false))
+                .check(C::expanded("File", true)).check(C::focused("@Name")),
+            s("key:Escape", "Close without clearing the selection"),
+            s("key:Down", "Reopen on the selected radio").check(C::focused("@Name")).check(C::checked("Name", true)),
+            s("key:Down", "Focus Date"),
+            s("key:Enter", "Choose Date and close").check(C::expanded("File", false)),
+            s("key:Down", "Reopen on the new selection").check(C::focused("@Date")).check(C::checked("Date", true)),
+        ]);
+    }
+
+    #[test]
+    fn multiple_selection_keeps_pointer_and_space_changes_until_enter_or_escape() {
+        play(Story::Menu, vec![
+            s("click:multiple", "Use a multiple-selection menu"),
+            s("click:@File", "Open the menu").check(C::aria("menuitemcheckbox \"Date\"")),
+            s("click:@Size", "Check Size without closing").check(C::checked("Size", true)).check(C::expanded("File", true)),
+            s("click:@Date", "Check Date without clearing Size").check(C::checked("Date", true)).check(C::checked("Size", true)),
+            s("key:Escape", "Close the menu"),
+            s("click:@File", "Pointer entry lands on the last selected item in menu order").check(C::focused("@Size")),
+            s("key:Escape", "Close again"),
+            s("key:Down", "Keyboard entry lands on the first checked item").check(C::focused("@Date")).check(C::checked("Date", true)),
+            s("key:Up", "Focus Name"),
+            s("key:Space", "Check Name from the keyboard").check(C::checked("Name", true)).check(C::expanded("File", true)),
+            s("key:Escape", "Keep all three selections"),
+            s("key:Down", "Now Name is the first checked item").check(C::active("Name")).check(C::checked("Name", true)).check(C::checked("Date", true)).check(C::checked("Size", true)),
+            s("key:Enter", "Toggle Name and close the menu").check(C::expanded("File", false)),
+            s("key:Down", "Return to Date").check(C::checked("Name", false)).check(C::active("Date")),
+        ]);
+    }
+
+    #[test]
+    fn holding_enter_while_opening_a_selection_menu_does_not_select_an_item() {
+        play(Story::Menu, vec![
+            s("click:#Arg::SecondMenu", "Show a control immediately before File"),
+            s("click:single", "Choose single selection"),
+            s("click:@Before the menu", "Start before File"),
+            s("key:Tab", "Focus the menu trigger").check(C::focused("@File")),
+            s("key:Enter", "Open the menu").check(C::focused("@Name")),
+            s("key-repeat:Enter", "The opening key repeats while an item is focused").check(C::expanded("File", true)).check(C::checked("Name", false)),
+            s("key:Escape", "Close the single-selection menu"),
+            s("click:multiple", "Choose multiple selection"),
+            s("click:@Before the menu", "Start before File again"),
+            s("key:Tab", "Focus File"),
+            s("key:Enter", "Open the menu").check(C::focused("@Name")),
+            s("key-repeat:Enter", "A repeat also leaves the multiple-selection menu open").check(C::expanded("File", true)).check(C::checked("Name", false)),
+        ]);
+    }
+
+    #[test]
+    fn activation_respects_menu_and_item_dismissal_options() {
+        play(Story::Menu, vec![
+            s("click:Keep the menu open", "Keep the whole menu open on activation"),
+            s("click:@File", "Open the menu"),
+            s("click:@Duplicate", "Activate an item by pointer").check(C::text("#Ids::Subject", "Chosen: Duplicate")).check(C::expanded("File", true)),
+            s("key:Home", "Focus Rename"),
+            s("key:Enter", "Activate Rename with Enter and keep the menu open").check(C::text("#Ids::Subject", "Chosen: Rename")).check(C::expanded("File", true)),
+            s("key:Escape", "Close it"),
+            s("click:Keep open after Rename", "Give only Rename the override"),
+            s("click:@File", "Open the menu"),
+            s("click:@Rename", "Rename keeps it open").check(C::expanded("File", true)),
+            s("click:@Duplicate", "Duplicate retains the default and closes it").check(C::expanded("File", false)),
+        ]);
+    }
+
+    #[test]
+    fn empty_and_loading_menus_expose_the_correct_status() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Empty", "Use an empty menu with a message"),
+            s("click:@File", "Expose the empty state as an unavailable menu item")
+                .check(C::aria("menuitem \"No actions available\" [disabled]")).check(C::never_says("File", "busy")),
+            s("key:Escape", "Close the menu"),
+            s("click:#Arg::Loading", "Begin loading items"),
+            s("click:@File", "The menu is busy while its loader is shown").check(C::says("File", "busy"))
+                .check(C::aria_tree("- menu \"File\":\n  - menuitem \"Loading more…\" [disabled]\n  - menuitem \"No actions available\" [disabled]")),
+            s("key:Escape", "Close the busy menu"),
+            s("click:#Arg::Empty", "Show existing items during loading"),
+            s("click:@File", "Expected actions remain navigable while loading").check(C::says("File", "busy")).check(C::aria("menuitem \"Rename\""))
+                .check(C::aria("menuitem \"Loading more…\" [disabled]")),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_navigation_wraps_with_a_visible_focus_ring() {
+        play(Story::Menu, vec![
+            s("click:@File", "Opening by pointer focuses Rename without a ring").check(C::focused("@Rename")).check(C::ring("@Rename", false)),
+            s("key:Up", "Up wraps to Delete and shows its ring").check(C::focused("@Delete")).check(C::ring("@Delete", true)).check(C::ring("@Rename", false)),
+            s("key:Down", "Down stays within the menu and wraps to Rename").check(C::focused("@Rename")).check(C::ring("@Rename", true)),
+            s("hover:@Duplicate", "Moving the pointer changes focus without a ring").check(C::focused("@Duplicate")).check(C::ring("@Duplicate", false)),
+        ]);
+    }
+
+    #[test]
+    fn tab_leaves_the_menu_from_its_trigger_in_both_directions() {
+        play(Story::Menu, vec![
+            s("click:#Arg::SecondMenu", "Show controls on both sides of the trigger"),
+            s("click:@File", "Open the menu"),
+            s("key:End", "Focus the final action").check(C::focused("@Delete")),
+            s("key:Tab", "Tab closes the menu and reaches the next control").check(C::focused("@Filter by")).check(C::expanded("File", false)),
+            s("click:@File", "Open it again"),
+            s("key:shift-Tab", "Shift+Tab closes it and reaches the previous control").check(C::focused("@Before the menu")).check(C::expanded("File", false)),
+        ]);
+    }
+
+    #[test]
+    fn opening_a_second_menu_dismisses_the_first() {
+        play(Story::Menu, vec![
+            s("click:#Arg::SecondMenu", "Show another menu"),
+            s("click:@File", "Open File").check(C::expanded("File", true)),
+            s("click:@Filter by", "Open the other menu").check(C::expanded("File", false)).check(C::expanded("Filter by", true))
+                .check(C::hides("@Rename")).check(C::aria("menuitem \"Only unread\"")),
+        ]);
+    }
+
+    #[test]
+    fn opening_nested_submenus_preserves_their_focus_chain() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Submenu", "Show a submenu"),
+            s("click:#Arg::Nested", "Give it a second level"),
+            s("click:@File", "Open the root menu"),
+            s("key:End", "Focus the last item"),
+            s("key:Up", "Focus Sort by"),
+            s("key:Right", "Open Sort by from the keyboard").check(C::focused("@Name")),
+            s("key:End", "Go to Order"),
+            s("key:Right", "Open the deeper submenu").check(C::focused("@Ascending")).check(C::expanded("Order", true)),
+            s("key:Escape", "Escape returns focus to Order").check(C::focused("@Order")).check(C::hides("@Ascending")).check(C::expanded("Sort by", true)),
+            s("hover:@Order", "Open by hovering and keep focus on the trigger").check(C::expanded("Order", true)).check(C::focused("@Order")),
+            s("key:Right", "Enter the open submenu from the keyboard").check(C::focused("@Ascending")),
+            s("hover:@Date", "Focusing a sibling closes the deeper submenu").check(C::focused("@Date")).check(C::hides("@Ascending")),
+            s("hover:@Order", "Open the deeper submenu again").check(C::expanded("Order", true)),
+            s("hover:@Rename", "Focusing another root item closes both branches").check(C::expanded("File", true)).check(C::focused("@Rename"))
+                .check(C::hides("@Ascending")).check(C::hides("@Date")),
+            s("hover:@Sort by", "Reopen the first submenu by pointer").check(C::focused("@Sort by")),
+            s("hover:@Order", "Reopen the deeper submenu by pointer").check(C::expanded("Order", true)),
+            s("click:#Arg::Nested", "A press outside the root closes every level").check(C::hides("@Ascending")).check(C::hides("@Date")).check(C::hides("@Rename")),
+        ]);
+    }
+
+    #[test]
+    fn clicking_a_nested_trigger_keeps_the_menu_tree_open_until_an_action_is_chosen() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Submenu", "Show a submenu"),
+            s("click:#Arg::Nested", "Give it a second level"),
+            s("click:@File", "Open the root menu"),
+            s("hover:@Sort by", "Open the first submenu by pointer").check(C::expanded("Sort by", true)),
+            s("click:@Order", "Click its submenu trigger").check(C::expanded("File", true))
+                .check(C::expanded("Sort by", true)).check(C::expanded("Order", true)),
+            s("click:@Ascending", "Choose an action and close the whole menu tree").check(C::expanded("File", false))
+                .check(C::hides("@Ascending")).check(C::hides("@Date")).check(C::hides("@Rename")).check(C::focused("@File")),
+        ]);
+    }
+
+    #[test]
+    fn an_unavailable_submenu_stays_closed() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Submenu", "Show the submenu"),
+            s("click:#Arg::Skip", "Disable the submenu trigger"),
+            s("click:@File", "Open File").check(C::aria("menuitem \"Sort by\" [disabled]")),
+            s("hover:@Sort by", "Hover cannot open it").check(C::expanded("Sort by", false)).check(C::hides("@Name")),
+            s("click:@Sort by", "Nor can a pointer press").check(C::expanded("Sort by", false)),
+            s("key:End", "Go to the end"),
+            s("key:Up", "Up skips the disabled submenu").check(C::focused("@Word wrap")),
+        ]);
+    }
+
     /// Choose an item
     #[test]
     fn choose_an_item() {

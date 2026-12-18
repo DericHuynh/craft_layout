@@ -1089,6 +1089,13 @@ impl crate::input::Host for Harness {
         };
         let none = Modifiers::default();
         match input {
+            Input::A11yActivate(target) => {
+                settle();
+                let Some((Some(el), _)) = Self::find_in(&target, None) else { return Err(Self::miss(&target)); };
+                let allowed = graph::with(|g| g.accessibility().iter().any(|n| n.element == el && n.clickable && !n.disabled)).unwrap_or(false);
+                if !allowed { return Err(alloc::format!("{target:?} has no accessibility activation action")); }
+                events::click_from(el, none);
+            }
             Input::Click(target) | Input::RightClick(target) | Input::ShiftClick(target) => {
                 let button = if matches!(input, Input::RightClick(_)) { MouseButton::Right } else { MouseButton::Left };
                 let held = if matches!(input, Input::ShiftClick(_)) { Modifiers { shift: true, ..none } } else { none };

@@ -23,6 +23,8 @@ use core::fmt;
 pub enum Input<'a> {
     /// A click on the element at a target.
     Click(Target<'a>),
+    /// Activates a control through its accessibility action.
+    A11yActivate(Target<'a>),
     /// A right click on the element at a target.
     RightClick(Target<'a>),
     /// A click with Shift held, on the element at a target.
@@ -303,6 +305,7 @@ impl<'a> Input<'a> {
 ///   area; `touch-move:TARGET`, the finger held moving there;
 ///   `deactivate` and `activate`,
 ///   the window; `blur`, focus leaving the app;
+/// - `a11y-activate:TARGET`, activation through the accessibility tree;
 /// - a drag between targets: `drag:FROM -> TO`, `TO @top` or `TO @bottom`
 ///   for its edge, `long-press-drag:FROM -> TO` by a finger, `drag-hold:FROM -> TO`
 ///   held until `release`; files dropped on one: `drop-on:PATH|PATH -> TO`;
@@ -320,6 +323,7 @@ impl<'a> Input<'a> {
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
         Ok(match verb {
             "click" => Input::Click(target(rest)),
+            "a11y-activate" => Input::A11yActivate(target(rest)),
             "right-click" => Input::RightClick(target(rest)),
             "shift-click" => Input::ShiftClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
@@ -510,6 +514,7 @@ impl fmt::Display for Input<'_> {
                 f.write_str("click:")?;
                 target(f, at)
             }
+            Input::A11yActivate(at) => { f.write_str("a11y-activate:")?; target(f, at) }
             Input::RightClick(at) => {
                 f.write_str("right-click:")?;
                 target(f, at)
@@ -634,7 +639,7 @@ mod tests {
 
     #[test]
     fn inputs_read_and_write_their_text_form() {
-        for text in ["press:Save", "touch-hold:Save", "key-composing:a", "contact:20,20", "touch-move:Save", "lift-near:Save", "cancel", "key-repeat:Down", "deactivate", "activate", "blur", "click:#Page::Tasks", "hover:Save", "click:12,30", "key:shift-Tab", "key:F2", "key:ctrl-s", "type:Hello", "scroll:#Ids::List:400", "wait:250", "resize:800x600", "right-click:5,6"] {
+        for text in ["press:Save", "touch-hold:Save", "key-composing:a", "contact:20,20", "touch-move:Save", "lift-near:Save", "cancel", "key-repeat:Down", "deactivate", "activate", "blur", "a11y-activate:@Dismiss", "click:#Page::Tasks", "hover:Save", "click:12,30", "key:shift-Tab", "key:F2", "key:ctrl-s", "type:Hello", "scroll:#Ids::List:400", "wait:250", "resize:800x600", "right-click:5,6"] {
             let input = Input::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
             assert_eq!(input.to_string(), text, "{input:?}");
         }

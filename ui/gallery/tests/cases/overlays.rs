@@ -554,6 +554,15 @@ mod sheet {
 mod context_menu {
     use super::*;
 
+    #[test]
+    fn a_secondary_press_closes_the_context_menu_only_from_outside() {
+        play(Story::ContextMenu, vec![
+            s("right-click:@Right-click this card", "Open the context menu").check(C::shows("@Rename")),
+            s("right-click:@Rename", "Right-clicking inside keeps it open").check(C::shows("@Rename")),
+            s("right-click:#Arg::Mac", "Right-clicking outside lets the context menu dismiss").check(C::hides("@Rename")),
+        ]);
+    }
+
     /// Right-click and choose
     #[test]
     fn right_click_and_choose() {

@@ -735,7 +735,7 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     // An overlay with a dismiss handler closes when a primary press is
     // outside it (React Aria's `useInteractOutside`: a right or middle
     // press is not an interaction with the page).
-    if button == MouseButton::Left { dismiss_outside(hit); }
+    if matches!(button, MouseButton::Left | MouseButton::Right) { dismiss_outside(hit, button); }
     let Some(hit) = graph::with(|graph| graph.hit(x, y)).flatten() else { return };
     let path = graph::with(|graph| graph.path(hit)).unwrap_or_default();
     // Focus the nearest focusable element.
@@ -1041,7 +1041,7 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
     }
 }
 
-fn dismiss_outside(hit: Option<El>) {
+fn dismiss_outside(hit: Option<El>, button: MouseButton) {
     let called = call_dismiss(|| {
         graph::with(|graph| {
             // The topmost overlay is the most recently opened one that shows;
@@ -1050,6 +1050,20 @@ fn dismiss_outside(hit: Option<El>) {
             let mut layers = graph.dismissable();
             let count = layers.len();
             let (el, dismiss) = layers.pop()?;
+            let menu = |el| graph.data(el)?.extra()?.semantics.as_deref()?.declared.menu_dismissal;
+            if let Some(kind) = menu(el) {
+                if hit.is_some_and(|hit| graph.scope_contains(el, hit)) { return None; }
+                let mut context = kind == crate::a11y::MenuDismissal::Context;
+                let mut close = dismiss;
+                for (parent, dismiss) in layers.into_iter().rev() {
+                    let Some(kind) = menu(parent) else { continue; };
+                    if !graph.scope_contains(parent, el) { continue; }
+                    context |= kind == crate::a11y::MenuDismissal::Context;
+                    if !hit.is_some_and(|hit| graph.scope_contains(parent, hit)) { close = dismiss; }
+                }
+                return (button == MouseButton::Left || context).then_some(close);
+            }
+            if button != MouseButton::Left { return None; }
             let inside = hit.is_some_and(|hit| graph.contains(el, hit));
             crate::routing::dismisses(count, inside).then_some(dismiss)
         })

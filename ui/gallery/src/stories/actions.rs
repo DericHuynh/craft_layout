@@ -234,6 +234,7 @@ pub(super) const MENU: Spec = Spec {
 };
 
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::rx::collection::Mode;
     let destructive = cx.input(true);
     let icons = cx.input(true);
     let submenu = cx.input(false);
@@ -241,9 +242,13 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<M>);
     let wrap = cx.input(false);
     let by_date = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl]);
-    let canvas = rx::column().gap_3().items_start()
-        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl)| {
+    let (disabled, nested, skip, second, empty, loading) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let (selection, closing) = (cx.input(0u8), cx.input(0u8));
+    let radio = cx.input(None::<usize>);
+    let checks = cx.input([false; 3]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl], cx[nested], cx[skip], cx[empty], cx[selection], cx[closing]);
+    let menus = rx::row().gap_3().items_start()
+        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl, nested, skip, empty, selection, closing)| {
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
                 let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
@@ -251,20 +256,41 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             };
             let delete = item(M::DeleteIt, IconName::Trash);
             let delete = if destructive { delete.destructive() } else { delete };
-            super::directed(rtl, DropdownMenu::new().trigger(Button::new(M::FileMenu).outline())
+            super::directed(rtl, DropdownMenu::new().disabled(move |cx| cx[disabled]).trigger(Button::new(M::FileMenu).outline())
                 .menu(move |menu| {
-                    let menu = menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy));
+                    let mut menu = menu.loading(move |cx| cx[loading]);
+                    if empty { return menu.empty(M::NoMenuItems); }
+                    if selection > 0 {
+                        menu = menu.selection_mode(if selection == 1 { Mode::Single } else { Mode::Multiple });
+                        for (i, text) in [M::SortName, M::SortDate, M::MenuOrderSize].into_iter().enumerate() {
+                            menu = if selection == 1 {
+                                menu.radio_item(text, move |cx| cx[radio] == Some(i), move |cx| cx[radio] = Some(i))
+                            } else {
+                                menu.check_item(text, move |cx| cx[checks][i], move |cx| cx[checks][i] = !cx[checks][i])
+                            };
+                        }
+                        return menu;
+                    }
+                    if closing == 1 { menu = menu.close_on_select(false); }
+                    let rename = item(M::RenameIt, IconName::Pencil);
+                    let rename = if closing == 2 { rename.close_on_select(false) } else { rename };
+                    menu = menu.entry(rename).entry(item(M::DuplicateIt, IconName::Copy));
                     let menu = if submenu {
-                        menu.separator()
-                            .check_item(M::WordWrap, move |cx| cx[wrap], move |cx| { let on = !cx[wrap]; cx[wrap] = on; })
-                            .submenu(M::SortBy, move |sort| sort
-                                .radio_item(M::SortName, move |cx| !cx[by_date], move |cx| cx[by_date] = false)
-                                .radio_item(M::SortDate, move |cx| cx[by_date], move |cx| cx[by_date] = true))
+                        let options = move |sort| sort_options(sort, by_date.within(), nested);
+                        let menu = menu.separator()
+                            .check_item(M::WordWrap, move |cx| cx[wrap], move |cx| { let on = !cx[wrap]; cx[wrap] = on; });
+                        if skip { menu.disabled_submenu(M::SortBy, options) } else { menu.submenu(M::SortBy, options) }
                     } else { menu };
                     menu.separator().entry(delete)
                 })
                 .into())
         }))
+        .child(rx::show(move |cx| cx[second]).then(|_| {
+            DropdownMenu::new().trigger(Button::new(M::FilterBy).outline()).menu(|menu| menu.item(M::OnlyUnread, |_| {})).into()
+        }));
+    let canvas = rx::column().gap_3().items_start()
+        .child(rx::show(move |cx| cx[second]).then(|_| Button::new(M::BeforeMenu).outline().into()))
+        .child(menus)
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match &cx[chosen] {
             Some(m) => M::Chosen(craft_ui::strings::text(m)),
             None => M::NothingChosen,
@@ -275,19 +301,50 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))))
         .into();
     let code = cx.derive(move |cx| {
+        let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
+        let loading = if cx[loading] { "\n        .loading(|_| true)" } else { "" };
+        let trigger = format!("DropdownMenu::new(){disabled}\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu{loading}");
+        if cx[empty] {
+            return super::directed_code(cx[rtl], format!("{trigger}\n        .empty(\"No actions available\"))"));
+        }
+        if cx[selection] != 0 {
+            let (mode, method) = if cx[selection] == 1 { ("Single", "radio_item") } else { ("Multiple", "check_item") };
+            return super::directed_code(cx[rtl], format!(
+                "{trigger}\n        .selection_mode(Mode::{mode})\n        .{method}(\"Name\", |cx| .., |cx| ..)\n        .{method}(\"Date\", |cx| .., |cx| ..)\n        .{method}(\"Size\", |cx| .., |cx| ..))",
+            ));
+        }
         let icon = |name: &str| if cx[icons] { format!(".icon(IconName::{name})") } else { String::new() };
         let more = if cx[submenu] {
-            "\n        .separator()\n        .check_item(\"Word wrap\", |cx| cx[wrap], |cx| ..)\n        .submenu(\"Sort by\", |sort| sort\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| ..)\n            .radio_item(\"Date\", |cx| cx[by_date], |cx| ..))"
-        } else { "" };
+            let method = if cx[skip] { "disabled_submenu" } else { "submenu" };
+            let nested = if cx[nested] { "\n            .submenu(\"Order\", |order| order.item(\"Ascending\", |cx| ..).item(\"Descending\", |cx| ..))" } else { "" };
+            format!("\n        .separator()\n        .check_item(\"Word wrap\", |cx| cx[wrap], |cx| ..)\n        .{method}(\"Sort by\", |sort| sort\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| ..)\n            .radio_item(\"Date\", |cx| cx[by_date], |cx| ..){nested})")
+        } else { String::new() };
+        let keep_menu = if cx[closing] == 1 { "\n        .close_on_select(false)" } else { "" };
+        let keep_rename = if cx[closing] == 2 { ".close_on_select(false)" } else { "" };
         super::directed_code(cx[rtl], format!(
-            "DropdownMenu::new()\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\"){})\n        .entry(MenuItem::new(\"Duplicate\"){}){}\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))",
-            icon("Pencil"), icon("Copy"), more, icon("Trash"), if cx[destructive] { ".destructive()" } else { "" },
+            "{trigger}{keep_menu}\n        .entry(MenuItem::new(\"Rename\"){}{keep_rename})\n        .entry(MenuItem::new(\"Duplicate\"){}){more}\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))",
+            icon("Pencil"), icon("Copy"), icon("Trash"), if cx[destructive] { ".destructive()" } else { "" },
         ))
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
+        bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),
+        bool_arg(second, Arg::SecondMenu), bool_arg(empty, Arg::Empty), bool_arg(loading, Arg::Loading),
+        choice(selection, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
+        choice(closing, Arg::Closing, &[M::MenuClose, M::MenuKeepOpen, M::MenuKeepRenameOpen]),
     ] }
+}
+
+fn sort_options<'b>(menu: PopupMenu<'b>, by_date: rx::Input<'b, bool>, nested: bool) -> PopupMenu<'b> {
+    let menu = menu
+        .radio_item(M::SortName, move |cx| !cx[by_date], move |cx| cx[by_date] = false)
+        .radio_item(M::SortDate, move |cx| cx[by_date], move |cx| cx[by_date] = true);
+    if nested {
+        menu.submenu(M::MenuOrder, |order| order.item(M::MenuAscending, |_| {}).item(M::MenuDescending, |_| {}))
+    } else {
+        menu
+    }
 }
 
 pub(super) const TOGGLE: Spec = Spec {

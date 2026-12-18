@@ -310,6 +310,17 @@ pub enum StoryMsg {
     #[text("Menu")] MenuStory,
     #[text("Actions that open from a button: icons, and a destructive one set apart in red.")] MenuAbout,
     #[text("File")] FileMenu,
+    #[text("Before the menu")] BeforeMenu,
+    #[text("nested submenu")] ArgNested,
+    #[text("second menu")] ArgSecondMenu,
+    #[text("No actions available")] NoMenuItems,
+    #[text("Size")] MenuOrderSize,
+    #[text("Order")] MenuOrder,
+    #[text("Ascending")] MenuAscending,
+    #[text("Descending")] MenuDescending,
+    #[text("Close the menu")] MenuClose,
+    #[text("Keep the menu open")] MenuKeepOpen,
+    #[text("Keep open after Rename")] MenuKeepRenameOpen,
     #[text("Rename")] RenameIt,
     #[text("Duplicate")] DuplicateIt,
     #[text("Delete")] DeleteIt,
@@ -901,7 +912,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu }
 
 impl Names<kind::Id> for Arg {}
 
@@ -920,7 +931,7 @@ impl Arg {
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
             Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Language => M::ArgLanguage, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
-            Arg::ClosePartial => M::ArgClosePartial, Arg::CloseOnSelect => M::ArgCloseOnSelect, Arg::TabAvailability => M::ArgTabAvailability, Arg::Panels => M::ArgPanels, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
+            Arg::ClosePartial => M::ArgClosePartial, Arg::CloseOnSelect => M::ArgCloseOnSelect, Arg::TabAvailability => M::ArgTabAvailability, Arg::Panels => M::ArgPanels, Arg::Nested => M::ArgNested, Arg::SecondMenu => M::ArgSecondMenu, Arg::Cut => M::ArgCut, Arg::Wrap => M::ArgWrap, Arg::TabTypes => M::ArgTabTypes, Arg::Rows => M::ArgRows, Arg::Scale => M::ArgScale,
             Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
             Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
             Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,

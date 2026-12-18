@@ -423,6 +423,17 @@ pub struct Declared {
     /// An anchored overlay that closes (is dismissed) when a scroll moves
     /// what it is anchored to (a tooltip, a popover).
     pub closes_on_scroll: bool,
+    /// An overlay that belongs to a menu tree and dismisses its open branches together.
+    pub menu_dismissal: Option<MenuDismissal>,
+}
+
+/// How a menu tree handles presses outside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuDismissal {
+    /// A menu opened by a button, or its submenu.
+    Menu,
+    /// A context menu also closes when a secondary press is outside it.
+    Context,
 }
 
 /// Which way a column's rows are sorted (`aria-sort`).

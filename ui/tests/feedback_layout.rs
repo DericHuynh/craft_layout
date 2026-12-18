@@ -31,7 +31,7 @@ fn row36_a_long_submenu_at_the_bottom_right_corner_stays_usable() {
             .into()
     });
     app.click("File");
-    let menu = app.bounds(Role::Menu.labeled(""));
+    let menu = app.bounds(Role::Menu.labeled("File"));
     assert!(menu.bottom() <= 400.0 && menu.right() <= 600.0, "the menu fits the corner: {menu:?}");
     app.press(Key::End);
     let recent = app.accessibility().into_iter().find(|n| n.focused).expect("a focused item");
@@ -239,7 +239,7 @@ fn row38_a_world_anchored_label_under_a_screen_space_menu() {
     let at1 = app.bounds(Ids::Label);
     assert!((at1.x + at1.width / 2.0 - project(0.3).0).abs() < 1.0, "it follows the camera: {at1:?}");
     app.click(Ids::Popup);
-    let over = app.bounds(Role::Menu.labeled(""));
+    let over = app.bounds(Role::Menu.labeled("View"));
     let (x, y) = (at1.x + at1.width / 2.0, at1.y + at1.height / 2.0);
     assert!(over.x <= x && x <= over.right() && over.y <= y && y <= over.bottom(), "the menu covers the label: {over:?} over {at1:?}");
     app.click((x, y));
