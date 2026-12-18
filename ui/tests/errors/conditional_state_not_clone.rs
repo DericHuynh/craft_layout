@@ -1,8 +1,8 @@
-use craft_ui::prelude::view;
+use craft_ui::prelude::ViewState;
 
 struct Unique;
 
-#[view]
+#[derive(ViewState)]
 struct State(Unique);
 
 fn require_clone<T: Clone>(_: T) {}

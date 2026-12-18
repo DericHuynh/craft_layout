@@ -1,9 +1,11 @@
 # Scoped backing representation: follow-up experiments
 
-These standalone Rust 2024 probes are **research, not part of the UI API**.
-Run `sh check.sh` from this directory to reproduce the positive and negative
-cases. The conditional Clone/Copy implementation in `#[view]` is independent
-of the representation experiments.
+**Archived experiment.** Craft uses explicit scope lifetimes on ordinary Rust
+structs and impls. See the [current guide](../../../ui/SCOPED_VIEWS.md).
+The optional `ViewState` derive only supplies trait implementations. The
+`#[view]` attribute converts function and method results to views.
+
+Run `sh check.sh` from this directory to reproduce the Rust 2024 probes.
 
 ## Starting point
 
@@ -69,21 +71,9 @@ A universal backing representation could carry an explicit
 identity but changes struct literals and patterns, even if it costs no
 runtime bytes. It is not a transparent migration.
 
-## Recommended direction
+## Decision
 
-1. Keep the conditional field-trait implementation on nominal structs.
-2. Explore output projections for function/closure return types, which
-   do not require changing the identity of a state struct.
-3. For nested view states, prefer a nominal representation when the
-   scope and parameter mapping are known. One avenue is a namespaced
-   companion macro exported alongside each attributed state; the ordinary
-   type and macro namespaces allow this without a new user attribute.
-   Raw Rust aliases cannot automatically publish that metadata.
-4. If a generic backing representation is used, limit it to cases with
-   sufficient evidence to retain nominal semantics. A fully general
-   fallback continues to need an explicit scope marker (or opt-in to
-   marker-bearing state).
-
-Do not enable the backing rewrite globally on the strength of these
-standalone probes. It needs integration tests in the actual framework,
-including type identity, trait coherence, remounts and scope-escape failures.
+Keep state as ordinary Rust types. Naming the scope lifetime keeps the
+original type parameters visible to the compiler and preserves tuple
+constructors, patterns, and field variance. None of these representation
+experiments are needed by the UI runtime or its macros.

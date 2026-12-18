@@ -9,30 +9,28 @@ enum Ids { Address(u8), ToggleBilling, Reset, Submit, Status }
 mod address {
     use super::*;
 
-    #[view]
-    pub struct AddressForm {
+    #[derive(Clone, Copy)]
+    pub struct AddressForm<'b> {
         id: u8,
-        address: Input<String>,
-        pub valid: Derived<bool>,
+        address: Input<'b, String>,
+        pub valid: Derived<'b, bool>,
     }
 
-    #[view]
-    impl AddressForm {
-        pub fn new(cx: &mut Ui, id: u8) -> Self {
+    impl<'b> AddressForm<'b> {
+        pub fn new(cx: &mut Ui<'b>, id: u8) -> Self {
             let address = cx.input(String::new());
             let valid = cx.derive(move |cx| !cx[address].trim().is_empty());
             Self { id, address, valid }
         }
 
-        pub fn clear(self, cx: &mut Ui) {
+        pub fn clear(self, cx: &mut Ui<'b>) {
             cx[self.address].clear();
         }
 
     }
 
-    #[view]
-    impl Component for AddressForm {
-        fn view(self, _cx: &mut Ui) -> impl IntoView {
+    impl<'b> Component<'b> for AddressForm<'b> {
+        fn view(self, _cx: &mut Ui<'b>) -> impl IntoView<'b> {
             TextInput::new(self.address)
                 .id(Ids::Address(self.id))
                 .label(Text::untranslated(if self.id == 0 { "Shipping address" } else { "Billing address" }))
@@ -42,17 +40,16 @@ mod address {
 
 use address::AddressForm;
 
-#[view]
-struct Checkout {
-    shipping: AddressForm<'_>,
-    billing: AddressForm<'_>,
-    billing_open: Input<bool>,
-    submitted: Input<bool>,
+#[derive(Clone, Copy)]
+struct Checkout<'b> {
+    shipping: AddressForm<'b>,
+    billing: AddressForm<'b>,
+    billing_open: Input<'b, bool>,
+    submitted: Input<'b, bool>,
 }
 
-#[view]
-impl Checkout {
-    fn new(cx: &mut Ui) -> Self {
+impl<'b> Checkout<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
         Self {
             shipping: AddressForm::new(cx, 0),
             billing: AddressForm::new(cx, 1),
@@ -63,9 +60,8 @@ impl Checkout {
 
 }
 
-#[view]
-impl Component for Checkout {
-    fn view(self, _cx: &mut Ui) -> impl IntoView {
+impl<'b> Component<'b> for Checkout<'b> {
+    fn view(self, _cx: &mut Ui<'b>) -> impl IntoView<'b> {
         column().gap_4().p_4()
             .child(self.shipping)
             .child(Button::new(Text::untranslated("Toggle billing")).id(Ids::ToggleBilling)
@@ -89,8 +85,7 @@ impl Component for Checkout {
     }
 }
 
-#[view]
-fn app(cx: &mut Ui) -> View {
+fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     Checkout::new(cx).into()
 }
 

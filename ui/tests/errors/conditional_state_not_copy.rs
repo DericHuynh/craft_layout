@@ -1,9 +1,9 @@
-use craft_ui::prelude::view;
+use craft_ui::prelude::ViewState;
 
 #[derive(Clone)]
 struct Owned(String);
 
-#[view]
+#[derive(ViewState)]
 struct State { owned: Owned }
 
 fn require_copy<T: Copy>(_: T) {}

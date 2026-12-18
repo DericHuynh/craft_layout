@@ -11,12 +11,11 @@ fn card() -> StyleRefinement {
     style().p_4().gap_1().rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).bg(ColorToken::Card)
 }
 
-#[view]
-impl Store {
+impl<'b> Store<'b> {
     #[view]
-    pub(super) fn dashboard(self, cx: &mut Ui) {
+    pub(super) fn dashboard(self, cx: &mut Ui<'b>) {
         // Counts over all issues: each a derived value.
-        let count = |cx: &mut Ui, keep: fn(&crate::model::Issue, u32) -> bool| {
+        let count = |cx: &mut Ui<'b>, keep: fn(&crate::model::Issue, u32) -> bool| {
             let me = self.me;
             cx.derive(move |cx| cx.iter(self.issues).filter(|(_, i)| keep(i, me)).count())
         };
@@ -24,7 +23,7 @@ impl Store {
         let doing = count(cx, |i, _| i.status == Status::InProgress);
         let done = count(cx, |i, _| i.status == Status::Done);
         let unassigned = count(cx, |i, _| i.assignee.is_none() && i.status != Status::Done);
-        let stat = move |n: u8, title: &'static str, value: Derived<'_, usize>| {
+        let stat = move |n: u8, title: &'static str, value: Derived<'b, usize>| {
             column()
                 .style(card())
                 .id(Ids::Stat(n))

@@ -11,8 +11,7 @@ use std::rc::Rc;
 #[name(Id)]
 enum Ids { Toggle, A, B, C, D }
 
-#[view]
-fn pair(first: Ids, second: Ids) -> Element {
+fn pair<'b>(first: Ids, second: Ids) -> Element<'b> {
     row().gap(Axes::BOTH, SpaceToken::Md)
         .child(div().w(px(20.0)).h(px(10.0)).id(first))
         .child(div().w(px(20.0)).h(px(10.0)).id(second))

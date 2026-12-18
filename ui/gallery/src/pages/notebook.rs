@@ -156,13 +156,13 @@ impl Counts {
 }
 
 #[view]
-pub fn page(cx: &mut rx::Ui) {
-    let nb: Cells<'_> = cx.model(starter());
-    let notes: Notes<'_> = cx.keyed();
+pub fn page<'b>(cx: &mut rx::Ui<'b>) {
+    let nb: Cells<'b> = cx.model(starter());
+    let notes: Notes<'b> = cx.keyed();
     starter_notes(cx, notes);
     // Read whole values instead of fields: the inspector's switch.
     let whole = cx.input(false);
-    let counts: &'_ Counts = cx.alloc(Counts(Default::default()));
+    let counts: &'b Counts = cx.alloc(Counts(Default::default()));
     sync_loop(cx, nb);
     // Edits are unsaved until the next sync: any change to the notes counts
     // (this rule reads them all, as a sync does).
@@ -171,12 +171,12 @@ pub fn page(cx: &mut rx::Ui) {
     NotebookView { nb, notes, whole, counts }
 }
 
-#[view]
-struct NotebookView {
-    nb: Cells<'_>,
-    notes: Notes<'_>,
-    whole: rx::Input<bool>,
-    counts: &Counts,
+#[derive(Clone, Copy)]
+struct NotebookView<'b> {
+    nb: Cells<'b>,
+    notes: Notes<'b>,
+    whole: rx::Input<'b, bool>,
+    counts: &'b Counts,
 }
 
 /// Reads `field` of the notebook: through its own handle, or (`whole`)
@@ -201,9 +201,8 @@ fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: Cells<'b>) {
     });
 }
 
-#[view]
-impl Component for NotebookView {
-    fn view(self, cx: &mut rx::Ui) -> impl IntoView {
+impl<'b> Component<'b> for NotebookView<'b> {
+    fn view(self, cx: &mut rx::Ui<'b>) -> impl IntoView<'b> {
         use crate::ui::rx::{caption, card, card_title, heading};
         rx::div()
             .gap_6()
@@ -225,9 +224,8 @@ impl Component for NotebookView {
 
 }
 
-#[view]
-impl NotebookView {
-    #[view]
+impl<'b> NotebookView<'b> {
+    #[view('b)]
     fn toolbar(self) {
         let Self { nb, whole, counts, .. } = self;
         use rx::components::{Button, Separator, Toggle, Toolbar};
@@ -248,14 +246,14 @@ impl NotebookView {
             .child(Button::new(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
     }
 
-    #[view]
+    #[view('b)]
     fn sidebar(self) {
         let Self { nb, notes, whole, counts } = self;
         use rx::components::Button;
         use rx::components::TextInput;
         // The ids the search keeps. With no search it reads the ids alone, so
         // an edit to a note does not run it; a search reads what it matches.
-        let shown = move |cx: &rx::Ctx| -> Vec<u32> {
+        let shown = move |cx: &rx::Ctx<'b>| -> Vec<u32> {
             counts.bump(0);
             let query = read!(cx, nb, whole, view.search).to_lowercase();
             if query.is_empty() && !cx[whole] { return cx.keys(notes).copied().collect(); }
@@ -296,7 +294,7 @@ impl NotebookView {
             })))
     }
 
-    #[view]
+    #[view('b)]
     fn editor(self) {
         let Self { nb, notes, whole, counts } = self;
         use rx::components::TextInput;
@@ -323,11 +321,11 @@ impl NotebookView {
         rx::div().p_4().gap_3().min_w_0().child(open)
     }
 
-    #[view]
+    #[view('b)]
     fn status(self) {
         let Self { nb, notes, whole, counts } = self;
         use rx::components::StatusBar;
-        let sync = move |cx: &rx::Ctx| {
+        let sync = move |cx: &rx::Ctx<'b>| {
             counts.bump(3);
             (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online), read!(cx, nb, whole, editor.spellcheck))
         };
@@ -351,7 +349,7 @@ impl NotebookView {
         rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar)
     }
 
-    #[view]
+    #[view('b)]
     fn settings(self) {
         let Self { nb, .. } = self;
         use rx::components::{Dialog, Slider, Switch};
@@ -365,8 +363,7 @@ impl NotebookView {
 
 /// The run counts, refreshed twice a second (reading counters is not a
 /// change the panels hear).
-#[view]
-fn inspector(cx: &mut rx::Ui, counts: &'_ Counts) -> rx::Element {
+fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::components::Button;
     let tick = cx.input(0u32);
     fn refresh<'b>(cx: &mut rx::Ui<'b>, tick: rx::Input<'b, u32>) {

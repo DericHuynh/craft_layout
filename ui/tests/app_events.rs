@@ -20,8 +20,7 @@ impl Names<kind::Id> for Ids {}
 
 type Log = Rc<RefCell<Vec<&'static str>>>;
 
-#[view]
-fn button(id: Ids, emit: impl Fn(&mut Ui) + '_) -> Element {
+fn button<'b>(id: Ids, emit: impl Fn(&mut Ui<'b>) + 'b) -> Element<'b> {
     div().id(id).size(Axes::BOTH, px(20.0)).on(Click, move |cx, _| emit(cx))
 }
 

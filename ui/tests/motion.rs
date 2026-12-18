@@ -77,7 +77,7 @@ fn page(dialog: impl for<'b> FnOnce(Input<'b, bool>) -> View<'b> + 'static) -> P
 }
 
 #[view]
-fn dialog(open: Input<bool>, entrance: DialogEntrance) {
+fn dialog<'b>(open: Input<'b, bool>, entrance: DialogEntrance) {
     Dialog::new(open).id(Ids::Dialog).title(Text::untranslated("Entrance")).entrance(entrance).content(|_| column().child(Text::untranslated("body")).into())
 }
 

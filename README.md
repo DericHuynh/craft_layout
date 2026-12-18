@@ -23,11 +23,11 @@ repository's git history.
 
 ## Try a UI
 
-Use `#[view]` on functions, scoped state structs and impl blocks to infer
-the scope lifetime. Eligible state gets Clone and Copy automatically, and
-can be passed into child scopes. A `#[view] impl Component for State` gives
-a value a default presentation so it can be used directly as a child.
-Its constructor can expose typed signals and methods to its parent.
+Use ordinary Rust structs and impls for scoped state. A method can return
+a concrete builder like `Button<'b>` or `Element<'b>`. For a common
+`View<'b>` result, the optional `#[view]` attribute converts each branch.
+Implement `Component<'b>` to pass a struct directly as a child. Its
+constructor can expose typed signals and methods to the parent.
 
 ```rust
 use craft_ui::prelude::*;

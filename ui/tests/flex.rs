@@ -25,8 +25,7 @@ fn close(actual: [f32; 2], expected: [f32; 2], why: &str) {
 
 /// A content-sized item `content` wide that may shrink past its content
 /// (`min_w_0`; by default an item stops at content that cannot give way).
-#[view]
-fn item(id: Ids, content: f32) -> Element {
+fn item<'b>(id: Ids, content: f32) -> Element<'b> {
     column().id(id).h(px(10.0)).min_w_0().child(column().w(px(content)).h(px(10.0)).flex_shrink_0())
 }
 

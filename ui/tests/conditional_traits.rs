@@ -9,46 +9,41 @@ struct Title(String);
 struct Unique(u32);
 type ModeAlias = Mode;
 
-#[view]
-struct CopyState { mode: ModeAlias, signal: Input<Unique> }
-#[view]
+#[derive(ViewState)]
+struct CopyState<'b> { mode: ModeAlias, signal: Input<'b, Unique> }
+#[derive(ViewState)]
 struct CloneState(Title, Mode);
-#[view]
+#[derive(ViewState)]
 struct UniqueState { value: Unique }
-#[view]
+#[derive(ViewState)]
 struct Generic<T>(T, Mode);
-#[view]
+#[derive(ViewState)]
 struct NestedCopy<'a> { state: CopyState<'a>, mode: Mode }
-#[view]
+#[derive(ViewState)]
 struct Unit;
 
-#[view]
+#[derive(ViewState)]
 struct Configured {
     #[cfg(any())]
     missing: NotDefined,
     #[cfg(not(any()))]
     mode: Mode,
 }
-#[view]
+#[derive(ViewState)]
 struct ConfiguredTuple(#[cfg(any())] NotDefined, Mode, #[cfg(not(any()))] Title);
 
-#[view]
 #[derive(Clone)]
 struct Explicit { title: Title }
-#[view]
 #[cfg_attr(not(any()), derive(Clone))]
 struct ExplicitConditional { title: Title }
 
-#[view(no_derive)]
 struct CustomDrop(Unique);
 impl Drop for CustomDrop { fn drop(&mut self) {} }
 
-#[view]
 struct Recursive { children: Vec<Recursive> }
-#[view]
 #[derive(Clone)]
 struct RecursiveClone { children: Vec<RecursiveClone>, title: Title }
-#[view]
+#[derive(ViewState)]
 struct RecursivePointer { next: *const RecursivePointer }
 
 fn copy<T: Copy>(x: T) -> T { x }

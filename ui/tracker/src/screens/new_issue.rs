@@ -7,10 +7,9 @@ use craft_ui::rx::components::{Button, Dialog, Field, Select, Toasts};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 
-#[view]
-impl Store {
+impl<'b> Store<'b> {
     #[view]
-    pub(crate) fn new_issue(self, cx: &mut Ui, open: Input<bool>, toasts: &'_ Toasts) {
+    pub(crate) fn new_issue(self, cx: &mut Ui<'b>, open: Input<'b, bool>, toasts: &'b Toasts<'b>) {
         let title = cx.input(String::new());
         let project = cx.input(None::<u32>);
         Dialog::new(open)

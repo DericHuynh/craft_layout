@@ -36,7 +36,7 @@ fn row17_mute_and_its_indicator_without_an_event_type() {
 
 /// A row component: what it shows, and what its button does, both given.
 #[view]
-fn task_row(id: u32, title: &str, action: &'static str, act: impl Fn(&mut Ui) + '_, key: Ids) {
+fn task_row<'b>(id: u32, title: &str, action: &'static str, act: impl Fn(&mut Ui<'b>) + 'b, key: Ids) {
     rx::row().id(Ids::Row(id)).gap_2().child(label(Text::data(title))).child(Button::new(Text::data(action)).id(key).on_click(act))
 }
 

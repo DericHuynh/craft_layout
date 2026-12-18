@@ -15,8 +15,7 @@ impl EnvKey for Density {
     fn default() -> u8 { 1 }
 }
 
-#[view]
-fn shown(id: Ids) -> Element { text(|cx| Text::data(format!("{}", env::get(cx, Density)))).id(id) }
+fn shown<'b>(id: Ids) -> Element<'b> { text(|cx| Text::data(format!("{}", env::get(cx, Density)))).id(id) }
 
 #[test]
 fn a_key_reads_its_default_the_windows_value_and_the_nearest_provided() {

@@ -9,8 +9,8 @@ error[E0277]: the trait bound `State: Clone` is not satisfied
 note: required for `State` to implement `Clone`
   --> tests/errors/conditional_state_not_clone.rs:6:8
    |
- 5 | #[view]
-   | ------- type parameter would need to implement `Clone`
+ 5 | #[derive(ViewState)]
+   |          --------- type parameter would need to implement `Clone`
  6 | struct State(Unique);
    |        ^^^^^
 note: required by a bound in `require_clone`

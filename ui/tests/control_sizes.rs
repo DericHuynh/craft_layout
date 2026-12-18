@@ -17,8 +17,7 @@ const SIZES: [Size; 4] = [Size::XSmall, Size::Small, Size::Medium, Size::Large];
 fn t(s: &'static str) -> Text { Text::untranslated(s) }
 
 /// A box around a control that adds nothing of its own, measured by id.
-#[view]
-fn measured(id: C, control: impl IntoView) -> rx::Element { rx::div().flex_none().id(id).child(control.into_view()) }
+fn measured<'b>(id: C, control: impl IntoView<'b>) -> rx::Element<'b> { rx::div().flex_none().id(id).child(control.into_view()) }
 
 /// Every control, unsized: they take the subtree's size.
 #[view]

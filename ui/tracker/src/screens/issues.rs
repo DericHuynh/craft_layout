@@ -19,10 +19,9 @@ impl core::fmt::Display for SortBy {
     }
 }
 
-#[view]
-impl Store {
+impl<'b> Store<'b> {
     #[view]
-    pub(super) fn issues_page<'p: '_>(self, cx: &mut Ui, toasts: &'p Toasts<'p>) {
+    pub(super) fn issues_page<'p: 'b>(self, cx: &mut Ui<'b>, toasts: &'p Toasts<'p>) {
         let query = cx.input(String::new());
         let status = cx.input(None::<Status>);
         let assignee = cx.input(None::<u32>);

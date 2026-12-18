@@ -209,15 +209,14 @@ const PANELS: [M; 3] = [M::CanvasPanel, M::LayersPanel, M::InspectorPanel];
 const SCOPES: [M; 3] = [M::ShapeScopes, M::RowScopes, M::InspectorScopes];
 
 /// What every part of the editor shares.
-#[view]
-struct Env {
-    doc: DocCells<Doc, rx::Brand>,
-    shapes: Shapes<'_>,
+struct Env<'b> {
+    doc: DocCells<Doc, rx::Brand<'b>>,
+    shapes: Shapes<'b>,
     /// Read whole entries instead of fields: the counter's switch.
-    whole: rx::Input<bool>,
+    whole: rx::Input<'b, bool>,
     /// The selection, read per shape: a new selection runs the old and
     /// the new shape's rules alone.
-    selected: rx::Which<u32>,
+    selected: rx::Which<'b, u32>,
     /// The drag in progress.
     drag: Cell<Option<Drag>>,
     undo: RefCell<Vec<Snapshot>>,
@@ -244,8 +243,7 @@ fn shape(kind: Kind, name: M, x: f32, y: f32, w: f32, h: f32, fill: u32, parent:
     Shape { name: craft_ui::strings::text(&name), kind, text: String::new(), x, y, w, h, radius: if kind == Kind::Frame { 12.0 } else { 6.0 }, fill, opacity: 1.0, visible: true, parent, children: Vec::new() }
 }
 
-#[view]
-fn starter(cx: &mut rx::Ctx, shapes: Shapes<'_>) -> Doc {
+fn starter<'b>(cx: &mut rx::Ctx<'b>, shapes: Shapes<'b>) -> Doc {
     let mut hero = shape(Kind::Frame, M::Hero, 24.0, 24.0, 320.0, 200.0, 5, 0);
     hero.children = alloc::vec![2, 3, 4];
     let mut headline = shape(Kind::Text, M::Headline, 20.0, 20.0, 240.0, 40.0, INK, 1);
@@ -260,11 +258,11 @@ fn starter(cx: &mut rx::Ctx, shapes: Shapes<'_>) -> Doc {
 }
 
 #[view]
-pub fn page(cx: &mut rx::Ui) {
+pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     use crate::ui::rx::{caption, card, card_title, heading};
-    let shapes: Shapes<'_> = cx.keyed();
+    let shapes: Shapes<'b> = cx.keyed();
     let doc = starter(cx, shapes);
-    let env: &'_ Env<'_> = {
+    let env: &'b Env<'b> = {
         let doc = cx.model(doc);
         let whole = cx.input(false);
         let selected = cx.which(move |cx| cx[doc.selected]);
@@ -403,13 +401,13 @@ fn duplicate<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, id: u32) {
 // ---------------------------------------------------------------- toolbar
 
 #[view]
-fn toolbar(env: &'_ Env<'_>) {
+fn toolbar<'b>(env: &'b Env<'b>) {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     let mut bar = Toolbar::new().label(M::AppTitle);
     for (i, kind) in Kind::ALL.into_iter().enumerate() {
         bar = bar.child(Button::new(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx, env, kind)));
     }
-    let selected = move |cx: &rx::Ctx| cx[env.doc.selected] == 0;
+    let selected = move |cx: &rx::Ctx<'b>| cx[env.doc.selected] == 0;
     bar.child(Separator::vertical())
         .child(Button::icon_only(IconName::Undo, M::Undo).ghost().with_size(Size::Small).id(Ds::Undo).on_click(move |cx| undo(cx, env)))
         .child(Button::icon_only(IconName::Redo, M::Redo).ghost().with_size(Size::Small).id(Ds::Redo).on_click(move |cx| redo(cx, env)))
@@ -425,8 +423,7 @@ fn toolbar(env: &'_ Env<'_>) {
 
 // ---------------------------------------------------------------- canvas
 
-#[view]
-fn canvas(env: &'_ Env<'_>) -> rx::Element {
+fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     rx::div().id(Ds::Canvas).h(px(420.0)).min_w_0().overflow_scroll().bg(colors().muted)
         // A press on the canvas itself (not on a shape) clears the selection.
         .on(MouseDown(craft_ui::events::MouseButton::Left), move |cx, _| cx[env.doc.selected] = 0)
@@ -542,8 +539,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
 
 // ---------------------------------------------------------------- layers
 
-#[view]
-fn layers(env: &'_ Env<'_>) -> rx::Element {
+fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     rx::div().p_2().gap_1().border_r_1().border_color(Sides::ALL, colors().border).min_w_0()
         .child(rx::div().px_2().py_1().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Layers)))
         .child(layer_rows(env, 0, move |cx| cx[env.doc.roots].clone()))
@@ -597,8 +593,7 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
 
 // ---------------------------------------------------------------- inspector
 
-#[view]
-fn inspector(env: &'_ Env<'_>) -> rx::Element {
+fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     // The selection's inspector, made again when the selection moves: a
     // scope that owns the selection's cells and its fields.
     let panel = dynamic(move |cx| cx[env.doc.selected], move |cx, id| match id {
@@ -652,8 +647,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
 
 /// The run counts and live scopes, refreshed twice a second (reading
 /// counters is not a change the rules hear).
-#[view]
-fn counters(cx: &mut rx::Ui, env: &'_ Env<'_>) -> rx::Element {
+fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
     use craft_ui::tasks::sleep;
     use rx::components::Button;
     let tick = cx.input(0u32);
@@ -661,7 +655,7 @@ fn counters(cx: &mut rx::Ui, env: &'_ Env<'_>) -> rx::Element {
         cx.task(sleep(500.0), move |cx, ()| { cx[tick] += 1; refresh(cx, tick); });
     }
     refresh(cx, tick);
-    let tile = move |name: M, id: Ds, cell: &'_ Cell<u32>| rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(110.0))
+    let tile = move |name: M, id: Ds, cell: &'b Cell<u32>| rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(110.0))
         .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
         .child(rx::div().text_lg().font_semibold().id(id).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Count(cell.get())) })));
     let mut runs = rx::row().flex_wrap().gap_3();

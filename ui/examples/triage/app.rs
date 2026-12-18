@@ -381,31 +381,30 @@ impl Server {
 
 /// The tracker's state: a `Copy` struct of handles, its logic and views
 /// ordinary methods.
-#[view]
-struct Tracker {
-    issues: Keyed<u32, Issue>,
-    people: Keyed<u32, &'static str>,
-    open: &Selection<u32, Issue>,
-    open_count: Derived<usize>,
-    next: Input<u32>,
-    draft: Input<String>,
-    draft_prio: Input<Option<Prio>>,
-    step: Input<usize>,
-    adding: Input<bool>,
-    closing: Input<bool>,
-    palette: Input<bool>,
-    deleting: Input<bool>,
-    selected: Input<Option<u32>>,
-    page: Input<Page>,
-    query: Input<String>,
-    log: Input<Vec<String>>,
-    syncing: Input<bool>,
-    toasts: &Toasts,
+#[derive(Clone, Copy)]
+struct Tracker<'b> {
+    issues: Keyed<'b, u32, Issue>,
+    people: Keyed<'b, u32, &'static str>,
+    open: &'b Selection<'b, u32, Issue>,
+    open_count: Derived<'b, usize>,
+    next: Input<'b, u32>,
+    draft: Input<'b, String>,
+    draft_prio: Input<'b, Option<Prio>>,
+    step: Input<'b, usize>,
+    adding: Input<'b, bool>,
+    closing: Input<'b, bool>,
+    palette: Input<'b, bool>,
+    deleting: Input<'b, bool>,
+    selected: Input<'b, Option<u32>>,
+    page: Input<'b, Page>,
+    query: Input<'b, String>,
+    log: Input<'b, Vec<String>>,
+    syncing: Input<'b, bool>,
+    toasts: &'b Toasts<'b>,
 }
 
-#[view]
-impl Tracker {
-    fn new(cx: &mut Ui) -> Self {
+impl<'b> Tracker<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
         let issues = cx.keyed::<u32, Issue>();
         for (id, i) in [
             (1, issue("Crash on save", Prio::Urgent, Stage::Doing, 5, 0)),
@@ -436,7 +435,7 @@ impl Tracker {
 
     /// One transaction: readers see the new issue, the cleared draft and
     /// the closed dialog together, once.
-    fn create<'c>(self, cx: &mut Ctx<'c>) where '_: 'c {
+    fn create<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if cx[self.draft].trim().is_empty() { return; }
         cx.transaction(|cx| {
             let id = cx[self.next];
@@ -452,19 +451,19 @@ impl Tracker {
     }
 
     /// An entry's field handle: one field written, its readers alone run.
-    fn close<'c>(self, cx: &mut Ctx<'c>, id: u32) where '_: 'c {
+    fn close<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
         cx[&self.issues.entry(id)].done = true;
     }
 
     /// Two fields of one issue held mutably at once: the compiler checks
     /// they are different fields, and only these two fields' readers run.
-    fn mark_reviewed<'c>(self, cx: &mut Ctx<'c>, id: u32) where '_: 'c {
+    fn mark_reviewed<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
         let issue = &mut cx[&self.issues.entry(id)];
         issue.stage = Stage::Review;
         issue.points = issue.points.max(1);
     }
 
-    fn delete<'c>(self, cx: &mut Ctx<'c>) where '_: 'c {
+    fn delete<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if let Some(id) = cx[self.selected] {
             cx.remove(self.issues, &id);
             cx[self.log].push(format!("deleted #{id}"));
@@ -475,12 +474,11 @@ impl Tracker {
 
 // --- Shell: window chrome, navigation, palette ---------------------------------
 
-#[view]
-impl Tracker {
+impl<'b> Tracker<'b> {
     /// The window: title bar, menus, a resizable sidebar beside the page, the
     /// status bar; keys bound for the whole app.
     #[view]
-    fn view(self, cx: &mut Ui, online: HostCell<bool>, labels: &Shared<u32, &'static str>) {
+    fn view(self, cx: &mut Ui<'b>, online: HostCell<bool>, labels: &Shared<u32, &'static str>) {
         let server = Server::default();
         let issues = self.issues_page(cx, server.clone(), online.clone());
         let board = self.board_page(cx);
@@ -505,7 +503,7 @@ impl Tracker {
         // A sync started from a menu, a key or the palette: work owned by the
         // shell's scope (`enter`), not by the palette that is closing.
         let this = cx.this();
-        let sync = move |cx: &mut Ctx| {
+        let sync = move |cx: &mut Ctx<'b>| {
             cx[self.syncing] = true;
             craft_ui::rx::enter(cx, this, move |cx| cx.task(sleep(30.0), move |cx, ()| { cx[self.syncing] = false; cx[self.log].push("synced".into()); }));
         };
@@ -549,8 +547,8 @@ impl Tracker {
             ))
     }
 
-    #[view]
-    fn sidebar(self, collapsed: Input<bool>) {
+    #[view('b)]
+    fn sidebar(self, collapsed: Input<'b, bool>) {
         let item = move |page: Page, name: M, icon: IconName| SidebarItem::new(name).icon(icon).active(move |cx| cx[self.page] == page).on_click(move |cx| cx[self.page] = page);
         Sidebar::new().label(M::App)
             .group(SidebarGroup::new(M::Project)
@@ -563,7 +561,7 @@ impl Tracker {
 
     /// What the app is doing: syncing (its icon turns on the animation clock
     /// while it does), online or not, the region it formats for.
-    #[view]
+    #[view('b)]
     fn status_bar(self, online: HostCell<bool>) {
         let health = online.clone();
         StatusBar::new()
@@ -590,7 +588,7 @@ impl Tracker {
     }
 
     /// A new issue, in three steps; Enter submits from any of them.
-    #[view]
+    #[view('b)]
     fn new_issue_dialog(self) {
         Dialog::new(self.adding).title(M::NewIssue).on_submit(move |cx| self.create(cx))
             .content_element(move |_| column().gap_3().children((
@@ -610,7 +608,7 @@ impl Tracker {
     // --- Issues: the list and the selected issue -----------------------------------
 
     #[view]
-    fn issues_page(self, cx: &mut Ui, server: Server, online: HostCell<bool>) {
+    fn issues_page(self, cx: &mut Ui<'b>, server: Server, online: HostCell<bool>) {
         let search = cx.node_ref();
         // Focus the search box once the page is laid out.
         cx.on_settled(move |cx| if let Some(el) = cx[search] { el.focus(); });
@@ -669,7 +667,7 @@ impl Tracker {
 
     /// One issue: its fields, its comments from the server, its menu.
     #[view]
-    fn detail<'c>(self, cx: &mut Sub<'c, '_>, id: u32, server: Server) {
+    fn detail<'c>(self, cx: &mut Sub<'c, 'b>, id: u32, server: Server) {
         let issue = cells(cx.alloc(self.issues.within().entry(id)));
         // The title as a binding of its own, through a lens on the entry.
         let title = cx.alloc(issue.title);
@@ -750,12 +748,12 @@ impl Tracker {
     // --- Board: cards by stage -------------------------------------------------------
 
     #[view]
-    fn board_page(self, cx: &mut Ui) {
+    fn board_page(self, cx: &mut Ui<'b>) {
         let hovered = cx.input(None::<u32>);
         let attached = cx.input(0usize);
         // "Is it this card?" per card: a new hover runs two cards' rules.
         let current = cx.which(move |cx| cx[hovered]);
-        let columns: Vec<View> = Stage::ALL.iter().map(|stage| {
+        let columns: Vec<View<'b>> = Stage::ALL.iter().map(|stage| {
             let stage = stage.clone();
             let cards = cx.filter(self.issues, { let stage = stage.clone(); move |_, i| i.stage == stage });
             let n = cx.count(cards);
@@ -810,7 +808,7 @@ impl Tracker {
     // --- Insights: queries, charts, the sprint ---------------------------------------
 
     #[view]
-    fn insights_page(self, cx: &mut Ui, labels: &Shared<u32, &'static str>) {
+    fn insights_page(self, cx: &mut Ui<'b>, labels: &Shared<u32, &'static str>) {
         let (done, todo) = cx.partition(self.issues, |_, i| i.done);
         let points = cx.sum(todo, |_, i| i.points);
         let prios = cx.distinct(self.issues, |_, i| rank(&i.prio));
@@ -849,9 +847,9 @@ impl Tracker {
         let pressed = cx.input(None::<f32>);
         let bounds = cx.bounds_cell();
         let sprint = cx.animated(move |cx| cx[done_count] as f32 / cx.len(self.issues).max(1) as f32, 300.0);
-        let by_prio = move |cx: &Ctx| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.issues).filter(|(_, i)| !i.done && i.prio == *p).map(|(_, i)| i.points as f32).sum::<f32>())).collect::<Vec<_>>();
-        let burndown = move |cx: &Ctx| (0..5u32).map(|d| (d, (cx[points] as f32 - d as f32).max(0.0))).collect::<Vec<_>>();
-        let by_owner = move |cx: &Ctx| (0..2u32).map(|who| (PEOPLE[who as usize], *cx.at(load, &who) as f32)).collect::<Vec<_>>();
+        let by_prio = move |cx: &Ctx<'b>| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.issues).filter(|(_, i)| !i.done && i.prio == *p).map(|(_, i)| i.points as f32).sum::<f32>())).collect::<Vec<_>>();
+        let burndown = move |cx: &Ctx<'b>| (0..5u32).map(|d| (d, (cx[points] as f32 - d as f32).max(0.0))).collect::<Vec<_>>();
+        let by_owner = move |cx: &Ctx<'b>| (0..2u32).map(|who| (PEOPLE[who as usize], *cx.at(load, &who) as f32)).collect::<Vec<_>>();
         column().p_4().gap_3().bounds(bounds).children((
             Header::new().title(M::Insights),
             // What the queries say, in one line a test can read.
@@ -893,7 +891,7 @@ impl Tracker {
     // --- Settings ----------------------------------------------------------------------
 
     #[view]
-    fn settings_page(self, cx: &mut Ui) {
+    fn settings_page(self, cx: &mut Ui<'b>) {
         let dark = cx.input(false);
         let compact = cx.input(false);
         let volume = cx.input(0.6f32);

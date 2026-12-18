@@ -140,8 +140,7 @@ fn an_apps_preference_switches_a_style() {
 fn a_subtree_has_its_own_preference() {
     use craft_ui::rx::components::Button;
     env::set(env::Pref(Density::Compact), false);
-    #[view]
-    fn row(id: Ids) -> Element { column().id(id).h(px(40.0)).when(env::Pref(Density::Compact), |s| s.h(px(28.0))) }
+    fn row<'b>(id: Ids) -> Element<'b> { column().id(id).h(px(40.0)).when(env::Pref(Density::Compact), |s| s.h(px(28.0))) }
     let mut app = Harness::rx(200.0, 300.0, |cx| {
         let compact = cx.input(true);
         column()

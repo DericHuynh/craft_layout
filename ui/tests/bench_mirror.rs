@@ -16,7 +16,7 @@ const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is
     kerning and marks, so long paragraphs exercise placement and encoding.";
 
 #[view]
-fn list(cx: &mut Ui, n: usize, paragraphs: bool, target_value: HostCell<i32>, visible_value: HostCell<i32>) {
+fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool, target_value: HostCell<i32>, visible_value: HostCell<i32>) {
     let (target, visible) = (n / 2, 3.min(n - 1));
     let bump = target_value.clone();
     column()
@@ -27,7 +27,7 @@ fn list(cx: &mut Ui, n: usize, paragraphs: bool, target_value: HostCell<i32>, vi
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
             let (t, v) = (target_value.clone(), visible_value.clone());
-            let value = move |cx: &Ctx<'_>| match i { _ if i == target => t.get(cx), _ if i == visible => v.get(cx), _ => cx[own] };
+            let value = move |cx: &Ctx<'b>| match i { _ if i == target => t.get(cx), _ if i == visible => v.get(cx), _ => cx[own] };
             let row = row().items_center().gap_2().px_3().py_1().border_b_1().border_b_color(rgb(0xe5e5e5))
                 .child(column().child(label(Text::data(&format!("Item {i}")))).flex_1())
                 .child(text(move |cx| Text::data(format!("{}", value(cx)))))

@@ -82,20 +82,31 @@ pub use craft_macros::open_enum;
 /// let _ = Harness::rx(320.0, 100.0, app);
 /// ```
 ///
-/// On scoped structs and impl blocks, the attribute supplies the common
-/// lifetime. It implements Clone and Copy conditionally on the actual field
-/// types, even for custom concrete types and aliases. Explicit derives take
-/// precedence. Use `#[view(no_derive)]` for custom implementations or Drop;
-/// recursive state can use an explicit derive. Custom
-/// scoped types may spell their shared scope as `YourState<'_>`.
-/// Methods with an explicit return type retain that type, and an inner
-/// `#[view]` method with no return type returns View.
+/// Write ordinary Rust lifetimes on state structs, impl blocks, and functions
+/// that return a concrete builder. Use this attribute on functions and methods
+/// with an omitted result type.
 ///
 /// With an explicit `&mut Ui<'b>` or `&mut Sub<'b, 'p>` the result
 /// lives for `'b`. Without a context the function's single lifetime
 /// is used. On a method without a context, use `#[view('b)]` to
 /// select the lifetime declared by its impl.
 pub use craft_macros::view;
+
+/// Derive Clone and Copy when the actual fields implement those traits.
+/// Useful for generic handles whose payload need not be Clone or Copy.
+/// This derive leaves all lifetimes and field types as written.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// #[derive(ViewState)]
+/// struct RowState<'b, T: 'static> { value: Input<'b, T> }
+/// struct Payload;
+/// fn require_copy<T: Copy>() {}
+/// require_copy::<RowState<'static, Payload>>();
+/// ```
+///
+/// Use ordinary derives for recursive state. Types with Drop cannot be Copy.
+pub use craft_macros::ViewState;
 
 pub use rx::Component;
 
@@ -374,6 +385,7 @@ pub mod prelude {
     pub use crate::strings::{KitMessage, Strings};
     // The attributes that declare an app's enums.
     pub use crate::{messages, name, open_enum};
+    pub use crate::ViewState;
     pub use crate::graph::{Placement, viewport};
     pub use crate::events::{ClickEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, WheelEvent};
     pub use crate::paint::{Bounds, Canvas};

@@ -7,13 +7,12 @@ whole function when a cell changes.
 
 ## Functions and methods
 
-A single concrete builder can keep its concrete return type:
+A single concrete builder needs no attribute:
 
 ```rust
 use craft_ui::prelude::*;
 
-#[view]
-fn heading(cx: &mut Ui) -> Element {
+fn heading<'b>(cx: &mut Ui<'b>) -> Element<'b> {
     let title = cx.input(String::from("Document"));
     text_of(move |cx| &cx[title])
 }
@@ -23,9 +22,8 @@ fn main() {
 }
 ```
 
-The optional `#[view]` attribute supplies the scope lifetime. When the
-return type is omitted, it converts the final expression, match arms and
-explicit returns to `View<'b>`. Explicit return types retain their builders. It
+The optional `#[view]` attribute supplies the scope lifetime and converts
+the final expression, match arms and explicit returns to `View<'b>`. It
 does not create a new scope or add reactive work. It is useful for a root
 function or one whose branches return different kinds of builders:
 
@@ -42,15 +40,28 @@ fn app(cx: &mut Ui) {
 | Location | Attribute spelling |
 | --- | --- |
 | Free function with a context | `#[view] fn app(cx: &mut Ui)` |
-| Scoped state and methods | `#[view] struct Editor { ... }`, `#[view] impl Editor { ... }` |
-| Typed method inside that impl | `fn toolbar(self) -> Button` |
-| Convert a method's result into View | `#[view] fn content(self, cx: &mut Ui)` |
+| Method in `impl<'b> Editor<'b>` | `#[view] fn content(self, cx: &mut Ui<'b>)` |
+| Method without a context | `#[view('b)] fn toolbar(self)` |
 | Child context | `#[view] fn row<'c, 'p>(cx: &mut Sub<'c, 'p>)` |
+
+The scope in `&mut Ui<'b>` can outlive the temporary mutable borrow. A
+method returning `View<'b>` leaves the caller free to borrow the same
+context again while the view is live. Use Rust's normal lifetime elision
+for temporary borrows and inferred local variables.
+
+### Migrating from inferred state lifetimes
+
+Remove `#[view]` from structs, impl blocks and functions with an explicit
+result type. Declare the scope once per struct and impl, as below. Write
+`Input<'b, T>` on stored handles and `&mut Ui<'b>` on methods that use
+that scope. For a typed callback that captures a handle, use
+`move |cx: &Ctx<'b>| ...`. Ordinary Rust lifetime elision applies to
+unrelated references. Remove `#[view(no_derive)]` from manually implemented
+types.
 
 ## Structured components
 
-Implement the ordinary `Component` trait to make a value mountable.
-Within a `#[view]` impl the shared scope is supplied automatically.
+Implement the ordinary `Component<'b>` trait to make a value mountable.
 Functions and closures are components too. State created by a constructor
 belongs to the constructor's scope, not to some implicit instance.
 
@@ -58,21 +69,19 @@ belongs to the constructor's scope, not to some implicit instance.
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
 
-#[view]
-struct Counter {
-    pub count: Input<u32>,
+#[derive(Clone, Copy)]
+struct Counter<'b> {
+    pub count: Input<'b, u32>,
 }
 
-#[view]
-impl Counter {
-    fn new(cx: &mut Ui) -> Self {
+impl<'b> Counter<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
         Self { count: cx.input(0) }
     }
 }
 
-#[view]
-impl Component for Counter {
-    fn view(self, _: &mut Ui) -> impl IntoView {
+impl<'b> Component<'b> for Counter<'b> {
+    fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
         Button::new(Text::untranslated("Increment"))
             .on_click(move |cx| cx[self.count] += 1)
     }
@@ -87,18 +96,12 @@ fn app(cx: &mut Ui) {
 }
 ```
 
-No derive is needed. Scoped state automatically implements `Clone` and
-`Copy` whenever every field implements the respective trait. Rust checks
-the actual field types, including custom concrete types, aliases, generics,
-and handles of non-Copy payloads. This does not change the state layout.
-An explicit Clone or Copy derive takes precedence; use `#[view(no_derive)]`
-when providing custom implementations or implementing Drop. For recursive
-state, use an explicit derive where appropriate; a full-field bound on a
-recursive type can otherwise require itself.
-The macro supplies one shared lifetime for framework types and for custom
-scoped aliases written as `YourState<'_>`. In the attributed signatures,
-`'_` explicitly selects that lifetime.
-Named lifetimes remain available for separate scopes and bounds.
+Use `#[derive(Clone, Copy)]` for ordinary state made of handles. For a
+generic struct such as `RowState<'b, T>` holding an `Input<'b, T>`, Rust's
+built-in derives can require `T: Clone + Copy`. The optional
+`#[derive(ViewState)]` checks the field types directly so the handle can
+be copied even when its payload cannot. Use ordinary derives on recursive
+state. State with a destructor cannot implement Copy.
 
 The parent can read, write or derive from exposed
 handles even when a child's view is hidden. Keep writable handles private
@@ -125,33 +128,32 @@ derive, field attributes or special callback syntax is needed.
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
 
-#[view]
-struct Editor {
-    title: Input<String>,
-    visible: Input<bool>,
+#[derive(Clone, Copy)]
+struct Editor<'b> {
+    title: Input<'b, String>,
+    visible: Input<'b, bool>,
 }
 
-#[view]
-impl Editor {
-    fn toolbar(self) -> Button {
+impl<'b> Editor<'b> {
+    fn toolbar(self) -> Button<'b> {
         Button::new(Text::untranslated("Toggle sidebar"))
             .on_click(move |cx| cx[self.visible] = !cx[self.visible])
     }
 
-    fn sidebar(self, _: &mut Ui) -> Element {
+    fn sidebar(self) -> Element<'b> {
         text_of(move |cx| &cx[self.title])
     }
 
-    fn content(self) -> Element {
+    fn content(self) -> Element<'b> {
         column().child(self.toolbar())
             .child(show(move |cx| cx[self.visible])
-                .then_element(move |row| self.sidebar(row.cx)))
+                .then(move |_| self.sidebar().into()))
     }
 }
 ```
 
-The branch's context has a shorter lifetime than the editor's. Rust
-shortens the editor, and the same handles identify the same cells. The
+The branch has a shorter lifetime than the editor. Rust can shorten
+the captured state to that lifetime, and the same handles identify the same cells. The
 child's own cells are allocated and cleaned up with the branch. A child
 still cannot pass its handles into a longer-lived parent. Contexts,
 scope tokens, and value types inside writable handles remain invariant.
@@ -185,10 +187,7 @@ the [tracker](tracker/src/screens/mod.rs) for a screen per route, and the
 Callbacks returning a concrete `Element` can use `dynamic_element`,
 `then_element`, `otherwise_element`, `row_element`, `content_element` and
 `footer_element`. The corresponding view-returning methods accept erased
-views. A concrete control builder such as `Button` exposes control-specific
-methods, `Element` is a general UI node builder, and `View` represents any
-mountable content. They all implement `IntoView`, so ordinary children can
-compose them directly. The gallery's **Code** panel summarizes the selected configuration;
+views. The gallery's **Code** panel summarizes the selected configuration;
 **Source code** supplies a standalone starter. Copy it into
 `ui/examples/demo.rs` and run `cargo run --example demo`. The gallery
 builds and mounts these same programs in its library tests.

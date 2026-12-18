@@ -83,14 +83,14 @@ use crate::round;
 const LATENCY: f64 = 900.0;
 
 #[view]
-pub fn page(cx: &mut rx::Ui) {
+pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     use crate::ui::rx::heading;
     let action = optimistic_list(cx);
     let index = leaderboard(cx);
     let repeat = repeat_card(cx);
     let errored = errored_card(cx);
     let settled = settled_card(cx);
-    let column = |a: rx::Element, b: rx::Element| rx::div().gap_4().child(a).child(b);
+    let column = |a: rx::Element<'b>, b: rx::Element<'b>| rx::div().gap_4().child(a).child(b);
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -100,13 +100,12 @@ pub fn page(cx: &mut rx::Ui) {
 }
 
 /// A shopping list on a slow server: `Ui::action` with `Ui::optimistic`.
-#[view]
-fn optimistic_list(cx: &mut rx::Ui) -> rx::Element {
+fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Switch, spinner};
     use rx::components::TextInput;
     // The server's copy, and the resource that reads it.
-    let server: &'_ RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![craft_ui::strings::text(&M::Milk), craft_ui::strings::text(&M::Bread)]));
+    let server: &'b RefCell<Vec<String>> = cx.alloc(RefCell::new(vec![craft_ui::strings::text(&M::Milk), craft_ui::strings::text(&M::Bread)]));
     let list = cx.resource(|_| (), move |()| async move { sleep(LATENCY / 2.0).await; server.borrow().clone() });
     // What shows: the server's list, or an action's optimistic one.
     let shown = cx.optimistic(move |cx| cx[list.value].clone().unwrap_or_default());
@@ -115,7 +114,7 @@ fn optimistic_list(cx: &mut rx::Ui) -> rx::Element {
     let draft = cx.input(String::new());
     let fails = cx.input(false);
     let rejected = cx.input(None::<String>);
-    let add = move |cx: &mut rx::Ui| {
+    let add = move |cx: &mut rx::Ui<'b>| {
         let text = cx[draft].trim().to_string();
         if text.is_empty() { return; }
         cx[draft] = String::new();
@@ -164,13 +163,12 @@ fn optimistic_list(cx: &mut rx::Ui) -> rx::Element {
 }
 
 /// A leaderboard sorted by score: each row's rank is its `Row::index`.
-#[view]
-fn leaderboard(cx: &mut rx::Ui) -> rx::Element {
+fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Avatar, Button};
     let players = cx.input(vec![(craft_ui::strings::text(&M::Ada), 920u32), (craft_ui::strings::text(&M::Grace), 870), (craft_ui::strings::text(&M::Alan), 810), (craft_ui::strings::text(&M::Edsger), 760), (craft_ui::strings::text(&M::Barbara), 700)]);
     let round = cx.input(0u32);
-    let shuffle = move |cx: &mut rx::Ui| {
+    let shuffle = move |cx: &mut rx::Ui<'b>| {
         // New scores each round (the same round gives the same scores), and
         // the last player jumps to the lead: the order and the points change.
         cx[round] += 1;
@@ -183,7 +181,7 @@ fn leaderboard(cx: &mut rx::Ui) -> rx::Element {
         let last = cx[players].iter().enumerate().min_by_key(|(_, p)| p.1).map_or(n - 1, |(i, _)| i);
         cx[players][last].1 = 900 + r % 90;
     };
-    let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
+    let ranked = move |cx: &rx::Ctx<'b>| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
     let rows = rx::div().gap_1().child(for_each(ranked).key(|p: &(String, u32)| p.0.clone()).row_element(move |rx::Row { cx, item, index, .. }| {
         let name = cx.untracked(item).0.clone();
         rx::row().items_center().gap_3().py_1()
@@ -201,8 +199,7 @@ fn leaderboard(cx: &mut rx::Ui) -> rx::Element {
 }
 
 /// A star rating and a skeleton list, both lists by position (`for_each` over `0..n`).
-#[view]
-fn repeat_card(cx: &mut rx::Ui) -> rx::Element {
+fn repeat_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, skeleton};
     let rating = cx.input(3usize);
@@ -231,8 +228,7 @@ fn repeat_card(cx: &mut rx::Ui) -> rx::Element {
 }
 
 /// A profile fetch behind `show` over a `Result`, which a switch can break.
-#[view]
-fn errored_card(cx: &mut rx::Ui) -> rx::Element {
+fn errored_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Switch, spinner};
     let broken = cx.input(true);
@@ -257,8 +253,7 @@ fn errored_card(cx: &mut rx::Ui) -> rx::Element {
 }
 
 /// A box measured once, after the layout that placed it.
-#[view]
-fn settled_card(cx: &mut rx::Ui) -> rx::Element {
+fn settled_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     let bounds = cx.bounds_cell();
     let measured = cx.input(None::<f32>);

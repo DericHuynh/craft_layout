@@ -31,8 +31,7 @@ enum Page {
 }
 
 
-#[view]
-fn boxed(id: Ids) -> Element {
+fn boxed<'b>(id: Ids) -> Element<'b> {
     column().id(id).h(px(20.0))
 }
 

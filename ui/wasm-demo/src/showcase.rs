@@ -53,8 +53,7 @@ fn counter(cx: &mut Ui) {
         .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| Text::data(format!("Doubled, {} is {}.", cx[count], cx[count] * 2)))))
 }
 
-#[view]
-fn components() -> Element {
+fn components<'b>() -> Element<'b> {
     column()
         .gap_4()
         .p_6()

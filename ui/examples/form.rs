@@ -29,7 +29,7 @@ fn email_error(email: &str) -> Option<&'static str> {
 }
 
 #[view]
-fn form(cx: &mut Ui) {
+fn form<'b>(cx: &mut Ui<'b>) {
     let name = cx.input(String::new());
     let email = cx.input(String::new());
     let plan = cx.input(Some("Free"));
@@ -38,13 +38,13 @@ fn form(cx: &mut Ui) {
     let tried = cx.input(false);
     let sent = cx.input(None::<String>);
     let valid = cx.derive(move |cx| name_error(&cx[name]).is_none() && email_error(&cx[email]).is_none());
-    let submit = move |cx: &mut Ctx| {
+    let submit = move |cx: &mut Ctx<'b>| {
         cx[tried] = true;
         if cx[valid] && cx[terms] {
             cx[sent] = Some(format!("Welcome, {} ({}, {})", cx[name].trim(), cx[email], cx[plan].unwrap_or("Free")));
         }
     };
-    let error = move |cx: &Ctx, e: Option<&'static str>| if cx[tried] { e.map(Text::untranslated) } else { None };
+    let error = move |cx: &Ctx<'b>, e: Option<&'static str>| if cx[tried] { e.map(Text::untranslated) } else { None };
     column().w(px(380.)).gap_4().p_6().rounded_xl().border_1().border_color(Sides::ALL, colors().border)
         .on(KeyDown, move |cx, e| if e.is(Key::Enter) { submit(cx) })
         .child(label(Text::untranslated("Create an account")).text_lg().font_semibold())

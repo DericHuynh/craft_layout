@@ -348,8 +348,7 @@ fn two_lists(log: Rc<RefCell<Vec<String>>>) -> Harness {
     Harness::rx(400.0, 400.0, move |cx| {
         let left = cx.input(vec![0usize, 1, 2]);
         let right = cx.input(vec![3usize, 4]);
-        #[view]
-        fn list(mine: rx::Input<Vec<usize>>, log: Rc<RefCell<Vec<String>>>) -> Listbox<'_, usize> {
+        fn list<'b>(mine: rx::Input<'b, Vec<usize>>, log: Rc<RefCell<Vec<String>>>) -> Listbox<'b, usize> {
             let (l1, l2) = (log.clone(), log.clone());
             Listbox::labeled(|_, i: &usize| Text::data(NAMES[*i]))
                 .sections(move |cx| vec![ListSection::new(cx[mine].clone())])

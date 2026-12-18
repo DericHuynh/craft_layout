@@ -60,7 +60,7 @@ const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is
     kerning and marks, so long paragraphs exercise placement and encoding.";
 
 #[view]
-fn list(cx: &mut Ui, n: usize, paragraphs: bool) {
+fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) {
     let (target, visible) = (n / 2, 3.min(n - 1));
     let (target_value, visible_value) = (HostCell::new(0), HostCell::new(0));
     let (target_reader, visible_reader) = (target_value.clone(), visible_value.clone());
@@ -84,7 +84,7 @@ fn list(cx: &mut Ui, n: usize, paragraphs: bool) {
             // Each row's value is its own cell; two are the host's.
             let own = cx.input(0);
             let (target_reader, visible_reader) = (target_reader.clone(), visible_reader.clone());
-            let value = move |cx: &Ctx| match i {
+            let value = move |cx: &Ctx<'b>| match i {
                 _ if i == target => target_reader.get(cx),
                 _ if i == visible => visible_reader.get(cx),
                 _ => cx[own],

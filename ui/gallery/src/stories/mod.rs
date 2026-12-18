@@ -907,17 +907,15 @@ impl Arg {
 
 /// A story's parts: the component, its controls (each with its argument),
 /// and the code that builds it now.
-#[view]
-struct Parts {
-    canvas: rx::View,
-    controls: Vec<(Arg, rx::View)>,
-    code: rx::Derived<String>,
+struct Parts<'b> {
+    canvas: rx::View<'b>,
+    controls: Vec<(Arg, rx::View<'b>)>,
+    code: rx::Derived<'b, String>,
 }
 
 /// A choice among `options`, as pills, going on to more lines on a
 /// narrow screen.
-#[view]
-fn choice(value: rx::Input<u8>, arg: Arg, options: &[StoryMsg]) -> (Arg, rx::View) {
+fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg, rx::View<'b>) {
     let mut tabs = rx::components::TabBar::new(value).pill().wrap().id(arg);
     for (i, option) in options.iter().enumerate() { tabs = tabs.tab(i as u8, option.clone()); }
     (arg, tabs.into())
@@ -926,7 +924,7 @@ fn choice(value: rx::Input<u8>, arg: Arg, options: &[StoryMsg]) -> (Arg, rx::Vie
 /// `view` in a form whose submit counts: Enter that nothing inside used
 /// (in a field, or on a box, a switch or a radio) submits it.
 #[view]
-pub(super) fn in_form(cx: &mut rx::Ui, view: impl rx::IntoView) {
+pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) {
     let sent = cx.input(0u64);
     rx::column().gap_3().items_start().on(rx::Submit, move |cx, _| cx[sent] += 1)
         .child(view)
@@ -935,8 +933,7 @@ pub(super) fn in_form(cx: &mut rx::Ui, view: impl rx::IntoView) {
 
 /// Whether the story's keys are a Mac's (the primary modifier Command):
 /// a control's cell, given back to the host when the story goes.
-#[view]
-pub(super) fn mac_keys(cx: &mut rx::Ui) -> rx::Input<bool> {
+pub(super) fn mac_keys<'b>(cx: &mut rx::Ui<'b>) -> rx::Input<'b, bool> {
     struct HostKeys;
     impl Drop for HostKeys {
         fn drop(&mut self) { craft_ui::env::set(craft_ui::env::PrimaryIsCommand, None); }
@@ -947,13 +944,11 @@ pub(super) fn mac_keys(cx: &mut rx::Ui) -> rx::Input<bool> {
     mac
 }
 
-#[view]
-fn text_arg(value: rx::Input<String>, arg: Arg) -> (Arg, rx::View) {
+fn text_arg<'b>(value: rx::Input<'b, String>, arg: Arg) -> (Arg, rx::View<'b>) {
     (arg, rx::components::TextInput::new(value).label(arg.label()).id(arg).into())
 }
 
-#[view]
-fn bool_arg(value: rx::Input<bool>, arg: Arg) -> (Arg, rx::View) {
+fn bool_arg<'b>(value: rx::Input<'b, bool>, arg: Arg) -> (Arg, rx::View<'b>) {
     (arg, rx::components::Switch::new(value).accessibility_label(arg.label()).id(arg).into())
 }
 
@@ -979,7 +974,7 @@ fn directed_code(rtl: bool, code: String) -> String {
 /// A story's page: where it is, its title and what it is for, the stage
 /// with the component, and the panel of its controls and code.
 #[view]
-pub fn view(cx: &mut rx::Ui, story: Story, narrow: rx::Derived<bool>, themes: crate::themes::Themes<'_>) {
+pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) {
     use rx::components::TabBar;
     let Parts { canvas, controls, code } = (story.spec().parts)(cx);
     // The stage's width: the page's, or a phone's.

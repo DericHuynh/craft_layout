@@ -130,12 +130,11 @@ pub fn page(cx: &mut rx::Ui) {
 }
 
 /// A tile whose number and bar ease to `share` of the metric's goal.
-#[view]
-fn stat_tile(cx: &mut rx::Ui, metric: &'static Metric, share: impl Fn(&rx::Ctx) -> f32 + '_) -> rx::Element {
+fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&rx::Ctx<'b>) -> f32 + 'b) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card};
     let share = cx.derive(share);
     let eased = cx.animated(move |cx| cx[share], 500.0);
-    let rising = move |cx: &rx::Ctx| cx[share] >= 0.6;
+    let rising = move |cx: &rx::Ctx<'b>| cx[share] >= 0.6;
     card()
         .gap_2()
         .child(
@@ -158,8 +157,7 @@ fn stat_tile(cx: &mut rx::Ui, metric: &'static Metric, share: impl Fn(&rx::Ctx) 
 
 /// The series as bars, a month each; they redraw when it or the size
 /// change, and the pointer reads a month.
-#[view]
-fn chart(series: rx::Derived<Vec<f32>>) -> rx::Element {
+fn chart<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     use rx::components::Chart;
     rx::div().h_48().w_full().child(Chart::bar(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| round(v * 10.0) / 10.0)
         .color(|&(month, _)| if month % 3 == 2 { rgb(0xec4899).into() } else { rgb(0x6366f1).into() })
@@ -173,8 +171,7 @@ fn month_name(index: usize) -> Text {
 }
 
 /// A week of prices, the service's health and the signup funnel.
-#[view]
-fn more_charts() -> rx::Element {
+fn more_charts<'b>() -> rx::Element<'b> {
     use crate::ui::rx::{card, card_title};
     use rx::components::{Chart, Sankey, Tag};
     let days: [(u8, [f32; 4]); 5] = [(0, [120.0, 128.0, 118.0, 126.0]), (1, [126.0, 131.0, 121.0, 123.0]), (2, [123.0, 125.0, 112.0, 115.0]), (3, [115.0, 124.0, 113.0, 122.0]), (4, [122.0, 133.0, 121.0, 131.0])];
@@ -192,8 +189,7 @@ fn more_charts() -> rx::Element {
 }
 
 /// Signups over the year, and where visitors came from.
-#[view]
-fn trends(series: rx::Derived<Vec<f32>>) -> rx::Element {
+fn trends<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     use crate::ui::rx::{card, card_title};
     use rx::components::{Chart, Tag};
     let sources = [(M::Search, 46.0f32), (M::Direct, 28.0), (M::Social, 16.0), (M::Referral, 10.0)];

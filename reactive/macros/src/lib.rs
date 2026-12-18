@@ -8,7 +8,8 @@
 //!   struct whose fields are cells of their own; `#[model]` on a field
 //!   whose type is a model too.
 //! - `#[view]`
-//!   (craft_ui): views and their state.
+//!   (craft_ui): convert a function or method result into a view.
+//! - `#[derive(ViewState)]` (craft_ui): conditional Clone and Copy for state.
 //! - `#[open_enum]` (craft_ui): a public enum that can grow, with
 //!   exhaustive views in `snake_name_views`.
 //! - `#[messages]` (craft_ui): a message enum, each variant's English in
@@ -232,41 +233,22 @@ pub fn name(args: TokenStream, input: TokenStream) -> TokenStream {
 
 
 mod view;
+mod view_state;
 
-/// Internal implementation detail of #[view] state declarations.
-#[doc(hidden)]
-#[proc_macro_derive(__ViewTraits)]
-pub fn view_traits(input: TokenStream) -> TokenStream {
+/// Implement Clone and Copy conditionally on field types, preserving the
+/// struct's own generics and lifetimes. Use ordinary derives for recursive
+/// state and manual implementations for types with a destructor.
+#[proc_macro_derive(ViewState)]
+pub fn view_state(input: TokenStream) -> TokenStream {
     let state = parse_macro_input!(input as DeriveInput);
-    view::derive_state_traits(state).unwrap_or_else(Error::into_compile_error).into()
+    view_state::derive_state_traits(state).unwrap_or_else(Error::into_compile_error).into()
 }
 
-/// Supply the scope for functions, state structs and impl blocks.
-/// Functions with no return type convert their branches and tail into View.
-/// Explicit returns retain the selected type. State gets conditional Clone
-/// and Copy implementations based on the actual field traits, unless explicitly
-/// supplied or disabled by `#[view(no_derive)]`. Recursive state can use an
-/// explicit derive; state implementing Drop needs the opt-out.
+/// Convert a function or method with an omitted result type to a View.
+/// Only the UI context and the result share the inferred scope.
 #[proc_macro_attribute]
 pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let no_derive = attr.to_string() == "no_derive";
-    if no_derive {
-        let state = parse_macro_input!(item as syn::ItemStruct);
-        return view::expand_state(state, true).unwrap_or_else(Error::into_compile_error).into();
-    }
     let scope = if attr.is_empty() { None } else { Some(parse_macro_input!(attr as syn::Lifetime)) };
-    if let Ok(block) = syn::parse::<syn::ItemImpl>(item.clone()) {
-        if let Some(lt) = scope {
-            return Error::new_spanned(lt, "impl blocks infer their own scope").into_compile_error().into();
-        }
-        return view::expand_impl(block).unwrap_or_else(Error::into_compile_error).into();
-    }
-    if let Ok(state) = syn::parse::<syn::ItemStruct>(item.clone()) {
-        if let Some(lt) = scope {
-            return Error::new_spanned(lt, "structs infer their own scope").into_compile_error().into();
-        }
-        return view::expand_state(state, false).unwrap_or_else(Error::into_compile_error).into();
-    }
     let function = parse_macro_input!(item as syn::ItemFn);
     view::expand(function, scope).unwrap_or_else(Error::into_compile_error).into()
 }

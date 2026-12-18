@@ -6,53 +6,49 @@ use craft_ui::rx::components::{Button, TextInput};
 #[name(Id)]
 enum Ids { Toggle, Title, Preview, Sidebar }
 
-#[view]
-struct Editor {
-    title: Input<String>,
-    visible: Input<bool>,
+#[derive(Clone, Copy)]
+struct Editor<'b> {
+    title: Input<'b, String>,
+    visible: Input<'b, bool>,
 }
 
-#[view]
-impl Editor {
-    fn new(cx: &mut Ui) -> Self {
+impl<'b> Editor<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
         Self { title: cx.input(String::new()), visible: cx.input(true) }
     }
 
-    fn toolbar(self, _cx: &mut Ui) -> Button {
+    fn toolbar(self) -> Button<'b> {
         Button::new(Text::untranslated("Toggle sidebar"))
             .id(Ids::Toggle)
             .on_click(move |cx| cx[self.visible] = !cx[self.visible])
     }
 
-    fn sidebar(self, _cx: &mut Ui) -> Element {
+    fn sidebar(self) -> Element<'b> {
         column().id(Ids::Sidebar).w(px(180.0)).bg(colors().muted)
             .padding(Sides::ALL, px(12.0)).gap(Axes::BOTH, px(6.0))
             .child(label(Text::untranslated("Open document")))
             .child(text_of(move |cx| &cx[self.title]))
     }
 
-    fn content(self, _cx: &mut Ui) -> Element {
+    fn content(self) -> Element<'b> {
         column().w(px(300.0)).gap(Axes::BOTH, px(12.0))
             .child(TextInput::new(self.title).id(Ids::Title).label(Text::untranslated("Document title")))
             .child(text_of(move |cx| &cx[self.title]).id(Ids::Preview).font_size(px(24.0)))
     }
-
 }
 
-#[view]
-impl Component for Editor {
-    fn view(self, cx: &mut Ui) -> impl IntoView {
+impl<'b> Component<'b> for Editor<'b> {
+    fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
         column().padding(Sides::ALL, px(20.0)).gap(Axes::BOTH, px(18.0))
-            .child(self.toolbar(cx))
+            .child(self.toolbar())
             .child(row().gap(Axes::BOTH, px(20.0))
                 .child(show(move |cx| cx[self.visible])
-                    .then(move |row| self.sidebar(row.cx).into()))
-                .child(self.content(cx)))
+                    .then(move |_| self.sidebar().into()))
+                .child(self.content()))
     }
 }
 
-#[view]
-fn app(cx: &mut Ui) -> View {
+fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     Editor::new(cx).into()
 }
 

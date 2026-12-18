@@ -106,24 +106,23 @@ const PRIOS: [Prio; 3] = [Prio::Low, Prio::High, Prio::Urgent];
 /// The tracker as a feature: a plain struct of handles. The handles are
 /// `Copy`, so the component can use `self` in more than one callback. Its
 /// state is made once in `new`. Its logic and views are ordinary methods.
-#[view]
-struct Tracker {
-    issues: Keyed<u32, Issue>,
+#[derive(Clone, Copy)]
+struct Tracker<'b> {
+    issues: Keyed<'b, u32, Issue>,
     /// The open ones, following the collection entry by entry.
-    shown: &Selection<u32, Issue>,
-    open: Derived<usize>,
-    next: Input<u32>,
-    draft: Input<String>,
-    prio: Input<Option<Prio>>,
-    labels: Input<Vec<Prio>>,
-    selected: Input<Option<u32>>,
-    adding: Input<bool>,
-    palette: Input<bool>,
+    shown: &'b Selection<'b, u32, Issue>,
+    open: Derived<'b, usize>,
+    next: Input<'b, u32>,
+    draft: Input<'b, String>,
+    prio: Input<'b, Option<Prio>>,
+    labels: Input<'b, Vec<Prio>>,
+    selected: Input<'b, Option<u32>>,
+    adding: Input<'b, bool>,
+    palette: Input<'b, bool>,
 }
 
-#[view]
-impl Tracker {
-    fn new(cx: &mut Ui) -> Self {
+impl<'b> Tracker<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
         let issues = cx.keyed::<u32, Issue>();
         for (id, title, prio) in [(1, "Crash on save", Prio::Urgent), (2, "Typo in menu", Prio::Low), (3, "Slow search", Prio::High)] {
             cx.insert(issues, id, Issue { title: title.into(), prio, labels: Vec::new(), open: true });
@@ -152,7 +151,7 @@ impl Tracker {
     /// Called from the button and from the dialog's Enter alike. A handler
     /// is one transaction: readers see the issue, the cleared draft and the
     /// closed dialog together.
-    fn create<'c>(self, cx: &mut Ctx<'c>) where '_: 'c {
+    fn create<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if cx[self.draft].trim().is_empty() { return; }
         let id = cx[self.next];
         cx[self.next] += 1;
@@ -163,19 +162,19 @@ impl Tracker {
         cx[self.adding] = false;
     }
 
-    fn close<'c>(self, cx: &mut Ctx<'c>, id: u32) where '_: 'c {
+    fn close<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
         // An entry's cells: one field written, its readers alone run.
         // An entry: the readers of this issue alone run.
         let issue = self.issues.entry(id);
         cx[&issue].open = false;
     }
 
-    fn close_all<'c>(self, cx: &mut Ctx<'c>) where '_: 'c {
+    fn close_all<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         let ids: Vec<u32> = cx.iter(self.issues).map(|(&id, _)| id).collect();
         for id in ids { self.close(cx, id); }
     }
 
-    #[view]
+    #[view('b)]
     fn header(self) {
         row().items_center().gap_3().children((
             label(Msg::Title).text_2xl().font_bold(),
@@ -188,7 +187,7 @@ impl Tracker {
 
     /// The open issues, straight from the selection: rows keyed by id,
     /// each cell following its own entry, sortable columns, Enter closes.
-    #[view]
+    #[view('b)]
     fn table(self) {
         div().h(px(220.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.shown)
@@ -200,9 +199,9 @@ impl Tracker {
     }
 
     /// Open issues per priority, counted in one pass.
-    #[view]
+    #[view('b)]
     fn chart(self) {
-        let counts = move |cx: &Ctx| {
+        let counts = move |cx: &Ctx<'b>| {
             let mut n = [0.0f32; 3];
             for (_, i) in cx.iter(self.issues).filter(|(_, i)| i.open) { n[PRIOS.iter().position(|p| *p == i.prio).unwrap_or(0)] += 1.0; }
             PRIOS.iter().cloned().zip(n).collect::<Vec<_>>()
@@ -211,7 +210,7 @@ impl Tracker {
     }
 
     /// A row per open issue, each reading its own entry's title alone.
-    #[view]
+    #[view('b)]
     fn list(self) {
         column().gap_1().child(for_each_in(self.shown).row_element(move |row| {
             let issue = row.cx.alloc(self.issues.within().entry(*row.item.key()));
@@ -222,7 +221,7 @@ impl Tracker {
     }
 
     /// Enter in the title creates, as the Create button does.
-    #[view]
+    #[view('b)]
     fn dialog(self) {
         Dialog::new(self.adding).title(Msg::NewIssue)
             .on_submit(move |cx| self.create(cx))
@@ -239,7 +238,7 @@ impl Tracker {
     }
 
     /// A command palette: actions and closures, searched by name.
-    #[view]
+    #[view('b)]
     fn palette(self) {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
             Command::of(Act::NewIssue),
@@ -247,7 +246,7 @@ impl Tracker {
         ])
     }
 
-    #[view]
+    #[view('b)]
     fn view(self) {
         column().p_6().gap_4()
             // Keys bound in the keymap, handled here.

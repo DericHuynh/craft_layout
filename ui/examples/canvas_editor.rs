@@ -26,19 +26,19 @@ fn edit<'c, 'b: 'c>(cx: &mut Ctx<'c>, shapes: Input<'b, Vec<Shape>>, id: u32, f:
 }
 
 #[view]
-fn editor(cx: &mut Ui) {
+fn editor<'b>(cx: &mut Ui<'b>) {
     let shapes = cx.input(Vec::<Shape>::new());
     let selected = cx.input(None::<u32>);
     // Where the dragged shape was when its drag began.
     let origin = cx.alloc(core::cell::Cell::new((0.0f32, 0.0f32)));
-    let add = move |cx: &mut Ctx, kind: Kind| {
+    let add = move |cx: &mut Ctx<'b>, kind: Kind| {
         let id = cx[shapes].iter().map(|s| s.id).max().unwrap_or(0) + 1;
         let at = 20.0 + 30.0 * (id % 6) as f32;
         cx[shapes].push(Shape { id, kind, x: at, y: at, hue: 0 });
         cx[selected] = Some(id);
     };
-    let delete = move |cx: &mut Ctx| if let Some(id) = cx[selected].take() { cx[shapes].retain(|s| s.id != id) };
-    let none = move |cx: &Ctx| cx[selected].is_none();
+    let delete = move |cx: &mut Ctx<'b>| if let Some(id) = cx[selected].take() { cx[shapes].retain(|s| s.id != id) };
+    let none = move |cx: &Ctx<'b>| cx[selected].is_none();
     column().w(px(520.)).gap_3().p_4().rounded_xl().border_1().border_color(Sides::ALL, colors().border)
         .on(KeyDown, move |cx, e| if matches!(e.key, Key::Delete | Key::Backspace) { delete(cx) })
         .child(row().gap_2().items_center()

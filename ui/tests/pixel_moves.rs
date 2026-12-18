@@ -52,8 +52,7 @@ fn msg(i: usize) -> Msg {
     }
 }
 
-#[view]
-fn button(words: impl Fn(&Ctx) -> &'static str + '_) -> craft_ui::rx::Element {
+fn button<'b>(words: impl Fn(&Ctx<'b>) -> &'static str + 'b) -> craft_ui::rx::Element<'b> {
     row().h(px(24.0)).px_2().items_center().rounded_md().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
         .child(text(move |cx| Text::data(words(cx))).text_xs().font_medium())
 }
@@ -67,7 +66,7 @@ impl NamedAction for Act {
 }
 
 #[view]
-fn inbox(cx: &mut Ui, store: &Shared<u32, Msg>) {
+fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) {
     let msgs = cx.shared(store);
     let unread_only = cx.input(false);
     let selected = cx.input(None::<u32>);
@@ -81,20 +80,20 @@ fn inbox(cx: &mut Ui, store: &Shared<u32, Msg>) {
     let top = row().h(px(48.0)).px_4().gap_3().items_center().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
         .child(label(Text::data("Inbox")).text_lg().font_bold())
         .child(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::data("Search mail")).text_color(rgb(MUTED))).flex_1())
-        .children(["A", "B", "C"].map(|l| column().size_8().rounded_lg().bg(rgb(0xf3f4f6)).items_center().justify_center().child(label(Text::data(l))).into()).into_iter().collect::<Vec<View<'_>>>());
+        .children(["A", "B", "C"].map(|l| column().size_8().rounded_lg().bg(rgb(0xf3f4f6)).items_center().justify_center().child(label(Text::data(l))).into()).into_iter().collect::<Vec<View<'b>>>());
     let nav = column().w(px(220.0)).p_3().gap_1().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER)).children(NAV.iter().enumerate().map(|(i, n)| {
         row().h_8().px_2().items_center().rounded_md().bg(if i == 0 { rgb(0xe0e7ff) } else { rgb(0xffffff) })
             .child(column().child(label(Text::data(*n)).text_sm()).flex_1())
             .child(row().px(px(6.0)).rounded_full().bg(rgb(0xf3f4f6)).child(text(move |cx| Text::data(format!("{}", if i == 0 { cx[unread] } else { i * 3 }))).text_xs()))
             .into()
-    }).collect::<Vec<View<'_>>>());
+    }).collect::<Vec<View<'b>>>());
     let chips = row().h_10().px_4().gap_2().items_center().children(CHIPS.iter().enumerate().map(|(i, c)| {
         row().h_7().px(px(10.0)).items_center().rounded_full().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
             .style_with(move |cx, s| if (i == 1) == cx[unread_only] { s.bg(rgb(0xe0e7ff)) } else { s.bg(rgb(0xffffff)) })
             .child(label(Text::data(*c)).text_sm())
             .into()
-    }).collect::<Vec<View<'_>>>());
-    let stat = |name: &'static str, value: Box<dyn Fn(&Ctx<'_>) -> usize + '_>| -> craft_ui::rx::Element<'_> {
+    }).collect::<Vec<View<'b>>>());
+    let stat = |name: &'static str, value: Box<dyn Fn(&Ctx<'b>) -> usize + 'b>| -> craft_ui::rx::Element<'b> {
         column().p_3().rounded_lg().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
             .child(label(Text::data(name)).text_xs().text_color(rgb(MUTED)))
             .child(text(move |cx| Text::data(format!("{}", value(cx)))).text_2xl().font_bold())

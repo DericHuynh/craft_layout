@@ -125,7 +125,7 @@ impl Filter {
 /// The page: the tasks are the app's (the sidebar counts them), so they
 /// outlive the page.
 #[view]
-pub fn page(cx: &mut rx::Ui, tasks: rx::Input<Vec<Task>>) {
+pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) {
     use crate::ui::rx::{caption, card, heading};
     use rx::components::{Button, ButtonGroup, Separator};
     let draft = cx.input(String::new());
@@ -133,7 +133,7 @@ pub fn page(cx: &mut rx::Ui, tasks: rx::Input<Vec<Task>>) {
     let shown = cx.derive(move |cx| cx[tasks].iter().filter(|task| cx[filter].keeps(task)).cloned().collect::<Vec<Task>>());
     let done = cx.derive(move |cx| cx[tasks].iter().filter(|task| task.done).count());
     // Shared by the Add button and Enter in the field.
-    let add = move |cx: &mut rx::Ctx| {
+    let add = move |cx: &mut rx::Ctx<'b>| {
         let title = String::from(cx[draft].trim());
         if title.is_empty() {
             return;

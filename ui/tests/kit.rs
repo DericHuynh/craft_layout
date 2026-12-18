@@ -995,7 +995,7 @@ mod dialog {
     }
 
     #[view]
-    fn simple(_: &mut Ui, open: Input<bool>) {
+    fn simple<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) {
         Dialog::new(open).id(Ids::D)
             .title(Text::untranslated("Edit profile"))
             .description(Text::untranslated("Make changes to your profile."))
@@ -3858,8 +3858,7 @@ mod chart {
         Harness::rx(500.0, 400.0, move |cx| column().child(div().w(px(400.0)).h(px(240.0)).child(make(cx).label(Text::untranslated("Sales")).id(Ids::Area))).into())
     }
 
-    #[view]
-    fn bars(_: &mut Ui) -> Chart<'_, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
+    fn bars<'b>(_: &mut Ui<'b>) -> Chart<'b, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
 
     /// A chart over a selection of a collection: its bars are the entries
     /// the selection keeps, following writes.

@@ -1,11 +1,10 @@
 #![deny(mismatched_lifetime_syntaxes, elided_lifetimes_in_paths)]
 use craft_ui::prelude::*;
-#[view]
-struct Editor { title: Input<String> }
-#[view]
-impl Editor {
-    fn new(cx: &mut Ui) -> Self { Self { title: cx.input(String::from("A")) } }
-    fn text(self) -> Element { text_of(move |cx| &cx[self.title]) }
+#[derive(Clone, Copy)]
+struct Editor<'b> { title: Input<'b, String> }
+impl<'b> Editor<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self { Self { title: cx.input(String::from("A")) } }
+    fn text(self) -> Element<'b> { text_of(move |cx| &cx[self.title]) }
 }
 
 fn main() {

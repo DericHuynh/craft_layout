@@ -15,8 +15,7 @@ pub(super) const SWITCH: Spec = Spec {
     parts: switch,
 };
 
-#[view]
-fn switch(cx: &mut rx::Ui) -> Parts<'_> {
+fn switch<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let on = cx.input(true);
     let states = States::new(cx);
     let canvas = rx::row().items_start().gap_3()
@@ -29,17 +28,16 @@ fn switch(cx: &mut rx::Ui) -> Parts<'_> {
 
 /// A choice control's read-only, required, invalid and described states,
 /// as story controls.
-#[view]
-struct States { read_only: rx::Input<bool>, required: rx::Input<bool>, invalid: rx::Input<bool>, described: rx::Input<bool> }
+#[derive(Clone, Copy)]
+struct States<'b> { read_only: rx::Input<'b, bool>, required: rx::Input<'b, bool>, invalid: rx::Input<'b, bool>, described: rx::Input<'b, bool> }
 
-#[view]
-impl States {
-    fn new(cx: &mut rx::Ui) -> Self { States { read_only: cx.input(false), required: cx.input(false), invalid: cx.input(false), described: cx.input(false) } }
-    fn get(self, cx: &rx::Ctx) -> (bool, bool, bool) { (cx[self.read_only], cx[self.required], cx[self.described]) }
-    fn controls(self) -> alloc::vec::Vec<(Arg, rx::View)> {
+impl<'b> States<'b> {
+    fn new(cx: &mut rx::Ui<'b>) -> Self { States { read_only: cx.input(false), required: cx.input(false), invalid: cx.input(false), described: cx.input(false) } }
+    fn get(self, cx: &rx::Ctx<'b>) -> (bool, bool, bool) { (cx[self.read_only], cx[self.required], cx[self.described]) }
+    fn controls(self) -> alloc::vec::Vec<(Arg, rx::View<'b>)> {
         alloc::vec![bool_arg(self.read_only, Arg::ReadOnly), bool_arg(self.required, Arg::Required), bool_arg(self.invalid, Arg::Invalid), bool_arg(self.described, Arg::Description)]
     }
-    fn code(self, cx: &rx::Ctx, hint: &str) -> String {
+    fn code(self, cx: &rx::Ctx<'b>, hint: &str) -> String {
         let mut out = String::new();
         if cx[self.read_only] { out.push_str("\n    .read_only(|_| true)"); }
         if cx[self.required] { out.push_str("\n    .required()"); }
@@ -74,9 +72,8 @@ impl<'b> Choosing<'b> for RadioGroup<'b, u8> {
     fn described(self, m: M) -> Self { craft_ui::rx::components::Described::description(self, m) }
 }
 
-#[view]
-impl States {
-    fn apply<'c, C: Choosing<'c>>(self, c: C, (read_only, required, described): (bool, bool, bool), hint: M) -> C where '_: 'c {
+impl<'b> States<'b> {
+    fn apply<'c, C: Choosing<'c>>(self, c: C, (read_only, required, described): (bool, bool, bool), hint: M) -> C where 'b: 'c {
         let (fixed, wrong) = (self.read_only, self.invalid);
         let c = if read_only { c.read_only(move |cx| cx[fixed]) } else { c };
         let c = if required { c.required() } else { c };
@@ -90,8 +87,7 @@ pub(super) const CHECKBOX: Spec = Spec {
     parts: checkbox,
 };
 
-#[view]
-fn checkbox(cx: &mut rx::Ui) -> Parts<'_> {
+fn checkbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let checked = cx.input(false);
     let mixed = cx.input(false);
     let states = States::new(cx);
@@ -109,8 +105,7 @@ pub(super) const SLIDER: Spec = Spec {
     parts: slider,
 };
 
-#[view]
-fn slider(cx: &mut rx::Ui) -> Parts<'_> {
+fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(40.0f32);
     let step = cx.input(0u8);
     let shown = cx.input(false);
@@ -134,8 +129,7 @@ pub(super) const RATING: Spec = Spec {
     parts: rating,
 };
 
-#[view]
-fn rating(cx: &mut rx::Ui) -> Parts<'_> {
+fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(3usize);
     let stars = cx.input(5.0f32);
     let canvas = dynamic_element(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
@@ -150,8 +144,7 @@ pub(super) const TEXT_FIELD: Spec = Spec {
     parts: text_field,
 };
 
-#[view]
-fn text_field(cx: &mut rx::Ui) -> Parts<'_> {
+fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(String::new());
     let placeholder = cx.input(String::from("you@example.com"));
     // Read-only by a rule: the same field locks and unlocks, keeping its
@@ -162,7 +155,7 @@ fn text_field(cx: &mut rx::Ui) -> Parts<'_> {
     let multiline = cx.input(false);
     let tab_types = cx.input(false);
     let labelled = cx.input(false);
-    let args = move |cx: &rx::Ctx| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types], cx[labelled]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types], cx[labelled]);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_2().child(dynamic(args, move |_, (p, affixes, multiline, tab_types, labelled)| {
         let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).read_only_with(move |cx| cx[read_only]);
         if labelled { field = field.labelled_by(Ids::Value); }
@@ -187,8 +180,7 @@ pub(super) const COMBOBOX: Spec = Spec {
 
 const LANGUAGES: [&str; 6] = ["Rust", "Ruby", "Python", "Go", "Haskell", "TypeScript"];
 
-#[view]
-fn combobox(cx: &mut rx::Ui) -> Parts<'_> {
+fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let languages = cx.input(LANGUAGES.map(String::from).to_vec());
     let chosen = cx.input(None::<String>);
     let placeholder = cx.input(String::from("Pick a language"));
@@ -233,8 +225,7 @@ pub(super) const LABEL: Spec = Spec {
     parts: label,
 };
 
-#[view]
-fn label(cx: &mut rx::Ui) -> Parts<'_> {
+fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let text = cx.input(String::from("Email"));
     let required = cx.input(true);
     let disabled = cx.input(false);
@@ -261,11 +252,10 @@ pub(super) const FIELD: Spec = Spec {
     parts: field,
 };
 
-#[view]
-fn field(cx: &mut rx::Ui) -> Parts<'_> {
+fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let name = cx.input(String::new());
     let (required, check, beside) = (cx.input(true), cx.input(true), cx.input(false));
-    let args = move |cx: &rx::Ctx| (cx[required], cx[check], cx[beside]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[required], cx[check], cx[beside]);
     let canvas = rx::div().w_full().max_w(px(440.0)).child(dynamic(args, move |_, (required, check, beside)| {
         let mut field = Field::new(M::DisplayName, TextInput::new(name).id(Ids::Subject)).description(M::ShownToOthers);
         if required { field = field.required(); }
@@ -289,8 +279,7 @@ pub(super) const RADIO_GROUP: Spec = Spec {
     parts: radio_group,
 };
 
-#[view]
-fn radio_group(cx: &mut rx::Ui) -> Parts<'_> {
+fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let plan = cx.input(Some(0u8));
     let (blocked, horizontal, rtl) = (cx.input(true), cx.input(false), cx.input(false));
     let states = States::new(cx);
@@ -316,8 +305,7 @@ pub(super) const FIELDSET: Spec = Spec {
     parts: fieldset,
 };
 
-#[view]
-fn fieldset(cx: &mut rx::Ui) -> Parts<'_> {
+fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (email, sms) = (cx.input(true), cx.input(false));
     let (disabled, read_only, required) = (cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(420.0)).id(Ids::Subject).child(dynamic(move |cx| cx[required], move |_, required| {
@@ -339,15 +327,14 @@ pub(super) const FORM: Spec = Spec {
     parts: form,
 };
 
-#[view]
-fn form(cx: &mut rx::Ui) -> Parts<'_> {
+fn form<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::env::ValidationBehavior::{Aria, Native};
     let (name, terms, plan, email, phone) = (cx.input(String::new()), cx.input(false), cx.input(None::<u8>), cx.input(false), cx.input(false));
     // The name the server last turned down, and how many submits ran.
     let (taken, sent) = (cx.input(None::<String>), cx.input(0u64));
     let (mode, group_mode, box_mode) = (cx.input(0u8), cx.input(0u8), cx.input(0u8));
     let inherit = |m: u8| [None, Some(Native), Some(Aria)][m as usize];
-    let args = move |cx: &rx::Ctx| (cx[mode], cx[group_mode], cx[box_mode]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[group_mode], cx[box_mode]);
     let canvas = rx::column().gap_3().w_full().max_w(px(440.0)).child(dynamic(args, move |_, (mode, group_mode, box_mode)| {
         let mut email_box = Checkbox::new(email).label(M::EmailChannel);
         if let Some(v) = inherit(box_mode) { email_box = email_box.validation(v); }
@@ -394,8 +381,7 @@ pub(super) const CALENDAR: Spec = Spec {
     parts: calendar,
 };
 
-#[view]
-fn calendar(cx: &mut rx::Ui) -> Parts<'_> {
+fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::{Date, DatePart, DateStyle, Weekday};
     // A fixed today, so its tests hold on any day.
     let today = Date::new(2026, 9, 17).unwrap_or_else(|| unreachable!("a date"));
@@ -453,14 +439,13 @@ fn mentions(text: &str) -> alloc::vec::Vec<(usize, usize)> {
     out
 }
 
-#[view]
-fn token_field(cx: &mut rx::Ui) -> Parts<'_> {
+fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let sample = cx.input(0u8);
     let value = cx.input(token_sample(0));
     let (multiline, read_only, disabled, keys) = (cx.input(false), cx.input(false), cx.input(false), cx.input(0u8));
     let other = cx.input(String::new());
     cx.effect(move |cx| cx[sample], move |cx, at| { let v = token_sample(at); if cx[value] != v { cx[value] = v; } });
-    let args = move |cx: &rx::Ctx| (cx[multiline], cx[disabled], cx[keys]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[multiline], cx[disabled], cx[keys]);
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
         .child(dynamic(args, move |cx, (multiline, off, keys)| {
             let field = cx.node_ref();
@@ -499,8 +484,7 @@ pub(super) const SEARCH_FIELD: Spec = Spec {
     parts: search_field,
 };
 
-#[view]
-fn search_field(cx: &mut rx::Ui) -> Parts<'_> {
+fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let query = cx.input(String::new());
     let cleared = cx.input(0usize);
     let searched = cx.input(String::new());
@@ -522,13 +506,12 @@ pub(super) const SELECT: Spec = Spec {
     parts: select,
 };
 
-#[view]
-fn select(cx: &mut rx::Ui) -> Parts<'_> {
+fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<String>);
     let several = cx.input(alloc::vec::Vec::<String>::new());
     let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
-    let args = move |cx: &rx::Ctx| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
         .child(dynamic(args, move |cx, (search, clear, off, many, empty, allow, closing, auto)| {
             let trigger = cx.node_ref();
@@ -575,8 +558,7 @@ pub(super) const NUMBER_INPUT: Spec = Spec {
     parts: number_input,
 };
 
-#[view]
-fn number_input(cx: &mut rx::Ui) -> Parts<'_> {
+fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let amount = cx.input(12.5f64);
     let digits = cx.input(1u8);
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
@@ -592,8 +574,7 @@ pub(super) const OTP_INPUT: Spec = Spec {
     parts: otp_input,
 };
 
-#[view]
-fn otp_input(cx: &mut rx::Ui) -> Parts<'_> {
+fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.input(String::new());
     let (length, masked) = (cx.input(0u8), cx.input(false));
     let canvas = rx::div().gap_3()
@@ -612,8 +593,7 @@ pub(super) const TIME_FIELD: Spec = Spec {
     parts: time_field,
 };
 
-#[view]
-fn time_field(cx: &mut rx::Ui) -> Parts<'_> {
+fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let time = cx.input(None::<Time>);
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
@@ -635,8 +615,7 @@ pub(super) const DATE_PICKER: Spec = Spec {
     parts: date_picker,
 };
 
-#[view]
-fn date_picker(cx: &mut rx::Ui) -> Parts<'_> {
+fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::Date;
     let september = Date::new(2026, 9, 1).unwrap_or_else(|| unreachable!("a date"));
     let (day, days) = (cx.input(None::<Date>), cx.input(None::<DateRange>));
@@ -657,8 +636,7 @@ pub(super) const COLOR_PICKER: Spec = Spec {
     parts: color_picker,
 };
 
-#[view]
-fn color_picker(cx: &mut rx::Ui) -> Parts<'_> {
+fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let color = cx.input(Some(craft_ui::style::rgb(0xff0000)));
     let canvas = rx::div().gap_3()
         .child(ColorPicker::new(color).id(Ids::Subject))
@@ -679,8 +657,7 @@ pub(super) const LIST: Spec = Spec {
 /// The list's items, by section.
 const PRODUCE: [M; 5] = [M::Apple, M::Banana, M::Cherry, M::Carrot, M::Pea];
 
-#[view]
-fn list(cx: &mut rx::Ui) -> Parts<'_> {
+fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let selected = cx.input(None::<u8>);
     let confirmed = cx.input(None::<u8>);
     let searchable = cx.input(true);
@@ -748,15 +725,13 @@ use ListboxMsg as L;
 fn animal(i: u16) -> L { ANIMALS.get(i as usize).cloned().unwrap_or(L::AnimalNumber(i as usize + 1)) }
 
 /// What a drop between two options does to `order`: the dragged move there.
-#[view]
-fn reorder(order: rx::Input<alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui, &rx::drag::Reorder<u16>) + '_ {
+fn reorder<'b>(order: rx::Input<'b, alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui<'b>, &rx::drag::Reorder<u16>) + 'b {
     move |cx, e| { let next = e.apply(&cx[order]); cx[order] = next; }
 }
 
 /// What a drop from the other list does to `order`: what came goes where
 /// it was dropped.
-#[view]
-fn insert(order: rx::Input<alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui, &rx::drag::Insert<u16>) + '_ {
+fn insert<'b>(order: rx::Input<'b, alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui<'b>, &rx::drag::Insert<u16>) + 'b {
     move |cx, e| {
         let mut next: alloc::vec::Vec<u16> = cx[order].iter().copied().filter(|k| !e.items.keys.contains(k)).collect();
         let after = e.target.position() == Some(craft_ui::rx::collection::DropPosition::After);
@@ -767,21 +742,19 @@ fn insert(order: rx::Input<alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui, &rx::d
 }
 
 /// What a move to the other list does to `order`: what left goes.
-#[view]
-fn ended(order: rx::Input<alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui, &rx::drag::DragEnd<u16>) + '_ {
+fn ended<'b>(order: rx::Input<'b, alloc::vec::Vec<u16>>) -> impl Fn(&mut rx::Ui<'b>, &rx::drag::DragEnd<u16>) + 'b {
     move |cx, e| if !e.internal && e.operation == craft_ui::rx::collection::DropOperation::Move {
         let next: alloc::vec::Vec<u16> = cx[order].iter().copied().filter(|k| !e.keys.contains(k)).collect();
         cx[order] = next;
     }
 }
 
-#[view]
-fn listbox(cx: &mut rx::Ui) -> Parts<'_> {
+fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (preselected, drag, pages, layout, search) = (cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(0u8));
-    let args = move |cx: &rx::Ctx| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search]));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
         .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search))| {
             let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
@@ -911,14 +884,13 @@ fn animal_name(i: u16) -> String {
     match ANIMALS.get(i as usize) { Some(_) => String::from(["Cat", "Dog", "Kangaroo", "Panda", "Snake"][i as usize]), None => format!("Animal {}", i + 1) }
 }
 
-#[view]
-fn grid_list(cx: &mut rx::Ui) -> Parts<'_> {
+fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, checks, tabs, focusing, layout, horizontal, rtl) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
     let (keep, actions, empty, long, sections, pages) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages], cx[on_release]));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages], cx[on_release]));
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
         .child(dynamic(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release))| {
             let picked = cx.input(Picked::<u16>::none());
@@ -1046,8 +1018,7 @@ const SAMPLES: [(craft_ui::highlight::Language, &str, &str); 4] = [
 /// The code editor's heights, by the order of the rows control.
 const EDITOR_ROWS: [u32; 2] = [4, 9];
 
-#[view]
-fn code_editor(cx: &mut rx::Ui) -> Parts<'_> {
+fn code_editor<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (language, read_only, rows) = (cx.input(0u8), cx.input(false), cx.input(1u8));
     let canvas = rx::column().gap_3().w_full().max_w(px(640.0))
         .child(dynamic(move |cx| (cx[language], cx[read_only], cx[rows]), move |cx, (language, read_only, rows)| {

@@ -15,8 +15,7 @@ pub(super) const STEPPER: Spec = Spec {
     parts: stepper,
 };
 
-#[view]
-fn stepper(cx: &mut rx::Ui) -> Parts<'_> {
+fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let current = cx.input(1usize);
     let vertical = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| cx[vertical], move |_, vertical| {
@@ -37,8 +36,7 @@ pub(super) const BREADCRUMB: Spec = Spec {
 /// The separators, by the order of the separator control.
 const SEPARATORS: [(BreadcrumbSeparator, &str); 4] = [(BreadcrumbSeparator::Chevron, "Chevron"), (BreadcrumbSeparator::Slash, "Slash"), (BreadcrumbSeparator::Arrow, "Arrow"), (BreadcrumbSeparator::Dot, "Dot")];
 
-#[view]
-fn breadcrumb(cx: &mut rx::Ui) -> Parts<'_> {
+fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let separator = cx.input(0u8);
     let went = cx.input(None::<M>);
     let canvas = rx::div().gap_3()
@@ -66,8 +64,7 @@ pub(super) const SIDEBAR: Spec = Spec {
     parts: sidebar,
 };
 
-#[view]
-fn sidebar(cx: &mut rx::Ui) -> Parts<'_> {
+fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let right = cx.input(false);
     // The trigger, disabled by a rule: dimmed, out of the tab order, and
     // a press flips nothing.
@@ -109,8 +106,7 @@ pub(super) const PAGINATION: Spec = Spec {
     parts: pagination,
 };
 
-#[view]
-fn pagination(cx: &mut rx::Ui) -> Parts<'_> {
+fn pagination<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let page = cx.input(1usize);
     let (pages, compact) = (cx.input(0u8), cx.input(false));
     let canvas = rx::column().gap_3().w_full()
@@ -129,8 +125,7 @@ pub(super) const LINK: Spec = Spec {
     parts: link,
 };
 
-#[view]
-fn link(cx: &mut rx::Ui) -> Parts<'_> {
+fn link<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (opened, disabled, current) = (cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::column().gap_3().items_start()
         .child(Link::new(M::ReadDocs).on_click(move |cx| cx[opened] = true).disabled(move |cx| cx[disabled]).current(move |cx| cx[current]))
@@ -145,8 +140,7 @@ pub(super) const MENU_BAR: Spec = Spec {
     parts: menu_bar,
 };
 
-#[view]
-fn menu_bar(cx: &mut rx::Ui) -> Parts<'_> {
+fn menu_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<M>);
     let item = move |label: M| { let pick = label.clone(); MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone())) };
     let canvas = rx::column().gap_3().items_start()
@@ -167,8 +161,7 @@ pub(super) const TREE: Spec = Spec {
 /// The tree story's folders, which do not drag.
 const FOLDERS: [&str; 3] = ["src", "ui", "remote"];
 
-#[view]
-fn tree(cx: &mut rx::Ui) -> Parts<'_> {
+fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::{Escape, Picked};
     use alloc::string::ToString;
     let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
@@ -179,7 +172,7 @@ fn tree(cx: &mut rx::Ui) -> Parts<'_> {
     // that are links (a navigation tree).
     let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release]));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release]));
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
         .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release))| {
             let selected = cx.input(None::<String>);
@@ -324,8 +317,7 @@ pub(super) const SETTINGS: Spec = Spec {
     parts: settings,
 };
 
-#[view]
-fn settings(cx: &mut rx::Ui) -> Parts<'_> {
+fn settings<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let page = cx.input(0usize);
     let (notify, sounds, dark, compact) = (cx.input(true), cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::column().gap_3().w_full()
@@ -349,8 +341,7 @@ pub(super) const LANDMARKS: Spec = Spec {
     parts: landmarks,
 };
 
-#[view]
-fn landmarks(cx: &mut rx::Ui) -> Parts<'_> {
+fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Role;
     let name = cx.input(String::from("Site"));
     let main = cx.input(true);

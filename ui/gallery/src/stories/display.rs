@@ -16,11 +16,10 @@ pub(super) const TAG: Spec = Spec {
     parts: tag,
 };
 
-#[view]
-fn tag(cx: &mut rx::Ui) -> Parts<'_> {
+fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let label = cx.input(String::from("Beta"));
     let variant = cx.input(1u8);
-    let args = move |cx: &rx::Ctx| (cx[label].clone(), cx[variant]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant]);
     let canvas = dynamic(args, |_, (label, variant)| {
         let t = Tag::new(Text::data(label));
         match variant { 0 => t.primary(), 1 => t.info(), 2 => t.success(), 3 => t.warning(), _ => t.danger() }.into()
@@ -48,8 +47,7 @@ fn tag_sample(at: u8) -> alloc::vec::Vec<&'static str> {
     }
 }
 
-#[view]
-fn tag_group(cx: &mut rx::Ui) -> Parts<'_> {
+fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::Mode;
     let sample = cx.input(0u8);
     let items = cx.input(tag_sample(0));
@@ -62,7 +60,7 @@ fn tag_group(cx: &mut rx::Ui) -> Parts<'_> {
         let v = tag_sample(at);
         if cx[items] != v { cx[items] = v; cx[selected] = alloc::vec![]; cx[removed] = alloc::vec![]; }
     });
-    let args = move |cx: &rx::Ctx| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], cx[error]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], cx[error]);
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
         .child(Button::new(M::ResetTags).outline().on_click(move |cx| {
             cx[items] = tag_sample(cx[sample]);
@@ -116,8 +114,7 @@ pub(super) const PROGRESS: Spec = Spec {
 /// The progress variants, by the order of the variant control.
 const PROGRESS_VARIANTS: [(ProgressVariant, &str); 4] = [(ProgressVariant::Default, "Default"), (ProgressVariant::Success, "Success"), (ProgressVariant::Warning, "Warning"), (ProgressVariant::Danger, "Danger")];
 
-#[view]
-fn progress(cx: &mut rx::Ui) -> Parts<'_> {
+fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(64.0f32);
     let variant = cx.input(0u8);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_2()
@@ -142,8 +139,7 @@ pub(super) const SPINNER: Spec = Spec {
 /// The spinner variants, by the order of the variant control.
 const SPINNER_VARIANTS: [(SpinnerVariant, &str); 5] = [(SpinnerVariant::Arc, "Arc"), (SpinnerVariant::Dots, "Dots"), (SpinnerVariant::Braille, "Braille"), (SpinnerVariant::BrailleCounter, "BrailleCounter"), (SpinnerVariant::Ellipsis, "Ellipsis")];
 
-#[view]
-fn spinner(cx: &mut rx::Ui) -> Parts<'_> {
+fn spinner<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let variant = cx.input(0u8);
     let paused = cx.input(false);
     let canvas = dynamic(move |cx| cx[variant], move |_, variant| {
@@ -161,14 +157,13 @@ pub(super) const ALERT: Spec = Spec {
     parts: alert,
 };
 
-#[view]
-fn alert(cx: &mut rx::Ui) -> Parts<'_> {
+fn alert<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     const VARIANTS: [(AlertVariant, &str); 5] = [(AlertVariant::Info, "Info"), (AlertVariant::Success, "Success"), (AlertVariant::Warning, "Warning"), (AlertVariant::Error, "Error"), (AlertVariant::Neutral, "Neutral")];
     let variant = cx.input(0u8);
     let title = cx.input(String::from("Heads up"));
     let icon = cx.input(true);
     let dismissible = cx.input(false);
-    let args = move |cx: &rx::Ctx| (cx[variant], cx[title].clone(), cx[icon], cx[dismissible]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[variant], cx[title].clone(), cx[icon], cx[dismissible]);
     let canvas = rx::div().w_full().max_w(px(480.0)).child(dynamic(args, |_, (variant, title, icon, dismissible)| {
         let mut alert = Alert::new(VARIANTS[variant as usize].0, M::AlertAbout).title(Text::data(title));
         if !icon { alert = alert.no_icon(); }
@@ -192,11 +187,10 @@ pub(super) const AVATAR: Spec = Spec {
     parts: avatar,
 };
 
-#[view]
-fn avatar(cx: &mut rx::Ui) -> Parts<'_> {
+fn avatar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let name = cx.input(String::from("Ada Lovelace"));
     let size = cx.input(2u8);
-    let args = move |cx: &rx::Ctx| (cx[name].clone(), cx[size]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[name].clone(), cx[size]);
     let canvas = dynamic_element(args, |_, (name, size)| rx::div().id(Ids::Subject).child(Avatar::new().name(Text::data(name)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])));
     let code = cx.derive(move |cx| { let (name, size) = args(cx); format!("Avatar::new().name({}).with_size(Size::{})", quoted(&name), ["Small", "Medium", "Large"][size as usize]) });
     Parts { canvas, code, controls: alloc::vec![text_arg(name, Arg::Name), choice(size, Arg::Size, &[M::Small, M::Medium, M::Large])] }
@@ -207,8 +201,7 @@ pub(super) const KBD: Spec = Spec {
     parts: kbd,
 };
 
-#[view]
-fn kbd(cx: &mut rx::Ui) -> Parts<'_> {
+fn kbd<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let keys = cx.input(String::from("mod-shift-p"));
     let combo = cx.input(false);
     let canvas = dynamic(move |cx| (cx[keys].clone(), cx[combo]), |_, (keys, combo)| {
@@ -235,15 +228,14 @@ pub(super) const TYPOGRAPHY: Spec = Spec {
 /// The kinds, by the order of the kind control: each one's constructor.
 const KINDS: [&str; 9] = ["h1", "h2", "h3", "h4", "paragraph", "lead", "small", "blockquote", "code"];
 
-#[view]
-fn typography(cx: &mut rx::Ui) -> Parts<'_> {
+fn typography<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::components::{TextKind, TextTone};
     let text = cx.input(String::from("The quick brown fox jumps over the lazy dog"));
     let kind = cx.input(1u8);
     let tone = cx.input(0u8);
     let truncate = cx.input(false);
     let bold = cx.input(false);
-    let args = move |cx: &rx::Ctx| (cx[text].clone(), cx[kind], cx[tone], cx[truncate], cx[bold]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[text].clone(), cx[kind], cx[tone], cx[truncate], cx[bold]);
     let canvas = rx::div().w_full().max_w(px(480.0)).id(Ids::Subject).child(dynamic(args, |_, (text, kind, tone, truncate, bold)| {
         let kinds = [TextKind::H1, TextKind::H2, TextKind::H3, TextKind::H4, TextKind::Paragraph, TextKind::Lead, TextKind::Small, TextKind::Blockquote, TextKind::Code];
         let mut t = Typography::new(kinds[kind as usize], Text::data(text));
@@ -278,8 +270,7 @@ impl Action for Trash {}
 /// The corners, by the order of the position control.
 const CORNERS: [(ToastPosition, &str); 4] = [(ToastPosition::BottomRight, "BottomRight"), (ToastPosition::BottomLeft, "BottomLeft"), (ToastPosition::TopRight, "TopRight"), (ToastPosition::TopLeft, "TopLeft")];
 
-#[view]
-fn toast(cx: &mut rx::Ui) -> Parts<'_> {
+fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::components::Notification;
     let corner = cx.input(0u8);
     let action = cx.input(true);
@@ -334,8 +325,7 @@ const PLANS: [Plan; 4] = [
     Plan { id: 4, name: "Enterprise", price: 200, best_for: "Single sign-on, audit logs and support" },
 ];
 
-#[view]
-fn table(cx: &mut rx::Ui) -> Parts<'_> {
+fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::FocusMode;
     let checkboxes = cx.input(true);
     let empty = cx.input(false);
@@ -362,7 +352,7 @@ fn table(cx: &mut rx::Ui) -> Parts<'_> {
     let controls = cx.input(0u8);
     let keep = cx.input(false);
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
         .child(dynamic(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release)| {
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
@@ -439,8 +429,7 @@ pub(super) const BADGE: Spec = Spec {
     parts: badge,
 };
 
-#[view]
-fn badge(cx: &mut rx::Ui) -> Parts<'_> {
+fn badge<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let count = cx.input(3usize);
     let dot = cx.input(false);
     let canvas = rx::row().gap_6().items_center().p_4()
@@ -459,8 +448,7 @@ pub(super) const SEPARATOR: Spec = Spec {
     parts: separator,
 };
 
-#[view]
-fn separator(cx: &mut rx::Ui) -> Parts<'_> {
+fn separator<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (vertical, dashed, decorative) = (cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(320.0)).child(dynamic(move |cx| (cx[vertical], cx[dashed], cx[decorative]), move |_, (vertical, dashed, decorative)| {
         let line = if vertical { Separator::vertical() } else { Separator::horizontal() }.id(Ids::Subject);
@@ -478,8 +466,7 @@ pub(super) const SKELETON: Spec = Spec {
     parts: skeleton_story,
 };
 
-#[view]
-fn skeleton_story(cx: &mut rx::Ui) -> Parts<'_> {
+fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let loading = cx.input(true);
     let canvas = rx::row().gap_3().items_center().w_full().max_w(px(320.0))
         .child(rx::show(move |cx| cx[loading]).then_element(|_| rx::row().gap_3().items_center().w_full()
@@ -497,8 +484,7 @@ pub(super) const EMPTY: Spec = Spec {
     parts: empty,
 };
 
-#[view]
-fn empty(cx: &mut rx::Ui) -> Parts<'_> {
+fn empty<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let composing = cx.input(false);
     let canvas = rx::column().gap_3().w_full().max_w(px(360.0))
         .child(Empty::new().media(rx::icon(IconName::Inbox)).title(M::NoMessages).description(M::NoMessagesYet)
@@ -514,8 +500,7 @@ pub(super) const DESCRIPTION_LIST: Spec = Spec {
     parts: description_list,
 };
 
-#[view]
-fn description_list(cx: &mut rx::Ui) -> Parts<'_> {
+fn description_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (vertical, bordered, columns) = (cx.input(false), cx.input(true), cx.input(1u8));
     let canvas = rx::div().w_full().max_w(px(520.0)).child(dynamic(move |cx| (cx[vertical], cx[bordered], cx[columns]), move |_, (vertical, bordered, columns)| {
         let d = DescriptionList::new().columns(columns as usize + 1).bordered(bordered)
@@ -532,8 +517,7 @@ pub(super) const CAROUSEL: Spec = Spec {
     parts: carousel,
 };
 
-#[view]
-fn carousel(cx: &mut rx::Ui) -> Parts<'_> {
+fn carousel<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let index = cx.input(0usize);
     let (vertical, looping) = (cx.input(false), cx.input(false));
     let canvas = rx::column().gap_3().w_full().max_w(px(360.0))
@@ -552,8 +536,7 @@ fn carousel(cx: &mut rx::Ui) -> Parts<'_> {
 }
 
 /// A carousel's slide: a name on a color.
-#[view]
-fn slide(name: M, color: u32) -> rx::Element {
+fn slide<'b>(name: M, color: u32) -> rx::Element<'b> {
     rx::div().size_full().items_center().justify_center().rounded_lg().bg(rgb(color)).text_color(rgb(0xffffff)).text_xl().font_semibold().child(rx::label(name))
 }
 
@@ -565,8 +548,7 @@ pub(super) const CHART: Spec = Spec {
 /// A week's visits, by day.
 const WEEK: [(M, f32); 5] = [(M::Mon, 12.0), (M::Tue, 18.0), (M::Wed, 9.0), (M::Thu, 22.0), (M::Fri, 15.0)];
 
-#[view]
-fn chart(cx: &mut rx::Ui) -> Parts<'_> {
+fn chart<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let kind = cx.input(0u8);
     let canvas = rx::div().id(Ids::Subject).w_full().max_w(px(420.0)).h(px(240.0)).child(dynamic(move |cx| cx[kind], move |_, kind| match kind {
         0 => Chart::bars(|_| WEEK.to_vec()).into(),
@@ -589,8 +571,7 @@ pub(super) const MARKDOWN: Spec = Spec {
     parts: markdown,
 };
 
-#[view]
-fn markdown(cx: &mut rx::Ui) -> Parts<'_> {
+fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let source = cx.input(rx::Text::from(M::MarkdownSample).into_words());
     let opened = cx.input(None::<String>);
     let selection = cx.input(craft_ui::markdown::Selection::new());
@@ -600,7 +581,7 @@ fn markdown(cx: &mut rx::Ui) -> Parts<'_> {
     // The sample's picture, drawn here and freed with the story.
     let picture = gradient(320, 96);
     cx.on_cleanup(move |_| craft_ui::image::remove(picture));
-    let args = move |cx: &rx::Ctx| (cx[close_partial], cx[cut].then(|| half(&cx[source])));
+    let args = move |cx: &rx::Ctx<'b>| (cx[close_partial], cx[cut].then(|| half(&cx[source])));
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
         .child(dynamic(args, move |_, (close, cut)| {
             let images = move |url: &str| (url == "gradient.png").then_some(picture);
@@ -655,8 +636,7 @@ const DIFF_SAMPLES: [(craft_ui::highlight::Language, &str, &str); 2] = [
     (craft_ui::highlight::Language::Json, include_str!("samples/config_before.json.txt"), include_str!("samples/config_after.json.txt")),
 ];
 
-#[view]
-fn diff_view(cx: &mut rx::Ui) -> Parts<'_> {
+fn diff_view<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::highlight::Language;
     let (layout, structural, language, sample, live_edit) = (cx.input(0u8), cx.input(true), cx.input(0u8), cx.input(0u8), cx.input(false));
     let language_of = move |language: u8, sample: u8| match language { 1 => Language::Rust, 2 => Language::Json, 3 => Language::Plain, _ => DIFF_SAMPLES[sample as usize].0 };
