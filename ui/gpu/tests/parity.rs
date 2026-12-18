@@ -18,7 +18,8 @@ use std::io::{Read, Write};
 const W: u32 = 360;
 const H: u32 = 300;
 
-fn scene<'a>() -> View<'a> {
+#[component]
+fn scene() {
     let tile = || column().w(px(70.0)).h(px(50.0)).rounded_lg();
     column()
         .size_full()
@@ -62,7 +63,6 @@ fn scene<'a>() -> View<'a> {
                 .child(tile().rounded(px(14.0)).notch().bg(rgb(0xf97316)))
                 .child(tile().rounded(px(18.0)).scoop().overflow_hidden().bg(rgb(0xe0e7ff)).child(column().w(px(90.0)).h(px(20.0)).bg(rgb(0x4338ca)))),
         )
-        .into()
 }
 
 /// The frame drawn by `craft-canvas.js` in Chromium: RGBA rows.

@@ -14,7 +14,8 @@ enum Ids {
 
 impl Names<kind::Id> for Ids {}
 
-fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
+#[component]
+fn counter(cx: &mut Ui, initial: i32) {
     let count = cx.input(initial);
     let doubled = cx.derive(move |cx| cx[count] * 2);
     // Solid 2.0 effects: compute tracks, apply runs after the transaction.
@@ -54,9 +55,8 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
                 .child(step("+", Ids::Inc, 1)),
         )
         .child(text(move |cx| Text::data(format!("doubled: {}", cx[doubled]))).text_color(colors().muted_foreground))
-        .child(show(move |cx| cx[count] >= 3).then(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::untranslated("High score!")).into()))
-        .child(show(move |cx| cx[count] < 3).then(|_| label(Text::untranslated("Click + three times")).text_xs().text_color(colors().muted_foreground).into()))
-        .into()
+        .child(show(move |cx| cx[count] >= 3).then_element(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::untranslated("High score!"))))
+        .child(show(move |cx| cx[count] < 3).then_element(|_| label(Text::untranslated("Click + three times")).text_xs().text_color(colors().muted_foreground)))
 }
 
 pub fn main() {

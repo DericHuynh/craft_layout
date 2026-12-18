@@ -21,11 +21,12 @@ struct Shape { id: u32, kind: Kind, x: f32, y: f32, hue: usize }
 const HUES: [fn() -> Color; 3] = [|| colors().blue, || colors().magenta, || colors().green];
 
 /// Changes shape `id` with `f`.
-fn edit<'c>(cx: &mut Ctx<'c>, shapes: Input<'c, Vec<Shape>>, id: u32, f: impl Fn(&mut Shape)) {
+fn edit<'c, 'b: 'c>(cx: &mut Ctx<'c>, shapes: Input<'b, Vec<Shape>>, id: u32, f: impl Fn(&mut Shape)) {
     if let Some(s) = cx[shapes].iter_mut().find(|s| s.id == id) { f(s) }
 }
 
-fn editor<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn editor<'b>(cx: &mut Ui<'b>) {
     let shapes = cx.input(Vec::<Shape>::new());
     let selected = cx.input(None::<u32>);
     // Where the dragged shape was when its drag began.
@@ -45,7 +46,7 @@ fn editor<'b>(cx: &mut Ui<'b>) -> View<'b> {
             .child(Button::new(Text::untranslated("Dot")).id(Ids::AddDot).on_click(move |cx| add(cx, Kind::Dot)))
             .child(Separator::vertical())
             .child(Button::new(Text::untranslated("Recolor")).id(Ids::Recolor).outline().disabled(none)
-                .on_click(move |cx| if let Some(id) = cx[selected] { edit(cx, shapes.within(), id, |s| s.hue += 1) }))
+                .on_click(move |cx| if let Some(id) = cx[selected] { edit(cx, shapes, id, |s| s.hue += 1) }))
             .child(Button::new(Text::untranslated("Delete")).id(Ids::Delete).outline().disabled(none).on_click(move |cx| delete(cx))))
         .child(div().id(Ids::Board).w_full().h(px(300.)).rounded_md().bg(colors().muted).overflow_hidden()
             .on(Click, move |cx, _| cx[selected] = None)
@@ -61,12 +62,12 @@ fn editor<'b>(cx: &mut Ui<'b>) -> View<'b> {
                     .place(At::overlay_with(move |cx, at| at.left(px(cx[shape].x)).top(px(cx[shape].y))))
                     .on(Drag, move |cx, d| match d.phase {
                         DragPhase::Start => { cx[selected] = Some(id); origin.set((cx[shape].x, cx[shape].y)); }
-                        _ => { let (x, y) = origin.get(); edit(cx, shapes.within(), id, |s| { s.x = x + d.delta.0; s.y = y + d.delta.1; }) }
+                        _ => { let (x, y) = origin.get(); edit(cx, shapes, id, |s| { s.x = x + d.delta.0; s.y = y + d.delta.1; }) }
                     })
                     .on(KeyDown, move |cx, e| {
                         let step = if e.modifiers.shift { 10.0 } else { 1.0 };
                         let (dx, dy) = match e.key { Key::Left => (-step, 0.0), Key::Right => (step, 0.0), Key::Up => (0.0, -step), Key::Down => (0.0, step), _ => return };
-                        edit(cx, shapes.within(), id, |s| { s.x += dx; s.y += dy; });
+                        edit(cx, shapes, id, |s| { s.x += dx; s.y += dy; });
                     })
                     .on(Focus, move |cx, &on| if on { cx[selected] = Some(id) })
                     // Its own: a click bubbling to the board would deselect.
@@ -77,7 +78,6 @@ fn editor<'b>(cx: &mut Ui<'b>) -> View<'b> {
             Some(s) => format!("Shape {} at {}, {}", s.id, s.x, s.y),
             None => format!("{} shapes", cx[shapes].len()),
         })).id(Ids::Status).text_sm().text_color(colors().muted_foreground))
-        .into()
 }
 
 pub fn main() {

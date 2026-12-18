@@ -103,22 +103,22 @@ pub struct Issue { pub title: String, pub prio: Prio, pub labels: Vec<Prio>, pub
 
 const PRIOS: [Prio; 3] = [Prio::Low, Prio::High, Prio::Urgent];
 
-/// The tracker as a feature: a plain struct of handles. Every field is a
-/// reference, so it is `Copy` and closures capture it whole; its state is
-/// made once in `new`, its logic and views are ordinary methods.
+/// The tracker as a feature: a plain struct of handles. The handles are
+/// `Copy`, so the component can use `self` in more than one callback. Its
+/// state is made once in `new`. Its logic and views are ordinary methods.
 #[derive(Clone, Copy)]
 struct Tracker<'b> {
-    issues: KeyedRef<'b, u32, Issue>,
+    issues: Keyed<'b, u32, Issue>,
     /// The open ones, following the collection entry by entry.
     shown: SelectionRef<'b, u32, Issue>,
-    open: DerivedRef<'b, usize>,
-    next: InputRef<'b, u32>,
-    draft: InputRef<'b, String>,
-    prio: InputRef<'b, Option<Prio>>,
-    labels: InputRef<'b, Vec<Prio>>,
-    selected: InputRef<'b, Option<u32>>,
-    adding: InputRef<'b, bool>,
-    palette: InputRef<'b, bool>,
+    open: Derived<'b, usize>,
+    next: Input<'b, u32>,
+    draft: Input<'b, String>,
+    prio: Input<'b, Option<Prio>>,
+    labels: Input<'b, Vec<Prio>>,
+    selected: Input<'b, Option<u32>>,
+    adding: Input<'b, bool>,
+    palette: Input<'b, bool>,
 }
 
 impl<'b> Tracker<'b> {
@@ -174,7 +174,8 @@ impl<'b> Tracker<'b> {
         for id in ids { self.close(cx, id); }
     }
 
-    fn header(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn header(self) {
         row().items_center().gap_3().children((
             label(Msg::Title).text_2xl().font_bold(),
             text(move |cx| Msg::Open { count: cx[self.open] }).text_sm().text_color(ColorToken::MutedForeground).id(Ids::Count),
@@ -186,7 +187,8 @@ impl<'b> Tracker<'b> {
 
     /// The open issues, straight from the selection: rows keyed by id,
     /// each cell following its own entry, sortable columns, Enter closes.
-    fn table(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn table(self) {
         div().h(px(220.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.shown)
                 .label(Msg::Title).id(Ids::Table).selected(self.selected)
@@ -197,7 +199,8 @@ impl<'b> Tracker<'b> {
     }
 
     /// Open issues per priority, counted in one pass.
-    fn chart(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn chart(self) {
         let counts = move |cx: &Ctx<'b>| {
             let mut n = [0.0f32; 3];
             for (_, i) in cx.iter(self.issues).filter(|(_, i)| i.open) { n[PRIOS.iter().position(|p| *p == i.prio).unwrap_or(0)] += 1.0; }
@@ -207,40 +210,44 @@ impl<'b> Tracker<'b> {
     }
 
     /// A row per open issue, each reading its own entry's title alone.
-    fn list(self) -> impl IntoView<'b> {
-        column().gap_1().child(for_each_in(self.shown).row(move |row| {
+    #[component('b)]
+    fn list(self) {
+        column().gap_1().child(for_each_in(self.shown).row_element(move |row| {
             let issue = row.cx.alloc(self.issues.within().entry(*row.item.key()));
             // The user's words, read by reference: no copy at the call.
             text_of(move |cx| &cx[issue].title)
-                .px_2().rounded_md().when(State::Hover, |s| s.bg(ColorToken::Accent)).into()
+                .px_2().rounded_md().when(State::Hover, |s| s.bg(ColorToken::Accent))
         }))
     }
 
     /// Enter in the title creates, as the Create button does.
-    fn dialog(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn dialog(self) {
         Dialog::new(self.adding).title(Msg::NewIssue)
             .on_submit(move |cx| self.create(cx))
-            .content(move |_| column().gap_3().children((
+            .content_element(move |_| column().gap_3().children((
                 TextInput::new(self.draft).label(Msg::IssueTitle).id(Ids::Draft),
                 // Message enums are items as they are: one, or many.
                 Select::new(self.prio).items(PRIOS).placeholder(Msg::Priority),
                 Select::new(self.labels).items(PRIOS).clearable().placeholder(Msg::Labels),
-            )).into())
-            .footer(move |_| row().gap_2().children((
+            )))
+            .footer_element(move |_| row().gap_2().children((
                 Button::new(Msg::Cancel).outline().on_click(move |cx| cx[self.adding] = false),
                 Button::new(Msg::Create).primary().disabled(move |cx| cx[self.draft].trim().is_empty()).on_click(move |cx| self.create(cx)),
-            )).into())
+            )))
     }
 
     /// A command palette: actions and closures, searched by name.
-    fn palette(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn palette(self) {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
             Command::of(Act::NewIssue),
             Command::new(Msg::CloseAll, move |cx| self.close_all(cx)),
         ])
     }
 
-    fn view(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn view(self) {
         column().p_6().gap_4()
             // Keys bound in the keymap, handled here.
             .on(Act::NewIssue, move |cx, _| cx[self.adding] = true)
@@ -249,7 +256,8 @@ impl<'b> Tracker<'b> {
     }
 }
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> { Tracker::new(cx).view().into_view() }
+#[component]
+fn app(cx: &mut Ui) { Tracker::new(cx).view() }
 
 // --- Checked, headless --------------------------------------------------------
 

@@ -31,7 +31,8 @@ enum Ids {
 impl Names<kind::Id> for Ids {}
 
 
-fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn counter(cx: &mut Ui) {
     let count = cx.input(0i32);
     column()
         .gap_4()
@@ -50,7 +51,6 @@ fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .child(Button::new(Text::untranslated("")).id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |cx| cx[count] += 1)),
         )
         .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| Text::data(format!("Doubled, {} is {}.", cx[count], cx[count] * 2)))))
-        .into()
 }
 
 fn components<'b>() -> Element<'b> {
@@ -108,7 +108,8 @@ fn components<'b>() -> Element<'b> {
 
 const SWATCHES: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
-fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn repaint(cx: &mut Ui) {
     let tick = cx.input(0i32);
     let covered = cx.input(true);
     column()
@@ -143,10 +144,10 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
         // Square corners and whole-pixel edges: only the strips that change
         // repaint.
         .child(column().h_4().border_2().border_color(Sides::ALL, rgb(0x1e3a8a)).bg(rgb(0x60a5fa)).style_with(move |cx, s| s.w(px(40.0 + (cx[tick] * 29).rem_euclid(260) as f32))))
-        .into()
 }
 
-fn list<'b>() -> View<'b> {
+#[component]
+fn list() {
     column()
         .p_6()
         .gap_2()
@@ -169,11 +170,11 @@ fn list<'b>() -> View<'b> {
                     .child(Tag::new(Text::data(&format!("{}", i * 7 % 50))).info())
             })),
         )
-        .into()
 }
 
 /// The demo (`export_app!` runs it; `tests/repaint.rs` drives it natively).
-pub fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn app(cx: &mut Ui) {
     column()
         .p_8()
         .gap_6()
@@ -191,6 +192,5 @@ pub fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
         )
         .child(row().gap_6().items_start().child(counter(cx)).child(components().flex_1()))
         .child(row().items_center().gap_6().items_start().child(repaint(cx)).child(list()))
-        .into()
 }
 

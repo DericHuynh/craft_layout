@@ -21,7 +21,8 @@ craft_ui::export_app!(showcase::app);
 mod triage;
 
 #[cfg(feature = "triage")]
-fn triage_app<'b>(cx: &mut craft_ui::prelude::Ui<'b>) -> craft_ui::prelude::View<'b> {
+#[craft_ui::component]
+fn triage_app(cx: &mut craft_ui::prelude::Ui) {
     triage::bind_keys();
     let labels = craft_ui::rx::Shared::new();
     labels.insert(1, "bug");

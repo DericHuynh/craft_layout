@@ -60,7 +60,8 @@ mod craft {
         value
     }
 
-    pub fn counter<'b>(_cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    pub fn counter(_cx: &mut Ui) {
         let count = host_value();
         column()
             .gap_4()
@@ -102,12 +103,12 @@ mod craft {
                             .on(Click, move |_, _| bump()),
                     ),
             )
-            .into()
     }
 
     /// A toolbar whose button bumps the middle row's value, over `n` rows.
     /// Each row's value is its own cell, so a bump updates one text.
-    pub fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
+    #[component]
+    pub fn list(cx: &mut Ui, n: usize) {
         let target = host_value();
         let mut rows = Vec::with_capacity(n);
         for i in 0..n {
@@ -134,7 +135,6 @@ mod craft {
                 ),
             )
             .child(column().children(rows))
-            .into()
     }
 
     fn list_row<'b>(i: usize, value: impl Fn(&Ctx<'b>) -> i32 + 'b, target: bool) -> Element<'b> {

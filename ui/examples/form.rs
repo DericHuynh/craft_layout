@@ -28,7 +28,8 @@ fn email_error(email: &str) -> Option<&'static str> {
     }
 }
 
-fn form<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn form<'b>(cx: &mut Ui<'b>) {
     let name = cx.input(String::new());
     let email = cx.input(String::new());
     let plan = cx.input(Some("Free"));
@@ -57,7 +58,6 @@ fn form<'b>(cx: &mut Ui<'b>) -> View<'b> {
             .disabled(move |cx| !cx[terms])
             .on_click(move |cx| submit(cx)))
         .child(text(move |cx| Text::data(cx[sent].clone().unwrap_or_default())).id(Ids::Sent).text_sm().text_color(colors().success))
-        .into()
 }
 
 pub fn main() {

@@ -249,18 +249,18 @@ fn task(title: &str, prio: Prio, points: u32, who: u32) -> Task {
 /// views ordinary methods.
 #[derive(Clone, Copy)]
 struct Workspace<'b> {
-    tasks: KeyedRef<'b, u32, Task>,
-    people: KeyedRef<'b, u32, &'static str>,
+    tasks: Keyed<'b, u32, Task>,
+    people: Keyed<'b, u32, &'static str>,
     open: SelectionRef<'b, u32, Task>,
-    open_count: DerivedRef<'b, usize>,
-    next: InputRef<'b, u32>,
-    draft: InputRef<'b, String>,
-    prio: InputRef<'b, Option<Prio>>,
-    adding: InputRef<'b, bool>,
-    palette: InputRef<'b, bool>,
-    selected: InputRef<'b, Option<u32>>,
-    section: InputRef<'b, u8>,
-    log: InputRef<'b, Vec<String>>,
+    open_count: Derived<'b, usize>,
+    next: Input<'b, u32>,
+    draft: Input<'b, String>,
+    prio: Input<'b, Option<Prio>>,
+    adding: Input<'b, bool>,
+    palette: Input<'b, bool>,
+    selected: Input<'b, Option<u32>>,
+    section: Input<'b, u8>,
+    log: Input<'b, Vec<String>>,
 }
 
 impl<'b> Workspace<'b> {
@@ -306,7 +306,8 @@ impl<'b> Workspace<'b> {
         cx[&self.tasks.entry(id)].done = true;
     }
 
-    fn header(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn header(self) {
         row().items_center().gap_3().children((
             label(M::Workspace).text_2xl().font_bold(),
             text(move |cx| M::Open { count: cx[self.open_count] }).text_sm().text_color(ColorToken::MutedForeground).id(Ids::Count),
@@ -317,7 +318,8 @@ impl<'b> Workspace<'b> {
     }
 
     /// Queries over the tasks, each kept per changed entry.
-    fn stats(self, cx: &mut Ui<'b>) -> impl IntoView<'b> + use<'b> {
+    #[component]
+    fn stats(self, cx: &mut Ui<'b>) {
         let (done, todo) = cx.partition(self.tasks, |_, t| t.done);
         let points = cx.sum(todo, |_, t| t.points);
         let prios = cx.distinct(self.tasks, |_, t| rank(&t.prio));
@@ -340,7 +342,8 @@ impl<'b> Workspace<'b> {
 
     /// A table straight over the open selection: a field column follows
     /// that field alone.
-    fn table(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn table(self) {
         div().h(px(180.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.open).label(M::Tasks).id(Ids::Table).selected(self.selected)
                 .on_activate(move |cx, id| self.finish(cx, *id))
@@ -349,7 +352,8 @@ impl<'b> Workspace<'b> {
                 .column(|c| c.view(M::Done, |_, entry| text(move |cx| Text::data(cx[entry].owner.name.clone())).into())))
     }
 
-    fn charts(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn charts(self) {
         let counts = move |cx: &Ctx<'b>| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
         let series = |_: &Ctx<'b>| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
         row().h(px(160.0)).gap_2().children((
@@ -365,8 +369,9 @@ impl<'b> Workspace<'b> {
     }
 
     /// A row per open task, keyed, each reading its own entry's fields.
-    fn list(self) -> impl IntoView<'b> {
-        column().gap_1().child(for_each_in(self.open).row(move |entry| {
+    #[component('b)]
+    fn list(self) {
+        column().gap_1().child(for_each_in(self.open).row_element(move |entry| {
             let id = *entry.item.key();
             // The task's entry: its readers run when it changes.
             let t = &*entry.cx.alloc(self.tasks.within().entry(id));
@@ -385,25 +390,26 @@ impl<'b> Workspace<'b> {
                     // A model's field binds as it is.
                     Checkbox::new(done).label(M::Done),
                 ))
-                .into()
         }))
     }
 
-    fn dialog(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn dialog(self) {
         Dialog::new(self.adding).title(M::NewTask).on_submit(move |cx| self.create(cx))
-            .content(move |_| column().gap_3().children((
+            .content_element(move |_| column().gap_3().children((
                 // A peer: the hint after the field shows while the field is
                 // empty (its `Invalid` state).
                 div().peer(Hint::Title).state(State::Invalid, move |cx| cx[self.draft].is_empty()).child(TextInput::new(self.draft).label(M::Title).id(Ids::Draft)),
                 label(M::Note).text_xs().invisible().when(State::peer(Hint::Title, State::Invalid), |s| s.visible()),
                 Select::new(self.prio).items(Prio::ALL).placeholder(M::Priority).clearable(),
-            )).into())
+            )))
             // The save action's own button: its words, its enabled rule
             // (`cx.enable` in `new`) and its handler (in `app`).
-            .footer(|_| row().gap_2().child(Button::of(Act::Save).primary()).into())
+            .footer_element(|_| row().gap_2().child(Button::of(Act::Save).primary()))
     }
 
-    fn palette(self) -> impl IntoView<'b> {
+    #[component('b)]
+    fn palette(self) {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
             Command::of(Act::NewTask),
             Command::new(M::CloseAll, move |cx| {
@@ -415,7 +421,8 @@ impl<'b> Workspace<'b> {
 }
 
 /// Every component the kit has, each in its plainest use.
-fn components_page<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn components_page(cx: &mut Ui) {
     let on = cx.input(false);
     let level = cx.input(0.4f32);
     let size = cx.input(Some(1u8));
@@ -483,7 +490,7 @@ fn components_page<'b>(cx: &mut Ui<'b>) -> View<'b> {
         ColorPicker::new(color).label(M::Color),
         // Layout and navigation.
         TabBar::new(tab).tab(0, M::Tasks).tab(1, M::Board),
-        Collapsible::new(more).trigger(Button::new(M::More)).content(|_| label(M::Hidden).into()),
+        Collapsible::new(more).trigger(Button::new(M::More)).content_element(|_| label(M::Hidden)),
         Accordion::new(sections).section(0, M::One, |_| label(M::Note).into()).section(1, M::Two, |_| label(M::Note).into()),
         Breadcrumb::new().step(M::Home, |_| {}).current(M::Tasks),
     )).children((
@@ -501,135 +508,144 @@ fn components_page<'b>(cx: &mut Ui<'b>) -> View<'b> {
     )).children((
         DropdownMenu::new().trigger(Button::new(M::More)).menu(|m| m.item(M::Copy, |_| {}).separator().submenu(M::More, |m| m.item(M::Paste, |_| {}))),
         ContextMenu::new().child(div().w(px(20.0)).h(px(20.0))).menu(|m| m.check_item(M::Theme, move |cx| cx[dark], move |cx| cx[dark] = !cx[dark])),
-        Popover::new().open(popover).trigger(Button::new(M::Details)).content(|_| label(M::Note).into()),
+        Popover::new().open(popover).trigger(Button::new(M::Details)).content_element(|_| label(M::Note)),
         Sheet::new(sheet).title(M::Filters),
         AlertDialog::new(confirm).title(M::Delete).danger(),
         Button::new(M::Save).id(Ids::Toast).on_click(move |cx| { toasts.push(cx, Notification::success(M::Saved)); }),
         toaster(toasts),
-    )).into()
+    ))
 }
 
-/// Events, regions, placement and environment, each in a small piece.
-fn mechanics<'b>(cx: &mut Ui<'b>, w: Workspace<'b>) -> View<'b> {
-    let hovered = cx.input(false);
-    let wheel = cx.input(false);
-    let focused = cx.input(false);
-    let dropped = cx.input(0usize);
-    let heard = cx.input(None::<u32>);
-    // A cell edited in place: the readers run only when it reports a change.
-    let echo = cx.derive_in_place(String::new(), move |cx, out: &mut String| {
-        let now = format!("{} open", cx[w.open_count]);
-        if *out == now { return false; }
-        *out = now;
-        true
-    });
-    // A which: rows ask "is it me?", and a new choice runs two rows.
-    let current = cx.which(move |cx| cx[w.section]);
-    // A lens: a cell's field as a binding of its own.
-    let first = &*cx.alloc(w.tasks.entry(1));
-    let title = cx.alloc(lens(first, |t: &Task| &t.title, |t: &mut Task| &mut t.title));
-    column().gap_1().on(listen::<Picked>(), move |cx, e| cx[heard] = Some(e.0)).children((
-        // Pointer, wheel and focus events.
-        div().w(px(40.0)).h(px(20.0)).on(Hover, move |cx, &over| cx[hovered] = over).when(State::Hover, |s| s.bg(ColorToken::Muted)),
-        div().id(Ids::Wheel).w(px(40.0)).h(px(20.0)).on(Wheel, move |cx, _| cx[wheel] = true),
-        row().on(FocusWithin, move |cx, &on| cx[focused] = on).child(TextInput::new(title).label(M::Title)),
-        // Drag and drop.
-        div().w(px(40.0)).h(px(20.0)).drag_data(|_| craft_ui::events::DragData::Files(vec!["/tmp/a".into()])),
-        div().id(Ids::Dropzone).w(px(40.0)).h(px(20.0)).child(label(M::Drop)).on(Dropped, move |cx, _| cx[dropped] += 1),
-        // An app event, emitted below and heard above.
-        Button::new(M::Pick).on_click(|cx| cx.emit(Picked(7))),
-        text(move |cx| Text::data(format!("heard {:?} hovered {} wheel {} focused {} dropped {} echo {}", cx[heard], cx[hovered], cx[wheel], cx[focused], cx[dropped], cx[echo]))).id(Ids::Echo),
-    )).children((
-        // Regions: a branch, a switch, a computed list with keys.
-        show(move |cx| cx[w.open_count] > 0).then(|_| label(M::Tasks).into()).otherwise(|_| label(M::Empty).into()),
-        switch(move |cx| cx[w.section]).case(0, label(M::Tasks)).case(1, label(M::Board)).case_or_default(2, label(M::Settings)),
-        row().children([0u8, 1, 2].map(move |s| Button::new(Text::data(s.to_string())).id(Ids::Section(s)).selected(move |cx| current.is(cx, &s)).on_click(move |cx| cx[w.section] = s))),
-        for_each(move |cx| cx[w.log].clone()).key(|s: &String| s.clone()).row(|row| text(move |cx| Text::data(cx[row.item].clone())).into()),
-        // Ids scoped per instance, and an overlay through a portal.
-        id_scope(Ids::Scoped, column().child(label(M::Note).id(Ids::Value))),
-        portal(div().id(Ids::Pinned).w(px(8.0)).h(px(8.0)).bg(ColorToken::Primary).place(At::overlay(|at| at.right(px(4.0)).top(px(4.0))))),
-        // Environment: an app key provided to a subtree; a preference per
-        // subtree; a theme edit; layout rules; the region; a design.
-        env::provide(Accent, "green", |_| text(|cx| Text::data(env::get(cx, Accent))).id(Ids::Region)),
-        env::provide(env::Pref(Density::Compact), true, move |_| text(|cx| Text::data(format!("compact {}", env::get(cx, env::Pref(Density::Compact)))))),
-    )).children((
-        env::refine(env::Theme, ThemeEdit::new().radius(2.0), |_| div().w(px(10.0)).h(px(10.0)).rounded_md().bg(ColorToken::Primary)),
-        env::provide(env::Layout, LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT }, |_| row().child(label(M::One)).child(label(M::Two))),
-        env::refine(env::Design, craft_ui::design::Design::new().theme(Theme::dark), |_| label(M::Profile)),
-        text(|_| Text::data(craft_ui::intl::number(craft_ui::intl::Quantity::decimal(1234.5, 1).unwrap()))),
-        label(HealthMsg::from(backend::Health::Degraded)),
-        // A reusable style, a gradient, a container query, a transition.
-        div().style(card()).container(Pane::Main).child(div().h(px(10.0)).when(Pane::Main.width_below(200.0), |s| s.h(px(20.0)))),
-        div().w(px(40.0)).h(px(10.0)).bg(linear_gradient(90.0, rgb(0x2563eb), rgb(0x22c55e))),
-    )).children((
-        div().w(px(10.0)).h(px(10.0)).transition(craft_ui::motion::Props::TRANSFORM, craft_ui::motion::Motion::Slow),
-    )).into()
-}
+impl<'b> Workspace<'b> {
+    /// Events, regions, placement and environment, each in a small piece.
+    #[component]
+    fn mechanics(self, cx: &mut Ui<'b>) {
+        let hovered = cx.input(false);
+        let wheel = cx.input(false);
+        let focused = cx.input(false);
+        let dropped = cx.input(0usize);
+        let heard = cx.input(None::<u32>);
+        // A cell edited in place: the readers run only when it reports a change.
+        let echo = cx.derive_in_place(String::new(), move |cx, out: &mut String| {
+            let now = format!("{} open", cx[self.open_count]);
+            if *out == now { return false; }
+            *out = now;
+            true
+        });
+        // A which: rows ask "is it me?", and a new choice runs two rows.
+        let current = cx.which(move |cx| cx[self.section]);
+        // A lens: a cell's field as a binding of its own.
+        let first = &*cx.alloc(self.tasks.entry(1));
+        let title = cx.alloc(lens(first, |t: &Task| &t.title, |t: &mut Task| &mut t.title));
+        column().gap_1().on(listen::<Picked>(), move |cx, e| cx[heard] = Some(e.0)).children((
+            // Pointer, wheel and focus events.
+            div().w(px(40.0)).h(px(20.0)).on(Hover, move |cx, &over| cx[hovered] = over).when(State::Hover, |s| s.bg(ColorToken::Muted)),
+            div().id(Ids::Wheel).w(px(40.0)).h(px(20.0)).on(Wheel, move |cx, _| cx[wheel] = true),
+            row().on(FocusWithin, move |cx, &on| cx[focused] = on).child(TextInput::new(title).label(M::Title)),
+            // Drag and drop.
+            div().w(px(40.0)).h(px(20.0)).drag_data(|_| craft_ui::events::DragData::Files(vec!["/tmp/a".into()])),
+            div().id(Ids::Dropzone).w(px(40.0)).h(px(20.0)).child(label(M::Drop)).on(Dropped, move |cx, _| cx[dropped] += 1),
+            // An app event, emitted below and heard above.
+            Button::new(M::Pick).on_click(|cx| cx.emit(Picked(7))),
+            text(move |cx| Text::data(format!("heard {:?} hovered {} wheel {} focused {} dropped {} echo {}", cx[heard], cx[hovered], cx[wheel], cx[focused], cx[dropped], cx[echo]))).id(Ids::Echo),
+        )).children((
+            // Regions: a branch, a switch, a computed list with keys.
+            show(move |cx| cx[self.open_count] > 0).then_element(|_| label(M::Tasks)).otherwise_element(|_| label(M::Empty)),
+            switch(move |cx| cx[self.section]).case(0, label(M::Tasks)).case(1, label(M::Board)).case_or_default(2, label(M::Settings)),
+            row().children([0u8, 1, 2].map(move |s| Button::new(Text::data(s.to_string())).id(Ids::Section(s)).selected(move |cx| current.is(cx, &s)).on_click(move |cx| cx[self.section] = s))),
+            for_each(move |cx| cx[self.log].clone()).key(|s: &String| s.clone()).row_element(|row| text(move |cx| Text::data(cx[row.item].clone()))),
+            // Ids scoped per instance, and an overlay through a portal.
+            id_scope(Ids::Scoped, column().child(label(M::Note).id(Ids::Value))),
+            portal(div().id(Ids::Pinned).w(px(8.0)).h(px(8.0)).bg(ColorToken::Primary).place(At::overlay(|at| at.right(px(4.0)).top(px(4.0))))),
+            // Environment: an app key provided to a subtree; a preference per
+            // subtree; a theme edit; layout rules; the region; a design.
+            env::provide(Accent, "green", |_| text(|cx| Text::data(env::get(cx, Accent))).id(Ids::Region)),
+            env::provide(env::Pref(Density::Compact), true, move |_| text(|cx| Text::data(format!("compact {}", env::get(cx, env::Pref(Density::Compact)))))),
+        )).children((
+            env::refine(env::Theme, ThemeEdit::new().radius(2.0), |_| div().w(px(10.0)).h(px(10.0)).rounded_md().bg(ColorToken::Primary)),
+            env::provide(env::Layout, LayoutDefaults { row_items: Shrink::Equal, ..LayoutDefaults::CRAFT }, |_| row().child(label(M::One)).child(label(M::Two))),
+            env::refine(env::Design, craft_ui::design::Design::new().theme(Theme::dark), |_| label(M::Profile)),
+            text(|_| Text::data(craft_ui::intl::number(craft_ui::intl::Quantity::decimal(1234.5, 1).unwrap()))),
+            label(HealthMsg::from(backend::Health::Degraded)),
+            // A reusable style, a gradient, a container query, a transition.
+            div().style(card()).container(Pane::Main).child(div().h(px(10.0)).when(Pane::Main.width_below(200.0), |s| s.h(px(20.0)))),
+            div().w(px(40.0)).h(px(10.0)).bg(linear_gradient(90.0, rgb(0x2563eb), rgb(0x22c55e))),
+        )).children((
+            div().w(px(10.0)).h(px(10.0)).transition(craft_ui::motion::Props::TRANSFORM, craft_ui::motion::Motion::Slow),
+        ))
+    }
 
-/// The rest: host cells, a plain model, collection edits, components
-/// built in a view, grids, anchored overlays, focus/drag/dismiss events,
-/// rules provided to a subtree, the region, the tool locales, looks.
-fn more<'b>(cx: &mut Ui<'b>, w: Workspace<'b>, online: HostCell<bool>) -> View<'b> {
-    let profile = cx.model(Owner { name: "Grace".into(), role: Duty::Owner });
-    let anchor = cx.input(None);
-    let open = cx.input(true);
-    let level = cx.input(0.5f32);
-    let focus = cx.input(false);
-    let dragged = cx.input(0u32);
-    let dismissed = cx.input(false);
-    column().gap_1().children((
-        // A value the host sets from outside the graph (a network state).
-        text(move |cx| Text::data(format!("online {}", online.get(cx)))),
-        // A plain model: whole or by field.
-        text(move |cx| M::Assigned { who: cx[profile.name].clone(), role: cx[profile].role.clone() }),
-        // Collection edits from a handler: remove, length.
-        Button::new(M::Delete).on_click(move |cx| { cx.remove(w.tasks, &3); let n = cx.len(w.tasks); cx[w.log].push(format!("{n} left")); }),
-        // A component built in its own scope.
-        view(move |cx| { let n = cx.input(1u32); Button::new(Text::data("+")).on_click(move |cx| cx[n] += 1) }),
-        // A grid, and a size relative to the parent.
-        grid().grid_cols(2).gap_1().w(relative(0.5)).children((label(M::One), label(M::Two), label(M::Three))),
-        // An overlay anchored to another element.
-        div().w(px(20.0)).h(px(20.0)).node_ref(anchor),
-        show(move |cx| cx[open]).then(move |_| portal(div().w(px(30.0)).h(px(10.0)).bg(ColorToken::Popover)
-            .place(At::anchored(anchor, Placement::Bottom))
-            // A press outside it or Escape: its dismissal.
-            .on(Dismiss, move |cx, _| { cx[open] = false; cx[dismissed] = true; })).into()),
-        // Focus and drag events.
-        div().focusable().w(px(20.0)).h(px(20.0)).child(label(M::Focused)).on(Focus, move |cx, &on| cx[focus] = on).on(Drag, move |cx, _| cx[dragged] += 1),
-        // A preference following a rule, for this subtree.
-        env::provide_rule(env::Pref(Density::Compact), move |cx| cx[level] > 0.3, |_| text(|cx| Text::data(format!("rule compact {}", env::get(cx, env::Pref(Density::Compact)))))),
-        // The region and the tool locale, read.
-        text(|cx| Text::data(format!("region {} locale {:?}", env::get(cx, env::Region).tag(), env::get(cx, env::Locale)))),
-        // A look: a component's parts restyled for this subtree.
-        env::refine(env::Looks::<craft_ui::looks::Slider>::KEY, |part: &craft_ui::looks::SliderPart, look: craft_ui::recipe::Look| match part {
-            craft_ui::looks::SliderPart::Thumb => look.rounded_none(),
-            _ => look,
-        }, move |_| Slider::new(level)),
-        text(move |cx| Text::data(format!("focus {} dragged {} dismissed {}", cx[focus], cx[dragged], cx[dismissed]))),
-    )).into()
+    /// The rest: host cells, a plain model, collection edits, components
+    /// built in a view, grids, anchored overlays, focus/drag/dismiss events,
+    /// rules provided to a subtree, the region, the tool locales, looks.
+    #[component]
+    fn more(self, cx: &mut Ui<'b>, online: HostCell<bool>) {
+        let profile = cx.model(Owner { name: "Grace".into(), role: Duty::Owner });
+        let anchor = cx.input(None);
+        let open = cx.input(true);
+        let level = cx.input(0.5f32);
+        let focus = cx.input(false);
+        let dragged = cx.input(0u32);
+        let dismissed = cx.input(false);
+        column().gap_1().children((
+            // A value the host sets from outside the graph (a network state).
+            text(move |cx| Text::data(format!("online {}", online.get(cx)))),
+            // A plain model: whole or by field.
+            text(move |cx| M::Assigned { who: cx[profile.name].clone(), role: cx[profile].role.clone() }),
+            // Collection edits from a handler: remove, length.
+            Button::new(M::Delete).on_click(move |cx| { cx.remove(self.tasks, &3); let n = cx.len(self.tasks); cx[self.log].push(format!("{n} left")); }),
+            // A component built in its own scope.
+            view(move |cx| { let n = cx.input(1u32); Button::new(Text::data("+")).on_click(move |cx| cx[n] += 1) }),
+            // A grid, and a size relative to the parent.
+            grid().grid_cols(2).gap_1().w(relative(0.5)).children((label(M::One), label(M::Two), label(M::Three))),
+            // An overlay anchored to another element.
+            div().w(px(20.0)).h(px(20.0)).node_ref(anchor),
+            show(move |cx| cx[open]).then(move |_| portal(div().w(px(30.0)).h(px(10.0)).bg(ColorToken::Popover)
+                .place(At::anchored(anchor, Placement::Bottom))
+                // A press outside it or Escape: its dismissal.
+                .on(Dismiss, move |cx, _| { cx[open] = false; cx[dismissed] = true; })).into()),
+            // Focus and drag events.
+            div().focusable().w(px(20.0)).h(px(20.0)).child(label(M::Focused)).on(Focus, move |cx, &on| cx[focus] = on).on(Drag, move |cx, _| cx[dragged] += 1),
+            // A preference following a rule, for this subtree.
+            env::provide_rule(env::Pref(Density::Compact), move |cx| cx[level] > 0.3, |_| text(|cx| Text::data(format!("rule compact {}", env::get(cx, env::Pref(Density::Compact)))))),
+            // The region and the tool locale, read.
+            text(|cx| Text::data(format!("region {} locale {:?}", env::get(cx, env::Region).tag(), env::get(cx, env::Locale)))),
+            // A look: a component's parts restyled for this subtree.
+            env::refine(env::Looks::<craft_ui::looks::Slider>::KEY, |part: &craft_ui::looks::SliderPart, look: craft_ui::recipe::Look| match part {
+                craft_ui::looks::SliderPart::Thumb => look.rounded_none(),
+                _ => look,
+            }, move |_| Slider::new(level)),
+            text(move |cx| Text::data(format!("focus {} dragged {} dismissed {}", cx[focus], cx[dragged], cx[dismissed]))),
+        ))
+    }
+
+    #[component]
+    fn view(self, cx: &mut Ui<'b>, online: HostCell<bool>) {
+        let stats = self.stats(cx);
+        let parts = components_page(cx);
+        let mech = self.mechanics(cx);
+        let rest = self.more(cx, online);
+        column().p_4().gap_3()
+            // Keys bound in the keymap, handled here; a key bound for this
+            // subtree only, ahead of the keymap.
+            .on(Act::NewTask, move |cx, _| cx[self.adding] = true)
+            .on(Act::Commands, move |cx, _| cx[self.palette] = true)
+            .on(Act::Save, move |cx, _| self.create(cx))
+            .shortcut(craft_ui::shortcut!("f2"), Act::NewTask)
+            .on(KeyDown, move |cx, e| if e.key == Key::F(9) { cx[self.log].push("f9".into()); })
+            .children((self.header(), stats, self.table(), self.charts(), self.list(), self.dialog(), self.palette(), mech, rest, parts))
+    }
 }
 
 /// A design system's card: a plain value, applied with `.style(..)`.
 fn card() -> StyleRefinement { craft_ui::rx::style().p_2().rounded_xl().border_1().bg(ColorToken::Background) }
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> { app_with(cx, HostCell::new(true)) }
+#[component]
+fn app(cx: &mut Ui) { app_with(cx, HostCell::new(true)) }
 
-fn app_with<'b>(cx: &mut Ui<'b>, online: HostCell<bool>) -> View<'b> {
-    let w = Workspace::new(cx);
-    let stats = w.stats(cx);
-    let parts = components_page(cx);
-    let mech = mechanics(cx, w);
-    let rest = more(cx, w, online);
-    column().p_4().gap_3()
-        // Keys bound in the keymap, handled here; a key bound for this
-        // subtree only, ahead of the keymap.
-        .on(Act::NewTask, move |cx, _| cx[w.adding] = true)
-        .on(Act::Commands, move |cx, _| cx[w.palette] = true)
-        .on(Act::Save, move |cx, _| w.create(cx))
-        .shortcut(craft_ui::shortcut!("f2"), Act::NewTask)
-        .on(KeyDown, move |cx, e| if e.key == Key::F(9) { cx[w.log].push("f9".into()); })
-        .children((w.header(), stats, w.table(), w.charts(), w.list(), w.dialog(), w.palette(), mech, rest, parts))
-        .into()
+#[component]
+fn app_with(cx: &mut Ui, online: HostCell<bool>) {
+    Workspace::new(cx).view(cx, online)
 }
 
 // --- Checked, headless --------------------------------------------------------------

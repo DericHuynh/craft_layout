@@ -24,7 +24,8 @@ impl Filter {
     }
 }
 
-fn todos<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn todos<'b>(cx: &mut Ui<'b>) {
     let items = cx.input(Vec::<Todo>::new());
     let draft = cx.input(String::new());
     let filter = cx.input(Filter::All);
@@ -58,15 +59,14 @@ fn todos<'b>(cx: &mut Ui<'b>) -> View<'b> {
             .child(Button::new(Text::untranslated("Clear done")).id(Ids::Clear).ghost()
                 .disabled(move |cx| cx[open] == cx[items].len())
                 .on_click(move |cx| cx[items].retain(|t| !t.done))))
-        .into()
 }
 
 /// One item: its box (named by its title) and its delete button.
-fn row_of<'c>(done: Binding<'c, bool>, title: String, delete: Button<'c>) -> View<'c> {
+#[component]
+fn row_of<'c>(done: Binding<'c, bool>, title: String, delete: Button<'c>) {
     row().items_center().gap_2()
         .child(div().flex_1().child(Checkbox::new(done).label(Text::data(title))))
         .child(delete)
-        .into()
 }
 
 pub fn main() {

@@ -59,7 +59,8 @@ fn tick() -> f64 {
 const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is placed from the font's advances, \
     kerning and marks, so long paragraphs exercise placement and encoding.";
 
-fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) -> View<'b> {
+#[component]
+fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) {
     let (target, visible) = (n / 2, 3.min(n - 1));
     let (target_value, visible_value) = (HostCell::new(0), HostCell::new(0));
     let (target_reader, visible_reader) = (target_value.clone(), visible_value.clone());
@@ -103,7 +104,6 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) -> View<'b> {
                 row.h_8()
             }
         }).collect::<Vec<_>>()))
-        .into()
 }
 
 /// Mount `n` rows (with a wrapped paragraph each when `paragraphs`), snap to

@@ -74,7 +74,8 @@ fn panel_style() -> StyleRefinement {
 
 /// A task board: its own collection of tasks, open ones listed by rank.
 /// `status` is a value the whole app shares (set from any window).
-fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> View<'b> {
+#[component]
+fn board(cx: &mut Ui, title: &'static str, status: HostCell<String>) {
     // App data: a collection, a cell per task.
     let tasks = cx.keyed::<u32, Task>();
     for (id, title, rank) in [(1, "Write the spec", 20), (2, "Review the API", 10), (3, "Ship it", 30)] {
@@ -115,13 +116,13 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
         // A row per open task; the row's item is the task itself.
         .child(for_each_in(open).row(|EntryRow { cx, item, .. }| task_row(cx, item)))
         // A computed list: a tick per finished task.
-        .child(row().gap_1().child(for_each(move |cx| 0..cx[finished]).key(|i| *i).row(|Row { cx, item, .. }| label(Text::untranslated("✓")).id(Ids::Tick(cx[item])).text_color(ColorToken::Primary).into())))
-        .into()
+        .child(row().gap_1().child(for_each(move |cx| 0..cx[finished]).key(|i| *i).row_element(|Row { cx, item, .. }| label(Text::untranslated("✓")).id(Ids::Tick(cx[item])).text_color(ColorToken::Primary))))
 }
 
 /// One task's row. `item` is the task in its collection: `cx[item]` reads
 /// it, and in a handler `cx[item].done = true` writes it.
-fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -> View<'c> {
+#[component]
+fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
     let id = *item.key();
     // The row's own state: kept while the task is listed.
     let raised = cx.input(0u32);
@@ -147,7 +148,6 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         .child(Button::new(Text::untranslated("↑")).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
         // Hidden until the row is hovered: a group condition.
         .child(label(Text::untranslated("⋮")).id(Ids::Handle(id)).opacity(0.0).when(State::group(Card::Row, State::Hover), |s| s.opacity(1.0)))
-        .into()
 }
 
 /// The main window: two boards side by side, and a button that opens the
@@ -174,13 +174,13 @@ fn main_window(status: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> 
 }
 
 /// The inspector window: it reads and sets the app's shared status.
-fn inspector<'b>(status: HostCell<String>) -> View<'b> {
+#[component]
+fn inspector(status: HostCell<String>) {
     let shown = status.clone();
     column()
         .style(panel_style())
         .child(text(move |cx| Text::data(format!("Status: {}", shown.get(cx)))).id(Inspector::Status))
         .child(Button::new(Text::untranslated("Go online")).id(Inspector::Set).on_click(move |_| status.set(String::from("Online"))))
-        .into()
 }
 
 // --- A custom renderer -----------------------------------------------------------

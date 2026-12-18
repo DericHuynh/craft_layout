@@ -24,7 +24,8 @@ const PACKAGES: [Package; 6] = [
     Package { id: 6, name: "libc", downloads: 480, license: "MIT" },
 ];
 
-fn packages<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn packages(cx: &mut Ui) {
     let all = cx.keyed::<u32, Package>();
     for p in PACKAGES { cx.insert(all, p.id, p); }
     let search = cx.input(String::new());
@@ -47,7 +48,6 @@ fn packages<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 Some(p) => format!("Selected: {} ({})", p.name, p.license),
                 None => String::from("Nothing selected"),
             })).id(Ids::Picked)))
-        .into()
 }
 
 /// The names in the table, top to bottom.
