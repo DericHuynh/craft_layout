@@ -894,7 +894,8 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// The indicator of target `t`: a line between rows, or a ring around
     /// a row or the collection; it takes focus while a keyboard drag is on
     /// it, named as React Aria names it.
-    fn indicator<'c>(&'b self, cx: &mut Ui<'c>, t: DropTarget<K>) -> crate::rx::View<'c> where 'b: 'c {
+    #[crate::component]
+    fn indicator<'c>(&'b self, cx: &mut Ui<'c>, t: DropTarget<K>) where 'b: 'c {
         use crate::view::arrange::{ItemBuilder, OverlayItem};
         let zone = self;
         let me = cx.node_ref();
@@ -926,7 +927,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             }
         };
         d.style.refine(&at.into_spec().base);
-        d.into()
+        d
     }
 
     /// A row of item `key`, its element `me`: it drags, shows it is

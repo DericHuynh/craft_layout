@@ -380,11 +380,13 @@ pub enum ToastPosition {
 
 /// Where `toasts` show: the window's bottom-right corner, newest at the
 /// bottom, above dialogs.
-pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> { toaster_at(toasts, ToastPosition::BottomRight) }
+#[crate::component]
+pub fn toaster<'b>(toasts: &'b Toasts<'b>) { toaster_at(toasts, ToastPosition::BottomRight) }
 
 /// Where `toasts` show: at `position` in the window, newest nearest the
 /// window's edge, above dialogs.
-pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) -> View<'b> {
+#[crate::component]
+pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
     let limit = toasts.limit;
     crate::rx::view(move |cx| {
@@ -409,7 +411,8 @@ pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) -> View<'
     })
 }
 
-fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: Input<'c, (u64, crate::components::Notification)>, home: Input<'b, Option<crate::view::ElementRef>>) -> View<'c> {
+#[crate::component]
+fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: Input<'c, (u64, crate::components::Notification)>, home: Input<'b, Option<crate::view::ElementRef>>) {
     use crate::components::{AlertVariant, IconName};
     use crate::motion::Motion;
     let (key, n) = cx[item].clone();
@@ -462,7 +465,6 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
             None => View::empty(),
         })
         .child(Button::new(crate::strings::KitMessage::Close).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx, key)))
-        .into()
 }
 
 /// A panel that slides in from an edge of the window, after the kit's
@@ -710,7 +712,8 @@ impl<'b> From<AlertDialog<'b>> for View<'b> {
 
 /// An alert dialog as it mounts: its open state resolved once, for the
 /// dialog and its buttons.
-fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
+#[crate::component]
+fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) {
     {
         let AlertDialog { mut dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
         let open = cx.place(open);

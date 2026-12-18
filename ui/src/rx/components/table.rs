@@ -861,7 +861,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 }
 
 /// A body row, for its key.
-fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) -> View<'c> {
+#[crate::component]
+fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) {
     let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
@@ -959,7 +960,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         }
         line = line.child(cell);
     }
-    line.into()
+    line
 }
 
 /// The source's order while no column sorts the rows, and a sort of its

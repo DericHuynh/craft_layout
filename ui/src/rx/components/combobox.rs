@@ -174,7 +174,8 @@ impl<'b, T: Clone + PartialEq + 'b> IntoView<'b> for Combobox<'b, T> { fn into_v
 /// Whether `name` contains `query`, ignoring case.
 fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contains(&query.to_lowercase()) }
 
-fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) -> View<'b> {
+#[crate::component]
+fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) {
     use crate::events::Key;
     use crate::looks::SelectPart;
     let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, allows_empty, read_only, id, style } = c;
@@ -373,7 +374,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
             .child(listbox);
         crate::rx::portal(list)
-    })).into()
+    }))
 }
 
 controls! {

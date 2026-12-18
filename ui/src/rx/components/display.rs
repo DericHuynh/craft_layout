@@ -83,14 +83,15 @@ impl<'b> From<Kbd> for View<'b> {
     }
 }
 
-fn kbd<'b>(k: Kbd, from_scope: Option<Size>) -> View<'b> {
+#[crate::component]
+fn kbd<'b>(k: Kbd, from_scope: Option<Size>) {
     let size = k.size.or(from_scope);
     // At a size, each cap is that size's height (a cap's own text stays small).
     let cap = |key: crate::rx::Text| sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap(), size, |cap, size| cap.h(crate::style::px(size.height())).min_w(crate::style::px(size.height())).px(crate::style::px(size.padding_x() / 2.0))).child(key.element());
     let mut keys = k.keys;
     let mut row = if keys.len() == 1 { cap(keys.remove(0)) } else { keys.into_iter().fold(crate::rx::row().items_center().gap_1(), |row, key| row.child(cap(key))) };
     row.style.refine(&k.style);
-    row.into()
+    row
 }
 
 /// A line between content, horizontal unless `vertical`, optionally
@@ -188,13 +189,14 @@ impl<'b> From<Tag> for View<'b> {
     }
 }
 
-fn tag<'b>(t: Tag, from_scope: Option<Size>) -> View<'b> {
+#[crate::component]
+fn tag<'b>(t: Tag, from_scope: Option<Size>) {
     let size = t.size.or(from_scope);
     let options = crate::looks::TagOptions { variant: t.variant, size: size.unwrap_or(Size::Medium), outline: t.outline, rounded_full: t.rounded_full };
     let content = t.text.element();
     let mut row = sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Tag>(&options)), size, |tag, size| tag.h(crate::style::px(size.height()))).child(content);
     row.style.refine(&t.style);
-    row.into()
+    row
 }
 
 /// A count, dot or icon over the top-right corner of a child, after the
@@ -693,13 +695,15 @@ impl<'b> From<Avatar> for View<'b> {
 /// `element` with a tooltip: `tip` in a bubble above it, shown a moment
 /// after the pointer enters it (or at once when the keyboard focuses it)
 /// and hidden when the pointer leaves both, after the kit's `.tooltip(..)`.
-pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -> View<'b> {
+#[crate::component]
+pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) {
     Tooltip::new(tip).on(element)
 }
 
 /// [`with_tooltip`], shown only while `when` holds (a collapsed sidebar's
 /// items, whose labels are hidden).
-pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx<'b>) -> bool + 'b) -> View<'b> {
+#[crate::component]
+pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
     tooltip_view(element, Tooltip::new(tip), when)
 }
 
@@ -722,7 +726,8 @@ impl Tooltip {
     /// less: it goes at once).
     pub fn close_delay(mut self, ms: f64) -> Self { self.close_delay = ms; self }
     /// `element` with this tooltip.
-    pub fn on<'b>(self, element: Element<'b>) -> View<'b> { tooltip_view(element, self, |_| true) }
+    #[crate::component]
+    pub fn on<'b>(self, element: Element<'b>) { tooltip_view(element, self, |_| true) }
 }
 
 /// How long after the last tooltip goes the next one still shows at once.
@@ -733,7 +738,8 @@ crate::local::window_local! {
     static TOOLTIPS: core::cell::Cell<(usize, f64)> = const { core::cell::Cell::new((0, f64::NEG_INFINITY)) };
 }
 
-fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) -> bool + 'b) -> View<'b> {
+#[crate::component]
+fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
     let Tooltip { tip, delay, close_delay } = t;
     crate::rx::view(move |cx| {
         let (hovered, over_tip, focused, open) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));

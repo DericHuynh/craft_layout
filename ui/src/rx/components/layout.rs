@@ -143,7 +143,8 @@ impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
     fn from(bar: TabBar<'b, V>) -> View<'b> { crate::rx::view(move |cx| tab_bar(cx, bar)) }
 }
 
-fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -> View<'b> {
+#[crate::component]
+fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) {
     use crate::a11y::Orientation;
     use crate::looks::{TabPart, TabsOptions};
     use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
@@ -218,7 +219,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     if let Some(suffix) = suffix { root = root.child(suffix); }
     root.take_app_style(&style);
     root.id = id;
-    root.into()
+    root
 }
 
 /// Content shown while a cell is true, under a trigger, after the kit's
@@ -266,6 +267,10 @@ impl<'b> Collapsible<'b> {
     /// Whether the kit's trigger shows a chevron that turns as it opens
     /// (it does by default).
     pub fn show_indicator(mut self, show: bool) -> Self { self.indicator = show; self }
+    /// Builds an element directly while open.
+    pub fn content_element(self, build: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.content(move |cx| build(cx).into())
+    }
     /// Builds the content while open.
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }
@@ -516,7 +521,8 @@ impl<'b> From<Pagination<'b>> for View<'b> {
     fn from(p: Pagination<'b>) -> View<'b> { crate::rx::view(move |cx| pagination(cx, p)) }
 }
 
-fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
+#[crate::component]
+fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) {
     {
         use crate::components::pagination::{PaginationItem, PaginationState};
         // The page buttons live in their rows' scopes; they write the page
@@ -580,7 +586,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         root = root.child(nav(false));
         root.take_app_style(&style);
         root.id = id;
-        root.into()
+        root
     }
 }
 

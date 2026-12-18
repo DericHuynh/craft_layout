@@ -386,7 +386,8 @@ mod tests {
     use super::with;
 
     /// A title over 40 rows in a scrolling list.
-    fn rows<'b>(_: &mut Ui<'b>) -> View<'b> {
+    #[crate::component]
+    fn rows(_: &mut Ui) {
         column()
             .p_2()
             .gap_2()
@@ -398,7 +399,6 @@ mod tests {
                     .overflow_y_scroll()
                     .children((0..40).map(|i| column().id(Ids::Row(i as u32)).h_6().px_2().child(crate::rx::label(crate::rx::Text::data(alloc::format!("Row {i}")))).on(crate::rx::Click, |_, _| {}))),
             )
-            .into()
     }
 
     /// After a paint, hit testing prunes subtrees by their recorded extents;

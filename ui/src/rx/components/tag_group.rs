@@ -347,7 +347,8 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
 }
 
 /// The grid of tags.
-fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'b Parts<'b, K>) -> View<'c> {
+#[crate::component]
+fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'b Parts<'b, K>) {
     let (all, off, this, keys) = (p.all, p.off, p.this, p.keys);
     let mut el = crate::rx::row().flex_wrap().gap_1p5().role(Role::Grid).focusable().node_ref(p.grid_ref)
         // The grid is a Tab stop itself only with no tag that takes focus.
@@ -362,12 +363,13 @@ fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'
     if let Some(label) = &p.label { el = el.aria_label(label.clone()); }
     if let Some(d) = &p.described { el = el.aria_description(d.clone()); }
     el.id = p.id;
-    el.into()
+    el
 }
 
 /// A tag: a row holding a cell with its name, its detail and its remove
 /// button.
-fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, p: &'b Parts<'b, K>) -> View<'c> {
+#[crate::component]
+fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, p: &'b Parts<'b, K>) {
     let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
     let me = cx.node_ref();
     let shown = name(crate::rx::outer(cx), &key);
@@ -435,7 +437,7 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
             .child(crate::rx::icon(crate::components::IconName::Close).size(crate::style::Axes::BOTH, crate::style::px(12.0)));
         cell = cell.child(button);
     }
-    row.child(cell).into()
+    row.child(cell)
 }
 
 controls! {

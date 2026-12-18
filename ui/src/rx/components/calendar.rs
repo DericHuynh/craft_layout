@@ -182,7 +182,8 @@ fn today() -> Date {
     crate::platform::today().or_else(|| Date::new(2000, 1, 1)).unwrap_or_else(|| unreachable!("2000-01-01 is a date"))
 }
 
-fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -> View<'b> {
+#[crate::component]
+fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let Calendar { value, disabled, years, on_select, on_month_change, view, month: opens, visible, first_weekday, today: today_is, name, id, style: _ } = calendar;
     let today = today_is.unwrap_or_else(today);
     let value: Bound<'b, V> = cx.place(value);
@@ -375,7 +376,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         .child(year_rows.style_with(shows(CalendarView::Year)));
     root = root.aria_label(name.unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::Calendar)));
     root.id = id;
-    root.into()
+    root
 }
 
 impl<'b, V: DateValue> IntoView<'b> for Calendar<'b, V> { fn into_view(self) -> View<'b> { self.into() } }

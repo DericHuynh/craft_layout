@@ -756,7 +756,8 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
     req.out.into_inner()
 }
 
-fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) -> View<'b> {
+#[crate::component]
+fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) {
     let submit = options.submit.take();
     let rows = options.rows;
     // One line holds no line breaks, from its first value on.
@@ -1311,7 +1312,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     root.id = options.id;
     if !affixed {
         root.style.refine(&options.style);
-        return root.into();
+        return root;
     }
     // The frame: what goes before the text, the text, what goes after.
     let mut frame = framed(crate::rx::row().items_center().gap_2())
@@ -1334,7 +1335,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             .child(crate::rx::icon(crate::components::IconName::Close)).into()));
     }
     frame.style.refine(&options.style);
-    frame.into()
+    frame
 }
 
 /// A line's height, as the field sizes its rows.
@@ -1415,7 +1416,8 @@ fn caret_at<'b: 'c, 'c>(cx: &Ctx<'c>, places: crate::rx::Derived<'b, Option<allo
 
 /// Text to select with the pointer and copy, not to edit, after the kit's
 /// `selectable_text`.
-pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) -> View<'b> {
+#[crate::component]
+pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) {
     let content = content.into();
     super::view(move |cx| {
         let value = cx.input(content.to_string());

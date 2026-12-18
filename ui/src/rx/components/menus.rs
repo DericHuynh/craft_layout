@@ -207,6 +207,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
 /// scope that owns the menu, `'b`); everything the panel itself holds
 /// lives as long as it does (`'c`), so a submenu's panel is built the same
 /// way, one level down.
+#[crate::component]
 fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     cx: &mut crate::rx::Sub<'c, 'p>,
     menu: &'b PopupMenu<'b>,
@@ -219,7 +220,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     parent: Option<Parent<'c>>,
     sideways: Option<&'c dyn for<'x> Fn(&mut crate::rx::Sub<'x, 'o>, isize)>,
     from_end: Option<Input<'c, bool>>,
-) -> View<'c> {
+) {
     use crate::looks::ListPart;
     let look = |part| kit::<crate::looks::List>(&part);
     let row_look = look(ListPart::MenuItem);
@@ -401,7 +402,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     }
     // In and out with a fade; inert while leaving.
     panel = panel.inert(move |cx| shown.leaving(cx)).style_with(move |cx, st| st.opacity(shown.progress(cx)));
-    panel.into()
+    panel
 }
 
 /// Where a menu opens: below an element, or at a point.

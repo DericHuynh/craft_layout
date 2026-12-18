@@ -1156,17 +1156,18 @@ struct Rows<'b, K: 'static> {
 }
 
 /// The row that shows the next page loading: no option the keys reach.
-fn loader_row<'c>(role: Role) -> View<'c> {
+#[crate::component]
+fn loader_row<'c>(role: Role) {
     crate::rx::row().items_center().gap_2().px_2().py_1p5().role(role).aria_label(crate::strings::KitMessage::LoadingMore)
         .text_sm().text_color(crate::theme::colors().muted_foreground)
         .child(super::spinner())
         .child(crate::rx::label(crate::strings::KitMessage::LoadingMore))
-        .into()
 }
 
 /// An option, for its key; `set` declares its place in the whole set (a
 /// windowed list's).
-fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) -> View<'c> {
+#[crate::component]
+fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) {
     let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
     let me = cx.node_ref();
     let k = key.clone();
@@ -1287,7 +1288,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         }
         None => div().flex_1().text_no_wrap().child(crate::rx::text(move |cx| text(crate::rx::outer(cx), &key))).into(),
     };
-    let Some(g) = grid else { return el.child(content).into() };
+    let Some(g) = grid else { return el.child(content) };
     // A grid's row holds one cell, its content and its controls.
     let mut cell = crate::rx::row().flex_1().min_w_0().items_center().gap_2().role(Role::GridCell);
     if g.checkboxes && mode != Mode::None {
@@ -1302,7 +1303,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
     }
     // A disabled row's controls are disabled with it.
     let cell: View<'c> = cell.child(content).into();
-    el.child(crate::env::provide_rule(crate::env::Disabled, move |cx: &Ctx<'c>| is_off(cx), move |_| cell)).into()
+    el.child(crate::env::provide_rule(crate::env::Disabled, move |cx: &Ctx<'c>| is_off(cx), move |_| cell))
 }
 
 /// A windowed listbox's rows' extents, as paging reads them.
