@@ -21,9 +21,10 @@ pub fn view<'b, V: IntoView<'b>>(component: impl FnOnce(&mut Ui<'b>) -> V + 'b) 
 ///
 /// ```
 /// use craft_ui::prelude::*;
-/// fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
+/// #[component]
+/// fn panel(cx: &mut Ui) {
 ///     let page = cx.input(1u32);
-///     dynamic(move |cx| cx[page], |_, n| label(Text::data(n.to_string())).into())
+///     dynamic_element(move |cx| cx[page], |_, n| label(Text::data(n.to_string())))
 /// }
 /// ```
 pub fn dynamic<'b, K: Ord + Clone + 'static>(
@@ -908,14 +909,14 @@ impl<C: Branch> Styled for Show<'_, C> {
 impl<'b> Show<'b, bool> {
     /// Like [`then`](Self::then), passing component state narrowed to the
     /// visible branch's scope. The original state survives a hide and show.
-    pub fn then_with<S: Within + Copy + 'b>(self, state: S,
+    pub fn then_with<S: Scoped + Copy + 'b>(self, state: S,
         build: impl for<'c> Fn(&mut Sub<'c, 'b>, S::Scoped<'c>) -> View<'c> + 'b,
     ) -> Self {
         self.then(move |row| build(row.cx, state.within()))
     }
 
     /// Like [`otherwise`](Self::otherwise), with scoped component state.
-    pub fn otherwise_with<S: Within + Copy + 'b>(self, state: S,
+    pub fn otherwise_with<S: Scoped + Copy + 'b>(self, state: S,
         build: impl for<'c> Fn(&mut Sub<'c, 'b>, S::Scoped<'c>) -> View<'c> + 'b,
     ) -> Self {
         self.otherwise(move |row| build(row.cx, state.within()))

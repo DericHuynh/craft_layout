@@ -7,10 +7,10 @@ use std::rc::Rc;
 #[name(Id)]
 enum Ids { Toggle, Increment, Value, Same, Next, Child, Fallback }
 
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Counter<'b>(Input<'b, u32>);
 
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Editor<'b, T: 'static> {
     counter: Counter<'b>,
     visible: Input<'b, bool>,
@@ -19,24 +19,27 @@ struct Editor<'b, T: 'static> {
 }
 
 impl<'b> Editor<'b, u32> {
-    fn toolbar(self, _cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn toolbar(self, _cx: &mut Ui<'b>) {
         Button::new(Text::data(self.heading)).id(Ids::Toggle)
-            .on_click(move |cx| cx[self.visible] = !cx[self.visible]).into()
+            .on_click(move |cx| cx[self.visible] = !cx[self.visible])
     }
 
-    fn sidebar(self, _cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn sidebar(self, _cx: &mut Ui<'b>) {
         Button::new(Text::untranslated("Add")).id(Ids::Increment)
-            .on_click(move |cx| cx[self.counter.0] += self.extra).into()
+            .on_click(move |cx| cx[self.counter.0] += self.extra)
     }
 
-    fn content(self, cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn content(self, cx: &mut Ui<'b>) {
         column().child(self.toolbar(cx))
             .child(show(move |cx| cx[self.visible])
                 .then_with(self, |cx, this| this.sidebar(cx))
                 .otherwise_with(self, |_, this| label(Text::data(this.heading)).id(Ids::Fallback).into()))
             .child(for_each(|_| [()]).row_element(move |row| {
                 self.scoped(row.cx, |_, this| text(move |cx| Text::data(cx[this.counter.0].to_string())).id(Ids::Value))
-            })).into()
+            }))
     }
 }
 
@@ -129,4 +132,62 @@ fn report_contains_real_reads_and_escapes_app_text() {
     assert!(report.contains("&lt;script&gt;alert(1)&lt;/script&gt; 1"));
     assert!(!report.contains("<script>alert(1)"));
     assert!(report.contains("layout evaluations"));
+}
+
+#[test]
+fn component_preserves_signatures_and_converts_only_view_results() {
+    #[component]
+    fn app(cx: &mut Ui) {
+        let title = cx.input(String::from("saved"));
+        let part = Editor { counter: Counter(cx.input(0)), visible: cx.input(true), heading: "Title", extra: 1 };
+        column()
+            .child(part.caption())
+            .child(choice(cx, 0u8))
+            .child(choice(cx, 1u8))
+            .child(choice(cx, 2u8))
+            .child(text_of(move |cx| &cx[title]))
+    }
+    #[component]
+    fn choice<T>(_: &mut craft_ui::rx::Ui<'_>, n: T) where T: Into<u8> {
+        fn number(n: u8) -> u8 { return n; }
+        let get = |n| { return number(n); };
+        let n = get(n.into());
+        if n == 0 { return Button::new(Text::untranslated("Zero")) }
+        match n {
+            1 => label(Text::untranslated("One")),
+            _ => if n == 2 { Text::untranslated("Two") } else { column() },
+        }
+    }
+    let build: for<'b> fn(&mut Ui<'b>) -> View<'b> = app;
+    let window = Harness::rx(320.0, 240.0, build);
+    for label in ["Title", "Zero", "One", "Two", "saved"] {
+        assert!(window.exists(label), "{label}");
+    }
+}
+
+impl<'b> Editor<'b, u32> {
+    #[component('b)]
+    fn caption(self) {
+        label(Text::data(self.heading))
+    }
+}
+
+#[test]
+fn legacy_derive_and_field_attributes_remain_usable() {
+    use core::marker::PhantomData;
+    #[derive(Clone, Copy, craft_ui::rx::Within)]
+    struct Legacy<'a> {
+        visible: Input<'a, bool>,
+        #[within(skip)]
+        marker: PhantomData<&'a ()>,
+    }
+    #[component]
+    fn app(cx: &mut Ui) {
+        let state = Legacy { visible: cx.input(true), marker: PhantomData };
+        show(move |cx| cx[state.visible]).then_with(state, |cx, this| {
+            assert!(cx[this.visible]);
+            label(Text::untranslated("Legacy")).into()
+        })
+    }
+    assert!(Harness::rx(180.0, 80.0, app).exists("Legacy"));
 }

@@ -503,7 +503,7 @@ pub fn input(text: &str) -> bool {
 }
 
 /// Export an app to `web/craft-canvas.js` from a `cdylib` crate:
-/// `craft_ui::export_app!(app);` with `fn app<'a>(cx: Cx<'a>) -> View<'a>`.
+/// `craft_ui::export_app!(app);` with `#[component] fn app(cx: &mut Ui)`.
 ///
 /// The exports are declared with `wasm-bindgen` (the `bindgen` feature), so
 /// the module is built with `wasm-bindgen --target web` and started through

@@ -7,11 +7,11 @@
 //! ```
 //! use craft_ui::prelude::*;
 //! #[messages] enum Msg { #[text("+")] Add }
-//! fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
+//! #[component]
+//! fn counter(cx: &mut Ui) {
 //!     let count = cx.input(0);
 //!     div().child(text(move |cx| Text::data(cx[count].to_string())))
 //!         .child(craft_ui::rx::button().child(label(Msg::Add)).on(Click, move |cx, _| cx[count] += 1))
-//!         .into()
 //! }
 //! let _ = Harness::rx(200.0, 100.0, counter);
 //! ```
@@ -122,7 +122,11 @@ pub(crate) use actions::{enabled, enabled_now};
 pub use context::*;
 pub use regions::*;
 mod within;
-pub use within::{ScopeFamily, Within};
+pub use within::{ScopeFamily, Scoped};
+/// Compatibility alias for [`Scoped`].
+#[doc(hidden)]
+pub use within::Scoped as Within;
+pub use crate::component;
 pub use lists::*;
 pub use shared::Shared;
 pub(crate) use shared::pull as pull_shared;

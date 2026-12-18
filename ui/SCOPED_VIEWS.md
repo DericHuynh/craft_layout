@@ -11,29 +11,78 @@ The first command drives a headless window, types into a field, hides and
 reopens its sidebar, checks the result and writes `target/frames/editor.svg`.
 The second also writes `target/editor.html`. Open it locally in a browser.
 
+## Write a component
+
+Import `craft_ui::prelude::*`. Use `#[component]` on a function or method
+and return the builder directly. For example, this button disables itself
+after the first click.
+
+```rust
+use craft_ui::prelude::*;
+use craft_ui::rx::components::Button;
+
+#[component]
+fn app(cx: &mut Ui) {
+    let saved = cx.input(false);
+    Button::new(Text::untranslated("Save"))
+        .on_click(move |cx| cx[saved] = true)
+        .disabled(move |cx| cx[saved])
+}
+```
+
+The attribute generates the signature `fn app<'b>(cx: &mut Ui<'b>) -> View<'b>`.
+It converts the result through `IntoView`, including early returns and
+individual `if` and `match` arms. Each arm can return a different builder.
+Nested closures keep their own return types. The function still runs in
+the caller's scope, with the same arguments and subscriptions.
+
+| Where the view lives | Syntax |
+| --- | --- |
+| Free function with a context | `#[component] fn app(cx: &mut Ui)` |
+| Method in `impl<'b> Editor<'b>` | `#[component] fn content(self, cx: &mut Ui<'b>)` |
+| Method that needs no context | `#[component('b)] fn toolbar(self)` |
+| Child scope with access to a parent | `#[component] fn row<'c, 'p>(cx: &mut Sub<'c, 'p>)` |
+| Function with one named lifetime | `#[component] fn title<'b>(name: Input<'b, String>)` |
+
+When converting an existing view, remove its `-> View<'b>` and final
+`.into()`. Keep a plain typed function for helpers that return an
+`Element` to be styled further, or that return a closure for the host.
+
 ## Pass state into a child
 
 ```rust
 use craft_ui::prelude::*;
 
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Editor<'b> {
     title: Input<'b, String>,
     visible: Input<'b, bool>,
 }
 
 impl<'b> Editor<'b> {
-    fn sidebar(self, _cx: &mut Ui<'b>) -> View<'b> {
-        text_of(move |cx| &cx[self.title]).into()
+    #[component('b)]
+    fn toolbar(self) {
+        text_of(move |cx| &cx[self.title])
     }
 
-    fn content(self, cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn sidebar(self, cx: &mut Ui<'b>) {
+        let expanded = cx.input(true);
+        column()
+            .child(craft_ui::rx::components::Switch::new(expanded)
+                .accessibility_label(Text::untranslated("Show title")))
+            .child(show(move |cx| cx[expanded])
+                .then_element(move |_| text_of(move |cx| &cx[self.title])))
+    }
+
+    #[component]
+    fn content(self, cx: &mut Ui<'b>) {
         let hint = cx.input(String::from("Open a document"));
         column()
+            .child(self.toolbar())
             .child(show(move |cx| cx[self.visible])
                 .then_with(self, |cx, this| this.sidebar(cx))
                 .otherwise_element(move |_| text_of(move |cx| &cx[hint])))
-            .into()
     }
 }
 ```
@@ -46,11 +95,20 @@ reserves `self` for the receiver, so use any ordinary binding such as
 `self.scoped(row.cx, |cx, this| this.sidebar(cx))` or
 `self.within().sidebar(row.cx)`.
 
-Derive `Within` on a struct with one scope lifetime. Each field whose type
-has that lifetime as a direct generic argument calls its own `within()`.
+Derive `Scoped` on a struct with one scope lifetime to pass its state
+into shorter-lived views. Only the state that crosses a scope needs it.
+The original `Within` and `#[within(skip)]` spellings remain available.
+
+Each field with that lifetime as a direct generic argument calls its own
+`within()`.
 This works recursively for nested state. Plain fields and references
-move directly. Use `#[within(skip)]` on a covariant field that already
+move directly. Use `#[scoped(skip)]` on a covariant field that already
 coerces. Rust checks that every handle outlives its destination.
+
+See the [gallery shell](gallery/src/app.rs) for shared navigation state
+and the [tracker](tracker/src/screens/mod.rs) for a screen per route.
+The [notebook](gallery/src/pages/notebook.rs) uses methods with one
+shared lifetime and keeps its selected note in a keyed child.
 
 ## Decide what should survive a change
 

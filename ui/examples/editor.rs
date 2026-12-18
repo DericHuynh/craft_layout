@@ -6,47 +6,48 @@ use craft_ui::rx::components::{Button, TextInput};
 #[name(Id)]
 enum Ids { Toggle, Title, Preview, Sidebar }
 
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Editor<'b> {
     title: Input<'b, String>,
     visible: Input<'b, bool>,
 }
 
 impl<'b> Editor<'b> {
-    fn toolbar(self, _cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn toolbar(self, _cx: &mut Ui<'b>) {
         Button::new(Text::untranslated("Toggle sidebar"))
             .id(Ids::Toggle)
             .on_click(move |cx| cx[self.visible] = !cx[self.visible])
-            .into()
     }
 
-    fn sidebar(self, _cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn sidebar(self, _cx: &mut Ui<'b>) {
         column().id(Ids::Sidebar).w(px(180.0)).bg(colors().muted)
             .padding(Sides::ALL, px(12.0)).gap(Axes::BOTH, px(6.0))
             .child(label(Text::untranslated("Open document")))
             .child(text_of(move |cx| &cx[self.title]))
-            .into()
     }
 
-    fn content(self, _cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn content(self, _cx: &mut Ui<'b>) {
         column().w(px(300.0)).gap(Axes::BOTH, px(12.0))
             .child(TextInput::new(self.title).id(Ids::Title).label(Text::untranslated("Document title")))
             .child(text_of(move |cx| &cx[self.title]).id(Ids::Preview).font_size(px(24.0)))
-            .into()
     }
 
-    fn view(self, cx: &mut Ui<'b>) -> View<'b> {
+    #[component]
+    fn view(self, cx: &mut Ui<'b>) {
         column().padding(Sides::ALL, px(20.0)).gap(Axes::BOTH, px(18.0))
             .child(self.toolbar(cx))
             .child(row().gap(Axes::BOTH, px(20.0))
                 .child(show(move |cx| cx[self.visible])
                     .then_with(self, |cx, this| this.sidebar(cx)))
                 .child(self.content(cx)))
-            .into()
     }
 }
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn app(cx: &mut Ui) {
     Editor { title: cx.input(String::new()), visible: cx.input(true) }.view(cx)
 }
 

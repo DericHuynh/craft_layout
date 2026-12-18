@@ -23,6 +23,19 @@ repository's git history.
 
 ## Try a UI
 
+Use `#[component]` on a function or method to return a builder directly.
+Derive `Scoped` on state shared with a child scope.
+
+```rust
+use craft_ui::prelude::*;
+
+#[component]
+fn app(cx: &mut Ui) {
+    let title = cx.input(String::from("Hello"));
+    text_of(move |cx| &cx[title])
+}
+```
+
 Run `cd ui && cargo run --example editor --features inspector` and open
 `ui/target/editor.html` from the repository root. The [editor guide](ui/SCOPED_VIEWS.md)
 covers state shared by methods, dynamic views, gallery starters and frame inspection.

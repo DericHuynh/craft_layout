@@ -68,6 +68,26 @@ pub use craft_planes as __reactive;
 /// ```
 pub use craft_macros::open_enum;
 
+/// Make a function or method return a [`rx::View`] in its UI scope.
+/// The final expression converts through [`rx::IntoView`]. This does
+/// not create a scope, mount an element, or change when a view runs.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// #[component]
+/// fn app(cx: &mut Ui) {
+///     let name = cx.input(String::from("Ada"));
+///     text_of(move |cx| &cx[name])
+/// }
+/// let _ = Harness::rx(320.0, 100.0, app);
+/// ```
+///
+/// With an explicit `&mut Ui<'b>` or `&mut Sub<'b, 'p>` the result
+/// lives for `'b`. Without a context the function's single lifetime
+/// is used. On a method without a context, use `#[component('b)]` to
+/// select the lifetime declared by its impl.
+pub use craft_macros::component;
+
 /// A name enum: element ids, groups, peers, containers, preferences, areas
 /// or keymap actions. `#[name(Id)]` (or `Group`, `Peer`, `State`, `Pref`,
 /// `Container`, `Area`, `Action`) gives it `Clone, Copy, PartialEq, Eq,
@@ -358,7 +378,7 @@ pub mod prelude {
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
     pub use crate::rx::{Chain, Children, Ctx, Derived, Element, EntryRow, Template, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, rows, InputRef, DerivedRef, KeyedRef, SelectionRef, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, text_of, view};
     pub use crate::rx::components::{Binding, Changes, Control, Described, Disable, Labeled, Sizes};
-    pub use crate::rx::{At, Text, Within, dynamic, dynamic_element};
+    pub use crate::rx::{At, Text, Scoped, Within, component, dynamic, dynamic_element};
     pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
     pub use crate::rx::look;
