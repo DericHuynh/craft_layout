@@ -12,11 +12,12 @@ use crate::model::{Data, Route, Store};
 use craft_ui::rx::components::Toasts;
 use craft_ui::prelude::*;
 
-impl<'b> Store<'b> {
+#[view]
+impl Store {
     /// Selecting a different route replaces the current screen. Each issue
     /// id owns its own editing state.
-    #[view('b)]
-    pub(crate) fn content(self, toasts: &'b Toasts<'b>, data: Data) {
+    #[view]
+    pub(crate) fn content(self, toasts: &'_ Toasts, data: Data) {
         column().p_6().gap_4().scroll_y().child(dynamic(
             move |cx| cx[self.route],
             move |cx, route| match route {

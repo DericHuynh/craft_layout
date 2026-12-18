@@ -14,12 +14,13 @@ pub(super) const CARD: Spec = Spec {
     parts: card,
 };
 
-fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn card(cx: &mut rx::Ui) -> Parts<'_> {
     let title = cx.input(String::from("Pro plan"));
     let description = cx.input(String::from("Billed monthly. Cancel at any time."));
     let footer = cx.input(true);
     let upgraded = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[title].clone(), cx[description].clone(), cx[footer]);
+    let args = move |cx: &rx::Ctx| (cx[title].clone(), cx[description].clone(), cx[footer]);
     let canvas = rx::div().w_full().max_w(px(380.0)).id(Ids::Subject).child(dynamic(args, move |_, (title, description, footer)| {
         let card = Card::new().title(Text::data(title)).description(Text::data(description))
             .child(rx::div().text_sm().child(rx::text(move |cx| if cx[upgraded] { M::OnPro } else { M::ProPerks })));
@@ -51,10 +52,11 @@ pub(super) const ASPECT_RATIO: Spec = Spec {
 /// its constructor.
 const RATIOS: [(u32, u32, &str); 5] = [(1, 1, "square"), (4, 3, "standard"), (16, 9, "video"), (3, 4, "portrait"), (21, 9, "ultrawide")];
 
-fn aspect_ratio<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn aspect_ratio(cx: &mut rx::Ui) -> Parts<'_> {
     let ratio = cx.input(2u8);
     let contain = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[ratio], cx[contain]);
+    let args = move |cx: &rx::Ctx| (cx[ratio], cx[contain]);
     let canvas = rx::div().w_full().max_w(px(420.0)).child(dynamic(args, |_, (ratio, contain)| {
         let (w, h, _) = RATIOS[ratio as usize];
         let picture = rx::row().id(Ids::Subject).items_center().justify_center().p_4().rounded_lg()
@@ -75,7 +77,8 @@ pub(super) const COLLAPSIBLE: Spec = Spec {
     parts: collapsible,
 };
 
-fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn collapsible(cx: &mut rx::Ui) -> Parts<'_> {
     let (open, boxes) = (cx.input(false), cx.input(false));
     let indicator = cx.input(true);
     let disabled = cx.input(false);
@@ -117,7 +120,8 @@ fn roomy() -> craft_ui::theme::ControlScale {
     scale
 }
 
-fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn control_sizes(cx: &mut rx::Ui) -> Parts<'_> {
     let size = cx.input(2u8);
     // 0: the kit's control scale; 1: a roomier one, through the theme.
     let scale = cx.input(0u8);
@@ -152,7 +156,8 @@ pub(super) const ACCORDION: Spec = Spec {
     parts: accordion,
 };
 
-fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn accordion(cx: &mut rx::Ui) -> Parts<'_> {
     let open = cx.input(alloc::vec::Vec::<u8>::new());
     let inner = cx.input(alloc::vec::Vec::<u8>::new());
     let (multiple, bordered, disabled) = (cx.input(false), cx.input(true), cx.input(false));
@@ -177,7 +182,8 @@ pub(super) const GROUP_BOX: Spec = Spec {
     parts: group_box,
 };
 
-fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn group_box(cx: &mut rx::Ui) -> Parts<'_> {
     use craft_ui::components::GroupBoxVariant;
     let variant = cx.input(0u8);
     let (wifi, agree) = (cx.input(true), cx.input(false));
@@ -193,11 +199,12 @@ pub(super) const TOOLBAR: Spec = Spec {
     parts: toolbar,
 };
 
-fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn toolbar(cx: &mut rx::Ui) -> Parts<'_> {
     let (bold, italic) = (cx.input(false), cx.input(false));
     let undone = cx.input(false);
     let (vertical, rtl, disabled) = (cx.input(false), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[vertical], cx[rtl], cx[disabled]);
+    let args = move |cx: &rx::Ctx| (cx[vertical], cx[rtl], cx[disabled]);
     let canvas = rx::column().gap_3().items_start()
         .child(dynamic(args, move |_, (vertical, rtl, disabled)| {
             let mut bar = Toolbar::new().id(Ids::Subject)
@@ -229,7 +236,8 @@ pub(super) const RESIZABLE: Spec = Spec {
 /// The resizable story's sizes, by the order of the size control.
 const RESIZABLE_SIZES: [Size; 3] = [Size::XSmall, Size::Small, Size::Medium];
 
-fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn resizable(cx: &mut rx::Ui) -> Parts<'_> {
     let vertical = cx.input(false);
     let resized = cx.input(0usize);
     let navigator = cx.input(112.0f32);
@@ -264,7 +272,8 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 /// A resizable story's panel: its name, centered.
-fn pane<'b>(name: M) -> rx::Element<'b> {
+#[view]
+fn pane(name: M) -> rx::Element {
     rx::div().size_full().p_3().items_center().justify_center().bg(colors().muted).text_sm().child(rx::label(name))
 }
 
@@ -273,7 +282,8 @@ pub(super) const SCROLL_AREA: Spec = Spec {
     parts: scroll_area,
 };
 
-fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn scroll_area(cx: &mut rx::Ui) -> Parts<'_> {
     let always = cx.input(0u8);
     // Built again when the bar's setting changes: the area starts at the top.
     let canvas = rx::div().w_full().max_w(px(320.0)).child(dynamic(move |cx| cx[always], move |cx, always| {
@@ -295,7 +305,8 @@ pub(super) const TITLE_BAR: Spec = Spec {
     parts: title_bar,
 };
 
-fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn title_bar(cx: &mut rx::Ui) -> Parts<'_> {
     let title = cx.input(String::from("Untitled"));
     let canvas = rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
         .child(TitleBar::new().child(rx::div().flex_1().px_3().text_sm().font_medium().child(rx::text(move |cx| Text::data(cx[title].clone())))))
@@ -310,7 +321,8 @@ pub(super) const STATUS_BAR: Spec = Spec {
     parts: status_bar,
 };
 
-fn status_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn status_bar(cx: &mut rx::Ui) -> Parts<'_> {
     let wide = cx.input(false);
     let canvas = rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
         .child(rx::div().h(px(120.0)).bg(colors().background))
@@ -330,7 +342,8 @@ pub(super) const HEADER: Spec = Spec {
     parts: header,
 };
 
-fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn header(cx: &mut rx::Ui) -> Parts<'_> {
     let title = cx.input(String::from("Inbox"));
     let back = cx.input(false);
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
@@ -352,7 +365,8 @@ pub(super) const FOCUS_GROUP: Spec = Spec {
     parts: focus_group,
 };
 
-fn focus_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn focus_group(cx: &mut rx::Ui) -> Parts<'_> {
     use craft_ui::focus::{self, Move};
     let (wrap, tabbable, skip) = (cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::column().gap_2().items_start().focus_group()

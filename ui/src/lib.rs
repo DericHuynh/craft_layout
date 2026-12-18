@@ -82,6 +82,13 @@ pub use craft_macros::open_enum;
 /// let _ = Harness::rx(320.0, 100.0, app);
 /// ```
 ///
+/// On scoped structs and impl blocks, the attribute supplies the common
+/// lifetime. It implements Clone and Copy when the field types permit it.
+/// Write `#[view(no_derive)]` to supply your own implementations. Custom
+/// scoped types may spell their shared scope as `YourState<'_>`.
+/// Methods with an explicit return type retain that type, and an inner
+/// `#[view]` method with no return type returns View.
+///
 /// With an explicit `&mut Ui<'b>` or `&mut Sub<'b, 'p>` the result
 /// lives for `'b`. Without a context the function's single lifetime
 /// is used. On a method without a context, use `#[view('b)]` to

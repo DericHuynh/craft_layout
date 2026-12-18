@@ -15,7 +15,8 @@ pub(super) const BUTTON: Spec = Spec {
     parts: button,
 };
 
-fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn button(cx: &mut rx::Ui) -> Parts<'_> {
     let label = cx.input(String::from("Save changes"));
     let variant = cx.input(0u8);
     let size = cx.input(1u8);
@@ -31,7 +32,7 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let presses = cx.input(0u64);
     let shift = cx.input(false);
     let long_presses = cx.input(0u64);
-    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel], cx[auto]);
+    let args = move |cx: &rx::Ctx| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel], cx[auto]);
     let canvas = rx::column().gap_3().items_center().id(Ids::Group)
         .child(dynamic(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel, auto)| {
             let mut b = Button::new(Text::data(label)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
@@ -90,7 +91,8 @@ pub(super) const SHORTCUTS: Spec = Spec {
 enum Run { It }
 impl craft_ui::keymap::Action for Run {}
 
-fn shortcuts<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn shortcuts(cx: &mut rx::Ui) -> Parts<'_> {
     let keys = cx.input(String::from("mod-s"));
     let (mac, repeats, composing) = (super::mac_keys(cx), cx.input(false), cx.input(false));
     let ran = cx.input(0u64);
@@ -122,7 +124,8 @@ pub(super) const TABS: Spec = Spec {
     parts: tabs,
 };
 
-fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn tabs(cx: &mut rx::Ui) -> Parts<'_> {
     let style = cx.input(0u8);
     let tab = cx.input(0u8);
     let vertical = cx.input(false);
@@ -130,7 +133,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let wrap = cx.input(true);
     let rtl = cx.input(false);
     let disabled = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled]);
+    let args = move |cx: &rx::Ctx| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled]);
     let canvas = dynamic(args, move |_, (style, vertical, manual, wrap, rtl, disabled)| {
         let t = TabBar::new(tab).tab(0u8, M::Overview);
         let t = if disabled { t.disabled_tab(1, M::Activity) } else { t.tab(1, M::Activity) };
@@ -169,13 +172,14 @@ pub(super) const TOGGLE_GROUP: Spec = Spec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Format { Bold, Italic, Underline }
 
-fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn toggle_group(cx: &mut rx::Ui) -> Parts<'_> {
     let many = cx.input(Vec::<Format>::new());
     let one = cx.input(Format::Bold);
     let choose = cx.input(0u8);
     let vertical = cx.input(false);
     let disabled = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[choose], cx[vertical]);
+    let args = move |cx: &rx::Ctx| (cx[choose], cx[vertical]);
     let group = dynamic(args, move |_, (choose, vertical)| {
         let mut g = ButtonGroup::new().outline().label(M::TextStyle).disabled(move |cx| cx[disabled])
             .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(M::Bold))
@@ -184,7 +188,7 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         g = if choose == 0 { g.selected_all(many) } else { g.selected(one) };
         if vertical { g.vertical().into() } else { g.into() }
     });
-    let chosen = move |cx: &rx::Ctx<'b>| -> String {
+    let chosen = move |cx: &rx::Ctx| -> String {
         let formats: Vec<Format> = if cx[choose] == 0 { cx[many].clone() } else { alloc::vec![cx[one]] };
         if formats.is_empty() { String::from("Plain") } else { formats.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ") }
     };
@@ -209,7 +213,8 @@ pub(super) const MENU: Spec = Spec {
     parts: menu,
 };
 
-fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn menu(cx: &mut rx::Ui) -> Parts<'_> {
     let destructive = cx.input(true);
     let icons = cx.input(true);
     let submenu = cx.input(false);
@@ -217,7 +222,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<M>);
     let wrap = cx.input(false);
     let by_date = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl]);
+    let args = move |cx: &rx::Ctx| (cx[destructive], cx[icons], cx[submenu], cx[rtl]);
     let canvas = rx::column().gap_3().items_start()
         .child(dynamic(args, move |_, (destructive, icons, submenu, rtl)| {
             let item = move |label: M, icon: IconName| {
@@ -271,7 +276,8 @@ pub(super) const TOGGLE: Spec = Spec {
     parts: toggle,
 };
 
-fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn toggle(cx: &mut rx::Ui) -> Parts<'_> {
     let on = cx.input(false);
     let outline = cx.input(false);
     let disabled = cx.input(false);

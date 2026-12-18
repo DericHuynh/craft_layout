@@ -152,16 +152,16 @@ pub const NARROW: f32 = 700.0;
 enum Open { Page(Page), Story(Story), Designer }
 
 /// The state the explorer and the bars share.
-#[derive(Clone, Copy)]
-struct Nav<'b> {
-    open: rx::Input<'b, Open>,
-    visited: rx::Input<'b, Vec<Page>>,
-    tasks: rx::Input<'b, Vec<Task>>,
-    query: rx::Input<'b, String>,
+#[view]
+struct Nav {
+    open: rx::Input<Open>,
+    visited: rx::Input<Vec<Page>>,
+    tasks: rx::Input<Vec<Task>>,
+    query: rx::Input<String>,
     /// The sidebar is a rail of icons (a phone's, unless opened over the
     /// content; a wide window's by its button).
-    rail: rx::Input<'b, bool>,
-    narrow: rx::Derived<'b, bool>,
+    rail: rx::Input<bool>,
+    narrow: rx::Derived<bool>,
 }
 
 /// Opens `to`; on a phone, folds the sidebar back to its rail.
@@ -229,16 +229,17 @@ fn shell(cx: &mut rx::Ui) {
     Shell { nav, settings, window: size }.view(toasts)
 }
 
-#[derive(Clone, Copy)]
-struct Shell<'b> {
-    nav: Nav<'b>,
-    settings: Settings<'b>,
-    window: rx::Derived<'b, Bounds>,
+#[view]
+struct Shell {
+    nav: Nav<'_>,
+    settings: Settings<'_>,
+    window: rx::Derived<Bounds>,
 }
 
-impl<'b> Shell<'b> {
-    #[view('b)]
-    fn view(self, toasts: &'b rx::components::Toasts<'b>) {
+#[view]
+impl Shell {
+    #[view]
+    fn view(self, toasts: &'_ rx::components::Toasts) {
         let themes = self.settings.themes;
         let narrow = self.nav.narrow;
         let content = self.content(toasts);
@@ -261,8 +262,8 @@ impl<'b> Shell<'b> {
 
     /// Visited pages keep their state and scroll position. Only the current
     /// story has a child scope with its own controls.
-    #[view('b)]
-    fn content(self, toasts: &'b rx::components::Toasts<'b>) {
+    #[view]
+    fn content(self, toasts: &'_ rx::components::Toasts) {
         let open = self.nav.open;
         let mut content = rx::div();
         for page in Page::ALL {
@@ -289,13 +290,13 @@ impl<'b> Shell<'b> {
     /// The sidebar: the mark, the search, the explorer, and the settings; folded, a rail of the explorer's chips. Its slot in the flow
     /// is as wide as it is on a wide window, and a rail's width on a phone,
     /// where opened it lies over the content, above a scrim that closes it.
-    #[view('b)]
+    #[view]
     fn sidebar(self) {
         let Self { nav, settings, window } = self;
         use craft_ui::a11y::Role;
         let (rail, narrow) = (nav.rail, nav.narrow);
-        let over = move |cx: &rx::Ctx<'b>| cx[narrow] && !cx[rail];
-        let folded = move |cx: &rx::Ctx<'b>, s: StyleRefinement| if cx[rail] { s.hidden() } else { s };
+        let over = move |cx: &rx::Ctx| cx[narrow] && !cx[rail];
+        let folded = move |cx: &rx::Ctx, s: StyleRefinement| if cx[rail] { s.hidden() } else { s };
         let head = rx::div().gap_4().px_4().pt_5().pb_3()
             .style_with(move |cx, s| if cx[rail] && cx[narrow] { s.hidden() } else if cx[rail] { s.px_0().items_center() } else { s })
             .child(rx::row().items_center().gap_3().px_1()
@@ -334,10 +335,10 @@ impl<'b> Shell<'b> {
 
     /// The phone's bar at the top: the sidebar's button, the mark, what is
     /// open, and the theme.
-    #[view('b)]
+    #[view]
     fn app_bar(self) {
         let Self { nav, settings, .. } = self;
-        let title = move |cx: &rx::Ctx<'b>| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
+        let title = move |cx: &rx::Ctx| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
         rx::row().items_center().gap_3().pl_2().pr_4().h_14().flex_shrink_0()
             .bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
             .child(nav.menu(Ids::BarMenu))
@@ -358,36 +359,40 @@ impl FlashScope {
 }
 
 /// The settings' cells.
-#[derive(Clone, Copy)]
-struct Settings<'b> {
-    themes: Themes<'b>,
-    compact: rx::Input<'b, bool>,
+#[view]
+struct Settings {
+    themes: Themes<'_>,
+    compact: rx::Input<bool>,
     /// A phone's settings are unfolded.
-    shown: rx::Input<'b, bool>,
+    shown: rx::Input<bool>,
 }
 
 /// The product's mark: a gradient tile with the palette.
-fn mark<'b>(size: f32) -> rx::Element<'b> {
+#[view]
+fn mark(size: f32) -> rx::Element {
     rx::row().size(Axes::BOTH, px(size)).rounded_xl().items_center().justify_center().shadow_md()
         .bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899)))
         .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(size * 0.5)).text_color(rgb(0xffffff)))
 }
 
 /// An item's icon on a tile of its colors.
-fn chip<'b>(icon: IconName, (from, to): (u32, u32), size: f32) -> rx::Element<'b> {
+#[view]
+fn chip(icon: IconName, (from, to): (u32, u32), size: f32) -> rx::Element {
     rx::row().size(Axes::BOTH, px(size)).flex_shrink_0().rounded_lg().items_center().justify_center()
         .bg(linear_gradient(135.0, rgb(from), rgb(to)))
         .child(rx::icon(icon).size(Axes::BOTH, px(size * 0.58)).text_color(rgb(0xffffff)))
 }
 
 /// A group's heading in the explorer (none in the rail).
-fn group_heading<'b>(nav: Nav<'b>, title: impl craft_ui::name::Message) -> rx::Element<'b> {
+#[view]
+fn group_heading(nav: Nav<'_>, title: impl craft_ui::name::Message) -> rx::Element {
     rx::div().px_2().pt_4().pb_1().style_with(move |cx, s| if cx[nav.rail] { s.hidden() } else { s }).text_xs().font_bold().tracking_wider().text_color(colors().muted_foreground).child(rx::label(title))
 }
 
 /// One link in the explorer: its chip, its title, and what is beside it.
-fn link<'b>(nav: Nav<'b>, to: Open, icon: IconName, colors_of: (u32, u32), title: rx::Text, key: &'static str) -> rx::Element<'b> {
-    let selected = move |cx: &rx::Ctx<'b>| cx[nav.open] == to;
+#[view]
+fn link(nav: Nav<'_>, to: Open, icon: IconName, colors_of: (u32, u32), title: rx::Text, key: &'static str) -> rx::Element {
+    let selected = move |cx: &rx::Ctx| cx[nav.open] == to;
     let mut link = rx::button()
         .role(craft_ui::a11y::Role::Button)
         .focusable()
@@ -424,13 +429,15 @@ fn link<'b>(nav: Nav<'b>, to: Open, icon: IconName, colors_of: (u32, u32), title
 }
 
 /// What a link shows beside its chip: hidden in the rail.
-fn beside<'b>(nav: Nav<'b>, element: rx::Element<'b>) -> rx::Element<'b> {
+#[view]
+fn beside(nav: Nav<'_>, element: rx::Element) -> rx::Element {
     element.style_with(move |cx, s| if cx[nav.rail] { s.hidden() } else { s })
 }
 
 /// The explorer: the example pages, then the stories by group, each
 /// hidden while the search does not match it.
-fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
+#[view]
+fn explorer(nav: Nav<'_>) -> rx::Element {
     let mut list = rx::div().gap_0p5().child(group_heading(nav, ShellMsg::Examples));
     for page in Page::ALL {
         list = list.child(link(nav, Open::Page(page), page.icon(), page.colors(), page.title().into(), page.key()));
@@ -439,7 +446,7 @@ fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
         .child(link(nav, Open::Designer, IconName::Palette, (0x8b5cf6, 0xec4899), themes::ThemeMsg::Designer.into(), "theme designer colors palette"));
     list = list.child(group_heading(nav, stories::StoryMsg::Components));
     for group in Group::ALL {
-        let any = move |cx: &rx::Ctx<'b>| Story::ALL.iter().any(|s| s.group() == group && matches(&cx[nav.query], s.key()));
+        let any = move |cx: &rx::Ctx| Story::ALL.iter().any(|s| s.group() == group && matches(&cx[nav.query], s.key()));
         list = list.child(rx::div().px_2().pt_2().pb_0p5().text_xs().font_semibold().text_color(colors().muted_foreground)
             .style_with(move |cx, s| if any(cx) && !cx[nav.rail] { s } else { s.hidden() })
             .child(rx::label(group.title())));
@@ -447,11 +454,12 @@ fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
             list = list.child(link(nav, Open::Story(story), story.icon(), group.colors(), story.title().into(), story.key()));
         }
     }
-    let none = move |cx: &rx::Ctx<'b>| !Page::ALL.iter().any(|p| matches(&cx[nav.query], p.key())) && !matches(&cx[nav.query], "theme designer colors palette") && !Story::ALL.iter().any(|s| matches(&cx[nav.query], s.key()));
+    let none = move |cx: &rx::Ctx| !Page::ALL.iter().any(|p| matches(&cx[nav.query], p.key())) && !matches(&cx[nav.query], "theme designer colors palette") && !Story::ALL.iter().any(|s| matches(&cx[nav.query], s.key()));
     list.child(rx::div().px_2().py_6().text_sm().text_color(colors().muted_foreground).style_with(move |cx, s| if none(cx) && !cx[nav.rail] { s } else { s.hidden() }).child(rx::label(ShellMsg::NoMatch)))
 }
 
-fn search<'b>(nav: Nav<'b>) -> rx::Element<'b> {
+#[view]
+fn search(nav: Nav<'_>) -> rx::Element {
     // One frame: the field draws none of its own inside it.
     rx::row().items_center().gap_1().pl_3().h_10().rounded_lg().border_1().border_color(Sides::ALL, colors().border).bg(colors().background)
         .child(rx::icon(IconName::Search).size(Axes::BOTH, px(16.0)).text_color(colors().muted_foreground))
@@ -460,7 +468,8 @@ fn search<'b>(nav: Nav<'b>) -> rx::Element<'b> {
 }
 
 /// The settings, each a label and its switch.
-fn settings_list<'b>(s: Settings<'b>) -> rx::Element<'b> {
+#[view]
+fn settings_list(s: Settings<'_>) -> rx::Element {
     let flash = s.themes.flash;
     use rx::components::Toggle;
     rx::div().gap_1()
@@ -481,14 +490,16 @@ fn settings_list<'b>(s: Settings<'b>) -> rx::Element<'b> {
 }
 
 /// A setting: its label beside its control.
-fn setting<'b>(label: ShellMsg, control: impl rx::IntoView<'b>) -> rx::Element<'b> {
+#[view]
+fn setting(label: ShellMsg, control: impl rx::IntoView) -> rx::Element {
     rx::row().items_center().justify_between().px_2().py_0p5()
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(label)))
         .child(control)
 }
 
 /// The explorer in its scroller, inset from the sidebar's edges.
-fn explorer_scroll<'b>(nav: Nav<'b>) -> rx::Element<'b> {
+#[view]
+fn explorer_scroll(nav: Nav<'_>) -> rx::Element {
     rx::div().min_h_0().scroll_y().px_3().flex_1()
         .style_with(move |cx, s| if cx[nav.rail] { s.px_2().pt_3().pb_4() } else { s })
         .child(explorer(nav))
@@ -497,7 +508,8 @@ fn explorer_scroll<'b>(nav: Nav<'b>) -> rx::Element<'b> {
 /// The settings on their card at the sidebar's foot (none in the rail).
 /// On a phone they fold behind a heading, so the explorer keeps the
 /// height.
-fn settings_card<'b>(nav: Nav<'b>, settings: Settings<'b>) -> rx::Element<'b> {
+#[view]
+fn settings_card(nav: Nav<'_>, settings: Settings<'_>) -> rx::Element {
     let (narrow, shown) = (nav.narrow, settings.shown);
     let heading = rx::button().role(craft_ui::a11y::Role::Button).focusable().id(Ids::SettingsHeading)
         .aria_label(ShellMsg::Settings)
@@ -518,9 +530,10 @@ fn settings_card<'b>(nav: Nav<'b>, settings: Settings<'b>) -> rx::Element<'b> {
         .child(settings_list(settings).style_with(move |cx, s| if cx[narrow] && !cx[shown] { s.hidden() } else { s }))
 }
 
-impl<'b> Nav<'b> {
+#[view]
+impl Nav {
     /// The button that opens the sidebar and folds it to its rail.
-    #[view('b)]
+    #[view]
     fn menu(self, id: Ids) {
         rx::components::SidebarTrigger::new(self.rail).id(id).label(ShellMsg::ToggleNavigation)
     }
@@ -529,7 +542,8 @@ impl<'b> Nav<'b> {
 
 /// A story's mark in the explorer: how its tests went in the last run
 /// (a dot while they run), nothing before they ran.
-fn story_status<'b>(story: Story) -> rx::Element<'b> {
+#[view]
+fn story_status(story: Story) -> rx::Element {
     use crate::explorer::State;
     rx::div().size_2().rounded_full().flex_shrink_0()
         .style_with(move |cx, s| match crate::explorer::status(cx, story) {

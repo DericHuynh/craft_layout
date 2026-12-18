@@ -23,10 +23,10 @@ repository's git history.
 
 ## Try a UI
 
-Use `#[view]` on a function or method to return a builder directly.
-Ordinary structs of scoped cell handles can be passed into child scopes.
-Implement `Component<'b>` for a struct with a default presentation to use
-it directly as a child.
+Use `#[view]` on functions, scoped state structs and impl blocks to infer
+the scope lifetime. Eligible state gets Clone and Copy automatically, and
+can be passed into child scopes. A `#[view] impl Component for State` gives
+a value a default presentation so it can be used directly as a child.
 Its constructor can expose typed signals and methods to its parent.
 
 ```rust

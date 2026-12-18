@@ -11,11 +11,12 @@ fn nav_style() -> StyleRefinement {
     style().w_full().px_3().py_2().rounded_md().items_center().gap_2()
 }
 
-impl<'b> Store<'b> {
+#[view]
+impl Store {
     #[view]
-    pub(crate) fn sidebar(self, cx: &mut Ui<'b>) {
+    pub(crate) fn sidebar(self, cx: &mut Ui) {
         let open = cx.derive(move |cx| cx.iter(self.issues).filter(|(_, i)| i.status != Status::Done).count());
-        let entry = move |text: &'static str, screen: Screen, to: Route, count: Option<Derived<'b, usize>>| {
+        let entry = move |text: &'static str, screen: Screen, to: Route, count: Option<Derived<'_, usize>>| {
             let mut item = row()
                 .id(Ids::Nav(screen))
                 .style(nav_style())
@@ -45,8 +46,8 @@ impl<'b> Store<'b> {
             .child(row().items_center().gap_2().px_3().child(Avatar::new().name(Text::untranslated("Ada Lovelace"))).child(label(Text::untranslated("Ada Lovelace")).text_sm()))
     }
 
-    #[view('b)]
-    pub(crate) fn topbar(self, creating: Input<'b, bool>) {
+    #[view]
+    pub(crate) fn topbar(self, creating: Input<bool>) {
         row()
             .h(px(56.0))
             .px_4()

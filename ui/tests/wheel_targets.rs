@@ -30,7 +30,8 @@ fn page() -> WebApp {
     web
 }
 
-fn rows<'b>(n: u32, tag: &'static str) -> craft_ui::rx::Element<'b> {
+#[view]
+fn rows(n: u32, tag: &'static str) -> craft_ui::rx::Element {
     column().children((0..n).map(move |i| column().h(px(25.0)).px_2().child(Text::data(format!("{tag} {i}")))))
 }
 

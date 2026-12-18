@@ -152,29 +152,30 @@ pub fn status(cx: &rx::Ctx<'_>, story: Story) -> State {
 
 /// The explorer's player: the tests it is to run, one a turn so the page
 /// never waits on them all; whether it plays and follows each step.
-#[derive(Clone, Copy)]
-struct Player<'b> {
-    tests: &'b [&'static Test],
-    queue: rx::Input<'b, Vec<u16>>,
+#[view]
+struct Player {
+    tests: &[&'static Test],
+    queue: rx::Input<Vec<u16>>,
     /// The test it runs now.
-    current: rx::Input<'b, Option<u16>>,
-    playing: rx::Input<'b, bool>,
-    follow: rx::Input<'b, bool>,
+    current: rx::Input<Option<u16>>,
+    playing: rx::Input<bool>,
+    follow: rx::Input<bool>,
     /// The tree's selection: also the step the player shows.
-    selected: rx::Input<'b, Option<Node>>,
+    selected: rx::Input<Option<Node>>,
     /// Counts runs and pauses: a turn scheduled before one is dropped.
-    turn: rx::Input<'b, u32>,
+    turn: rx::Input<u32>,
 }
 
-impl<'b> Player<'b> {
-    fn state(self, cx: &rx::Ctx<'b>, i: u16) -> State {
+#[view]
+impl Player {
+    fn state(self, cx: &rx::Ctx, i: u16) -> State {
         if cx[self.playing] && cx[self.current] == Some(i) { return State::Running }
         if cx[self.queue].contains(&i) { return State::Queued }
         State::of(last(cx, self.tests[i as usize]).as_deref())
     }
 
     /// Runs `which` in order.
-    fn start(self, cx: &mut rx::Ui<'b>, which: Vec<u16>) {
+    fn start(self, cx: &mut rx::Ui, which: Vec<u16>) {
         cx[self.turn] += 1;
         cx[self.queue] = which;
         cx[self.playing] = true;
@@ -182,7 +183,7 @@ impl<'b> Player<'b> {
     }
 
     /// The next test in the queue: run now, shown from its start.
-    fn next(self, cx: &mut rx::Ui<'b>) {
+    fn next(self, cx: &mut rx::Ui) {
         if cx[self.queue].is_empty() { cx[self.playing] = false; cx[self.current] = None; return; }
         let i = cx[self.queue].remove(0);
         run(self.tests[i as usize]);
@@ -191,7 +192,7 @@ impl<'b> Player<'b> {
         self.later(cx);
     }
 
-    fn later(self, cx: &mut rx::Ui<'b>) {
+    fn later(self, cx: &mut rx::Ui) {
         let turn = cx[self.turn];
         let ms = if cx[self.follow] { STEP_MS } else { 1.0 };
         cx.task(craft_ui::tasks::sleep(ms), move |cx, _| if cx[self.turn] == turn { self.advance(cx) });
@@ -199,7 +200,7 @@ impl<'b> Player<'b> {
 
     /// While following, the next action of the test running; after its
     /// last (or not following), the next test.
-    fn advance(self, cx: &mut rx::Ui<'b>) {
+    fn advance(self, cx: &mut rx::Ui) {
         let Some(i) = cx[self.current] else { return };
         let Some(run) = recorded(self.tests[i as usize]) else { return self.later(cx) };
         if cx[self.follow] {
@@ -212,11 +213,11 @@ impl<'b> Player<'b> {
         self.next(cx);
     }
 
-    fn pause(self, cx: &mut rx::Ui<'b>) { cx[self.turn] += 1; cx[self.playing] = false; }
+    fn pause(self, cx: &mut rx::Ui) { cx[self.turn] += 1; cx[self.playing] = false; }
 
-    fn resume(self, cx: &mut rx::Ui<'b>) { cx[self.playing] = true; self.later(cx); }
+    fn resume(self, cx: &mut rx::Ui) { cx[self.playing] = true; self.later(cx); }
 
-    fn stop(self, cx: &mut rx::Ui<'b>) { cx[self.turn] += 1; cx[self.queue].clear(); cx[self.playing] = false; cx[self.current] = None; }
+    fn stop(self, cx: &mut rx::Ui) { cx[self.turn] += 1; cx[self.queue].clear(); cx[self.playing] = false; cx[self.current] = None; }
 }
 
 /// The first action after step `at` (from the start without one).
@@ -286,7 +287,8 @@ fn outline(t: u16, run: &trace::Test) -> Vec<TreeItem<Node>> {
 /// The tree over `tests`: a folder per directory (with `by_dir`), file and
 /// module, each test under its last, and each test's steps under it. A
 /// folder with one folder in it is shown as one (`cases/inputs.rs › select`).
-fn items<'b>(cx: &rx::Ctx<'b>, player: Player<'b>, by_dir: bool) -> Vec<TreeItem<Node>> {
+#[view]
+fn items(cx: &rx::Ctx, player: Player<'_>, by_dir: bool) -> Vec<TreeItem<Node>> {
     #[derive(Default)]
     struct Folder { folders: BTreeMap<String, Folder>, order: Vec<String>, tests: Vec<u16> }
     let mut root = Folder::default();
@@ -453,18 +455,18 @@ fn snake(name: &str) -> String {
 
 /// A story's explorer: its own tests and its component's.
 #[view]
-pub fn card<'b>(story: Story) {
+pub fn card(story: Story) {
     rx::view(move |cx| {
-        let tests: &'b [&'static Test] = cx.alloc(of(story));
+        let tests: &'_ [&'static Test] = cx.alloc(of(story));
         explorer(cx, tests, false)
     })
 }
 
 /// The Tests page: every test.
 #[view]
-pub fn page<'b>(cx: &mut rx::Ui<'b>) {
+pub fn page(cx: &mut rx::Ui) {
     let all: Vec<&'static Test> = tests::all().iter().collect();
-    let tests: &'b [&'static Test] = cx.alloc(all);
+    let tests: &'_ [&'static Test] = cx.alloc(all);
     rx::div().gap_4()
         .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(M::Tests)))
         .child(rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
@@ -473,7 +475,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
 
 /// The explorer over `tests`: its bar, the tree, and the tabs of what is
 /// chosen.
-fn explorer<'b>(cx: &mut rx::Ui<'b>, tests: &'b [&'static Test], by_dir: bool) -> rx::Element<'b> {
+#[view]
+fn explorer(cx: &mut rx::Ui, tests: &'_ [&'static Test], by_dir: bool) -> rx::Element {
     let player = Player {
         tests, queue: cx.input(Vec::new()), current: cx.input(None), playing: cx.input(false), follow: cx.input(!by_dir),
         selected: cx.input(None), turn: cx.input(0),
@@ -520,9 +523,10 @@ fn explorer<'b>(cx: &mut rx::Ui<'b>, tests: &'b [&'static Test], by_dir: bool) -
 fn test_of(node: &Node) -> Option<u16> { match node { Node::Test(t) | Node::Step(t, _) => Some(*t), Node::Folder(_) => None } }
 
 /// What is chosen, in tabs: its steps, its source, its report.
-fn detail<'b>(cx: &mut rx::Ui<'b>, player: Player<'b>) -> rx::Element<'b> {
+#[view]
+fn detail(cx: &mut rx::Ui, player: Player<'_>) -> rx::Element {
     let tab = cx.input(0u8);
-    let chosen = move |cx: &rx::Ctx<'b>| cx[player.selected].as_ref().and_then(test_of);
+    let chosen = move |cx: &rx::Ctx| cx[player.selected].as_ref().and_then(test_of);
     let tabs = TabBar::new(tab).tab(0u8, M::Steps).tab_id(ExplorerIds::StepsTab).tab(1, M::Source).tab_id(ExplorerIds::SourceTab).tab(2, M::Report).tab_id(ExplorerIds::ReportTab);
     // Built again when the choice, its run or the tab changes (a run is
     // no value to compare: its place stands for it).
@@ -566,10 +570,11 @@ fn code<'c>(id: ExplorerIds, text: String) -> rx::Element<'c> {
         .child(rx::label(Text::data(text)))
 }
 
-impl<'b> Player<'b> {
+#[view]
+impl Player {
     /// The Steps tab: the window as the chosen step left it, where it is
     /// among the test's actions, and the checks after it.
-    fn steps(self, t: u16, step: Option<usize>) -> rx::Element<'b> {
+    fn steps(self, t: u16, step: Option<usize>) -> rx::Element {
         let Some(run) = recorded(self.tests[t as usize]) else { return note(M::NotRun) };
         let mut view = rx::div().id(ExplorerIds::Player).gap_3();
         if let Some(message) = run.message.clone() {
@@ -586,7 +591,7 @@ impl<'b> Player<'b> {
         let Kind::Action(act) = &run.steps[frame].kind else { return view };
         let (scene, size, background, target) = (act.frame.clone(), act.size, act.background, act.target);
         let place = sections_of(&run, frame).join(" › ");
-        let go = move |cx: &mut rx::Ui<'b>, to: Option<usize>| if let Some(to) = to { self.pause(cx); cx[self.selected] = Some(Node::Step(t, to as u16)); };
+        let go = move |cx: &mut rx::Ui, to: Option<usize>| if let Some(to) = to { self.pause(cx); cx[self.selected] = Some(Node::Step(t, to as u16)); };
         let (previous, next) = (n.checked_sub(1).map(|p| actions[p]), actions.get(n + 1).copied());
         view = view
             .child(rx::row().items_center().gap_2().flex_wrap().text_xs()

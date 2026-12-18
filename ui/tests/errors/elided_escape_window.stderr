@@ -1,0 +1,13 @@
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/errors/elided_escape_window.rs:13:22
+   |
+12 |     let _ = Harness::rx(300.,200.,|cx| {
+   |                                    --
+   |                                    |
+   |                                    `cx` is only valid in the closure body
+   |                                    has type `&mut craft_ui::rx::Ui<'1>`
+13 |         let editor = Editor::new(cx);
+   |                      ^^^^^^^^^^^^^^^
+   |                      |
+   |                      `cx` escapes the closure body here
+   |                      assignment requires that `'1` must outlive `'static`

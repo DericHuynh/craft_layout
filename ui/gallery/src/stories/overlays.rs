@@ -17,7 +17,8 @@ fn lines<'c>(make: fn(u64) -> M) -> rx::Element<'c> {
 }
 
 /// What the last action did, under the canvas.
-fn said<'b>(text: impl Fn(&rx::Ctx<'b>) -> M + 'b) -> rx::Element<'b> {
+#[view]
+fn said(text: impl Fn(&rx::Ctx) -> M + '_) -> rx::Element {
     rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(text))
 }
 
@@ -26,7 +27,8 @@ pub(super) const DIALOG: Spec = Spec {
     parts: dialog,
 };
 
-fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn dialog(cx: &mut rx::Ui) -> Parts<'_> {
     let open = cx.input(false);
     let name = cx.input(String::from("Ada"));
     let saved = cx.input(None::<String>);
@@ -52,7 +54,8 @@ pub(super) const ALERT_DIALOG: Spec = Spec {
     parts: alert_dialog,
 };
 
-fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn alert_dialog(cx: &mut rx::Ui) -> Parts<'_> {
     let open = cx.input(false);
     let answer = cx.input(None::<bool>);
     let danger = cx.input(true);
@@ -75,7 +78,8 @@ pub(super) const POPOVER: Spec = Spec {
     parts: popover,
 };
 
-fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn popover(cx: &mut rx::Ui) -> Parts<'_> {
     let unread = cx.input(false);
     let (named, dismiss) = (cx.input(false), cx.input(0u8));
     // Lines under the trigger and beside it, to scroll.
@@ -110,9 +114,10 @@ pub(super) const TOOLTIP: Spec = Spec {
     parts: tooltip,
 };
 
-fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn tooltip(cx: &mut rx::Ui) -> Parts<'_> {
     let (delay, close, pending) = (cx.input(0u8), cx.input(0u8), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[delay], cx[close]);
+    let args = move |cx: &rx::Ctx| (cx[delay], cx[close]);
     // In a scroll area: scrolling it hides the tooltip.
     let canvas = rx::column().id(Ids::Scroller).h(px(160.0)).w_full().max_w(px(420.0)).scroll_y().child(dynamic(args, move |_, (delay, close)| {
         let mut tip = Tooltip::new(M::CopiesAddress);
@@ -137,7 +142,8 @@ pub(super) const HOVER_CARD: Spec = Spec {
     parts: hover_card,
 };
 
-fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn hover_card(cx: &mut rx::Ui) -> Parts<'_> {
     let (disabled, named_by) = (cx.input(false), cx.input(0u8));
     let canvas = rx::row().p_4().gap_3().items_center()
         .child(Button::new(M::PreviousPerson).ghost())
@@ -164,7 +170,8 @@ pub(super) const SHEET: Spec = Spec {
     parts: sheet,
 };
 
-fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn sheet(cx: &mut rx::Ui) -> Parts<'_> {
     let open = cx.input(false);
     let edge = cx.input(1u8);
     let canvas = rx::column().gap_3().items_start()
@@ -181,7 +188,8 @@ pub(super) const CONTEXT_MENU: Spec = Spec {
     parts: context_menu,
 };
 
-fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn context_menu(cx: &mut rx::Ui) -> Parts<'_> {
     let chosen = cx.input(None::<M>);
     let mac = super::mac_keys(cx);
     let item = move |label: M, icon: IconName| { let pick = label.clone(); MenuItem::new(label).icon(icon).on_click(move |cx| cx[chosen] = Some(pick.clone())) };
@@ -201,7 +209,8 @@ pub(super) const COMMAND: Spec = Spec {
     parts: command,
 };
 
-fn command<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+#[view]
+fn command(cx: &mut rx::Ui) -> Parts<'_> {
     let open = cx.input(false);
     let ran = cx.input(None::<M>);
     let run = move |label: M, icon: IconName| { let what = label.clone(); Command::new(label, move |cx| cx[ran] = Some(what.clone())).icon(icon) };

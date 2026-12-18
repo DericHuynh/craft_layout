@@ -7,36 +7,37 @@ use std::rc::Rc;
 #[name(Id)]
 enum Ids { Toggle, Increment, Value, Same, Next, Child, Fallback }
 
-#[derive(Clone, Copy)]
-struct Counter<'b>(Input<'b, u32>);
+#[view]
+struct Counter(Input<u32>);
 
-#[derive(Clone, Copy)]
-struct Editor<'b, T: 'static> {
-    counter: Counter<'b>,
-    visible: Input<'b, bool>,
-    heading: &'b str,
+#[view]
+struct Editor<T: 'static> {
+    counter: Counter<'_>,
+    visible: Input<bool>,
+    heading: & str,
     extra: T,
 }
 
-impl<'b> Editor<'b, u32> {
+#[view]
+impl Editor<u32> {
     #[view]
-    fn toolbar(self, _cx: &mut Ui<'b>) {
+    fn toolbar(self, _cx: &mut Ui) {
         Button::new(Text::data(self.heading)).id(Ids::Toggle)
             .on_click(move |cx| cx[self.visible] = !cx[self.visible])
     }
 
     #[view]
-    fn sidebar(self, _cx: &mut Ui<'b>) {
+    fn sidebar(self, _cx: &mut Ui) {
         Button::new(Text::untranslated("Add")).id(Ids::Increment)
             .on_click(move |cx| cx[self.counter.0] += self.extra)
     }
 
-    fn value(self, _: &mut Ui<'b>) -> Element<'b> {
+    fn value(self, _: &mut Ui) -> Element {
         text(move |cx| Text::data(cx[self.counter.0].to_string())).id(Ids::Value)
     }
 
     #[view]
-    fn content(self, cx: &mut Ui<'b>) {
+    fn content(self, cx: &mut Ui) {
         column().child(self.toolbar(cx))
             .child(show(move |cx| cx[self.visible])
                 .then(move |row| self.sidebar(row.cx))
@@ -167,8 +168,9 @@ fn component_preserves_signatures_and_converts_only_view_results() {
     }
 }
 
-impl<'b> Editor<'b, u32> {
-    #[view('b)]
+#[view]
+impl Editor<u32> {
+    #[view]
     fn caption(self) {
         label(Text::data(self.heading))
     }

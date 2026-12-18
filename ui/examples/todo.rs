@@ -25,14 +25,14 @@ impl Filter {
 }
 
 #[view]
-fn todos<'b>(cx: &mut Ui<'b>) {
+fn todos(cx: &mut Ui) {
     let items = cx.input(Vec::<Todo>::new());
     let draft = cx.input(String::new());
     let filter = cx.input(Filter::All);
     let shown = cx.derive(move |cx| cx[items].iter().filter(|t| cx[filter].keeps(t)).cloned().collect::<Vec<_>>());
     let open = cx.derive(move |cx| cx[items].iter().filter(|t| !t.done).count());
     // The Add button and Enter in the field do the same.
-    let add = move |cx: &mut Ctx<'b>| {
+    let add = move |cx: &mut Ctx| {
         let title = cx[draft].trim().to_string();
         if title.is_empty() { return; }
         let id = cx[items].iter().map(|t| t.id).max().unwrap_or(0) + 1;

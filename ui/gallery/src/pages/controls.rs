@@ -305,11 +305,12 @@ pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
 }
 
 /// Checkboxes with a "select all" over them, a switch and radios.
-fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn choices(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Checkbox, RadioGroup, Separator, Switch};
     let picked = cx.input([true, false, true]);
-    let all = move |cx: &rx::Ctx<'b>| cx[picked].iter().all(|&on| on);
+    let all = move |cx: &rx::Ctx| cx[picked].iter().all(|&on| on);
     let airplane = cx.input(false);
     let locked = cx.input(true);
     let size = cx.input(Some(1usize));
@@ -330,7 +331,8 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A slider driving a progress bar.
-fn ranges<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn ranges(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Alert, Progress, Separator, Slider};
     let volume = cx.input(40.0f32);
@@ -348,7 +350,8 @@ fn ranges<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 
 /// A text editor's toolbar (toggles in a named group, then undo and redo)
 /// above a status bar that follows them.
-fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn editing(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Separator, StatusBar, Toggle, Toolbar, ToolbarGroup};
     let (bold, italic, underline) = (cx.input(true), cx.input(false), cx.input(false));
@@ -395,7 +398,8 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A star rating, a checkout's steps, and a one-time code.
-fn entry<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn entry(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, OtpInput, Rating, Separator, Step, Stepper};
     let stars = cx.input(4usize);
@@ -445,7 +449,8 @@ fn panel(tab: SettingsTab) -> ControlsMsg {
 }
 
 /// The tab bar variants, each switching a panel.
-fn tabs<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn tabs(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{card, card_title};
     use rx::components::{Kbd, TabBar};
     let tab = cx.input(SettingsTab::Account);
@@ -470,7 +475,8 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// An accordion and a collapsible.
-fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn disclosure(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Accordion, Button, Collapsible};
     let open = cx.input(alloc::vec![0u32]);
@@ -488,7 +494,8 @@ fn disclosure<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 
 /// A breadcrumb over a paginated list.
 /// A carousel of four slides.
-fn slides<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn slides(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::Carousel;
     let at = cx.input(0usize);
@@ -506,7 +513,8 @@ fn slides<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A color picker beside the color it holds.
-fn color<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn color(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{ColorPicker, hex_code};
     let picked = cx.input(Some(rgb(0x6366f1)));
@@ -518,7 +526,8 @@ fn color<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A calendar, date pickers for a day and a range, and a time field.
-fn dates<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn dates(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use craft_ui::intl::Date;
     use rx::components::{Calendar, DatePicker, DateRange, Label, Time, TimeField};
@@ -538,11 +547,12 @@ fn dates<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A settings screen with pages, groups and a search.
-fn preferences<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn preferences(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Settings, SettingsGroup, SettingsItem, SettingsPage, Switch};
     // Each named as its setting: a switch shows no words of its own.
-    let switch = |cx: &mut rx::Ui<'b>, on: bool, name: M| Switch::new(cx.input(on)).accessibility_label(name);
+    let switch = |cx: &mut rx::Ui, on: bool, name: M| Switch::new(cx.input(on)).accessibility_label(name);
     let restore = switch(cx, true, M::RestoreTabs);
     let updates = switch(cx, true, M::CheckUpdates);
     let dark = switch(cx, false, M::DarkMode);
@@ -566,7 +576,8 @@ fn preferences<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A list taller than its box, with a scrollbar.
-fn scrolled<'b>() -> rx::Element<'b> {
+#[view]
+fn scrolled() -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::ScrollArea;
     let mut lines = rx::column().p_3().gap_1();
@@ -578,7 +589,8 @@ fn scrolled<'b>() -> rx::Element<'b> {
 }
 
 /// Three panels with handles between them; the first keeps its width.
-fn panels<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn panels(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Resizable, ResizablePanel};
     let sizes = cx.input(alloc::vec::Vec::<f32>::new());
@@ -595,7 +607,8 @@ fn panels<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A window's own title bar, over a page of the window.
-fn title_bar<'b>() -> rx::Element<'b> {
+#[view]
+fn title_bar() -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::TitleBar;
     card()
@@ -606,7 +619,8 @@ fn title_bar<'b>() -> rx::Element<'b> {
 }
 
 /// A mail app's sidebar beside what it shows.
-fn mail_sidebar<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn mail_sidebar(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Sidebar, SidebarGroup, SidebarItem};
     let shown = cx.input(M::Inbox);
@@ -633,7 +647,8 @@ fn mail_sidebar<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| cx[shown].clone()))).flex_1()))
 }
 
-fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn navigation(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Breadcrumb, Pagination};
     let page = cx.input(4usize);
@@ -649,7 +664,8 @@ fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 /// A description list, a group box and an empty state.
-fn display<'b>() -> rx::Element<'b> {
+#[view]
+fn display() -> rx::Element {
     use crate::ui::rx::{card, card_title};
     use rx::components::{Badge, Button, DescriptionList, Empty, GroupBox};
     card()

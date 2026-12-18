@@ -141,29 +141,30 @@ impl FlashScope {
 
 /// The scopes' cells: what theme each has picked, the designer's, and
 /// which flash their updates.
-#[derive(Clone, Copy)]
-pub struct Themes<'b> {
-    pub ui: rx::Input<'b, Preset>,
-    pub components: rx::Input<'b, Preset>,
-    pub base: rx::Input<'b, u8>,
-    pub accent: rx::Input<'b, Option<Rgba>>,
-    pub radius: rx::Input<'b, f32>,
-    pub custom: rx::Derived<'b, Custom>,
-    pub ui_theme: rx::Derived<'b, Rc<Theme>>,
-    pub components_theme: rx::Derived<'b, Rc<Theme>>,
+#[view]
+pub struct Themes {
+    pub ui: rx::Input<Preset>,
+    pub components: rx::Input<Preset>,
+    pub base: rx::Input<u8>,
+    pub accent: rx::Input<Option<Rgba>>,
+    pub radius: rx::Input<f32>,
+    pub custom: rx::Derived<Custom>,
+    pub ui_theme: rx::Derived<Rc<Theme>>,
+    pub components_theme: rx::Derived<Rc<Theme>>,
     /// Whether each picker's list is open.
-    open_ui: rx::Input<'b, bool>,
-    open_components: rx::Input<'b, bool>,
+    open_ui: rx::Input<bool>,
+    open_components: rx::Input<bool>,
     /// Set when a picker's "Design a theme…" is pressed: the shell opens
     /// the designer.
-    pub design: rx::Input<'b, bool>,
+    pub design: rx::Input<bool>,
     /// Which scopes flash their updates.
-    pub flash: rx::Input<'b, FlashScope>,
+    pub flash: rx::Input<FlashScope>,
 }
 
-impl<'b> Themes<'b> {
+#[view]
+impl Themes {
     /// `flash`: which scopes flash their updates at first.
-    pub fn new(cx: &mut rx::Ui<'b>, flash: FlashScope) -> Self {
+    pub fn new(cx: &mut rx::Ui, flash: FlashScope) -> Self {
         let (ui, components) = (cx.input(Preset::Dark), cx.input(Preset::Dark));
         let (base, accent, radius) = (cx.input(1u8), cx.input(Some(rgb(0x8b5cf6).into())), cx.input(10.0f32));
         let custom = cx.derive(move |cx| Custom { dark: cx[base] == 1, accent: cx[accent].unwrap_or(rgb(0x8b5cf6).into()), radius: round(cx[radius]) });
@@ -172,12 +173,12 @@ impl<'b> Themes<'b> {
         Themes { ui, components, base, accent, radius, custom, ui_theme, components_theme, open_ui: cx.input(false), open_components: cx.input(false), design: cx.input(false), flash: cx.input(flash) }
     }
 
-    fn picked(self, scope: Scope) -> rx::Input<'b, Preset> { match scope { Scope::Ui => self.ui, Scope::Components => self.components } }
+    fn picked(self, scope: Scope) -> rx::Input<Preset> { match scope { Scope::Ui => self.ui, Scope::Components => self.components } }
 
     /// `children` in the components' scope: their theme, and their update
     /// flashes (which hold under it, whatever the storybook's say).
-    #[view('b)]
-    pub fn components<V: rx::IntoView<'b>>(self, children: impl FnOnce(&mut rx::Ui<'b>) -> V + 'b) {
+    #[view]
+    pub fn components<V: rx::IntoView>(self, children: impl FnOnce(&mut rx::Ui) -> V + '_) {
         let flash = self.flash;
         env::provide_rule(env::Theme, move |cx| cx[self.components_theme].clone(), move |cx| {
             rx::div().text_color(colors().foreground).flash_updates_with(move |cx| cx[flash].components()).child(children(cx))
@@ -185,13 +186,13 @@ impl<'b> Themes<'b> {
     }
 
     /// `children` in the storybook's own theme.
-    #[view('b)]
-    pub fn ui<V: rx::IntoView<'b>>(self, children: impl FnOnce(&mut rx::Ui<'b>) -> V + 'b) {
+    #[view]
+    pub fn ui<V: rx::IntoView>(self, children: impl FnOnce(&mut rx::Ui) -> V + '_) {
         env::provide_rule(env::Theme, move |cx| cx[self.ui_theme].clone(), children)
     }
 
     /// The quick switch: dark or light, for the UI and the components.
-    pub fn dark_toggle(self) -> rx::components::Toggle<'b> {
+    pub fn dark_toggle(self) -> rx::components::Toggle {
         let ui = self.ui;
         let components = self.components;
         Toggle::new(rx::components::Binding::split(move |cx| cx[ui].theme(&cx[self.custom]).dark, move |cx, dark: bool| {
@@ -204,7 +205,8 @@ impl<'b> Themes<'b> {
 
 /// A theme's colors in a row of dots: its background, foreground,
 /// primary, accent and border.
-fn swatch<'b>(theme: impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b) -> rx::Element<'b> {
+#[view]
+fn swatch(theme: impl Fn(&rx::Ctx) -> Rc<Theme> + Clone + '_) -> rx::Element {
     let mut row = rx::row().items_center().p_1().gap_1().rounded_full().border_1().border_color(Sides::ALL, colors().border)
         .style_with({ let theme = theme.clone(); move |cx, s| s.bg(theme(cx).color(ColorToken::Background)) });
     for token in [ColorToken::Foreground, ColorToken::Primary, ColorToken::Muted, ColorToken::Border] {
@@ -214,20 +216,22 @@ fn swatch<'b>(theme: impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b) -> rx::Ele
     row
 }
 
-fn preset_theme<'b>(themes: Themes<'b>, preset: Preset) -> impl Fn(&rx::Ctx<'b>) -> Rc<Theme> + Clone + 'b {
+#[view]
+fn preset_theme(themes: Themes<'_>, preset: Preset) -> impl Fn(&rx::Ctx) -> Rc<Theme> + Clone + '_ {
     move |cx| Rc::new(preset.theme(&cx[themes.custom]))
 }
 
-impl<'b> Themes<'b> {
+#[view]
+impl Themes {
     /// A scope's picker: a button showing the theme in use, its colors and its
     /// name, that opens the list of themes, each with its colors; and, last,
     /// the designer.
-    #[view('b)]
+    #[view]
     pub fn picker(self, scope: Scope) {
         use rx::components::Popover;
         let open = self.open(scope);
         let picked = self.picked(scope);
-        let current = move |cx: &rx::Ctx<'b>| match scope { Scope::Ui => cx[self.ui_theme].clone(), Scope::Components => cx[self.components_theme].clone() };
+        let current = move |cx: &rx::Ctx| match scope { Scope::Ui => cx[self.ui_theme].clone(), Scope::Components => cx[self.components_theme].clone() };
         let trigger = rx::button().id(match scope { Scope::Ui => ThemeIds::UiTheme, Scope::Components => ThemeIds::ComponentTheme })
             .role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
             .aria_label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })
@@ -241,11 +245,11 @@ impl<'b> Themes<'b> {
             .content(move |_| self.presets(scope)))
     }
 
-    fn open(self, scope: Scope) -> rx::Input<'b, bool> {
+    fn open(self, scope: Scope) -> rx::Input<bool> {
         match scope { Scope::Ui => self.open_ui, Scope::Components => self.open_components }
     }
 
-    #[view('b)]
+    #[view]
     fn presets(self, scope: Scope) {
         let picked = self.picked(scope);
         let open = self.open(scope);
@@ -273,7 +277,7 @@ impl<'b> Themes<'b> {
     /// The designer: its controls, the preview in the theme it makes, and the
     /// theme's palette.
     #[view]
-    pub fn designer(self, cx: &mut rx::Ui<'b>) {
+    pub fn designer(self, cx: &mut rx::Ui) {
         use rx::components::{Button, ColorPicker, Slider, TabBar};
         let custom_theme = cx.derive(move |cx| Rc::new(cx[self.custom].theme()));
         let mut chips = rx::row().gap_2().flex_wrap();
@@ -284,7 +288,7 @@ impl<'b> Themes<'b> {
                 .style_with(move |cx, s| if cx[self.accent] == Some(rgb(hex).into()) { s.border_color(Sides::ALL, colors().foreground) } else { s.border_color(Sides::ALL, colors().background) })
                 .on(Click, move |cx, _| cx[self.accent] = Some(rgb(hex).into())));
         }
-        let row = |name: ThemeMsg, control: rx::Element<'b>| rx::div().gap_2().child(rx::div().text_sm().font_medium().child(rx::label(name))).child(control);
+        let row = |name: ThemeMsg, control: rx::Element| rx::div().gap_2().child(rx::div().text_sm().font_medium().child(rx::label(name))).child(control);
         let controls = rx::div().gap_5().p_5().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).bg(colors().background).shadow_sm()
             .child(row(ThemeMsg::Base, rx::div().child(TabBar::new(self.base).id(ThemeIds::Base).segmented().tab(0u8, ThemeMsg::Light).tab(1, ThemeMsg::Dark))))
             .child(row(ThemeMsg::Accent, rx::div().gap_3().child(chips).child(ColorPicker::new(self.accent).id(ThemeIds::Accent(0)))))

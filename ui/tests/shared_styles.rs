@@ -19,7 +19,8 @@ fn distinct_styles() -> usize {
 }
 
 /// A box like its siblings: the same width, height and color.
-fn boxed<'b>(id: Ids) -> craft_ui::rx::Element<'b> {
+#[view]
+fn boxed(id: Ids) -> craft_ui::rx::Element {
     column().id(id).w(px(50.0)).h(px(20.0)).bg(rgb(0x336699))
 }
 

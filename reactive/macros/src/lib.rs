@@ -233,13 +233,31 @@ pub fn name(args: TokenStream, input: TokenStream) -> TokenStream {
 
 mod view;
 
-/// Turn a function or method into a view. The resulting function has the
-/// same arguments and returns `View` in the scope of its `Ui` or `Sub`.
-/// The last expression, branches and explicit returns can be any `IntoView`.
-/// Context-free methods name their enclosing scope with `#[view('b)]`.
+/// Supply the scope for functions, state structs and impl blocks.
+/// Functions with no return type convert their branches and tail into View.
+/// Explicit returns retain the selected type. State gets conditional Clone
+/// and Copy implementations for eligible fields, unless explicitly supplied
+/// or disabled by `#[view(no_derive)]`.
 #[proc_macro_attribute]
 pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let no_derive = attr.to_string() == "no_derive";
+    if no_derive {
+        let state = parse_macro_input!(item as syn::ItemStruct);
+        return view::expand_state(state, true).unwrap_or_else(Error::into_compile_error).into();
+    }
     let scope = if attr.is_empty() { None } else { Some(parse_macro_input!(attr as syn::Lifetime)) };
+    if let Ok(block) = syn::parse::<syn::ItemImpl>(item.clone()) {
+        if let Some(lt) = scope {
+            return Error::new_spanned(lt, "impl blocks infer their own scope").into_compile_error().into();
+        }
+        return view::expand_impl(block).unwrap_or_else(Error::into_compile_error).into();
+    }
+    if let Ok(state) = syn::parse::<syn::ItemStruct>(item.clone()) {
+        if let Some(lt) = scope {
+            return Error::new_spanned(lt, "structs infer their own scope").into_compile_error().into();
+        }
+        return view::expand_state(state, false).unwrap_or_else(Error::into_compile_error).into();
+    }
     let function = parse_macro_input!(item as syn::ItemFn);
     view::expand(function, scope).unwrap_or_else(Error::into_compile_error).into()
 }

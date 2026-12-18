@@ -13,7 +13,8 @@ struct Density;
 impl env::EnvKey for Density { type Value = f32; fn default() -> f32 { 8.0 } }
 
 /// Built before the provider around it is: it reads the value where it mounts.
-fn density_text<'b>(id: Ids) -> Element<'b> { text(|cx| Text::data(format!("{}", env::get(cx, Density)))).id(id) }
+#[view]
+fn density_text(id: Ids) -> Element { text(|cx| Text::data(format!("{}", env::get(cx, Density)))).id(id) }
 
 #[test]
 fn an_element_provides_and_goes_on_building() {

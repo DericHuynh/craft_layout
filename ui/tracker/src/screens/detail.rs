@@ -11,12 +11,13 @@ use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 use craft_ui::window::open_window;
 
-impl<'b> Store<'b> {
+#[view]
+impl Store {
     #[view]
-    pub(super) fn detail<'p: 'b>(self, cx: &mut Ui<'b>, toasts: &'p Toasts<'p>, data: Data, id: u32) {
+    pub(super) fn detail<'p: '_>(self, cx: &mut Ui, toasts: &'p Toasts<'p>, data: Data, id: u32) {
         if cx.get(self.issues, &id).is_none() { return label(Text::untranslated("No such issue")) }
         // The issue itself, and its title, as places the inputs bind to.
-        let entry: &'b Entry<'b, u32, Issue> = cx.alloc(self.issues.entry(id));
+        let entry: &'_ Entry<'_, u32, Issue> = cx.alloc(self.issues.entry(id));
         let title = cx.alloc(lens(entry, |i: &Issue| &i.title, |i: &mut Issue| &mut i.title));
         let editing = cx.input(false);
         let people: Vec<u32> = cx.keys(self.people).copied().collect();
@@ -73,7 +74,8 @@ fn comment_row<'c, 'b: 'c>(cx: &mut Ui<'c>, store: Store<'c>, entry: &'c Entry<'
             .child(text(move |cx| Text::data(cx[entry].comments.get(at).map(|c| c.text.clone()).unwrap_or_default()))))
 }
 
-fn field<'b>(name: &str, control: impl IntoView<'b>) -> Element<'b> {
+#[view]
+fn field(name: &str, control: impl IntoView) -> Element {
     column().gap_1().child(label(Text::data(name)).text_sm().text_color(ColorToken::MutedForeground)).child(control)
 }
 
@@ -98,10 +100,10 @@ fn add_comment<'b>(cx: &mut Ui<'b>, store: Store<'b>, entry: &Entry<'b, u32, Iss
 /// The issue in a window of its own: the same shared record, so it follows
 /// edits made in the main window.
 #[view]
-fn window_view<'b>(cx: &mut Ui<'b>, data: Data, id: u32) {
+fn window_view(cx: &mut Ui, data: Data, id: u32) {
     let issues = cx.shared(&data.issues);
     if cx.get(issues, &id).is_none() { return label(Text::untranslated("No such issue")) }
-    let entry: &'b Entry<'b, u32, Issue> = cx.alloc(issues.entry(id));
+    let entry: &'_ Entry<'_, u32, Issue> = cx.alloc(issues.entry(id));
     column().p_6().gap_3()
         .child(text(move |cx| craft_ui::rx::Text::data(cx[entry].title.clone())).id(Ids::DetailTitle).text_xl().font_bold())
         .child(text(move |cx| craft_ui::rx::Text::data(format!("{} · {}", cx[entry].status, cx[entry].priority))).id(Ids::DetailStatus).text_sm())

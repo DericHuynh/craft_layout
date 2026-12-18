@@ -6,31 +6,32 @@ use craft_ui::rx::components::{Button, TextInput};
 #[name(Id)]
 enum Ids { Toggle, Title, Preview, Sidebar }
 
-#[derive(Clone, Copy)]
-struct Editor<'b> {
-    title: Input<'b, String>,
-    visible: Input<'b, bool>,
+#[view]
+struct Editor {
+    title: Input<String>,
+    visible: Input<bool>,
 }
 
-impl<'b> Editor<'b> {
-    fn new(cx: &mut Ui<'b>) -> Self {
+#[view]
+impl Editor {
+    fn new(cx: &mut Ui) -> Self {
         Self { title: cx.input(String::new()), visible: cx.input(true) }
     }
 
-    fn toolbar(self, _cx: &mut Ui<'b>) -> Button<'b> {
+    fn toolbar(self, _cx: &mut Ui) -> Button {
         Button::new(Text::untranslated("Toggle sidebar"))
             .id(Ids::Toggle)
             .on_click(move |cx| cx[self.visible] = !cx[self.visible])
     }
 
-    fn sidebar(self, _cx: &mut Ui<'b>) -> Element<'b> {
+    fn sidebar(self, _cx: &mut Ui) -> Element {
         column().id(Ids::Sidebar).w(px(180.0)).bg(colors().muted)
             .padding(Sides::ALL, px(12.0)).gap(Axes::BOTH, px(6.0))
             .child(label(Text::untranslated("Open document")))
             .child(text_of(move |cx| &cx[self.title]))
     }
 
-    fn content(self, _cx: &mut Ui<'b>) -> Element<'b> {
+    fn content(self, _cx: &mut Ui) -> Element {
         column().w(px(300.0)).gap(Axes::BOTH, px(12.0))
             .child(TextInput::new(self.title).id(Ids::Title).label(Text::untranslated("Document title")))
             .child(text_of(move |cx| &cx[self.title]).id(Ids::Preview).font_size(px(24.0)))
@@ -38,8 +39,9 @@ impl<'b> Editor<'b> {
 
 }
 
-impl<'b> Component<'b> for Editor<'b> {
-    fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> {
+#[view]
+impl Component for Editor {
+    fn view(self, cx: &mut Ui) -> impl IntoView {
         column().padding(Sides::ALL, px(20.0)).gap(Axes::BOTH, px(18.0))
             .child(self.toolbar(cx))
             .child(row().gap(Axes::BOTH, px(20.0))
@@ -49,7 +51,8 @@ impl<'b> Component<'b> for Editor<'b> {
     }
 }
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[view]
+fn app(cx: &mut Ui) -> View {
     Editor::new(cx).into()
 }
 

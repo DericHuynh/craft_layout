@@ -7,9 +7,10 @@ use craft_ui::rx::components::{Button, Dialog, Field, Toasts};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 
-impl<'b> Store<'b> {
+#[view]
+impl Store {
     #[view]
-    pub(super) fn projects_page<'p: 'b>(self, cx: &mut Ui<'b>, toasts: &'p Toasts<'p>) {
+    pub(super) fn projects_page<'p: '_>(self, cx: &mut Ui, toasts: &'p Toasts<'p>) {
         let creating = cx.input(false);
         let name = cx.input(String::new());
         let key = cx.input(String::new());

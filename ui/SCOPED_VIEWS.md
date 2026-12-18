@@ -7,12 +7,13 @@ whole function when a cell changes.
 
 ## Functions and methods
 
-A single concrete builder needs no attribute:
+A single concrete builder can keep its concrete return type:
 
 ```rust
 use craft_ui::prelude::*;
 
-fn heading<'b>(cx: &mut Ui<'b>) -> Element<'b> {
+#[view]
+fn heading(cx: &mut Ui) -> Element {
     let title = cx.input(String::from("Document"));
     text_of(move |cx| &cx[title])
 }
@@ -22,8 +23,9 @@ fn main() {
 }
 ```
 
-The optional `#[view]` attribute supplies the scope lifetime and converts
-the final expression, match arms and explicit returns to `View<'b>`. It
+The optional `#[view]` attribute supplies the scope lifetime. When the
+return type is omitted, it converts the final expression, match arms and
+explicit returns to `View<'b>`. Explicit return types retain their builders. It
 does not create a new scope or add reactive work. It is useful for a root
 function or one whose branches return different kinds of builders:
 
@@ -40,13 +42,15 @@ fn app(cx: &mut Ui) {
 | Location | Attribute spelling |
 | --- | --- |
 | Free function with a context | `#[view] fn app(cx: &mut Ui)` |
-| Method in `impl<'b> Editor<'b>` | `#[view] fn content(self, cx: &mut Ui<'b>)` |
-| Method without a context | `#[view('b)] fn toolbar(self)` |
+| Scoped state and methods | `#[view] struct Editor { ... }`, `#[view] impl Editor { ... }` |
+| Typed method inside that impl | `fn toolbar(self) -> Button` |
+| Convert a method's result into View | `#[view] fn content(self, cx: &mut Ui)` |
 | Child context | `#[view] fn row<'c, 'p>(cx: &mut Sub<'c, 'p>)` |
 
 ## Structured components
 
-Implement the ordinary `Component<'b>` trait to make a value mountable.
+Implement the ordinary `Component` trait to make a value mountable.
+Within a `#[view]` impl the shared scope is supplied automatically.
 Functions and closures are components too. State created by a constructor
 belongs to the constructor's scope, not to some implicit instance.
 
@@ -54,19 +58,21 @@ belongs to the constructor's scope, not to some implicit instance.
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
 
-#[derive(Clone, Copy)]
-struct Counter<'b> {
-    pub count: Input<'b, u32>,
+#[view]
+struct Counter {
+    pub count: Input<u32>,
 }
 
-impl<'b> Counter<'b> {
-    fn new(cx: &mut Ui<'b>) -> Self {
+#[view]
+impl Counter {
+    fn new(cx: &mut Ui) -> Self {
         Self { count: cx.input(0) }
     }
 }
 
-impl<'b> Component<'b> for Counter<'b> {
-    fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
+#[view]
+impl Component for Counter {
+    fn view(self, _: &mut Ui) -> impl IntoView {
         Button::new(Text::untranslated("Increment"))
             .on_click(move |cx| cx[self.count] += 1)
     }
@@ -81,7 +87,17 @@ fn app(cx: &mut Ui) {
 }
 ```
 
-No derive is needed. The parent can read, write or derive from exposed
+No derive is needed. Scoped state automatically implements `Clone` and
+`Copy` for known eligible fields (including handles of non-Copy payloads).
+Nested scoped types and generic fields use conditional trait bounds. Unknown
+concrete types may use normal Rust derives. An explicit Clone or Copy derive
+takes precedence; use `#[view(no_derive)]` when providing custom implementations.
+The macro supplies one shared lifetime for framework types and for custom
+scoped aliases written as `YourState<'_>`. In the attributed signatures,
+`'_` explicitly selects that lifetime.
+Named lifetimes remain available for separate scopes and bounds.
+
+The parent can read, write or derive from exposed
 handles even when a child's view is hidden. Keep writable handles private
 and expose `Derived` handles or methods when callers should not write.
 Conversion of a component to a view defers its `view` method until mounting
@@ -106,26 +122,27 @@ derive, field attributes or special callback syntax is needed.
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
 
-#[derive(Clone, Copy)]
-struct Editor<'b> {
-    title: Input<'b, String>,
-    visible: Input<'b, bool>,
+#[view]
+struct Editor {
+    title: Input<String>,
+    visible: Input<bool>,
 }
 
-impl<'b> Editor<'b> {
-    fn toolbar(self, _: &mut Ui<'b>) -> Button<'b> {
+#[view]
+impl Editor {
+    fn toolbar(self) -> Button {
         Button::new(Text::untranslated("Toggle sidebar"))
             .on_click(move |cx| cx[self.visible] = !cx[self.visible])
     }
 
-    fn sidebar(self, _: &mut Ui<'b>) -> Element<'b> {
+    fn sidebar(self, _: &mut Ui) -> Element {
         text_of(move |cx| &cx[self.title])
     }
 
-    fn content(self, cx: &mut Ui<'b>) -> Element<'b> {
-        column().child(self.toolbar(cx))
+    fn content(self) -> Element {
+        column().child(self.toolbar())
             .child(show(move |cx| cx[self.visible])
-                .then(move |row| self.sidebar(row.cx).into()))
+                .then_element(move |row| self.sidebar(row.cx)))
     }
 }
 ```
@@ -165,7 +182,10 @@ the [tracker](tracker/src/screens/mod.rs) for a screen per route, and the
 Callbacks returning a concrete `Element` can use `dynamic_element`,
 `then_element`, `otherwise_element`, `row_element`, `content_element` and
 `footer_element`. The corresponding view-returning methods accept erased
-views. The gallery's **Code** panel summarizes the selected configuration;
+views. A concrete control builder such as `Button` exposes control-specific
+methods, `Element` is a general UI node builder, and `View` represents any
+mountable content. They all implement `IntoView`, so ordinary children can
+compose them directly. The gallery's **Code** panel summarizes the selected configuration;
 **Source code** supplies a standalone starter. Copy it into
 `ui/examples/demo.rs` and run `cargo run --example demo`. The gallery
 builds and mounts these same programs in its library tests.

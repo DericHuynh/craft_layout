@@ -5,9 +5,10 @@ use crate::Ids;
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
 
-impl<'b> Store<'b> {
+#[view]
+impl Store {
     #[view]
-    pub(super) fn board(self, cx: &mut Ui<'b>) {
+    pub(super) fn board(self, cx: &mut Ui) {
         let mut board = row().gap_4().items_start();
         for (n, status) in Status::ALL.into_iter().enumerate() {
             // A selection per column: its cards, most urgent first.

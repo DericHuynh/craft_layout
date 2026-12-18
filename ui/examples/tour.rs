@@ -247,24 +247,25 @@ fn task(title: &str, prio: Prio, points: u32, who: u32) -> Task {
 
 /// The workspace as a feature: a `Copy` struct of handles, its logic and
 /// views ordinary methods.
-#[derive(Clone, Copy)]
-struct Workspace<'b> {
-    tasks: Keyed<'b, u32, Task>,
-    people: Keyed<'b, u32, &'static str>,
-    open: &'b Selection<'b, u32, Task>,
-    open_count: Derived<'b, usize>,
-    next: Input<'b, u32>,
-    draft: Input<'b, String>,
-    prio: Input<'b, Option<Prio>>,
-    adding: Input<'b, bool>,
-    palette: Input<'b, bool>,
-    selected: Input<'b, Option<u32>>,
-    section: Input<'b, u8>,
-    log: Input<'b, Vec<String>>,
+#[view]
+struct Workspace {
+    tasks: Keyed<u32, Task>,
+    people: Keyed<u32, &'static str>,
+    open: &Selection<u32, Task>,
+    open_count: Derived<usize>,
+    next: Input<u32>,
+    draft: Input<String>,
+    prio: Input<Option<Prio>>,
+    adding: Input<bool>,
+    palette: Input<bool>,
+    selected: Input<Option<u32>>,
+    section: Input<u8>,
+    log: Input<Vec<String>>,
 }
 
-impl<'b> Workspace<'b> {
-    fn new(cx: &mut Ui<'b>) -> Self {
+#[view]
+impl Workspace {
+    fn new(cx: &mut Ui) -> Self {
         let tasks = cx.keyed::<u32, Task>();
         for (id, t) in [(1, task("Crash on save", Prio::Urgent, 5, 0)), (2, task("Typo", Prio::Low, 1, 1)), (3, task("Slow search", Prio::High, 3, 0))] { cx.insert(tasks, id, t); }
         let people = cx.keyed::<u32, &'static str>();
@@ -289,7 +290,7 @@ impl<'b> Workspace<'b> {
 
     /// One transaction: readers see the new task, the cleared draft and
     /// the closed dialog together.
-    fn create<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
+    fn create<'c>(self, cx: &mut Ctx<'c>) where '_: 'c {
         if cx[self.draft].trim().is_empty() { return; }
         cx.transaction(|cx| {
             let id = cx[self.next];
@@ -301,12 +302,12 @@ impl<'b> Workspace<'b> {
         });
     }
 
-    fn finish<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
+    fn finish<'c>(self, cx: &mut Ctx<'c>, id: u32) where '_: 'c {
         // An entry's field handle: one field written, its readers alone run.
         cx[&self.tasks.entry(id)].done = true;
     }
 
-    #[view('b)]
+    #[view]
     fn header(self) {
         row().items_center().gap_3().children((
             label(M::Workspace).text_2xl().font_bold(),
@@ -319,7 +320,7 @@ impl<'b> Workspace<'b> {
 
     /// Queries over the tasks, each kept per changed entry.
     #[view]
-    fn stats(self, cx: &mut Ui<'b>) {
+    fn stats(self, cx: &mut Ui) {
         let (done, todo) = cx.partition(self.tasks, |_, t| t.done);
         let points = cx.sum(todo, |_, t| t.points);
         let prios = cx.distinct(self.tasks, |_, t| rank(&t.prio));
@@ -342,7 +343,7 @@ impl<'b> Workspace<'b> {
 
     /// A table straight over the open selection: a field column follows
     /// that field alone.
-    #[view('b)]
+    #[view]
     fn table(self) {
         div().h(px(180.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.open).label(M::Tasks).id(Ids::Table).selected(self.selected)
@@ -352,10 +353,10 @@ impl<'b> Workspace<'b> {
                 .column(|c| c.view(M::Done, |_, entry| text(move |cx| Text::data(cx[entry].owner.name.clone())).into())))
     }
 
-    #[view('b)]
+    #[view]
     fn charts(self) {
-        let counts = move |cx: &Ctx<'b>| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
-        let series = |_: &Ctx<'b>| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
+        let counts = move |cx: &Ctx| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
+        let series = |_: &Ctx| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
         row().h(px(160.0)).gap_2().children((
             div().w(px(160.0)).h_full().child(Chart::bar(counts, |_, (p, _): &(Prio, f32)| p.clone(), |&(_, n)| n).label(M::Points)),
             // A series of (label, value) pairs needs no closures.
@@ -369,7 +370,7 @@ impl<'b> Workspace<'b> {
     }
 
     /// A row per open task, keyed, each reading its own entry's fields.
-    #[view('b)]
+    #[view]
     fn list(self) {
         column().gap_1().child(for_each_in(self.open).row_element(move |entry| {
             let id = *entry.item.key();
@@ -393,7 +394,7 @@ impl<'b> Workspace<'b> {
         }))
     }
 
-    #[view('b)]
+    #[view]
     fn dialog(self) {
         Dialog::new(self.adding).title(M::NewTask).on_submit(move |cx| self.create(cx))
             .content_element(move |_| column().gap_3().children((
@@ -408,7 +409,7 @@ impl<'b> Workspace<'b> {
             .footer_element(|_| row().gap_2().child(Button::of(Act::Save).primary()))
     }
 
-    #[view('b)]
+    #[view]
     fn palette(self) {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
             Command::of(Act::NewTask),
@@ -516,10 +517,11 @@ fn components_page(cx: &mut Ui) {
     ))
 }
 
-impl<'b> Workspace<'b> {
+#[view]
+impl Workspace {
     /// Events, regions, placement and environment, each in a small piece.
     #[view]
-    fn mechanics(self, cx: &mut Ui<'b>) {
+    fn mechanics(self, cx: &mut Ui) {
         let hovered = cx.input(false);
         let wheel = cx.input(false);
         let focused = cx.input(false);
@@ -579,7 +581,7 @@ impl<'b> Workspace<'b> {
     /// built in a view, grids, anchored overlays, focus/drag/dismiss events,
     /// rules provided to a subtree, the region, the tool locales, looks.
     #[view]
-    fn more(self, cx: &mut Ui<'b>, online: HostCell<bool>) {
+    fn more(self, cx: &mut Ui, online: HostCell<bool>) {
         let profile = cx.model(Owner { name: "Grace".into(), role: Duty::Owner });
         let anchor = cx.input(None);
         let open = cx.input(true);
@@ -620,7 +622,7 @@ impl<'b> Workspace<'b> {
     }
 
     #[view]
-    fn view(self, cx: &mut Ui<'b>, online: HostCell<bool>) {
+    fn view(self, cx: &mut Ui, online: HostCell<bool>) {
         let stats = self.stats(cx);
         let parts = components_page(cx);
         let mech = self.mechanics(cx);

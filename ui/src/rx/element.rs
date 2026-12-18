@@ -80,9 +80,11 @@ pub trait IntoView<'b> {
 ///
 /// ```
 /// use craft_ui::prelude::*;
-/// struct Counter<'b>(Input<'b, i32>);
-/// impl<'b> Component<'b> for Counter<'b> {
-///     fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
+/// #[view]
+/// struct Counter(Input<i32>);
+/// #[view]
+/// impl Component for Counter {
+///     fn view(self, _: &mut Ui) -> impl IntoView {
 ///         text(move |cx| Text::data(cx[self.0].to_string()))
 ///     }
 /// }

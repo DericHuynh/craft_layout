@@ -82,21 +82,22 @@ impl Data {
 
 /// A window's state: its views of the shared records and its own cells,
 /// created once at its root and handed to every screen.
-#[derive(Clone, Copy)]
-pub struct Store<'b> {
-    pub people: Keyed<'b, u32, Person>,
-    pub projects: Keyed<'b, u32, Project>,
-    pub issues: Keyed<'b, u32, Issue>,
-    pub route: Input<'b, Route>,
+#[view]
+pub struct Store {
+    pub people: Keyed<u32, Person>,
+    pub projects: Keyed<u32, Project>,
+    pub issues: Keyed<u32, Issue>,
+    pub route: Input<Route>,
     /// Routes visited, for Back.
-    pub history: Input<'b, Vec<Route>>,
+    pub history: Input<Vec<Route>>,
     /// Who is using the app.
     pub me: u32,
-    pub clock: Input<'b, u32>,
+    pub clock: Input<u32>,
 }
 
-impl<'b> Store<'b> {
-    pub fn new(cx: &mut Ui<'b>, data: &Data) -> Self {
+#[view]
+impl Store {
+    pub fn new(cx: &mut Ui, data: &Data) -> Self {
         Self {
             people: cx.shared(&data.people),
             projects: cx.shared(&data.projects),

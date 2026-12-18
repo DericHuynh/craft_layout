@@ -333,7 +333,7 @@ mod dialog {
     }
 
     #[view]
-    fn settings<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) {
+    fn settings(_: &mut Ui, open: Input<bool>) {
         Dialog::new(open).id(Ids::D).title(Text::untranslated("Settings"))
     }
 

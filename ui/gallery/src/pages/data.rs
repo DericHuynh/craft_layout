@@ -96,7 +96,8 @@ pub fn page(cx: &mut rx::Ui) {
         .child(rx::row().gap_4().items_start().flex_wrap().child(people.min_w(px(300.0)).grow(1000.0)).child(side.flex_1().flex_basis(px(340.0))))
 }
 
-fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn people(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, skeleton, spinner};
     let page = cx.input(0usize);
@@ -144,7 +145,8 @@ fn person_row<'c>(person: Person, cell: rx::Input<'c, Person>) {
 }
 
 /// A request that fails every other attempt; a failure shows with a retry.
-fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn flaky(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Button, Tag, spinner};
     let attempt = cx.input(1u32);
@@ -173,7 +175,8 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 
 /// An optimistic like: the count moves at once, and settles on the
 /// server's answer when the request ends.
-fn likes<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
+#[view]
+fn likes(cx: &mut rx::Ui) -> rx::Element {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::Button;
     let server = cx.input(41u32);

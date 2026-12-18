@@ -7,27 +7,29 @@ use std::{cell::Cell, rc::Rc};
 #[name(Id)]
 enum Ids { Increment, Local, Toggle, Reset, Status, Value, LocalValue, Styled, Instance(u8) }
 
-#[derive(Clone, Copy)]
-struct Counter<'b> {
-    pub count: Input<'b, i32>,
-    pub doubled: Derived<'b, i32>,
-    mounts: &'b Cell<u32>,
-    cleanups: &'b Cell<u32>,
+#[view]
+struct Counter {
+    pub count: Input<i32>,
+    pub doubled: Derived<i32>,
+    mounts: &Cell<u32>,
+    cleanups: &Cell<u32>,
 }
 
-impl<'b> Counter<'b> {
-    fn new(cx: &mut Ui<'b>, mounts: &'b Cell<u32>, cleanups: &'b Cell<u32>) -> Self {
+#[view]
+impl Counter {
+    fn new(cx: &mut Ui, mounts: &'_ Cell<u32>, cleanups: &'_ Cell<u32>) -> Self {
         let count = cx.input(0);
         let doubled = cx.derive(move |cx| 2 * cx[count]);
         Self { count, doubled, mounts, cleanups }
     }
 
-    fn reset(self, cx: &mut Ui<'b>) { cx[self.count] = 0; }
+    fn reset(self, cx: &mut Ui) { cx[self.count] = 0; }
 
 }
 
-impl<'b> Component<'b> for Counter<'b> {
-    fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> {
+#[view]
+impl Component for Counter {
+    fn view(self, cx: &mut Ui) -> impl IntoView {
         self.mounts.set(self.mounts.get() + 1);
         cx.on_cleanup(move |_| self.cleanups.set(self.cleanups.get() + 1));
         // This is view-local state: the parent's count outlives a branch.
@@ -138,7 +140,8 @@ impl<'b, T: AsRef<str> + 'b, const N: usize> Component<'b> for CardTitle<T, N> {
     }
 }
 
-struct Borrowed<'b, T: AsRef<str>>(&'b T);
+#[view]
+struct Borrowed<T: AsRef<str>>(& T);
 
 impl<'b, T: AsRef<str>> Component<'b> for Borrowed<'b, T> {
     fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
@@ -191,7 +194,8 @@ fn deferred_component_build_uses_the_mounting_environment() {
 
 #[test]
 fn functions_and_collections_are_views_without_explicit_conversions() {
-    fn heading<'b>(_: &mut Ui<'b>) -> Element<'b> {
+    #[view]
+    fn heading(_: &mut Ui) -> Element {
         label(Text::untranslated("Heading"))
     }
     struct Root;
@@ -217,11 +221,11 @@ fn functions_and_collections_are_views_without_explicit_conversions() {
 #[test]
 fn scope_narrowing_keeps_cell_handles_compact() {
     use core::mem::size_of;
-    #[derive(Clone, Copy)]
-    struct State<'b> {
-        input: Input<'b, u32>,
-        derived: Derived<'b, u32>,
-        collection: Keyed<'b, u32, String>,
+    #[view]
+    struct State {
+        input: Input<u32>,
+        derived: Derived<u32>,
+        collection: Keyed<u32, String>,
     }
     fn narrow<'p: 'c, 'c>(state: State<'p>) -> State<'c> { state }
     assert_eq!(size_of::<Input<'_, u32>>(), size_of::<u64>());

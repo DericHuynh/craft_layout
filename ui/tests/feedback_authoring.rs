@@ -363,7 +363,8 @@ fn row08_valid_values_are_an_enum_matched_exhaustively() {
     use craft_ui::exhaustive::ButtonVariant as V;
     // No `_ =>` arm: a variant the kit adds stops this build, and every
     // value here is one an editor offers after `ButtonVariant::`.
-    fn build<'b>(v: V) -> Button<'b> {
+    #[view]
+    fn build(v: V) -> Button {
         let b = Button::new(Text::untranslated("Go"));
         match v {
             V::Primary => b.primary(),

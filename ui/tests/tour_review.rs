@@ -122,7 +122,7 @@ enum SortKey { Rank(i32), Title(String) }
 // --- The component ------------------------------------------------------------------
 
 #[view]
-pub fn tasks<'b>(cx: &mut Ui<'b>) {
+pub fn tasks(cx: &mut Ui) {
     let tasks = cx.keyed::<u32, Task>();
     for (id, title) in [(1, "Write the spec"), (2, "Review the API"), (3, "Ship it")] {
         cx.insert(tasks, id, Task { title: title.into(), rank: id as i32 * 10, done: false });
