@@ -243,13 +243,18 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let wrap = cx.input(false);
     let by_date = cx.input(false);
     let sections = cx.input(false);
+    let links = cx.input(false);
+    let contain = cx.input(false);
     let (disabled, nested, skip, second, empty, loading) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (selection, closing) = (cx.input(0u8), cx.input(0u8));
     let radio = cx.input(None::<usize>);
     let checks = cx.input([false; 3]);
-    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl], cx[nested], cx[skip], cx[empty], cx[selection], cx[closing], cx[sections]);
+    let args = move |cx: &rx::Ctx<'b>| (
+        cx[destructive], cx[icons], cx[submenu], cx[rtl], cx[nested], cx[skip],
+        cx[empty], cx[selection], cx[closing], cx[sections], cx[links], cx[contain],
+    );
     let menus = rx::row().gap_3().items_start()
-        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections)| {
+        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections, links, contain)| {
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
                 let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
@@ -260,7 +265,14 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             super::directed(rtl, DropdownMenu::new().disabled(move |cx| cx[disabled]).trigger(Button::new(M::FileMenu).outline())
                 .menu(move |menu| {
                     let mut menu = menu.loading(move |cx| cx[loading]);
+                    if contain { menu = menu.contain_focus(); }
                     if empty { return menu.empty(M::NoMenuItems); }
+                    if links {
+                        let mode = match selection { 1 => Mode::Single, 2 => Mode::Multiple, _ => Mode::None };
+                        return menu.selection_mode(mode)
+                            .entry(item(M::ReadDocs, IconName::File).href(craft_ui::url::Url::from_static("https://example.com/docs")))
+                            .entry(item(M::MenuExamples, IconName::File).href(craft_ui::url::Url::from_static("https://example.com/examples")));
+                    }
                     if sections {
                         return menu.section(M::Preferences, |group| group.selection_mode(Mode::Multiple)
                                 .check_item(M::WordWrap, move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])
@@ -322,9 +334,14 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
         let loading = if cx[loading] { "\n        .loading(|_| true)" } else { "" };
-        let trigger = format!("DropdownMenu::new(){disabled}\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu{loading}");
+        let contain = if cx[contain] { "\n        .contain_focus()" } else { "" };
+        let trigger = format!("DropdownMenu::new(){disabled}\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu{loading}{contain}");
         if cx[empty] {
             return super::directed_code(cx[rtl], format!("{trigger}\n        .empty(\"No actions available\"))"));
+        }
+        if cx[links] {
+            let mode = match cx[selection] { 1 => "Single", 2 => "Multiple", _ => "None" };
+            return super::directed_code(cx[rtl], format!("{trigger}\n        .selection_mode(Mode::{mode})\n        .entry(MenuItem::new(\"Read the docs\").href(Url::from_static(\"https://example.com/docs\")))\n        .entry(MenuItem::new(\"Examples\").href(Url::from_static(\"https://example.com/examples\"))))"));
         }
         if cx[sections] {
             let submenu = if cx[submenu] { "\n            .submenu(\"Sort by\", |menu| menu.section(\"Directions\", |group| group.item(\"Ascending\", |_| {})))" } else { "" };
@@ -354,6 +371,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
         bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),
         bool_arg(sections, Arg::Sections),
+        bool_arg(links, Arg::Links), bool_arg(contain, Arg::Contain),
         bool_arg(second, Arg::SecondMenu), bool_arg(empty, Arg::Empty), bool_arg(loading, Arg::Loading),
         choice(selection, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
         choice(closing, Arg::Closing, &[M::MenuClose, M::MenuKeepOpen, M::MenuKeepRenameOpen]),

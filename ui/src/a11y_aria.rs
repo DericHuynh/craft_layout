@@ -140,7 +140,8 @@ fn descendant(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usi
 /// Whether the mirror's element for `role` holds its children (a button,
 /// a link, text and inputs do not: theirs follow them).
 fn holds(n: &A11yNode) -> bool {
-    !matches!(n.role, Role::Button | Role::Link | Role::Text | Role::TextInput | Role::Searchbox | Role::Checkbox) && !(n.role == Role::Combobox && n.autocomplete.is_some()) && !n.editable_text
+    !matches!(n.role, Role::Button | Role::Link | Role::Text | Role::TextInput | Role::Searchbox | Role::Checkbox)
+        && !(n.role == Role::Combobox && n.autocomplete.is_some()) && !n.editable_text && n.href.is_none()
 }
 
 /// The tree as Playwright's ARIA snapshot YAML of the web mirror.

@@ -820,6 +820,65 @@ mod menu {
     use super::*;
 
     #[test]
+    fn menu_links_keep_their_address_and_role_in_every_selection_mode() {
+        let mut steps = vec![s("click:#Arg::Links", "Use a menu with two destinations")];
+        for (mode, tree) in [
+            ("click:none", "- menu \"File\":\n  - menuitem \"Read the docs\"\n  - menuitem \"Examples\""),
+            ("click:single", "- menu \"File\":\n  - menuitemradio \"Read the docs\" [checked=false]\n  - menuitemradio \"Examples\" [checked=false]"),
+            ("click:multiple", "- menu \"File\":\n  - menuitemcheckbox \"Read the docs\" [checked=false]\n  - menuitemcheckbox \"Examples\" [checked=false]"),
+        ] {
+            steps.extend([
+                s(mode, "Set the selection mode"),
+                s("click:@File", "Expose the two link destinations and their menu roles").check(C::aria_tree(tree))
+                    .check(C::href("Read the docs", "https://example.com/docs")).check(C::href("Examples", "https://example.com/examples")),
+                s("click:@Read the docs", "Activate the first destination by pointer").check(C::opened("https://example.com/docs"))
+                    .check(C::text("#Ids::Subject", "Chosen: Read the docs")).check(C::expanded("File", false)),
+                s("key:Down", "Reopen with the keyboard and verify the selection did not change").check(C::aria_tree(tree)).check(C::active("Read the docs")),
+                s("key:Down", "Focus the second destination").check(C::active("Examples")),
+                s("key:Enter", "Activate the second destination by keyboard").check(C::opened("https://example.com/docs https://example.com/examples"))
+                    .check(C::text("#Ids::Subject", "Chosen: Examples")).check(C::expanded("File", false)),
+                s("key:Down", "Both links still have the same state").check(C::aria_tree(tree)),
+                s("key:Escape", "Close the menu"),
+            ]);
+        }
+        play(Story::Menu, steps);
+    }
+
+    #[test]
+    fn a_containing_menu_retains_focus_on_tab_until_dismissed() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Contain", "Keep focus inside the menu"),
+            s("click:#Arg::SecondMenu", "Show controls on either side of the trigger"),
+            s("click:@Before the menu", "Start before the trigger"),
+            s("key:Tab", "Focus the trigger").check(C::focused("@File")),
+            s("key:Enter", "Open the menu from the keyboard").check(C::focused("@Rename")),
+            s("key:Tab", "Tab keeps the focused item").check(C::expanded("File", true)).check(C::focused("@Rename")),
+            s("key:Down", "Arrows still move focus").check(C::focused("@Duplicate")),
+            s("key:shift-Tab", "Shift+Tab also keeps the focused item").check(C::expanded("File", true)).check(C::focused("@Duplicate")),
+            s("key:Escape", "Escape restores the trigger and lets focus move on").check(C::focused("@File")),
+            s("key:Tab", "Tab now moves to the following control").check(C::focused("@Filter by")),
+        ]);
+    }
+
+    #[test]
+    fn a_held_mouse_can_return_to_the_trigger_or_release_on_a_menu_item() {
+        play(Story::Menu, vec![
+            s("press:@File", "The mouse opens the menu while still held").check(C::expanded("File", true)),
+            s("hover:@Rename", "Move off the trigger with the button held").check(C::focused("@Rename")),
+            s("hover:@File", "Move back to the trigger"),
+            s("release", "Releasing the opening press on the trigger leaves the menu open").check(C::expanded("File", true)),
+            s("click:@File", "A new click closes the menu").check(C::expanded("File", false)),
+            s("press:@File", "Start another press on the trigger").check(C::expanded("File", true)),
+            s("hover:@Duplicate", "Move into the menu without releasing").check(C::focused("@Duplicate")),
+            s("release", "Releasing over the item chooses it").check(C::text("#Ids::Subject", "Chosen: Duplicate")).check(C::expanded("File", false)),
+            s("click:@File", "Open the menu again"),
+            s("press:@Rename", "Hold the pointer on Rename"),
+            s("hover:@Delete", "Move the held pointer to Delete"),
+            s("release", "Only the item under the release is chosen").check(C::text("#Ids::Subject", "Chosen: Delete")).check(C::expanded("File", false)),
+        ]);
+    }
+
+    #[test]
     fn visible_and_explicit_section_names_are_exposed_in_their_menu() {
         play(Story::Menu, vec![
             s("click:#Arg::Sections", "Use menu sections"),

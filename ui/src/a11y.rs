@@ -425,6 +425,8 @@ pub struct Declared {
     pub closes_on_scroll: bool,
     /// An overlay that belongs to a menu tree and dismisses its open branches together.
     pub menu_dismissal: Option<MenuDismissal>,
+    /// This menu item accepts a mouse release from its trigger or menu.
+    pub menu_release_item: bool,
 }
 
 /// How a menu tree handles presses outside it.

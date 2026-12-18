@@ -517,6 +517,7 @@ crate::local::window_local! {
 crate::local::window_local! {
     // The button of the held press.
     static PRESS_BUTTON: Cell<MouseButton> = Cell::new(MouseButton::Left);
+    static PRESS_AT: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
 }
 
 crate::local::window_local! {
@@ -729,6 +730,7 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     PRESS.with(|press| press.set(press.get().wrapping_add(1)));
     HELD.with(|held| held.set(true));
     PRESS_BUTTON.with(|b| b.set(button));
+    PRESS_AT.with(|at| at.set((x, y)));
     DRAGGED.with(|d| d.set(false));
     settle();
     let Some(hit) = graph::with(|graph| graph.hit(x, y)) else { return };
@@ -839,7 +841,16 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
         && graph::with(|graph| graph.bounds(el)).flatten().is_some_and(|b| x >= b.x - sx && x <= b.right() + sx && y >= b.y - sy && y <= b.bottom() + sy));
     let path = if near { pressed.clone() } else { path };
     let stopped = Cell::new(false);
-    let clicked = crate::routing::click_targets::<crate::memory::Heap, El>(&pressed, &path);
+    let mut clicked = crate::routing::click_targets::<crate::memory::Heap, El>(&pressed, &path);
+    // Mounting a menu can place it under the stationary pointer. Only a
+    // deliberate movement from the press point can select on release.
+    let moved = PRESS_AT.with(|at| {
+        let (start_x, start_y) = at.get();
+        libm::hypotf(x - start_x, y - start_y) > DRAG_SLOP
+    });
+    if moved && !pressed_by_touch() && let Some(item) = menu_release_item(&pressed, &path) {
+        clicked.insert(0, item);
+    }
     dispatch(&clicked, |el| {
         if let Some((handlers, bounds)) = handlers(el) {
             for handler in &handlers.click {
@@ -849,6 +860,26 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
         stopped.get()
     });
     settle();
+}
+
+/// A mouse can press a menu trigger or an item, then choose a different
+/// item in the same menu tree by releasing over it.
+fn menu_release_item(pressed: &[El], path: &[El]) -> Option<El> {
+    let &origin = pressed.first()?;
+    graph::with(|graph| {
+        let declaration = |el| graph.data(el)?.extra()?.semantics.as_deref().map(|s| s.declared);
+        let item = path.iter().copied().find(|&el| {
+            declaration(el).is_some_and(|s| s.menu_release_item) && graph.focus_exposed(el)
+        })?;
+        if pressed.contains(&item) { return None; }
+        let same_menu = graph.dismissable().iter().any(|&(layer, _)| {
+            declaration(layer).is_some_and(|s| s.menu_dismissal.is_some())
+                && graph.scope_contains(layer, item)
+                && (graph.scope_contains(layer, origin) || graph.data(layer).and_then(|data| data.anchor())
+                    .and_then(|anchor| anchor.to).is_some_and(|trigger| pressed.contains(&trigger)))
+        });
+        same_menu.then_some(item)
+    }).flatten()
 }
 
 /// A click without a pointer, from `target` up through its ancestors:

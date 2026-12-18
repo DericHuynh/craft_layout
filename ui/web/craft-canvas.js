@@ -1131,7 +1131,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   for (const node of update.nodes) {
     if (node.id === 0) { layer._craftKids = node.children; touched.push(layer); continue; }
     const editableCombo = node.role === 'combobox' && node.autocomplete != null;
-    let tag = editableCombo || node.editableText ? 'input' : A11Y_TAGS[node.role] || 'div';
+    let tag = editableCombo || node.editableText ? 'input' : node.href ? 'a' : A11Y_TAGS[node.role] || 'div';
     if (tag === 'h') tag = `h${Math.min(Math.max(node.level || 2, 1), 6)}`;
     let el = byId.get(node.id);
     if (!el || el.tagName.toLowerCase() !== tag) {
@@ -1196,7 +1196,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftLabelledBy = node.labelledBy;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     // An anchor without a target is no link to the browser: say it is one.
-    if (tag === 'a') attr(el, 'role', node.href ? undefined : 'link');
+    if (tag === 'a') attr(el, 'role', node.role === 'link' && node.href ? undefined : node.role);
     const named = node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button';
     if (named) { if (el.textContent !== node.name) el.textContent = node.name; }
     else attr(el, 'aria-label', node.name || undefined);

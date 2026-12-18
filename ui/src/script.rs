@@ -99,6 +99,8 @@ pub enum Check {
     Controls(&'static str, &'static str, &'static str),
     /// A node has an accessible naming relationship to the given node.
     LabelledBy(&'static str, &'static str, &'static str),
+    /// A node exposes this link destination.
+    Href(&'static str, &'static str),
     /// Where the control named the first stands in a tree or a grid says
     /// the second: `row 2 of 5`, `column 3`, `sorted ascending`, `level 2`
     /// (as [`Structure`](crate::a11y::Structure) writes it).
@@ -204,6 +206,8 @@ impl Check {
     pub const fn controls(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::Controls(name, role, target) }
     /// Check the exposed target of an aria-labelledby relationship.
     pub const fn labelled_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::LabelledBy(name, role, target) }
+    /// The accessible node named `name` exposes the link destination `url`.
+    pub const fn href(name: &'static str, url: &'static str) -> Check { Check::Href(name, url) }
     /// Where the control named `name` stands in a tree or a grid says
     /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
     pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
@@ -394,6 +398,10 @@ impl Check {
                     Ok(())
                 } else { Err(alloc::format!("{name:?} is not labelled by {role} {target:?}")) }
             }
+            Check::Href(name, url) => {
+                let n = named(name, |n| n.href.is_some())?;
+                if n.href.as_deref() == Some(url) { Ok(()) } else { Err(alloc::format!("{name:?} exposes {:?} as its link destination", n.href)) }
+            }
             Check::Opened(want) => {
                 harness.enter_window();
                 let all = crate::platform::open_requests();
@@ -439,6 +447,7 @@ impl core::fmt::Display for Check {
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
             Check::Controls(name, role, target) => write!(f, "{name} controls {role} {target}"),
             Check::LabelledBy(name, role, target) => write!(f, "{name} is labelled by {role} {target}"),
+            Check::Href(name, url) => write!(f, "{name} links to {url}"),
             Check::Structure(name, part) => write!(f, "{name} says {part}"),
             Check::State(target, state, on) => {
                 let what = match state { crate::a11y::State::Hover => "hovered", crate::a11y::State::Pressed => "pressed", crate::a11y::State::FocusVisible => "showing a focus ring", crate::a11y::State::FocusWithin => "holding focus", _ => "in its state" };

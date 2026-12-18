@@ -96,8 +96,10 @@ const opt = (id, n, pos) => ({ id, parent: 900, role: 'option', name: n, x: 0, y
 const mixed = { id: 903, parent: null, role: 'checkbox', name: 'All', x: 0, y: 70, w: 20, h: 20, children: [], checked: 'mixed', focusable: true };
 const notes = { id: 904, parent: null, role: 'textbox', name: 'Notes', x: 0, y: 100, w: 100, h: 40, children: [], multiline: true, focusable: true };
 const row = { id: 905, parent: null, role: 'row', name: 'src', x: 0, y: 150, w: 100, h: 20, children: [], level: 2 };
-const root = { ...update.nodes[0], children: [...update.nodes[0].children, 900, 903, 904, 905] };
-applyAccessibility(layer, { nodes: [root, box, opt(901, 'Apple', 1), opt(902, 'Pear', 2), mixed, notes, row], removed: [], focus: saveId }, () => {});
+const menu = { id: 906, parent: null, role: 'menu', name: 'File', x: 110, y: 0, w: 100, h: 40, children: [907] };
+const menuLink = { id: 907, parent: 906, role: 'menuitemradio', name: 'Examples', x: 0, y: 0, w: 100, h: 20, children: [], href: 'https://example.com/examples', checked: false, focusable: true, skipTab: true };
+const root = { ...update.nodes[0], children: [...update.nodes[0].children, 900, 903, 904, 905, 906] };
+applyAccessibility(layer, { nodes: [root, box, opt(901, 'Apple', 1), opt(902, 'Pear', 2), mixed, notes, row, menu, menuLink], removed: [], focus: saveId }, (id, a) => actions.push([id, a]));
 const byLabel = (n) => { const out = []; const w = (e) => { for (const c of e.children) { out.push(c); w(c); } }; w(layer); return out.find((e) => e.attrs['aria-label'] === n || e.textContent === n) || fail(`no ${n}`); };
 const list = byLabel('Fruit'), pear = byLabel('Pear');
 if (pear.attrs['aria-posinset'] !== '2' || pear.attrs['aria-setsize'] !== '2') fail('an option did not say its place in the set');
@@ -107,4 +109,10 @@ const all3 = byLabel('All');
 if (all3.attrs['aria-checked'] !== 'mixed' || (all3.type === 'checkbox' && (!all3.indeterminate || all3.checked))) fail('a mixed checkbox did not read as mixed');
 if (byLabel('Notes').attrs['aria-multiline'] !== 'true') fail('a multi-line field did not say so');
 if (byLabel('src').attrs['aria-level'] !== '2') fail('a row did not say its level');
+const examples = byLabel('Examples');
+if (examples.tagName !== 'A' || examples.href !== menuLink.href || examples.attrs.role !== 'menuitemradio' || examples.attrs['aria-checked'] !== 'false') {
+  fail('a menu link did not keep its destination, menu role and selection state');
+}
+examples.fire('click');
+if (!actions.some(([id, a]) => id === menuLink.id && a === 0)) fail('a menu link click did not reach the app');
 console.log('a11y mirror ok');

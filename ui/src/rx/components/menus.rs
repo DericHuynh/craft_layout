@@ -10,7 +10,7 @@ use crate::rx::{Input};
 use crate::rx::collection::Mode;
 
 enum Entry<'b> {
-    Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>, radio: bool, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra },
+    Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>, radio: bool, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra<'b> },
     /// An item that opens a menu beside it.
     Submenu { label: crate::rx::Text, menu: PopupMenu<'b>, disabled: bool },
     Section { title: crate::rx::Text, heading: bool, items: PopupMenu<'b> },
@@ -24,6 +24,7 @@ pub struct PopupMenu<'b> {
     min_width: f32,
     selection: Option<Mode>,
     close_on_select: Option<bool>,
+    contain_focus: bool,
     empty: Option<crate::rx::Text>,
     loading: Option<super::Rule<'b, bool>>,
 }
@@ -31,7 +32,7 @@ pub struct PopupMenu<'b> {
 impl<'b> PopupMenu<'b> {
     /// An empty menu.
     pub fn new() -> Self {
-        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, empty: None, loading: None }
+        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, empty: None, loading: None }
     }
     /// How checked items behave as a selection. Single selection closes on
     /// a click or Enter. Multiple selection stays open on click and closes
@@ -40,6 +41,9 @@ impl<'b> PopupMenu<'b> {
     /// Overrides whether activation by pointer, Enter or Space closes the menu.
     /// An item may override this policy.
     pub fn close_on_select(mut self, close: bool) -> Self { self.close_on_select = Some(close); self }
+    /// Keeps focus in the open menu on Tab and Shift+Tab. Escape still
+    /// dismisses the menu and returns focus to its trigger.
+    pub fn contain_focus(mut self) -> Self { self.contain_focus = true; self }
     /// The message shown and exposed as an unavailable item when the menu is empty.
     pub fn empty(mut self, text: impl Into<crate::rx::Text>) -> Self { self.empty = Some(text.into()); self }
     /// Shows a loading row and marks the menu busy while `rule` holds.
@@ -94,8 +98,8 @@ impl<'b> PopupMenu<'b> {
     /// An item built with [`MenuItem`]: an icon, a shortcut hint, a name
     /// for assistive technology.
     pub fn entry(mut self, item: MenuItem<'b>) -> Self {
-        let MenuItem { label, on_click, disabled, icon, shortcut, name, destructive, close_on_select } = item;
-        self.entries.push(Entry::Item { label, on_click, disabled, checked: None, radio: false, action: None, extra: ItemExtra { icon, shortcut, name, destructive, close_on_select } });
+        let MenuItem { label, on_click, disabled, icon, shortcut, name, destructive, close_on_select, href } = item;
+        self.entries.push(Entry::Item { label, on_click, disabled, checked: None, radio: false, action: None, extra: ItemExtra { icon, shortcut, name, destructive, close_on_select, href } });
         self
     }
     /// A line between groups of items. One that would lead the menu,
@@ -163,7 +167,7 @@ impl<'m, 'b> PanelRow<'m, 'b> {
 
 /// What an item has beyond its label and click.
 #[derive(Default, Clone)]
-struct ItemExtra {
+struct ItemExtra<'b> {
     icon: Option<crate::components::IconName>,
     /// Shown at the end; it does not bind the keys (see `action_item`).
     shortcut: Option<crate::keymap::Shortcut>,
@@ -172,6 +176,7 @@ struct ItemExtra {
     /// It destroys something: in the danger color.
     destructive: bool,
     close_on_select: Option<bool>,
+    href: Option<crate::url::Url<'b>>,
 }
 
 /// A menu item with more than a label, after the kit's `MenuItem`, for
@@ -185,11 +190,12 @@ pub struct MenuItem<'b> {
     name: Option<crate::rx::Text>,
     destructive: bool,
     close_on_select: Option<bool>,
+    href: Option<crate::url::Url<'b>>,
 }
 
 impl<'b> MenuItem<'b> {
     /// An item showing `label`.
-    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None, destructive: false, close_on_select: None } }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None, destructive: false, close_on_select: None, href: None } }
     /// Runs `f` when the item is chosen; the menu then closes.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
     /// Shows the item but makes it unclickable.
@@ -209,6 +215,8 @@ impl<'b> MenuItem<'b> {
     pub fn destructive(mut self) -> Self { self.destructive = true; self }
     /// Whether activating this item closes its menu.
     pub fn close_on_select(mut self, close: bool) -> Self { self.close_on_select = Some(close); self }
+    /// The address this item opens without changing the menu's selection.
+    pub fn href(mut self, href: crate::url::Url<'b>) -> Self { self.href = Some(href); self }
 }
 
 impl Default for PopupMenu<'_> {
@@ -248,6 +256,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             let disabled = cx.disabled_flag(None);
             let open = cx.bound_or(open, false);
             let dismissed_by = cx.input(None::<u64>);
+            let opened_by = cx.input(None::<u64>);
             let anchor = cx.node_ref();
             let panel_ref = cx.node_ref();
             let menu = cx.alloc(menu);
@@ -258,10 +267,18 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             cx.effect(move |cx| disabled.holds(cx), move |cx, off| if off && cx[open] { cx[open] = false; });
             // Its button opens a menu, and says whether it is open (React
             // Aria's `MenuTrigger`: `aria-haspopup`, `aria-expanded`).
-            let mut root = div().node_ref(anchor).lend_to_control().aria_haspopup(crate::a11y::Popup::Menu).aria_controls(panel_ref).state(State::Expanded, move |cx| cx[open]).on(crate::rx::Click, move |cx, _| {
+            let mut root = div().node_ref(anchor).lend_to_control().aria_haspopup(crate::a11y::Popup::Menu).aria_controls(panel_ref).state(State::Expanded, move |cx| cx[open])
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+                if event.touch || cx[open] || disabled.holds(cx) || !menu.can_open(cx) { return; }
+                let Some(press) = crate::events::current_press() else { return; };
+                if cx[dismissed_by] == Some(press) { return; }
+                cx[opened_by] = Some(press);
+                cx[entrance] = Entrance::Pointer;
+                cx[open] = true;
+            }).on(crate::rx::Click, move |cx, _| {
                 if disabled.holds(cx) || !menu.can_open(cx) { return; }
                 let press = crate::events::current_press();
-                if press.is_some() && cx[dismissed_by] == press { return; }
+                if press.is_some() && (cx[dismissed_by] == press || cx[opened_by] == press) { return; }
                 let now = !cx[open];
                 if now { cx[entrance] = if press.is_some() { Entrance::Pointer } else { Entrance::First }; }
                 cx[open] = now;
@@ -360,13 +377,17 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let (back, on) = if rtl { (crate::keymap::KitAction::Right, crate::keymap::KitAction::Left) } else { (crate::keymap::KitAction::Left, crate::keymap::KitAction::Right) };
     // The submenus open here: hovering another item closes them.
     let subs: &'c core::cell::RefCell<Vec<Input<'c, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
+    let contain_focus = menu.contain_focus || parent.is_some_and(|parent| parent.contain_focus);
     let mut overlay = div().part(crate::name::Part::Content)
         .min_w(crate::style::px(menu.min_width)).max_h(crate::style::relative(1.0))
         .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
         .on(crate::rx::KeyDown, move |cx, event| {
             let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
             match event.kit_action() {
-                Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => { close(cx.nested()); return; }
+                Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => {
+                    if contain_focus { event.stop_propagation(); } else { close(cx.nested()); }
+                    return;
+                }
                 // Left (Right, right to left) leaves a submenu for the item
                 // that opened it.
                 Some(a) if a == back && let Some(Parent { item, .. }) = parent => {
@@ -448,7 +469,19 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 // have run. The arrows still pass disabled rows over.
                 // A checked item is a menu item checkbox, or one of a group
                 // of radios (WAI-ARIA's `menuitemcheckbox`, `menuitemradio`).
-                let role = match (checked.is_some(), *radio) { (false, _) => Role::MenuItem, (true, false) => Role::MenuItemCheckbox, (true, true) => Role::MenuItemRadio };
+                let role = if extra.href.is_some() {
+                    match policy.selection {
+                        Mode::None => Role::MenuItem,
+                        Mode::Multiple => Role::MenuItemCheckbox,
+                        Mode::Single => Role::MenuItemRadio,
+                    }
+                } else {
+                    match (checked.is_some(), *radio) {
+                        (false, _) => Role::MenuItem,
+                        (true, false) => Role::MenuItemCheckbox,
+                        (true, true) => Role::MenuItemRadio,
+                    }
+                };
                 let mut row = crate::rx::row().items_center().role(role).node_ref(refs[at])
                     .on(crate::rx::Hover, move |cx, &over| if over {
                         if let Some(el) = cx[refs[at]] { crate::events::focus_with(Some(el.0), false); }
@@ -458,6 +491,10 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                         for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
                     });
                 row.style.refine(&row_look.base);
+                if let Some(href) = &extra.href {
+                    row = row.href(&href.text());
+                    if role != Role::MenuItem { row = row.state(State::Checked, |_| false); }
+                }
                 if let Some(checked) = checked {
                     row = row.state(State::Checked, move |cx| checked(crate::rx::outer(cx)))
                         .child(div().size_4().child(crate::rx::show(move |cx| checked(crate::rx::outer(cx))).then(|_| crate::rx::icon(crate::components::IconName::Check).into())).flex_shrink_0());
@@ -469,10 +506,12 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     let activate = move |cx: &mut Ui<'c>, default_close| {
                         if let Some((name, _)) = action && !crate::rx::enabled(cx, *name) { return; }
                         if extra.close_on_select.or(policy.close_on_select).unwrap_or(default_close) { close(cx.nested()); }
+                        if let Some(href) = &extra.href { crate::platform::platform().open_url(href); }
                         if let Some(f) = on_click { crate::rx::enter(cx, this, |cx| f(cx)); }
                         if let Some((name, _)) = action { crate::rx::queue_action(*name); }
                     };
                     let selectable = checked.is_some() && policy.selection != Mode::None;
+                    row.semantics_part().declared.menu_release_item = true;
                     row = row.focusable().tab_stop(move |cx| cx[entry_at] == Some(at)).cursor_pointer().look(&row_look.interactions())
                         .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
                         .on(crate::rx::Click, move |cx, _| activate(cx, !selectable || policy.selection != Mode::Multiple))
@@ -549,7 +588,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));
                     let sub_open: Input<'_, bool> = sub_open.within();
                     let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
-                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within() }), None, None, Some(sub_ref.within())))
+                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within(), contain_focus }), None, None, Some(sub_ref.within())))
                 }));
                 content.push(row.into());
             }
@@ -592,6 +631,7 @@ enum MenuAnchor<'b> {
 struct Parent<'b> {
     item: Input<'b, Option<crate::view::ElementRef>>,
     by_key: Input<'b, bool>,
+    contain_focus: bool,
 }
 
 /// An area whose menu opens where it is right-clicked, or from the
