@@ -173,6 +173,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft_diff"
+version = "0.1.0"
+dependencies = [
+ "craft_planes",
+ "craft_syntax",
+ "hashbrown 0.16.1",
+]
+
+[[package]]
 name = "craft_flat"
 version = "0.1.0"
 dependencies = [
@@ -211,14 +220,23 @@ name = "craft_space"
 version = "0.1.0"
 
 [[package]]
+name = "craft_syntax"
+version = "0.1.0"
+dependencies = [
+ "craft_planes",
+]
+
+[[package]]
 name = "craft_ui"
 version = "0.1.0"
 dependencies = [
+ "craft_diff",
  "craft_flat",
  "craft_macros",
  "craft_planes",
  "craft_scene",
  "craft_space",
+ "craft_syntax",
  "fixed_decimal",
  "harfrust",
  "hashbrown 0.16.1",
