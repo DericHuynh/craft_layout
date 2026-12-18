@@ -342,7 +342,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
 /// A choice control's invalid rule: its own or its group's, or, natively
 /// in a form once it was submitted, a value it needs and lacks (`missing`);
 /// and whether it holds the form's submit back while invalid.
-fn choice_validity<'b>(cx: &mut Ui<'b>, invalid: Option<super::Prop<'b, bool>>, validation: Option<crate::env::ValidationBehavior>, missing: impl Fn(&Ctx<'b>) -> bool + 'b) -> (&'b dyn Fn(&Ctx<'b>) -> bool, bool) {
+pub(crate) fn choice_validity<'b>(cx: &mut Ui<'b>, invalid: Option<super::Prop<'b, bool>>, validation: Option<crate::env::ValidationBehavior>, missing: impl Fn(&Ctx<'b>) -> bool + 'b) -> (&'b dyn Fn(&Ctx<'b>) -> bool, bool) {
     let flagged = cx.invalid_flag(invalid);
     let form = form_here();
     let native = form.is_some() && validation.unwrap_or_else(crate::env::validation_here) == crate::env::ValidationBehavior::Native;
@@ -842,6 +842,9 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     auto_focus: bool,
     /// The app's slot for its trigger (a label's control).
     node_ref: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
+    /// Something must be chosen: read as required, and in a form, nothing
+    /// chosen stops its submit.
+    required: bool,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -869,7 +872,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, node_ref: None, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, node_ref: None, required: false, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
     /// A button in the trigger, while something is chosen, that clears it;
     /// Backspace or Delete on the focused trigger clear it too.
@@ -883,6 +886,10 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     pub fn allows_empty(mut self) -> Self { self.allows_empty = true; self }
     /// Its trigger takes focus as it shows.
     pub fn auto_focus(mut self) -> Self { self.auto_focus = true; self }
+    /// Something must be chosen (React Aria's `isRequired`): read as
+    /// required; in a [`Form`](super::Form), with nothing chosen the form
+    /// does not submit, and says so under it.
+    pub fn required(mut self) -> Self { self.required = true; self }
     /// The app's slot for its trigger: what a [`Label`](super::Label)'s
     /// `for_control` names.
     pub fn node_ref(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
@@ -927,7 +934,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, node_ref, size, id, style, parts } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, node_ref, required, size, id, style, parts } = s;
     let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -942,6 +949,9 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let dismissed_by = cx.input(None::<u64>);
     let anchor = match node_ref { Some(slot) => slot, None => cx.node_ref() };
     let this = cx.this();
+    // Required natively in a form: nothing chosen once the form was
+    // submitted is wrong, said under it, and holds the submit back.
+    let wrong = if required { let (w, native) = choice_validity(cx, None, None, move |cx| cx[chosen].chosen().is_empty()); native.then_some(w) } else { None };
     if auto_focus {
         cx.effect(move |cx| cx[anchor].is_some(), move |cx, shown| if shown && let Some(el) = cx[anchor] { el.focus(); });
     }
@@ -982,12 +992,18 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     };
     // Its name, which the trigger and the list it opens both take.
     let accessible: &'b super::Prop<'b, crate::rx::Text> = cx.alloc(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())));
-    let trigger = named(crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox), accessible)
+    let trigger = named(crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox), accessible);
+    let trigger = if wrong.is_some() { trigger.blocks_submit() } else { trigger };
+    let trigger = trigger
         .aria_value_text(value_text)
         .aria_haspopup(crate::a11y::Popup::Listbox)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
+        .state(State::Required, move |_| required)
+        .state(State::Invalid, move |cx| wrong.is_some_and(|w| w(cx)))
+        .aria_description_with(move |cx| if wrong.is_some_and(|w| w(cx)) { crate::rx::Text::from(crate::strings::KitMessage::PickOne) } else { crate::rx::Text::data(String::new()) })
         .focusable().cursor_pointer().look(&trigger_look)
+        .style_with(move |cx, s| if wrong.is_some_and(|w| w(cx)) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
         .on(crate::rx::Click, move |cx, _| (opener)(cx))
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -1073,7 +1089,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let mut trigger = if V::MANY { sized::maybe(trigger, size, |t, size| sized::text(t.min_h(crate::style::px(size.height())).h_auto(), size)) } else { sized::maybe(trigger, size, sized::boxed) };
     trigger.id = id;
     trigger.take_app_style(&style);
-    crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+    let select = crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
         use crate::rx::collection::{Escape, Mode, Picked};
         let option_look = restyle(SelectPart::Option, kit::<crate::looks::List>(&ListPart::Option));
         // The items as the list opened, by their place; the query narrows
@@ -1131,7 +1147,11 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             })
             .child(listbox);
         crate::rx::portal(list)
-    })).into()
+    }));
+    match wrong {
+        Some(w) => with_native_error(select.into(), w, crate::strings::KitMessage::PickOne),
+        None => select.into(),
+    }
 }
 
 /// `el` named `name` for assistive technology, in `name`'s scope or one
@@ -1413,4 +1433,11 @@ impl<'b> From<Form<'b>> for View<'b> {
             crate::rx::provide(here, el)
         })
     }
+}
+
+/// `control`, with `message` under it while `wrong` (natively in a form,
+/// once it was submitted): in danger, read out as it comes.
+pub(crate) fn with_native_error<'b>(control: View<'b>, wrong: &'b dyn Fn(&Ctx<'b>) -> bool, message: crate::strings::KitMessage) -> View<'b> {
+    let error = crate::rx::show(move |cx| wrong(cx)).then(move |_| div().role(Role::Text).live().text_xs().text_color(crate::theme::colors().danger).child(crate::rx::label(message.clone())).into());
+    crate::rx::column().gap_1().child(control).child(error).into()
 }

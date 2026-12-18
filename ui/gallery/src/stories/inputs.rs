@@ -189,9 +189,9 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let mode = cx.input(0u8);
     let disabled = cx.input(false);
     let remote = cx.input(false);
-    let (empty, read_only) = (cx.input(false), cx.input(false));
+    let (empty, read_only, required, sent) = (cx.input(false), cx.input(false), cx.input(false), cx.input(0u64));
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only]), move |cx, (p, mode, off, remote, empty, read_only)| {
+        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only], cx[required]), move |cx, (p, mode, off, remote, empty, read_only, required)| {
             let c = Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone())).items_with(move |cx| cx[languages].clone())
                 .placeholder(Text::data(p)).accessibility_label(M::Language).id(Ids::Subject).w_full();
             // Loaded as you type: the field's text is the query, each answer
@@ -207,7 +207,9 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let c = if empty { c.allows_empty() } else { c };
             let c = if read_only { c.read_only() } else { c };
             let c = match mode { 1 => c.keep_unmatched_text(), 2 => c.on_create(move |cx, name| { cx[languages].push(name.clone()); cx[chosen] = Some(name); }), _ => c };
-            if off { c.disabled(|_| true).into() } else { c.into() }
+            let c = if required { c.required() } else { c };
+            let c: rx::View<'_> = if off { c.disabled(|_| true).into() } else { c.into() };
+            if required { in_form(sent, c) } else { c }
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| match &cx[chosen] { Some(name) => M::Chosen(name.clone()), None => M::NothingChosen })))
@@ -215,10 +217,10 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let rule = match cx[mode] { 1 => "\n    .keep_unmatched_text()", 2 => "\n    .on_create(|cx, name| add(cx, name))", _ => "" };
         let items = if cx[remote] { "\n    .text(text)\n    .load(cx.async_items(|cx| cx[text].clone(), |query, _| search(query)))" } else { ".items(LANGUAGES)" };
-        let more = format!("{}{}", if cx[empty] { "\n    .allows_empty()" } else { "" }, if cx[read_only] { "\n    .read_only()" } else { "" });
+        let more = format!("{}{}{}", if cx[empty] { "\n    .allows_empty()" } else { "" }, if cx[read_only] { "\n    .read_only()" } else { "" }, if cx[required] { "\n    .required() // in a Form" } else { "" });
         format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){rule}{}{more}", quoted(&cx[placeholder]), if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async), bool_arg(empty, Arg::AllowsEmpty), bool_arg(read_only, Arg::ReadOnly)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async), bool_arg(empty, Arg::AllowsEmpty), bool_arg(read_only, Arg::ReadOnly), bool_arg(required, Arg::Required)] }
 }
 
 pub(super) const LABEL: Spec = Spec {
@@ -489,17 +491,28 @@ fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let query = cx.input(String::new());
     let cleared = cx.input(0usize);
     let searched = cx.input(String::new());
-    let read_only = cx.input(false);
+    let (read_only, required, sent) = (cx.input(false), cx.input(false), cx.input(0u64));
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(TextInput::new(query).search().label(M::FindContact).placeholder(M::NameOrEmail).id(Ids::Subject)
-            .on_clear(move |cx| cx[cleared] += 1)
-            .on_submit(move |cx| { let q = cx[query].clone(); cx[searched] = q; })
-            .read_only_with(move |cx| cx[read_only]))
+        .child(live(move |cx| cx[required], move |_, required| {
+            let field = TextInput::new(query).search().label(M::FindContact).placeholder(M::NameOrEmail).id(Ids::Subject)
+                .on_clear(move |cx| cx[cleared] += 1)
+                .on_submit(move |cx| { let q = cx[query].clone(); cx[searched] = q; })
+                .read_only_with(move |cx| cx[read_only]);
+            if required { in_form(sent, field.required()) } else { field.into() }
+        }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::ClearedTimes(cx[cleared]))))
         .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::SearchedFor(cx[searched].clone()))))
         .into();
-    let code = cx.derive(move |cx| format!("let query = cx.input(String::new());\nTextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| …)\n    .on_submit(|cx| search(cx)){}", if cx[read_only] { "\n    .read_only()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(read_only, Arg::ReadOnly)] }
+    let code = cx.derive(move |cx| format!("let query = cx.input(String::new());\nTextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| …)\n    .on_submit(|cx| search(cx)){}{}", if cx[read_only] { "\n    .read_only()" } else { "" }, if cx[required] { "\n    .required() // in a Form" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(read_only, Arg::ReadOnly), bool_arg(required, Arg::Required)] }
+}
+
+/// `field` in a form with a submit button, which counts its submits.
+fn in_form<'c, 'b: 'c>(sent: rx::Input<'b, u64>, field: impl rx::IntoView<'c>) -> rx::View<'c> {
+    rx::column().gap_2()
+        .child(Form::new().child(field).child(Button::new(M::SubmitForm).submit()).on_submit(move |cx| cx[sent] += 1))
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Submitted(cx[sent]))))
+        .into()
 }
 
 pub(super) const SELECT: Spec = Spec {
@@ -512,9 +525,10 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let several = cx.input(Vec::<String>::new());
     let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
+    let (required, sent) = (cx.input(false), cx.input(0u64));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[searchable], cx[clearable], cx[disabled], cx[many]), cx[empty], cx[allows_empty], cx[closing], cx[auto_focus], cx[required]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(args, move |cx, (search, clear, off, many, empty, allow, closing, auto)| {
+        .child(live(args, move |cx, ((search, clear, off, many), empty, allow, closing, auto, required)| {
             let trigger = cx.node_ref();
             let items: alloc::vec::Vec<String> = if empty { alloc::vec![] } else { LANGUAGES.map(String::from).to_vec() };
             let label = rx::div().id(Ids::Control).child(Label::new(M::Language).for_control(trigger));
@@ -524,10 +538,12 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 let s = if allow { s.allows_empty() } else { s };
                 let s = match closing { 1 => s.close_on_select(false), 2 => s.close_on_select(true), _ => s };
                 let s = if auto { s.auto_focus() } else { s };
+                let s = if required { s.required() } else { s };
                 if off { s.disabled(|_| true).into() } else { s.into() }
             }}; }
             let select: rx::View<'_> = if many { dress!(Select::labeled(several, |_, s: &String| Text::data(s.clone()))) } else { dress!(Select::labeled(chosen, |_, s: &String| Text::data(s.clone()))) };
-            rx::div().flex_col().gap_1p5().child(label).child(select).into()
+            let field: rx::View<'_> = rx::div().flex_col().gap_1p5().child(label).child(select).into();
+            if required { in_form(sent, field) } else { field }
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| if cx[many] {
@@ -545,12 +561,14 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[allows_empty] { s += "\n    .allows_empty()"; }
         s += ["", "\n    .close_on_select(false)", "\n    .close_on_select(true)"][cx[closing] as usize];
         if cx[auto_focus] { s += "\n    .auto_focus()"; }
+        if cx[required] { s += "\n    .required() // in a Form"; }
         if cx[disabled] { s += "\n    .disabled(|_| true)"; }
         s
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany),
         bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus),
+        bool_arg(required, Arg::Required),
     ] }
 }
 

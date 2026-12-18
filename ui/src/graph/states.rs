@@ -133,6 +133,54 @@ impl Graph<'_> {
 
 
     pub(crate) fn set_state_bit(&mut self, el: El, bit: u32, on: bool) {
+        // Focus lent on: the lender holds its focus bits aside, and the
+        // element it lends to shows them.
+        if bit & (FOCUS | FOCUS_VISIBLE) != 0 && let Some((lender, to)) = self.focus.lent && lender == el {
+            let held = if bit & FOCUS != 0 { FOCUS_LENT } else { 0 } | if bit & FOCUS_VISIBLE != 0 { VISIBLE_LENT } else { 0 };
+            self.write_state_bit(el, held, on);
+            self.write_state_bit(to, bit & (FOCUS | FOCUS_VISIBLE), on);
+            let rest = bit & !(FOCUS | FOCUS_VISIBLE);
+            if rest != 0 { self.write_state_bit(el, rest, on); }
+            return;
+        }
+        self.write_state_bit(el, bit, on);
+    }
+
+    /// The focused `lender` shows its focus on `to` instead (a search
+    /// field on its highlighted option, as React Aria's virtual focus
+    /// moves `data-focused` and `data-focus-visible`), or (`None`) takes
+    /// it back. Focus itself stays on the lender.
+    pub(crate) fn lend_focus(&mut self, lender: El, to: Option<El>) {
+        if let Some((was, borrower)) = self.focus.lent.take() {
+            if was == lender && to == Some(borrower) { self.focus.lent = Some((was, borrower)); return; }
+            let word = self.data(was).map_or(0, |d| d.state);
+            self.write_state_bit(borrower, FOCUS | FOCUS_VISIBLE, false);
+            self.write_state_bit(was, FOCUS_LENT | VISIBLE_LENT, false);
+            self.write_state_bit(was, FOCUS, word & FOCUS_LENT != 0);
+            self.write_state_bit(was, FOCUS_VISIBLE, word & VISIBLE_LENT != 0);
+        }
+        let Some(to) = to else { return };
+        if self.focus.focused != Some(lender) || self.data(to).is_none() { return; }
+        let word = self.data(lender).map_or(0, |d| d.state);
+        self.write_state_bit(lender, FOCUS | FOCUS_VISIBLE, false);
+        self.write_state_bit(lender, FOCUS_LENT, word & FOCUS != 0);
+        self.write_state_bit(lender, VISIBLE_LENT, word & FOCUS_VISIBLE != 0);
+        self.write_state_bit(to, FOCUS, word & FOCUS != 0);
+        self.write_state_bit(to, FOCUS_VISIBLE, word & FOCUS_VISIBLE != 0);
+        self.focus.lent = Some((lender, to));
+    }
+
+    /// Takes back the focus `lender` lent, if it did.
+    pub(crate) fn end_lend_from(&mut self, lender: El) {
+        if self.focus.lent.is_some_and(|(was, _)| was == lender) { self.lend_focus(lender, None); }
+    }
+
+    /// Takes back focus lent to `to`, if it is.
+    pub(crate) fn end_lend_to(&mut self, to: El) {
+        if let Some((lender, borrower)) = self.focus.lent && borrower == to { self.lend_focus(lender, None); }
+    }
+
+    fn write_state_bit(&mut self, el: El, bit: u32, on: bool) {
         let Some(data) = self.data_mut(el) else { return };
         let state = if on { data.state | bit } else { data.state & !bit };
         if state == data.state {

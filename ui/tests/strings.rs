@@ -141,6 +141,7 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::NoTags => "Aucune étiquette".into(),
             exhaustive::KitMessageRef::NoOptions => "Aucune option".into(),
             exhaustive::KitMessageRef::FillIn => "Veuillez remplir ce champ.".into(),
+            exhaustive::KitMessageRef::PickOne => "Choisissez une option.".into(),
             exhaustive::KitMessageRef::Removed(x) => format!("{x} supprimé"),
         }
     }

@@ -55,12 +55,12 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let removed = cx.input(alloc::vec::Vec::<&'static str>::new());
     let acted = cx.input((0usize, ""));
     let (mode, replace, removable, disabled) = (cx.input(0u8), cx.input(false), cx.input(true), cx.input(false));
-    let (actions, on_release, rtl, error) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let (actions, on_release, rtl, error, tips) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     cx.effect(move |cx| cx[sample], move |cx, at| {
         let v = tag_sample(at);
         if cx[items] != v { cx[items] = v; cx[selected] = alloc::vec![]; cx[removed] = alloc::vec![]; }
     });
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], cx[error]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], (cx[error], cx[tips]));
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
         .child(Button::new(M::ResetTags).outline().on_click(move |cx| {
             cx[items] = tag_sample(cx[sample]);
@@ -68,7 +68,7 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             cx[removed] = alloc::vec![];
             cx[acted] = (0, "");
         }))
-        .child(live(args, move |_, (mode, replace, removable, disabled, actions, on_release, rtl, error)| {
+        .child(live(args, move |_, (mode, replace, removable, disabled, actions, on_release, rtl, (error, tips))| {
             let mut g = TagGroup::new(move |cx| cx[items].clone()).label(M::TagsLabel).description(M::TagsHint).id(Ids::Subject)
                 .details(|k| match *k { "Kangaroo" => Some(Text::from(M::KangarooDetail)), "Notes" => Some(Text::from(M::NotesDetail)), _ => None })
                 .tag_labels(|k| (*k == "Notes").then(|| Text::from(M::NotesLabel)))
@@ -79,6 +79,7 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if replace { g = g.replace_selection(); }
             if on_release { g = g.select_on_release(); }
             if error { g = g.error(M::TagsError); }
+            if tips { g = g.tooltips(|k| (*k == "Kangaroo" || *k == "Cat").then(|| Text::from(M::TagTip))); }
             if removable { g = g.on_remove(move |cx, keys| { cx[items].retain(|k| !keys.contains(k)); cx[removed].extend(keys); }); }
             if actions { g = g.on_action(move |cx, k| { let n = cx[acted].0 + 1; cx[acted] = (n, *k); }); }
             super::directed(rtl, g.into())
@@ -94,6 +95,7 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[on_release] { s += "\n    .select_on_release()"; }
         if cx[disabled] { s += "\n    .disabled_tags(|_, k| *k == \"Dog\")"; }
         if cx[error] { s += "\n    .error(\"Keep two at most.\")"; }
+        if cx[tips] { s += "\n    .tooltips(|k| tip_of(k))"; }
         if cx[removable] { s += "\n    .on_remove(|cx, keys| cx[animals].retain(|k| !keys.contains(k)))"; }
         if cx[actions] { s += "\n    .on_action(|cx, k| …)"; }
         super::directed_code(cx[rtl], s)
@@ -102,7 +104,7 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(sample, Arg::Sample, &[M::SampleAnimals, M::SampleFruits, M::SampleLinks, M::SampleNothing]),
         choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
         bool_arg(replace, Arg::Replace), bool_arg(on_release, Arg::OnRelease), bool_arg(removable, Arg::Removable),
-        bool_arg(disabled, Arg::Disabled), bool_arg(actions, Arg::Actions), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl),
+        bool_arg(disabled, Arg::Disabled), bool_arg(actions, Arg::Actions), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl), bool_arg(tips, Arg::Tooltips),
     ] }
 }
 

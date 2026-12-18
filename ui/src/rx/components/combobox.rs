@@ -72,6 +72,8 @@ pub struct Combobox<'b, T: 'static> {
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     allows_empty: bool,
     read_only: bool,
+    /// Something must be chosen (or, keeping unmatched text, typed).
+    required: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -107,6 +109,7 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
             loading: None,
             allows_empty: false,
             read_only: false,
+            required: false,
             id: None,
             style: StyleRefinement::default(),
         }
@@ -152,6 +155,11 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
     /// Its text can be selected, not changed, and its list never opens
     /// (exposed read-only).
     pub fn read_only(mut self) -> Self { self.read_only = true; self }
+    /// Something must be chosen (React Aria's `isRequired`; typed, when it
+    /// keeps unmatched text): read as required; in a [`Form`](super::Form),
+    /// empty, the form does not submit, and says so under it. What shows
+    /// follows the value as focus leaves.
+    pub fn required(mut self) -> Self { self.required = true; self }
     /// Its items from `items`, loaded for what is typed (React Aria's
     /// async filtering): the field's text is the query a load is for
     /// (give the same place to [`text`](Self::text) and to the items'
@@ -177,7 +185,7 @@ fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contai
 fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) -> View<'b> {
     use crate::events::Key;
     use crate::looks::SelectPart;
-    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, allows_empty, read_only, id, style } = c;
+    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, allows_empty, read_only, required, id, style } = c;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let value = cx.place(value);
     let items = cx.derive(items);
@@ -201,6 +209,12 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     let dismissed_by = cx.input(None::<u64>);
     let anchor = cx.node_ref();
     let field = cx.node_ref();
+    let keeps_text = unmatched == Unmatched::Keep;
+    // Required natively in a form: nothing chosen (or typed, keeping
+    // unmatched text) once the form was submitted is wrong, said under it,
+    // and holds the submit back.
+    let check = if required { let (w, native) = super::forms::choice_validity(cx, None, None, move |cx| cx[value].is_none() && (!keeps_text || cx[text].trim().is_empty())); native.then_some(w) } else { None };
+    let wrong = move |cx: &Ctx<'b>| check.is_some_and(|w| w(cx));
     let this = cx.this();
 
     // The field shows the value: a new choice writes its name; a choice
@@ -289,6 +303,9 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         .state(State::Expanded, move |cx| cx[showing])
         .state(State::ReadOnly, move |_| read_only)
         .state(State::Disabled, move |cx| disabled.holds(cx))
+        .state(State::Required, move |_| required)
+        .state(State::Invalid, wrong)
+        .aria_description_with(move |cx| if wrong(cx) { crate::rx::Text::from(crate::strings::KitMessage::PickOne) } else { crate::rx::Text::data(String::new()) })
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
         .on(crate::rx::KeyDown, move |cx, event| {
             use crate::rx::collection::{self, Escape, KeyOptions, KeyState, Keyed, ListDelegate, Mode, Outline, Picked, SelectionLogic, Typeahead};
@@ -339,16 +356,20 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             if let Some(to) = outcome.focus && cx[active] != Some(to) { cx[active] = Some(to); }
             event.stop_propagation();
         })
-        .on(crate::rx::FocusWithin, move |cx, &on| if !on { close(cx); settle(cx); })
+        .on(crate::rx::FocusWithin, move |cx, &on| if !on {
+            close(cx);
+            settle(cx);
+        })
         .child(input)
         .child(div().place(crate::rx::At::overlay(|at| at.right(crate::style::px(4.0)).top(crate::style::relative(0.5)).translate_center_y())).look(&kit::<crate::looks::Select>(&SelectPart::Chevron)).role(Role::Button).cursor_pointer()
             .aria_label(crate::strings::KitMessage::ShowOptions)
             .not_focusable("the pointer's way to open the list; the field's arrow keys open it from the keyboard")
             .on(crate::rx::Click, move |cx, _| toggle(cx))
             .child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
+    if check.is_some() { root = root.blocks_submit(); }
     root.id = id;
     root.take_app_style(&style);
-    crate::rx::row().child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
+    let combobox = crate::rx::row().child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
         let width = cx[anchor].map_or(200.0, |el| el.bounds().width);
         // The options shown, in a listbox whose focus is virtual: the field
         // keeps focus and points at the highlighted option; the chosen one
@@ -373,7 +394,11 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
             .child(listbox);
         crate::rx::portal(list)
-    })).into()
+    }));
+    match check {
+        Some(w) => super::forms::with_native_error(combobox.into(), w, crate::strings::KitMessage::PickOne),
+        None => combobox.into(),
+    }
 }
 
 controls! {

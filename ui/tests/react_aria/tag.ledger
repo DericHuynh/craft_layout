@@ -25,8 +25,8 @@ rac/TagGroup.test.js::TagGroup > should support removing items	ported	gallery/te
 rac/TagGroup.test.js::TagGroup > should support repeat keydown events when holding the remove key	ported	gallery/tests/cases/display.rs::holding_the_remove_key
 rac/TagGroup.test.js::TagGroup > should disable the remove button if the tag is disabled	ported	gallery/tests/cases/display.rs::a_disabled_tag
 rac/TagGroup.test.js::TagGroup > should support empty state	ported	gallery/tests/cases/display.rs::the_empty_state
-rac/TagGroup.test.js::TagGroup > supports tooltips	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tags with tooltips
-rac/TagGroup.test.js::TagGroup > preserves the tag description when a tooltip opens	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag keeps its description while its tooltip shows
+rac/TagGroup.test.js::TagGroup > supports tooltips	ported	gallery/tests/cases/display.rs::a_tooltip_on_a_tag
+rac/TagGroup.test.js::TagGroup > preserves the tag description when a tooltip opens	ported	gallery/tests/cases/display.rs::a_tooltip_keeps_the_tags_description
 rac/TagGroup.test.js::TagGroup > supports links > %s [each] > with selectionMode = %s	ported	gallery/tests/cases/display.rs::links
 rac/TagGroup.test.js::TagGroup > supports links > %s [each] > should work with RouterProvider	n/a	client router integration
 rac/TagGroup.test.js::TagGroup > if we cannot restore focus to next, then restore to previous but do not try focusing next again	ported	gallery/tests/cases/display.rs::focus_goes_to_the_grid_with_no_tag_to_take_it

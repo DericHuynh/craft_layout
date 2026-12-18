@@ -122,5 +122,6 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::NoTags => "Keine Tags",
     KitMessage::NoOptions => "Keine Optionen",
     KitMessage::FillIn => "Füllen Sie dieses Feld aus.",
+    KitMessage::PickOne => "Wählen Sie eine Option.",
     KitMessage::Removed(a0) => "{a0} entfernt",
 }}

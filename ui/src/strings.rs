@@ -1682,6 +1682,7 @@ pub enum KitMessage {
     #[text("No options")] NoOptions,
     /// What a required field says while it is empty.
     #[text("Fill in this field.")] FillIn,
+    #[text("Choose an option.")] PickOne,
     /// A removed tag, announced.
     #[text("{0} removed")] Removed(String),
 }

@@ -21,7 +21,7 @@ rac/Select.test.js::Select > should stay open on selecting an option if shouldCl
 rac/Select.test.js::Select > should close on selecting an option if shouldCloseOnSelect is true and multiple selection mode	ported	gallery/tests/cases/inputs.rs::several_choices_closing
 rac/Select.test.js::Select > should send disabled prop to the hidden field	n/a	hidden form field and data attributes
 rac/Select.test.js::Select > should render data- attributes only on the outer element	n/a	hidden form field and data attributes
-rac/Select.test.js::Select > supports validation errors	gap	missing: a validation error linked to its field (aria-invalid with the message as its description/errormessage)
+rac/Select.test.js::Select > supports validation errors	ported	gallery/tests/cases/inputs.rs::a_required_select_in_a_form
 rac/Select.test.js::Select > should support arrow key navigation to a falsy key	n/a	JS falsy-key (0) regression
 rac/Select.test.js::Select > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::arrows_choose_while_closed
 rac/Select.test.js::Select > should support falsy (0) as a valid default value	n/a	JS falsy-key regression and extra React children
@@ -37,7 +37,7 @@ rac/Select.test.js::Select > should show the focus ring on the trigger when clic
 rac/Select.test.js::Select > should clear contexts inside popover	n/a	React context reset
 rac/Select.test.js::Select > shouldn't allow the user to open the select if there are no items	ported	gallery/tests/cases/inputs.rs::no_options_no_list
 rac/Select.test.js::Select > should support form prop	n/a	HTML form attribute
-rac/Select.test.js::Select > should not submit if required and selectedKey is null	gap	missing: a required select blocks form submission and reports it (native constraint validation)
+rac/Select.test.js::Select > should not submit if required and selectedKey is null	ported	gallery/tests/cases/inputs.rs::required_stops_a_submit_once_cleared
 rac/Select.test.js::Select > should support multiple selection	ported	gallery/tests/cases/inputs.rs::choose_several
 rac/Select.test.js::Select > should support deselection if multiple selection is enabled	ported	gallery/tests/cases/inputs.rs::choose_several
 rac/Select.test.js::Select > range selection in multiple selection mode > should select a range with shift+click	ported	gallery/tests/cases/inputs.rs::shift_press_takes_a_run

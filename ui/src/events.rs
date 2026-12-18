@@ -981,6 +981,8 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
         if previous == target {
             return None;
         }
+        // Focus leaving takes back what it lent.
+        if let Some(previous) = previous { graph.lend_focus(previous, None); }
         if let Some(previous) = previous {
             graph.set_state_bit(previous, FOCUS, false);
             graph.set_state_bit(previous, FOCUS_VISIBLE, false);

@@ -447,8 +447,11 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     /// typing on highlights the first match, while a deletion or a
     /// replacement takes the highlight off until an arrow brings it back,
     /// and so does a move of the field's caret (Left, Right), after which
-    /// Up or Down go on from the option it left.
-    pub fn autocomplete(mut self) -> Self { self.follow_search = true; self.autocomplete = true; self }
+    /// Up or Down go on from the option it left. The pointer over an
+    /// option highlights it, and a press on the field takes the highlight
+    /// off. The highlighted option shows the field's focus (and its ring,
+    /// from the keyboard) while the field holds it.
+    pub fn autocomplete(mut self) -> Self { self.follow_search = true; self.autocomplete = true; self.hover = true; self }
     /// An option takes focus as the listbox shows (React Aria's
     /// `autoFocus`): the focused or first selected one, or the first or
     /// last.
@@ -789,6 +792,15 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     // after on an option that both selects and acts runs the action (a
     // double click).
     let field_ref = cx.node_ref();
+    // Whether focus is in the field: its highlighted option shows it.
+    let field_in = cx.input(false);
+    // With no option highlighted (or focus out of the field), the field
+    // takes back the focus it lent, though the option has gone.
+    if autocomplete {
+        cx.effect(move |cx| (cx[focused].is_none() || !cx[field_in], cx[field_ref]), move |_, (back, field)| {
+            if let (true, Some(field)) = (back, field) { crate::graph::with(|graph| graph.end_lend_from(field.0)); }
+        });
+    }
     // A grid list's mouse press selects as it goes down; the click that
     // ends it does the rest.
     let downed: &'b super::DownPress<K> = cx.alloc(super::DownPress::new());
@@ -920,7 +932,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         };
         crate::rx::drag::zone(cx, cfg, w)
     });
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look: option_look, zone, grid, tabs, toggle, reached, lines, horizontal: orientation == Orientation::Horizontal });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { lender: autocomplete.then_some((field_ref, field_in)), text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look: option_look, zone, grid, tabs, toggle, reached, lines, horizontal: orientation == Orientation::Horizontal });
 
 
     // The listbox's own element: options in named groups, or a window of
@@ -1119,6 +1131,12 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         // As an autocomplete, the keys that move through the list leave
         // the caret where it is.
         let field_input = match caret { Some(c) => field_input.caret(c).leave_up_down().leave_home_end(), None => field_input };
+        let field = if autocomplete {
+            // A press on the field takes the highlight off; the highlighted
+            // option shows the field's focus while it holds it.
+            field.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if cx[focused].is_some() { cx[focused] = None; })
+                .on(crate::rx::FocusWithin, move |cx, &on| if cx[field_in] != on { cx[field_in] = on; })
+        } else { field };
         root = root.child(field.child(field_input));
     }
     root = root.child(list.flex_1().min_h(crate::style::px(0.0)));
@@ -1128,6 +1146,9 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
 
 /// What every option reads: its listbox's cells and closures.
 struct Rows<'b, K: 'static> {
+    /// An autocomplete's field, and whether focus is in it: it lends its
+    /// focus to the highlighted option.
+    lender: Option<(crate::rx::Input<'b, Option<crate::view::ElementRef>>, crate::rx::Input<'b, bool>)>,
     text: &'b dyn Fn(&Ctx<'b>, &K) -> Text,
     off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
     checked: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
@@ -1167,7 +1188,7 @@ fn loader_row<'c>(role: Role) -> View<'c> {
 /// An option, for its key; `set` declares its place in the whole set (a
 /// windowed list's).
 fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) -> View<'c> {
-    let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
+    let Rows { lender, text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
     let me = cx.node_ref();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -1215,6 +1236,18 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         let f = is_focused.clone();
         cx.effect(move |cx| f(cx) && cx[me].is_some(), move |cx, now| {
             if now && steer.get() && let Some(el) = cx[me] { steer.set(false); el.focus(); }
+        });
+    }
+    if let Some((field, field_in)) = lender {
+        // Highlighted while focus is in the field: the field's focus shows
+        // here (React Aria's virtual focus).
+        let f = is_focused.clone();
+        cx.effect(move |cx| (f(cx) && crate::rx::outer(cx)[field_in], crate::rx::outer(cx)[field], cx[me]), move |_, (on, field, me)| {
+            let Some(me) = me else { return };
+            crate::graph::with(|graph| match field {
+                Some(field) if on => graph.lend_focus(field.0, Some(me.0)),
+                _ => graph.end_lend_to(me.0),
+            });
         });
     }
     if set && grid.is_some() {

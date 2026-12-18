@@ -45,6 +45,7 @@ pub struct TagGroup<'b, K: 'static> {
     detail: Option<Detail<'b, K>>,
     hint: Option<Detail<'b, K>>,
     names: Option<Detail<'b, K>>,
+    tips: Option<Detail<'b, K>>,
     link: Option<Box<dyn Fn(&K) -> Option<String> + 'b>>,
     empty: Option<Text>,
     on_release: bool,
@@ -70,7 +71,7 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
         TagGroup {
             items: Box::new(items), name: Box::new(move |cx, k| name(cx, k).into()), label: None, description: None, error: None,
             selected: None, mode: Mode::None, behavior: Behavior::Toggle, disabled: None, remove: None, action: None, detail: None,
-            hint: None, names: None, link: None, empty: None, on_release: false, id: None, style: StyleRefinement::default(),
+            hint: None, names: None, tips: None, link: None, empty: None, on_release: false, id: None, style: StyleRefinement::default(),
         }
     }
     /// What names the group (its visible label).
@@ -107,6 +108,10 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
     pub fn tag_labels(mut self, f: impl Fn(&K) -> Option<Text> + 'b) -> Self { self.names = Some(Box::new(f)); self }
     /// Tags that are links: a press or Enter opens the address `f` gives.
     pub fn links(mut self, f: impl Fn(&K) -> Option<String> + 'b) -> Self { self.link = Some(Box::new(f)); self }
+    /// A tooltip on the tags `f` gives one: shown a moment after the
+    /// pointer rests on the tag or focus comes to it, and read as one of
+    /// its descriptions, after its own, while it shows.
+    pub fn tooltips(mut self, f: impl Fn(&K) -> Option<Text> + 'b) -> Self { self.tips = Some(Box::new(f)); self }
     /// What shows with no tags (`No tags` by default).
     pub fn empty(mut self, text: impl Into<Text>) -> Self { self.empty = Some(text.into()); self }
 }
@@ -124,6 +129,7 @@ struct Parts<'b, K: 'static> {
     detail: Option<&'b Detail<'b, K>>,
     hint: Option<&'b Detail<'b, K>>,
     names: Option<&'b Detail<'b, K>>,
+    tips: Option<&'b Detail<'b, K>>,
     removable: bool,
     mode: Mode,
     down: &'b dyn Fn(&mut Ui<'b>, K, Modifiers),
@@ -179,7 +185,7 @@ impl<'b, K: Ord + Clone + 'static> From<TagGroup<'b, K>> for View<'b> {
 }
 
 fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) -> Element<'b> {
-    let TagGroup { items, name, label, description, error, selected, mode, behavior, disabled, remove, action, detail, hint, names, link, empty, on_release, id, style } = g;
+    let TagGroup { items, name, label, description, error, selected, mode, behavior, disabled, remove, action, detail, hint, names, tips, link, empty, on_release, id, style } = g;
     let items: &'b Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b> = cx.alloc(items);
     let all = cx.derive(move |cx| items(cx));
     let name: &'b ItemFn<'b, K, Text> = cx.alloc(name);
@@ -191,6 +197,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     let action: &'b Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>> = cx.alloc(action);
     let detail: Option<&'b Detail<'b, K>> = detail.map(|d| &*cx.alloc(d));
     let hint: Option<&'b Detail<'b, K>> = hint.map(|d| &*cx.alloc(d));
+    let tips: Option<&'b Detail<'b, K>> = tips.map(|d| &*cx.alloc(d));
     let names: Option<&'b Detail<'b, K>> = names.map(|d| &*cx.alloc(d));
     let selected: Bound<'b, Vec<K>> = cx.bound_or(selected, Vec::new());
     let focused = cx.input(None::<K>);
@@ -326,7 +333,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     };
     let this = cx.this();
     let parts: &'b Parts<'b, K> = cx.alloc(Parts {
-        all, focused, want, entry, name, off, is_selected, detail, hint, names, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
+        all, focused, want, entry, name, off, is_selected, detail, hint, names, tips, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
         on_button, grid_ref, label: label.clone(), described, id, this, look, chosen_look,
     });
     let empty = empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoTags));
@@ -368,7 +375,7 @@ fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'
 /// A tag: a row holding a cell with its name, its detail and its remove
 /// button.
 fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, p: &'b Parts<'b, K>) -> View<'c> {
-    let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
+    let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, names, tips, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
     let me = cx.node_ref();
     let shown = name(crate::rx::outer(cx), &key);
     let detail = detail.and_then(|f| f(&key));
@@ -394,7 +401,28 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
         (None, true) => Some(Text::from(crate::strings::KitMessage::RemoveHint)),
         (None, false) => None,
     };
-    if let Some(says) = says { row = row.aria_description(says); }
+    // Its tooltip, while it shows, is read after what describes it.
+    let tip = tips.and_then(|f| f(&key));
+    let tip_open = cx.input(false);
+    match (&tip, says) {
+        (Some(tip), says) => {
+            let (tip, says) = (tip.clone(), says.map(|t| t.words()));
+            row = row.aria_description_with(move |cx| {
+                let mut parts: Vec<String> = says.iter().cloned().collect();
+                if cx[tip_open] { parts.push(tip.words()); }
+                Text::data(parts.join(" "))
+            });
+        }
+        (None, Some(says)) => { row = row.aria_description(says); }
+        (None, None) => {}
+    }
+    if tip.is_some() {
+        // Shown after the tooltip delay while the pointer or focus stays.
+        let (hovered, focused_now) = (cx.input(false), cx.input(false));
+        let wait = move |cx: &mut Ui<'c>| cx.task(crate::tasks::sleep(crate::components::tooltip::tooltip_delay()), move |cx, ()| if cx[hovered] || cx[focused_now] { cx[tip_open] = true });
+        row = row.on(crate::rx::Hover, move |cx, &on| { cx[hovered] = on; if on { wait(cx) } else if !cx[focused_now] { cx[tip_open] = false } })
+            .on(crate::rx::Focus, move |cx, &on| { cx[focused_now] = on; if on { wait(cx) } else if !cx[hovered] { cx[tip_open] = false } });
+    }
     let (o, c) = (is_off.clone(), chosen.clone());
     row = row.style_with(move |cx, mut s| {
         if c(cx) { s.refine(&chosen_look.base); }
@@ -435,7 +463,13 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
             .child(crate::rx::icon(crate::components::IconName::Close).size(crate::style::Axes::BOTH, crate::style::px(12.0)));
         cell = cell.child(button);
     }
-    row.child(cell).into()
+    let row = row.child(cell);
+    let Some(tip) = tip else { return row.into() };
+    let surface: &'c Look = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
+    div().child(row).child(crate::rx::show(move |cx| cx[tip_open]).then(move |_| {
+        crate::rx::portal(div().pointer_events_none().place(crate::rx::At::anchored(me, crate::graph::Placement::Top).gap(crate::style::px(6.0)))
+            .child(crate::rx::row().role(Role::Tooltip).aria_label(tip.clone()).look(surface).px_2().py_1().text_xs().text_no_wrap().child(tip.element())))
+    })).into()
 }
 
 controls! {

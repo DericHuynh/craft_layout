@@ -1,6 +1,6 @@
 combobox/useComboBox.test.js::useComboBox > should not infinite loop when children is an inline function	n/a	React render loop regression
 combobox/useComboBox.test.js::useComboBox > should return default props for all the button group elements	gap	missing: aria-autocomplete, aria-controls and aria-haspopup on a combobox and its button (name and expanded are tests/combobox.rs::it_reads_as_a_combobox_named_for_its_purpose)
-combobox/useComboBox.test.js::useComboBox > should prevent default on Enter if isOpen	gap	untested: Enter that chooses in an open combobox does not reach a form or handler around it
+combobox/useComboBox.test.js::useComboBox > should prevent default on Enter if isOpen	ported	gallery/tests/cases/inputs.rs::enter_that_chooses_does_not_submit_the_form
 combobox/useComboBox.test.js::useComboBox > should only call commit on Tab when the menu is open	ported	gallery/tests/cases/inputs.rs::tab_takes_the_highlighted_option
 combobox/useComboBox.test.js::useComboBox > calls open and toggle with the expected parameters when arrow down/up/trigger button is pressed	ported	gallery/tests/cases/inputs.rs::down_up_and_the_button_open_it
 combobox/useComboBox.test.js::useComboBox > should call onBlur when no button provided and you leave the field	n/a	React blur callback
@@ -21,7 +21,7 @@ rac/ComboBox.test.js::ComboBox > should support selecting an option via keyboard
 rac/ComboBox.test.js::ComboBox > should not fire extra onSelectionChange calls after focus moves away in fully controlled mode via %s	n/a	React controlled-mode callbacks
 rac/ComboBox.test.js::ComboBox > should support form reset	n/a	HTML form reset and data attributes
 rac/ComboBox.test.js::ComboBox > should render data- attributes on outer element	n/a	HTML form reset and data attributes
-rac/ComboBox.test.js::ComboBox > should support validation errors	gap	missing: a validation error linked to its field (aria-invalid with the message as its description/errormessage)
+rac/ComboBox.test.js::ComboBox > should support validation errors	ported	gallery/tests/cases/inputs.rs::a_required_combobox_in_a_form
 rac/ComboBox.test.js::ComboBox > should close on scroll	gap	untested: a combobox list closes when the page scrolls
 rac/ComboBox.test.js::ComboBox > should not close on input scrolling for cursor placement	gap	untested: scrolling the field's own text does not close its list
 rac/ComboBox.test.js::ComboBox > should not open the menu when isReadOnly	ported	gallery/tests/cases/inputs.rs::read_only
@@ -50,10 +50,10 @@ rac/ComboBox.test.js::ComboBox > should re-open the menu when controlled items g
 rac/ComboBox.test.js::ComboBox > should re-open the menu with useAsyncList after an empty async result then backspace	ported	gallery/tests/cases/inputs.rs::an_empty_answer_closes_and_the_next_opens
 rac/ComboBox.test.js::ComboBox > should re-open the menu when using Collection pattern (items on ListBox, not ComboBox)	n/a	React collection composition pattern
 rac/ComboBox.test.js::ComboBox > should open on first character typed with initially-empty useAsyncList (%s items)	ported	gallery/tests/cases/inputs.rs::options_load_as_you_type
-rac/ComboBox.test.js::ComboBox > should not open if dismissed with Escape while initially-empty async load is pending	gap	untested: a list dismissed with Escape does not open when a pending load finishes
+rac/ComboBox.test.js::ComboBox > should not open if dismissed with Escape while initially-empty async load is pending	ported	gallery/tests/cases/inputs.rs::escape_before_a_load_keeps_the_list_shut
 rac/ComboBox.test.js::ComboBox > should still close the menu when uncontrolled items are empty	ported	gallery/tests/cases/inputs.rs::the_list_closes_with_nothing_to_show
 rac/ComboBox.test.js::ComboBox > should prevent the default action of Escape when it closes the popover	gap	untested: Escape that closes the list does not also close a dialog around it
 rac/ComboBox.test.js::ComboBox > should not prevent the default action of Escape when the popover is closed	gap	untested: Escape with the list closed passes on to what is around the combobox
-rac/ComboBox.test.js::ComboBox > should not re-open after user dismisses with Escape (revert) controlled items	gap	untested: after Escape reverts the text, the list does not reopen
+rac/ComboBox.test.js::ComboBox > should not re-open after user dismisses with Escape (revert) controlled items	ported	gallery/tests/cases/inputs.rs::escape_that_reverts_does_not_reopen
 rac/ComboBox.test.js::ComboBox > should not throw when rendered inside a Dialog with a Text errorMessage slot	n/a	crash regressions with slots
 rac/ComboBox.test.js::ComboBox > should not throw when rendered inside an alertdialog with a Text errorMessage slot	n/a	crash regressions with slots

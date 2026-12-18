@@ -168,6 +168,10 @@ pub(crate) const BUSY: u32 = 1 << 18;
 pub(crate) const CURRENT: u32 = 1 << 19;
 /// The controls inside it are out of Tab's order (`State::ArrowsOnly`).
 pub(crate) const ARROWS_ONLY: u32 = 1 << 20;
+/// Focus (and whether it shows) held aside by an element that lends it
+/// (`Graph::lend_focus`).
+pub(crate) const FOCUS_LENT: u32 = 1 << 21;
+pub(crate) const VISIBLE_LENT: u32 = 1 << 22;
 
 /// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
 pub(crate) const FIRST_APP_STATE: u32 = 20;
@@ -681,6 +685,10 @@ pub(crate) struct Focus {
     pub(crate) landmark_last: Vec<(El, El)>,
     /// An element that mounted asking for focus (`Element::auto_focus`).
     pub(crate) auto_focus: Option<El>,
+    /// The focused element and the one it lends its focus to: a search
+    /// field's highlighted option, which shows focus (and its ring) while
+    /// the field holds it (`Graph::lend_focus`).
+    pub(crate) lent: Option<(El, El)>,
 }
 
 /// Overlays: anchored elements, what a press outside or Escape dismisses, elements sized to the window.

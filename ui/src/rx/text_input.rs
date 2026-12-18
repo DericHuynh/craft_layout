@@ -769,6 +769,18 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let read_only = cx.flag(if plain { Some(crate::rx::components::Prop::Const(true)) } else { options.read_only.take() });
     let off = cx.disabled_flag(options.disabled.take());
     let bad = cx.flag(options.invalid.take());
+    // Required on its own (no field around it saying what is wrong),
+    // natively in a form: empty once the form was submitted, it is wrong,
+    // says so, and holds the submit back.
+    let missing = if options.required && options.error.is_none() && !options.blocks_submit && !plain {
+        let (wrong, native) = crate::rx::components::forms::choice_validity(cx, None, None, move |cx| cx[value].trim().is_empty());
+        native.then_some(wrong)
+    } else { None };
+    if let Some(m) = missing {
+        options.blocks_submit = true;
+        options.error = Some(Box::new(move |cx| m(cx).then(|| Text::from(crate::strings::KitMessage::FillIn))));
+    }
+    let bad: &'b dyn Fn(&Ctx<'b>) -> bool = cx.alloc(move |cx: &Ctx<'b>| bad.holds(cx) || missing.is_some_and(|m| m(cx)));
     let affixed = options.prefix.is_some() || options.suffix.is_some() || (options.input_kind == crate::editing::InputKind::Search && !options.plain);
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
@@ -1044,7 +1056,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // Disabled: out of the tab order and unfocusable, so no key or
         // host edit reaches it.
         .state(crate::a11y::State::Disabled, move |cx| off.holds(cx))
-        .state(crate::a11y::State::Invalid, move |cx| bad.holds(cx))
+        .state(crate::a11y::State::Invalid, move |cx| bad(cx))
         .tab_stop(move |cx| !off.holds(cx));
     // Its value, as screen readers read a field's (and `Harness::value`).
     if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
@@ -1055,7 +1067,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Bare text has no field look; with a prefix or a suffix the frame
     // goes around them, and the text takes the room between.
     let framed = |el: super::Element<'b>| crate::rx::components::sized::maybe(el.look(&look(TextInputPart::Field)), size, crate::rx::components::sized::field)
-        .style_with(move |cx, s| if bad.holds(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
+        .style_with(move |cx, s| if bad(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
         .style_with(move |cx, s| if !plain && read_only.holds(cx) && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
     if affixed { root = root.flex_1().min_w(px(0.0)); } else if !plain { root = framed(root); }
     root = root
@@ -1311,7 +1323,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     root.id = options.id;
     if !affixed {
         root.style.refine(&options.style);
-        return root.into();
+        return match missing { Some(m) => crate::rx::components::forms::with_native_error(root.into(), m, crate::strings::KitMessage::FillIn), None => root.into() };
     }
     // The frame: what goes before the text, the text, what goes after.
     let mut frame = framed(crate::rx::row().items_center().gap_2())
@@ -1334,7 +1346,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             .child(crate::rx::icon(crate::components::IconName::Close)).into()));
     }
     frame.style.refine(&options.style);
-    frame.into()
+    match missing { Some(m) => crate::rx::components::forms::with_native_error(frame.into(), m, crate::strings::KitMessage::FillIn), None => frame.into() }
 }
 
 /// A line's height, as the field sizes its rows.

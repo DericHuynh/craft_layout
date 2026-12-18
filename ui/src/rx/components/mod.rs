@@ -401,7 +401,7 @@ mod combobox;
 mod command;
 mod display;
 mod entry;
-mod forms;
+pub(crate) mod forms;
 mod layout;
 mod list;
 mod listbox;

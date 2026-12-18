@@ -50,6 +50,34 @@ mod tag_group {
         vec![s("click:Reset the tags", "Start at the button before the group"), s("key:Tab", "Tab into the group").check(C::focused("@Cat"))]
     }
 
+    /// RA TagGroup: supports tooltips
+    #[test]
+    fn a_tooltip_on_a_tag() {
+        play(Story::TagGroup, [
+            vec![
+                s("click:#Arg::Tooltips", "Tooltips on Cat and Kangaroo"),
+                s("hover:Kangaroo", "Rest the pointer on Kangaroo"),
+                s("wait:1000", "A moment after, its tooltip shows").check(C::aria("tooltip \"Seen in the wild\"")).check(C::described("Kangaroo Rare", "Seen in the wild")),
+                s("hover:Reset the tags", "The pointer leaves").check(C::hides("Seen in the wild")),
+            ],
+            code_says(&[".tooltips("]),
+        ].concat());
+    }
+
+    /// RA TagGroup: preserves the tag description when a tooltip opens
+    #[test]
+    fn a_tooltip_keeps_the_tags_description() {
+        play(Story::TagGroup, [
+            vec![s("click:#Arg::Tooltips", "Tooltips on Cat and Kangaroo")],
+            tab_in(),
+            vec![
+                see("Cat is described by its hint").check(C::described("Cat", "Sleeps all day")),
+                s("wait:1000", "Focused a moment, its tooltip shows").check(C::aria("tooltip \"Seen in the wild\""))
+                    .check(C::described("Cat", "Sleeps all day")).check(C::described("Cat", "Seen in the wild")),
+            ],
+        ].concat());
+    }
+
     /// RA TagGroup: the grid is named by its label and described by its
     /// description and error message; a tag's description slot is read
     /// with its name, and its own description with the remove hint

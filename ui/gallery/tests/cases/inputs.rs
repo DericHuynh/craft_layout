@@ -374,6 +374,70 @@ mod text_field {
 mod combobox {
     use super::*;
 
+    /// RA ComboBox: should support validation errors
+    #[test]
+    fn a_required_combobox_in_a_form() {
+        play(Story::Combobox, [
+            vec![
+                s("click:#Arg::Required", "Required, in a form").check(C::marked("#Ids::Subject", "required")).check(C::marked("#Ids::Subject", "!invalid")),
+                s("click:Submit", "Submit it empty: it does not go, the field takes focus").check(C::text("Submitted 0 times", "Submitted 0 times")).check(C::within("#Ids::Subject", true))
+                    .check(C::marked("#Ids::Subject", "invalid")).check(C::described("#Ids::Subject", "Choose an option.")).check(C::shows("Choose an option.")),
+                s("type:R", "Type"),
+                s("click:Rust", "Choose: the error goes").check(C::text("#Ids::Value", "Chosen: Rust")).check(C::marked("#Ids::Subject", "!invalid")).check(C::hides("Choose an option.")),
+                s("click:Submit", "Now it submits").check(C::text("Submitted 1 times", "Submitted 1 times")),
+            ],
+            code_says(&[".required()"]),
+        ].concat());
+    }
+
+    /// RA useComboBox: should prevent default on Enter if isOpen
+    #[test]
+    fn enter_that_chooses_does_not_submit_the_form() {
+        play(Story::Combobox, vec![
+            s("click:#Arg::Required", "Required, in a form"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:Ru", "Type: the list opens").check(C::expanded("Language", true)),
+            s("key:Enter", "Enter chooses, and stops there").check(C::text("#Ids::Value", "Chosen: Rust")).check(C::text("Submitted 0 times", "Submitted 0 times")).check(C::expanded("Language", false)),
+            s("key:Enter", "With the list shut, Enter submits").check(C::text("Submitted 1 times", "Submitted 1 times")),
+        ]);
+    }
+
+    /// RA ComboBox: should not open if dismissed with Escape while initially-empty async load is pending
+    #[test]
+    fn escape_before_a_load_keeps_the_list_shut() {
+        play(Story::Combobox, vec![
+            s("click:#Arg::Async", "Loaded as you type"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:r", "Type: the answer is on its way"),
+            s("key:Escape", "Dismiss before it comes"),
+            s("wait:600", "The answer lands: the list stays shut").check(C::expanded("Language", false)).check(C::hides("Rust")),
+        ]);
+    }
+
+    /// RA useComboBoxState: should not open the menu if blurred before initially-empty async items load
+    #[test]
+    fn leaving_before_a_load_keeps_the_list_shut() {
+        play(Story::Combobox, vec![
+            s("click:#Arg::Async", "Loaded as you type"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:r", "Type: the answer is on its way"),
+            s("click:#Arg::Placeholder", "Leave before it comes, for another field").check(C::unfocused("#Ids::Subject")).check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("wait:600", "The answer lands: the list stays shut").check(C::expanded("Language", false)).check(C::hides("Rust")),
+        ]);
+    }
+
+    /// RA ComboBox: should not re-open after user dismisses with Escape (revert) controlled items
+    #[test]
+    fn escape_that_reverts_does_not_reopen() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Down", "Open the whole list").check(C::expanded("Language", true)),
+            s("type:zz", "Type what matches nothing: the list shuts").check(C::hides("Rust")),
+            s("key:Escape", "Escape puts the text back, and the list stays shut").check(C::expanded("Language", false)).check(C::hides("Rust")),
+            s("wait:400", "Still shut").check(C::expanded("Language", false)),
+        ]);
+    }
+
     /// Type to filter and choose
     #[test]
     fn type_to_filter_and_choose() {
@@ -972,6 +1036,22 @@ mod calendar {
 mod search_field {
     use super::*;
 
+    /// RA SearchField: supports validation errors
+    #[test]
+    fn a_required_search_field_in_a_form() {
+        play(Story::SearchField, [
+            vec![
+                s("click:#Arg::Required", "Required, in a form").check(C::marked("#Ids::Subject", "required")).check(C::marked("#Ids::Subject", "!invalid")),
+                s("click:Submit", "Submit it empty: it does not go, the field takes focus").check(C::text("Submitted 0 times", "Submitted 0 times")).check(C::focused("#Ids::Subject"))
+                    .check(C::marked("#Ids::Subject", "invalid")).check(C::described("#Ids::Subject", "Fill in this field.")).check(C::shows("Fill in this field.")),
+                see("With a focus ring, though a press submitted").check(C::ring("#Ids::Subject", true)),
+                s("type:Devon", "Once submitted, what is wrong follows the value: the error goes").check(C::marked("#Ids::Subject", "!invalid")).check(C::hides("Fill in this field.")),
+                s("click:Submit", "Now it submits").check(C::text("Submitted 1 times", "Submitted 1 times")),
+            ],
+            code_says(&[".required()"]),
+        ].concat());
+    }
+
     /// RA useSearchField: the field is a search box with the value typed
     #[test]
     fn a_search_box_with_its_value() {
@@ -1029,6 +1109,39 @@ mod search_field {
 
 mod select {
     use super::*;
+
+    /// RA Select: supports validation errors; RA Form: shows the focus
+    /// ring on the first invalid field when submitting with the mouse
+    #[test]
+    fn a_required_select_in_a_form() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::Required", "Required, in a form").check(C::marked("#Ids::Subject", "required")).check(C::marked("#Ids::Subject", "!invalid")),
+                s("click:Submit", "Submit it with nothing chosen: it does not go").check(C::text("Submitted 0 times", "Submitted 0 times")).check(C::focused("#Ids::Subject"))
+                    .check(C::marked("#Ids::Subject", "invalid")).check(C::described("#Ids::Subject", "Choose an option.")).check(C::shows("Choose an option.")),
+                see("The select shows its focus ring").check(C::ring("#Ids::Subject", true)),
+                s("click:#Ids::Subject", "Open it"),
+                s("click:Go", "A choice commits it: the error goes").check(C::marked("#Ids::Subject", "!invalid")).check(C::hides("Choose an option.")),
+            ],
+            code_says(&[".required()"]),
+        ].concat());
+    }
+
+    /// RA Select: should not submit if required and selectedKey is null
+    #[test]
+    fn required_stops_a_submit_once_cleared() {
+        play(Story::Select, vec![
+            s("click:#Arg::Required", "Required, in a form"),
+            s("click:#Arg::Clearable", "Clearable"),
+            s("click:#Ids::Subject", "Open it"),
+            s("click:Rust", "Choose Rust"),
+            s("click:Submit", "It submits").check(C::text("Submitted 1 times", "Submitted 1 times")),
+            s("click:#Ids::Subject", "Focus the select"),
+            s("key:Escape", "Close the list"),
+            s("key:Backspace", "Clear it").check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("click:Submit", "It does not submit").check(C::text("Submitted 1 times", "Submitted 1 times")).check(C::focused("#Ids::Subject")),
+        ]);
+    }
 
     /// Open and choose
     #[test]
@@ -1521,6 +1634,91 @@ mod listbox {
             s("click:Clear selection", "Start at the button before the list"),
             s("key:Tab", "Tab into the search field").check(C::focused("@Find an animal")),
         ]
+    }
+
+    /// RA Autocomplete: should apply focusVisible/focused to virtually
+    /// focused menu items when keyboard navigating; should not display
+    /// focus in the virtually focused menu if focus isn't in the
+    /// autocomplete input
+    #[test]
+    fn the_highlighted_option_shows_the_fields_ring() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                see("Cat is highlighted: the ring is on it, not the field").check(C::active("Cat")).check(C::ring("@Cat", true)).check(C::ring("@Find an animal", false)),
+                s("key:Down", "Down: the ring goes with the highlight").check(C::ring("@Dog", true)).check(C::ring("@Cat", false)).check(C::focused("@Find an animal")),
+                s("type:a", "Type a: Cat first, with the ring").check(C::ring("@Cat", true)),
+                s("key:Left", "Left takes the highlight off: the ring is back on the field").check(C::active(FIELD)).check(C::ring("@Find an animal", true)).check(C::ring("@Cat", false)),
+                s("key:Down", "Down highlights again").check(C::ring("@Kangaroo", true)).check(C::ring("@Find an animal", false)),
+                s("key:Tab", "Focus leaves: no ring on either").check(C::ring("@Kangaroo", false)).check(C::ring("@Find an animal", false)),
+                s("key:shift-Tab", "Back in the field: the ring is on the option again").check(C::focused("@Find an animal")).check(C::ring("@Kangaroo", true)).check(C::ring("@Find an animal", false)),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should update the aria-activedescendant when
+    /// hovering over an item; should restore focused styles to the input
+    /// when clicking it after hovering an option
+    #[test]
+    fn the_pointer_highlights_and_a_press_on_the_field_clears() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("click:@Find an animal", "Press the field: the highlight goes, no ring").check(C::active(FIELD)).check(C::ring("@Find an animal", false)),
+                s("hover:Kangaroo", "Point at Kangaroo: it is highlighted, with no ring").check(C::active("Kangaroo")).check(C::ring("@Kangaroo", false)).check(C::focused("@Find an animal")),
+                s("click:@Find an animal", "Press the field again: the highlight goes").check(C::active(FIELD)).check(C::ring("@Find an animal", false)).check(C::focused("@Find an animal")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should restore focused styles to the input when
+    /// clicking it after keyboard focusing an option
+    #[test]
+    fn a_press_on_the_field_after_the_arrows_takes_the_ring_back() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("key:Down", "Down to Dog, with the ring").check(C::ring("@Dog", true)),
+                s("click:@Find an animal", "Press the field: no highlight, and no ring").check(C::active(FIELD)).check(C::ring("@Dog", false)).check(C::ring("@Find an animal", false)),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should restore the input state after clicking
+    /// outside the autocomplete and then back into the input
+    #[test]
+    fn back_in_the_field_after_a_press_outside() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("hover:Kangaroo", "Point at Kangaroo").check(C::active("Kangaroo")),
+                s("click:Clear selection", "Press outside: focus goes").check(C::ring("@Find an animal", false)).check(C::ring("@Kangaroo", false)),
+                s("click:@Find an animal", "Press the field: no highlight, no ring").check(C::focused("@Find an animal")).check(C::active(FIELD)).check(C::ring("@Find an animal", false)),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should restore focus visible styles back to the
+    /// input when typing forward results in only disabled items; should
+    /// maintain focus styles on the input if typing forward results in an
+    /// completely empty collection; should restore focus visible styles
+    /// back to the input if the user types forward and backspaces in quick
+    /// succession
+    #[test]
+    fn with_nothing_highlighted_the_ring_stays_on_the_field() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("type:pa", "Only Panda matches, and it is off").check(C::active(FIELD)).check(C::ring("@Find an animal", true)).check(C::ring("@Panda", false)),
+                s("key:Backspace", "Back to p").check(C::ring("@Find an animal", true)),
+                s("key:Backspace", "Back to nothing"),
+                s("type:zz", "Nothing matches").check(C::active(FIELD)).check(C::ring("@Find an animal", true)),
+                s("key:Backspace", "z"),
+                s("key:Backspace", "Back to nothing"),
+                s("type:d", "D: Dog takes the ring").check(C::ring("@Dog", true)).check(C::ring("@Find an animal", false)),
+                s("key:Backspace", "And straight back: the field has it").check(C::active(FIELD)).check(C::ring("@Find an animal", true)).check(C::ring("@Dog", false)),
+            ],
+        ].concat());
     }
 
     /// RA Autocomplete: should support keyboard navigation
