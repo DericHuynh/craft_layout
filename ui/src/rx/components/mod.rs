@@ -170,6 +170,9 @@ impl<'b> Ui<'b> {
     /// A control's read-only `prop` as a [`Flag`]: it, or a scope around
     /// the control that makes it read-only ([`env::ReadOnly`](crate::env::ReadOnly)).
     pub(crate) fn read_only_flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p)), crate::env::read_only_here()) }
+    /// A control's invalid `prop` as a [`Flag`]: it, or a scope around the
+    /// control that reads it as wrong ([`env::Invalid`](crate::env::Invalid)).
+    pub(crate) fn invalid_flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p)), crate::env::invalid_here()) }
 }
 
 /// Where a component keeps a value it shows and changes (a checkbox's
@@ -439,6 +442,7 @@ impl<'b> IntoView<'b> for Button<'b> { fn into_view(self) -> View<'b> { self.int
 impl<'b> IntoView<'b> for Label<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Field<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Fieldset<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Form<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Header<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Kbd { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Separator { fn into_view(self) -> View<'b> { self.into() } }

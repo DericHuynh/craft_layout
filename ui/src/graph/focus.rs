@@ -10,6 +10,27 @@ impl Graph<'_> {
         data.focusable && !data.extra().and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.disabled)
     }
 
+    /// The first element in `root`, in reading order, that is invalid and
+    /// holds its form's submit back (`Declared::blocks_submit`), as the
+    /// element focus goes to: itself if it takes focus, else the first
+    /// focusable in it (a radio group's radio). What a native form's
+    /// submit focuses instead of submitting.
+    pub(crate) fn first_blocking_invalid(&self, root: El) -> Option<El> {
+        let mut stack = alloc::vec![root];
+        while let Some(at) = stack.pop() {
+            let Some(data) = self.data(at) else { continue };
+            if !Self::visible(data) { continue; }
+            let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+            if semantics.is_some_and(|s| s.invalid && s.declared.blocks_submit) {
+                if let Some(target) = if Self::takes_focus(data) { Some(at) } else { self.entry_focus(at) } { return Some(target); }
+            }
+            let mut kids = self.children(at);
+            kids.reverse();
+            stack.extend(kids);
+        }
+        None
+    }
+
     /// Where focus goes when the scope `el` opens: its first Tab stop;
     /// else its selected focusable element (the chosen option); else its
     /// first focusable one. What an element keeps out of Tab's order

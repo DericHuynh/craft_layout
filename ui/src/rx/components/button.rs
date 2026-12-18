@@ -79,6 +79,8 @@ struct More<'b> {
     cancel_on_exit: bool,
     /// It takes focus as it mounts.
     auto_focus: bool,
+    /// A click submits the form it is in.
+    submit: bool,
     /// Another role than a button's: a radio of a toggle group that
     /// chooses one (its pressed state then `aria-checked`).
     role: Option<Role>,
@@ -166,6 +168,10 @@ impl<'b> Button<'b> {
     pub fn cancel_press_on_exit(mut self) -> Self { self.more.cancel_on_exit = true; self }
     /// It takes focus as it mounts (React Aria's `autoFocus`).
     pub fn auto_focus(mut self) -> Self { self.more.auto_focus = true; self }
+    /// A click submits the [`Form`](super::Form) it is in (a `type="submit"`
+    /// button): it runs the form's submit, which a native form's invalid
+    /// field holds back.
+    pub fn submit(mut self) -> Self { self.more.submit = true; self }
     /// Selected while `f` holds (a toggle group's chosen button).
     pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     /// Runs `f` when it is clicked.
@@ -192,7 +198,7 @@ impl<'b> Button<'b> {
 impl<'b> From<Button<'b>> for View<'b> {
     fn from(button: Button<'b>) -> View<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = button;
-        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role } = more;
+        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit } = more;
         crate::rx::view(move |cx| {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
             let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
@@ -255,8 +261,14 @@ impl<'b> From<Button<'b>> for View<'b> {
             if let Some(part) = part { root = root.part(part); }
             if let Some(slot) = node_ref { root = root.node_ref(slot); }
             if let Some(id) = id { root.id = Some(id); }
-            if let Some(click) = on_click {
-                root = root.on(crate::rx::Click, move |cx, event| if !off(cx) { click(cx, event) });
+            // A submit button submits its form after its click, as Enter
+            // in a field does.
+            let form = submit.then(super::form_here).flatten();
+            if on_click.is_some() || form.is_some() {
+                root = root.on(crate::rx::Click, move |cx, event| if !off(cx) {
+                    if let Some(click) = &on_click { click(cx, event) }
+                    if let Some(form) = form { form.submit(cx) }
+                });
             }
             match tooltip {
                 Some(tip) => with_tooltip(root, tip.clone()),

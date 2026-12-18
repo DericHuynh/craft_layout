@@ -769,6 +769,9 @@ impl<'b> Element<'b> {
         self.semantics_part().label = Some(label.into_words());
         self
     }
+    /// While invalid, it holds back the submit of the form it is in, which
+    /// focuses it instead (a native form's validation).
+    pub(crate) fn blocks_submit(mut self) -> Self { self.semantics_part().declared.blocks_submit = true; self }
     /// Named first by the words of the element with id `key` (the nearest
     /// such), then by its own name (`aria-labelledby` naming another
     /// element and itself): a field in a section named by the section's

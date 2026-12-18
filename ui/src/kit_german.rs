@@ -82,6 +82,7 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::Loading => "Wird geladen",
     KitMessage::Progress => "Fortschritt",
     KitMessage::Required => "erforderlich",
+    KitMessage::ChooseAnOption => "Wählen Sie eine dieser Optionen.",
     KitMessage::Dismiss => "Schließen",
     KitMessage::Icon(a0) => "{a0}",
     KitMessage::Initials(a0) => "{a0}",

@@ -1595,6 +1595,9 @@ pub enum KitMessage {
     #[text("Progress")] Progress,
     /// The mark of a required field, as it is read.
     #[text("required")] Required,
+    /// What a required radio group left unchosen says, once its form was
+    /// submitted.
+    #[text("Choose one of these options.")] ChooseAnOption,
     /// A toast's or a dialog's close button.
     #[text("Dismiss")] Dismiss,
     /// An icon-only button with no other name, named by its icon.

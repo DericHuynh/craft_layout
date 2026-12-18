@@ -198,6 +198,39 @@ impl EnvKey for ReadOnly {
     fn default() -> bool { false }
 }
 
+/// How a subtree's fields show what is wrong with them, and whether it
+/// holds their form back ([`ValidationBehavior`]): a [`Form`](crate::rx::components::Form)
+/// provides it, a [`Fieldset`](crate::rx::components::Fieldset) or a
+/// control may change it for itself. Outside a form, as `Aria`.
+pub struct Validation;
+impl EnvKey for Validation {
+    type Value = ValidationBehavior;
+    fn default() -> ValidationBehavior { ValidationBehavior::Aria }
+}
+
+/// How fields show what is wrong with them (React Aria's
+/// `validationBehavior`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ValidationBehavior {
+    /// As a native form: what is wrong shows once the form is submitted
+    /// (then as values change), a value a field needs counts, and a field
+    /// that is wrong holds the submit back and takes focus.
+    #[default]
+    Native,
+    /// What the app says is wrong shows at once and is read out
+    /// (`aria-invalid`); it does not hold a submit back.
+    Aria,
+}
+
+/// Whether the choice controls in a subtree are read as wrong: a
+/// fieldset's while its error shows. A control is invalid while it or a
+/// scope around it says so.
+pub struct Invalid;
+impl EnvKey for Invalid {
+    type Value = bool;
+    fn default() -> bool { false }
+}
+
 /// The size of the kit's controls in a subtree: a toolbar of small
 /// controls, or a large form. A control's own `with_size` wins over it;
 /// where neither is set, a control keeps its kit look (buttons at
@@ -243,6 +276,18 @@ pub(crate) fn disabled_here() -> Option<DisabledHere> { scope_here::<Disabled>()
 
 /// How [`ReadOnly`] stands where controls are being built.
 pub(crate) fn read_only_here() -> Option<DisabledHere> { scope_here::<ReadOnly>() }
+
+/// How [`Invalid`] stands where controls are being built.
+pub(crate) fn invalid_here() -> Option<DisabledHere> { scope_here::<Invalid>() }
+
+/// The validation behavior where controls are being built: the nearest
+/// provided, else `Aria`.
+pub(crate) fn validation_here() -> ValidationBehavior {
+    match crate::rx::context::<Provided<Validation>>().as_deref() {
+        Some(Provided::Value(v)) => *v,
+        _ => ValidationBehavior::Aria,
+    }
+}
 
 /// How a yes-or-no key a scope provides stands where controls are built.
 fn scope_here<K: EnvKey<Value = bool>>() -> Option<DisabledHere> {

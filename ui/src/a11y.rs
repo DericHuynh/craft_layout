@@ -372,6 +372,9 @@ pub struct Declared {
     /// (`aria-labelledby` naming another element and itself): the last
     /// segment of that element's id.
     pub labelled_by: Option<crate::name::NameId>,
+    /// While it is invalid, it holds back the submit of the form it is in
+    /// (native validation), which then focuses it.
+    pub blocks_submit: bool,
 }
 
 /// Which way a column's rows are sorted (`aria-sort`).

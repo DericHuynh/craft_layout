@@ -3,8 +3,8 @@ rac/FieldError.test.js::FieldError > renders as span by default	n/a	DOM element 
 rac/FieldError.test.js::FieldError > supports elementType prop	n/a	DOM element type, data attributes and React warnings
 rac/FieldError.test.js::FieldError > does not warn when render prop returns element matching elementType	n/a	DOM element type, data attributes and React warnings
 rac/FieldError.test.js::FieldError > warns when render prop returns element that does not match elementType	n/a	DOM element type, data attributes and React warnings
-rac/Form.browser.test.tsx::shows the focus ring on the first invalid field when submitting with the mouse	gap	missing: a form whose submit moves focus to the first invalid field
-rac/Form.test.js::Form > supports server validation errors	gap	missing: form-level (server) validation errors shown on and announced by the fields they name
+rac/Form.browser.test.tsx::shows the focus ring on the first invalid field when submitting with the mouse	ported	gallery/tests/cases/inputs.rs::a_submit_focuses_the_first_wrong_field
+rac/Form.test.js::Form > supports server validation errors	ported	gallery/tests/cases/inputs.rs::the_server_says_what_is_wrong
 rac/Form.test.js::Form > should use validationBehavior="native" by default	n/a	HTML constraint-validation mode; craft_ui fields validate live through Field::error
 rac/Form.test.js::Form > supports validationBehavior="aria"	ported	tests/form_options.rs::a_field_says_what_is_wrong_and_marks_its_control
 rac/Form.test.js::Form > Form element's validationBehavior="aria" should override Form's default validationBehavior="native"	n/a	HTML constraint-validation mode precedence

@@ -31,6 +31,13 @@ impl ElementRef {
         graph::with(|graph| graph.window_map(self.0)).flatten().map(|m| m.inverse().apply(x, y))
     }
 
+    /// Run the default action of the nearest element from this one up
+    /// that has one (`.on(Submit, ..)`): a form's submit, from its submit
+    /// button.
+    pub fn submit(&self) {
+        crate::events::submit_at(self.0);
+    }
+
     /// Give the element focus.
     pub fn focus(&self) {
         crate::events::focus(Some(self.0));

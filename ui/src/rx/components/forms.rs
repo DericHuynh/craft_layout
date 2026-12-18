@@ -68,7 +68,18 @@ impl<'b> From<Field<'b>> for View<'b> {
         let Field { label: text, control, description, error, required, beside, id, style } = f;
         super::restyle(crate::rx::view(move |cx| {
             let slot = cx.node_ref();
-            let error = error.map(|rule| cx.derive(rule));
+            // In a form: what is wrong shows as its validation says, and
+            // what the server said about this field shows at once.
+            let form = form_here();
+            let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+            let shows = shows_now(form, native);
+            let server = form.and_then(|f| f.server).zip(id);
+            let error = if error.is_some() || server.is_some() {
+                Some(cx.derive(move |cx| {
+                    let said = server.and_then(|(errors, id)| cx[errors.within()].iter().find(|(key, _)| *key == id).map(|(_, text)| text.clone()));
+                    said.or_else(|| if shows(cx) { error.as_ref().and_then(|rule| rule(cx)) } else { None })
+                }))
+            } else { None };
             let wrong = move |cx: &Ctx<'b>| error.is_some_and(|e| cx[e].is_some());
             let control: View<'b> = match control {
                 FieldControl::Text(input) => {
@@ -76,7 +87,10 @@ impl<'b> From<Field<'b>> for View<'b> {
                     // The description is read on the control, after its name.
                     let input = match &description { Some(d) => input.description(d.clone()), None => input };
                     let input = if error.is_some() && !input.has_invalid() { input.invalid(wrong) } else { input };
+                    // Its error is read after its description.
+                    let input = match error { Some(e) => input.error_text(move |cx| cx[e].clone()), None => input };
                     let input = if required { input.required() } else { input };
+                    let input = if native { input.blocking_submit() } else { input };
                     input.node_ref(slot).into()
                 }
                 FieldControl::Any(view) => {
@@ -84,6 +98,12 @@ impl<'b> From<Field<'b>> for View<'b> {
                     let group = div().role(Role::Group).aria_label(text.clone()).node_ref(slot).child(view);
                     let group = if required { group.state(State::Required, |_| true) } else { group };
                     let group = group.state(State::Invalid, wrong);
+                    let group = if native { group.blocks_submit() } else { group };
+                    // Its description, then its error while there is one.
+                    let described = description.clone();
+                    let group = if error.is_some() || described.is_some() {
+                        group.aria_description_with(move |cx| crate::rx::text_input::joined(described.as_ref(), error.and_then(|e| cx[e].clone()).as_ref()))
+                    } else { group };
                     group.into()
                 }
             };
@@ -124,6 +144,8 @@ pub struct Fieldset<'b> {
     read_only: Option<Rule<'b, bool>>,
     /// Read as needing a value (`aria-required`).
     required: bool,
+    /// Its validation behavior, over the form's.
+    validation: Option<crate::env::ValidationBehavior>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -134,12 +156,15 @@ impl Styled for Fieldset<'_> {
 
 impl<'b> Fieldset<'b> {
     /// A fieldset under `legend`, holding nothing yet.
-    pub fn new(legend: impl Into<crate::rx::Text>) -> Self { Fieldset { legend: legend.into(), description: None, error: None, children: Vec::new(), disabled: None, read_only: None, required: false, id: None, style: StyleRefinement::default() } }
+    pub fn new(legend: impl Into<crate::rx::Text>) -> Self { Fieldset { legend: legend.into(), description: None, error: None, children: Vec::new(), disabled: None, read_only: None, required: false, validation: None, id: None, style: StyleRefinement::default() } }
     /// Every checkbox, switch and radio in it shown but not changed while
     /// `f` holds (each read as read-only; `env::ReadOnly` below).
     pub fn read_only(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(Box::new(f)); self }
     /// Read as needing a value (`aria-required` on the group).
     pub fn required(mut self) -> Self { self.required = true; self }
+    /// How it and the controls in it show what is wrong, over the form's
+    /// (React Aria's group `validationBehavior`).
+    pub fn validation(mut self, behavior: crate::env::ValidationBehavior) -> Self { self.validation = Some(behavior); self }
     /// What its fields are for, under the legend.
     pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
     /// What is wrong with its fields together while `error` says something:
@@ -151,11 +176,17 @@ impl<'b> Fieldset<'b> {
 
 impl<'b> From<Fieldset<'b>> for View<'b> {
     fn from(f: Fieldset<'b>) -> View<'b> {
-        let Fieldset { legend, description, error, children, disabled, read_only, required, id, style } = f;
+        let Fieldset { legend, description, error, children, disabled, read_only, required, validation, id, style } = f;
         let view = crate::rx::view(move |cx| {
             // What disables it disables everything in it: the scope below.
             let (off, fixed) = (cx.disabled_flag(None), cx.read_only_flag(None));
-            let error = error.map(|rule| cx.derive(rule));
+            // Its error shows as its validation says (in a native form,
+            // once the form was submitted).
+            let form = form_here();
+            let behavior = validation.unwrap_or_else(crate::env::validation_here);
+            let native = form.is_some() && behavior == crate::env::ValidationBehavior::Native;
+            let shows = shows_now(form, native);
+            let error = error.map(|rule| cx.derive(move |cx| if shows(cx) { rule(cx) } else { None }));
             let c = crate::theme::colors();
             // The legend names the group: read once, through it.
             let mut head = div().gap_1().role(Role::Presentation)
@@ -168,7 +199,15 @@ impl<'b> From<Fieldset<'b>> for View<'b> {
                 .child(head);
             if required { root = root.state(State::Required, |_| true); }
             if let Some(d) = description { root = root.aria_description(d); }
-            for child in children { root = root.child(child); }
+            for child in children {
+                // Its controls are wrong while its error shows, and validate
+                // as it does: a native one holds the form's submit back
+                // (React Aria's group passes its required state down to its
+                // boxes' native validation).
+                let child = match error { Some(e) => crate::env::provide_rule(crate::env::Invalid, move |cx| cx[e].is_some(), move |_| child), None => child };
+                let child = match validation { Some(v) => crate::env::provide(crate::env::Validation, v, move |_| child), None => child };
+                root = root.child(child);
+            }
             if let Some(error) = error {
                 root = root.child(crate::rx::show(move |cx| cx[error].is_some()).then(move |_| div()
                     .role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
@@ -212,6 +251,8 @@ pub struct Checkbox<'b> {
     invalid: Option<super::Prop<'b, bool>>,
     /// Read after its name (`aria-describedby`).
     description: Option<crate::rx::Text>,
+    /// Its validation behavior, over its group's and form's.
+    validation: Option<crate::env::ValidationBehavior>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -228,9 +269,13 @@ impl<'b> Checkbox<'b> {
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self {
         Checkbox {
             value: checked.into_binding(), indeterminate: None, label: None, label_with: None, accessibility_label: None,
-            disabled: None, read_only: None, required: false, invalid: None, description: None, size: None, id: None, style: StyleRefinement::default(),
+            disabled: None, read_only: None, required: false, invalid: None, description: None, validation: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
+    /// How it shows what is wrong, over its group's and form's (React
+    /// Aria's `validationBehavior`): natively, in a form, a required box
+    /// left unchecked holds the submit back.
+    pub fn validation(mut self, behavior: crate::env::ValidationBehavior) -> Self { self.validation = Some(behavior); self }
     /// Shown but not changed while `f` holds: read as read-only, and a
     /// press leaves it as it is (it still takes focus).
     pub fn read_only(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
@@ -254,7 +299,7 @@ impl<'b> Checkbox<'b> {
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
     fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, size, id, style } = c;
+        let Checkbox { value, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, validation, size, id, style } = c;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -264,7 +309,8 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
             use crate::looks::ChoicePart;
             // One cell each, read from every place that shows it.
             let (on, mixed, disabled) = (cx.derive(checked), cx.flag(indeterminate), cx.disabled_flag(disabled));
-            let (fixed, wrong) = (cx.read_only_flag(read_only), cx.flag(invalid));
+            let fixed = cx.read_only_flag(read_only);
+            let (wrong, native) = choice_validity(cx, invalid, validation, move |cx| required && !cx[on]);
             let (row_look, box_look) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Box));
             let (row_disabled, box_checked) = (row_look.disabled.clone(), box_look.selected.clone());
             let mut root = div()
@@ -284,7 +330,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
             let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
                 else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
-            let (root, under) = choice_states(root, caption, fixed, required, wrong, description);
+            let (root, under) = choice_states(root, caption, fixed, required, wrong, native, description);
             let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
@@ -293,15 +339,27 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
     }
 }
 
+/// A choice control's invalid rule: its own or its group's, or, natively
+/// in a form once it was submitted, a value it needs and lacks (`missing`);
+/// and whether it holds the form's submit back while invalid.
+fn choice_validity<'b>(cx: &mut Ui<'b>, invalid: Option<super::Prop<'b, bool>>, validation: Option<crate::env::ValidationBehavior>, missing: impl Fn(&Ctx<'b>) -> bool + 'b) -> (&'b dyn Fn(&Ctx<'b>) -> bool, bool) {
+    let flagged = cx.invalid_flag(invalid);
+    let form = form_here();
+    let native = form.is_some() && validation.unwrap_or_else(crate::env::validation_here) == crate::env::ValidationBehavior::Native;
+    let submitted = submitted_in(form);
+    (cx.alloc(move |cx: &Ctx<'b>| flagged.holds(cx) || (native && submitted(cx) && missing(cx))), native)
+}
+
 /// A choice control's read-only, required and invalid states and its
 /// label; and its description, read after its name, and drawn under it
 /// (outside the control, so its words are not part of the name).
-fn choice_states<'b>(root: Element<'b>, caption: Option<Element<'b>>, fixed: super::Flag<'b>, required: bool, wrong: super::Flag<'b>, description: Option<crate::rx::Text>) -> (Element<'b>, Option<Element<'b>>) {
+fn choice_states<'b>(root: Element<'b>, caption: Option<Element<'b>>, fixed: super::Flag<'b>, required: bool, wrong: &'b dyn Fn(&Ctx<'b>) -> bool, blocks: bool, description: Option<crate::rx::Text>) -> (Element<'b>, Option<Element<'b>>) {
     let mut root = match caption { Some(c) => root.child(c), None => root }
         .state(State::ReadOnly, move |cx| fixed.holds(cx))
-        .state(State::Invalid, move |cx| wrong.holds(cx))
-        .style_with(move |cx, s| if wrong.holds(cx) { s.text_color(crate::theme::colors().danger) } else { s });
+        .state(State::Invalid, wrong)
+        .style_with(move |cx, s| if wrong(cx) { s.text_color(crate::theme::colors().danger) } else { s });
     if required { root = root.state(State::Required, |_| true); }
+    if blocks { root = root.blocks_submit(); }
     let under = description.as_ref().map(|d| div().pl_6().text_xs().text_color(crate::theme::colors().muted_foreground).child(d.element()));
     if let Some(d) = description { root = root.aria_description(d); }
     (root, under)
@@ -340,7 +398,7 @@ impl<'b> Switch<'b> {
 
 impl<'b> From<Switch<'b>> for View<'b> {
     fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, disabled, read_only, required, invalid, description, size, id, style, indeterminate: _ } = s.inner;
+        let Checkbox { value, label: text, label_with, accessibility_label, disabled, read_only, required, invalid, description, validation, size, id, style, indeterminate: _ } = s.inner;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -349,7 +407,8 @@ impl<'b> From<Switch<'b>> for View<'b> {
             
             use crate::looks::ChoicePart;
             let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
-            let (fixed, wrong) = (cx.read_only_flag(read_only), cx.flag(invalid));
+            let fixed = cx.read_only_flag(read_only);
+            let (wrong, native) = choice_validity(cx, invalid, validation, move |cx| required && !cx[on]);
             let (row_look, track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
             let (row_disabled, track_on, thumb_on) = (row_look.disabled.clone(), track.selected.clone(), thumb.selected.clone());
             let mut root = div()
@@ -369,7 +428,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
             let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
                 else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
-            let (root, under) = choice_states(root, caption, fixed, required, wrong, description);
+            let (root, under) = choice_states(root, caption, fixed, required, wrong, native, description);
             let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
@@ -451,7 +510,11 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v);
     
-    let (disabled, fixed, wrong) = (cx.disabled_flag(disabled), cx.read_only_flag(read_only), cx.flag(invalid));
+    let (disabled, fixed) = (cx.disabled_flag(disabled), cx.read_only_flag(read_only));
+    // Natively in a form, none chosen of a required group is wrong once
+    // the form was submitted: said under it, and it holds the submit back.
+    let (wrong, native) = choice_validity(cx, invalid, None, move |cx| required && get(cx).is_none());
+    let missing = move |cx: &Ctx<'b>| native && wrong(cx) && required && get(cx).is_none();
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| if !disabled.holds(cx) && !fixed.holds(cx) { set(cx, v) });
     let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
     let values: &'b [V] = cx.alloc(options.iter().map(|(v, _)| v.clone()).collect::<Vec<V>>());
@@ -468,7 +531,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let orientation = if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal };
     let mut group = div().role(Role::RadioGroup).aria_orientation(orientation).gap_3()
         .state(State::ReadOnly, move |cx| fixed.holds(cx))
-        .state(State::Invalid, move |cx| wrong.holds(cx))
+        .state(State::Invalid, wrong)
         .on(crate::rx::KeyDown, move |cx, event| {
             if disabled.holds(cx) { return; }
             // Every arrow moves, round past the ends (a native radio
@@ -506,11 +569,17 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
         group = group.child(radio);
     }
     if required { group = group.state(State::Required, |_| true); }
+    if native { group = group.blocks_submit(); }
     let under = description.as_ref().map(|d| div().text_xs().text_color(crate::theme::colors().muted_foreground).child(d.element()));
-    if let Some(d) = description { group = group.aria_description(d); }
+    // Read after its name: its description, then what is wrong.
+    let described = description.clone();
+    group = group.aria_description_with(move |cx| crate::rx::text_input::joined(described.as_ref(), missing(cx).then(|| crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption)).as_ref()));
     group.take_app_style(&style);
     group.id = id;
-    with_description(group, under).into()
+    let group = with_description(group, under);
+    if !native { return group.into(); }
+    let error = crate::rx::show(missing).then(|_| div().role(Role::Text).live().text_xs().text_color(crate::theme::colors().danger).child(crate::rx::label(crate::strings::KitMessage::ChooseAnOption)).into());
+    crate::rx::column().gap_1().child(group).child(error).into()
 }
 
 /// One radio, after the kit's `Radio`: checked while `checked` holds,
@@ -1230,4 +1299,118 @@ controls! {
     { ['b] Slider<'b> => value(f32): value; id: id; disabled: disabled; label: name; size: size }
     { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => value(V): value; id: id; disabled: disabled; size: size }
     { ['b] NumberInput<'b> => id: id; label: label }
+}
+
+/// A form, after React Aria's `Form`: its fields, a submit (Enter in a
+/// field, or a [`Button::submit`](super::Button::submit)), and how its
+/// fields show what is wrong ([`ValidationBehavior`](crate::env::ValidationBehavior),
+/// native by default). Natively, what is wrong shows once it was submitted,
+/// and a submit with a field wrong focuses the first such field instead of
+/// running. What the server said about a field (`errors`, by the field's
+/// id) shows on it at once.
+///
+/// ```ignore
+/// Form::new().child(Field::new("Name", TextInput::new(name)).required().id(Ids::Name))
+///     .child(Button::new("Save").submit())
+///     .on_submit(save)
+/// ```
+pub struct Form<'b> {
+    children: Vec<View<'b>>,
+    on_submit: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    validation: crate::env::ValidationBehavior,
+    errors: Option<Rule<'b, Vec<(crate::name::NameId, crate::rx::Text)>>>,
+    style: StyleRefinement,
+}
+
+impl Styled for Form<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Default for Form<'b> {
+    fn default() -> Self { Form::new() }
+}
+
+impl<'b> Form<'b> {
+    /// A native form holding nothing yet.
+    pub fn new() -> Self { Form { children: Vec::new(), on_submit: None, validation: crate::env::ValidationBehavior::Native, errors: None, style: StyleRefinement::default() } }
+    /// A field (or anything) in it.
+    pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
+    /// What a submit runs, while no field holds it back.
+    pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_submit = Some(Box::new(f)); self }
+    /// How its fields show what is wrong (React Aria's `validationBehavior`).
+    pub fn validation(mut self, behavior: crate::env::ValidationBehavior) -> Self { self.validation = behavior; self }
+    /// What the server says is wrong, by field id (React Aria's
+    /// `validationErrors`): shown on the field at once, whatever its
+    /// validation.
+    pub fn errors<K: crate::name::Names<crate::name::kind::Id>>(mut self, errors: impl Fn(&Ctx<'b>) -> Vec<(K, crate::rx::Text)> + 'b) -> Self {
+        self.errors = Some(Box::new(move |cx| errors(cx).into_iter().map(|(key, text)| (crate::name::intern(&key), text)).collect()));
+        self
+    }
+}
+
+/// The form a field is built in: its root, whether it was submitted, what
+/// the server said. Its handles are the form's scope's, read only below it.
+#[derive(Clone, Copy)]
+pub(crate) struct FormHere {
+    root: crate::rx::Input<'static, Option<crate::view::ElementRef>>,
+    submitted: crate::rx::Input<'static, bool>,
+    pub(crate) server: Option<Derived<'static, Vec<(crate::name::NameId, crate::rx::Text)>>>,
+}
+
+impl FormHere {
+    /// Submit the form, after the event that asked (a submit button's
+    /// click), as Enter in its field does.
+    pub(crate) fn submit<'b>(self, cx: &mut Ui<'b>) {
+        let root: crate::rx::Input<'b, Option<crate::view::ElementRef>> = crate::rx::In::within(self.root);
+        if let Some(root) = cx[root] { cx.on_settled(move |_| root.submit()); }
+    }
+}
+
+/// The form being built in, if any.
+pub(crate) fn form_here() -> Option<FormHere> { crate::rx::context::<FormHere>().map(|f| *f) }
+
+/// Whether `form` was submitted (never, outside one).
+fn submitted_in<'b>(form: Option<FormHere>) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
+    move |cx| form.is_some_and(|f| { let s: crate::rx::Input<'b, bool> = crate::rx::In::within(f.submitted); cx[s] })
+}
+
+/// Whether what is wrong shows: at once, unless `native` (in `form`),
+/// then once the form was submitted.
+fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
+    let submitted = submitted_in(form);
+    move |cx| !native || submitted(cx)
+}
+
+impl<'b> From<Form<'b>> for View<'b> {
+    fn from(f: Form<'b>) -> View<'b> {
+        let Form { children, on_submit, validation, errors, style } = f;
+        crate::env::provide(crate::env::Validation, validation, move |cx| {
+            let (root, submitted) = (cx.node_ref(), cx.input(false));
+            let server = errors.map(|rule| cx.derive(rule));
+            // SAFETY: read only by what is built below the form, which its
+            // scope outlives.
+            let here = unsafe { FormHere { root: crate::rx::erase(root), submitted: crate::rx::erase(submitted), server: server.map(|s| crate::rx::erase(s)) } };
+            let on_submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let this = cx.this();
+            // The first field that holds the submit back, as focus goes to it.
+            let blocking = move |cx: &Ctx<'b>| cx[root].and_then(|r| crate::graph::with(|graph| graph.first_blocking_invalid(r.0)).flatten());
+            let mut el = crate::rx::column().gap_4().node_ref(root)
+                .on(crate::rx::Submit, move |cx, _| { crate::rx::enter(cx, this, move |cx| {
+                    // Its errors show now; once settled, the first
+                    // wrong field takes focus, or the submit runs.
+                    cx[submitted] = true;
+                    cx.on_settled(move |cx| match blocking(cx) {
+                        Some(field) => crate::events::focus_with(Some(field), true),
+                        None => if let Some(f) = on_submit {
+                            f(cx);
+                            // What the server said holds it back next time.
+                            cx.on_settled(move |cx| if let Some(field) = blocking(cx) { crate::events::focus_with(Some(field), true) });
+                        },
+                    });
+                }); });
+            for child in children { el = el.child(child); }
+            el.take_app_style(&style);
+            crate::rx::provide(here, el)
+        })
+    }
 }

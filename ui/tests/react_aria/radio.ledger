@@ -25,8 +25,8 @@ rac/RadioGroup.test.js::%s [each] > should not navigate within the group using T
 rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab in Dialog	gap	untested: Tab inside a dialog stops only at a radio group's chosen radio
 rac/RadioGroup.test.js::%s [each] > should support aria-describedby on a radio	gap	untested: a radio's own description reaches assistive technology
 rac/RadioGroup.test.js::%s [each] > should render data- attributes only on the outer Radio element or RadioGroup	n/a	data attributes
-rac/RadioGroup.test.js::%s [each] > supports validation errors	gap	missing: a validation error linked to its radio group (aria-invalid with the message as its description/errormessage), also when the last radio is disabled
-rac/RadioGroup.test.js::%s [each] > supports validation errors when last radio is disabled	gap	missing: a validation error linked to its radio group (aria-invalid with the message as its description/errormessage), also when the last radio is disabled
+rac/RadioGroup.test.js::%s [each] > supports validation errors	ported	gallery/tests/cases/inputs.rs::groups_say_what_is_wrong
+rac/RadioGroup.test.js::%s [each] > supports validation errors when last radio is disabled	ported	gallery/tests/cases/inputs.rs::groups_say_what_is_wrong
 rac/RadioGroup.test.js::%s [each] > should support focus events	n/a	React focus callbacks
 rac/RadioGroup.test.js::%s [each] > should support refs	n/a	refs
 rac/RadioGroup.test.js::%s [each] > should support input ref	n/a	refs

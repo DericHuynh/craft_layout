@@ -9,7 +9,7 @@ checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > doesn't set aria-disabled
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > doesn't set aria-disabled or make checkboxes disabled when isDisabled is false	n/a	default prop values
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > sets aria-readonly="true" on each checkbox	ported	gallery/tests/cases/inputs.rs::read_only_together
 checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > should not update state for readonly checkbox	ported	gallery/tests/cases/inputs.rs::read_only_together
-checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > should re-validate in realtime	gap	missing: validation that re-runs as the value changes, exposed through aria-invalid
+checkbox/useCheckboxGroup.test.tsx::useCheckboxGroup > should re-validate in realtime	ported	gallery/tests/cases/inputs.rs::a_required_box_follows_the_form
 rac/Checkbox.sr-focus.browser.test.tsx::Checkbox: the hidden input covers the component via anchor positioning	n/a	DOM hidden-input placement for screen-reader focus outlines; craft_ui's mirror places each node at its drawn bounds (tests/a11y.rs)
 rac/Checkbox.sr-focus.browser.test.tsx::Radio: the hidden input covers the component via anchor positioning	n/a	DOM hidden-input placement for screen-reader focus outlines; craft_ui's mirror places each node at its drawn bounds (tests/a11y.rs)
 rac/Checkbox.sr-focus.browser.test.tsx::each component anchors to itself, not to a sibling	n/a	DOM hidden-input placement for screen-reader focus outlines; craft_ui's mirror places each node at its drawn bounds (tests/a11y.rs)
@@ -34,7 +34,7 @@ rac/Checkbox.test.js::%s [each] > should support invalid state	ported	gallery/te
 rac/Checkbox.test.js::%s [each] > should support description	ported	gallery/tests/cases/inputs.rs::its_description_is_read
 rac/Checkbox.test.js::%s [each] > should update aria-describedby when changing description prop	ported	gallery/tests/cases/inputs.rs::its_description_is_read
 rac/Checkbox.test.js::%s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
-rac/Checkbox.test.js::%s [each] > should inherit %s validation from Form without a group	gap	missing: form-level validation that checkboxes inherit (native or aria behavior)
+rac/Checkbox.test.js::%s [each] > should inherit %s validation from Form without a group	ported	gallery/tests/cases/inputs.rs::a_required_box_follows_the_form
 rac/Checkbox.test.js::%s [each] > should support render props	n/a	render props, refs and form attribute
 rac/Checkbox.test.js::%s [each] > should support refs	n/a	render props, refs and form attribute
 rac/Checkbox.test.js::%s [each] > should support input ref	n/a	render props, refs and form attribute
@@ -57,9 +57,9 @@ rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support validat
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid_together
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > supports help text	ported	gallery/tests/cases/inputs.rs::required_and_invalid_together
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support render props	n/a	render props
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support aria-describedby on a checkbox	gap	untested: a checkbox's own description inside a group reaches assistive technology
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support validation errors	gap	missing: a validation error linked to its checkbox group (aria-invalid with the message as its description/errormessage)
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should inherit validationBehavior="aria" from the group inside %s	gap	missing: form-level validation behavior (native or aria) inherited and overridden by groups and checkboxes
-rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should allow a %s checkbox to override a %s group inside Form	gap	missing: form-level validation behavior (native or aria) inherited and overridden by groups and checkboxes
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support aria-describedby on a checkbox	ported	gallery/tests/cases/inputs.rs::a_box_in_a_group_has_its_own_description
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support validation errors	ported	gallery/tests/cases/inputs.rs::groups_say_what_is_wrong
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should inherit validationBehavior="aria" from the group inside %s	ported	gallery/tests/cases/inputs.rs::a_group_and_a_box_choose_their_own
+rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should allow a %s checkbox to override a %s group inside Form	ported	gallery/tests/cases/inputs.rs::a_group_and_a_box_choose_their_own
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support focus events	n/a	React focus callbacks and form attribute
 rac/CheckboxGroup.test.js::CheckboxGroup with %s [each] > should support form prop	n/a	React focus callbacks and form attribute

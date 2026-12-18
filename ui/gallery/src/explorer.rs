@@ -438,6 +438,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Label => &["display_options::a_required_label_*", "display_options::a_disabled_label_*"],
         Field => &["form_options::a_field_*"],
         Fieldset => &["form_options::a_fieldset_*"],
+        Form => &["form_options::a_form_*"],
         TextField => &["form_options::a_read_only_field_*", "form_options::a_growing_field_*", "textarea::*"],
         Avatar => &["display_options::an_avatar_*"],
         Kbd => &["display_options::a_key_combination_*"],

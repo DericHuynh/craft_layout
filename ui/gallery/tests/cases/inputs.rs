@@ -244,6 +244,16 @@ mod text_field {
         ].concat());
     }
 
+    /// RAC TextField: should support focus visible state
+    #[test]
+    fn a_ring_from_the_keyboard_not_the_pointer() {
+        play(Story::TextField, vec![
+            s("click:#Ids::Subject", "Click into it: no ring").check(C::focused("#Ids::Subject")).check(C::ring("#Ids::Subject", false)),
+            s("key:Tab", "Tab away").check(C::unfocused("#Ids::Subject")),
+            s("key:shift-Tab", "Tab back: a ring").check(C::focused("#Ids::Subject")).check(C::ring("#Ids::Subject", true)),
+        ]);
+    }
+
     /// RA useFocusVisibleListener: emits on modality change (text input):
     /// keys typed after a click make focus visible; a press makes it not
     #[test]
@@ -795,6 +805,120 @@ mod fieldset {
             see("A group named by its legend, its help text read").check(C::aria("group \"Notifications\"")).check(C::says("Notifications", "described \"Where we reach you about your account.\"")),
             s("click:#Arg::Required", "Required").check(C::says("Notifications", "required")),
             s("click:Email", "Leave none chosen: invalid").check(C::says("Notifications", "invalid")),
+        ]);
+    }
+}
+
+mod form {
+    use super::*;
+
+    /// RAC Form: shows the focus ring on the first invalid field when
+    /// submitting with the mouse
+    #[test]
+    fn a_submit_focuses_the_first_wrong_field() {
+        play(Story::Form, vec![
+            see("Nothing is wrong yet").check(C::hides("Enter a username.")).check(C::never_says("#Ids::Subject", "invalid")),
+            s("click:Submit", "Submit it empty").check(C::shows("Enter a username.")).check(C::says("#Ids::Subject", "invalid"))
+                .check(C::focused("#Ids::Subject")).check(C::ring("#Ids::Subject", true)).check(C::text("#Ids::Count", "Submitted 0 times")),
+            s("type:ada", "Type a name: the error follows the value").check(C::hides("Enter a username.")).check(C::never_says("#Ids::Subject", "invalid")),
+            s("click:Submit", "Submit again: the box is next").check(C::focused("@I accept the terms")).check(C::says("I accept the terms", "invalid")),
+        ]);
+    }
+
+    /// RAC Form: supports server validation errors
+    #[test]
+    fn the_server_says_what_is_wrong() {
+        play(Story::Form, vec![
+            s("click:#Ids::Subject", "Into the name"),
+            s("type:admin", "A name the server turns down"),
+            s("click:I accept the terms", "Accept"),
+            s("click:Free", "A plan"),
+            s("click:Email", "A way to reach you"),
+            s("click:Submit", "Submit: it runs, and the server answers").check(C::text("#Ids::Count", "Submitted 1 times"))
+                .check(C::shows("That username is taken.")).check(C::says("#Ids::Subject", "invalid")).check(C::focused("#Ids::Subject")),
+            s("key:Backspace", "Change the name: the server's word goes").check(C::hides("That username is taken.")).check(C::never_says("#Ids::Subject", "invalid")),
+            s("click:Submit", "Now it goes through").check(C::text("#Ids::Count", "Submitted 2 times")),
+        ]);
+    }
+
+    /// RAC TextField: supports validation errors; RA useField: should
+    /// return props for description and error message, and can label both
+    /// at the same time
+    #[test]
+    fn its_error_is_read_after_its_description() {
+        play(Story::Form, [
+            vec![
+                see("Its description is read").check(C::says("#Ids::Subject", "described \"Shown on your profile.\"")),
+                s("click:ARIA", "ARIA validation: what is wrong shows at once").check(C::shows("Enter a username."))
+                    .check(C::says("#Ids::Subject", "invalid")).check(C::says("#Ids::Subject", "described \"Shown on your profile. Enter a username.\"")),
+                s("click:#Ids::Subject", "Into the name"),
+                s("type:ada", "A name: only the description").check(C::says("#Ids::Subject", "described \"Shown on your profile.\"")).check(C::never_says("#Ids::Subject", "invalid")),
+                s("click:Submit", "Nothing holds an ARIA form back").check(C::text("#Ids::Count", "Submitted 1 times")),
+            ],
+            code_says(&[".validation(ValidationBehavior::Aria)"]),
+        ].concat());
+    }
+
+    /// RAC Checkbox: should inherit validation from Form without a group;
+    /// useCheckboxGroup: should re-validate in realtime
+    #[test]
+    fn a_required_box_follows_the_form() {
+        play(Story::Form, vec![
+            s("click:Submit", "Submit: the required box is wrong too").check(C::says("I accept the terms", "invalid")),
+            s("click:I accept the terms", "Check it: right again at once").check(C::never_says("I accept the terms", "invalid")),
+            s("click:I accept the terms", "Uncheck it: wrong again").check(C::says("I accept the terms", "invalid")),
+            s("click:ARIA", "An ARIA form").check(C::never_says("I accept the terms", "invalid")),
+            s("click:Submit", "It submits with the box unchecked").check(C::text("#Ids::Count", "Submitted 1 times")),
+        ]);
+    }
+
+    /// RAC CheckboxGroup: should support validation errors; RadioGroup:
+    /// supports validation errors (also when its last radio is disabled)
+    #[test]
+    fn groups_say_what_is_wrong() {
+        play(Story::Form, vec![
+            s("click:#Ids::Subject", "Into the name"),
+            s("type:ada", "A name"),
+            s("click:I accept the terms", "Accept"),
+            s("click:Submit", "Submit: no plan, no way to reach you").check(C::text("#Ids::Count", "Submitted 0 times"))
+                .check(C::shows("Choose one of these options.")).check(C::says("#Ids::Group", "invalid")).check(C::says("#Ids::Group", "described \"Choose one of these options.\""))
+                .check(C::shows("Choose at least one way to reach you.")).check(C::says("Contact", "invalid")).check(C::says("Email", "invalid")).check(C::says("Text message", "invalid"))
+                .check(C::focused("@Free")),
+            s("click:Team", "Choose a plan").check(C::hides("Choose one of these options.")).check(C::never_says("#Ids::Group", "invalid")),
+            s("click:Text message", "A way to reach you").check(C::hides("Choose at least one way to reach you.")).check(C::never_says("Email", "invalid")),
+            s("click:Submit", "Now it goes through").check(C::text("#Ids::Count", "Submitted 1 times")),
+        ]);
+    }
+
+    /// RAC CheckboxGroup: should inherit validationBehavior="aria" from the
+    /// group inside a form; should allow a native checkbox to override an
+    /// aria group, and an aria one a native group
+    #[test]
+    fn a_group_and_a_box_choose_their_own() {
+        play(Story::Form, [
+            vec![
+                s("click:#Ids::Subject", "Into the name"),
+                s("type:ada", "A name"),
+                s("click:I accept the terms", "Accept"),
+                s("click:Free", "A plan"),
+                s("click:Group ARIA", "The contact group validates by ARIA: its error shows at once").check(C::selected("Group ARIA"))
+                    .check(C::shows("Choose at least one way to reach you.")).check(C::says("Email", "invalid")),
+                s("click:Submit", "Its boxes inherit ARIA: nothing holds the form back").check(C::text("#Ids::Count", "Submitted 1 times")),
+                s("click:Email native", "The email box validates natively").check(C::contains("#Arg::BoxValidation", "Email native")),
+                s("click:Submit", "It holds the form back").check(C::text("#Ids::Count", "Submitted 1 times")).check(C::focused("@Email")),
+                s("click:Group native", "A native group").check(C::contains("#Arg::GroupValidation", "Group native")),
+                s("click:Email ARIA", "An ARIA box in it"),
+                s("click:Submit", "The ARIA box does not hold it back: the text message box, native as its group, does").check(C::text("#Ids::Count", "Submitted 1 times")).check(C::says("Text message", "invalid")).check(C::says("Email", "invalid")).check(C::focused("@Text message")),
+            ],
+            code_says(&[".validation(ValidationBehavior::Aria)"]),
+        ].concat());
+    }
+
+    /// RAC CheckboxGroup: should support aria-describedby on a checkbox
+    #[test]
+    fn a_box_in_a_group_has_its_own_description() {
+        play(Story::Form, vec![
+            see("The text message box's description is read").check(C::says("Text message", "described \"Only when something is urgent.\"")),
         ]);
     }
 }

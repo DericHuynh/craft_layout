@@ -1,7 +1,7 @@
 label/useField.test.js::useField > should return label props	ported	tests/gk_elements_e.rs::a_field_publishes_its_label_as_the_ambient_name
-label/useField.test.js::useField > should return props for description and error message if they are passed in	gap	missing: a field's error text is not the control's description (craft_ui announces it live and marks the control invalid, tests/form_options.rs); the description alone is tested (tests/feedback_input.rs)
+label/useField.test.js::useField > should return props for description and error message if they are passed in	ported	gallery/tests/cases/inputs.rs::its_error_is_read_after_its_description
 label/useField.test.js::useField > should not return an id for description and error message if they are not passed in	n/a	DOM ids
-label/useField.test.js::useField > can render and label both the description and error message at the same time	gap	missing: a field's error text is not the control's description (craft_ui announces it live and marks the control invalid, tests/form_options.rs)
+label/useField.test.js::useField > can render and label both the description and error message at the same time	ported	gallery/tests/cases/inputs.rs::its_error_is_read_after_its_description
 label/useLabel.test.js::useLabel hook > should return props for visible label	ported	tests/gk_elements_e.rs::a_field_publishes_its_label_as_the_ambient_name
 label/useLabel.test.js::useLabel hook > should combine aria-labelledby if visible label is also provided	ported	gallery/tests/cases/inputs.rs::named_by_a_heading_and_its_label
 label/useLabel.test.js::useLabel hook > should combine aria-labelledby if visible label and aria-label is also provided	ported	gallery/tests/cases/inputs.rs::named_by_a_heading_and_its_label

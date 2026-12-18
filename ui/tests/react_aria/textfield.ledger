@@ -12,11 +12,11 @@ rac/TextField.test.js::TextField > $name [each] > provides slots	n/a	class names
 rac/TextField.test.js::TextField > $name [each] > should support slot	n/a	class names, DOM props, render functions and slots
 rac/TextField.test.js::TextField > $name [each] > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/TextField.test.js::TextField > $name [each] > should support hover state	n/a	hover render-state data attribute
-rac/TextField.test.js::TextField > $name [each] > should support focus visible state	gap	untested: a keyboard-focused text field shows a focus ring, a pointer-focused one does not
+rac/TextField.test.js::TextField > $name [each] > should support focus visible state	ported	gallery/tests/cases/inputs.rs::a_ring_from_the_keyboard_not_the_pointer
 rac/TextField.test.js::TextField > $name [each] > should support read-only state	ported	tests/form_options.rs::a_read_only_field_can_be_selected_not_changed
 rac/TextField.test.js::TextField > $name [each] > should support required state	ported	tests/form_options.rs::a_field_says_what_is_wrong_and_marks_its_control
 rac/TextField.test.js::TextField > $name [each] > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
-rac/TextField.test.js::TextField > $name [each] > supports validation errors	gap	missing: a field's error text is not the control's description (craft_ui announces it live and marks the control invalid, tests/form_options.rs)
+rac/TextField.test.js::TextField > $name [each] > supports validation errors	ported	gallery/tests/cases/inputs.rs::its_error_is_read_after_its_description
 rac/TextField.test.js::TextField > $name [each] > should not render the field error div if no error is provided and isInvalid is true	n/a	DOM element emitted for an empty error
 rac/TextField.test.js::TextField > $name [each] > supports customizing validation errors	n/a	render function for error text; craft_ui's Field::error is already a rule the app writes
 rac/TextField.test.js::TextField > $name [each] > should render the id attribute only on the input element	n/a	DOM id placement

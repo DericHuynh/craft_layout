@@ -323,6 +323,60 @@ fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), bool_arg(read_only, Arg::ReadOnly), bool_arg(required, Arg::Required)] }
 }
 
+pub(super) const FORM: Spec = Spec {
+    group: Group::Inputs, title: M::FormStory, name: "Form", key: "form submit validation error native aria server", icon: IconName::Check, about: M::FormAbout,
+    parts: form,
+};
+
+fn form<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::env::ValidationBehavior::{Aria, Native};
+    let (name, terms, plan, email, phone) = (cx.input(String::new()), cx.input(false), cx.input(None::<u8>), cx.input(false), cx.input(false));
+    // The name the server last turned down, and how many submits ran.
+    let (taken, sent) = (cx.input(None::<String>), cx.input(0u64));
+    let (mode, group_mode, box_mode) = (cx.input(0u8), cx.input(0u8), cx.input(0u8));
+    let inherit = |m: u8| [None, Some(Native), Some(Aria)][m as usize];
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[group_mode], cx[box_mode]);
+    let canvas = rx::column().gap_3().w_full().max_w(px(440.0)).child(live(args, move |_, (mode, group_mode, box_mode)| {
+        let mut email_box = Checkbox::new(email).label(M::EmailChannel);
+        if let Some(v) = inherit(box_mode) { email_box = email_box.validation(v); }
+        let mut contact = Fieldset::new(M::ContactBy).required()
+            .error(move |cx| (!cx[email] && !cx[phone]).then_some(M::ReachOne))
+            .child(email_box)
+            .child(Checkbox::new(phone).label(M::TextMessage).description(M::OnlyUrgent));
+        if let Some(v) = inherit(group_mode) { contact = contact.validation(v); }
+        Form::new().validation(if mode == 0 { Native } else { Aria })
+            .errors(move |cx| match &cx[taken] { Some(t) if *t == cx[name] => alloc::vec![(Ids::Control, rx::Text::from(M::NameTaken))], _ => alloc::vec![] })
+            .on_submit(move |cx| {
+                cx[sent] += 1;
+                if cx[name] == "admin" { cx[taken] = Some(cx[name].clone()); }
+            })
+            .child(Field::new(M::Username, TextInput::new(name).id(Ids::Subject)).id(Ids::Control).required().description(M::UsernameHint)
+                .error(move |cx| cx[name].trim().is_empty().then_some(M::EnterUsername)))
+            .child(Checkbox::new(terms).label(M::AcceptTerms).required())
+            .child(Field::control(M::PlanField, RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise).required().id(Ids::Group)
+                // Its last option can't be chosen: validation holds.
+                .disabled_options(|&p| p == 2)))
+            .child(contact)
+            .child(Button::new(M::SubmitForm).primary().submit())
+            .into()
+    }))
+        .child(rx::div().id(Ids::Count).text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Submitted(cx[sent]))))
+        .into();
+    let code = cx.derive(move |cx| {
+        let name = |m: u8| ["", "Native", "Aria"][m as usize];
+        let (mode, group_mode, box_mode) = args(cx);
+        format!("Form::new()\n    .validation(ValidationBehavior::{})\n    .errors(move |cx| server_errors(cx))\n    .on_submit(save)\n    .child(Field::new(\"Username\", TextInput::new(name))\n        .required()\n        .error(move |cx| cx[name].is_empty().then_some(\"Enter a username.\")))\n    .child(Checkbox::new(terms).label(\"I accept the terms\").required())\n    .child(Field::control(\"Plan\", RadioGroup::new(plan).required()))\n    .child(Fieldset::new(\"Contact\").required(){}\n        .child(Checkbox::new(email).label(\"Email\"){})\n        .child(Checkbox::new(phone).label(\"Text message\")))\n    .child(Button::new(\"Submit\").primary().submit())",
+            if mode == 0 { "Native" } else { "Aria" },
+            if group_mode == 0 { String::new() } else { format!("\n        .validation(ValidationBehavior::{})", name(group_mode)) },
+            if box_mode == 0 { String::new() } else { format!(".validation(ValidationBehavior::{})", name(box_mode)) })
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(mode, Arg::Validation, &[M::NativeMode, M::AriaMode]),
+        choice(group_mode, Arg::GroupValidation, &[M::GroupInherits, M::GroupNative, M::GroupAria]),
+        choice(box_mode, Arg::BoxValidation, &[M::BoxInherits, M::BoxNative, M::BoxAria]),
+    ] }
+}
+
 pub(super) const CALENDAR: Spec = Spec {
     group: Group::Inputs, title: M::CalendarStory, name: "Calendar", key: "calendar date picker month day", icon: IconName::Calendar, about: M::CalendarAbout,
     parts: calendar,

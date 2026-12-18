@@ -175,3 +175,58 @@ fn a_collapsible_trigger_without_its_chevron() {
     })).into());
     assert!(!format!("{:?}", app.paint().ops).contains(craft_ui::components::IconName::ChevronRight.path()));
 }
+
+/// A native form with a required name, a required box and a submit
+/// button; `sent` counts what ran.
+fn native_form(behavior: craft_ui::env::ValidationBehavior) -> Harness {
+    Harness::rx(400.0, 400.0, move |_| rx::column().child(rx::view(move |cx| {
+        let (name, agreed, sent) = (cx.input(String::new()), cx.input(false), cx.input(0u32));
+        rx::column()
+            .child(Form::new().validation(behavior).on_submit(move |cx| cx[sent] += 1)
+                .child(Field::new(Text::untranslated("Name"), TextInput::new(name).id(Ids::Field)).required()
+                    .error(move |cx| cx[name].is_empty().then(|| Text::untranslated("Say what to call you"))))
+                .child(Checkbox::new(agreed).label(Text::untranslated("I agree")).required().id(Ids::Other))
+                .child(Button::new(Text::untranslated("Save")).submit()))
+            .child(rx::div().id(Ids::Caption).child(rx::text(move |cx| Text::data(alloc_count(cx[sent])))))
+    })).into())
+}
+
+fn alloc_count(n: u32) -> String { format!("sent {n}") }
+
+#[test]
+fn a_form_holds_its_submit_back_and_focuses_what_is_wrong() {
+    let mut app = native_form(craft_ui::env::ValidationBehavior::Native);
+    assert!(!app.exists("Say what to call you") && !field(&app).invalid, "nothing shows before a submit");
+    app.click("Save");
+    assert!(app.exists("Say what to call you") && field(&app).invalid, "a submit shows what is wrong");
+    assert!(app.is_focused(Ids::Field), "and focuses the first wrong field");
+    assert!(app.exists("sent 0"), "and does not run");
+    app.type_text("Ada");
+    assert!(!app.exists("Say what to call you"), "then it follows the value");
+    app.press(Key::Enter);
+    assert!(app.is_focused(Ids::Other) && nodes(&app, Role::Checkbox)[0].invalid, "a required box left unchecked holds it back");
+    app.press(Key::Space).click("Save");
+    assert!(app.exists("sent 1"), "with nothing wrong it runs");
+}
+
+#[test]
+fn a_form_in_aria_mode_shows_errors_at_once_and_submits() {
+    let mut app = native_form(craft_ui::env::ValidationBehavior::Aria);
+    assert!(app.exists("Say what to call you") && field(&app).invalid, "what is wrong shows at once");
+    assert_eq!(field(&app).description, "Say what to call you", "and is read after the name");
+    app.click("Save");
+    assert!(app.exists("sent 1"), "nothing holds the submit back");
+}
+
+#[test]
+fn a_form_shows_what_the_server_said_on_its_field() {
+    let mut app = Harness::rx(400.0, 300.0, |_| rx::column().child(rx::view(|cx| {
+        let name = cx.input(String::from("admin"));
+        Form::new().errors(move |cx| if cx[name] == "admin" { vec![(Ids::Caption, Text::untranslated("That name is taken"))] } else { vec![] })
+            .child(Field::new(Text::untranslated("Name"), TextInput::new(name).id(Ids::Field)).id(Ids::Caption))
+    })).into());
+    assert!(app.exists("That name is taken") && field(&app).invalid, "shown at once, before a submit");
+    app.click(Ids::Field).press(Key::Backspace);
+    assert!(!app.exists("That name is taken"), "gone once the value changes");
+}
+

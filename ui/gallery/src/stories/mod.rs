@@ -41,7 +41,7 @@ macro_rules! stories {
 stories! {
     Button => actions::BUTTON, Shortcuts => actions::SHORTCUTS, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
-    Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
+    Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Form => inputs::FORM, Calendar => inputs::CALENDAR,
     SearchField => inputs::SEARCH_FIELD, TokenField => inputs::TOKEN_FIELD, Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, GridList => inputs::GRID_LIST, CodeEditor => inputs::CODE_EDITOR,
     DiffView => display::DIFF_VIEW,
     Tag => display::TAG, TagGroup => display::TAG_GROUP, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
@@ -716,6 +716,29 @@ pub enum StoryMsg {
     #[text("decorative")] ArgDecorative,
     #[text("invalid")] ArgInvalid,
     #[text("named by a heading too")] ArgLabelledBy,
+    #[text("Form")] FormStory,
+    #[text("Fields that submit together. Natively, what is wrong shows once the form is submitted, and a submit with a field wrong focuses it instead of running; what the server says shows on its field at once (this one turns down the name admin).")] FormAbout,
+    #[text("Username")] Username,
+    #[text("Shown on your profile.")] UsernameHint,
+    #[text("Enter a username.")] EnterUsername,
+    #[text("That username is taken.")] NameTaken,
+    #[text("I accept the terms")] AcceptTerms,
+    #[text("Plan")] PlanField,
+    #[text("Contact")] ContactBy,
+    #[text("Choose at least one way to reach you.")] ReachOne,
+    #[text("Submit")] SubmitForm,
+    #[text("Only when something is urgent.")] OnlyUrgent,
+    #[text("Native")] NativeMode,
+    #[text("ARIA")] AriaMode,
+    #[text("Group inherits")] GroupInherits,
+    #[text("Group native")] GroupNative,
+    #[text("Group ARIA")] GroupAria,
+    #[text("Email inherits")] BoxInherits,
+    #[text("Email native")] BoxNative,
+    #[text("Email ARIA")] BoxAria,
+    #[text("validation")] ArgValidation,
+    #[text("contact validation")] ArgGroupValidation,
+    #[text("email box validation")] ArgBoxValidation,
     #[text("Billing")] Billing,
     #[text("Uses more battery.")] WifiHint,
     #[text("You can read them any time.")] AgreeHint,
@@ -803,7 +826,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, Validation, GroupValidation, BoxValidation }
 
 impl Names<kind::Id> for Arg {}
 
@@ -830,7 +853,8 @@ impl Arg {
             Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
             Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,
             Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
-            Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections, Arg::CellControls => M::ArgCellControls,
+            Arg::CellControls => M::ArgCellControls,
+            Arg::Validation => M::ArgValidation, Arg::GroupValidation => M::ArgGroupValidation, Arg::BoxValidation => M::ArgBoxValidation,
         }
     }
 }
@@ -860,8 +884,6 @@ fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg,
     (arg, tabs.into())
 }
 
-/// Whether the story's keys are a Mac's (the primary modifier Command):
-/// a control's cell, given back to the host when the story goes.
 /// `view` in a form whose submit counts: Enter that nothing inside used
 /// (in a field, or on a box, a switch or a radio) submits it.
 pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) -> rx::View<'b> {
@@ -872,6 +894,8 @@ pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) -> r
         .into()
 }
 
+/// Whether the story's keys are a Mac's (the primary modifier Command):
+/// a control's cell, given back to the host when the story goes.
 pub(super) fn mac_keys<'b>(cx: &mut rx::Ui<'b>) -> rx::Input<'b, bool> {
     struct HostKeys;
     impl Drop for HostKeys {

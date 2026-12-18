@@ -44,6 +44,9 @@ struct Options<'b> {
     description: Option<crate::rx::Text>,
     /// The element whose words come before its name (`aria-labelledby`).
     labelled_by: Option<crate::name::NameId>,
+    /// What is wrong with its value now, read after its hint
+    /// (`aria-describedby` naming the field's error).
+    error: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b>>,
     /// Its text can be selected and copied, not edited, while this holds.
     read_only: Option<crate::rx::components::Prop<'b, bool>>,
     /// Bare text, without a field's frame (`selectable_text`).
@@ -58,6 +61,8 @@ struct Options<'b> {
     max_rows: Option<u32>,
     /// A form needs its value: read as required.
     required: bool,
+    /// While invalid, it holds its form's submit back (a native form's).
+    blocks_submit: bool,
     /// Takes no input while this holds (or a scope around it disables).
     disabled: Option<crate::rx::components::Prop<'b, bool>>,
     /// Its size (one line only): else its subtree's.
@@ -216,6 +221,9 @@ impl<'b> TextInput<'b> {
     /// A form needs its value: read as required (a
     /// [`Field`](crate::rx::components::Field)'s `required` sets it).
     pub fn required(mut self) -> Self { self.options.required = true; self }
+    /// While invalid, it holds back the submit of the native form it is
+    /// in, which focuses it instead.
+    pub(crate) fn blocking_submit(mut self) -> Self { self.options.blocks_submit = true; self }
     /// What it takes, so a phone shows the keyboard for it (digits for a
     /// number, `@` for an email address).
     pub fn input_kind(mut self, kind: crate::editing::InputKind) -> Self { self.options.input_kind = kind; self }
@@ -235,6 +243,9 @@ impl<'b> TextInput<'b> {
     /// Named first by the words of the element with id `key` (a section's
     /// heading), then by its own label (`aria-labelledby`).
     pub fn labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.options.labelled_by = Some(crate::name::intern(&key)); self }
+    /// What is wrong with its value while `f` says something, read after
+    /// its hint: a [`Field`](crate::rx::components::Field)'s error.
+    pub(crate) fn error_text(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.options.error = Some(Box::new(f)); self }
     /// Runs `f` on Enter in the field: a form's submit.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).
@@ -1039,6 +1050,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
     if !plain { root = root.state(crate::a11y::State::ReadOnly, move |cx| read_only.holds(cx)); }
     if options.required { root = root.state(crate::a11y::State::Required, |_| true); }
+    if options.blocks_submit { root = root.blocks_submit(); }
     if rows.is_some() { root = root.state(crate::a11y::State::Multiline, |_| true); }
     // Bare text has no field look; with a prefix or a suffix the frame
     // goes around them, and the text takes the room between.
@@ -1286,7 +1298,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.
     let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));
-    if let Some(hint) = hint { root = root.aria_description(hint.clone()); }
+    match options.error.take() {
+        // The hint, then what is wrong while something is.
+        Some(error) => root = root.aria_description_with(move |cx| joined(hint.as_ref(), error(cx).as_ref())),
+        None => if let Some(hint) = hint { root = root.aria_description(hint.clone()); },
+    }
     root = root.node_ref(field_ref);
     root = root.scroll_offset(scroll).bounds(field_bounds);
     root.scrolling_part().scroll = Some(if code { (true, true) } else if rows.is_some() { (false, true) } else { (true, false) });
@@ -1602,4 +1618,15 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
                 .child(action(KitMessage::Paste, TouchOp::Paste))
                 .child(action(KitMessage::SelectAll, TouchOp::SelectAll)))
         }))
+}
+
+/// A description and an error read one after the other (either may be
+/// missing; neither: none).
+pub(crate) fn joined(first: Option<&crate::rx::Text>, then: Option<&crate::rx::Text>) -> crate::rx::Text {
+    match (first, then) {
+        (Some(a), Some(b)) => crate::rx::Text::data(alloc::format!("{} {}", a.words(), b.words())),
+        (Some(a), None) => a.clone(),
+        (None, Some(b)) => b.clone(),
+        (None, None) => crate::rx::Text::default(),
+    }
 }

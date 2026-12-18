@@ -1134,15 +1134,9 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
         }
         // An Enter nothing used: the nearest default action from the
         // focused element up (a dialog's submit).
-        if key == Key::Enter {
-            for &el in &path {
-                let Some((handlers, _)) = handlers(el) else { continue };
-                if let Some(submit) = handlers.submit.first() {
-                    submit();
-                    settle();
-                    return;
-                }
-            }
+        if key == Key::Enter && submit_along(&path) {
+            settle();
+            return;
         }
     }
     let kit = |action: crate::keymap::KitAction| bound.contains(&crate::name::intern(&action));
@@ -1441,4 +1435,23 @@ pub(crate) fn fling(ms: f64) {
 /// Whether a fling is under way (frames must keep coming).
 pub fn flinging() -> bool {
     FLING.with(|f| f.borrow().is_some())
+}
+
+/// Runs the first default action (`.on(Submit, ..)`) along `path`, the
+/// nearest element first. Whether one ran.
+fn submit_along(path: &[El]) -> bool {
+    for &el in path {
+        let Some((handlers, _)) = handlers(el) else { continue };
+        if let Some(submit) = handlers.submit.first() {
+            submit();
+            return true;
+        }
+    }
+    false
+}
+
+/// Runs the nearest default action from `el` up: a submit button's form.
+pub(crate) fn submit_at(el: El) {
+    let path = graph::with(|graph| graph.logical_path(el)).unwrap_or_default();
+    if submit_along(&path) { settle(); }
 }
