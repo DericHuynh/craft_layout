@@ -28,9 +28,10 @@
 //! # Ok::<(), craft_ui_script::Error>(())
 //! ```
 
-use craft_ui::a11y::{Label, MessageKey, Role, Semantic, States};
+use craft_ui::a11y::{Label, MessageKey, Orientation, Role, Semantic, States};
 use craft_ui::name::Message;
 use craft_ui::view::Bounds;
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::marker::PhantomData;
 use std::net::TcpStream;
@@ -268,7 +269,9 @@ fn label<M: Message>(name: &str) -> Label<M> {
 /// The typed tree from the protocol's `semantics` JSON.
 pub fn parse_tree<M: Message>(json: &str) -> Result<Tree<M>, Error> {
     let nodes: Vec<serde_json::Value> = serde_json::from_str(json).map_err(|e| Error::App(format!("semantics: {e}")))?;
-    fn build<M: Message>(nodes: &[serde_json::Value], parent: Option<u64>, bounds: &mut Vec<(u64, Bounds)>) -> Vec<Semantic<M>> {
+    // The wire format names the target on its owner. States marks the target itself.
+    let active = nodes.iter().filter_map(|node| node["activeDescendant"].as_u64()).collect::<HashSet<_>>();
+    fn build<M: Message>(nodes: &[serde_json::Value], active: &HashSet<u64>, parent: Option<u64>, bounds: &mut Vec<(u64, Bounds)>) -> Vec<Semantic<M>> {
         nodes
             .iter()
             .filter(|node| node["parent"].as_u64() == parent)
@@ -278,6 +281,7 @@ pub fn parse_tree<M: Message>(json: &str) -> Result<Tree<M>, Error> {
                 bounds.push((id, Bounds { x: f("x"), y: f("y"), width: f("w"), height: f("h") }));
                 let text = |key: &str| node[key].as_str().map(String::from);
                 let flag = |key: &str| node[key].as_bool();
+                let index = |key: &str| node[key].as_u64().and_then(|v| usize::try_from(v).ok());
                 let value = node["value"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
                 Semantic {
                     id: None,
@@ -287,21 +291,35 @@ pub fn parse_tree<M: Message>(json: &str) -> Result<Tree<M>, Error> {
                         focusable: flag("focusable").unwrap_or(false),
                         focused: flag("focused").unwrap_or(false),
                         checked: flag("checked"),
+                        mixed: node["checked"] == "mixed",
                         selected: flag("selected"),
                         expanded: flag("expanded"),
                         disabled: flag("disabled").unwrap_or(false),
+                        invalid: flag("invalid").unwrap_or(false),
+                        read_only: flag("readOnly").unwrap_or(false),
+                        required: flag("required").unwrap_or(false),
+                        multiline: flag("multiline").unwrap_or(false),
                         value,
+                        value_step: node["valueStep"].as_f64().map(|step| step as f32),
                         value_text: text("valueText"),
+                        orientation: match node["orientation"].as_str() {
+                            Some("horizontal") => Some(Orientation::Horizontal),
+                            Some("vertical") => Some(Orientation::Vertical),
+                            _ => None,
+                        },
+                        level: index("level"),
+                        set_position: index("posInSet").zip(index("setSize")),
+                        active_descendant: active.contains(&id),
                         description: text("description"),
                         href: text("href"),
                     },
-                    children: build(nodes, Some(id), bounds),
+                    children: build(nodes, active, Some(id), bounds),
                 }
             })
             .collect()
     }
     let mut bounds = Vec::new();
-    let children = build::<M>(&nodes, None, &mut bounds);
+    let children = build::<M>(&nodes, &active, None, &mut bounds);
     let root = Semantic { id: None, role: Role::Group, label: Label::None, states: States::default(), children };
     // Bounds in walk order: the root (none), then its nodes in reading order.
     let by_id: std::collections::HashMap<u64, Bounds> = bounds.into_iter().collect();

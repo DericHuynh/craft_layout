@@ -6,6 +6,31 @@ use craft_ui::strings::Locale;
 use craft_ui_gallery::{GalleryMessage, app as gallery, lookups};
 use craft_ui_script::{Cdp, Desktop, Script, Transport};
 
+#[test]
+fn scripts_read_the_states_exposed_by_the_ui() {
+    use craft_ui::a11y::Orientation;
+    let tree = craft_ui_script::parse_tree::<GalleryMessage>(r#"[
+        {"id":1,"role":"tree","orientation":"vertical","activeDescendant":3},
+        {"id":2,"parent":1,"role":"treeitem","checked":false},
+        {"id":3,"parent":1,"role":"treeitem","checked":"mixed","level":1,"posInSet":2,"setSize":2},
+        {"id":4,"role":"textbox","readOnly":true,"required":true,"invalid":true,"multiline":true},
+        {"id":5,"role":"slider","value":[5,0,10],"valueStep":0.5}
+    ]"#).unwrap();
+    let owner = &tree.root.children[0];
+    assert_eq!(owner.states.orientation, Some(Orientation::Vertical));
+    assert!(!owner.states.active_descendant);
+    let first = &owner.children[0].states;
+    assert_eq!(first.checked, Some(false));
+    assert!(!first.mixed && !first.active_descendant);
+    let second = &owner.children[1].states;
+    assert!(second.mixed && second.active_descendant);
+    assert_eq!(second.level, Some(1));
+    assert_eq!(second.set_position, Some((2, 2)));
+    let field = &tree.root.children[1].states;
+    assert!(field.read_only && field.required && field.invalid && field.multiline);
+    assert_eq!(tree.root.children[2].states.value_step, Some(0.5));
+}
+
 /// The script: open the Controls page, find the switch, flip it, and see it
 /// on. The same over any transport.
 fn flip_airplane_mode(transport: impl Transport) {
