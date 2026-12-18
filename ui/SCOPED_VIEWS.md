@@ -48,6 +48,84 @@ When converting an existing view, remove its `-> View<'b>` and final
 `.into()`. Keep a plain typed function for helpers that return an
 `Element` to be styled further, or that return a closure for the host.
 
+## Give a component a public state interface
+
+Use `#[derive(Component)]` when a struct has one default presentation.
+Call its constructor to allocate state and pass the value directly to
+`.child()`. The parent can use the child's public signals and methods
+before mounting it. A `Derived` signal gives read-only access to computed
+state, and private fields keep implementation details inside the component.
+
+```rust
+use craft_ui::prelude::*;
+use craft_ui::rx::components::Button;
+
+#[derive(Clone, Copy, Scoped, Component)]
+struct Counter<'b> {
+    count: Input<'b, i32>,
+    pub doubled: Derived<'b, i32>,
+}
+
+impl<'b> Counter<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
+        let count = cx.input(0);
+        let doubled = cx.derive(move |cx| cx[count] * 2);
+        Self { count, doubled }
+    }
+
+    fn reset(self, cx: &mut Ui<'b>) {
+        cx[self.count] = 0;
+    }
+
+    #[component]
+    fn view(self, _cx: &mut Ui<'b>) {
+        Button::new(Text::untranslated("Increment"))
+            .on_click(move |cx| cx[self.count] += 1)
+    }
+}
+
+#[component]
+fn app(cx: &mut Ui) {
+    let counter = Counter::new(cx);
+    column()
+        .child(counter)
+        .child(text(move |cx| Text::data(cx[counter.doubled].to_string())))
+        .child(Button::new(Text::untranslated("Reset"))
+            .on_click(move |cx| counter.reset(cx)))
+}
+```
+
+`Component` generates `IntoView` and conversion to `View` for a struct
+with zero or one scope lifetime. Its default method is
+`view(self, cx: &mut Ui<'b>)`, returning any `IntoView<'b>` (an explicit
+return type or `#[component]` both work). It does not require
+`Copy` or `Scoped`. A struct with no scope lifetime can declare a
+generic method such as `fn view<'b>(self, cx: &mut Ui<'b>) -> View<'b>`.
+
+`.child(counter)` and `counter.into_view()` defer the method until
+mounting, using the current scope and environment, just as
+`view(move |cx| counter.view(cx))` does. A direct call to
+`counter.view(cx)` builds immediately. No new reactive scope or
+component-wide subscription is introduced by the derive.
+
+Each mount calls the view once. Mounting the same copyable component twice
+shares its constructor's signals and creates independent view-local cells
+for each mount. Use separate constructors for independent state. As with
+other views, local element IDs may need `id_scope` for multiple instances.
+
+For a conditional branch holding state allocated by its parent, use
+`show(...).then_with(counter, |_, this| this.into_view())`. The parent-owned
+signals survive branch removal, while cells allocated within the branch's
+view are disposed. To make all of a component's state branch-local,
+construct it in the branch callback itself. Rust prevents handles from
+that shorter scope from escaping to the parent.
+
+Run [structured_components](examples/structured_components.rs) with
+`cargo run --example structured_components` for a checkout whose two
+address forms expose read-only validation signals, and whose parent can
+reset the forms through public methods. The gallery's Notebook page also
+uses the derive.
+
 ## Pass state into a child
 
 ```rust

@@ -7,7 +7,8 @@
 //!   craft_planes, its own expansion): a
 //!   struct whose fields are cells of their own; `#[model]` on a field
 //!   whose type is a model too.
-//! - `#[component]` and `#[derive(Scoped)]` (craft_ui): views and their state.
+//! - `#[component]`, `#[derive(Component)]` and `#[derive(Scoped)]`
+//!   (craft_ui): views and their state.
 //! - `#[open_enum]` (craft_ui): a public enum that can grow, with
 //!   exhaustive views in `snake_name_views`.
 //! - `#[messages]` (craft_ui): a message enum, each variant's English in
@@ -290,6 +291,14 @@ fn expand_scoped(input: &DeriveInput) -> syn::Result<Tokens> {
 /// Compatibility spelling for `#[derive(Scoped)]`.
 #[proc_macro_derive(Within, attributes(within, scoped))]
 pub fn derive_within(input: TokenStream) -> TokenStream { derive_scoped(input) }
+
+/// Use a struct with a `view(self, cx: &mut Ui<'b>)` method as a child.
+/// State is constructed by the caller and the view builds at mount time.
+#[proc_macro_derive(Component)]
+pub fn derive_component(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    component::derive(&input).unwrap_or_else(Error::into_compile_error).into()
+}
 
 mod component;
 

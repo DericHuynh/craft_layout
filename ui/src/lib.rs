@@ -88,6 +88,41 @@ pub use craft_macros::open_enum;
 /// select the lifetime declared by its impl.
 pub use craft_macros::component;
 
+/// Make a struct directly usable as a view by implementing
+/// [`IntoView`](crate::rx::IntoView) and conversion to [`View`](crate::rx::View).
+///
+/// Its inherent method `view(self, cx: &mut Ui<'b>)` must return a view
+/// (or any `IntoView<'b>`). The method runs at mount time, under the
+/// mounting scope and its environment, exactly as `view(move |cx| ...)`.
+/// State allocated in a constructor belongs to the constructor's scope;
+/// state allocated in the view belongs to the scope mounting the view.
+/// No extra reactive scope is created. Derive `Scoped` separately when
+/// passing handles into shorter-lived regions.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// #[derive(Clone, Copy, Scoped, Component)]
+/// struct Counter<'b> { pub count: Input<'b, i32> }
+/// impl<'b> Counter<'b> {
+///     fn new(cx: &mut Ui<'b>) -> Self { Self { count: cx.input(0) } }
+///     #[component]
+///     fn view(self, _cx: &mut Ui<'b>) {
+///         craft_ui::rx::components::Button::new(Text::untranslated("Increment"))
+///             .on_click(move |cx| cx[self.count] += 1)
+///     }
+/// }
+/// #[component]
+/// fn app(cx: &mut Ui) {
+///     let counter = Counter::new(cx);
+///     column().child(counter)
+///         .child(text(move |cx| Text::data(cx[counter.count].to_string())))
+/// }
+/// let mut app = Harness::rx(320.0, 160.0, app);
+/// app.click("Increment");
+/// assert!(app.exists("1"));
+/// ```
+pub use craft_macros::Component;
+
 /// A name enum: element ids, groups, peers, containers, preferences, areas
 /// or keymap actions. `#[name(Id)]` (or `Group`, `Peer`, `State`, `Pref`,
 /// `Container`, `Area`, `Action`) gives it `Clone, Copy, PartialEq, Eq,
@@ -378,7 +413,7 @@ pub mod prelude {
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
     pub use crate::rx::{Chain, Children, Ctx, Derived, Element, EntryRow, Template, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, rows, InputRef, DerivedRef, KeyedRef, SelectionRef, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, text_of, view};
     pub use crate::rx::components::{Binding, Changes, Control, Described, Disable, Labeled, Sizes};
-    pub use crate::rx::{At, Text, Scoped, Within, component, dynamic, dynamic_element};
+    pub use crate::rx::{At, Text, Scoped, Within, Component, component, dynamic, dynamic_element};
     pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
     pub use crate::rx::look;

@@ -126,7 +126,7 @@ pub use within::{ScopeFamily, Scoped};
 /// Compatibility alias for [`Scoped`].
 #[doc(hidden)]
 pub use within::Scoped as Within;
-pub use crate::component;
+pub use crate::{Component, component};
 pub use lists::*;
 pub use shared::Shared;
 pub(crate) use shared::pull as pull_shared;

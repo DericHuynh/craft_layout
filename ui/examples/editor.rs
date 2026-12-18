@@ -6,13 +6,17 @@ use craft_ui::rx::components::{Button, TextInput};
 #[name(Id)]
 enum Ids { Toggle, Title, Preview, Sidebar }
 
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy, Scoped, Component)]
 struct Editor<'b> {
     title: Input<'b, String>,
     visible: Input<'b, bool>,
 }
 
 impl<'b> Editor<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
+        Self { title: cx.input(String::new()), visible: cx.input(true) }
+    }
+
     #[component]
     fn toolbar(self, _cx: &mut Ui<'b>) {
         Button::new(Text::untranslated("Toggle sidebar"))
@@ -48,7 +52,7 @@ impl<'b> Editor<'b> {
 
 #[component]
 fn app(cx: &mut Ui) {
-    Editor { title: cx.input(String::new()), visible: cx.input(true) }.view(cx)
+    Editor::new(cx)
 }
 
 fn main() {

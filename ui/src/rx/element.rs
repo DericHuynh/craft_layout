@@ -61,7 +61,7 @@ pub struct View<'b>(pub(crate) Inner<'b>);
     message = "`{Self}` is not a view, so it cannot be a child",
     label = "this child's type is `{Self}`",
     note = "a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::untranslated(\"..\")` for English not yet a message",
-    note = "to show your own type, write `impl IntoView<'_> for {Self}`, or build it into an element where it is used"
+    note = "for a struct with a view method, derive Component; or implement IntoView yourself"
 )]
 pub trait IntoView<'b> {
     /// This value as a view, ready to be a child.

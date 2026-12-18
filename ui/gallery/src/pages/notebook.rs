@@ -168,10 +168,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     // (this rule reads them all, as a sync does).
     let first = cx.alloc(Cell::new(true));
     cx.effect(move |cx| cx.iter(notes).map(|(id, n)| (*id, n.clone())).collect::<Vec<_>>(), move |cx, _| if !first.replace(false) { cx[nb.sync.pending] += 1 });
-    NotebookView { nb, notes, whole, counts }.view(cx)
+    NotebookView { nb, notes, whole, counts }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Component)]
 struct NotebookView<'b> {
     nb: Cells<'b>,
     notes: Notes<'b>,
