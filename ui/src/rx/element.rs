@@ -511,6 +511,7 @@ pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> Element
 /// &cx[issue.title])`): data, as `Text::data`, with no copy written at
 /// the call. The element keeps one buffer it rewrites when the words
 /// change, and copies it into the drawn text only then.
+#[track_caller]
 pub fn text_of<'b>(f: impl for<'a> Fn(&'a Ctx<'b>) -> &'a str + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;

@@ -463,7 +463,12 @@ impl Graph<'_> {
     /// assistive technology sees. For `WebApp::inspect` and the harness.
     pub(crate) fn inspect(&mut self, el: El) -> String {
         let mut out = self.identity_header(el);
-        for (depth, id) in self.path(el).into_iter().enumerate() {
+        self.describe_nodes(&mut out, self.path(el));
+        out
+    }
+
+    pub(crate) fn describe_nodes(&self, out: &mut String, nodes: impl IntoIterator<Item = El>) {
+        for (depth, id) in nodes.into_iter().enumerate() {
             let Some(data) = self.data(id) else { continue };
             let label = data.id().map(|id| alloc::format!("#{id}")).unwrap_or_default();
             out.push_str(&alloc::format!("{depth}: {:?} {label}\n", data.kind));
@@ -503,6 +508,5 @@ impl Graph<'_> {
                 out.push_str(&alloc::format!("   text {:?}\n", data.text().to_string()));
             }
         }
-        out
     }
 }

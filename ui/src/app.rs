@@ -198,6 +198,28 @@ impl Harness {
         Self::mount(width, height, true, app)
     }
 
+    /// A headless window that also records direct dependencies of element
+    /// bindings. Use [`inspector_html`](Self::inspector_html) after an interaction.
+    #[cfg(feature = "inspector")]
+    pub fn instrumented(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        Self::rx(width, height, move |cx| {
+            graph::with(|g| g.tools.bindings = Some(Default::default()));
+            app(cx)
+        })
+    }
+
+    /// Export a self-contained interactive report of the current window.
+    /// Advances the frame, like [`frame`](Self::frame). Bounds, reads and
+    /// paint damage describe this snapshot. Work totals are since the last
+    /// `work()` call. The report includes application text and source paths.
+    #[cfg(feature = "inspector")]
+    pub fn inspector_html(&mut self) -> String {
+        let frame = self.frame();
+        let work = graph::with(|g| g.tools.work).unwrap_or_default();
+        let svg = self.svg();
+        graph::with(|g| crate::debug::report(g, self.width, self.height, &svg, &frame, work)).unwrap_or_default()
+    }
+
     /// [`rx`](Self::rx) as an app runs, without the inspector's records
     /// (where each element was built, its style layers): what an element
     /// costs an app, for measuring.

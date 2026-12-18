@@ -705,6 +705,8 @@ pub(crate) struct A11y {
 /// Developer tools: where elements were built, and the work counted for `Harness::work`.
 #[derive(Default)]
 pub(crate) struct Tools {
+    #[cfg(feature = "inspector")]
+    pub(crate) bindings: Option<hashbrown::HashMap<El, Vec<alloc::rc::Rc<crate::debug::Observation>>>>,
     /// Where each element was built (the builder's caller), while
     /// [`record_sites`] is on: what the inspector shows, so a style can be
     /// traced to the line that wrote it. Off, nothing is kept per element.

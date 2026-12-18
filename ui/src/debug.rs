@@ -39,3 +39,8 @@ pub fn __shape_batch_ms(n: usize) -> f64 {
         start.elapsed().as_secs_f64() * 1e3
     })
 }
+
+#[cfg(feature = "inspector")]
+mod inspector;
+#[cfg(feature = "inspector")]
+pub(crate) use inspector::{Observation, observe, report};

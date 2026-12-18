@@ -235,7 +235,16 @@ pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut (
 impl<'b> Ui<'b> {
     /// Binds `compute` to `target` in `family`, ending with this scope;
     /// run under the contexts it was built in.
-    pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b>) {
+    pub(super) fn bind<T: PartialEq + 'static, D: Target + 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b>) {
+        #[cfg(feature = "inspector")]
+        let compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b> = match crate::debug::observe(target.el(), D::WHAT) {
+            None => compute,
+            Some(record) => Box::new(move |cx| {
+                let result = compute(cx);
+                record.capture(cx);
+                result
+            }),
+        };
         // The builder's box, as it is: the family enters the contexts.
         self.0.bind_boxed(family.within(), At { to: target, contexts: super::context::captured(), row: super::template::Row::NONE }, compute);
     }

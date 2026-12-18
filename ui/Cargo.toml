@@ -10,6 +10,8 @@ publish = false
 [workspace]
 
 [features]
+# Capture dependencies and export interactive HTML from a headless window.
+inspector = ["std"]
 default = ["std", "font-inter"]
 # Thread-local runtimes (one per thread, as tests need), stderr diagnostics,
 # SVG files from the harness, frame checking against full repaints

@@ -63,6 +63,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         (out, Trace { ids })
     }
 
+    /// Direct reads so far in the current rule, as diagnostic (family, slot)
+    /// coordinates. They are local to this graph, may be reused, and confer no
+    /// access to the cells. Does not run a rule or subscribe to anything.
+    pub fn running_sources(&self) -> Vec<(u32, u32)> {
+        let g = self.gr();
+        if outside(g.running) { return Vec::new(); }
+        let mut ids: Vec<_> = g.reads[g.running_from..].iter().map(|&id| (fam_of(id), slot_of(id))).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
     /// What cell `h` read in its last run (none for an input).
     pub fn dependencies<H: Handle<B>>(&self, h: H) -> Trace {
         let x = h.raw();

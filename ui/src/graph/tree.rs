@@ -149,7 +149,6 @@ impl Graph<'_> {
     /// Remove `el` and its subtree.
     pub(crate) fn remove(&mut self, el: El) {
         if self.tree.parent(el).is_none() { return; }
-        if !self.tools.made_at.is_empty() { self.tools.made_at.remove(&el); }
         if !self.image_users.is_empty() { for users in self.image_users.values_mut() { users.retain(|&u| u != el); } }
         let parent = self.parent(el);
         if let Some(parent) = parent
@@ -169,6 +168,9 @@ impl Graph<'_> {
         let mut ids = Vec::new();
         let mut unstuck = Vec::new();
         while let Some(at) = stack.pop() {
+            if !self.tools.made_at.is_empty() { self.tools.made_at.remove(&at); }
+            #[cfg(feature = "inspector")]
+            if let Some(bindings) = self.tools.bindings.as_mut() { bindings.remove(&at); }
             if let Some(data) = self.data(at) {
                 watchers += usize::from(data.extra().is_some_and(|extra| extra.watches_has));
                 if moves(&data.style) {
