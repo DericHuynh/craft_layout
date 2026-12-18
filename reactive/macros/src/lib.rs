@@ -233,11 +233,20 @@ pub fn name(args: TokenStream, input: TokenStream) -> TokenStream {
 
 mod view;
 
+/// Internal implementation detail of #[view] state declarations.
+#[doc(hidden)]
+#[proc_macro_derive(__ViewTraits)]
+pub fn view_traits(input: TokenStream) -> TokenStream {
+    let state = parse_macro_input!(input as DeriveInput);
+    view::derive_state_traits(state).unwrap_or_else(Error::into_compile_error).into()
+}
+
 /// Supply the scope for functions, state structs and impl blocks.
 /// Functions with no return type convert their branches and tail into View.
 /// Explicit returns retain the selected type. State gets conditional Clone
-/// and Copy implementations for eligible fields, unless explicitly supplied
-/// or disabled by `#[view(no_derive)]`.
+/// and Copy implementations based on the actual field traits, unless explicitly
+/// supplied or disabled by `#[view(no_derive)]`. Recursive state can use an
+/// explicit derive; state implementing Drop needs the opt-out.
 #[proc_macro_attribute]
 pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
     let no_derive = attr.to_string() == "no_derive";

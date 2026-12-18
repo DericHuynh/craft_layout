@@ -88,10 +88,13 @@ fn app(cx: &mut Ui) {
 ```
 
 No derive is needed. Scoped state automatically implements `Clone` and
-`Copy` for known eligible fields (including handles of non-Copy payloads).
-Nested scoped types and generic fields use conditional trait bounds. Unknown
-concrete types may use normal Rust derives. An explicit Clone or Copy derive
-takes precedence; use `#[view(no_derive)]` when providing custom implementations.
+`Copy` whenever every field implements the respective trait. Rust checks
+the actual field types, including custom concrete types, aliases, generics,
+and handles of non-Copy payloads. This does not change the state layout.
+An explicit Clone or Copy derive takes precedence; use `#[view(no_derive)]`
+when providing custom implementations or implementing Drop. For recursive
+state, use an explicit derive where appropriate; a full-field bound on a
+recursive type can otherwise require itself.
 The macro supplies one shared lifetime for framework types and for custom
 scoped aliases written as `YourState<'_>`. In the attributed signatures,
 `'_` explicitly selects that lifetime.

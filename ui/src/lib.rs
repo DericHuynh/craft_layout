@@ -83,8 +83,10 @@ pub use craft_macros::open_enum;
 /// ```
 ///
 /// On scoped structs and impl blocks, the attribute supplies the common
-/// lifetime. It implements Clone and Copy when the field types permit it.
-/// Write `#[view(no_derive)]` to supply your own implementations. Custom
+/// lifetime. It implements Clone and Copy conditionally on the actual field
+/// types, even for custom concrete types and aliases. Explicit derives take
+/// precedence. Use `#[view(no_derive)]` for custom implementations or Drop;
+/// recursive state can use an explicit derive. Custom
 /// scoped types may spell their shared scope as `YourState<'_>`.
 /// Methods with an explicit return type retain that type, and an inner
 /// `#[view]` method with no return type returns View.

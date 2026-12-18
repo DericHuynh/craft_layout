@@ -122,6 +122,18 @@ pub(crate) use actions::{enabled, enabled_now};
 pub use context::*;
 pub use regions::*;
 pub use craft_macros::view;
+#[doc(hidden)]
+pub use craft_macros::__ViewTraits;
+
+/// Identity projection used by the generated conditional trait bounds.
+/// It deliberately never appears in a state field's actual type.
+#[doc(hidden)]
+pub trait __ViewField<'scope> {
+    type Value: ?Sized;
+}
+impl<'scope, T: ?Sized> __ViewField<'scope> for T {
+    type Value = T;
+}
 pub use lists::*;
 pub use shared::Shared;
 pub(crate) use shared::pull as pull_shared;

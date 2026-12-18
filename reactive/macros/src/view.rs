@@ -237,87 +237,9 @@ fn fresh_scope(generics: &syn::Generics) -> Lifetime {
     Lifetime::new(&name, proc_macro2::Span::call_site())
 }
 
-// A proc macro can't query rustc's trait solver. Infer only capabilities
-// that follow from the syntax of known handles, shared references and
-// ordinary built-in values. Unknown types can use Rust's usual derives.
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
-enum Capability { Unknown, Clone, Copy }
-
-fn capability(ty: &Type) -> Capability {
-    use Capability::*;
-    match ty {
-        Type::Reference(r) if r.mutability.is_none() => Copy,
-        Type::Ptr(_) | Type::BareFn(_) => Copy,
-        Type::Array(a) => capability(&a.elem),
-        Type::Tuple(t) => t.elems.iter().map(capability).min_by(|a, b| a.partial_cmp(b).unwrap()).unwrap_or(Copy),
-        Type::Paren(p) => capability(&p.elem),
-        Type::Path(p) if p.qself.is_none() => {
-            let s = p.path.segments.last().unwrap();
-            match s.ident.to_string().as_str() {
-                "Input" | "Derived" | "Writable" | "Keyed" | "Projection" |
-                "Family" | "Which" | "Optimistic" | "Scope" | "Child" |
-                "bool" | "char" | "usize" | "isize" | "u8" | "u16" | "u32" |
-                "u64" | "u128" | "i8" | "i16" | "i32" | "i64" | "i128" |
-                "f32" | "f64" => Copy,
-                "String" | "Rc" | "Arc" => Clone,
-                "Option" | "Result" | "Vec" | "Box" => {
-                    let PathArguments::AngleBracketed(args) = &s.arguments else { return Unknown };
-                    let value = args.args.iter().filter_map(|a| match a {
-                        GenericArgument::Type(t) => Some(capability(t)), _ => None,
-                    }).min_by(|a, b| a.partial_cmp(b).unwrap()).unwrap_or(Unknown);
-                    if matches!(s.ident.to_string().as_str(), "Vec" | "Box") && value == Copy { Clone } else { value }
-                }
-                _ => Unknown,
-            }
-        }
-        _ => Unknown,
-    }
-}
-
-// A bound that mentions a type or lifetime parameter can be conditional.
-// Unlike a bound on a concrete owned type, rustc permits the implementation
-// even when some (or all) instantiations do not satisfy it.
-fn depends_on_parameter(ty: &Type, generics: &syn::Generics) -> bool {
-    use syn::visit::{self, Visit};
-    struct Depends<'a> { params: &'a syn::Generics, found: bool }
-    impl<'ast> Visit<'ast> for Depends<'_> {
-        fn visit_lifetime(&mut self, lt: &'ast Lifetime) {
-            self.found |= self.params.lifetimes().any(|p| p.lifetime.ident == lt.ident);
-        }
-        fn visit_path(&mut self, path: &'ast syn::Path) {
-            if let Some(first) = path.segments.first() {
-                self.found |= self.params.type_params().any(|p| p.ident == first.ident)
-                    || self.params.const_params().any(|p| p.ident == first.ident);
-            }
-            visit::visit_path(self, path);
-        }
-    }
-    let mut depends = Depends { params: generics, found: false };
-    depends.visit_type(ty);
-    depends.found
-}
-
-fn cannot_copy(ty: &Type) -> bool {
-    match ty {
-        Type::Reference(r) => r.mutability.is_some(),
-        Type::Path(p) => matches!(p.path.segments.last().unwrap().ident.to_string().as_str(),
-            "String" | "Vec" | "Box" | "Rc" | "Arc" | "View" | "Element" | "Button"),
-        Type::Array(a) => cannot_copy(&a.elem),
-        Type::Tuple(t) => t.elems.iter().any(cannot_copy),
-        _ => false,
-    }
-}
-fn cannot_clone(ty: &Type) -> bool {
-    match ty {
-        Type::Reference(r) => r.mutability.is_some(),
-        Type::Path(p) => matches!(p.path.segments.last().unwrap().ident.to_string().as_str(),
-            "View" | "Element" | "Button"),
-        Type::Array(a) => cannot_clone(&a.elem),
-        Type::Tuple(t) => t.elems.iter().any(cannot_clone),
-        _ => false,
-    }
-}
-
+// Let rustc decide whether the actual field types implement Clone and Copy.
+// A hidden derive receives the struct after cfg has removed inactive fields,
+// so tuple indices and bounds always refer to the fields that exist.
 pub(super) fn expand_state(mut item: syn::ItemStruct, no_derive: bool) -> syn::Result<TokenStream> {
     let lt = fresh_scope(&item.generics);
     let mut types = ScopeTypes::new(&lt);
@@ -337,53 +259,74 @@ pub(super) fn expand_state(mut item: syn::ItemStruct, no_derive: bool) -> syn::R
             explicit |= derives.iter().any(|d| d.segments.last().is_some_and(|s| s.ident == "Clone" || s.ident == "Copy"));
         }
     }
-    if explicit { return Ok(quote!(#item)); }
+    if !explicit {
+        item.attrs.push(parse_quote!(#[derive(::craft_ui::rx::__ViewTraits)]));
+    }
+    Ok(quote!(#item))
+}
 
-    let mut clone_generics = item.generics.clone();
-    let mut copy_generics = item.generics.clone();
-    let mut clonable = true;
-    let mut copyable = true;
-    for field in &item.fields {
-        let ty = &field.ty;
-        let cap = capability(ty);
-        let dependent = depends_on_parameter(ty, &item.generics);
-        if cannot_clone(ty) { clonable = false; }
-        else if cap < Capability::Clone {
-            if dependent {
-                clone_generics.make_where_clause().predicates.push(parse_quote!(#ty: ::core::clone::Clone));
-            } else { clonable = false; }
-        }
-        if cannot_copy(ty) || cap == Capability::Clone { copyable = false; }
-        else if cap < Capability::Copy {
-            if dependent {
-                copy_generics.make_where_clause().predicates.push(parse_quote!(#ty: ::core::marker::Copy));
-            } else { copyable = false; }
-        }
-    }
+pub(super) fn derive_state_traits(item: syn::DeriveInput) -> syn::Result<TokenStream> {
+    let syn::Data::Struct(data) = &item.data else {
+        return Err(Error::new_spanned(&item.ident, "expected a view state struct"));
+    };
     let name = &item.ident;
+    // Full-field trait bounds on recursive types can require themselves
+    // (e.g. Vec<Node>: Clone requires Node: Clone). Keep directly recursive
+    // state usable; a normal explicit derive handles recursive ownership
+    // using Rust's derive rules. References and raw pointers need no such
+    // guard, since their traits do not depend on their pointee.
+    struct Recursive<'a> { name: &'a syn::Ident, found: bool }
+    impl<'ast> syn::visit::Visit<'ast> for Recursive<'_> {
+        fn visit_type_path(&mut self, path: &'ast syn::TypePath) {
+            let segments = &path.path.segments;
+            self.found |= path.qself.is_none()
+                && segments.last().is_some_and(|s| s.ident == "Self" || s.ident == *self.name)
+                && (segments.len() == 1 || (segments.len() == 2 && segments[0].ident == "self"));
+            syn::visit::visit_type_path(self, path);
+        }
+        fn visit_type_reference(&mut self, _: &'ast syn::TypeReference) {}
+        fn visit_type_ptr(&mut self, _: &'ast syn::TypePtr) {}
+        fn visit_type_bare_fn(&mut self, _: &'ast syn::TypeBareFn) {}
+    }
+    let mut recursive = Recursive { name, found: false };
+    for field in &data.fields {
+        syn::visit::Visit::visit_type(&mut recursive, &field.ty);
+    }
+    if recursive.found { return Ok(TokenStream::new()); }
     let (_, args, _) = item.generics.split_for_impl();
-    let mut result = quote!(#item);
-    if clonable {
-        let (imp, _, clause) = clone_generics.split_for_impl();
-        let members: Vec<_> = item.fields.iter().enumerate().map(|(i, f)| {
-            f.ident.clone().map(syn::Member::Named).unwrap_or_else(|| syn::Member::Unnamed(syn::Index::from(i)))
-        }).collect();
-        let construct = match &item.fields {
-            syn::Fields::Named(_) => quote!(Self { #(#members: ::core::clone::Clone::clone(&self.#members)),* }),
-            syn::Fields::Unnamed(_) => quote!(Self(#(::core::clone::Clone::clone(&self.#members)),*)),
-            syn::Fields::Unit => quote!(Self),
-        };
-        result.extend(quote! {
-            impl #imp ::core::clone::Clone for #name #args #clause {
-                fn clone(&self) -> Self { #construct }
-            }
-        });
+    let mut generics = item.generics.clone();
+    let scope = fresh_scope(&generics);
+    // Even a concrete field's bound must be conditional: rustc rejects
+    // unsatisfied non-generic bounds at the definition of an impl. This
+    // impl-only lifetime makes the identity projection conditional without
+    // changing the field, the struct's lifetime parameters, or its layout.
+    generics.params.insert(0, parse_quote!(#scope));
+    let mut clone_generics = generics.clone();
+    let mut copy_generics = generics;
+    for field in &data.fields {
+        let ty = &field.ty;
+        clone_generics.make_where_clause().predicates.push(
+            parse_quote!(<#ty as ::craft_ui::rx::__ViewField<#scope>>::Value: ::core::clone::Clone));
+        copy_generics.make_where_clause().predicates.push(
+            parse_quote!(<#ty as ::craft_ui::rx::__ViewField<#scope>>::Value: ::core::marker::Copy));
     }
-    if clonable && copyable {
-        let (imp, _, clause) = copy_generics.split_for_impl();
-        result.extend(quote!(impl #imp ::core::marker::Copy for #name #args #clause {}));
-    }
-    Ok(result)
+
+    let members: Vec<_> = data.fields.iter().enumerate().map(|(i, f)| {
+        f.ident.clone().map(syn::Member::Named).unwrap_or_else(|| syn::Member::Unnamed(syn::Index::from(i)))
+    }).collect();
+    let construct = match &data.fields {
+        syn::Fields::Named(_) => quote!(Self { #(#members: ::core::clone::Clone::clone(&self.#members)),* }),
+        syn::Fields::Unnamed(_) => quote!(Self(#(::core::clone::Clone::clone(&self.#members)),*)),
+        syn::Fields::Unit => quote!(Self),
+    };
+    let (clone_imp, _, clone_clause) = clone_generics.split_for_impl();
+    let (copy_imp, _, copy_clause) = copy_generics.split_for_impl();
+    Ok(quote! {
+        impl #clone_imp ::core::clone::Clone for #name #args #clone_clause {
+            fn clone(&self) -> Self { #construct }
+        }
+        impl #copy_imp ::core::marker::Copy for #name #args #copy_clause {}
+    })
 }
 
 pub(super) fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
