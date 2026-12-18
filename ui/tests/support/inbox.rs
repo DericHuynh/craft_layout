@@ -60,7 +60,8 @@ impl NamedAction for Act {
     fn label(&self) -> Text { Text::data(match self { Act::Next => "Next message", Act::ToggleUnread => "Unread only" }) }
 }
 
-pub fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
+#[component]
+pub fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) {
     let msgs = cx.shared(store);
     let unread_only = cx.input(false);
     let selected = cx.input(None::<u32>);
@@ -139,5 +140,5 @@ pub fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
             cx[selected] = keys.get(at.map_or(0, |i| (i + 1) % keys.len())).copied();
         })
         .on(Act::ToggleUnread, move |cx, _| cx[unread_only] = !cx[unread_only])
-        .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1()).into()
+        .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1())
 }

@@ -20,7 +20,8 @@ fn t(s: &'static str) -> Text { Text::untranslated(s) }
 fn measured<'b>(id: C, control: impl IntoView<'b>) -> rx::Element<'b> { rx::div().flex_none().id(id).child(control.into_view()) }
 
 /// Every control, unsized: they take the subtree's size.
-fn toolbar<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn toolbar(cx: &mut Ui) {
     let on = cx.input(true);
     let pick = cx.input(Some(1u8));
     let tab = cx.input(0u8);
@@ -46,7 +47,6 @@ fn toolbar<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(measured(C::Radios, RadioGroup::new(pick).horizontal().option(0, t("Zero")).option(1, t("One"))))
         // A slider fills its width: give it one.
         .child(measured(C::Slider, rx::div().w(px(120.0)).child(Slider::new(level).accessibility_label(t("Level")))))
-        .into()
 }
 
 fn heights(size: Size) -> Vec<(C, f32)> {

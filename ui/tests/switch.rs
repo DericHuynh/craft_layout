@@ -87,12 +87,12 @@ fn shared_children_and_kept_cases_are_never_remounted() {
 }
 
 /// A counter with its own state, in the scope it is built in.
-fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn counter(cx: &mut Ui) {
     let count = cx.input(0);
     row()
         .child(text(move |cx| Text::data(format!("count {}", cx[count]))).id(Ids::Count))
         .child(rx::button().id(Ids::Bump).w(px(20.0)).h(px(20.0)).on(Click, move |cx, _| cx[count] += 1))
-        .into()
 }
 
 /// The gallery's router: content cases, each kept with its state.

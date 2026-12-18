@@ -65,7 +65,8 @@ impl NamedAction for Act {
     fn label(&self) -> Text { Text::data(match self { Act::Next => "Next message", Act::ToggleUnread => "Unread only" }) }
 }
 
-fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
+#[component]
+fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) {
     let msgs = cx.shared(store);
     let unread_only = cx.input(false);
     let selected = cx.input(None::<u32>);
@@ -140,7 +141,7 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
             cx[selected] = keys.get(at.map_or(0, |i| (i + 1) % keys.len())).copied();
         })
         .on(Act::ToggleUnread, move |cx, _| cx[unread_only] = !cx[unread_only])
-        .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1()).into()
+        .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1())
 }
 
 use craft_ui::app::Harness;

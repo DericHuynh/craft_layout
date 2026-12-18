@@ -33,17 +33,18 @@ impl env::EnvKey for ApiKey { type Value = Option<std::rc::Rc<Api>>; fn default(
 
 /// A row: its item as a cell that follows it, the list to toggle it in.
 /// Nothing is cloned.
-fn todo_row<'c, 'b: 'c>(todo: Input<'c, Todo>, todos: Input<'b, Vec<Todo>>, id: u32) -> View<'c> {
+#[component('c)]
+fn todo_row<'c, 'b: 'c>(todo: Input<'c, Todo>, todos: Input<'b, Vec<Todo>>, id: u32) {
     row().items_center()
         .gap_2()
         .child(rx::button().id(Ids::T(id)).on(Click, move |cx, _| {
             if let Some(todo) = cx[todos].iter_mut().find(|todo| todo.id == id) { todo.done = !todo.done; }
         }).child(text(move |cx| Text::data(String::from(if cx[todo].done { "[x]" } else { "[ ]" })))))
         .child(text(move |cx| Text::data(cx[todo].title.clone())))
-        .into()
 }
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn app(cx: &mut Ui) {
     let todos = cx.input(vec![Todo { id: 1, title: "a".into(), done: false }]);
     let draft = cx.input(String::new());
     let api = env::get(cx, ApiKey).expect("an Api provided");
@@ -69,7 +70,6 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
         }))
         .child(text(move |cx| Text::data(cx[value].map_or_else(|| String::from("..."), |n| format!("server {n}")))))
         .child(text(move |cx| Text::data(match &cx[failed] { Ok(v) => v.clone(), Err(error) => format!("error: {error}") })))
-        .into()
 }
 
 #[test]

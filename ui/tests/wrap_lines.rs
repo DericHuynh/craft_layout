@@ -10,8 +10,9 @@ enum Ids {
 }
 impl Names<kind::Id> for Ids {}
 
-fn items<'a>(row: Element<'a>, n: u8) -> View<'a> {
-    (0..n).fold(row, |row, i| row.child(column().id(Ids::Item(i)).w(px(30.0)).h(px(10.0)))).into()
+#[component]
+fn items<'a>(row: Element<'a>, n: u8) {
+    (0..n).fold(row, |row, i| row.child(column().id(Ids::Item(i)).w(px(30.0)).h(px(10.0))))
 }
 
 fn tops(app: &Harness, n: u8) -> Vec<f32> {

@@ -7,7 +7,8 @@ use craft_ui::prelude::*;
 enum Ids { Item(u32), Empty, Add, Remove }
 impl Names<kind::Id> for Ids {}
 
-fn list<'b>(cx: &mut Ui<'b>, presence: bool) -> View<'b> {
+#[component]
+fn list(cx: &mut Ui, presence: bool) {
     let items = cx.input(vec![1u32, 2, 3]);
     let mut list = for_each(move |cx| cx[items].clone())
         .key(|n| *n)
@@ -20,7 +21,6 @@ fn list<'b>(cx: &mut Ui<'b>, presence: bool) -> View<'b> {
             let n = *cx.untracked(item);
             text(move |cx| Text::data(format!("item {}", cx[item]))).id(Ids::Item(n)).into()
         }))
-        .into()
 }
 
 #[test]

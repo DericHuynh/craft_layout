@@ -20,7 +20,8 @@ use craft_ui::web::WebApp;
 
 /// `token`: each row's gap is a spacing token (`SpaceToken::Sm`, 8px)
 /// resolved against the theme, rather than `gap_2`'s 8px.
-fn list<'b>(cx: &mut Ui<'b>, n: usize, token: bool) -> View<'b> {
+#[component]
+fn list(cx: &mut Ui, n: usize, token: bool) {
     column()
         .child(row().h_10().px_2().items_center().child(
             button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(Text::untranslated("Bump"))).on(Click, move |_, _| {}),
@@ -34,17 +35,17 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, token: bool) -> View<'b> {
                 .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))))
                 .h_8()
         }).collect::<Vec<_>>()))
-        .into()
 }
 
-fn buttons<'b>(rows: usize) -> View<'b> {
+#[component]
+fn buttons(rows: usize) {
     let mut col = column();
     for r in 0..rows {
         let mut line = row();
         for c in 0..10 { line = line.child(Button::new(Text::data(&format!("b{r}-{c}")))); }
         col = col.child(line);
     }
-    col.into()
+    col
 }
 
 #[derive(Clone, PartialEq, Debug)]

@@ -24,7 +24,8 @@ fn inside(b: Bounds, r: f32, x: f32, y: f32) -> bool {
 
 /// Friction 1: an iOS-style grouped list. A 14 px rounded card with
 /// `avoid_corners_by_item()`, rows 44 px tall with 16 px side padding.
-pub fn grouped_list<'b>(_: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn grouped_list(_: &mut Ui) {
     let line = |i: u8, label: &'static str, value: &'static str| row().id(D::Row(i)).h(px(44.0)).px(px(16.0)).items_center().justify_between()
         .bg(rgb(0xffffff))
         .child(craft_ui::rx::label(Text::data(label)).id(D::Label(i)).text_sm()).child(craft_ui::rx::label(Text::data(value)).text_sm().text_color(rgb(0x64748b)));
@@ -34,7 +35,6 @@ pub fn grouped_list<'b>(_: &mut Ui<'b>) -> View<'b> {
             .child(line(1, "Bluetooth", "On"))
             .child(line(2, "Cellular", ""))
             .child(line(3, "Personal Hotspot", "Off")))
-        .into()
 }
 
 #[test]
@@ -60,12 +60,12 @@ fn padded_rows_run_flush_to_a_rounded_card() {
 
 /// Friction 2: four full-width photos in a 24 px rounded card with
 /// `avoid_corners_by_item()`.
-pub fn photo_stack<'b>(_: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn photo_stack(_: &mut Ui) {
     let photo = |i: u8, c: u32| column().id(D::Photo(i)).w_full().h(px(40.0)).bg(rgb(c));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
         .child(column().id(D::Photos).w(px(120.0)).rounded(px(24.0)).avoid_corners_by_item().gap(Axes::BOTH, px(4.0)).bg(rgb(0x1e293b))
             .child(photo(0, 0xf97316)).child(photo(1, 0x22c55e)).child(photo(2, 0x3b82f6)).child(photo(3, 0xa855f7)))
-        .into()
 }
 
 #[test]
@@ -82,12 +82,12 @@ fn full_width_photos_are_equal_and_flush() {
 
 /// Friction 3: filter chips, `rounded_full().avoid_corners()`, 4 px side
 /// padding and 6 px above and below, height left to their labels.
-pub fn chips<'b>(_: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn chips(_: &mut Ui) {
     let chip = |i: u8, label: &'static str| row().id(D::Chip(i)).items_center().rounded_full().avoid_corners().px(px(4.0)).py(px(6.0))
         .bg(rgb(0xe0e7ff)).text_color(rgb(0x3730a3)).child(craft_ui::rx::label(Text::data(label)).id(D::Text(i)).text_sm());
     column().p(px(16.0)).bg(rgb(0xffffff))
         .child(row().gap(Axes::BOTH, px(8.0)).child(chip(0, "Design")).child(chip(1, "Engineering")).child(chip(2, "Q3")).child(chip(3, "Quarterly planning review")))
-        .into()
 }
 
 #[test]
@@ -107,7 +107,8 @@ fn content_sized_pills_pad_their_ends_evenly() {
 
 /// Friction 4: a round avatar sized by its initials,
 /// `rounded_full().avoid_corners()` with no size, beside a fixed 48 px one.
-pub fn avatars<'b>(_: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn avatars(_: &mut Ui) {
     let avatar = |i: u8, label: &'static str| column().id(D::Avatar(i)).rounded_full().avoid_corners().items_center().justify_center()
         .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(craft_ui::rx::label(Text::data(label)).id(D::Initials(i)).font_bold());
     row().p(px(16.0)).gap(Axes::BOTH, px(16.0)).items_center().bg(rgb(0xffffff))
@@ -116,7 +117,6 @@ pub fn avatars<'b>(_: &mut Ui<'b>) -> View<'b> {
         .child(avatar(0, "JD"))
         .child(avatar(1, "+128"))
         .child(avatar(2, "W"))
-        .into()
 }
 
 /// Initials no wider than they are tall make a circle; wider ones a pill,

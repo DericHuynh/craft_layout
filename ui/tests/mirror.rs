@@ -32,7 +32,8 @@ fn x(app: &mut WebApp, id: Ids) -> f32 {
     app.harness().bounds(id).x
 }
 
-fn rows<'a>() -> View<'a> {
+#[component]
+fn rows() {
     column()
         .w(px(300.0))
         .child(row().items_center().child(column().id(Ids::A).w(px(50.0)).h(px(10.0))).child(column().id(Ids::B).w(px(50.0)).h(px(10.0))).child(column().id(Ids::C).w(px(50.0)).h(px(10.0))))
@@ -40,7 +41,6 @@ fn rows<'a>() -> View<'a> {
         .child(column().items_start().child(column().id(Ids::Pushed).w(px(30.0)).h(px(10.0))))
         .child(column().h(px(40.0)).child(column().id(Ids::Placed).w(px(20.0)).h(px(10.0)).place(At::overlay(|at| at.left(px(7.0)).top(px(0.0))))))
         .child(grid().grid_cols(3u16).w(px(300.0)).child(column().id(Ids::Cell(0)).h(px(10.0))).child(column().id(Ids::Cell(1)).h(px(10.0))))
-        .into()
 }
 
 #[test]
@@ -61,15 +61,16 @@ fn right_to_left_mirrors_rows_padding_alignment_insets_and_grids() {
     assert_eq!((cell0, cell1), (200.0, 100.0), "grid columns from the right");
 }
 
-fn boxes<'a>(seen: std::rc::Rc<std::cell::Cell<u32>>) -> View<'a> {
+#[component]
+fn boxes(seen: std::rc::Rc<std::cell::Cell<u32>>) {
     row().items_center()
         .child(column().id(Ids::A).w(px(60.0)).h(px(40.0)).border_l(px(3.0)).rounded_tl_sm().bg(rgb(0xff0000)).on(Click, move |_, _| seen.set(seen.get() + 1)))
         .child(craft_ui::rx::icon(IconName::ChevronRight))
-        .into()
 }
 
-fn label<'b>(_: &mut Ui<'b>) -> View<'b> {
-    column().w(px(300.0)).child(column().id(Ids::Label).child(Text::untranslated("Short"))).into()
+#[component]
+fn label(_: &mut Ui) {
+    column().w(px(300.0)).child(column().id(Ids::Label).child(Text::untranslated("Short")))
 }
 
 #[test]

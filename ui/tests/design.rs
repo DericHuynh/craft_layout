@@ -16,9 +16,10 @@ impl Names<kind::Id> for Ids {}
 /// A 200-wide row of two content-sized items, 300 and 100 wide.
 /// Two items in a row too narrow for them, which may shrink past their
 /// content (`min_w_0`), so the row shows which shrink rule is in force.
-fn narrow_row<'a>(n: u8) -> View<'a> {
+#[component]
+fn narrow_row(n: u8) {
     let item = |id: Ids, width: f32| column().id(id).h(px(10.0)).min_w_0().child(column().w(px(width)).h(px(10.0)).flex_shrink_0());
-    row().items_center().w(px(200.0)).child(item(Ids::A(n), 300.0)).child(item(Ids::B(n), 100.0)).into()
+    row().items_center().w(px(200.0)).child(item(Ids::A(n), 300.0)).child(item(Ids::B(n), 100.0))
 }
 
 fn widths(app: &Harness, n: u8) -> [f32; 2] {
@@ -80,9 +81,10 @@ fn a_design_bundles_tokens_and_rules_and_parts_can_be_overridden() {
 }
 
 /// `narrow_row(n)` whose items receive `edit` from it.
-fn row_editing<'a>(n: u8, edit: LayoutEdit) -> View<'a> {
+#[component]
+fn row_editing(n: u8, edit: LayoutEdit) {
     let item = |id: Ids, width: f32| column().id(id).h(px(10.0)).min_w_0().child(column().w(px(width)).h(px(10.0)).flex_shrink_0());
-    row().items_center().w(px(200.0)).with_child_layout_edits(edit).child(item(Ids::A(n), 300.0)).child(item(Ids::B(n), 100.0)).into()
+    row().items_center().w(px(200.0)).with_child_layout_edits(edit).child(item(Ids::A(n), 300.0)).child(item(Ids::B(n), 100.0))
 }
 
 const NO: Shrink = Shrink::None;

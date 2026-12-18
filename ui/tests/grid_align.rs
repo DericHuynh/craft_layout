@@ -12,13 +12,13 @@ enum Ids {
 }
 impl Names<kind::Id> for Ids {}
 
-fn cells<'a>(grid: Element<'a>) -> View<'a> {
+#[component]
+fn cells<'a>(grid: Element<'a>) {
     grid.grid_cols(3)
         .w(px(300.0))
         .child(column().id(Ids::Tall).h(px(40.0)))
         .child(column().id(Ids::Short).child(column().h(px(10.0))))
         .child(column().id(Ids::End).child(column().h(px(10.0))).self_end())
-        .into()
 }
 
 #[test]

@@ -76,8 +76,9 @@ fn page(dialog: impl for<'b> FnOnce(Input<'b, bool>) -> View<'b> + 'static) -> P
     Page { open, beneath, app }
 }
 
-fn dialog<'b>(open: Input<'b, bool>, entrance: DialogEntrance) -> View<'b> {
-    Dialog::new(open).id(Ids::Dialog).title(Text::untranslated("Entrance")).entrance(entrance).content(|_| column().child(Text::untranslated("body")).into()).into()
+#[component]
+fn dialog<'b>(open: Input<'b, bool>, entrance: DialogEntrance) {
+    Dialog::new(open).id(Ids::Dialog).title(Text::untranslated("Entrance")).entrance(entrance).content(|_| column().child(Text::untranslated("body")).into())
 }
 
 fn top(app: &Harness) -> f32 {

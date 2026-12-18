@@ -183,14 +183,14 @@ impl Recipe<looks::Button> for TallExhaustive {
 
 /// A branded subtree beside a plain one: the recipe and the strings apply
 /// only under the scope that provides them.
-fn branded_beside_plain<'b>(cx: &mut Ui<'b>, recipe: impl Recipe<looks::Button>) -> View<'b> {
+#[component]
+fn branded_beside_plain(cx: &mut Ui, recipe: impl Recipe<looks::Button>) {
     let open = cx.input(true);
     column()
         .child(env::refine(env::Looks::<looks::Button>::KEY, recipe, move |_| {
             env::refine(env::Messages::<KitMessage>::KEY, French, move |_| column().child(Button::new(Text::untranslated("Save")).id(Ids::Branded).primary()).child(AlertDialog::new(open).title(Text::untranslated("Supprimer ?"))))
         }))
         .child(Button::new(Text::untranslated("Save")).id(Ids::Plain).primary())
-        .into()
 }
 
 #[test]

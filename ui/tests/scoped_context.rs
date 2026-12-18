@@ -19,8 +19,9 @@ impl Names<kind::Id> for Ids {}
 
 /// Deep inside the tree, a button pushes a notification through the
 /// handle it was given.
-fn deep_button<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
-    Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::untranslated("Saved")).autohide(None)); }).into()
+#[component]
+fn deep_button<'b>(toasts: &'b Toasts<'b>) {
+    Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::untranslated("Saved")).autohide(None)); })
 }
 
 #[test]

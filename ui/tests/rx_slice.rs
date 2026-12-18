@@ -4,18 +4,18 @@
 
 use craft_ui::prelude::*;
 use craft_ui::a11y::Role;
-use craft_ui::rx::{self, Row, Ui, View, div, label, show, text};
+use craft_ui::rx::{self, Row, Ui, div, label, show, text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, Count, Plus, Toggle, Branch, BranchCount, BranchPlus, Row(u32), Delete(u32), List }
 impl Names<kind::Id> for Ids {}
 
-fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn counter(cx: &mut Ui) {
     let count = cx.input(0);
     div()
         .child(div().id(Ids::Count).child(text(move |cx| Text::data(format!("{}", cx[count])))))
         .child(rx::button().child(Text::untranslated("+")).id(Ids::Plus).on(Click, move |cx, _| cx[count] += 1))
-        .into()
 }
 
 #[test]
@@ -26,7 +26,8 @@ fn a_counter_counts() {
     assert_eq!(app.text(Ids::Count), "2");
 }
 
-fn branchy<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn branchy(cx: &mut Ui) {
     let open = cx.input(true);
     div()
         .child(rx::button().child(Text::untranslated("toggle")).id(Ids::Toggle).on(Click, move |cx, _| cx[open] = !cx[open]))
@@ -38,7 +39,6 @@ fn branchy<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .child(rx::button().child(Text::untranslated("+")).id(Ids::BranchPlus).on(Click, move |cx, _| cx[n] += 1))
                 .into()
         }))
-        .into()
 }
 
 #[test]
@@ -52,7 +52,8 @@ fn a_branch_keeps_its_state_while_shown_and_loses_it_when_hidden() {
     assert_eq!(app.text(Ids::BranchCount), "0", "a fresh branch");
 }
 
-fn list<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn list(cx: &mut Ui) {
     let items = cx.input(vec![1u32, 2, 3]);
     div().id(Ids::List)
         .child(for_each(move |cx| cx[items].clone()).key(|id| *id).row(move |Row { cx, item, .. }| {
@@ -63,7 +64,6 @@ fn list<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .child(rx::button().child(Text::untranslated("x")).id(Ids::Delete(id)).on(Click, move |cx, _| { let id = cx[item]; cx[items].retain(|&i| i != id) }))
                 .into()
         }))
-        .into()
 }
 
 #[test]
@@ -81,7 +81,8 @@ fn rows_remove_themselves_and_free_their_elements() {
 enum More { Root, Bar, Grow, Keys, Typed, Hover }
 impl Names<kind::Id> for More {}
 
-fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn more(cx: &mut Ui) {
     let wide = cx.input(false);
     let keys = cx.input(String::new());
     let hovered = cx.input(false);
@@ -94,7 +95,6 @@ fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
             .child(div().id(More::Typed).child(text(move |cx| Text::data(cx[keys].clone())))))
         .child(div().id(More::Hover).w(px(40.0)).h(px(40.0)).on(Hover, move |cx, &on| cx[hovered] = on)
             .style_with(move |cx, s| if cx[hovered] { s.w(px(60.0)) } else { s }))
-        .into()
 }
 
 #[test]
@@ -121,7 +121,8 @@ enum Screen { List, Item(u32) }
 
 /// `when` hands its branch the payload; a handler starts a task its scope
 /// owns, and the task's completion writes in that scope.
-fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn routed(cx: &mut Ui) {
     let screen = cx.input(Screen::List);
     let loaded = cx.input(String::new());
     div()
@@ -137,7 +138,6 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .into()
         }))
         .child(div().id(Route::Loaded).child(text(move |cx| Text::data(cx[loaded].clone()))))
-        .into()
 }
 
 #[test]

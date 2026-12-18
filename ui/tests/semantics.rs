@@ -60,13 +60,14 @@ enum Issues {
 }
 impl Names<kind::Id> for Issues {}
 
-fn issues<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn issues(cx: &mut Ui) {
     let mut list = column().child(Button::new(IssueMsg::NewIssue));
     for n in [1u32, 2] {
         let done = cx.input(false);
         list = list.child(row().items_center().id(Issues::Row(n)).child(Checkbox::new(done).label(IssueMsg::Done)).child(label(Text::data(&format!("Issue {n}")))));
     }
-    list.child(rx::button().aria_label(SettingsMsg::SignOut).child(rx::icon(IconName::Close))).into()
+    list.child(rx::button().aria_label(SettingsMsg::SignOut).child(rx::icon(IconName::Close)))
 }
 
 use craft_ui::components::IconName;

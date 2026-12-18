@@ -7,7 +7,7 @@
 use craft_ui::keymap::{self, Action};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::{AlertDialog, Button, Checkbox, Select, TextInput};
-use craft_ui::rx::{EntryRow, Row, View};
+use craft_ui::rx::{EntryRow, Row};
 use craft_ui::shortcut;
 
 // --- Words: messages, never bare strings --------------------------------------
@@ -85,7 +85,8 @@ pub enum Order {
 
 // --- A component: a function from the scope to a view ---------------------------
 
-pub fn tasks<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn tasks(cx: &mut Ui) {
     // A keyed collection: a cell per task, so an edit re-runs that task's row.
     let tasks = cx.keyed::<u32, Task>();
     for (id, title) in [(1, "Write the spec"), (2, "Review the API"), (3, "Ship it")] {
@@ -156,12 +157,12 @@ pub fn tasks<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 for id in done { cx.remove(tasks, &id); }
                 true
             }))
-        .into()
 }
 
 /// One task. `item` is the task's own cell: `cx[item]` reads it, and in a
 /// handler `cx[item].done = true` writes it.
-fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -> View<'c> {
+#[component]
+fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
     let id = *item.key();
     let gap = env::get(cx, Spacing);
     row().id(Ids::Task(id)).group(Card::Row).items_center().gap(Axes::BOTH, px(gap)).px_3().py_2()
@@ -177,11 +178,11 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         .child(text(move |cx| Text::data(cx[item].title.clone())).flex_1())
         // Shown while the row is hovered: a group condition.
         .child(label(Text::data("⋮")).opacity(0.0).when(State::group(Card::Row, State::Hover), |s| s.opacity(1.0)))
-        .into()
 }
 
 /// The app: a subtree that provides its own spacing.
-fn app<'b>(_: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn app(_: &mut Ui) {
     env::provide(Spacing, 6.0, tasks)
 }
 

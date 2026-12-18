@@ -332,8 +332,9 @@ mod dialog {
         (Answers { confirmed, cancelled }, app)
     }
 
-    fn settings<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) -> View<'b> {
-        Dialog::new(open).id(Ids::D).title(Text::untranslated("Settings")).into()
+    #[component]
+    fn settings<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) {
+        Dialog::new(open).id(Ids::D).title(Text::untranslated("Settings"))
     }
 
     /// GPUI-Kit leaves its plain dialog unannounced for want of

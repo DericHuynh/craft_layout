@@ -57,7 +57,8 @@ struct State {
 
 const LAYER_COLORS: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
-fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
+#[component]
+fn ui(cx: &mut Ui, state: State) {
     let State { count, rows, accent, wide, hidden, layers, raised, clipped, faded, tinted, wave, cover, ticker, bar } = state;
     // Read once each, as cells, so rules share them.
     let pressed = cx.input(0i32);
@@ -158,7 +159,6 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                         .into()
                 })),
         )
-        .into()
 }
 
 fn new_state() -> State {
@@ -724,7 +724,8 @@ fn far_rows(seed: u64) {
 /// A UI drawing every command the frame format has: gradients, shadows,
 /// dashed and uneven borders, rings, glyphs, every path command, icons and
 /// clips.
-fn every_command<'b>(cx: &mut Ui<'b>, step: HostCell<i32>) -> View<'b> {
+#[component]
+fn every_command(cx: &mut Ui, step: HostCell<i32>) {
     let step = cx.derive(move |cx| step.get(cx));
     column()
         .p_4()
@@ -758,7 +759,6 @@ fn every_command<'b>(cx: &mut Ui<'b>, step: HostCell<i32>) -> View<'b> {
                     .stroke(rgb(0x92400e), 1.5);
             })),
         )
-        .into()
 }
 
 /// Frames Rust writes, with corrupted copies, for `tests/wire.mjs`.

@@ -994,7 +994,8 @@ mod dialog {
         Page { open, beneath, app }
     }
 
-    fn simple<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) -> View<'b> {
+    #[component]
+    fn simple<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) {
         Dialog::new(open).id(Ids::D)
             .title(Text::untranslated("Edit profile"))
             .description(Text::untranslated("Make changes to your profile."))
@@ -1003,7 +1004,6 @@ mod dialog {
                 column().gap_2().child(TextInput::new(name).id(Ids::Name).placeholder(Text::untranslated("Name"))).into()
             })
             .footer(move |_| Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| cx[open] = false).into())
-            .into()
     }
 
     // gpui-base: dialog.rs

@@ -34,7 +34,8 @@ fn frozen(key: &str, got: impl core::fmt::Debug) {
     assert_eq!(got, want, "{key}: the old kit's value");
 }
 
-fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn panel(cx: &mut Ui) {
     let count = cx.input(0);
     let locked = cx.input(false);
     div()
@@ -42,7 +43,6 @@ fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(div().id(Ids::Count).child(text(move |cx| Text::data(format!("{}", cx[count])))))
         .child(Button::new(Text::untranslated("Lock")).id(Ids::Lock).on_click(move |cx| cx[locked] = true))
         .child(div().id(Ids::Locked).child(text(move |cx| Text::data(format!("{}", cx[locked])))))
-        .into()
 }
 
 #[test]

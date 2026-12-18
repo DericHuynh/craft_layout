@@ -48,11 +48,12 @@ fn row05_reordering_parts_leaves_the_decoration_alone() {
     let order = HostCell::new(vec![Ids::Title, Ids::Close, Ids::Actions]);
     let o = order.clone();
     let mut app = Harness::rx(400.0, 300.0, move |_| {
-        fn part<'b>(id: Ids) -> View<'b> {
+        #[component]
+        fn part(id: Ids) {
             match id {
-                Ids::Title => label(Text::untranslated("Rename file")).id(Ids::Title).into(),
-                Ids::Close => Button::new(Text::untranslated("Close")).ghost().id(Ids::Close).into(),
-                _ => row().id(Ids::Actions).gap_2().child(Button::new(Text::untranslated("Cancel"))).child(Button::new(Text::untranslated("Rename")).primary()).into(),
+                Ids::Title => label(Text::untranslated("Rename file")).id(Ids::Title),
+                Ids::Close => Button::new(Text::untranslated("Close")).ghost().id(Ids::Close),
+                _ => row().id(Ids::Actions).gap_2().child(Button::new(Text::untranslated("Cancel"))).child(Button::new(Text::untranslated("Rename")).primary()),
             }
         }
         column().id(Ids::Card).w(px(320.0)).p(px(16.0)).gap_2().bg(rgb(0xffffff)).border_1().rounded(px(8.0))
@@ -174,9 +175,10 @@ fn row13_selected_text_stays_readable_across_mixed_themes() {
 /// hover rule does not touch an identically built component elsewhere.
 #[test]
 fn row10_a_hover_rule_stays_with_its_component() {
-    fn chip<'b>(i: u8, hover: bool) -> View<'b> {
+    #[component]
+    fn chip(i: u8, hover: bool) {
         let c = column().id(Ids::Hover(i)).w(px(80.0)).h(px(30.0)).bg(rgb(0xe5e7eb));
-        if hover { c.when(State::Hover, |s| s.bg(rgb(0x2563eb))).into() } else { c.into() }
+        if hover { c.when(State::Hover, |s| s.bg(rgb(0x2563eb))) } else { c }
     }
     let mut app = Harness::rx(400.0, 200.0, |_| row().gap_4().child(chip(0, true)).child(chip(1, false)).into());
     app.hover(Ids::Hover(1));
@@ -224,12 +226,12 @@ fn row11_disabling_mid_press_then_enabling_leaves_a_plain_button() {
 
 /// A swatch: a genuinely new control built from the same primitives as the
 /// kit's, so it focuses, shows the ring and takes Space like them.
-fn swatch<'b>(cx: &mut Ui<'b>, id: Ids) -> View<'b> {
+#[component]
+fn swatch(cx: &mut Ui, id: Ids) {
     let hue = cx.input(0u32);
     button().id(id).w(px(28.0)).h(px(28.0)).rounded(px(14.0)).aria_label(Text::untranslated("Accent color"))
         .style_with(move |cx, s| s.bg(match cx[hue] % 3 { 0 => rgb(0xef4444), 1 => rgb(0x22c55e), _ => rgb(0x3b82f6) }))
         .on(Click, move |cx, _| cx[hue] += 1)
-        .into()
 }
 
 /// A skinned checkbox: square corners and a violet box.

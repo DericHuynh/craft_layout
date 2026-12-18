@@ -11,14 +11,14 @@ use craft_ui::web::WebApp;
 enum Ids { Field, Count, Add }
 impl Names<kind::Id> for Ids {}
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn app(cx: &mut Ui) {
     let draft = cx.input(String::new());
     let count = cx.input(0u32);
     column()
         .child(TextInput::new(draft).id(Ids::Field))
         .child(craft_ui::rx::button().id(Ids::Add).size(Axes::BOTH, px(30.0)).on(Click, move |cx, _| cx[count] += 1))
         .child(text(move |cx| Text::data(format!("{} {}", cx[count], cx[draft]))).id(Ids::Count))
-        .into()
 }
 
 #[test]

@@ -47,11 +47,12 @@ fn row82_design_edits_while_running_keep_the_interaction() {
 
 /// A list component, previewed with sample data: empty, loading and
 /// populated, each in isolation with no backend.
-fn contacts<'b>(state: Option<Vec<&'static str>>) -> View<'b> {
+#[component]
+fn contacts(state: Option<Vec<&'static str>>) {
     match state {
-        None => column().id(Ids::List).child(label(Text::untranslated("Loading contacts…")).id(Ids::Status)).into(),
-        Some(rows) if rows.is_empty() => column().id(Ids::List).child(Empty::new().title(Text::untranslated("No contacts yet"))).into(),
-        Some(rows) => column().id(Ids::List).children(rows.into_iter().enumerate().map(|(i, name)| label(Text::data(name)).id(Ids::Row(i as u32)))).into(),
+        None => column().id(Ids::List).child(label(Text::untranslated("Loading contacts…")).id(Ids::Status)),
+        Some(rows) if rows.is_empty() => column().id(Ids::List).child(Empty::new().title(Text::untranslated("No contacts yet"))),
+        Some(rows) => column().id(Ids::List).children(rows.into_iter().enumerate().map(|(i, name)| label(Text::data(name)).id(Ids::Row(i as u32)))),
     }
 }
 
@@ -108,7 +109,8 @@ fn row89_a_two_size_fixture_renders_the_same_every_time() {
 
 /// The app for the history test: a list where a click selects a row and
 /// Delete removes the selected one.
-fn picker<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn picker(cx: &mut Ui) {
     let rows = cx.input(vec![String::from("alpha"), String::from("beta"), String::from("gamma")]);
     let selected = cx.input(0usize);
     column()
@@ -118,7 +120,6 @@ fn picker<'b>(cx: &mut Ui<'b>) -> View<'b> {
             if at < cx[rows].len() { cx[rows].remove(at); }
         }).children((0..3u32).map(|i| Button::new(Text::data(&format!("Pick {i}"))).id(Ids::Row(i)).on_click(move |cx| cx[selected] = i as usize))))
         .child(text(move |cx| Text::data(cx[rows].get(cx[selected]).cloned().unwrap_or_else(|| String::from("(none)")))).id(Ids::Selected))
-        .into()
 }
 
 /// Sheet row 90, "Inspect the history of state changes": inputs are data

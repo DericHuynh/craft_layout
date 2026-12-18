@@ -7,7 +7,7 @@ use craft_ui::looks::{self, SelectPart};
 use craft_ui::prelude::*;
 use craft_ui::recipe::{Kit, Look, Recipe};
 use craft_ui::rx::components::{AlertDialog, Button, Checkbox, Select, TextInput};
-use craft_ui::rx::{EntryRow, Model, Row, View, id_scope, view};
+use craft_ui::rx::{EntryRow, Model, Row, id_scope, view};
 use craft_ui::shortcut;
 
 // --- Words ---------------------------------------------------------------------
@@ -121,7 +121,8 @@ enum SortKey { Rank(i32), Title(String) }
 
 // --- The component ------------------------------------------------------------------
 
-pub fn tasks<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+pub fn tasks<'b>(cx: &mut Ui<'b>) {
     let tasks = cx.keyed::<u32, Task>();
     for (id, title) in [(1, "Write the spec"), (2, "Review the API"), (3, "Ship it")] {
         cx.insert(tasks, id, Task { title: title.into(), rank: id as i32 * 10, done: false });
@@ -189,10 +190,10 @@ pub fn tasks<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(AlertDialog::new(confirm).title(Msg::Confirm).ok_text(Msg::Remove).danger()
             // Done, so it closes (`Err(why)` would keep it open, saying why).
             .on_ok(move |cx| { cx.retain(tasks, |_, t| !t.done); }))
-        .into()
 }
 
-fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -> View<'c> {
+#[component]
+fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
     let id = *item.key();
     let title = cx.untracked(item).title.clone();
     // The entry's fields, each a cell.
@@ -216,7 +217,6 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         // after its task, shown while the row is hovered or holds focus.
         .child(Button::icon_only(IconName::EllipsisVertical, Msg::More { title }).ghost().compact().id(Ids::More(id))
             .opacity(0.0).when(row_active, |s| s.opacity(1.0)))
-        .into()
 }
 
 /// Review (styling a component's inner parts): a recipe restyles a kit
@@ -231,7 +231,8 @@ impl Recipe<looks::Select> for Roomy {
 
 /// Two boards, each under its own id scope; the team's in a compact
 /// spacing that follows a switch, with its select restyled.
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+#[component]
+fn app(cx: &mut Ui) {
     let compact = cx.input(false);
     column().gap_4()
         .child(Checkbox::new(compact).label(Text::data("Compact")).id(Ids::Compact))
@@ -239,7 +240,6 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(id_scope(Board::Team, view(tasks))
             .provide_rule(Spacing, move |cx| if cx[compact] { 2.0 } else { 12.0 })
             .refine(env::Looks::<looks::Select>::KEY, Roomy))
-        .into()
 }
 
 // --- Tests ---------------------------------------------------------------------------

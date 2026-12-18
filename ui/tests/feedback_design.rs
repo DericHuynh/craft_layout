@@ -267,13 +267,13 @@ impl craft_ui::recipe::Recipe<craft_ui::looks::FocusIndicator> for Violet {
 }
 
 /// A split button: the action, and a caret opening more.
-fn split_button<'b>(cx: &mut Ui<'b>, runs: Rc<Cell<u32>>, id: Ids) -> View<'b> {
+#[component]
+fn split_button(cx: &mut Ui, runs: Rc<Cell<u32>>, id: Ids) {
     let more = cx.input(false);
     let r = runs.clone();
     craft_ui::rx::row().id(id)
         .child(Button::new(Text::untranslated("Send")).primary().on_click(move |_| r.set(r.get() + 1)))
         .child(Popover::new().open(more).trigger(Button::new(Text::untranslated("More")).primary().dropdown_caret()).content(|_| column().child(Text::untranslated("Schedule send")).into()))
-        .into()
 }
 
 /// "A team-authored control": a themed split button with keyboard and

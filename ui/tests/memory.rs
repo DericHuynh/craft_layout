@@ -230,7 +230,8 @@ fn attribution() {
 
 /// An inbox row as `bench_compare` builds it: ~25 elements, a dozen
 /// bindings.
-fn inbox_row<'x>(cx: &mut Ui<'x>, i: usize) -> View<'x> {
+#[component]
+fn inbox_row(cx: &mut Ui, i: usize) {
         let unread = cx.input(i % 3 == 0);
         let tags = cx.input(i as u32 % 8);
         let starred = cx.input(i % 5 == 0);
@@ -252,7 +253,6 @@ fn inbox_row<'x>(cx: &mut Ui<'x>, i: usize) -> View<'x> {
                 .child(text(move |_| Text::data(format!("Preview of message {i}"))).text_sm())
                 .child(row().gap_1p5().child(tag(0)).child(tag(1)).child(tag(2)))
                 .child(row().gap_2().child(button("Reply")).child(button("Archive")).child(button("Star"))))
-            .into()
     }
 
 /// A message of an inbox list ([`list_costs`]).

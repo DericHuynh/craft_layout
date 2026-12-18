@@ -207,7 +207,8 @@ fn row49_the_field_itself_carries_its_name_and_hint() {
 /// A virtual list whose rows take focus and move it with the arrow keys,
 /// through the list's handle (a row out of the window mounts first). With
 /// `cells`, each row is an editable cell writing into its record.
-fn outline<'b>(cx: &mut Ui<'b>, rows: u32, cells: bool) -> View<'b> {
+#[component]
+fn outline(cx: &mut Ui, rows: u32, cells: bool) {
     let values = cx.input((0..rows).map(|i| format!("value {i}")).collect::<Vec<_>>());
     let current = cx.input(None::<u32>);
     let list = for_each(move |_| 0..rows).key(|k| *k).virtualized(cx, 30.0, move |row| {
@@ -232,7 +233,6 @@ fn outline<'b>(cx: &mut Ui<'b>, rows: u32, cells: bool) -> View<'b> {
             if handle.focus(cx, &next) { event.stop_propagation(); }
         }).child(list))
         .child(text(move |cx| Text::data(cx[values][5].clone())).id(Ids::Value))
-        .into()
 }
 
 fn focused(app: &Harness) -> Option<craft_ui::a11y::A11yNode> {
