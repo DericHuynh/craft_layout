@@ -1153,7 +1153,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     // A handler reads the window: the caret where it is now.
                     let Some(rect) = cx[text_ref].and_then(|el| crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_caret(text, at))).flatten()) else { return };
                     let up = matches!(event.key, Key::Up | Key::PageUp);
-                    let lines = if matches!(event.key, Key::PageUp | Key::PageDown) { (shown_height(cx) / rect.height.max(1.0)).floor().max(2.0) - 1.0 } else { 1.0 };
+                    let lines = if matches!(event.key, Key::PageUp | Key::PageDown) { crate::math::floor(shown_height(cx) / rect.height.max(1.0)).max(2.0) - 1.0 } else { 1.0 };
                     let x = ed.goal.get().filter(|&(byte, _)| byte == at).map_or(rect.x, |(_, x)| x);
                     let y = if up { rect.y - rect.height * (lines - 0.5) } else { rect.y + rect.height * (lines + 0.5) };
                     let to = byte_at(cx, text_ref, (x, y)).unwrap_or(if up { 0 } else { cx[value].len() });

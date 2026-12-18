@@ -252,7 +252,7 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::Resizes(cx[resized]))))
-        .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::NavigatorWidth(cx[navigator].round() as u32))))
+        .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::NavigatorWidth(crate::round(cx[navigator]) as u32))))
         .into();
     let code = cx.derive(move |cx| {
         let mut s = format!("Resizable::{}()", if cx[vertical] { "vertical" } else { "horizontal" });

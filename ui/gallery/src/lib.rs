@@ -66,7 +66,12 @@ pub use craft_ui_gpu::web::{craft_gpu_attach, craft_gpu_frame, craft_gpu_frames,
 #[global_allocator]
 static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
 
-#[cfg(all(target_arch = "wasm32", not(feature = "gpu")))]
+// Debug dependencies already link std for diagnostics. Use its panic
+// handler in those builds and keep the standalone release module no_std.
+#[cfg(all(target_arch = "wasm32", not(feature = "gpu"), debug_assertions))]
+extern crate std;
+
+#[cfg(all(target_arch = "wasm32", not(feature = "gpu"), not(debug_assertions)))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()

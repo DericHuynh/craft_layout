@@ -509,7 +509,7 @@ pub(super) const SELECT: Spec = Spec {
 
 fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<String>);
-    let several = cx.input(Vec::<String>::new());
+    let several = cx.input(alloc::vec::Vec::<String>::new());
     let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
     let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
