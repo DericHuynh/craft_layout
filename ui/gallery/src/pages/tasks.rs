@@ -2,7 +2,6 @@
 //! reorders and filters, counts derived with memos, and an input that adds
 //! on Enter.
 
-use alloc::vec;
 use alloc::string::String;
 use alloc::vec::Vec;
 use craft_ui::components::{IconName, Size};
@@ -53,7 +52,7 @@ pub enum TasksMsg {
 use TasksMsg as M;
 
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     Low,
     Normal,
@@ -125,7 +124,8 @@ impl Filter {
 
 /// The page: the tasks are the app's (the sidebar counts them), so they
 /// outlive the page.
-pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) -> rx::View<'b> {
+#[component]
+pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) {
     use crate::ui::rx::{caption, card, heading};
     use rx::components::{Button, ButtonGroup, Separator};
     let draft = cx.input(String::new());
@@ -143,7 +143,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) -> rx::Vie
         cx[draft] = String::new();
     };
     let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, this| group.option(this, Button::new(this.label())));
-    let list = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|task: &Task| task.id).row(move |row| task_row(row.cx, tasks.within(), row.item)));
+    let list = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|task: &Task| task.id).row(move |row| task_row(row.cx, tasks, row.item)));
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -163,8 +163,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) -> rx::Vie
                         .child(caption(rx::text(move |cx| M::DoneOf(cx[done], cx[tasks].len())))),
                 )
                 .child(Separator::horizontal())
-                .child(rx::show(move |cx| cx[shown].is_empty()).then(|_| {
-                    rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(Axes::BOTH, px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::label(M::NothingHere))).into()
+                .child(rx::show(move |cx| cx[shown].is_empty()).then_element(|_| {
+                    rx::div().items_center().gap_2().py_8().child(rx::icon(IconName::Inbox).size(Axes::BOTH, px(28.0)).text_color(colors().muted_foreground)).child(caption(rx::label(M::NothingHere)))
                 }))
                 .child(list)
                 .child(
@@ -177,12 +177,12 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) -> rx::Vie
                     ),
                 ),
         )
-        .into()
 }
 
 /// One task. It edits the tasks by its id, so it needs nothing but them and
 /// its own item.
-fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'c, Vec<Task>>, task: rx::Input<'c, Task>) -> rx::View<'c> {
+#[component]
+fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'b, Vec<Task>>, task: rx::Input<'c, Task>) {
     use rx::components::Button;
     let id = cx[task].id;
     let edit = move |cx: &mut rx::Ctx<'c>, f: fn(&mut Task)| {
@@ -215,13 +215,13 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'c, Vec<Task>
                 .justify_center()
                 .style_with(move |cx, s| if done(cx) { s.bg(colors().primary).border_color(Sides::ALL, colors().primary).text_color(colors().primary_foreground) } else { s.border_color(Sides::ALL, colors().border) })
                 .on(Click, move |cx, _| edit(cx, |task| task.done = !task.done))
-                .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(Axes::BOTH, px(12.0)).into())),
+                .child(rx::show(move |cx| done(cx)).then_element(|_| rx::icon(IconName::Check).size(Axes::BOTH, px(12.0)))),
         )
         .child(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))).flex_1())
         .child(rx::components::with_tooltip(
             rx::button().aria_label(M::ChangePriority)
                 .on(Click, move |cx, _| edit(cx, |task| task.priority = task.priority.next()))
-                .child(for_each(move |cx| vec![(cx[task].priority as u8, ())]).pairs().row(move |row| { let p = row.cx[task].priority; p.tag().into() })),
+                .child(dynamic(move |cx| cx[task].priority, |_, priority| priority.tag().into())),
             M::ChangePriority,
         ))
         .child(
@@ -230,5 +230,4 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'c, Vec<Task>
                 .on(Focus, move |cx, &on| cx[focused] = on)
                 .child(Button::icon_only(IconName::Trash, M::Delete).id(Ids::Delete(id)).ghost().with_size(Size::XSmall).on_click(move |cx| cx[tasks].retain(|task| task.id != id))),
         )
-        .into()
 }

@@ -923,12 +923,12 @@ fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg,
 
 /// `view` in a form whose submit counts: Enter that nothing inside used
 /// (in a field, or on a box, a switch or a radio) submits it.
-pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) -> rx::View<'b> {
+#[component]
+pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) {
     let sent = cx.input(0u64);
     rx::column().gap_3().items_start().on(rx::Submit, move |cx, _| cx[sent] += 1)
         .child(view)
         .child(rx::div().id(Ids::Count).text_xs().text_color(craft_ui::theme::colors().muted_foreground).child(rx::text(move |cx| M::Submitted(cx[sent]))))
-        .into()
 }
 
 /// Whether the story's keys are a Mac's (the primary modifier Command):
@@ -956,7 +956,8 @@ fn quoted(s: &str) -> String { format!("{s:?}") }
 
 /// `view`, laid out right to left when `rtl` (the `right to left`
 /// control: arrows that run with the text).
-fn directed<'c>(rtl: bool, view: rx::View<'c>) -> rx::View<'c> {
+#[component]
+fn directed<'c>(rtl: bool, view: rx::View<'c>) {
     if !rtl { return view }
     let rules = craft_ui::style::LayoutDefaults { dir: craft_ui::style::Dir::Rtl, dir_auto: false, ..craft_ui::style::layout_defaults() };
     env::provide(env::Layout, rules, move |_| view)
@@ -972,7 +973,8 @@ fn directed_code(rtl: bool, code: String) -> String {
 
 /// A story's page: where it is, its title and what it is for, the stage
 /// with the component, and the panel of its controls and code.
-pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) -> rx::View<'b> {
+#[component]
+pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) {
     use rx::components::TabBar;
     let Parts { canvas, controls, code } = (story.spec().parts)(cx);
     // The stage's width: the page's, or a phone's.
@@ -1032,5 +1034,4 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
         .child(stage)
         .child(addons)
         .child(tests)
-        .into()
 }

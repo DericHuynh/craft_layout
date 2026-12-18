@@ -272,7 +272,8 @@ use ControlsMsg as M;
 const NOTIFY: [ControlsMsg; 3] = [M::Mentions, M::DirectMessages, M::WeeklyDigest];
 
 /// The page on the new API (`craft_ui::rx`).
-pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) -> rx::View<'b> {
+#[component]
+pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) {
     use crate::ui::rx::heading;
     let lanes = rx::grid()
         .grid_cols(GridTemplate::auto_fill(Lu::px(420)))
@@ -301,7 +302,6 @@ pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
         // a narrow one), each card under the one that ends highest.
         .child(lanes)
         .child(overlays(cx, toasts))
-        .into()
 }
 
 /// Checkboxes with a "select all" over them, a switch and radios.
@@ -361,9 +361,9 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     // from translated words).
     let mut styles = rx::row().gap_2();
     for (cell, name) in [(bold, M::Bold), (italic, M::Italic), (underline, M::Underline)] {
-        styles = styles.child(rx::show(move |cx| cx[cell]).then(move |_| rx::label(name.clone()).into()));
+        styles = styles.child(rx::show(move |cx| cx[cell]).then_element(move |_| rx::label(name.clone())));
     }
-    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline]).then(|_| rx::label(M::Plain).into()));
+    let styles = styles.child(rx::show(move |cx| !cx[bold] && !cx[italic] && !cx[underline]).then_element(|_| rx::label(M::Plain)));
     let bar = Toolbar::new().label(M::Formatting).id(Ids::Editor)
         .child(ToolbarGroup::new(M::Formatting)
             .child(Toggle::new(bold).label(M::Bold).id(Ids::Bold))
@@ -753,7 +753,7 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
             Dialog::new(edit).id(Ids::EditDialog)
                 .title(M::EditProfile)
                 .description(M::EditDescription)
-                .content(move |_| rx::div().gap_2().child(Label::new(M::Name)).child(rx::components::TextInput::new(name).id(Ids::EditName)).into())
+                .content_element(move |_| rx::div().gap_2().child(Label::new(M::Name)).child(rx::components::TextInput::new(name).id(Ids::EditName)))
                 .footer(move |_| {
                     rx::row().items_center()
                         .gap_2()
@@ -781,7 +781,7 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
             Sheet::new(filters).id(Ids::FiltersSheet)
                 .title(M::Filters)
                 .description(M::NarrowTasks)
-                .content(move |_| rx::div().gap_3().child(Checkbox::new(only_open).id(Ids::OnlyOpen).label(M::OnlyOpen)).child(Checkbox::new(mine).id(Ids::Mine).label(M::Mine)).into())
+                .content_element(move |_| rx::div().gap_3().child(Checkbox::new(only_open).id(Ids::OnlyOpen).label(M::OnlyOpen)).child(Checkbox::new(mine).id(Ids::Mine).label(M::Mine)))
                 .footer(move |_| Button::new(M::Apply).id(Ids::ApplyFilters).primary().on_click(move |cx| cx[filters] = false).into()),
         )
 }

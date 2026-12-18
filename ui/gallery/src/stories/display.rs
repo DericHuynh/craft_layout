@@ -191,7 +191,7 @@ fn avatar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let name = cx.input(String::from("Ada Lovelace"));
     let size = cx.input(2u8);
     let args = move |cx: &rx::Ctx<'b>| (cx[name].clone(), cx[size]);
-    let canvas = dynamic(args, |_, (name, size)| rx::div().id(Ids::Subject).child(Avatar::new().name(Text::data(name)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])).into());
+    let canvas = dynamic_element(args, |_, (name, size)| rx::div().id(Ids::Subject).child(Avatar::new().name(Text::data(name)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])));
     let code = cx.derive(move |cx| { let (name, size) = args(cx); format!("Avatar::new().name({}).with_size(Size::{})", quoted(&name), ["Small", "Medium", "Large"][size as usize]) });
     Parts { canvas, code, controls: alloc::vec![text_arg(name, Arg::Name), choice(size, Arg::Size, &[M::Small, M::Medium, M::Large])] }
 }
@@ -371,7 +371,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                         rx::row().gap_1().items_center()
                             .child(if controls <= 2 { Button::new(M::EditFor(name.clone())).ghost().on_click(move |cx| cx[open] = true).into_view() } else { TextInput::new(notes).label(M::NotesFor(name.clone())).w(px(96.0)).into_view() })
                             .child(Button::new(M::DetailsFor(name.clone())).ghost().on_click(move |cx| cx[open] = true))
-                            .child(rx::show(move |cx| cx[open]).then(move |_| rx::div().text_xs().child(rx::label(M::DetailsShown)).into()))
+                            .child(rx::show(move |cx| cx[open]).then_element(move |_| rx::div().text_xs().child(rx::label(M::DetailsShown))))
                             .into()
                     }).width(px(260.0));
                     match controls { 2 => c.focus_children(false), 4 => c.focus_children(true), 5 => c.focus_children(true).arrows_from_controls(), _ => c }
@@ -469,11 +469,11 @@ pub(super) const SKELETON: Spec = Spec {
 fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let loading = cx.input(true);
     let canvas = rx::row().gap_3().items_center().w_full().max_w(px(320.0))
-        .child(rx::show(move |cx| cx[loading]).then(|_| rx::row().gap_3().items_center().w_full()
+        .child(rx::show(move |cx| cx[loading]).then_element(|_| rx::row().gap_3().items_center().w_full()
             .child(skeleton().size(craft_ui::style::Axes::BOTH, px(40.0)).rounded_full())
-            .child(rx::column().gap_2().flex_1().child(skeleton().h(px(12.0)).w_full()).child(skeleton().h(px(12.0)).w(px(120.0)))).into()))
-        .child(rx::show(move |cx| !cx[loading]).then(|_| rx::row().gap_3().items_center()
-            .child(Avatar::new().name(M::AdaLovelace)).child(rx::div().text_sm().child(rx::label(M::Loaded))).into()))
+            .child(rx::column().gap_2().flex_1().child(skeleton().h(px(12.0)).w_full()).child(skeleton().h(px(12.0)).w(px(120.0))))))
+        .child(rx::show(move |cx| !cx[loading]).then_element(|_| rx::row().gap_3().items_center()
+            .child(Avatar::new().name(M::AdaLovelace)).child(rx::div().text_sm().child(rx::label(M::Loaded)))))
         .into();
     let code = cx.derive(|_| String::from("row()\n    .child(skeleton().size(Axes::BOTH, px(40.0)).rounded_full())\n    .child(skeleton().h(px(12.0)).w_full())"));
     Parts { canvas, code, controls: alloc::vec![bool_arg(loading, Arg::Loading)] }

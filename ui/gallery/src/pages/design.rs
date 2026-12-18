@@ -257,7 +257,8 @@ fn starter<'b>(cx: &mut rx::Ctx<'b>, shapes: Shapes<'b>) -> Doc {
     Doc { roots: alloc::vec![1, 5, 6], selected: 0, hovered: 0, next: 7, prefs: Prefs { snap: true, outlines: false } }
 }
 
-pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     use crate::ui::rx::{caption, card, card_title, heading};
     let shapes: Shapes<'b> = cx.keyed();
     let doc = starter(cx, shapes);
@@ -290,7 +291,6 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             .child(counters(cx, env))
             .child(caption(rx::label(M::RunsNote)))
             .child(caption(rx::label(M::ScopesNote))))
-        .into()
 }
 
 // ---------------------------------------------------------------- edits
@@ -400,7 +400,8 @@ fn duplicate<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, id: u32) {
 
 // ---------------------------------------------------------------- toolbar
 
-fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
+#[component]
+fn toolbar<'b>(env: &'b Env<'b>) {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     let mut bar = Toolbar::new().label(M::AppTitle);
     for (i, kind) in Kind::ALL.into_iter().enumerate() {
@@ -418,7 +419,6 @@ fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
         .child(Separator::vertical())
         .child(Toggle::new(env.doc.prefs.snap).label(M::Snap).id(Ds::Snap))
         .child(Toggle::new(env.doc.prefs.outlines).label(M::Outlines).id(Ds::Outlines))
-        .into()
 }
 
 // ---------------------------------------------------------------- canvas
@@ -431,7 +431,8 @@ fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 }
 
 /// The shapes `list` names, each in a scope of its own.
-fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) -> rx::View<'c> {
+#[component('c)]
+fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) {
     for_each(move |cx| list(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
         shape_view(row.cx, env, id)
@@ -474,7 +475,8 @@ fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shap
 /// entry's cells and (for a frame) its children's scopes. Each part of its
 /// style is a rule of its own: a drag runs its place, a new fill its paint,
 /// a new selection its ring.
-fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View<'c> {
+#[component]
+fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
     let s = cx.cells_of(env.shapes, &id);
     // Read once, outside any rule: a shape's kind never changes.
     let kind = cx[s.kind];
@@ -532,7 +534,7 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
     let handle = rx::div().id(Ds::Handle(id as usize)).w(px(10.0)).h(px(10.0)).bg(rgb(0xffffff)).border_1().border_color(Sides::ALL, rgb(0x2563eb))
         .style_with(move |cx, st| if is_selected(cx, env, id) { st } else { st.hidden() })
         .on(Drag, move |cx, d| dragged(cx, env, s, true, d));
-    el.child(handle.place(At::overlay(|at| at.right(px(0.0)).bottom(px(0.0))))).into()
+    el.child(handle.place(At::overlay(|at| at.right(px(0.0)).bottom(px(0.0)))))
 }
 
 // ---------------------------------------------------------------- layers
@@ -545,14 +547,16 @@ fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 
 /// A row per shape `list` names, children indented under their frame,
 /// each row a scope of its own.
-fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) -> rx::View<'c> {
+#[component('c)]
+fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) {
     for_each(move |cx| list(cx).into_iter().rev().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
         layer_row(row.cx, env, depth, id)
     })
 }
 
-fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: u32) -> rx::View<'c> {
+#[component]
+fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: u32) {
     use rx::components::Button;
     let s = cx.cells_of(env.shapes, &id);
     let kind = cx[s.kind];
@@ -584,7 +588,7 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
     if kind == Kind::Frame {
         el = el.child(layer_rows(env, depth + 1, move |cx| read!(cx, env, s.children)));
     }
-    el.into()
+    el
 }
 
 // ---------------------------------------------------------------- inspector
@@ -592,19 +596,20 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
 fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
     // The selection's inspector, made again when the selection moves: a
     // scope that owns the selection's cells and its fields.
-    let panel = for_each(move |cx| { let id = cx[env.doc.selected]; (id != 0).then_some((id, id)) }).pairs().row(move |row| {
-        let id = row.cx[row.item];
-        panel(row.cx, env, id)
+    let panel = dynamic(move |cx| cx[env.doc.selected], move |cx, id| match id {
+        0 => rx::View::empty(),
+        id => panel(cx, env, id),
     });
     // As tall as the canvas at most, scrolling past it: selecting a shape
     // does not resize the editor (and move the page under it).
     rx::div().p_3().gap_3().border_l_1().border_color(Sides::ALL, colors().border).min_w_0().max_h(px(420.0)).overflow_y_scroll()
         .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Inspector)))
-        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NothingSelected)).into()))
+        .child(rx::show(move |cx| cx[env.doc.selected] == 0).then_element(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NothingSelected))))
         .child(panel)
 }
 
-fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View<'c> {
+#[component]
+fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
     use rx::components::{Slider, Switch};
     use rx::components::TextInput;
     let s = cx.cells_of(env.shapes, &id);
@@ -636,7 +641,6 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
         .child(rx::div().gap_1().child(label(M::Opacity)).child(Slider::new(s.opacity).range(0.0, 1.0).step(0.05).id(Ds::Opacity)))
         .child(rx::div().gap_1().child(label(M::Fill)).child(fills))
         .child(Switch::new(s.visible).label(M::Visible))
-        .into()
 }
 
 // ---------------------------------------------------------------- counters

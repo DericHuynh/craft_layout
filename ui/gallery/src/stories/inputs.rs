@@ -132,10 +132,9 @@ pub(super) const RATING: Spec = Spec {
 fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(3usize);
     let stars = cx.input(5.0f32);
-    let canvas = dynamic(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
+    let canvas = dynamic_element(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
         .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)).label(M::YourRating).id(Ids::Subject))
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max))))
-        .into());
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max)))));
     let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))\n    .label(\"Your rating\")", cx[value], round(cx[stars]) as u32));
     Parts { canvas, code, controls: alloc::vec![(Arg::Stars, Slider::new(stars).range(3.0, 10.0).step(1.0).label(Arg::Stars.label()).id(Arg::Stars).into())] }
 }

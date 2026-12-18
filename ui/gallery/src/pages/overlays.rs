@@ -65,7 +65,8 @@ use OverlaysMsg as M;
 const ACTIONS: [(OverlaysChoice, IconName, Shortcut); 4] = [(OverlaysChoice::Rename, IconName::Pencil, craft_ui::shortcut!("f2")), (OverlaysChoice::Duplicate, IconName::Copy, craft_ui::shortcut!("mod-d")), (OverlaysChoice::Share, IconName::Send, craft_ui::shortcut!("mod-shift-s")), (OverlaysChoice::Delete, IconName::Trash, craft_ui::shortcut!("backspace"))];
 
 /// The page on the new API (`craft_ui::rx`).
-pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, card_title, heading};
     use rx::components::{Avatar, Button, HoverCard, Kbd, Popover};
     let chosen = cx.input(OverlaysChoice::NothingYet);
@@ -124,10 +125,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         .child(card_title(M::HoverCard, caption(rx::label(M::HoverTheAvatar))))
                         .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::label(M::Handle))), |_| profile())).flex_1()),
         )
-        .into()
 }
 
-fn profile<'c>() -> rx::View<'c> {
+#[component]
+fn profile() {
     use crate::ui::rx::caption;
     use rx::components::{Avatar, Tag};
     rx::div()
@@ -135,5 +136,4 @@ fn profile<'c>() -> rx::View<'c> {
         .child(rx::row().items_center().gap_3().child(Avatar::new().name(M::Grace).with_size(Size::Large)).child(rx::div().child(rx::div().font_semibold().child(rx::label(M::Grace))).child(caption(rx::label(M::GraceTitle)))))
         .child(rx::div().text_sm().child(rx::label(M::GraceBio)))
         .child(rx::row().items_center().gap_2().child(Tag::new(M::Cobol).primary()).child(Tag::new(M::A0).info()))
-        .into()
 }

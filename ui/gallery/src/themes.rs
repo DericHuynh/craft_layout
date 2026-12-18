@@ -141,7 +141,7 @@ impl FlashScope {
 
 /// The scopes' cells: what theme each has picked, the designer's, and
 /// which flash their updates.
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 pub struct Themes<'b> {
     pub ui: rx::Input<'b, Preset>,
     pub components: rx::Input<'b, Preset>,
@@ -176,7 +176,8 @@ impl<'b> Themes<'b> {
 
     /// `children` in the components' scope: their theme, and their update
     /// flashes (which hold under it, whatever the storybook's say).
-    pub fn components<V: rx::IntoView<'b>>(self, children: impl FnOnce(&mut rx::Ui<'b>) -> V + 'b) -> rx::View<'b> {
+    #[component('b)]
+    pub fn components<V: rx::IntoView<'b>>(self, children: impl FnOnce(&mut rx::Ui<'b>) -> V + 'b) {
         let flash = self.flash;
         env::provide_rule(env::Theme, move |cx| cx[self.components_theme].clone(), move |cx| {
             rx::div().text_color(colors().foreground).flash_updates_with(move |cx| cx[flash].components()).child(children(cx))
@@ -184,7 +185,8 @@ impl<'b> Themes<'b> {
     }
 
     /// `children` in the storybook's own theme.
-    pub fn ui<V: rx::IntoView<'b>>(self, children: impl FnOnce(&mut rx::Ui<'b>) -> V + 'b) -> rx::View<'b> {
+    #[component('b)]
+    pub fn ui<V: rx::IntoView<'b>>(self, children: impl FnOnce(&mut rx::Ui<'b>) -> V + 'b) {
         env::provide_rule(env::Theme, move |cx| cx[self.ui_theme].clone(), children)
     }
 
@@ -216,25 +218,37 @@ fn preset_theme<'b>(themes: Themes<'b>, preset: Preset) -> impl Fn(&rx::Ctx<'b>)
     move |cx| Rc::new(preset.theme(&cx[themes.custom]))
 }
 
-/// A scope's picker: a button showing the theme in use, its colors and its
-/// name, that opens the list of themes, each with its colors; and, last,
-/// the designer.
-pub fn picker<'b>(themes: Themes<'b>, scope: Scope) -> rx::Element<'b> {
-    use rx::components::Popover;
-    let open = match scope { Scope::Ui => themes.open_ui, Scope::Components => themes.open_components };
-    let picked = themes.picked(scope);
-    let current = move |cx: &rx::Ctx<'b>| match scope { Scope::Ui => cx[themes.ui_theme].clone(), Scope::Components => cx[themes.components_theme].clone() };
-    let trigger = rx::button().id(match scope { Scope::Ui => ThemeIds::UiTheme, Scope::Components => ThemeIds::ComponentTheme })
-        .role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
-        .aria_label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })
-        .flex_row().items_center().gap_2().w_full().px_2().h_10().rounded_lg().text_sm()
-        .when(State::Hover, |s| s.bg(colors().accent))
-        .child(rx::div().text_color(colors().muted_foreground).child(rx::label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })).flex_1())
-        .child(swatch(current))
-        .child(rx::div().font_medium().child(rx::text(move |cx| Text::from(cx[picked].title()))))
-        .child(rx::icon(IconName::ChevronDown).size(Axes::BOTH, px(14.0)).text_color(colors().muted_foreground));
-    rx::div().child(Popover::new().open(open).placement(Placement::BottomStart).trigger(trigger).content(move |_| {
-        let (themes, picked, open) = (themes.within(), picked.within(), open.within());
+impl<'b> Themes<'b> {
+    /// A scope's picker: a button showing the theme in use, its colors and its
+    /// name, that opens the list of themes, each with its colors; and, last,
+    /// the designer.
+    #[component('b)]
+    pub fn picker(self, scope: Scope) {
+        use rx::components::Popover;
+        let open = self.open(scope);
+        let picked = self.picked(scope);
+        let current = move |cx: &rx::Ctx<'b>| match scope { Scope::Ui => cx[self.ui_theme].clone(), Scope::Components => cx[self.components_theme].clone() };
+        let trigger = rx::button().id(match scope { Scope::Ui => ThemeIds::UiTheme, Scope::Components => ThemeIds::ComponentTheme })
+            .role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
+            .aria_label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })
+            .flex_row().items_center().gap_2().w_full().px_2().h_10().rounded_lg().text_sm()
+            .when(State::Hover, |s| s.bg(colors().accent))
+            .child(rx::div().text_color(colors().muted_foreground).child(rx::label(match scope { Scope::Ui => ThemeMsg::Ui, Scope::Components => ThemeMsg::Components })).flex_1())
+            .child(swatch(current))
+            .child(rx::div().font_medium().child(rx::text(move |cx| Text::from(cx[picked].title()))))
+            .child(rx::icon(IconName::ChevronDown).size(Axes::BOTH, px(14.0)).text_color(colors().muted_foreground));
+        rx::div().child(Popover::new().open(open).placement(Placement::BottomStart).trigger(trigger)
+            .content(move |cx| self.scoped(cx, |_, this| this.presets(scope))))
+    }
+
+    fn open(self, scope: Scope) -> rx::Input<'b, bool> {
+        match scope { Scope::Ui => self.open_ui, Scope::Components => self.open_components }
+    }
+
+    #[component('b)]
+    fn presets(self, scope: Scope) {
+        let picked = self.picked(scope);
+        let open = self.open(scope);
         let mut list = rx::div().w(px(240.0)).gap_0p5();
         for preset in Preset::ALL {
             list = list.child(rx::button().id(ThemeIds::Pick(scope, preset)).role(craft_ui::a11y::Role::MenuItem).focusable().cursor_pointer()
@@ -242,7 +256,7 @@ pub fn picker<'b>(themes: Themes<'b>, scope: Scope) -> rx::Element<'b> {
                 .flex_row().items_center().gap_3().px_2().py_1p5().rounded_md().text_sm()
                 .when(State::Hover, |s| s.bg(colors().accent))
                 .style_with(move |cx, s| if cx[picked] == preset { s.bg(colors().accent).font_semibold() } else { s })
-                .child(swatch(preset_theme(themes, preset)))
+                .child(swatch(preset_theme(self, preset)))
                 .child(rx::div().child(rx::label(preset.title())).flex_1())
                 .child(rx::icon(IconName::Check).size(Axes::BOTH, px(14.0)).style_with(move |cx, s| if cx[picked] == preset { s } else { s.invisible() }))
                 .on(Click, move |cx, _| { cx[picked] = preset; cx[open] = false; }));
@@ -253,88 +267,87 @@ pub fn picker<'b>(themes: Themes<'b>, scope: Scope) -> rx::Element<'b> {
                 .when(State::Hover, |s| s.bg(colors().accent))
                 .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(16.0)))
                 .child(rx::label(ThemeMsg::DesignATheme))
-                .on(Click, move |cx, _| { cx[open] = false; cx[themes.design] = true; }))
-            .into()
-    }))
-}
-
-/// The designer: its controls, the preview in the theme it makes, and the
-/// theme's palette.
-pub fn designer<'b>(cx: &mut rx::Ui<'b>, themes: Themes<'b>) -> rx::View<'b> {
-    use rx::components::{Button, ColorPicker, Slider, TabBar};
-    let custom_theme = cx.derive(move |cx| Rc::new(cx[themes.custom].theme()));
-    let mut chips = rx::row().gap_2().flex_wrap();
-    for hex in ACCENTS {
-        chips = chips.child(rx::button().id(ThemeIds::Accent(hex)).role(craft_ui::a11y::Role::Radio).focusable().cursor_pointer()
-            .aria_label(Text::data(rx::components::hex_code(rgb(hex).into())))
-            .size_8().rounded_full().bg(rgb(hex)).border_2()
-            .style_with(move |cx, s| if cx[themes.accent] == Some(rgb(hex).into()) { s.border_color(Sides::ALL, colors().foreground) } else { s.border_color(Sides::ALL, colors().background) })
-            .on(Click, move |cx, _| cx[themes.accent] = Some(rgb(hex).into())));
+                .on(Click, move |cx, _| { cx[open] = false; cx[self.design] = true; }))
     }
-    let row = |name: ThemeMsg, control: rx::Element<'b>| rx::div().gap_2().child(rx::div().text_sm().font_medium().child(rx::label(name))).child(control);
-    let controls = rx::div().gap_5().p_5().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).bg(colors().background).shadow_sm()
-        .child(row(ThemeMsg::Base, rx::div().child(TabBar::new(themes.base).id(ThemeIds::Base).segmented().tab(0u8, ThemeMsg::Light).tab(1, ThemeMsg::Dark))))
-        .child(row(ThemeMsg::Accent, rx::div().gap_3().child(chips).child(ColorPicker::new(themes.accent).id(ThemeIds::Accent(0)))))
-        .child(row(ThemeMsg::Radius, rx::row().items_center().gap_3()
-            .child(Slider::new(themes.radius).label(ThemeMsg::Radius).id(ThemeIds::Radius).range(0.0, 20.0).step(1.0).flex_1())
-            .child(rx::div().w(px(48.0)).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| ThemeMsg::Px(round(cx[themes.radius]) as u32))))))
-        .child(row(ThemeMsg::ApplyTo, rx::row().gap_2().flex_wrap()
-            .child(Button::new(ThemeMsg::UseUi).id(ThemeIds::UseUi).outline().icon(IconName::PanelLeft).on_click(move |cx| cx[themes.ui] = Preset::Custom))
-            .child(Button::new(ThemeMsg::UseComponents).id(ThemeIds::UseComponents).outline().icon(IconName::Square).on_click(move |cx| cx[themes.components] = Preset::Custom))
-            .child(Button::new(ThemeMsg::UseBoth).id(ThemeIds::UseBoth).primary().icon(IconName::Check).on_click(move |cx| { cx[themes.ui] = Preset::Custom; cx[themes.components] = Preset::Custom; }))));
-    // The preview and the palette, in the theme being made.
-    let flash = themes.flash;
-    let preview = env::provide_rule(env::Theme, move |cx| cx[custom_theme].clone(), move |cx| {
-        let name = cx.input(String::from("Ada"));
-        let updates = cx.input(true);
-        let tab = cx.input(0u8);
-        let done = cx.input(62.0f32);
-        let card = rx::div().id(ThemeIds::Preview).gap_4().p_6().rounded_theme().border_1().border_color(Sides::ALL, colors().border)
-            .bg(colors().background).text_color(colors().foreground).shadow_md()
-            .child(rx::row().items_center().justify_between().gap_2()
-                .child(rx::div().text_lg().font_semibold().child(rx::label(ThemeMsg::PreviewTitle)))
-                .child(rx::components::Tag::new(ThemeMsg::PreviewNew).primary()))
-            .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::PreviewAbout)))
-            .child(TabBar::new(tab).tab(0u8, ThemeMsg::PreviewName).tab(1, ThemeMsg::PreviewSetup))
-            .child(rx::components::TextInput::new(name).label(ThemeMsg::PreviewName))
-            .child(rx::components::Checkbox::new(updates).label(ThemeMsg::PreviewUpdates))
-            .child(rx::components::Progress::new(move |cx| cx[done]))
-            .child(rx::row().justify_end().gap_2()
-                .child(Button::new(ThemeMsg::PreviewCancel).ghost())
-                .child(Button::new(ThemeMsg::PreviewContinue).primary().icon(IconName::ArrowRight)));
-        let mut palette = rx::grid().gap_3().grid_cols(2);
-        for (token, name) in [
-            (ColorToken::Background, ThemeMsg::TBackground), (ColorToken::Foreground, ThemeMsg::TForeground),
-            (ColorToken::Primary, ThemeMsg::TPrimary), (ColorToken::PrimaryForeground, ThemeMsg::TOnPrimary),
-            (ColorToken::Muted, ThemeMsg::TMuted), (ColorToken::MutedForeground, ThemeMsg::TMutedText),
-            (ColorToken::Accent, ThemeMsg::TAccent), (ColorToken::Border, ThemeMsg::TBorder),
-            (ColorToken::Ring, ThemeMsg::TRing), (ColorToken::Danger, ThemeMsg::TDanger),
-        ] {
-            palette = palette.child(rx::row().items_center().gap_3().min_w_0()
-                .child(rx::div().size_9().rounded_lg().border_1().border_color(Sides::ALL, colors().border).flex_shrink_0()
-                    .style_with(move |cx, s| s.bg(cx[custom_theme].color(token))))
-                .child(rx::div().min_w_0()
-                    .child(rx::div().text_sm().font_medium().child(rx::label(name)))
-                    .child(rx::div().text_xs().font_mono().text_color(colors().muted_foreground)
-                        .child(rx::text(move |cx| Text::data(rx::components::hex_code(cx[custom_theme].color(token))))))));
+
+    /// The designer: its controls, the preview in the theme it makes, and the
+    /// theme's palette.
+    #[component]
+    pub fn designer(self, cx: &mut rx::Ui<'b>) {
+        use rx::components::{Button, ColorPicker, Slider, TabBar};
+        let custom_theme = cx.derive(move |cx| Rc::new(cx[self.custom].theme()));
+        let mut chips = rx::row().gap_2().flex_wrap();
+        for hex in ACCENTS {
+            chips = chips.child(rx::button().id(ThemeIds::Accent(hex)).role(craft_ui::a11y::Role::Radio).focusable().cursor_pointer()
+                .aria_label(Text::data(rx::components::hex_code(rgb(hex).into())))
+                .size_8().rounded_full().bg(rgb(hex)).border_2()
+                .style_with(move |cx, s| if cx[self.accent] == Some(rgb(hex).into()) { s.border_color(Sides::ALL, colors().foreground) } else { s.border_color(Sides::ALL, colors().background) })
+                .on(Click, move |cx, _| cx[self.accent] = Some(rgb(hex).into())));
         }
-        rx::div().gap_4().p_5().rounded_2xl().bg(colors().muted).text_color(colors().foreground).flash_updates_with(move |cx| cx[flash].components())
-            .child(rx::div().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::Preview)))
-            .child(card)
-            .child(rx::div().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::Palette)))
-            .child(rx::div().p_4().rounded_xl().bg(colors().background).border_1().border_color(Sides::ALL, colors().border).child(palette))
-    });
-    let size = cx.bounds_cell();
-    rx::div().gap_6()
-        .child(rx::div().gap_2()
-            .child(rx::row().items_center().gap_3()
-                .child(rx::row().size_10().rounded_xl().items_center().justify_center().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).shadow_md()
-                    .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(20.0)).text_color(rgb(0xffffff))))
-                .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(ThemeMsg::Designer))))
-            .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::DesignerAbout))))
-        .child(rx::grid().gap_6().bounds(size)
-            .style_with(move |cx, s| s.grid_cols(if cx[size].width > 820.0 { 2 } else { 1 }))
-            .child(controls)
-            .child(preview))
-        .into()
+        let row = |name: ThemeMsg, control: rx::Element<'b>| rx::div().gap_2().child(rx::div().text_sm().font_medium().child(rx::label(name))).child(control);
+        let controls = rx::div().gap_5().p_5().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).bg(colors().background).shadow_sm()
+            .child(row(ThemeMsg::Base, rx::div().child(TabBar::new(self.base).id(ThemeIds::Base).segmented().tab(0u8, ThemeMsg::Light).tab(1, ThemeMsg::Dark))))
+            .child(row(ThemeMsg::Accent, rx::div().gap_3().child(chips).child(ColorPicker::new(self.accent).id(ThemeIds::Accent(0)))))
+            .child(row(ThemeMsg::Radius, rx::row().items_center().gap_3()
+                .child(Slider::new(self.radius).label(ThemeMsg::Radius).id(ThemeIds::Radius).range(0.0, 20.0).step(1.0).flex_1())
+                .child(rx::div().w(px(48.0)).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| ThemeMsg::Px(round(cx[self.radius]) as u32))))))
+            .child(row(ThemeMsg::ApplyTo, rx::row().gap_2().flex_wrap()
+                .child(Button::new(ThemeMsg::UseUi).id(ThemeIds::UseUi).outline().icon(IconName::PanelLeft).on_click(move |cx| cx[self.ui] = Preset::Custom))
+                .child(Button::new(ThemeMsg::UseComponents).id(ThemeIds::UseComponents).outline().icon(IconName::Square).on_click(move |cx| cx[self.components] = Preset::Custom))
+                .child(Button::new(ThemeMsg::UseBoth).id(ThemeIds::UseBoth).primary().icon(IconName::Check).on_click(move |cx| { cx[self.ui] = Preset::Custom; cx[self.components] = Preset::Custom; }))));
+        // The preview and the palette, in the theme being made.
+        let flash = self.flash;
+        let preview = env::provide_rule(env::Theme, move |cx| cx[custom_theme].clone(), move |cx| {
+            let name = cx.input(String::from("Ada"));
+            let updates = cx.input(true);
+            let tab = cx.input(0u8);
+            let done = cx.input(62.0f32);
+            let card = rx::div().id(ThemeIds::Preview).gap_4().p_6().rounded_theme().border_1().border_color(Sides::ALL, colors().border)
+                .bg(colors().background).text_color(colors().foreground).shadow_md()
+                .child(rx::row().items_center().justify_between().gap_2()
+                    .child(rx::div().text_lg().font_semibold().child(rx::label(ThemeMsg::PreviewTitle)))
+                    .child(rx::components::Tag::new(ThemeMsg::PreviewNew).primary()))
+                .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::PreviewAbout)))
+                .child(TabBar::new(tab).tab(0u8, ThemeMsg::PreviewName).tab(1, ThemeMsg::PreviewSetup))
+                .child(rx::components::TextInput::new(name).label(ThemeMsg::PreviewName))
+                .child(rx::components::Checkbox::new(updates).label(ThemeMsg::PreviewUpdates))
+                .child(rx::components::Progress::new(move |cx| cx[done]))
+                .child(rx::row().justify_end().gap_2()
+                    .child(Button::new(ThemeMsg::PreviewCancel).ghost())
+                    .child(Button::new(ThemeMsg::PreviewContinue).primary().icon(IconName::ArrowRight)));
+            let mut palette = rx::grid().gap_3().grid_cols(2);
+            for (token, name) in [
+                (ColorToken::Background, ThemeMsg::TBackground), (ColorToken::Foreground, ThemeMsg::TForeground),
+                (ColorToken::Primary, ThemeMsg::TPrimary), (ColorToken::PrimaryForeground, ThemeMsg::TOnPrimary),
+                (ColorToken::Muted, ThemeMsg::TMuted), (ColorToken::MutedForeground, ThemeMsg::TMutedText),
+                (ColorToken::Accent, ThemeMsg::TAccent), (ColorToken::Border, ThemeMsg::TBorder),
+                (ColorToken::Ring, ThemeMsg::TRing), (ColorToken::Danger, ThemeMsg::TDanger),
+            ] {
+                palette = palette.child(rx::row().items_center().gap_3().min_w_0()
+                    .child(rx::div().size_9().rounded_lg().border_1().border_color(Sides::ALL, colors().border).flex_shrink_0()
+                        .style_with(move |cx, s| s.bg(cx[custom_theme].color(token))))
+                    .child(rx::div().min_w_0()
+                        .child(rx::div().text_sm().font_medium().child(rx::label(name)))
+                        .child(rx::div().text_xs().font_mono().text_color(colors().muted_foreground)
+                            .child(rx::text(move |cx| Text::data(rx::components::hex_code(cx[custom_theme].color(token))))))));
+            }
+            rx::div().gap_4().p_5().rounded_2xl().bg(colors().muted).text_color(colors().foreground).flash_updates_with(move |cx| cx[flash].components())
+                .child(rx::div().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::Preview)))
+                .child(card)
+                .child(rx::div().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::Palette)))
+                .child(rx::div().p_4().rounded_xl().bg(colors().background).border_1().border_color(Sides::ALL, colors().border).child(palette))
+        });
+        let size = cx.bounds_cell();
+        rx::div().gap_6()
+            .child(rx::div().gap_2()
+                .child(rx::row().items_center().gap_3()
+                    .child(rx::row().size_10().rounded_xl().items_center().justify_center().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).shadow_md()
+                        .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(20.0)).text_color(rgb(0xffffff))))
+                    .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(ThemeMsg::Designer))))
+                .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::DesignerAbout))))
+            .child(rx::grid().gap_6().bounds(size)
+                .style_with(move |cx, s| s.grid_cols(if cx[size].width > 820.0 { 2 } else { 1 }))
+                .child(controls)
+                .child(preview))
+    }
 }

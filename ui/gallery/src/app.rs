@@ -111,7 +111,8 @@ macro_rules! pages {
             fn key(self) -> &'static str { match self { $(Page::$page => $title),* } }
             /// Its icon's two colors.
             fn colors(self) -> (u32, u32) { match self { $(Page::$page => ($from, $to)),* } }
-            fn view<'c, 'p: 'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c, 'p>) -> rx::View<'c> {
+            #[component]
+            fn view<'c, 'p: 'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c, 'p>) {
                 match self { $(Page::$page => (|$cx: &mut rx::Ui<'c>, $shared: &Shared<'c, 'p>| $view)(cx, shared)),* }
             }
         }
@@ -133,7 +134,8 @@ pages! {
 
 /// The gallery app (`craft_ui::rx`), for a host that runs one
 /// (`Harness::rx`, `WebApp::rx`, `export_app!`).
-pub fn app<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+pub fn app(cx: &mut rx::Ui) {
     // A panic says what failed, in the browser's console.
     #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
     craft_ui_gpu::web::log_panics();
@@ -150,7 +152,7 @@ pub const NARROW: f32 = 700.0;
 enum Open { Page(Page), Story(Story), Designer }
 
 /// The state the explorer and the bars share.
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Nav<'b> {
     open: rx::Input<'b, Open>,
     visited: rx::Input<'b, Vec<Page>>,
@@ -180,7 +182,8 @@ fn matches(query: &str, key: &str) -> bool {
     q.is_empty() || key.to_lowercase().contains(&q.to_lowercase())
 }
 
-fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+fn shell(cx: &mut rx::Ui) {
     let open = cx.input(Open::Page(Page::Dashboard));
     let visited = cx.input(alloc::vec![Page::Dashboard]);
     // Two scopes: the storybook's own UI, and the components (the pages
@@ -222,42 +225,128 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     cx.effect(move |cx| cx[narrow], move |cx, narrow| if narrow && !cx[nav.rail] { cx[nav.rail] = true; });
     // A picker's "Design a theme…" opens the designer.
     cx.effect(move |cx| cx[themes.design], move |cx, on| if on { cx[themes.design] = false; go(cx, nav, Open::Designer); });
-    // Pages stay mounted once visited: a page keeps its state (what was
-    // typed, where it scrolled) when you come back to it. A story is built
-    // while it is open.
-    let mut content = rx::div();
-    for this in Page::ALL {
-        let mounted = rx::show(move |cx| cx[visited].contains(&this)).then(move |_| themes.within().components(move |cx| {
-            // On a surface of the components' theme, so a page reads the
-            // same whatever the storybook's is.
-            let narrow = nav.narrow.within();
-            rx::div().bg(colors().muted).rounded_2xl().p_6().style_with(move |cx, s| if cx[narrow] { s.p_3().rounded_xl() } else { s })
-                .child(this.view(cx, &Shared { tasks: tasks.within(), toasts }))
-        }));
-        content = content.child(rx::div().style_with(move |cx, s| if cx[open] == Open::Page(this) { s } else { s.hidden() }).child(mounted));
-    }
-    // One region for every story, so opening another replaces the one
-    // open (never two at once, with the same ids).
-    content = content.child(rx::for_each(move |cx| match cx[open] { Open::Story(story) => alloc::vec![story], _ => alloc::vec![] })
-        .key(|story: &Story| *story)
-        .row(move |rx::Row { cx, item, .. }| { let story = *cx.untracked(item); stories::view(cx, story, narrow.within(), themes.within()) }));
-    content = content.child(rx::show(move |cx| cx[open] == Open::Designer).then_with(themes, |cx, this| themes::designer(cx, this)));
     let settings = Settings { themes, compact, shown: cx.input(false) };
-    themes.ui(move |_| rx::column()
-        .size_full()
-        .bg(colors().muted)
-        .text_color(colors().foreground)
-        .bounds(size)
-        .flash_updates_with(move |cx| cx[themes.flash].ui())
-        .child(rx::show(move |cx| cx[narrow]).then_element(move |_| app_bar(nav.within(), settings.within())))
-        .child(rx::row().items_stretch().min_h_0().flex_1()
-            .child(sidebar(nav.within(), settings.within(), size.within()))
-            .child(rx::div().min_w_0().min_h_0().flex_1()
-                .child(rx::div().id(Ids::Content).min_w_0().min_h_0().scroll_y()
-                    .child(rx::div().w_full().max_w(px(1120.0)).px_10().pt_8().pb_16()
-                        .style_with(move |cx, s| if cx[narrow] { s.px_4().pt_5().pb_8() } else { s })
-                        .child(content).mx_auto()).flex_1())))
-        .child(rx::components::toaster(toasts)))
+    Shell { nav, settings, window: size }.view(toasts)
+}
+
+#[derive(Clone, Copy, Scoped)]
+struct Shell<'b> {
+    nav: Nav<'b>,
+    settings: Settings<'b>,
+    window: rx::Derived<'b, Bounds>,
+}
+
+impl<'b> Shell<'b> {
+    #[component('b)]
+    fn view(self, toasts: &'b rx::components::Toasts<'b>) {
+        let themes = self.settings.themes;
+        let narrow = self.nav.narrow;
+        let content = self.content(toasts);
+        themes.ui(move |_| rx::column()
+            .size_full()
+            .bg(colors().muted)
+            .text_color(colors().foreground)
+            .bounds(self.window)
+            .flash_updates_with(move |cx| cx[themes.flash].ui())
+            .child(rx::show(move |cx| cx[narrow]).then_with(self, |_, this| this.app_bar()))
+            .child(rx::row().items_stretch().min_h_0().flex_1()
+                .child(self.sidebar())
+                .child(rx::div().min_w_0().min_h_0().flex_1()
+                    .child(rx::div().id(Ids::Content).min_w_0().min_h_0().scroll_y()
+                        .child(rx::div().w_full().max_w(px(1120.0)).px_10().pt_8().pb_16()
+                            .style_with(move |cx, s| if cx[narrow] { s.px_4().pt_5().pb_8() } else { s })
+                            .child(content).mx_auto()).flex_1())))
+            .child(rx::components::toaster(toasts)))
+    }
+
+    /// Visited pages keep their state and scroll position. Only the current
+    /// story has a child scope with its own controls.
+    #[component('b)]
+    fn content(self, toasts: &'b rx::components::Toasts<'b>) {
+        let open = self.nav.open;
+        let mut content = rx::div();
+        for page in Page::ALL {
+            let mounted = rx::show(move |cx| cx[self.nav.visited].contains(&page))
+                .then_with(self, move |_, this| this.settings.themes.components(move |cx| {
+                    rx::div().bg(colors().muted).rounded_2xl().p_6()
+                        .style_with(move |cx, s| if cx[this.nav.narrow] { s.p_3().rounded_xl() } else { s })
+                        .child(page.view(cx, &Shared { tasks: this.nav.tasks, toasts }))
+                }));
+            content = content.child(rx::div().style_with(move |cx, s| if cx[open] == Open::Page(page) { s } else { s.hidden() }).child(mounted));
+        }
+        content
+            .child(dynamic(
+                move |cx| match cx[open] { Open::Story(story) => Some(story), _ => None },
+                move |cx, story| match story {
+                    Some(story) => self.scoped(cx, |cx, this| stories::view(cx, story, this.nav.narrow, this.settings.themes)),
+                    None => rx::View::empty(),
+                },
+            ))
+            .child(rx::show(move |cx| cx[open] == Open::Designer)
+                .then_with(self.settings.themes, |cx, this| this.designer(cx)))
+    }
+
+    /// The sidebar: the mark, the search, the explorer, and the settings; folded, a rail of the explorer's chips. Its slot in the flow
+    /// is as wide as it is on a wide window, and a rail's width on a phone,
+    /// where opened it lies over the content, above a scrim that closes it.
+    #[component('b)]
+    fn sidebar(self) {
+        let Self { nav, settings, window } = self;
+        use craft_ui::a11y::Role;
+        let (rail, narrow) = (nav.rail, nav.narrow);
+        let over = move |cx: &rx::Ctx<'b>| cx[narrow] && !cx[rail];
+        let folded = move |cx: &rx::Ctx<'b>, s: StyleRefinement| if cx[rail] { s.hidden() } else { s };
+        let head = rx::div().gap_4().px_4().pt_5().pb_3()
+            .style_with(move |cx, s| if cx[rail] && cx[narrow] { s.hidden() } else if cx[rail] { s.px_0().items_center() } else { s })
+            .child(rx::row().items_center().gap_3().px_1()
+                .child(mark(36.0).style_with(folded))
+                .child(rx::div().min_w_0().flex_1().style_with(folded)
+                    .child(rx::div().text_base().font_extrabold().tracking_tight().child(rx::label(ShellMsg::Product)))
+                    .child(rx::div().text_xs().font_medium().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery))))
+                // A phone's button is in the app bar.
+                .child(rx::show(move |cx| !cx[narrow]).then_with(nav, |_, this| this.menu(Ids::Menu))))
+            .child(search(nav).style_with(folded));
+        let panel = rx::column().id(Ids::Sidebar).role(Role::Navigation).aria_label(ShellMsg::Navigation)
+            .border_r_1()
+            .border_color(Sides::ALL, colors().border)
+            .bg(colors().background)
+            .place(rx::At::overlay(|at| at.top(px(0.0)).bottom(px(0.0)).left(px(0.0))))
+            .style_with(move |cx, s| {
+                let s = s.w(px(if cx[rail] { RAIL } else { SIDEBAR }));
+                if over(cx) { s.z_order(2).shadow_lg() } else { s }
+            })
+            .on(KeyDown, move |cx, event| if event.key == Key::Escape && over(cx) { cx[rail] = true; event.stop_propagation(); })
+            .child(head)
+            .child(explorer_scroll(nav))
+            .child(settings_card(nav, settings));
+        let scrim = rx::div().id(Ids::Scrim).bg(rgb(0x000000).with_alpha(0.3)).z_order(1)
+            .place(rx::At::overlay(|at| at.top(px(0.0)).bottom(px(0.0)).left(px(0.0))))
+            .on(Click, move |cx, _| cx[rail] = true)
+            .style_with(move |cx, s| if over(cx) { s.w(px(cx[window].width)) } else { s.hidden() });
+        rx::column().flex_shrink_0()
+            .style_with(move |cx, s| {
+                let s = s.w(px(if cx[rail] || cx[narrow] { RAIL } else { SIDEBAR }));
+                if over(cx) { s.z_order(1) } else { s }
+            })
+            .child(scrim)
+            .child(panel)
+    }
+
+    /// The phone's bar at the top: the sidebar's button, the mark, what is
+    /// open, and the theme.
+    #[component('b)]
+    fn app_bar(self) {
+        let Self { nav, settings, .. } = self;
+        let title = move |cx: &rx::Ctx<'b>| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
+        rx::row().items_center().gap_3().pl_2().pr_4().h_14().flex_shrink_0()
+            .bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
+            .child(nav.menu(Ids::BarMenu))
+            .child(mark(32.0))
+            .child(rx::div().min_w_0()
+                .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(ShellMsg::Product)))
+                .child(rx::div().text_base().font_bold().truncate().child(rx::text(title))).flex_1())
+            .child(settings.themes.dark_toggle().id(Ids::BarTheme).icon(IconName::Moon))
+    }
 }
 
 impl FlashScope {
@@ -269,7 +358,7 @@ impl FlashScope {
 }
 
 /// The settings' cells.
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Settings<'b> {
     themes: Themes<'b>,
     compact: rx::Input<'b, bool>,
@@ -375,8 +464,8 @@ fn settings_list<'b>(s: Settings<'b>) -> rx::Element<'b> {
     let flash = s.themes.flash;
     use rx::components::Toggle;
     rx::div().gap_1()
-        .child(themes::picker(s.themes, Scope::Ui))
-        .child(themes::picker(s.themes, Scope::Components))
+        .child(s.themes.picker(Scope::Ui))
+        .child(s.themes.picker(Scope::Components))
         .child(rx::div().h(px(1.0)).mx_2().my_1().bg(colors().border))
         .child(setting(ShellMsg::DarkTheme, s.themes.dark_toggle().id(Ids::Theme).icon(IconName::Moon)))
         .child(setting(ShellMsg::CompactRows, Toggle::new(s.compact).id(Ids::Density).icon(IconName::Menu)))
@@ -396,50 +485,6 @@ fn setting<'b>(label: ShellMsg, control: impl rx::IntoView<'b>) -> rx::Element<'
     rx::row().items_center().justify_between().px_2().py_0p5()
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(label)))
         .child(control)
-}
-
-/// The sidebar: the mark, the search, the explorer, and the settings; folded, a rail of the explorer's chips. Its slot in the flow
-/// is as wide as it is on a wide window, and a rail's width on a phone,
-/// where opened it lies over the content, above a scrim that closes it.
-fn sidebar<'b>(nav: Nav<'b>, settings: Settings<'b>, window: rx::Derived<'b, Bounds>) -> rx::Element<'b> {
-    use craft_ui::a11y::Role;
-    let (rail, narrow) = (nav.rail, nav.narrow);
-    let over = move |cx: &rx::Ctx<'b>| cx[narrow] && !cx[rail];
-    let folded = move |cx: &rx::Ctx<'b>, s: StyleRefinement| if cx[rail] { s.hidden() } else { s };
-    let head = rx::div().gap_4().px_4().pt_5().pb_3()
-        .style_with(move |cx, s| if cx[rail] && cx[narrow] { s.hidden() } else if cx[rail] { s.px_0().items_center() } else { s })
-        .child(rx::row().items_center().gap_3().px_1()
-            .child(mark(36.0).style_with(folded))
-            .child(rx::div().min_w_0().flex_1().style_with(folded)
-                .child(rx::div().text_base().font_extrabold().tracking_tight().child(rx::label(ShellMsg::Product)))
-                .child(rx::div().text_xs().font_medium().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery))))
-            // A phone's button is in the app bar.
-            .child(rx::show(move |cx| !cx[narrow]).then_with(nav, |_, this| menu(this, Ids::Menu))))
-        .child(search(nav).style_with(folded));
-    let panel = rx::column().id(Ids::Sidebar).role(Role::Navigation).aria_label(ShellMsg::Navigation)
-        .border_r_1()
-        .border_color(Sides::ALL, colors().border)
-        .bg(colors().background)
-        .place(rx::At::overlay(|at| at.top(px(0.0)).bottom(px(0.0)).left(px(0.0))))
-        .style_with(move |cx, s| {
-            let s = s.w(px(if cx[rail] { RAIL } else { SIDEBAR }));
-            if over(cx) { s.z_order(2).shadow_lg() } else { s }
-        })
-        .on(KeyDown, move |cx, event| if event.key == Key::Escape && over(cx) { cx[rail] = true; event.stop_propagation(); })
-        .child(head)
-        .child(explorer_scroll(nav))
-        .child(settings_card(nav, settings));
-    let scrim = rx::div().id(Ids::Scrim).bg(rgb(0x000000).with_alpha(0.3)).z_order(1)
-        .place(rx::At::overlay(|at| at.top(px(0.0)).bottom(px(0.0)).left(px(0.0))))
-        .on(Click, move |cx, _| cx[rail] = true)
-        .style_with(move |cx, s| if over(cx) { s.w(px(cx[window].width)) } else { s.hidden() });
-    rx::column().flex_shrink_0()
-        .style_with(move |cx, s| {
-            let s = s.w(px(if cx[rail] || cx[narrow] { RAIL } else { SIDEBAR }));
-            if over(cx) { s.z_order(1) } else { s }
-        })
-        .child(scrim)
-        .child(panel)
 }
 
 /// The explorer in its scroller, inset from the sidebar's edges.
@@ -473,24 +518,14 @@ fn settings_card<'b>(nav: Nav<'b>, settings: Settings<'b>) -> rx::Element<'b> {
         .child(settings_list(settings).style_with(move |cx, s| if cx[narrow] && !cx[shown] { s.hidden() } else { s }))
 }
 
-/// The button that opens the sidebar and folds it to its rail.
-fn menu<'b>(nav: Nav<'b>, id: Ids) -> rx::View<'b> {
-    rx::components::SidebarTrigger::new(nav.rail).id(id).label(ShellMsg::ToggleNavigation).into()
+impl<'b> Nav<'b> {
+    /// The button that opens the sidebar and folds it to its rail.
+    #[component('b)]
+    fn menu(self, id: Ids) {
+        rx::components::SidebarTrigger::new(self.rail).id(id).label(ShellMsg::ToggleNavigation)
+    }
 }
 
-/// The phone's bar at the top: the sidebar's button, the mark, what is
-/// open, and the theme.
-fn app_bar<'b>(nav: Nav<'b>, settings: Settings<'b>) -> rx::Element<'b> {
-    let title = move |cx: &rx::Ctx<'b>| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
-    rx::row().items_center().gap_3().pl_2().pr_4().h_14().flex_shrink_0()
-        .bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
-        .child(menu(nav, Ids::BarMenu))
-        .child(mark(32.0))
-        .child(rx::div().min_w_0()
-            .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(ShellMsg::Product)))
-            .child(rx::div().text_base().font_bold().truncate().child(rx::text(title))).flex_1())
-        .child(settings.themes.dark_toggle().id(Ids::BarTheme).icon(IconName::Moon))
-}
 
 /// A story's mark in the explorer: how its tests went in the last run
 /// (a dot while they run), nothing before they ran.

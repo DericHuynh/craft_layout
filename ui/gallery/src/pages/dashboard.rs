@@ -87,7 +87,8 @@ fn noise(seed: u32, i: u32) -> f32 {
 }
 
 /// The page on the new API (`craft_ui::rx`).
-pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::{card, card_title, heading};
     use rx::components::{Button, Tag};
     let seed = cx.input(7u32);
@@ -126,7 +127,6 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         )
         .child(trends(series))
         .child(more_charts())
-        .into()
 }
 
 /// A tile whose number and bar ease to `share` of the metric's goal.
@@ -149,8 +149,8 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
             rx::row().items_center()
                 .gap_1()
                 .style_with(move |cx, s| s.text_color(if rising(cx) { colors().success } else { colors().danger }))
-                .child(rx::show(move |cx| rising(cx)).then(|_| rx::icon(IconName::TrendingUp).size(Axes::BOTH, px(14.0)).into()))
-                .child(rx::show(move |cx| !rising(cx)).then(|_| rx::icon(IconName::TrendingDown).size(Axes::BOTH, px(14.0)).into()))
+                .child(rx::show(move |cx| rising(cx)).then_element(|_| rx::icon(IconName::TrendingUp).size(Axes::BOTH, px(14.0))))
+                .child(rx::show(move |cx| !rising(cx)).then_element(|_| rx::icon(IconName::TrendingDown).size(Axes::BOTH, px(14.0))))
                 .child(rx::div().text_xs().child(rx::text(move |cx| if rising(cx) { M::AboveTarget } else { M::BelowTarget }))),
         )
 }
@@ -201,7 +201,8 @@ fn trends<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
 }
 
 /// A subtree with its own theme: dark here whatever the window's is.
-fn dark_card<'b>() -> rx::View<'b> {
+#[component]
+fn dark_card() {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Kbd, Tag};
     let mut c = card()

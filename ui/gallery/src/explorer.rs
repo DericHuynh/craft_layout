@@ -152,7 +152,7 @@ pub fn status(cx: &rx::Ctx<'_>, story: Story) -> State {
 
 /// The explorer's player: the tests it is to run, one a turn so the page
 /// never waits on them all; whether it plays and follows each step.
-#[derive(Clone, Copy, Within)]
+#[derive(Clone, Copy, Scoped)]
 struct Player<'b> {
     tests: &'b [&'static Test],
     queue: rx::Input<'b, Vec<u16>>,
@@ -452,22 +452,23 @@ fn snake(name: &str) -> String {
 }
 
 /// A story's explorer: its own tests and its component's.
-pub fn card<'b>(story: Story) -> rx::View<'b> {
+#[component]
+pub fn card<'b>(story: Story) {
     rx::view(move |cx| {
         let tests: &'b [&'static Test] = cx.alloc(of(story));
         explorer(cx, tests, false)
-    }).into()
+    })
 }
 
 /// The Tests page: every test.
-pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let all: Vec<&'static Test> = tests::all().iter().collect();
     let tests: &'b [&'static Test] = cx.alloc(all);
     rx::div().gap_4()
         .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(M::Tests)))
         .child(rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
             .child(explorer(cx, tests, true)))
-        .into()
 }
 
 /// The explorer over `tests`: its bar, the tree, and the tabs of what is
@@ -525,19 +526,19 @@ fn detail<'b>(cx: &mut rx::Ui<'b>, player: Player<'b>) -> rx::Element<'b> {
     let tabs = TabBar::new(tab).tab(0u8, M::Steps).tab_id(ExplorerIds::StepsTab).tab(1, M::Source).tab_id(ExplorerIds::SourceTab).tab(2, M::Report).tab_id(ExplorerIds::ReportTab);
     // Built again when the choice, its run or the tab changes (a run is
     // no value to compare: its place stands for it).
-    let body = dynamic(
+    let body = dynamic_element(
         move |cx| {
             let t = chosen(cx);
             let run = t.and_then(|t| last(cx, player.tests[t as usize])).map(|r| Rc::as_ptr(&r) as usize);
             (cx[tab], cx[player.selected].clone(), run)
         },
-        move |_, (tab, selected, _)| {
-            let Some(t) = selected.as_ref().and_then(test_of) else { return note(M::Choose).into() };
+        move |cx, (tab, selected, _)| {
+            let Some(t) = selected.as_ref().and_then(test_of) else { return note(M::Choose) };
             let test = player.tests[t as usize];
             match tab {
-                1 => code(ExplorerIds::Source, String::from(test.source)).into(),
-                2 => report(test).into(),
-                _ => steps(player.within(), t, match selected { Some(Node::Step(_, s)) => Some(s as usize), _ => None }).into(),
+                1 => code(ExplorerIds::Source, String::from(test.source)),
+                2 => report(test),
+                _ => player.scoped(cx, |_, this| this.steps(t, match selected { Some(Node::Step(_, s)) => Some(s as usize), _ => None })),
             }
         },
     );
@@ -565,53 +566,56 @@ fn code<'c>(id: ExplorerIds, text: String) -> rx::Element<'c> {
         .child(rx::label(Text::data(text)))
 }
 
-/// The Steps tab: the window as the chosen step left it, where it is
-/// among the test's actions, and the checks after it.
-fn steps<'c>(player: Player<'c>, t: u16, step: Option<usize>) -> rx::Element<'c> {
-    let Some(run) = recorded(player.tests[t as usize]) else { return note(M::NotRun) };
-    let mut view = rx::div().id(ExplorerIds::Player).gap_3();
-    if let Some(message) = run.message.clone() {
-        view = view.child(rx::div().px_3().py_2().rounded_md().text_xs().text_color(rgb(0xb91c1c)).bg(rgb(0xfef2f2)).child(rx::label(Text::data(message))));
+impl<'b> Player<'b> {
+    /// The Steps tab: the window as the chosen step left it, where it is
+    /// among the test's actions, and the checks after it.
+    fn steps(self, t: u16, step: Option<usize>) -> rx::Element<'b> {
+        let Some(run) = recorded(self.tests[t as usize]) else { return note(M::NotRun) };
+        let mut view = rx::div().id(ExplorerIds::Player).gap_3();
+        if let Some(message) = run.message.clone() {
+            view = view.child(rx::div().px_3().py_2().rounded_md().text_xs().text_color(rgb(0xb91c1c)).bg(rgb(0xfef2f2)).child(rx::label(Text::data(message))));
+        }
+        let actions: Vec<usize> = (0..run.steps.len()).filter(|&i| matches!(run.steps[i].kind, Kind::Action(_))).collect();
+        let Some(frame) = frame_of(&run, step.unwrap_or(0)).or_else(|| actions.first().copied()) else {
+            // Checks only: each of them.
+            view = view.child(note(M::NoFrame));
+            for s in &run.steps { if let Kind::Check { .. } = s.kind { view = view.child(check_line(s)) } }
+            return view;
+        };
+        let n = actions.iter().position(|&a| a == frame).unwrap_or(0);
+        let Kind::Action(act) = &run.steps[frame].kind else { return view };
+        let (scene, size, background, target) = (act.frame.clone(), act.size, act.background, act.target);
+        let place = sections_of(&run, frame).join(" › ");
+        let go = move |cx: &mut rx::Ui<'b>, to: Option<usize>| if let Some(to) = to { self.pause(cx); cx[self.selected] = Some(Node::Step(t, to as u16)); };
+        let (previous, next) = (n.checked_sub(1).map(|p| actions[p]), actions.get(n + 1).copied());
+        view = view
+            .child(rx::row().items_center().gap_2().flex_wrap().text_xs()
+                .child(rx::div().px_2().py_0p5().rounded_full().bg(colors().muted).font_semibold().flex_shrink_0().child(rx::label(M::StepOf(n + 1, actions.len()))))
+                .child(rx::div().min_w_0().flex_1().child(rx::label(Text::data(place))))
+                .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronLeft).tooltip(M::Previous).id(ExplorerIds::Previous).on_click(move |cx| go(cx, previous)))
+                .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronRight).tooltip(M::Next).id(ExplorerIds::Next).on_click(move |cx| go(cx, next))))
+            .child(rx::div().text_xs().font_mono().child(rx::label(Text::data(run.steps[frame].name.clone()))))
+            .child(rx::div().id(ExplorerIds::Frame).w_full().max_w(px(size.0)).overflow_hidden().rounded_md().border_1().border_color(Sides::ALL, colors().border)
+                .role(craft_ui::a11y::Role::Image).aria_label(Text::from(M::Frame(n + 1)))
+                .aspect_ratio(size.0 / size.1.max(1.0))
+                .paint(move |_, canvas, bounds| {
+                    let scale = bounds.width / size.0.max(1.0);
+                    canvas.rect(bounds.x, bounds.y, bounds.width, bounds.height).fill(background);
+                    canvas.scene(scene.clone(), bounds.x, bounds.y, scale);
+                    if let Some(t) = target {
+                        let (x, y) = (bounds.x + t.x * scale, bounds.y + t.y * scale);
+                        canvas.rect(x - 3.0, y - 3.0, t.width * scale + 6.0, t.height * scale + 6.0).stroke(rgb(0xec4899), 2.0);
+                        // The pointer, where the action reached.
+                        canvas.circle(x + t.width * scale / 2.0, y + t.height * scale / 2.0, 6.0).fill(rgb(0xec4899).with_alpha(0.55));
+                    }
+                }));
+        // The checks after this action, before the next.
+        let end = next.unwrap_or(run.steps.len());
+        for s in &run.steps[frame..end] { if let Kind::Check { .. } = s.kind { view = view.child(check_line(s)) } }
+        view
     }
-    let actions: Vec<usize> = (0..run.steps.len()).filter(|&i| matches!(run.steps[i].kind, Kind::Action(_))).collect();
-    let Some(frame) = frame_of(&run, step.unwrap_or(0)).or_else(|| actions.first().copied()) else {
-        // Checks only: each of them.
-        view = view.child(note(M::NoFrame));
-        for s in &run.steps { if let Kind::Check { .. } = s.kind { view = view.child(check_line(s)) } }
-        return view;
-    };
-    let n = actions.iter().position(|&a| a == frame).unwrap_or(0);
-    let Kind::Action(act) = &run.steps[frame].kind else { return view };
-    let (scene, size, background, target) = (act.frame.clone(), act.size, act.background, act.target);
-    let place = sections_of(&run, frame).join(" › ");
-    let go = move |cx: &mut rx::Ui<'c>, to: Option<usize>| if let Some(to) = to { player.pause(cx); cx[player.selected] = Some(Node::Step(t, to as u16)); };
-    let (previous, next) = (n.checked_sub(1).map(|p| actions[p]), actions.get(n + 1).copied());
-    view = view
-        .child(rx::row().items_center().gap_2().flex_wrap().text_xs()
-            .child(rx::div().px_2().py_0p5().rounded_full().bg(colors().muted).font_semibold().flex_shrink_0().child(rx::label(M::StepOf(n + 1, actions.len()))))
-            .child(rx::div().min_w_0().flex_1().child(rx::label(Text::data(place))))
-            .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronLeft).tooltip(M::Previous).id(ExplorerIds::Previous).on_click(move |cx| go(cx, previous)))
-            .child(Button::blank().ghost().with_size(Size::Small).icon(IconName::ChevronRight).tooltip(M::Next).id(ExplorerIds::Next).on_click(move |cx| go(cx, next))))
-        .child(rx::div().text_xs().font_mono().child(rx::label(Text::data(run.steps[frame].name.clone()))))
-        .child(rx::div().id(ExplorerIds::Frame).w_full().max_w(px(size.0)).overflow_hidden().rounded_md().border_1().border_color(Sides::ALL, colors().border)
-            .role(craft_ui::a11y::Role::Image).aria_label(Text::from(M::Frame(n + 1)))
-            .aspect_ratio(size.0 / size.1.max(1.0))
-            .paint(move |_, canvas, bounds| {
-                let scale = bounds.width / size.0.max(1.0);
-                canvas.rect(bounds.x, bounds.y, bounds.width, bounds.height).fill(background);
-                canvas.scene(scene.clone(), bounds.x, bounds.y, scale);
-                if let Some(t) = target {
-                    let (x, y) = (bounds.x + t.x * scale, bounds.y + t.y * scale);
-                    canvas.rect(x - 3.0, y - 3.0, t.width * scale + 6.0, t.height * scale + 6.0).stroke(rgb(0xec4899), 2.0);
-                    // The pointer, where the action reached.
-                    canvas.circle(x + t.width * scale / 2.0, y + t.height * scale / 2.0, 6.0).fill(rgb(0xec4899).with_alpha(0.55));
-                }
-            }));
-    // The checks after this action, before the next.
-    let end = next.unwrap_or(run.steps.len());
-    for s in &run.steps[frame..end] { if let Kind::Check { .. } = s.kind { view = view.child(check_line(s)) } }
-    view
 }
+
 
 /// A check: ✓ or ✗, what the test said, and what was found when it failed.
 fn check_line<'c>(step: &trace::Step) -> rx::Element<'c> {

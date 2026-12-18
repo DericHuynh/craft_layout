@@ -85,12 +85,11 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(rx::column().id(Ids::Scroller).h(px(140.0)).w(px(180.0)).scroll_y().gap_2().p_1()
                 .child(dynamic(move |cx| (cx[named], cx[dismiss]), move |_, (named, dismiss)| {
                     let mut p = Popover::new().dialog().trigger(Button::new(M::Filters).outline().icon(IconName::Filter).id(Ids::Subject))
-                        .content(move |_| rx::column().p_3().gap_2()
+                        .content_element(move |_| rx::column().p_3().gap_2()
                             .child(rx::div().id(Ids::Heading).text_sm().font_semibold().child(rx::label(M::FilterBy)))
                             .child(Checkbox::new(unread).label(M::OnlyUnread))
                             // Its own scrolling list: scrolling it keeps it open.
-                            .child(rx::column().id(Ids::Inner).h(px(60.0)).scroll_y().gap_1().child(lines(M::LabelN)))
-                            .into());
+                            .child(rx::column().id(Ids::Inner).h(px(60.0)).scroll_y().gap_1().child(lines(M::LabelN))));
                     if named { p = p.label(M::FilterOptions); }
                     p = match dismiss { 1 => p.dismiss_label(M::CloseFilters), 2 => p.dismiss_labelled_by(Ids::Heading), _ => p };
                     p.into()

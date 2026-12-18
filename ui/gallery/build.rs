@@ -171,17 +171,15 @@ fn starters() {
     for (n, entry) in include_str!("src/stories/starters.txt").trim().split("\n\n").enumerate() {
         let (title, body) = entry.split_once('\n').unwrap();
         let story = title.strip_prefix("// ").expect("starter must start with // StoryName");
-        let body = body.lines().map(|line| format!("        {line}")).collect::<Vec<_>>().join("\n");
+        let body = body.lines().map(|line| format!("    {line}")).collect::<Vec<_>>().join("\n");
         let alias = if body.contains("t(\"") { "\n    let t = Text::untranslated;" } else { "" };
         let source = format!(r#"// In ui/examples/demo.rs, run cargo run --example demo
 use craft_ui::prelude::*;
 use craft_ui::rx::components::*;
 
-fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {{{alias}
-    let component = {{
+#[component]
+fn app(cx: &mut Ui) {{{alias}
 {body}
-    }};
-    component.into_view()
 }}
 
 fn main() {{

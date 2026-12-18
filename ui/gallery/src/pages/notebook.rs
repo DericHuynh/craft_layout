@@ -155,8 +155,8 @@ impl Counts {
     fn bump(&self, panel: usize) { self.0[panel].set(self.0[panel].get() + 1); }
 }
 
-pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
-    use crate::ui::rx::{caption, card, card_title, heading};
+#[component]
+pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let nb: Cells<'b> = cx.model(starter());
     let notes: Notes<'b> = cx.keyed();
     starter_notes(cx, notes);
@@ -168,23 +168,15 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // (this rule reads them all, as a sync does).
     let first = cx.alloc(Cell::new(true));
     cx.effect(move |cx| cx.iter(notes).map(|(id, n)| (*id, n.clone())).collect::<Vec<_>>(), move |cx, _| if !first.replace(false) { cx[nb.sync.pending] += 1 });
-    rx::div()
-        .gap_6()
-        .child(heading(M::Title, M::Subtitle))
-        .child(card()
-            .child(card_title(M::AppTitle, rx::div()))
-            .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-                .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(nb, whole, counts)))
-                .child(rx::row().flex_wrap().items_stretch()
-                    .child(sidebar(nb, notes, whole, counts).flex_basis(px(220.0)).grow(1.0))
-                    .child(editor(nb, notes, whole, counts).flex_basis(px(320.0)).grow(3.0)))
-                .child(status(nb, notes, whole, counts)))
-            .child(settings(nb)))
-        .child(card()
-            .child(card_title(M::Inspector, rx::components::Switch::new(whole).label(M::ReadWhole).id(Nb::Whole)))
-            .child(inspector(cx, counts))
-            .child(caption(rx::label(M::InspectorNote))))
-        .into()
+    NotebookView { nb, notes, whole, counts }.view(cx)
+}
+
+#[derive(Clone, Copy)]
+struct NotebookView<'b> {
+    nb: Cells<'b>,
+    notes: Notes<'b>,
+    whole: rx::Input<'b, bool>,
+    counts: &'b Counts,
 }
 
 /// Reads `field` of the notebook: through its own handle, or (`whole`)
@@ -209,137 +201,162 @@ fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: Cells<'b>) {
     });
 }
 
-fn toolbar<'b>(nb: Cells<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::View<'b> {
-    use rx::components::{Button, Separator, Toggle, Toolbar};
-    Toolbar::new().label(M::Settings)
-        .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).label(M::Sidebar).id(Nb::Sidebar))
-        .child(Separator::vertical())
-        .child(Toggle::new(nb.editor.wrap).label(M::Wrap).id(Nb::Wrap))
-        .child(Toggle::new(nb.editor.spellcheck).label(M::Spellcheck).id(Nb::Spellcheck))
-        .child(Separator::vertical())
-        .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).accessibility_label(M::TextSize).w(px(96.0)))
-        .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| {
-            counts.bump(2);
-            let size = read!(cx, nb, whole, editor.size);
-            let wrap = read!(cx, nb, whole, editor.wrap);
-            Text::spans([span(M::SizeOf(size as u32)), span(M::Separator), span(if wrap { M::Wrapping } else { M::OneLine })])
-        })))
-        .child(Separator::vertical())
-        .child(Button::new(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
-        .into()
-}
+impl<'b> NotebookView<'b> {
+    #[component]
+    fn view(self, cx: &mut rx::Ui<'b>) {
+        use crate::ui::rx::{caption, card, card_title, heading};
+        rx::div()
+            .gap_6()
+            .child(heading(M::Title, M::Subtitle))
+            .child(card()
+                .child(card_title(M::AppTitle, rx::div()))
+                .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+                    .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(self.toolbar()))
+                    .child(rx::row().flex_wrap().items_stretch()
+                        .child(self.sidebar().flex_basis(px(220.0)).grow(1.0))
+                        .child(self.editor().flex_basis(px(320.0)).grow(3.0)))
+                    .child(self.status()))
+                .child(self.settings()))
+            .child(card()
+                .child(card_title(M::Inspector, rx::components::Switch::new(self.whole).label(M::ReadWhole).id(Nb::Whole)))
+                .child(inspector(cx, self.counts))
+                .child(caption(rx::label(M::InspectorNote))))
+    }
 
-fn sidebar<'b>(nb: Cells<'b>, notes: Notes<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::Element<'b> {
-    use rx::components::Button;
-    use rx::components::TextInput;
-    // The ids the search keeps. With no search it reads the ids alone, so
-    // an edit to a note does not run it; a search reads what it matches.
-    let shown = move |cx: &rx::Ctx<'b>| -> Vec<u32> {
-        counts.bump(0);
-        let query = read!(cx, nb, whole, view.search).to_lowercase();
-        if query.is_empty() && !cx[whole] { return cx.keys(notes).copied().collect(); }
-        cx.iter(notes)
-            .filter(|(_, n)| query.is_empty() || n.title.to_lowercase().contains(&query) || n.body.to_lowercase().contains(&query))
-            .map(|(id, _)| *id)
-            .collect()
-    };
-    // A row per note: its title through its own entry, so a note's row
-    // runs again for its title alone.
-    let list = for_each(move |cx| shown(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
-        let id = row.cx[row.item];
-        let note = row.cx.cells_of(notes, &id);
-        rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
-            .when(State::Hover, |s| s.bg(colors().accent))
-            .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
-            .on(Click, move |cx, _| cx[nb.selected] = id)
-            .child(rx::text(move |cx| {
-                counts.bump(0);
-                let title = if cx[whole] { cx[note].title.clone() } else { cx[note.title].clone() };
-                if title.is_empty() { Text::from(M::Untitled) } else { Text::data(title) }
-            }))
-            .into()
-    });
-    rx::div().p_3().gap_2().border_r_1().border_color(Sides::ALL, colors().border)
-        .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
-        .child(TextInput::new(nb.view.search).placeholder(M::Search).label(M::Search).id(Nb::Search))
-        .child(rx::div().gap_1().child(list)
-            .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
-                let q = cx[nb.view.search].to_lowercase();
-                n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
-            })).then(|_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NoMatches)).into())))
-        .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
-            let id = cx[nb.next];
-            cx[nb.next] += 1;
-            cx.insert(notes, id, Note { title: String::new(), body: String::new() });
-            cx[nb.selected] = id;
-            cx[nb.view.search].clear();
-        })))
-}
+    #[component('b)]
+    fn toolbar(self) {
+        let Self { nb, whole, counts, .. } = self;
+        use rx::components::{Button, Separator, Toggle, Toolbar};
+        Toolbar::new().label(M::Settings)
+            .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).label(M::Sidebar).id(Nb::Sidebar))
+            .child(Separator::vertical())
+            .child(Toggle::new(nb.editor.wrap).label(M::Wrap).id(Nb::Wrap))
+            .child(Toggle::new(nb.editor.spellcheck).label(M::Spellcheck).id(Nb::Spellcheck))
+            .child(Separator::vertical())
+            .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).accessibility_label(M::TextSize).w(px(96.0)))
+            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| {
+                counts.bump(2);
+                let size = read!(cx, nb, whole, editor.size);
+                let wrap = read!(cx, nb, whole, editor.wrap);
+                Text::spans([span(M::SizeOf(size as u32)), span(M::Separator), span(if wrap { M::Wrapping } else { M::OneLine })])
+            })))
+            .child(Separator::vertical())
+            .child(Button::new(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
+    }
 
-fn editor<'b>(nb: Cells<'b>, notes: Notes<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::Element<'b> {
-    use rx::components::TextInput;
-    // The open note, remade when the selection moves: its fields are
-    // handles of their own, bound straight to the fields and the preview.
-    let open = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
-        let id = row.cx[row.item];
-        let note = row.cx.cells_of(notes, &id);
-        let preview = rx::text(move |cx| {
-            counts.bump(1);
-            let body = if cx[whole] { cx[note].body.clone() } else { cx[note.body].clone() };
-            if body.is_empty() { Text::from(M::Empty) } else { Text::data(body) }
+    #[component('b)]
+    fn sidebar(self) {
+        let Self { nb, notes, whole, counts } = self;
+        use rx::components::Button;
+        use rx::components::TextInput;
+        // The ids the search keeps. With no search it reads the ids alone, so
+        // an edit to a note does not run it; a search reads what it matches.
+        let shown = move |cx: &rx::Ctx<'b>| -> Vec<u32> {
+            counts.bump(0);
+            let query = read!(cx, nb, whole, view.search).to_lowercase();
+            if query.is_empty() && !cx[whole] { return cx.keys(notes).copied().collect(); }
+            cx.iter(notes)
+                .filter(|(_, n)| query.is_empty() || n.title.to_lowercase().contains(&query) || n.body.to_lowercase().contains(&query))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        // A row per note: its title through its own entry, so a note's row
+        // runs again for its title alone.
+        let list = for_each(move |cx| shown(cx).into_iter().map(|id| (id, id))).pairs().row_element(move |row| {
+            let id = row.cx[row.item];
+            let note = row.cx.cells_of(notes, &id);
+            rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
+                .when(State::Hover, |s| s.bg(colors().accent))
+                .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
+                .on(Click, move |cx, _| cx[nb.selected] = id)
+                .child(rx::text(move |cx| {
+                    counts.bump(0);
+                    let title = if cx[whole] { cx[note].title.clone() } else { cx[note.title].clone() };
+                    if title.is_empty() { Text::from(M::Untitled) } else { Text::data(title) }
+                }))
         });
-        rx::div().gap_3()
-            .child(TextInput::new(note.title).placeholder(M::Untitled).label(M::NoteTitle).id(Nb::Title))
-            .child(TextInput::new(note.body).placeholder(M::Empty).label(M::NoteBody).id(Nb::Body))
-            // One line scrolls sideways; wrapped, it fits the width.
-            .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
-                .style_with(move |cx, s| {
-                    let s = s.text_size(px(cx[nb.editor.size]));
-                    if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
-                })
-                .child(preview))
-            .into()
-    });
-    rx::div().p_4().gap_3().min_w_0().child(open)
-}
+        rx::div().p_3().gap_2().border_r_1().border_color(Sides::ALL, colors().border)
+            .style_with(move |cx, s| if cx[nb.view.sidebar] { s } else { s.hidden() })
+            .child(TextInput::new(nb.view.search).placeholder(M::Search).label(M::Search).id(Nb::Search))
+            .child(rx::div().gap_1().child(list)
+                .child(rx::show(move |cx| !cx[nb.view.search].is_empty() && !cx.iter(notes).any(|(_, n)| {
+                    let q = cx[nb.view.search].to_lowercase();
+                    n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q)
+                })).then_element(|_| rx::div().px_3().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NoMatches)))))
+            .child(rx::row().child(Button::new(M::NewNote).icon(IconName::Plus).outline().with_size(Size::Small).id(Nb::NewNote).on_click(move |cx| {
+                let id = cx[nb.next];
+                cx[nb.next] += 1;
+                cx.insert(notes, id, Note { title: String::new(), body: String::new() });
+                cx[nb.selected] = id;
+                cx[nb.view.search].clear();
+            })))
+    }
 
-fn status<'b>(nb: Cells<'b>, notes: Notes<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::View<'b> {
-    use rx::components::StatusBar;
-    let sync = move |cx: &rx::Ctx<'b>| {
-        counts.bump(3);
-        (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online), read!(cx, nb, whole, editor.spellcheck))
-    };
-    // The open note's words, through its entry.
-    let words = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
-        let id = row.cx[row.item];
-        let note = row.cx.cells_of(notes, &id);
-        rx::text(move |cx| {
+    #[component('b)]
+    fn editor(self) {
+        let Self { nb, notes, whole, counts } = self;
+        use rx::components::TextInput;
+        // The open note, remade when the selection moves: its fields are
+        // handles of their own, bound straight to the fields and the preview.
+        let open = dynamic_element(move |cx| cx[nb.selected], move |cx, id| {
+            let note = cx.cells_of(notes, &id);
+            let preview = rx::text(move |cx| {
+                counts.bump(1);
+                let body = if cx[whole] { cx[note].body.clone() } else { cx[note.body].clone() };
+                if body.is_empty() { Text::from(M::Empty) } else { Text::data(body) }
+            });
+            rx::div().gap_3()
+                .child(TextInput::new(note.title).placeholder(M::Untitled).label(M::NoteTitle).id(Nb::Title))
+                .child(TextInput::new(note.body).placeholder(M::Empty).label(M::NoteBody).id(Nb::Body))
+                // One line scrolls sideways; wrapped, it fits the width.
+                .child(rx::div().id(Nb::Preview).min_w_0().p_3().rounded_md().bg(colors().muted).scroll_x()
+                    .style_with(move |cx, s| {
+                        let s = s.text_size(px(cx[nb.editor.size]));
+                        if cx[nb.editor.wrap] { s } else { s.text_no_wrap() }
+                    })
+                    .child(preview))
+        });
+        rx::div().p_4().gap_3().min_w_0().child(open)
+    }
+
+    #[component('b)]
+    fn status(self) {
+        let Self { nb, notes, whole, counts } = self;
+        use rx::components::StatusBar;
+        let sync = move |cx: &rx::Ctx<'b>| {
             counts.bump(3);
-            let body = if cx[whole] { &cx[note].body } else { &cx[note.body] };
-            Text::from(M::Words(body.split_whitespace().count()))
-        }).into()
-    });
-    let bar = rx::view(move |cx| {
-        let state = cx.derive(sync);
-        StatusBar::new().id(Nb::Status)
-            .left(words)
-            .child(rx::show(move |cx| cx[state].4).then(|_| rx::label(M::SpellOn).into()))
-            .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { Text::from(M::Offline) } else if s.0 > 0 { Text::from(M::Unsaved(s.0)) } else { Text::from(M::Saved(s.1)) } }))
-            .right(rx::text(move |cx| M::Checked(cx[state].2)))
-            
-    });
-    rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar).into()
-}
+            (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online), read!(cx, nb, whole, editor.spellcheck))
+        };
+        // The open note's words, through its entry.
+        let words = dynamic_element(move |cx| cx[nb.selected], move |cx, id| {
+            let note = cx.cells_of(notes, &id);
+            rx::text(move |cx| {
+                counts.bump(3);
+                let body = if cx[whole] { &cx[note].body } else { &cx[note.body] };
+                Text::from(M::Words(body.split_whitespace().count()))
+            })
+        });
+        let bar = rx::view(move |cx| {
+            let state = cx.derive(sync);
+            StatusBar::new().id(Nb::Status)
+                .left(words)
+                .child(rx::show(move |cx| cx[state].4).then_element(|_| rx::label(M::SpellOn)))
+                .right(rx::text(move |cx| { let s = cx[state]; if !s.3 { Text::from(M::Offline) } else if s.0 > 0 { Text::from(M::Unsaved(s.0)) } else { Text::from(M::Saved(s.1)) } }))
+                .right(rx::text(move |cx| M::Checked(cx[state].2)))
+        });
+        rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar)
+    }
 
-fn settings<'b>(nb: Cells<'b>) -> rx::View<'b> {
-    use rx::components::{Dialog, Slider, Switch};
-    Dialog::new(nb.view.settings).title(M::Settings).description(M::SettingsNote)
-        .content(move |_| rx::div().gap_4()
-            .child(Switch::new(nb.editor.spellcheck).label(M::Spellcheck))
-            .child(Switch::new(nb.sync.online).label(M::Online).id(Nb::Online))
-            .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::label(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).accessibility_label(M::TextSize)))
-            .into())
-        .into()
+    #[component('b)]
+    fn settings(self) {
+        let Self { nb, .. } = self;
+        use rx::components::{Dialog, Slider, Switch};
+        Dialog::new(nb.view.settings).title(M::Settings).description(M::SettingsNote)
+            .content_element(move |_| rx::div().gap_4()
+                .child(Switch::new(nb.editor.spellcheck).label(M::Spellcheck))
+                .child(Switch::new(nb.sync.online).label(M::Online).id(Nb::Online))
+                .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::label(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).accessibility_label(M::TextSize))))
+    }
 }
 
 /// The run counts, refreshed twice a second (reading counters is not a

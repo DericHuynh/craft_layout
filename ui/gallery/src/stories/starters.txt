@@ -198,7 +198,7 @@ AspectRatio::new(16.0 / 9.0).child(div().bg(rgb(0x15806f)))
 
 // Collapsible
 Collapsible::new(cx.input(false)).trigger_label(t("Details"))
-    .content(move |_| label(t("Order shipped")).into())
+    .content_element(move |_| label(t("Order shipped")))
 
 // ControlSizes
 use craft_ui::components::Size;

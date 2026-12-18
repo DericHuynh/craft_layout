@@ -78,7 +78,8 @@ fn title(n: u32) -> String {
 }
 
 /// The page on the new API (`craft_ui::rx`).
-pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, heading};
     let query = cx.input(String::new());
     // The rows the filter keeps, recomputed only when the query changes.
@@ -112,11 +113,11 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 )
                 .child(list),
         )
-        .into()
 }
 
 /// A sectioned, searchable list of teams.
-fn teams<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+fn teams(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{List, ListSection};
     let chosen = cx.input(Some(Team::Design));
@@ -132,11 +133,11 @@ fn teams<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(card_title(M::Teams, caption(rx::label(M::TeamsHint))))
         .child(rx::div().max_w(px(360.0)).child(list))
         .child(caption(rx::text(move |cx| match cx[chosen].clone() { Some(team) => Text::from(team), None => Text::from(M::NoneChosen) })))
-        .into()
 }
 
 /// A table of tickets: sortable columns, a selection, widths to drag.
-fn table<'b>() -> rx::View<'b> {
+#[component]
+fn table() {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Table, Tag};
     let status = |n: u32| match n % 4 { 0 => M::Done, 1 => M::Open, 2 => M::Review, _ => M::Backlog };
@@ -164,7 +165,8 @@ fn table<'b>() -> rx::View<'b> {
 }
 
 /// A file tree; file names are data, passed through a message.
-fn files<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+#[component]
+fn files(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Tree, TreeItem};
     let item = |name: &'static str| TreeItem::new(name, M::File(name.into()));
@@ -178,10 +180,10 @@ fn files<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     card()
         .child(card_title(M::Files, caption(rx::label(M::FilesHint))))
         .child(tree)
-        .into()
 }
 
-fn list_row<'b>(n: u32) -> rx::View<'b> {
+#[component]
+fn list_row(n: u32) {
     use crate::ui::rx::caption;
     use rx::components::Tag;
     // Every seventh ticket carries a description: rows differ in height.
@@ -207,5 +209,5 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
         );
     if n % 2 == 1 { row = row.bg(colors().list_even); }
     if detailed { row = row.child(caption(rx::label(M::Longer))); }
-    row.into()
+    row
 }

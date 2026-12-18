@@ -227,7 +227,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     rx::row().gap_1().items_center()
                         .child(if field { TextInput::new(note).label(M::NotesFor(k.clone())).w(px(80.0)).into_view() } else { Button::new(M::EditFor(k.clone())).ghost().compact().on_click(move |cx| cx[done] = true).into_view() })
                         .child(Button::new(M::DetailsFor(k.clone())).ghost().compact().on_click(move |cx| cx[done] = true))
-                        .child(rx::show(move |cx| cx[done]).then(|_| rx::div().text_xs().child(rx::label(M::DetailsShown)).into()))
+                        .child(rx::show(move |cx| cx[done]).then_element(|_| rx::div().text_xs().child(rx::label(M::DetailsShown))))
                         .into()
                 });
                 if field { tree = tree.tab_keys(); }
@@ -383,7 +383,7 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             page.into()
         }))
         .child(Dialog::new(open).title(M::DialogOptions)
-            .content(move |_| rx::div().role(Role::Region).aria_label(M::DialogChoices).child(Button::new(M::DoneStep).on_click(move |cx| cx[open] = false)).into()))
+            .content_element(move |_| rx::div().role(Role::Region).aria_label(M::DialogChoices).child(Button::new(M::DoneStep).on_click(move |cx| cx[open] = false))))
         .into();
     let code = cx.derive(move |cx| {
         let nav = if cx[only] { String::from("// only the main landmark") } else { format!("div().role(Role::Navigation).aria_label({:?})\n    .child(links)", cx[name]) };

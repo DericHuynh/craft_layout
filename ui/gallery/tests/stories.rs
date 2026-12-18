@@ -272,6 +272,7 @@ fn source_tab_exposes_the_compiled_example_for_the_open_story() {
     let h = app.harness();
     h.click(Story::Button).advance(400.0).click("#Ids::SourceTab").advance(300.0);
     let source = Story::Button.starter();
+    assert!(source.contains("#[component]\nfn app(cx: &mut Ui)"));
     assert!(source.contains("Button::new("));
     assert!(h.accessibility().iter().any(|n| n.read_only && n.value_text.as_deref() == Some(source)));
 }
