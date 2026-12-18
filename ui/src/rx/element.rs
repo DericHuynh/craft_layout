@@ -337,6 +337,7 @@ pub(crate) struct Semantics<'b> {
     /// Its value as text, for assistive technology.
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     pub(crate) controls: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
+    pub(crate) label_source: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
     /// Its description, following cells (`aria_description_with`).
     pub(crate) description_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
@@ -853,6 +854,12 @@ impl<'b> Element<'b> {
     /// element and itself): a field in a section named by the section's
     /// heading and its own label.
     pub fn aria_labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.semantics_part().declared.labelled_by = Some(crate::name::intern(&key)); self }
+    /// Uses the accessible name of the mounted, exposed node in `target`.
+    /// While that node is unavailable, the element keeps its own name.
+    pub fn aria_labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.semantics_part().label_source = Some(Box::new(move |cx| cx[target]));
+        self
+    }
     /// Its accessible name following cells: an element whose content
     /// stands for something that changes (a calendar's day as the month
     /// turns).

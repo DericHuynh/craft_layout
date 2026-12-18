@@ -539,6 +539,8 @@ pub struct Semantics {
     pub active_descendant: bool,
     /// The mounted element this control operates.
     pub(crate) controls: Option<crate::view::ElementRef>,
+    /// The mounted element that supplies this node's accessible name.
+    pub(crate) label_source: Option<crate::view::ElementRef>,
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
     /// The current item of its set (`aria-current="page"`,

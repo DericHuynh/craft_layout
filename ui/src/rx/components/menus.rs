@@ -13,6 +13,7 @@ enum Entry<'b> {
     Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>, radio: bool, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra },
     /// An item that opens a menu beside it.
     Submenu { label: crate::rx::Text, menu: PopupMenu<'b>, disabled: bool },
+    Section { title: crate::rx::Text, heading: bool, items: PopupMenu<'b> },
     Separator,
     Label(crate::rx::Text),
 }
@@ -21,7 +22,7 @@ enum Entry<'b> {
 pub struct PopupMenu<'b> {
     entries: Vec<Entry<'b>>,
     min_width: f32,
-    selection: Mode,
+    selection: Option<Mode>,
     close_on_select: Option<bool>,
     empty: Option<crate::rx::Text>,
     loading: Option<super::Rule<'b, bool>>,
@@ -30,12 +31,12 @@ pub struct PopupMenu<'b> {
 impl<'b> PopupMenu<'b> {
     /// An empty menu.
     pub fn new() -> Self {
-        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: Mode::None, close_on_select: None, empty: None, loading: None }
+        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, empty: None, loading: None }
     }
     /// How checked items behave as a selection. Single selection closes on
     /// a click or Enter. Multiple selection stays open on click and closes
     /// on Enter. Space keeps either selection menu open.
-    pub fn selection_mode(mut self, mode: Mode) -> Self { self.selection = mode; self }
+    pub fn selection_mode(mut self, mode: Mode) -> Self { self.selection = Some(mode); self }
     /// Overrides whether activation by pointer, Enter or Space closes the menu.
     /// An item may override this policy.
     pub fn close_on_select(mut self, close: bool) -> Self { self.close_on_select = Some(close); self }
@@ -63,6 +64,19 @@ impl<'b> PopupMenu<'b> {
     /// A submenu displayed as unavailable, which cannot be opened.
     pub fn disabled_submenu(mut self, label: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
         self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: true });
+        self
+    }
+    /// Groups items under a visible heading that gives the group its accessible name.
+    /// The section can override the menu's selection and dismissal policies.
+    pub fn section(self, title: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
+        self.add_section(title.into(), true, build(PopupMenu::new()))
+    }
+    /// Groups items under an accessible name without drawing a heading.
+    pub fn named_section(self, name: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
+        self.add_section(name.into(), false, build(PopupMenu::new()))
+    }
+    fn add_section(mut self, title: crate::rx::Text, heading: bool, items: PopupMenu<'b>) -> Self {
+        if !items.is_empty() { self.entries.push(Entry::Section { title, heading, items }); }
         self
     }
     /// An item shown but not clickable.
@@ -106,8 +120,44 @@ impl<'b> PopupMenu<'b> {
     /// The entries it shows: up to its last item, so the separators and
     /// headings of a trailing group that turned out empty are dropped.
     fn shown(&self) -> &[Entry<'b>] {
-        let end = self.entries.iter().rposition(|e| matches!(e, Entry::Item { .. } | Entry::Submenu { .. })).map_or(0, |at| at + 1);
+        let end = self.entries.iter().rposition(|e| matches!(e, Entry::Item { .. } | Entry::Submenu { .. } | Entry::Section { .. })).map_or(0, |at| at + 1);
         &self.entries[..end]
+    }
+    fn panel_rows<'m>(&'m self, parent: ItemPolicy, out: &mut Vec<PanelRow<'m, 'b>>) {
+        let policy = ItemPolicy {
+            selection: self.selection.unwrap_or(parent.selection),
+            close_on_select: self.close_on_select.or(parent.close_on_select),
+        };
+        for entry in self.shown() {
+            if let Entry::Section { title, heading, items } = entry {
+                out.push(PanelRow::Group(title, *heading));
+                items.panel_rows(policy, out);
+                out.push(PanelRow::EndGroup);
+            } else {
+                out.push(PanelRow::Entry(entry, policy));
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ItemPolicy {
+    selection: Mode,
+    close_on_select: Option<bool>,
+}
+
+enum PanelRow<'m, 'b> {
+    Group(&'m crate::rx::Text, bool),
+    Entry(&'m Entry<'b>, ItemPolicy),
+    EndGroup,
+}
+
+impl<'m, 'b> PanelRow<'m, 'b> {
+    fn item(&self) -> Option<(&'m Entry<'b>, ItemPolicy)> {
+        match self {
+            Self::Entry(entry @ (Entry::Item { .. } | Entry::Submenu { .. }), policy) => Some((entry, *policy)),
+            _ => None,
+        }
     }
 }
 
@@ -264,16 +314,18 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     use crate::looks::ListPart;
     let look = |part| kit::<crate::looks::List>(&part);
     let row_look = look(ListPart::MenuItem);
+    let mut rows = Vec::new();
+    menu.panel_rows(ItemPolicy { selection: Mode::None, close_on_select: None }, &mut rows);
+    let rows: &'c [PanelRow<'_, '_>] = cx.alloc(rows);
     // The panel's items, kept in its scope: whether each takes focus, and
     // its element.
-    let enabled: Vec<bool> = menu.shown().iter().filter_map(|e| match e {
-        Entry::Item { disabled, .. } => Some(!*disabled),
-        Entry::Submenu { disabled, .. } => Some(!*disabled),
+    let enabled: Vec<bool> = rows.iter().filter_map(PanelRow::item).filter_map(|(entry, _)| match entry {
+        Entry::Item { disabled, .. } | Entry::Submenu { disabled, .. } => Some(!*disabled),
         _ => None,
     }).collect();
     let enabled: &'c [bool] = cx.alloc(enabled);
     // Each item's words, as typing finds it.
-    let words: Vec<String> = menu.shown().iter().filter_map(|e| match e {
+    let words: Vec<String> = rows.iter().filter_map(PanelRow::item).filter_map(|(entry, _)| match entry {
         Entry::Item { label, .. } | Entry::Submenu { label, .. } => Some(label.words()),
         _ => None,
     }).collect();
@@ -297,12 +349,10 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let entry_at = cx.derive(move |cx| {
         let entrance = entrance.map_or(Entrance::Pointer, |kind| cx[kind]);
         if entrance == Entrance::Last { return last; }
-        if menu.selection == Mode::None { return None; }
-        let checked = menu.shown().iter().filter(|entry| matches!(entry, Entry::Item { .. } | Entry::Submenu { .. }))
-            .enumerate().filter_map(|(index, entry)| {
-                let Entry::Item { checked: Some(checked), .. } = entry else { return None; };
-                (enabled[index] && checked(crate::rx::outer(cx))).then_some(index)
-            });
+        let checked = rows.iter().filter_map(PanelRow::item).enumerate().filter_map(|(index, (entry, policy))| {
+            let Entry::Item { checked: Some(checked), .. } = entry else { return None; };
+            (policy.selection != Mode::None && enabled[index] && checked(crate::rx::outer(cx))).then_some(index)
+        });
         if entrance == Entrance::Pointer { checked.last() } else { checked.into_iter().next() }
     });
     // The way into a submenu and back out of it: Right and Left, the other
@@ -360,12 +410,35 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
         .p_1().min_h_0().flex_shrink_1().overflow_y_scroll()
         .aria_busy(move |cx| menu.is_loading(crate::rx::outer(cx)));
     if let Some(slot) = panel_ref { panel = panel.node_ref(slot); }
+    let mut groups = alloc::vec![panel];
     let mut index = 0;
-    for entry in menu.shown() {
+    for line in rows {
+        let (entry, policy) = match line {
+            PanelRow::Group(title, heading) => {
+                let group = div().role(Role::Group);
+                let group = if *heading {
+                    let source = cx.node_ref();
+                    group.aria_labelled_by_ref(source).child(div().role(Role::Text).node_ref(source)
+                        .look(&look(ListPart::Label)).child(title.element()))
+                } else {
+                    group.aria_label((*title).clone())
+                };
+                groups.push(group);
+                continue;
+            }
+            PanelRow::EndGroup => {
+                let group = groups.pop().expect("a menu section is open");
+                groups.last_mut().unwrap().children.push(group.into());
+                continue;
+            }
+            PanelRow::Entry(entry, policy) => (*entry, *policy),
+        };
+        let content = &mut groups.last_mut().unwrap().children;
         match entry {
             // A separator in a menu, as WAI-ARIA's: read as one, not chosen.
-            Entry::Separator => panel = panel.child(div().role(Role::Separator).look(&look(ListPart::Separator))),
-            Entry::Label(text) => panel = panel.child(div().look(&look(ListPart::Label)).child(text.element())),
+            Entry::Separator => content.push(div().role(Role::Separator).look(&look(ListPart::Separator)).into()),
+            Entry::Label(text) => content.push(div().look(&look(ListPart::Label)).child(text.element()).into()),
+            Entry::Section { .. } => unreachable!("sections are opened and closed as groups"),
             Entry::Item { label: text, on_click, disabled, checked, radio, action, extra } => {
                 let at = index;
                 index += 1;
@@ -395,14 +468,14 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 } else {
                     let activate = move |cx: &mut Ui<'c>, default_close| {
                         if let Some((name, _)) = action && !crate::rx::enabled(cx, *name) { return; }
-                        if extra.close_on_select.or(menu.close_on_select).unwrap_or(default_close) { close(cx.nested()); }
+                        if extra.close_on_select.or(policy.close_on_select).unwrap_or(default_close) { close(cx.nested()); }
                         if let Some(f) = on_click { crate::rx::enter(cx, this, |cx| f(cx)); }
                         if let Some((name, _)) = action { crate::rx::queue_action(*name); }
                     };
-                    let selectable = checked.is_some() && menu.selection != Mode::None;
+                    let selectable = checked.is_some() && policy.selection != Mode::None;
                     row = row.focusable().tab_stop(move |cx| cx[entry_at] == Some(at)).cursor_pointer().look(&row_look.interactions())
                         .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
-                        .on(crate::rx::Click, move |cx, _| activate(cx, !selectable || menu.selection != Mode::Multiple))
+                        .on(crate::rx::Click, move |cx, _| activate(cx, !selectable || policy.selection != Mode::Multiple))
                         .on(crate::rx::KeyDown, move |cx, e| {
                             let space = e.is(crate::events::Key::Space) || e.is(crate::events::Key::Char(' '));
                             if e.is(crate::events::Key::Enter) || space {
@@ -429,7 +502,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     row = row.aria_label(text.clone()).child(div().child(Kbd::new(crate::rx::Text::data(keys.symbols()))).ml_4());
                 }
                 if let Some(name) = &extra.name { row = row.aria_label(name.clone()); }
-                panel = panel.child(row);
+                content.push(row.into());
             }
             Entry::Submenu { label: text, menu: sub, disabled } => {
                 let at = index;
@@ -441,7 +514,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 row.style.refine(&row_look.base);
                 if *disabled {
                     row.style.refine(&row_look.disabled);
-                    panel = panel.child(row.state(State::Disabled, |_| true).expanded(|_| false));
+                    content.push(row.state(State::Disabled, |_| true).expanded(|_| false).into());
                     continue;
                 }
                 let sub_open = cx.input(false);
@@ -478,10 +551,11 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
                     crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within() }), None, None, Some(sub_ref.within())))
                 }));
-                panel = panel.child(row);
+                content.push(row.into());
             }
         }
     }
+    let mut panel = groups.pop().expect("the outer menu panel");
     if menu.loading.is_some() {
         panel = panel.child(crate::rx::show(move |cx| menu.is_loading(crate::rx::outer(cx))).then(move |_| {
             div().role(Role::MenuItem).disabled(|_| true).look(&look(ListPart::Label)).child(crate::rx::label(crate::strings::KitMessage::LoadingMore)).into()

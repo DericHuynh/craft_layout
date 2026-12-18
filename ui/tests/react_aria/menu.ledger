@@ -2,7 +2,7 @@ menu/useMenu.test.tsx::useMenuTrigger > calls an onAction passed directly to use
 menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-posinset (1-based) for virtualized menu items	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
 menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-setsize for virtualized menu items	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
 menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets global aria-posinset across sections	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
-menu/useMenu.test.tsx::useMenuItem with isVirtualized > labels a section group via aria-label when the section has no heading	gap	untested: an untitled menu section is a group named by an explicit label
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > labels a section group via aria-label when the section has no heading	ported	gallery/tests/cases/actions.rs::visible_and_explicit_section_names_are_exposed_in_their_menu
 menu/useMenuTrigger.test.js::useMenuTrigger > should return default props for menu and menu trigger	ported	gallery/tests/cases/actions.rs::the_trigger_says_it_opens_a_menu
 menu/useMenuTrigger.test.js::useMenuTrigger > should return proper aria props for menu and menu trigger if menu is open	ported	gallery/tests/cases/actions.rs::popup_relationships_follow_mount_and_unmount
 menu/useMenuTrigger.test.js::useMenuTrigger > returns the proper aria-haspopup based on the menu's type	ported	gallery/tests/cases/inputs.rs::the_trigger_says_it_opens_a_listbox
@@ -48,12 +48,12 @@ rac/Menu.test.tsx::Menu > should not show hover state when item is not interacti
 rac/Menu.test.tsx::Menu > should support slots	n/a	slots
 rac/Menu.test.tsx::Menu > should support separators	ported	gallery/tests/cases/actions.rs::separators_are_exposed
 rac/Menu.test.tsx::Menu > should support separators with custom class names	n/a	class names
-rac/Menu.test.tsx::Menu > should support sections	gap	untested: menu sections are exposed as groups named by their headers
+rac/Menu.test.tsx::Menu > should support sections	ported	gallery/tests/cases/actions.rs::visible_and_explicit_section_names_are_exposed_in_their_menu
 rac/Menu.test.tsx::Menu > should support dynamic collections	n/a	React dynamic collections
 rac/Menu.test.tsx::Menu > should support focus ring	ported	gallery/tests/cases/actions.rs::keyboard_navigation_wraps_with_a_visible_focus_ring
 rac/Menu.test.tsx::Menu > should support press state	n/a	press render-state data attribute
 rac/Menu.test.tsx::Menu > should support selection state	ported	gallery/tests/cases/actions.rs::checked_and_radio_items
-rac/Menu.test.tsx::Menu > should support section-level selection	gap	missing: per-section selection in a menu (a radio group and a checkbox group in one menu)
+rac/Menu.test.tsx::Menu > should support section-level selection	ported	gallery/tests/cases/actions.rs::each_section_keeps_its_own_selection_while_arrows_cross_sections
 rac/Menu.test.tsx::Menu > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a menu's selection, with an option not to
 rac/Menu.test.tsx::Menu > should support disabled state	ported	tests/kit.rs::checked_items_report_their_state
 rac/Menu.test.tsx::Menu > should support isDisabled prop on items	ported	tests/kit.rs::checked_items_report_their_state
@@ -66,7 +66,7 @@ rac/Menu.test.tsx::Menu > should support onScroll	n/a	DOM scroll event
 rac/Menu.test.tsx::Menu > should support empty state	ported	gallery/tests/cases/actions.rs::empty_and_loading_menus_expose_the_correct_status
 rac/Menu.test.tsx::Menu > should not close the menu when shouldCloseOnSelect is false	ported	gallery/tests/cases/actions.rs::activation_respects_menu_and_item_dismissal_options
 rac/Menu.test.tsx::Menu > should not close individual menu item when shouldCloseOnSelect=false	ported	gallery/tests/cases/actions.rs::activation_respects_menu_and_item_dismissal_options
-rac/Menu.test.tsx::Menu > should not close menu items within a section when shouldCloseOnSelect=false	gap	missing: menu items that keep the menu open when chosen (per menu, item or section)
+rac/Menu.test.tsx::Menu > should not close menu items within a section when shouldCloseOnSelect=false	ported	gallery/tests/cases/actions.rs::a_keep_open_section_leaves_other_items_dismissible
 rac/Menu.test.tsx::Menu > supports links > %s [each] > with selectionMode = %s	gap	missing: menu items that are links, in every selection mode
 rac/Menu.test.tsx::Menu > Submenus > should support a submenu trigger	ported	tests/feedback_layout.rs::row36_a_long_submenu_at_the_bottom_right_corner_stays_usable
 rac/Menu.test.tsx::Menu > Submenus > should support nested submenu triggers	ported	gallery/tests/cases/actions.rs::opening_nested_submenus_preserves_their_focus_chain
@@ -74,7 +74,7 @@ rac/Menu.test.tsx::Menu > Submenus > should close all submenus if interacting ou
 rac/Menu.test.tsx::Menu > Submenus > should restore focus to menu trigger if submenu is closed with Escape key	ported	gallery/tests/cases/actions.rs::escape_closes_the_submenu_alone
 rac/Menu.test.tsx::Menu > Submenus > should restore focus to nested submenu trigger if nested submenu is closed with Escape key	ported	gallery/tests/cases/actions.rs::opening_nested_submenus_preserves_their_focus_chain
 rac/Menu.test.tsx::Menu > Submenus > should not close the menu when clicking on a element within the submenu tree	ported	gallery/tests/cases/actions.rs::clicking_a_nested_trigger_keeps_the_menu_tree_open_until_an_action_is_chosen
-rac/Menu.test.tsx::Menu > Submenus > should support sections	gap	untested: submenus with sections expose their groups
+rac/Menu.test.tsx::Menu > Submenus > should support sections	ported	gallery/tests/cases/actions.rs::visible_and_explicit_section_names_are_exposed_in_their_menu
 rac/Menu.test.tsx::Menu > Subdialog > should contain focus for subdialogs	gap	missing: a menu item that opens a dialog (subdialog) which contains focus
 rac/Menu.test.tsx::Menu > Subdialog > should support nested subdialogs	gap	missing: nested subdialogs from menu items
 rac/Menu.test.tsx::Menu > Subdialog > should close all subdialogs if interacting outside the root menu	gap	missing: a press outside the root menu closes every subdialog

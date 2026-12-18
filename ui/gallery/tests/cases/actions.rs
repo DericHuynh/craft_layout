@@ -820,6 +820,52 @@ mod menu {
     use super::*;
 
     #[test]
+    fn visible_and_explicit_section_names_are_exposed_in_their_menu() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Sections", "Use menu sections"),
+            s("click:#Arg::Submenu", "Include a submenu with its own section"),
+            s("click:@File", "Read the named groups and their items").check(C::aria_tree(
+                "- menu \"File\":\n  - group \"Preferences\":\n    - menuitemcheckbox \"Word wrap\"\n  - group \"Order\":\n    - menuitemradio \"Name\" [checked]\n  - group \"File actions\":\n    - menuitem \"Rename\"",
+            )).check(C::labelled_by("Preferences", "text", "Preferences")).check(C::labelled_by("Order", "text", "Order"))
+                .check(C::no_aria("text: File actions")),
+            s("hover:@Sort by", "Read the group inside the submenu").check(C::aria_tree(
+                "- menu \"File\":\n  - group \"Order\":\n    - menuitem \"Sort by\":\n      - menu \"Sort by\":\n        - group \"Directions\":\n          - menuitem \"Ascending\"\n          - menuitem \"Descending\"",
+            )).check(C::labelled_by("Directions", "text", "Directions")),
+        ]);
+    }
+
+    #[test]
+    fn each_section_keeps_its_own_selection_while_arrows_cross_sections() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Sections", "Use a menu with independent selection groups"),
+            s("click:@File", "Open with Name selected in the single-choice group")
+                .check(C::checked("Name", true)).check(C::checked("Date", false))
+                .check(C::checked("Word wrap", false)).check(C::checked("Only unread", false)),
+            s("click:@Word wrap", "Toggle the first checkbox and keep the menu open").check(C::checked("Word wrap", true))
+                .check(C::checked("Name", true)).check(C::expanded("File", true)),
+            s("key:Down", "Move to the second checkbox").check(C::active("Only unread")),
+            s("key:Space", "Toggle the second checkbox independently").check(C::checked("Word wrap", true))
+                .check(C::checked("Only unread", true)).check(C::checked("Name", true)),
+            s("key:Down", "Move from the checkbox group to the radio group").check(C::active("Name")),
+            s("key:Down", "Move to Date").check(C::active("Date")),
+            s("key:Space", "Choose Date without changing the other group").check(C::checked("Name", false))
+                .check(C::checked("Date", true)).check(C::checked("Word wrap", true)).check(C::checked("Only unread", true)),
+            s("key:Down", "Arrows continue into the next section").check(C::active("Rename")),
+        ]);
+    }
+
+    #[test]
+    fn a_keep_open_section_leaves_other_items_dismissible() {
+        play(Story::Menu, vec![
+            s("click:#Arg::Sections", "Give the File actions group its own dismissal policy"),
+            s("click:@File", "Open the menu"),
+            s("click:@Rename", "Activate Rename and keep the menu open").check(C::text("#Ids::Subject", "Chosen: Rename")).check(C::expanded("File", true)),
+            s("click:@Duplicate", "Duplicate also stays open inside the same group").check(C::expanded("File", true)),
+            s("click:@Delete", "Delete outside the group closes normally").check(C::text("#Ids::Subject", "Chosen: Delete")).check(C::expanded("File", false)),
+        ]);
+    }
+
+    #[test]
     fn a_disabled_trigger_refuses_a_press_and_is_skipped_by_tab() {
         play(Story::Menu, vec![
             s("click:#Arg::SecondMenu", "Show neighboring controls"),

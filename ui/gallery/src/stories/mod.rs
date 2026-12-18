@@ -316,6 +316,8 @@ pub enum StoryMsg {
     #[text("No actions available")] NoMenuItems,
     #[text("Size")] MenuOrderSize,
     #[text("Order")] MenuOrder,
+    #[text("File actions")] MenuFileActions,
+    #[text("Directions")] MenuSortDirections,
     #[text("Ascending")] MenuAscending,
     #[text("Descending")] MenuDescending,
     #[text("Close the menu")] MenuClose,

@@ -242,13 +242,14 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<M>);
     let wrap = cx.input(false);
     let by_date = cx.input(false);
+    let sections = cx.input(false);
     let (disabled, nested, skip, second, empty, loading) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (selection, closing) = (cx.input(0u8), cx.input(0u8));
     let radio = cx.input(None::<usize>);
     let checks = cx.input([false; 3]);
-    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl], cx[nested], cx[skip], cx[empty], cx[selection], cx[closing]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl], cx[nested], cx[skip], cx[empty], cx[selection], cx[closing], cx[sections]);
     let menus = rx::row().gap_3().items_start()
-        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl, nested, skip, empty, selection, closing)| {
+        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections)| {
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
                 let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
@@ -260,6 +261,24 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .menu(move |menu| {
                     let mut menu = menu.loading(move |cx| cx[loading]);
                     if empty { return menu.empty(M::NoMenuItems); }
+                    if sections {
+                        return menu.section(M::Preferences, |group| group.selection_mode(Mode::Multiple)
+                                .check_item(M::WordWrap, move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])
+                                .check_item(M::OnlyUnread, move |cx| cx[checks][0], move |cx| cx[checks][0] = !cx[checks][0]))
+                            .section(M::MenuOrder, |group| {
+                                let group = sort_options(group.selection_mode(Mode::Single), by_date.within(), false);
+                                if submenu {
+                                    group.submenu(M::SortBy, |sub| sub.section(M::MenuSortDirections, |part| {
+                                        part.item(M::MenuAscending, |_| {}).item(M::MenuDescending, |_| {})
+                                    }))
+                                } else {
+                                    group
+                                }
+                            })
+                            .named_section(M::MenuFileActions, |group| group.close_on_select(false)
+                                .entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy)))
+                            .separator().entry(delete);
+                    }
                     if selection > 0 {
                         menu = menu.selection_mode(if selection == 1 { Mode::Single } else { Mode::Multiple });
                         for (i, text) in [M::SortName, M::SortDate, M::MenuOrderSize].into_iter().enumerate() {
@@ -307,6 +326,10 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[empty] {
             return super::directed_code(cx[rtl], format!("{trigger}\n        .empty(\"No actions available\"))"));
         }
+        if cx[sections] {
+            let submenu = if cx[submenu] { "\n            .submenu(\"Sort by\", |menu| menu.section(\"Directions\", |group| group.item(\"Ascending\", |_| {})))" } else { "" };
+            return super::directed_code(cx[rtl], format!("{trigger}\n        .section(\"Preferences\", |group| group.selection_mode(Mode::Multiple)\n            .check_item(\"Word wrap\", |cx| cx[wrap], |cx| ..))\n        .section(\"Order\", |group| group.selection_mode(Mode::Single)\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| ..){submenu})\n        .named_section(\"File actions\", |group| group.close_on_select(false)\n            .item(\"Rename\", |cx| ..)))"));
+        }
         if cx[selection] != 0 {
             let (mode, method) = if cx[selection] == 1 { ("Single", "radio_item") } else { ("Multiple", "check_item") };
             return super::directed_code(cx[rtl], format!(
@@ -330,6 +353,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
         bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),
+        bool_arg(sections, Arg::Sections),
         bool_arg(second, Arg::SecondMenu), bool_arg(empty, Arg::Empty), bool_arg(loading, Arg::Loading),
         choice(selection, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
         choice(closing, Arg::Closing, &[M::MenuClose, M::MenuKeepOpen, M::MenuKeepRenameOpen]),

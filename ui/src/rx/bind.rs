@@ -44,6 +44,7 @@ pub(super) struct Families {
     pub(super) label: Family<super::Text, El>,
     pub(super) value_text: Family<super::Text, El>,
     pub(super) controls: Family<Option<crate::view::ElementRef>, El>,
+    pub(super) label_source: Family<Option<crate::view::ElementRef>, El>,
     pub(super) description: Family<super::Text, El>,
     pub(super) value: Family<Option<[f32; 3]>, El>,
     pub(super) set_position: Family<Option<(usize, usize)>, El>,
@@ -158,6 +159,7 @@ pub(super) fn install(root: &mut Ctx<'static>) {
             graph::set(at.to, graph::Attr::Label(ElementText::Owned(text.clone().into_words()), key));
         }, around),
         controls: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::Controls(*target)), around),
+        label_source: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::LabelSource(*target)), around),
         value_text: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))), around),
         description: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::Description(ElementText::Owned(text.clone().into_words()))), around),
         value: root.bindings_around(|_, at, v: &Option<[f32; 3]>| graph::set(at.to, graph::Attr::Value(*v)), around),

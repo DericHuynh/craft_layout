@@ -97,6 +97,8 @@ pub enum Check {
     Popup(&'static str, &'static str),
     /// A control points at the exposed target of the given role and name.
     Controls(&'static str, &'static str, &'static str),
+    /// A node has an accessible naming relationship to the given node.
+    LabelledBy(&'static str, &'static str, &'static str),
     /// Where the control named the first stands in a tree or a grid says
     /// the second: `row 2 of 5`, `column 3`, `sorted ascending`, `level 2`
     /// (as [`Structure`](crate::a11y::Structure) writes it).
@@ -200,6 +202,8 @@ impl Check {
     pub const fn popup(name: &'static str, kind: &'static str) -> Check { Check::Popup(name, kind) }
     /// Check the actual aria-controls relationship, resolving the target id.
     pub const fn controls(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::Controls(name, role, target) }
+    /// Check the exposed target of an aria-labelledby relationship.
+    pub const fn labelled_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::LabelledBy(name, role, target) }
     /// Where the control named `name` stands in a tree or a grid says
     /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
     pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
@@ -384,6 +388,12 @@ impl Check {
                     None => Err(alloc::format!("no mark {mark:?}: readonly, invalid or required")),
                 }
             }
+            Check::LabelledBy(name, role, target) => {
+                let nodes = harness.accessibility();
+                if nodes.iter().any(|n| n.name == name && n.labelled_by.is_some_and(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))) {
+                    Ok(())
+                } else { Err(alloc::format!("{name:?} is not labelled by {role} {target:?}")) }
+            }
             Check::Opened(want) => {
                 harness.enter_window();
                 let all = crate::platform::open_requests();
@@ -428,6 +438,7 @@ impl core::fmt::Display for Check {
             Check::Announced(text) => write!(f, "{text:?} is announced"),
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
             Check::Controls(name, role, target) => write!(f, "{name} controls {role} {target}"),
+            Check::LabelledBy(name, role, target) => write!(f, "{name} is labelled by {role} {target}"),
             Check::Structure(name, part) => write!(f, "{name} says {part}"),
             Check::State(target, state, on) => {
                 let what = match state { crate::a11y::State::Hover => "hovered", crate::a11y::State::Pressed => "pressed", crate::a11y::State::FocusVisible => "showing a focus ring", crate::a11y::State::FocusWithin => "holding focus", _ => "in its state" };
