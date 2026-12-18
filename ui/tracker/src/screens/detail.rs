@@ -53,7 +53,7 @@ impl<'b> Store<'b> {
             .child(label(Text::untranslated("Comments")).font_semibold())
             .child(for_each(move |cx| 0..cx[entry].comments.len()).key(|i| *i).row(move |Row { cx, item, .. }| {
                 let at = cx[item];
-                comment_row(cx, self.within(), entry, at)
+                comment_row(cx, self, entry, at)
             }))
             .child(row().gap_2()
                 .child(column().child(TextInput::new(draft).placeholder(Text::untranslated("Add a comment")).id(Ids::CommentDraft).on_submit(move |cx| add_comment(cx, self, entry, draft))).flex_1())

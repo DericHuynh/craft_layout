@@ -69,7 +69,7 @@ impl<'b> Store<'b> {
                     let me = self.me;
                     for id in &ids { if let Some(i) = cx.get_mut(self.issues, id) { i.assignee = Some(me); } }
                 })))
-            .child(column().gap_1().child(for_each_in(shown).row(move |EntryRow { cx, item, .. }| issue_row(cx, self.within(), item, picked.within()))))
+            .child(column().gap_1().child(for_each_in(shown).row(move |EntryRow { cx, item, .. }| issue_row(cx, self, item, picked))))
     }
 }
 

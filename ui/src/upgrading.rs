@@ -111,8 +111,8 @@
 //!
 //! ## One context: no `.ctx()` or `.cx()`
 //!
-//! `Ui` is its scope's context (it derefs to `Scoped`, which derefs to the
-//! root's `Ctx`), so reads, writes and the engine's operations go through
+//! `Ui` dereferences directly to its scope's `Ctx`, so reads, writes and
+//! the engine's operations go through
 //! it directly, and a `&mut Ui` is a `&Ctx` or a `&mut Ctx` where one is
 //! asked for:
 //!
