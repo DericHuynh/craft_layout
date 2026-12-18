@@ -75,7 +75,8 @@ pub fn app(data: Data) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
     move |cx| main_window(cx, data)
 }
 
-fn main_window<'b>(cx: &mut Ui<'b>, data: Data) -> View<'b> {
+#[component]
+fn main_window(cx: &mut Ui, data: Data) {
     let store = Store::new(cx, &data);
     let toasts = Toasts::new(cx);
     let creating = cx.input(false);
@@ -83,16 +84,15 @@ fn main_window<'b>(cx: &mut Ui<'b>, data: Data) -> View<'b> {
         .w_full()
         .h_full()
         .bg(ColorToken::Background)
-        .child(ui::sidebar(cx, store))
+        .child(store.sidebar(cx))
         .child(column()
-                .child(ui::topbar(store, creating))
-                .child(screens::content(store, toasts, data).flex_1()).flex_1(),)
-        .child(screens::new_issue::dialog(store, creating, toasts))
+                .child(store.topbar(creating))
+                .child(store.content(toasts, data).flex_1()).flex_1(),)
+        .child(store.new_issue(cx, creating, toasts))
         .child(toaster(toasts))
         .on(Command::GoDashboard, move |cx, _| go(cx, store, Route::Dashboard))
         .on(Command::GoIssues, move |cx, _| go(cx, store, Route::Issues))
         .on(Command::GoBoard, move |cx, _| go(cx, store, Route::Board))
         .on(Command::NewIssue, move |cx, _| cx[creating] = true)
         .on(Command::Back, move |cx, _| model::back(cx, store))
-        .into()
 }

@@ -59,7 +59,7 @@ pub struct Issue {
 }
 
 /// Where the app is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Route { Dashboard, Issues, Issue(u32), Board, Projects, Settings }
 
 /// The app's records, shared by every window: made once, cloned into each
@@ -82,21 +82,22 @@ impl Data {
 
 /// A window's state: its views of the shared records and its own cells,
 /// created once at its root and handed to every screen.
+#[derive(Clone, Copy, Scoped)]
 pub struct Store<'b> {
-    pub people: &'b Keyed<'static, u32, Person>,
-    pub projects: &'b Keyed<'static, u32, Project>,
-    pub issues: &'b Keyed<'static, u32, Issue>,
-    pub route: &'b Input<'static, Route>,
+    pub people: Keyed<'b, u32, Person>,
+    pub projects: Keyed<'b, u32, Project>,
+    pub issues: Keyed<'b, u32, Issue>,
+    pub route: Input<'b, Route>,
     /// Routes visited, for Back.
-    pub history: &'b Input<'static, Vec<Route>>,
+    pub history: Input<'b, Vec<Route>>,
     /// Who is using the app.
     pub me: u32,
-    pub clock: &'b Input<'static, u32>,
+    pub clock: Input<'b, u32>,
 }
 
 impl<'b> Store<'b> {
-    pub fn new(cx: &mut Ui<'b>, data: &Data) -> &'b Store<'b> {
-        let store = Store {
+    pub fn new(cx: &mut Ui<'b>, data: &Data) -> Self {
+        Self {
             people: cx.shared(&data.people),
             projects: cx.shared(&data.projects),
             issues: cx.shared(&data.issues),
@@ -104,13 +105,12 @@ impl<'b> Store<'b> {
             history: cx.input(Vec::new()),
             me: 1,
             clock: cx.input(10_000),
-        };
-        cx.alloc(store)
+        }
     }
 }
 
 /// Go to `route`, remembering where we were.
-pub fn go(cx: &mut Ui<'_>, store: &Store<'_>, route: Route) {
+pub fn go<'c, 'b: 'c>(cx: &mut Ui<'c>, store: Store<'b>, route: Route) {
     let here = cx[store.route];
     if here == route { return; }
     cx[store.history].push(here);
@@ -118,12 +118,12 @@ pub fn go(cx: &mut Ui<'_>, store: &Store<'_>, route: Route) {
 }
 
 /// Back to the previous route.
-pub fn back(cx: &mut Ui<'_>, store: &Store<'_>) {
+pub fn back<'c, 'b: 'c>(cx: &mut Ui<'c>, store: Store<'b>) {
     if let Some(previous) = cx[store.history].pop() { cx[store.route] = previous; }
 }
 
 /// The next free key of a collection.
-pub fn next_key<V: 'static>(cx: &Ctx, keyed: &Keyed<'static, u32, V>) -> u32 {
+pub fn next_key<'c, 'b: 'c, V: 'static>(cx: &Ctx<'c>, keyed: Keyed<'b, u32, V>) -> u32 {
     cx.keys(keyed).last().map_or(1, |k| k + 1)
 }
 
