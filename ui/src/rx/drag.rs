@@ -894,7 +894,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// The indicator of target `t`: a line between rows, or a ring around
     /// a row or the collection; it takes focus while a keyboard drag is on
     /// it, named as React Aria names it.
-    #[crate::component]
+    #[crate::view]
     fn indicator<'c>(&'b self, cx: &mut Ui<'c>, t: DropTarget<K>) where 'b: 'c {
         use crate::view::arrange::{ItemBuilder, OverlayItem};
         let zone = self;

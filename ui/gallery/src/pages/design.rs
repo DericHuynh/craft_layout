@@ -257,7 +257,7 @@ fn starter<'b>(cx: &mut rx::Ctx<'b>, shapes: Shapes<'b>) -> Doc {
     Doc { roots: alloc::vec![1, 5, 6], selected: 0, hovered: 0, next: 7, prefs: Prefs { snap: true, outlines: false } }
 }
 
-#[component]
+#[view]
 pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     use crate::ui::rx::{caption, card, card_title, heading};
     let shapes: Shapes<'b> = cx.keyed();
@@ -400,7 +400,7 @@ fn duplicate<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, id: u32) {
 
 // ---------------------------------------------------------------- toolbar
 
-#[component]
+#[view]
 fn toolbar<'b>(env: &'b Env<'b>) {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     let mut bar = Toolbar::new().label(M::AppTitle);
@@ -431,7 +431,7 @@ fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 }
 
 /// The shapes `list` names, each in a scope of its own.
-#[component('c)]
+#[view('c)]
 fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) {
     for_each(move |cx| list(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
@@ -475,7 +475,7 @@ fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shap
 /// entry's cells and (for a frame) its children's scopes. Each part of its
 /// style is a rule of its own: a drag runs its place, a new fill its paint,
 /// a new selection its ring.
-#[component]
+#[view]
 fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
     let s = cx.cells_of(env.shapes, &id);
     // Read once, outside any rule: a shape's kind never changes.
@@ -547,7 +547,7 @@ fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 
 /// A row per shape `list` names, children indented under their frame,
 /// each row a scope of its own.
-#[component('c)]
+#[view('c)]
 fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) {
     for_each(move |cx| list(cx).into_iter().rev().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
@@ -555,7 +555,7 @@ fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx<'
     })
 }
 
-#[component]
+#[view]
 fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: u32) {
     use rx::components::Button;
     let s = cx.cells_of(env.shapes, &id);
@@ -608,7 +608,7 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
         .child(panel)
 }
 
-#[component]
+#[view]
 fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) {
     use rx::components::{Slider, Switch};
     use rx::components::TextInput;

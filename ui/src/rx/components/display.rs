@@ -83,7 +83,7 @@ impl<'b> From<Kbd> for View<'b> {
     }
 }
 
-#[crate::component]
+#[crate::view]
 fn kbd<'b>(k: Kbd, from_scope: Option<Size>) {
     let size = k.size.or(from_scope);
     // At a size, each cap is that size's height (a cap's own text stays small).
@@ -189,7 +189,7 @@ impl<'b> From<Tag> for View<'b> {
     }
 }
 
-#[crate::component]
+#[crate::view]
 fn tag<'b>(t: Tag, from_scope: Option<Size>) {
     let size = t.size.or(from_scope);
     let options = crate::looks::TagOptions { variant: t.variant, size: size.unwrap_or(Size::Medium), outline: t.outline, rounded_full: t.rounded_full };
@@ -695,14 +695,14 @@ impl<'b> From<Avatar> for View<'b> {
 /// `element` with a tooltip: `tip` in a bubble above it, shown a moment
 /// after the pointer enters it (or at once when the keyboard focuses it)
 /// and hidden when the pointer leaves both, after the kit's `.tooltip(..)`.
-#[crate::component]
+#[crate::view]
 pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) {
     Tooltip::new(tip).on(element)
 }
 
 /// [`with_tooltip`], shown only while `when` holds (a collapsed sidebar's
 /// items, whose labels are hidden).
-#[crate::component]
+#[crate::view]
 pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
     tooltip_view(element, Tooltip::new(tip), when)
 }
@@ -726,7 +726,7 @@ impl Tooltip {
     /// less: it goes at once).
     pub fn close_delay(mut self, ms: f64) -> Self { self.close_delay = ms; self }
     /// `element` with this tooltip.
-    #[crate::component]
+    #[crate::view]
     pub fn on<'b>(self, element: Element<'b>) { tooltip_view(element, self, |_| true) }
 }
 
@@ -738,7 +738,7 @@ crate::local::window_local! {
     static TOOLTIPS: core::cell::Cell<(usize, f64)> = const { core::cell::Cell::new((0, f64::NEG_INFINITY)) };
 }
 
-#[crate::component]
+#[crate::view]
 fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
     let Tooltip { tip, delay, close_delay } = t;
     crate::rx::view(move |cx| {

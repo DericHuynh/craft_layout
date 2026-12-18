@@ -21,7 +21,7 @@ pub fn view<'b, V: IntoView<'b>>(component: impl FnOnce(&mut Ui<'b>) -> V + 'b) 
 ///
 /// ```
 /// use craft_ui::prelude::*;
-/// #[component]
+/// #[view]
 /// fn panel(cx: &mut Ui) {
 ///     let page = cx.input(1u32);
 ///     dynamic_element(move |cx| cx[page], |_, n| label(Text::data(n.to_string())))
@@ -906,23 +906,6 @@ impl<C: Branch> Styled for Show<'_, C> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b> Show<'b, bool> {
-    /// Like [`then`](Self::then), passing component state narrowed to the
-    /// visible branch's scope. The original state survives a hide and show.
-    pub fn then_with<S: Scoped + Copy + 'b>(self, state: S,
-        build: impl for<'c> Fn(&mut Sub<'c, 'b>, S::Scoped<'c>) -> View<'c> + 'b,
-    ) -> Self {
-        self.then(move |row| build(row.cx, state.within()))
-    }
-
-    /// Like [`otherwise`](Self::otherwise), with scoped component state.
-    pub fn otherwise_with<S: Scoped + Copy + 'b>(self, state: S,
-        build: impl for<'c> Fn(&mut Sub<'c, 'b>, S::Scoped<'c>) -> View<'c> + 'b,
-    ) -> Self {
-        self.otherwise(move |row| build(row.cx, state.within()))
-    }
-}
-
 impl<'b, C: Branch> Show<'b, C> {
     /// A branch returning an element directly, e.g. `.then_element(|_| row())`.
     pub fn then_element(self, build: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, C::Then>) -> Element<'c> + 'b) -> Self {
@@ -959,6 +942,3 @@ impl<'b, C: Branch> From<Show<'b, C>> for View<'b> {
         if style.is_empty() { branch } else { branch.styled_tops(&style) }
     }
 }
-
-impl<'b, C: Branch> IntoView<'b> for Show<'b, C> { fn into_view(self) -> View<'b> { self.into() } }
-

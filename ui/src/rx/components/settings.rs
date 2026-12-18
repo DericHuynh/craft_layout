@@ -262,7 +262,6 @@ impl<'b> From<Settings<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for Settings<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] Settings<'b> => id: id; label: name }

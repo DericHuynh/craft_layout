@@ -1,7 +1,7 @@
 //! Markdown shown as text: headings, paragraphs, lists, quotes, code,
 //! tables and links, after the kit's `Markdown`.
 
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
 use crate::a11y::Role;
 use crate::markdown::{Alert, Align, Block, Inline, Item, Point, Selection};
 use crate::rx::{span, Span, Text};
@@ -527,7 +527,6 @@ impl<'b> From<Markdown<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for Markdown<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] Markdown<'b> => id: id; label: name }

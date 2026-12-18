@@ -178,7 +178,6 @@ impl<'b> From<Carousel<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for Carousel<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] Carousel<'b> => id: id; label: name }

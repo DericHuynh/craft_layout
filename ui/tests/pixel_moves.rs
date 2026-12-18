@@ -65,7 +65,7 @@ impl NamedAction for Act {
     fn label(&self) -> Text { Text::data(match self { Act::Next => "Next message", Act::ToggleUnread => "Unread only" }) }
 }
 
-#[component]
+#[view]
 fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) {
     let msgs = cx.shared(store);
     let unread_only = cx.input(false);

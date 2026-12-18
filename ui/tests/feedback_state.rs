@@ -35,7 +35,7 @@ fn row17_mute_and_its_indicator_without_an_event_type() {
 }
 
 /// A row component: what it shows, and what its button does, both given.
-#[component]
+#[view]
 fn task_row<'b>(id: u32, title: &str, action: &'static str, act: impl Fn(&mut Ui<'b>) + 'b, key: Ids) {
     rx::row().id(Ids::Row(id)).gap_2().child(label(Text::data(title))).child(Button::new(Text::data(action)).id(key).on_click(act))
 }
@@ -252,7 +252,7 @@ impl env::EnvKey for Shared { type Value = Option<Answer>; fn default() -> Optio
 /// the cell is provided once at the top, and nothing between passes it.
 #[test]
 fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
-    #[component]
+    #[view]
     fn keypad(depth: u32) {
         if depth > 0 { return column().p(px(2.0)).child(keypad(depth - 1)); }
         view(|cx| {

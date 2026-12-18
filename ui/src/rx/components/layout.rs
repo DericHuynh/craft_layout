@@ -143,7 +143,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
     fn from(bar: TabBar<'b, V>) -> View<'b> { crate::rx::view(move |cx| tab_bar(cx, bar)) }
 }
 
-#[crate::component]
+#[crate::view]
 fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) {
     use crate::a11y::Orientation;
     use crate::looks::{TabPart, TabsOptions};
@@ -521,7 +521,7 @@ impl<'b> From<Pagination<'b>> for View<'b> {
     fn from(p: Pagination<'b>) -> View<'b> { crate::rx::view(move |cx| pagination(cx, p)) }
 }
 
-#[crate::component]
+#[crate::view]
 fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) {
     {
         use crate::components::pagination::{PaginationItem, PaginationState};

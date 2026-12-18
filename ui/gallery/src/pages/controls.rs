@@ -272,7 +272,7 @@ use ControlsMsg as M;
 const NOTIFY: [ControlsMsg; 3] = [M::Mentions, M::DirectMessages, M::WeeklyDigest];
 
 /// The page on the new API (`craft_ui::rx`).
-#[component]
+#[view]
 pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) {
     use crate::ui::rx::heading;
     let lanes = rx::grid()

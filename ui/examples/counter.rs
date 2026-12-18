@@ -14,7 +14,7 @@ enum Ids {
 
 impl Names<kind::Id> for Ids {}
 
-#[component]
+#[view]
 fn counter(cx: &mut Ui, initial: i32) {
     let count = cx.input(initial);
     let doubled = cx.derive(move |cx| cx[count] * 2);

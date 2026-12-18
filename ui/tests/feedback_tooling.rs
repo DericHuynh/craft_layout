@@ -47,7 +47,7 @@ fn row82_design_edits_while_running_keep_the_interaction() {
 
 /// A list component, previewed with sample data: empty, loading and
 /// populated, each in isolation with no backend.
-#[component]
+#[view]
 fn contacts(state: Option<Vec<&'static str>>) {
     match state {
         None => column().id(Ids::List).child(label(Text::untranslated("Loading contacts…")).id(Ids::Status)),
@@ -109,7 +109,7 @@ fn row89_a_two_size_fixture_renders_the_same_every_time() {
 
 /// The app for the history test: a list where a click selects a row and
 /// Delete removes the selected one.
-#[component]
+#[view]
 fn picker(cx: &mut Ui) {
     let rows = cx.input(vec![String::from("alpha"), String::from("beta"), String::from("gamma")]);
     let selected = cx.input(0usize);

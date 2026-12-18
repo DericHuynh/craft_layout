@@ -183,7 +183,7 @@ impl Recipe<looks::Button> for TallExhaustive {
 
 /// A branded subtree beside a plain one: the recipe and the strings apply
 /// only under the scope that provides them.
-#[component]
+#[view]
 fn branded_beside_plain(cx: &mut Ui, recipe: impl Recipe<looks::Button>) {
     let open = cx.input(true);
     column()

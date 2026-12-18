@@ -87,7 +87,7 @@ fn shared_children_and_kept_cases_are_never_remounted() {
 }
 
 /// A counter with its own state, in the scope it is built in.
-#[component]
+#[view]
 fn counter(cx: &mut Ui) {
     let count = cx.input(0);
     row()

@@ -7,7 +7,7 @@ use craft_ui::rx::{dark, pref};
 
 const ACCENTS: [(&str, u32); 4] = [("Blue", 0x2563eb), ("Green", 0x16a34a), ("Purple", 0x9333ea), ("Orange", 0xea580c)];
 
-#[component]
+#[view]
 pub(super) fn screen() {
     let mut accents = row().gap_2();
     for (n, (name, color)) in ACCENTS.into_iter().enumerate() {

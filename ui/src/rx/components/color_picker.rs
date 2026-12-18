@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Labeled, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, Labeled, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 use crate::rx::Nested;
@@ -142,7 +142,6 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for ColorPicker<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] ColorPicker<'b> => value(Option<Rgba>): value; id: id; label: name }

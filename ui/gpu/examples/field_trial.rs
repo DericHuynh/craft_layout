@@ -20,7 +20,7 @@ impl Names<kind::Id> for D {}
 
 /// 1. An iOS-style grouped list: a 14 px rounded card with
 /// `avoid_corners_by_item()`, rows 44 px tall with 16 px side padding.
-#[component]
+#[view]
 fn grouped_list(_: &mut Ui) {
     let line = |i: u8, name: &'static str, value: &'static str| row().id(D::Row(i)).h(px(44.0)).px(px(16.0)).items_center().justify_between()
         .bg(rgb(0xffffff))
@@ -35,7 +35,7 @@ fn grouped_list(_: &mut Ui) {
 
 /// 2. Four full-width photos in a 24 px rounded card with
 /// `avoid_corners_by_item()`.
-#[component]
+#[view]
 fn photo_stack(_: &mut Ui) {
     let photo = |i: u8, c: u32| column().id(D::Photo(i)).w_full().h(px(40.0)).bg(rgb(c));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
@@ -45,7 +45,7 @@ fn photo_stack(_: &mut Ui) {
 
 /// 3. Filter chips: `rounded_full().avoid_corners()`, 4 px at the sides and
 /// 6 px above and below, height left to the label.
-#[component]
+#[view]
 fn chips(_: &mut Ui) {
     let chip = |i: u8, name: &'static str| row().id(D::Chip(i)).items_center().rounded_full().avoid_corners().px(px(4.0)).py(px(6.0))
         .bg(rgb(0xe0e7ff)).text_color(rgb(0x3730a3)).child(label(craft_ui::rx::Text::data(name)).id(D::Text(i)).text_sm());
@@ -55,7 +55,7 @@ fn chips(_: &mut Ui) {
 
 /// 4. Avatars sized by their initials, `rounded_full().avoid_corners()`
 /// with no size, beside a fixed 48 px one.
-#[component]
+#[view]
 fn avatars(_: &mut Ui) {
     let avatar = |i: u8, name: &'static str| column().id(D::Avatar(i)).rounded_full().avoid_corners().items_center().justify_center()
         .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(name)).id(D::Initials(i)).font_bold());

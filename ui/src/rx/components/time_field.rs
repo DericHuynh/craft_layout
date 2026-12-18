@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 #[allow(unused_imports)]
@@ -235,7 +235,6 @@ impl<'b> From<TimeField<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for TimeField<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] TimeField<'b> => value(Option<Time>): value; id: id; disabled: disabled; label: name }

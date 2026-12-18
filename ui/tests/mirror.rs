@@ -32,7 +32,7 @@ fn x(app: &mut WebApp, id: Ids) -> f32 {
     app.harness().bounds(id).x
 }
 
-#[component]
+#[view]
 fn rows() {
     column()
         .w(px(300.0))
@@ -61,14 +61,14 @@ fn right_to_left_mirrors_rows_padding_alignment_insets_and_grids() {
     assert_eq!((cell0, cell1), (200.0, 100.0), "grid columns from the right");
 }
 
-#[component]
+#[view]
 fn boxes(seen: std::rc::Rc<std::cell::Cell<u32>>) {
     row().items_center()
         .child(column().id(Ids::A).w(px(60.0)).h(px(40.0)).border_l(px(3.0)).rounded_tl_sm().bg(rgb(0xff0000)).on(Click, move |_, _| seen.set(seen.get() + 1)))
         .child(craft_ui::rx::icon(IconName::ChevronRight))
 }
 
-#[component]
+#[view]
 fn label(_: &mut Ui) {
     column().w(px(300.0)).child(column().id(Ids::Label).child(Text::untranslated("Short")))
 }

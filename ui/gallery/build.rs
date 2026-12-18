@@ -177,7 +177,7 @@ fn starters() {
 use craft_ui::prelude::*;
 use craft_ui::rx::components::*;
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) {{{alias}
 {body}
 }}

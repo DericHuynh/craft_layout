@@ -16,7 +16,7 @@ impl Names<kind::Id> for Ids {}
 /// A 200-wide row of two content-sized items, 300 and 100 wide.
 /// Two items in a row too narrow for them, which may shrink past their
 /// content (`min_w_0`), so the row shows which shrink rule is in force.
-#[component]
+#[view]
 fn narrow_row(n: u8) {
     let item = |id: Ids, width: f32| column().id(id).h(px(10.0)).min_w_0().child(column().w(px(width)).h(px(10.0)).flex_shrink_0());
     row().items_center().w(px(200.0)).child(item(Ids::A(n), 300.0)).child(item(Ids::B(n), 100.0))
@@ -81,7 +81,7 @@ fn a_design_bundles_tokens_and_rules_and_parts_can_be_overridden() {
 }
 
 /// `narrow_row(n)` whose items receive `edit` from it.
-#[component]
+#[view]
 fn row_editing(n: u8, edit: LayoutEdit) {
     let item = |id: Ids, width: f32| column().id(id).h(px(10.0)).min_w_0().child(column().w(px(width)).h(px(10.0)).flex_shrink_0());
     row().items_center().w(px(200.0)).with_child_layout_edits(edit).child(item(Ids::A(n), 300.0)).child(item(Ids::B(n), 100.0))

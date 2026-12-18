@@ -306,14 +306,14 @@
 //! let _ = Harness::rx(200.0, 100.0, |_| card(label(Text::untranslated("Hello"))).into());
 //! ```
 //!
-//! An app's own type that was a child through `From<T> for View` also
+//! An app's own type that defines `From<T> for View` automatically
 //! implements `IntoView`:
 //!
 //! ```
 //! use craft_ui::prelude::*;
 //! struct Badge(u32);
-//! impl<'b> IntoView<'b> for Badge {
-//!     fn into_view(self) -> View<'b> { label(Text::data(self.0.to_string())).into() }
+//! impl<'b> From<Badge> for View<'b> {
+//!     fn from(badge: Badge) -> Self { label(Text::data(badge.0.to_string())).into() }
 //! }
 //! let _ = Harness::rx(200.0, 100.0, |_| column().child(Badge(3)).into());
 //! ```

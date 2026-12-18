@@ -12,7 +12,7 @@ fn nav_style() -> StyleRefinement {
 }
 
 impl<'b> Store<'b> {
-    #[component]
+    #[view]
     pub(crate) fn sidebar(self, cx: &mut Ui<'b>) {
         let open = cx.derive(move |cx| cx.iter(self.issues).filter(|(_, i)| i.status != Status::Done).count());
         let entry = move |text: &'static str, screen: Screen, to: Route, count: Option<Derived<'b, usize>>| {
@@ -45,7 +45,7 @@ impl<'b> Store<'b> {
             .child(row().items_center().gap_2().px_3().child(Avatar::new().name(Text::untranslated("Ada Lovelace"))).child(label(Text::untranslated("Ada Lovelace")).text_sm()))
     }
 
-    #[component('b)]
+    #[view('b)]
     pub(crate) fn topbar(self, creating: Input<'b, bool>) {
         row()
             .h(px(56.0))

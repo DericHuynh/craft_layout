@@ -25,7 +25,7 @@ fn edit<'c, 'b: 'c>(cx: &mut Ctx<'c>, shapes: Input<'b, Vec<Shape>>, id: u32, f:
     if let Some(s) = cx[shapes].iter_mut().find(|s| s.id == id) { f(s) }
 }
 
-#[component]
+#[view]
 fn editor<'b>(cx: &mut Ui<'b>) {
     let shapes = cx.input(Vec::<Shape>::new());
     let selected = cx.input(None::<u32>);

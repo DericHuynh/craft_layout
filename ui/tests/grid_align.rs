@@ -12,7 +12,7 @@ enum Ids {
 }
 impl Names<kind::Id> for Ids {}
 
-#[component]
+#[view]
 fn cells<'a>(grid: Element<'a>) {
     grid.grid_cols(3)
         .w(px(300.0))

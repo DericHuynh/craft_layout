@@ -8,7 +8,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 
 impl<'b> Store<'b> {
-    #[component]
+    #[view]
     pub(crate) fn new_issue(self, cx: &mut Ui<'b>, open: Input<'b, bool>, toasts: &'b Toasts<'b>) {
         let title = cx.input(String::new());
         let project = cx.input(None::<u32>);

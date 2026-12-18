@@ -172,3 +172,28 @@ fn an_effect_applied_in_a_child_build_makes_cells_of_the_context() {
         assert_eq!(cx[h], 20);
     });
 }
+
+#[test]
+fn state_structs_narrow_without_reallocating_cells() {
+    #[derive(Clone, Copy)]
+    struct State<'r, 's, 'p> {
+        a: Input<u64, Fresh<'r, 's, 'p>, ()>,
+        b: Derived<u64, Fresh<'r, 's, 'p>, ()>,
+    }
+    fn narrow<'r, 'p: 's, 's: 'c, 'c>(state: State<'r, 's, 'p>) -> State<'r, 'c, 's> {
+        state
+    }
+    assert_eq!(std::mem::size_of::<Input<u64>>(), 16);
+    craft_planes::fresh(|cx| {
+        let a = cx.input(3u64);
+        let b = cx.derive(move |cx| cx[a] * 2);
+        let state = State { a, b };
+        let (child, ()) = cx.scope(|cx| {
+            let State { a, b } = narrow(state);
+            cx[a] += 1;
+            assert_eq!(cx[b], 8);
+        });
+        cx.dispose(child);
+        assert_eq!(cx[b], 8);
+    });
+}

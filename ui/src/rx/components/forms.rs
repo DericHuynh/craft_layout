@@ -502,7 +502,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
     }
 }
 
-#[crate::component]
+#[crate::view]
 fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) {
     use crate::looks::ChoicePart;
     let RadioGroup { options, value, vertical, disabled_options, disabled, read_only, required, invalid, description, size, id, style } = g;
@@ -926,7 +926,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
     fn from(s: Select<'b, T, V>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
 }
 
-#[crate::component]
+#[crate::view]
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) {
     use crate::looks::{ListPart, SelectPart};
     let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, node_ref, size, id, style, parts } = s;

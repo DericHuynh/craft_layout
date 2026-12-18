@@ -994,7 +994,7 @@ mod dialog {
         Page { open, beneath, app }
     }
 
-    #[component]
+    #[view]
     fn simple<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) {
         Dialog::new(open).id(Ids::D)
             .title(Text::untranslated("Edit profile"))

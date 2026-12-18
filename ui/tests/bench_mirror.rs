@@ -15,7 +15,7 @@ impl Names<kind::Id> for Bump {}
 const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is placed from the font's advances, \
     kerning and marks, so long paragraphs exercise placement and encoding.";
 
-#[component]
+#[view]
 fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool, target_value: HostCell<i32>, visible_value: HostCell<i32>) {
     let (target, visible) = (n / 2, 3.min(n - 1));
     let bump = target_value.clone();

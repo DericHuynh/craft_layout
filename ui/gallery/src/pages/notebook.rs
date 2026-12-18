@@ -155,7 +155,7 @@ impl Counts {
     fn bump(&self, panel: usize) { self.0[panel].set(self.0[panel].get() + 1); }
 }
 
-#[component]
+#[view]
 pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let nb: Cells<'b> = cx.model(starter());
     let notes: Notes<'b> = cx.keyed();
@@ -171,7 +171,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     NotebookView { nb, notes, whole, counts }
 }
 
-#[derive(Clone, Copy, Component)]
+#[derive(Clone, Copy)]
 struct NotebookView<'b> {
     nb: Cells<'b>,
     notes: Notes<'b>,
@@ -201,9 +201,8 @@ fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: Cells<'b>) {
     });
 }
 
-impl<'b> NotebookView<'b> {
-    #[component]
-    fn view(self, cx: &mut rx::Ui<'b>) {
+impl<'b> Component<'b> for NotebookView<'b> {
+    fn view(self, cx: &mut rx::Ui<'b>) -> impl IntoView<'b> {
         use crate::ui::rx::{caption, card, card_title, heading};
         rx::div()
             .gap_6()
@@ -223,7 +222,10 @@ impl<'b> NotebookView<'b> {
                 .child(caption(rx::label(M::InspectorNote))))
     }
 
-    #[component('b)]
+}
+
+impl<'b> NotebookView<'b> {
+    #[view('b)]
     fn toolbar(self) {
         let Self { nb, whole, counts, .. } = self;
         use rx::components::{Button, Separator, Toggle, Toolbar};
@@ -244,7 +246,7 @@ impl<'b> NotebookView<'b> {
             .child(Button::new(M::Settings).icon(IconName::Settings).ghost().with_size(Size::Small).id(Nb::Settings).on_click(move |cx| cx[nb.view.settings] = true))
     }
 
-    #[component('b)]
+    #[view('b)]
     fn sidebar(self) {
         let Self { nb, notes, whole, counts } = self;
         use rx::components::Button;
@@ -292,7 +294,7 @@ impl<'b> NotebookView<'b> {
             })))
     }
 
-    #[component('b)]
+    #[view('b)]
     fn editor(self) {
         let Self { nb, notes, whole, counts } = self;
         use rx::components::TextInput;
@@ -319,7 +321,7 @@ impl<'b> NotebookView<'b> {
         rx::div().p_4().gap_3().min_w_0().child(open)
     }
 
-    #[component('b)]
+    #[view('b)]
     fn status(self) {
         let Self { nb, notes, whole, counts } = self;
         use rx::components::StatusBar;
@@ -347,7 +349,7 @@ impl<'b> NotebookView<'b> {
         rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar)
     }
 
-    #[component('b)]
+    #[view('b)]
     fn settings(self) {
         let Self { nb, .. } = self;
         use rx::components::{Dialog, Slider, Switch};

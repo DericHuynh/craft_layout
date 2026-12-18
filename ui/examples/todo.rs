@@ -24,7 +24,7 @@ impl Filter {
     }
 }
 
-#[component]
+#[view]
 fn todos<'b>(cx: &mut Ui<'b>) {
     let items = cx.input(Vec::<Todo>::new());
     let draft = cx.input(String::new());
@@ -62,7 +62,7 @@ fn todos<'b>(cx: &mut Ui<'b>) {
 }
 
 /// One item: its box (named by its title) and its delete button.
-#[component]
+#[view]
 fn row_of<'c>(done: Binding<'c, bool>, title: String, delete: Button<'c>) {
     row().items_center().gap_2()
         .child(div().flex_1().child(Checkbox::new(done).label(Text::data(title))))

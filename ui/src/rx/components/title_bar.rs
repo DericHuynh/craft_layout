@@ -107,7 +107,6 @@ fn control<'c>(op: WindowOp, icon: IconName, name: crate::strings::KitMessage) -
         .child(crate::rx::icon(icon))
 }
 
-impl<'b> IntoView<'b> for TitleBar<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] TitleBar<'b> => id: id }

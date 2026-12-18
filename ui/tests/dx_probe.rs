@@ -33,7 +33,7 @@ impl env::EnvKey for ApiKey { type Value = Option<std::rc::Rc<Api>>; fn default(
 
 /// A row: its item as a cell that follows it, the list to toggle it in.
 /// Nothing is cloned.
-#[component('c)]
+#[view('c)]
 fn todo_row<'c, 'b: 'c>(todo: Input<'c, Todo>, todos: Input<'b, Vec<Todo>>, id: u32) {
     row().items_center()
         .gap_2()
@@ -43,7 +43,7 @@ fn todo_row<'c, 'b: 'c>(todo: Input<'c, Todo>, todos: Input<'b, Vec<Todo>>, id: 
         .child(text(move |cx| Text::data(cx[todo].title.clone())))
 }
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) {
     let todos = cx.input(vec![Todo { id: 1, title: "a".into(), done: false }]);
     let draft = cx.input(String::new());

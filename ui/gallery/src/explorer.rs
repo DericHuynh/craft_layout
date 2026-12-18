@@ -152,7 +152,7 @@ pub fn status(cx: &rx::Ctx<'_>, story: Story) -> State {
 
 /// The explorer's player: the tests it is to run, one a turn so the page
 /// never waits on them all; whether it plays and follows each step.
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy)]
 struct Player<'b> {
     tests: &'b [&'static Test],
     queue: rx::Input<'b, Vec<u16>>,
@@ -452,7 +452,7 @@ fn snake(name: &str) -> String {
 }
 
 /// A story's explorer: its own tests and its component's.
-#[component]
+#[view]
 pub fn card<'b>(story: Story) {
     rx::view(move |cx| {
         let tests: &'b [&'static Test] = cx.alloc(of(story));
@@ -461,7 +461,7 @@ pub fn card<'b>(story: Story) {
 }
 
 /// The Tests page: every test.
-#[component]
+#[view]
 pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     let all: Vec<&'static Test> = tests::all().iter().collect();
     let tests: &'b [&'static Test] = cx.alloc(all);
@@ -532,13 +532,13 @@ fn detail<'b>(cx: &mut rx::Ui<'b>, player: Player<'b>) -> rx::Element<'b> {
             let run = t.and_then(|t| last(cx, player.tests[t as usize])).map(|r| Rc::as_ptr(&r) as usize);
             (cx[tab], cx[player.selected].clone(), run)
         },
-        move |cx, (tab, selected, _)| {
+        move |_, (tab, selected, _)| {
             let Some(t) = selected.as_ref().and_then(test_of) else { return note(M::Choose) };
             let test = player.tests[t as usize];
             match tab {
                 1 => code(ExplorerIds::Source, String::from(test.source)),
                 2 => report(test),
-                _ => player.scoped(cx, |_, this| this.steps(t, match selected { Some(Node::Step(_, s)) => Some(s as usize), _ => None })),
+                _ => player.steps(t, match selected { Some(Node::Step(_, s)) => Some(s as usize), _ => None }),
             }
         },
     );

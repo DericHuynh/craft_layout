@@ -198,6 +198,12 @@ impl Harness {
         Self::mount(width, height, true, app)
     }
 
+    /// Mount a component with a default presentation, or a named
+    /// function returning a concrete builder rather than an erased view.
+    pub fn component<C: for<'b> crate::rx::Component<'b>>(width: f32, height: f32, app: C) -> Self {
+        Self::rx(width, height, move |cx| crate::rx::IntoView::into_view(app.view(cx)))
+    }
+
     /// A headless window that also records direct dependencies of element
     /// bindings. Use [`inspector_html`](Self::inspector_html) after an interaction.
     #[cfg(feature = "inspector")]

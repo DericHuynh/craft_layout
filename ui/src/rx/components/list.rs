@@ -1,4 +1,4 @@
-use super::{Binding, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
+use super::{Binding, Ctx, IntoBinding, Ui, View, div, kit};
 use super::listbox::{Focus, Listbox, ListSection, Marks};
 use crate::rx::collection::Escape;
 use crate::style::{StyleRefinement, Styled};
@@ -205,7 +205,6 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> IntoView<'b> for List<'b, T> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, T: Clone + PartialEq + 'static] List<'b, T> => id: id; label: name }

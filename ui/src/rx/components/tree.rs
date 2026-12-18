@@ -7,7 +7,7 @@
 //! selection or a folder opening runs the rules of the rows whose answer
 //! changed.
 
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div, kit};
 use crate::a11y::{Role, State, Structure};
 use crate::events::{Key, Modifiers};
 use crate::looks::ListPart;
@@ -297,7 +297,6 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
     fn from(tree: Tree<'b, K>) -> View<'b> { crate::rx::view(move |cx| build(cx, tree)) }
 }
 
-impl<'b, K: Ord + Clone + 'static> IntoView<'b> for Tree<'b, K> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, K: Ord + Clone + 'static] Tree<'b, K> => id: id; label: name }
@@ -727,7 +726,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 }
 
 /// A row of the tree, for its key.
-#[crate::component]
+#[crate::view]
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) {
     let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, current, confirm, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();

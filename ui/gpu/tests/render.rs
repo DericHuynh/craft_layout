@@ -108,7 +108,7 @@ fn a_layer_matches_its_members_drawn_translucent() {
         return;
     };
     let (width, height, scale) = (420u32, 220u32, 1.5f32);
-    #[component]
+    #[view]
     fn group(layered: bool) {
         let (box_bg, ink) = if layered { (rgb(0x0ea5e9), rgb(0x111827)) } else { (rgb(0x0ea5e9).with_alpha(128.0 / 255.0), rgb(0x111827).with_alpha(128.0 / 255.0)) };
         let row = row().items_center().gap(Axes::BOTH, px(9.0)).items_center()

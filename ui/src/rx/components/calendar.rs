@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Nested;
 use crate::a11y::{Role, State};
@@ -182,7 +182,7 @@ fn today() -> Date {
     crate::platform::today().or_else(|| Date::new(2000, 1, 1)).unwrap_or_else(|| unreachable!("2000-01-01 is a date"))
 }
 
-#[crate::component]
+#[crate::view]
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let Calendar { value, disabled, years, on_select, on_month_change, view, month: opens, visible, first_weekday, today: today_is, name, id, style: _ } = calendar;
     let today = today_is.unwrap_or_else(today);
@@ -379,7 +379,6 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     root
 }
 
-impl<'b, V: DateValue> IntoView<'b> for Calendar<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
 
 /// A field that opens a [`Calendar`], after the kit's `DatePicker`: it
 /// shows the date picked (or a placeholder), and its calendar closes once
@@ -438,7 +437,6 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
     }
 }
 
-impl<'b, V: DateValue> IntoView<'b> for DatePicker<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, V: DateValue] Calendar<'b, V> => value(V): value; id: id; label: name }

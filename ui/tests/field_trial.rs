@@ -24,7 +24,7 @@ fn inside(b: Bounds, r: f32, x: f32, y: f32) -> bool {
 
 /// Friction 1: an iOS-style grouped list. A 14 px rounded card with
 /// `avoid_corners_by_item()`, rows 44 px tall with 16 px side padding.
-#[component]
+#[view]
 pub fn grouped_list(_: &mut Ui) {
     let line = |i: u8, label: &'static str, value: &'static str| row().id(D::Row(i)).h(px(44.0)).px(px(16.0)).items_center().justify_between()
         .bg(rgb(0xffffff))
@@ -60,7 +60,7 @@ fn padded_rows_run_flush_to_a_rounded_card() {
 
 /// Friction 2: four full-width photos in a 24 px rounded card with
 /// `avoid_corners_by_item()`.
-#[component]
+#[view]
 pub fn photo_stack(_: &mut Ui) {
     let photo = |i: u8, c: u32| column().id(D::Photo(i)).w_full().h(px(40.0)).bg(rgb(c));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
@@ -82,7 +82,7 @@ fn full_width_photos_are_equal_and_flush() {
 
 /// Friction 3: filter chips, `rounded_full().avoid_corners()`, 4 px side
 /// padding and 6 px above and below, height left to their labels.
-#[component]
+#[view]
 pub fn chips(_: &mut Ui) {
     let chip = |i: u8, label: &'static str| row().id(D::Chip(i)).items_center().rounded_full().avoid_corners().px(px(4.0)).py(px(6.0))
         .bg(rgb(0xe0e7ff)).text_color(rgb(0x3730a3)).child(craft_ui::rx::label(Text::data(label)).id(D::Text(i)).text_sm());
@@ -107,7 +107,7 @@ fn content_sized_pills_pad_their_ends_evenly() {
 
 /// Friction 4: a round avatar sized by its initials,
 /// `rounded_full().avoid_corners()` with no size, beside a fixed 48 px one.
-#[component]
+#[view]
 pub fn avatars(_: &mut Ui) {
     let avatar = |i: u8, label: &'static str| column().id(D::Avatar(i)).rounded_full().avoid_corners().items_center().justify_center()
         .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(craft_ui::rx::label(Text::data(label)).id(D::Initials(i)).font_bold());

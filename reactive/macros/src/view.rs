@@ -3,43 +3,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::visit_mut::{self, VisitMut};
-use syn::{Block, Data, DeriveInput, Error, Expr, FnArg, GenericArgument, ItemFn, Lifetime, PathArguments, ReturnType, Signature, Stmt, Type, parse_quote};
-
-/// Reuse the runtime's ordinary deferred view. In particular the context
-/// comes from the mount site; converting a component does not allocate a
-/// reactive scope or subscribe to any of its state.
-pub(super) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
-    let name = &input.ident;
-    if !matches!(input.data, Data::Struct(_)) {
-        return Err(Error::new_spanned(name, "Component needs a struct with a view(self, cx: &mut Ui) method"));
-    }
-    let (_, args, _) = input.generics.split_for_impl();
-    let mut generics = input.generics.clone();
-    let mut lifetimes = input.generics.lifetimes();
-    let scope = match (lifetimes.next(), lifetimes.next()) {
-        (Some(scope), None) => scope.lifetime.clone(),
-        (None, None) => {
-            let lt = Lifetime::new("'__craft_ui", name.span());
-            generics.params.insert(0, parse_quote!(#lt));
-            lt
-        }
-        _ => return Err(Error::new_spanned(name, "Component needs at most one scope lifetime; use a view method directly for other lifetime relationships")),
-    };
-    generics.make_where_clause().predicates.push(parse_quote!(#name #args: #scope));
-    let (params, _, bounds) = generics.split_for_impl();
-    Ok(quote! {
-        impl #params ::craft_ui::rx::IntoView<#scope> for #name #args #bounds {
-            fn into_view(self) -> ::craft_ui::rx::View<#scope> {
-                ::craft_ui::rx::view(move |cx| self.view(cx))
-            }
-        }
-        impl #params ::core::convert::From<#name #args> for ::craft_ui::rx::View<#scope> #bounds {
-            fn from(component: #name #args) -> Self {
-                ::craft_ui::rx::IntoView::into_view(component)
-            }
-        }
-    })
-}
+use syn::{Block, Error, Expr, FnArg, GenericArgument, ItemFn, Lifetime, PathArguments, ReturnType, Signature, Stmt, Type, parse_quote};
 
 pub(super) fn expand(mut f: ItemFn, requested: Option<Lifetime>) -> syn::Result<TokenStream> {
     let sig = &mut f.sig;
@@ -47,7 +11,7 @@ pub(super) fn expand(mut f: ItemFn, requested: Option<Lifetime>) -> syn::Result<
         return Err(Error::new_spanned(keyword, "a component builds its view synchronously; start asynchronous work with cx.task"));
     }
     if !matches!(sig.output, ReturnType::Default) {
-        return Err(Error::new_spanned(&sig.output, "#[component] supplies the View return type; omit the return type or the attribute"));
+        return Err(Error::new_spanned(&sig.output, "#[view] supplies the View return type; omit the return type or the attribute"));
     }
     let scope = scope(sig, requested)?;
     sig.output = parse_quote!(-> ::craft_ui::rx::View<#scope>);
@@ -91,7 +55,7 @@ fn scope(sig: &mut Signature, requested: Option<Lifetime>) -> syn::Result<Lifeti
         sig.generics.lifetimes().next().unwrap().lifetime.clone()
     } else if method
         || (context.is_none() && sig.generics.lifetimes().count() > 1) {
-        return Err(Error::new_spanned(&sig.ident, "name the view scope with #[component('b)] or a parameter of type &mut Ui<'b>"));
+        return Err(Error::new_spanned(&sig.ident, "name the view scope with #[view('b)] or a parameter of type &mut Ui<'b>"));
     } else {
         let mut name = String::from("'__craft_ui");
         while sig.generics.lifetimes().any(|p| p.lifetime.ident == &name[1..]) { name.push('_'); }

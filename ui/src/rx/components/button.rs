@@ -5,7 +5,7 @@
 use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
-use crate::rx::{IntoView, Sub};
+use crate::rx::{Sub};
 use crate::rx::{Input};
 
 /// A button: a label, a variant and a size, after the kit's `Button`.

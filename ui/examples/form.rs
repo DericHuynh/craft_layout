@@ -28,7 +28,7 @@ fn email_error(email: &str) -> Option<&'static str> {
     }
 }
 
-#[component]
+#[view]
 fn form<'b>(cx: &mut Ui<'b>) {
     let name = cx.input(String::new());
     let email = cx.input(String::new());

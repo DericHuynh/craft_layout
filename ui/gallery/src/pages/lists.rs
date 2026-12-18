@@ -78,7 +78,7 @@ fn title(n: u32) -> String {
 }
 
 /// The page on the new API (`craft_ui::rx`).
-#[component]
+#[view]
 pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, heading};
     let query = cx.input(String::new());
@@ -116,7 +116,7 @@ pub fn page(cx: &mut rx::Ui) {
 }
 
 /// A sectioned, searchable list of teams.
-#[component]
+#[view]
 fn teams(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{List, ListSection};
@@ -136,7 +136,7 @@ fn teams(cx: &mut rx::Ui) {
 }
 
 /// A table of tickets: sortable columns, a selection, widths to drag.
-#[component]
+#[view]
 fn table() {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Table, Tag};
@@ -165,7 +165,7 @@ fn table() {
 }
 
 /// A file tree; file names are data, passed through a message.
-#[component]
+#[view]
 fn files(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Tree, TreeItem};
@@ -182,7 +182,7 @@ fn files(cx: &mut rx::Ui) {
         .child(tree)
 }
 
-#[component]
+#[view]
 fn list_row(n: u32) {
     use crate::ui::rx::caption;
     use rx::components::Tag;

@@ -61,7 +61,7 @@ pub struct View<'b>(pub(crate) Inner<'b>);
     message = "`{Self}` is not a view, so it cannot be a child",
     label = "this child's type is `{Self}`",
     note = "a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::untranslated(\"..\")` for English not yet a message",
-    note = "for a struct with a view method, derive Component; or implement IntoView yourself"
+    note = "implement Component for a mountable value or From<YourType> for View"
 )]
 pub trait IntoView<'b> {
     /// This value as a view, ready to be a child.
@@ -69,6 +69,58 @@ pub trait IntoView<'b> {
 }
 
 
+
+/// A mountable component: a function of the mounting context, or ordinary
+/// Rust state with a default presentation. Converting it to a view defers
+/// construction until mounting, without adding another reactive scope.
+///
+/// Constructor-owned state may survive remounts; state made here belongs
+/// to the mounting scope. Handles may be exposed to callers as fields
+/// or methods, exactly like ordinary Rust data.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// struct Counter<'b>(Input<'b, i32>);
+/// impl<'b> Component<'b> for Counter<'b> {
+///     fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
+///         text(move |cx| Text::data(cx[self.0].to_string()))
+///     }
+/// }
+/// let app = Harness::rx(200.0, 100.0, |cx| Counter(cx.input(42)).into());
+/// assert!(app.exists("42"));
+/// ```
+pub trait Component<'b>: Sized {
+    /// Build the component in its mounting scope.
+    fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b>;
+}
+
+impl<'b, F, V> Component<'b> for F
+where F: FnOnce(&mut Ui<'b>) -> V, V: IntoView<'b> {
+    fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> { self(cx) }
+}
+
+impl<'b, C: Component<'b> + 'b> From<C> for View<'b> {
+    fn from(component: C) -> Self {
+        super::view(move |cx| component.view(cx).into_view())
+    }
+}
+
+impl<'b, T: Into<View<'b>>> IntoView<'b> for T {
+    fn into_view(self) -> View<'b> { self.into() }
+}
+
+impl<'b> From<()> for View<'b> {
+    fn from(_: ()) -> Self { Self::empty() }
+}
+impl<'b, V: IntoView<'b>> From<Option<V>> for View<'b> {
+    fn from(value: Option<V>) -> Self { value.map(IntoView::into_view).unwrap_or_else(Self::empty) }
+}
+impl<'b, V: IntoView<'b>> From<Vec<V>> for View<'b> {
+    fn from(values: Vec<V>) -> Self { Self(Inner::Many(values.into_iter().map(IntoView::into_view).collect())) }
+}
+impl<'b, V: IntoView<'b>, const N: usize> From<[V; N]> for View<'b> {
+    fn from(values: [V; N]) -> Self { Self(Inner::Many(values.into_iter().map(IntoView::into_view).collect())) }
+}
 
 pub(crate) enum Inner<'b> {
     Empty,
@@ -569,6 +621,10 @@ macro_rules! tuple_children {
             #[allow(non_snake_case)]
             fn add_to(self, into: &mut Vec<View<'b>>) { let ($($v,)+) = self; $(into.push($v.into_view());)+ }
         }
+        impl<'b, $($v: IntoView<'b>),+> From<($($v,)+)> for View<'b> {
+            #[allow(non_snake_case)]
+            fn from(($($v,)+): ($($v,)+)) -> Self { Self(Inner::Many(alloc::vec![$($v.into_view()),+])) }
+        }
     };
 }
 tuple_children!(A);
@@ -1038,10 +1094,3 @@ impl<'b> From<Element<'b>> for View<'b> {
 impl<'b> From<super::Text> for View<'b> {
     fn from(text: super::Text) -> Self { text.element().into() }
 }
-
-
-// Each view type is a child (`IntoView`), named one by one so that a
-// type that is not gets the trait's own message.
-impl<'b> IntoView<'b> for Element<'b> { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b> IntoView<'b> for super::Text { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b> IntoView<'b> for View<'b> { fn into_view(self) -> View<'b> { self } }

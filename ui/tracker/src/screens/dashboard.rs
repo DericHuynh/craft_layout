@@ -12,7 +12,7 @@ fn card() -> StyleRefinement {
 }
 
 impl<'b> Store<'b> {
-    #[component]
+    #[view]
     pub(super) fn dashboard(self, cx: &mut Ui<'b>) {
         // Counts over all issues: each a derived value.
         let count = |cx: &mut Ui<'b>, keep: fn(&crate::model::Issue, u32) -> bool| {

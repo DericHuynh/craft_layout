@@ -357,7 +357,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
 /// One entry of a collection, as a place (a list row's): `get` reads it
 /// (tracking that key alone, as [`Cx::get`]), `get_mut` writes it (as
 /// [`Cx::get_mut`]); `None` while the key is absent.
-pub struct Entry<K, V, B: Brand = Dynamic> { c: Keyed<K, V, B>, key: K }
+pub struct Entry<K, V, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { c: Keyed<K, V, B, Stamp>, key: K }
 
 impl<K: Clone, V, B: Brand> Clone for Entry<K, V, B> { fn clone(&self) -> Self { Entry { c: self.c, key: self.key.clone() } } }
 

@@ -7,7 +7,7 @@
 //! ```
 //! use craft_ui::prelude::*;
 //! #[messages] enum Msg { #[text("+")] Add }
-//! #[component]
+//! #[view]
 //! fn counter(cx: &mut Ui) {
 //!     let count = cx.input(0);
 //!     div().child(text(move |cx| Text::data(cx[count].to_string())))
@@ -121,12 +121,7 @@ pub use actions::NamedAction;
 pub(crate) use actions::{enabled, enabled_now};
 pub use context::*;
 pub use regions::*;
-mod within;
-pub use within::{ScopeFamily, Scoped};
-/// Compatibility alias for [`Scoped`].
-#[doc(hidden)]
-pub use within::Scoped as Within;
-pub use crate::{Component, component};
+pub use craft_macros::view;
 pub use lists::*;
 pub use shared::Shared;
 pub(crate) use shared::pull as pull_shared;
@@ -167,25 +162,25 @@ pub type Brand<'b> = Fresh<'static, 'b, 'b>;
 /// handlers and effects write through.
 pub type Ctx<'b> = Cx<Local, Brand<'b>>;
 /// The cell handles components keep and pass around: ids (`Copy`), of
-/// the scope that made them. A parent's handle is a child's with
-/// [`In::within`] (automatic where a method takes `impl In<'b, _>`).
-pub type Input<'b, T> = craft_planes::Input<T, Brand<'b>>;
+/// the scope that made them. The scope lifetime is covariant: an ordinary
+/// struct of handles and references can be passed to shorter-lived views.
+pub type Input<'b, T> = craft_planes::Input<T, Brand<'b>, ()>;
 /// A cell computed from other cells, kept until what it reads changes.
-pub type Derived<'b, T> = craft_planes::Derived<T, Brand<'b>>;
+pub type Derived<'b, T> = craft_planes::Derived<T, Brand<'b>, ()>;
 /// A collection: a cell per key, which you write.
-pub type Keyed<'b, K, V> = craft_planes::Keyed<K, V, Brand<'b>>;
+pub type Keyed<'b, K, V> = craft_planes::Keyed<K, V, Brand<'b>, ()>;
 /// A collection a rule writes (`project`, a chain's `collect`).
-pub type Projection<'b, K, V> = craft_planes::Projection<K, V, Brand<'b>>;
+pub type Projection<'b, K, V> = craft_planes::Projection<K, V, Brand<'b>, ()>;
 /// A cell's family by key.
-pub type Family<'b, K, V> = craft_planes::Family<K, V, Brand<'b>>;
+pub type Family<'b, K, V> = craft_planes::Family<K, V, Brand<'b>, ()>;
 /// A derived cell that may be written.
-pub type Writable<'b, T> = craft_planes::Writable<T, Brand<'b>>;
+pub type Writable<'b, T> = craft_planes::Writable<T, Brand<'b>, ()>;
 /// A chain over a collection's entries.
 pub type Chain<'b, K, V, S = craft_planes::Same> = craft_planes::Chain<K, V, S, Brand<'b>, Local>;
 /// A value that shows its source, or what an action wrote to it while the action runs ([`Ui::optimistic`]).
-pub type Optimistic<'b, T> = craft_planes::Optimistic<T, Brand<'b>>;
+pub type Optimistic<'b, T> = craft_planes::Optimistic<T, Brand<'b>, ()>;
 /// Which key is chosen, read per key ([`Ui::which`]).
-pub type Which<'b, K> = craft_planes::Which<K, Brand<'b>>;
+pub type Which<'b, K> = craft_planes::Which<K, Brand<'b>, ()>;
 /// A scope (`this`): to re-enter it from its handlers and effects.
 pub type Scope<'b> = craft_planes::Scope<Brand<'b>>;
 /// A child scope (`show`'s branch, a list's row): to end it.
@@ -566,3 +561,52 @@ fn scope_under<'b, R>(cx: &mut Ctx<'b>, parent: Option<Scope<'b>>, build: impl f
         None => cx.scope(|cx| build(sub(cx))),
     }
 }
+
+/// The lifetime contract of the scope's handles.
+/// The lifetime of data stored in a writable cell is not covariant.
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// fn shorten_value<'short>(cell: Input<'static, &'static str>) -> Input<'short, &'short str> {
+///     cell
+/// }
+/// ```
+///
+/// A nested state value cannot outlive its own handles:
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// struct State<'b>(Input<'b, bool>);
+/// fn widen<'child, 'parent>(state: State<'child>) -> State<'parent> { state }
+/// ```
+///
+/// A scope's context must not be shortened, because it could then store
+/// shorter-lived allocations in the parent:
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// fn shorten<'a, 'p: 'c, 'c>(cx: &'a mut Ui<'p>) -> &'a mut Ui<'c> { cx }
+/// ```
+///
+/// A scope token cannot be narrowed like a cell. Re-entering the original
+/// scope with a shorter type would permit storing the child's allocations:
+///
+/// ```compile_fail
+/// use craft_ui::rx::Scope;
+/// fn shorten<'p: 'c, 'c>(scope: Scope<'p>) -> Scope<'c> { scope }
+/// ```
+///
+/// Two independently mounted windows cannot share scoped cell handles:
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// let _ = Harness::rx(100.0, 100.0, |outer| {
+///     let cell = outer.input(1);
+///     let _ = Harness::rx(100.0, 100.0, move |inner| {
+///         label(Text::data(inner[cell].to_string())).into()
+///     });
+///     View::empty()
+/// });
+/// ```
+#[cfg(doctest)]
+pub struct ScopeLifetimeContract;

@@ -251,7 +251,7 @@ fn task(title: &str, prio: Prio, points: u32, who: u32) -> Task {
 struct Workspace<'b> {
     tasks: Keyed<'b, u32, Task>,
     people: Keyed<'b, u32, &'static str>,
-    open: SelectionRef<'b, u32, Task>,
+    open: &'b Selection<'b, u32, Task>,
     open_count: Derived<'b, usize>,
     next: Input<'b, u32>,
     draft: Input<'b, String>,
@@ -306,7 +306,7 @@ impl<'b> Workspace<'b> {
         cx[&self.tasks.entry(id)].done = true;
     }
 
-    #[component('b)]
+    #[view('b)]
     fn header(self) {
         row().items_center().gap_3().children((
             label(M::Workspace).text_2xl().font_bold(),
@@ -318,7 +318,7 @@ impl<'b> Workspace<'b> {
     }
 
     /// Queries over the tasks, each kept per changed entry.
-    #[component]
+    #[view]
     fn stats(self, cx: &mut Ui<'b>) {
         let (done, todo) = cx.partition(self.tasks, |_, t| t.done);
         let points = cx.sum(todo, |_, t| t.points);
@@ -342,7 +342,7 @@ impl<'b> Workspace<'b> {
 
     /// A table straight over the open selection: a field column follows
     /// that field alone.
-    #[component('b)]
+    #[view('b)]
     fn table(self) {
         div().h(px(180.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.open).label(M::Tasks).id(Ids::Table).selected(self.selected)
@@ -352,7 +352,7 @@ impl<'b> Workspace<'b> {
                 .column(|c| c.view(M::Done, |_, entry| text(move |cx| Text::data(cx[entry].owner.name.clone())).into())))
     }
 
-    #[component('b)]
+    #[view('b)]
     fn charts(self) {
         let counts = move |cx: &Ctx<'b>| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
         let series = |_: &Ctx<'b>| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
@@ -369,7 +369,7 @@ impl<'b> Workspace<'b> {
     }
 
     /// A row per open task, keyed, each reading its own entry's fields.
-    #[component('b)]
+    #[view('b)]
     fn list(self) {
         column().gap_1().child(for_each_in(self.open).row_element(move |entry| {
             let id = *entry.item.key();
@@ -393,7 +393,7 @@ impl<'b> Workspace<'b> {
         }))
     }
 
-    #[component('b)]
+    #[view('b)]
     fn dialog(self) {
         Dialog::new(self.adding).title(M::NewTask).on_submit(move |cx| self.create(cx))
             .content_element(move |_| column().gap_3().children((
@@ -408,7 +408,7 @@ impl<'b> Workspace<'b> {
             .footer_element(|_| row().gap_2().child(Button::of(Act::Save).primary()))
     }
 
-    #[component('b)]
+    #[view('b)]
     fn palette(self) {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
             Command::of(Act::NewTask),
@@ -421,7 +421,7 @@ impl<'b> Workspace<'b> {
 }
 
 /// Every component the kit has, each in its plainest use.
-#[component]
+#[view]
 fn components_page(cx: &mut Ui) {
     let on = cx.input(false);
     let level = cx.input(0.4f32);
@@ -518,7 +518,7 @@ fn components_page(cx: &mut Ui) {
 
 impl<'b> Workspace<'b> {
     /// Events, regions, placement and environment, each in a small piece.
-    #[component]
+    #[view]
     fn mechanics(self, cx: &mut Ui<'b>) {
         let hovered = cx.input(false);
         let wheel = cx.input(false);
@@ -578,7 +578,7 @@ impl<'b> Workspace<'b> {
     /// The rest: host cells, a plain model, collection edits, components
     /// built in a view, grids, anchored overlays, focus/drag/dismiss events,
     /// rules provided to a subtree, the region, the tool locales, looks.
-    #[component]
+    #[view]
     fn more(self, cx: &mut Ui<'b>, online: HostCell<bool>) {
         let profile = cx.model(Owner { name: "Grace".into(), role: Duty::Owner });
         let anchor = cx.input(None);
@@ -619,7 +619,7 @@ impl<'b> Workspace<'b> {
         ))
     }
 
-    #[component]
+    #[view]
     fn view(self, cx: &mut Ui<'b>, online: HostCell<bool>) {
         let stats = self.stats(cx);
         let parts = components_page(cx);
@@ -640,10 +640,10 @@ impl<'b> Workspace<'b> {
 /// A design system's card: a plain value, applied with `.style(..)`.
 fn card() -> StyleRefinement { craft_ui::rx::style().p_2().rounded_xl().border_1().bg(ColorToken::Background) }
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) { app_with(cx, HostCell::new(true)) }
 
-#[component]
+#[view]
 fn app_with(cx: &mut Ui, online: HostCell<bool>) {
     Workspace::new(cx).view(cx, online)
 }

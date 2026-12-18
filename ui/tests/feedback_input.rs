@@ -207,7 +207,7 @@ fn row49_the_field_itself_carries_its_name_and_hint() {
 /// A virtual list whose rows take focus and move it with the arrow keys,
 /// through the list's handle (a row out of the window mounts first). With
 /// `cells`, each row is an editable cell writing into its record.
-#[component]
+#[view]
 fn outline(cx: &mut Ui, rows: u32, cells: bool) {
     let values = cx.input((0..rows).map(|i| format!("value {i}")).collect::<Vec<_>>());
     let current = cx.input(None::<u32>);

@@ -23,15 +23,16 @@ repository's git history.
 
 ## Try a UI
 
-Use `#[component]` on a function or method to return a builder directly.
-Derive `Scoped` on state shared with a child scope. Derive `Component` on
-a struct with a default `view(self, cx)` to use it directly as a child.
+Use `#[view]` on a function or method to return a builder directly.
+Ordinary structs of scoped cell handles can be passed into child scopes.
+Implement `Component<'b>` for a struct with a default presentation to use
+it directly as a child.
 Its constructor can expose typed signals and methods to its parent.
 
 ```rust
 use craft_ui::prelude::*;
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) {
     let title = cx.input(String::from("Hello"));
     text_of(move |cx| &cx[title])

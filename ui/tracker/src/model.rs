@@ -82,7 +82,7 @@ impl Data {
 
 /// A window's state: its views of the shared records and its own cells,
 /// created once at its root and handed to every screen.
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy)]
 pub struct Store<'b> {
     pub people: Keyed<'b, u32, Person>,
     pub projects: Keyed<'b, u32, Project>,

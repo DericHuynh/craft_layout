@@ -1,4 +1,4 @@
-use super::{Binding, Ctx, IntoBinding, IntoView, Labeled, List, ListSection, Ui, View};
+use super::{Binding, Ctx, IntoBinding, Labeled, List, ListSection, Ui, View};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Text;
 #[allow(unused_imports)]
@@ -141,7 +141,6 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for CommandPalette<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] CommandPalette<'b> => id: id; label: name }

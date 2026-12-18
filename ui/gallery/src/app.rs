@@ -111,7 +111,7 @@ macro_rules! pages {
             fn key(self) -> &'static str { match self { $(Page::$page => $title),* } }
             /// Its icon's two colors.
             fn colors(self) -> (u32, u32) { match self { $(Page::$page => ($from, $to)),* } }
-            #[component]
+            #[view]
             fn view<'c, 'p: 'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c, 'p>) {
                 match self { $(Page::$page => (|$cx: &mut rx::Ui<'c>, $shared: &Shared<'c, 'p>| $view)(cx, shared)),* }
             }
@@ -134,7 +134,7 @@ pages! {
 
 /// The gallery app (`craft_ui::rx`), for a host that runs one
 /// (`Harness::rx`, `WebApp::rx`, `export_app!`).
-#[component]
+#[view]
 pub fn app(cx: &mut rx::Ui) {
     // A panic says what failed, in the browser's console.
     #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
@@ -152,7 +152,7 @@ pub const NARROW: f32 = 700.0;
 enum Open { Page(Page), Story(Story), Designer }
 
 /// The state the explorer and the bars share.
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy)]
 struct Nav<'b> {
     open: rx::Input<'b, Open>,
     visited: rx::Input<'b, Vec<Page>>,
@@ -182,7 +182,7 @@ fn matches(query: &str, key: &str) -> bool {
     q.is_empty() || key.to_lowercase().contains(&q.to_lowercase())
 }
 
-#[component]
+#[view]
 fn shell(cx: &mut rx::Ui) {
     let open = cx.input(Open::Page(Page::Dashboard));
     let visited = cx.input(alloc::vec![Page::Dashboard]);
@@ -229,7 +229,7 @@ fn shell(cx: &mut rx::Ui) {
     Shell { nav, settings, window: size }.view(toasts)
 }
 
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy)]
 struct Shell<'b> {
     nav: Nav<'b>,
     settings: Settings<'b>,
@@ -237,7 +237,7 @@ struct Shell<'b> {
 }
 
 impl<'b> Shell<'b> {
-    #[component('b)]
+    #[view('b)]
     fn view(self, toasts: &'b rx::components::Toasts<'b>) {
         let themes = self.settings.themes;
         let narrow = self.nav.narrow;
@@ -248,7 +248,7 @@ impl<'b> Shell<'b> {
             .text_color(colors().foreground)
             .bounds(self.window)
             .flash_updates_with(move |cx| cx[themes.flash].ui())
-            .child(rx::show(move |cx| cx[narrow]).then_with(self, |_, this| this.app_bar()))
+            .child(rx::show(move |cx| cx[narrow]).then(move |_| self.app_bar()))
             .child(rx::row().items_stretch().min_h_0().flex_1()
                 .child(self.sidebar())
                 .child(rx::div().min_w_0().min_h_0().flex_1()
@@ -261,16 +261,16 @@ impl<'b> Shell<'b> {
 
     /// Visited pages keep their state and scroll position. Only the current
     /// story has a child scope with its own controls.
-    #[component('b)]
+    #[view('b)]
     fn content(self, toasts: &'b rx::components::Toasts<'b>) {
         let open = self.nav.open;
         let mut content = rx::div();
         for page in Page::ALL {
             let mounted = rx::show(move |cx| cx[self.nav.visited].contains(&page))
-                .then_with(self, move |_, this| this.settings.themes.components(move |cx| {
+                .then(move |_| self.settings.themes.components(move |cx| {
                     rx::div().bg(colors().muted).rounded_2xl().p_6()
-                        .style_with(move |cx, s| if cx[this.nav.narrow] { s.p_3().rounded_xl() } else { s })
-                        .child(page.view(cx, &Shared { tasks: this.nav.tasks, toasts }))
+                        .style_with(move |cx, s| if cx[self.nav.narrow] { s.p_3().rounded_xl() } else { s })
+                        .child(page.view(cx, &Shared { tasks: self.nav.tasks, toasts }))
                 }));
             content = content.child(rx::div().style_with(move |cx, s| if cx[open] == Open::Page(page) { s } else { s.hidden() }).child(mounted));
         }
@@ -278,18 +278,18 @@ impl<'b> Shell<'b> {
             .child(dynamic(
                 move |cx| match cx[open] { Open::Story(story) => Some(story), _ => None },
                 move |cx, story| match story {
-                    Some(story) => self.scoped(cx, |cx, this| stories::view(cx, story, this.nav.narrow, this.settings.themes)),
+                    Some(story) => stories::view(cx, story, self.nav.narrow, self.settings.themes),
                     None => rx::View::empty(),
                 },
             ))
             .child(rx::show(move |cx| cx[open] == Open::Designer)
-                .then_with(self.settings.themes, |cx, this| this.designer(cx)))
+                .then(move |row| self.settings.themes.designer(row.cx)))
     }
 
     /// The sidebar: the mark, the search, the explorer, and the settings; folded, a rail of the explorer's chips. Its slot in the flow
     /// is as wide as it is on a wide window, and a rail's width on a phone,
     /// where opened it lies over the content, above a scrim that closes it.
-    #[component('b)]
+    #[view('b)]
     fn sidebar(self) {
         let Self { nav, settings, window } = self;
         use craft_ui::a11y::Role;
@@ -304,7 +304,7 @@ impl<'b> Shell<'b> {
                     .child(rx::div().text_base().font_extrabold().tracking_tight().child(rx::label(ShellMsg::Product)))
                     .child(rx::div().text_xs().font_medium().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery))))
                 // A phone's button is in the app bar.
-                .child(rx::show(move |cx| !cx[narrow]).then_with(nav, |_, this| this.menu(Ids::Menu))))
+                .child(rx::show(move |cx| !cx[narrow]).then(move |_| nav.menu(Ids::Menu))))
             .child(search(nav).style_with(folded));
         let panel = rx::column().id(Ids::Sidebar).role(Role::Navigation).aria_label(ShellMsg::Navigation)
             .border_r_1()
@@ -334,7 +334,7 @@ impl<'b> Shell<'b> {
 
     /// The phone's bar at the top: the sidebar's button, the mark, what is
     /// open, and the theme.
-    #[component('b)]
+    #[view('b)]
     fn app_bar(self) {
         let Self { nav, settings, .. } = self;
         let title = move |cx: &rx::Ctx<'b>| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
@@ -358,7 +358,7 @@ impl FlashScope {
 }
 
 /// The settings' cells.
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy)]
 struct Settings<'b> {
     themes: Themes<'b>,
     compact: rx::Input<'b, bool>,
@@ -520,7 +520,7 @@ fn settings_card<'b>(nav: Nav<'b>, settings: Settings<'b>) -> rx::Element<'b> {
 
 impl<'b> Nav<'b> {
     /// The button that opens the sidebar and folds it to its rail.
-    #[component('b)]
+    #[view('b)]
     fn menu(self, id: Ids) {
         rx::components::SidebarTrigger::new(self.rail).id(id).label(ShellMsg::ToggleNavigation)
     }

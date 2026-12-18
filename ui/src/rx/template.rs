@@ -165,7 +165,7 @@ impl<'c, K: Ord + Clone + 'static, V: 'static> Item<'c, K, V> {
     }
 }
 
-impl<'c, M: craft_planes::Mode, B: craft_planes::Brand, K: Ord + Clone + 'static, V: 'static> core::ops::Index<Item<'c, K, V>> for Cx<M, B> where Brand<'c>: craft_planes::Under<B> {
+impl<'c, M: craft_planes::Mode, B: craft_planes::Brand, K: Ord + Clone + 'static, V: 'static> core::ops::Index<Item<'c, K, V>> for Cx<M, B> where Brand<'c>: craft_planes::Under<B> + craft_planes::Brand<Stamp = ()> {
     type Output = V;
     #[track_caller]
     fn index(&self, item: Item<'c, K, V>) -> &V {

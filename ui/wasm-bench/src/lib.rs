@@ -59,7 +59,7 @@ fn tick() -> f64 {
 const LOREM: &str = "Shaped text wraps at break opportunities and every glyph is placed from the font's advances, \
     kerning and marks, so long paragraphs exercise placement and encoding.";
 
-#[component]
+#[view]
 fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) {
     let (target, visible) = (n / 2, 3.min(n - 1));
     let (target_value, visible_value) = (HostCell::new(0), HostCell::new(0));

@@ -332,7 +332,7 @@ mod dialog {
         (Answers { confirmed, cancelled }, app)
     }
 
-    #[component]
+    #[view]
     fn settings<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) {
         Dialog::new(open).id(Ids::D).title(Text::untranslated("Settings"))
     }

@@ -1,215 +1,174 @@
-# Method-based views
+# Components and scoped views
 
-Run the [editor](examples/editor.rs) from `ui/` with the pinned Rust toolchain.
+A component is ordinary Rust code. Build its state in a constructor, expose
+the handles or operations its caller needs, and return an element or view.
+There is no separate object tree or component lifecycle that reruns the
+whole function when a cell changes.
 
-```sh
-cargo run --example editor
-cargo run --example editor --features inspector
-```
+## Functions and methods
 
-The first command drives a headless window, types into a field, hides and
-reopens its sidebar, checks the result and writes `target/frames/editor.svg`.
-The second also writes `target/editor.html`. Open it locally in a browser.
-
-## Write a component
-
-Import `craft_ui::prelude::*`. Use `#[component]` on a function or method
-and return the builder directly. For example, this button disables itself
-after the first click.
+A single concrete builder needs no attribute:
 
 ```rust
 use craft_ui::prelude::*;
-use craft_ui::rx::components::Button;
 
-#[component]
-fn app(cx: &mut Ui) {
-    let saved = cx.input(false);
-    Button::new(Text::untranslated("Save"))
-        .on_click(move |cx| cx[saved] = true)
-        .disabled(move |cx| cx[saved])
+fn heading<'b>(cx: &mut Ui<'b>) -> Element<'b> {
+    let title = cx.input(String::from("Document"));
+    text_of(move |cx| &cx[title])
+}
+
+fn main() {
+    let _ = Harness::component(320.0, 160.0, heading);
 }
 ```
 
-The attribute generates the signature `fn app<'b>(cx: &mut Ui<'b>) -> View<'b>`.
-It converts the result through `IntoView`, including early returns and
-individual `if` and `match` arms. Each arm can return a different builder.
-Nested closures keep their own return types. The function still runs in
-the caller's scope, with the same arguments and subscriptions.
+The optional `#[view]` attribute supplies the scope lifetime and converts
+the final expression, match arms and explicit returns to `View<'b>`. It
+does not create a new scope or add reactive work. It is useful for a root
+function or one whose branches return different kinds of builders:
 
-| Where the view lives | Syntax |
+```rust
+use craft_ui::prelude::*;
+
+#[view]
+fn app(cx: &mut Ui) {
+    let title = cx.input(String::from("Document"));
+    text_of(move |cx| &cx[title])
+}
+```
+
+| Location | Attribute spelling |
 | --- | --- |
-| Free function with a context | `#[component] fn app(cx: &mut Ui)` |
-| Method in `impl<'b> Editor<'b>` | `#[component] fn content(self, cx: &mut Ui<'b>)` |
-| Method that needs no context | `#[component('b)] fn toolbar(self)` |
-| Child scope with access to a parent | `#[component] fn row<'c, 'p>(cx: &mut Sub<'c, 'p>)` |
-| Function with one named lifetime | `#[component] fn title<'b>(name: Input<'b, String>)` |
+| Free function with a context | `#[view] fn app(cx: &mut Ui)` |
+| Method in `impl<'b> Editor<'b>` | `#[view] fn content(self, cx: &mut Ui<'b>)` |
+| Method without a context | `#[view('b)] fn toolbar(self)` |
+| Child context | `#[view] fn row<'c, 'p>(cx: &mut Sub<'c, 'p>)` |
 
-When converting an existing view, remove its `-> View<'b>` and final
-`.into()`. Keep a plain typed function for helpers that return an
-`Element` to be styled further, or that return a closure for the host.
+## Structured components
 
-## Give a component a public state interface
-
-Use `#[derive(Component)]` when a struct has one default presentation.
-Call its constructor to allocate state and pass the value directly to
-`.child()`. The parent can use the child's public signals and methods
-before mounting it. A `Derived` signal gives read-only access to computed
-state, and private fields keep implementation details inside the component.
+Implement the ordinary `Component<'b>` trait to make a value mountable.
+Functions and closures are components too. State created by a constructor
+belongs to the constructor's scope, not to some implicit instance.
 
 ```rust
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
 
-#[derive(Clone, Copy, Scoped, Component)]
+#[derive(Clone, Copy)]
 struct Counter<'b> {
-    count: Input<'b, i32>,
-    pub doubled: Derived<'b, i32>,
+    pub count: Input<'b, u32>,
 }
 
 impl<'b> Counter<'b> {
     fn new(cx: &mut Ui<'b>) -> Self {
-        let count = cx.input(0);
-        let doubled = cx.derive(move |cx| cx[count] * 2);
-        Self { count, doubled }
+        Self { count: cx.input(0) }
     }
+}
 
-    fn reset(self, cx: &mut Ui<'b>) {
-        cx[self.count] = 0;
-    }
-
-    #[component]
-    fn view(self, _cx: &mut Ui<'b>) {
+impl<'b> Component<'b> for Counter<'b> {
+    fn view(self, _: &mut Ui<'b>) -> impl IntoView<'b> {
         Button::new(Text::untranslated("Increment"))
             .on_click(move |cx| cx[self.count] += 1)
     }
 }
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) {
     let counter = Counter::new(cx);
     column()
         .child(counter)
-        .child(text(move |cx| Text::data(cx[counter.doubled].to_string())))
-        .child(Button::new(Text::untranslated("Reset"))
-            .on_click(move |cx| counter.reset(cx)))
+        .child(text(move |cx| Text::data(cx[counter.count].to_string())))
 }
 ```
 
-`Component` generates `IntoView` and conversion to `View` for a struct
-with zero or one scope lifetime. Its default method is
-`view(self, cx: &mut Ui<'b>)`, returning any `IntoView<'b>` (an explicit
-return type or `#[component]` both work). It does not require
-`Copy` or `Scoped`. A struct with no scope lifetime can declare a
-generic method such as `fn view<'b>(self, cx: &mut Ui<'b>) -> View<'b>`.
+No derive is needed. The parent can read, write or derive from exposed
+handles even when a child's view is hidden. Keep writable handles private
+and expose `Derived` handles or methods when callers should not write.
+Conversion of a component to a view defers its `view` method until mounting
+so it sees the mounting environment. It creates no extra reactive scope.
+The component need not be `Copy`; copyable state is convenient for using
+several methods and callbacks.
 
-`.child(counter)` and `counter.into_view()` defer the method until
-mounting, using the current scope and environment, just as
-`view(move |cx| counter.view(cx))` does. A direct call to
-`counter.view(cx)` builds immediately. No new reactive scope or
-component-wide subscription is introduced by the derive.
+`IntoView` is implemented automatically for anything convertible into
+`View` by Rust's `From`/`Into`. Implement `From<T> for View<'b>` for a
+pure custom conversion, or `Component<'b>` if building needs the context.
+Tuples, arrays, vectors and options of view values convert directly.
 
-Each mount calls the view once. Mounting the same copyable component twice
-shares its constructor's signals and creates independent view-local cells
-for each mount. Use separate constructors for independent state. As with
-other views, local element IDs may need `id_scope` for multiple instances.
+## A parent can use the same state in a shorter scope
 
-For a conditional branch holding state allocated by its parent, use
-`show(...).then_with(counter, |_, this| this.into_view())`. The parent-owned
-signals survive branch removal, while cells allocated within the branch's
-view are disposed. To make all of a component's state branch-local,
-construct it in the branch callback itself. Rust prevents handles from
-that shorter scope from escaping to the parent.
-
-Run [structured_components](examples/structured_components.rs) with
-`cargo run --example structured_components` for a checkout whose two
-address forms expose read-only validation signals, and whose parent can
-reset the forms through public methods. The gallery's Notebook page also
-uses the derive.
-
-## Pass state into a child
+`Input`, `Derived`, `Keyed`, `Projection`, `Family`, `Writable`,
+`Optimistic`, `Which`, and `Entry`
+have covariant scope lifetimes. Rust narrows a state struct containing
+these handles and ordinary shared references automatically; no narrowing
+derive, field attributes or special callback syntax is needed.
 
 ```rust
 use craft_ui::prelude::*;
+use craft_ui::rx::components::Button;
 
-#[derive(Clone, Copy, Scoped)]
+#[derive(Clone, Copy)]
 struct Editor<'b> {
     title: Input<'b, String>,
     visible: Input<'b, bool>,
 }
 
 impl<'b> Editor<'b> {
-    #[component('b)]
-    fn toolbar(self) {
+    fn toolbar(self, _: &mut Ui<'b>) -> Button<'b> {
+        Button::new(Text::untranslated("Toggle sidebar"))
+            .on_click(move |cx| cx[self.visible] = !cx[self.visible])
+    }
+
+    fn sidebar(self, _: &mut Ui<'b>) -> Element<'b> {
         text_of(move |cx| &cx[self.title])
     }
 
-    #[component]
-    fn sidebar(self, cx: &mut Ui<'b>) {
-        let expanded = cx.input(true);
-        column()
-            .child(craft_ui::rx::components::Switch::new(expanded)
-                .accessibility_label(Text::untranslated("Show title")))
-            .child(show(move |cx| cx[expanded])
-                .then_element(move |_| text_of(move |cx| &cx[self.title])))
-    }
-
-    #[component]
-    fn content(self, cx: &mut Ui<'b>) {
-        let hint = cx.input(String::from("Open a document"));
-        column()
-            .child(self.toolbar())
+    fn content(self, cx: &mut Ui<'b>) -> Element<'b> {
+        column().child(self.toolbar(cx))
             .child(show(move |cx| cx[self.visible])
-                .then_with(self, |cx, this| this.sidebar(cx))
-                .otherwise_element(move |_| text_of(move |cx| &cx[hint])))
+                .then(move |row| self.sidebar(row.cx).into()))
     }
 }
 ```
 
-Methods in the same scope call one another directly. A boolean `show`
-creates a shorter scope. Its `then_with` and `otherwise_with` callbacks
-receive a copy of the state with handles narrowed to that scope. Rust
-reserves `self` for the receiver, so use any ordinary binding such as
-`this` in a closure. For a row or another existing scope, use
-`self.scoped(row.cx, |cx, this| this.sidebar(cx))` or
-`self.within().sidebar(row.cx)`.
+The branch's context has a shorter lifetime than the editor's. Rust
+shortens the editor, and the same handles identify the same cells. The
+child's own cells are allocated and cleaned up with the branch. A child
+still cannot pass its handles into a longer-lived parent. Contexts,
+scope tokens, and value types inside writable handles remain invariant.
+Low-level branded handles and wrappers that are invariant can still be
+used from a child context through their `Under` bound or an explicit
+`within()` conversion where provided. Generated model cells have `within()` for
+whole-model narrowing, including nested fields.
 
-Derive `Scoped` on a struct with one scope lifetime to pass its state
-into shorter-lived views. Only the state that crosses a scope needs it.
-The original `Within` and `#[within(skip)]` spellings remain available.
+## Choose a lifetime deliberately
 
-Each field with that lifetime as a direct generic argument calls its own
-`within()`.
-This works recursively for nested state. Plain fields and references
-move directly. Use `#[scoped(skip)]` on a covariant field that already
-coerces. Rust checks that every handle outlives its destination.
+| API | Lifetime and update behaviour |
+| --- | --- |
+| `cx.input`, `cx.derive` | Owned by the calling scope |
+| `.child(component)` | Builds in the mounting scope |
+| `show(...).then(move |row| ...)` | Fresh child scope each time shown |
+| `dynamic(key, build)` | A changed key disposes and replaces the old scope |
+| `for_each(...).row(...)` | Stable rows retain state by key |
+| `.style_with`, `text` | A property rule tracks the cells it reads |
 
-See the [gallery shell](gallery/src/app.rs) for shared navigation state
-and the [tracker](tracker/src/screens/mod.rs) for a screen per route.
-The [notebook](gallery/src/pages/notebook.rs) uses methods with one
-shared lifetime and keeps its selected note in a keyed child.
+Keep stable state above conditional regions. Use bindings for property
+changes, not dynamic replacement. Run `cargo run --example editor --features
+inspector` from `ui/` and open `target/editor.html` to inspect real reads
+and work. Run `cargo run --example structured_components` for parent-owned
+form state and read-only validation across remounts. The gallery includes
+live examples and runnable starter code.
 
-## Decide what should survive a change
+See the [gallery shell](gallery/src/app.rs) for shared navigation state,
+the [tracker](tracker/src/screens/mod.rs) for a screen per route, and the
+[notebook](gallery/src/pages/notebook.rs) for nested model handles.
 
-| Intent | API | What survives |
-| --- | --- | --- |
-| Edit a property | `style_with`, `text_of`, `Tree::disabled_when`, `rtl_when` | The current element and its state |
-| Toggle selection boxes | `Tree::checkboxes_when` | The same rows and treegrid role even when the boxes hide |
-| Show a branch | `show(...).then_with(state, ...)` | Parent state. A child starts fresh when shown again |
-| Replace a subtree on a key change | `dynamic(key, build)` | The child while its key compares equal |
-| Reorder several items | `for_each(...).key(...).row(...)` | Rows whose keys remain present |
-
-For example, `dynamic(move |cx| cx[document_id], |cx, id| editor(cx, id))`
-gives each newly opened document fresh local state. Allocate drafts above
-the call to keep them across switches. Use an immutable key with consistent
-`Ord` and `Eq` implementations.
-
-Callbacks returning an `Element` directly can use `dynamic_element`,
+Callbacks returning a concrete `Element` can use `dynamic_element`,
 `then_element`, `otherwise_element`, `row_element`, `content_element` and
-`footer_element`. The original methods still accept arbitrary views.
-The gallery's **Code** panel summarizes the selected configuration.
-**Source code** supplies a standalone starter for that component. Copy
-it into `ui/examples/demo.rs` and run `cargo run --example demo`.
-The gallery builds and mounts these same programs in its library tests.
+`footer_element`. The corresponding view-returning methods accept erased
+views. The gallery's **Code** panel summarizes the selected configuration;
+**Source code** supplies a standalone starter. Copy it into
+`ui/examples/demo.rs` and run `cargo run --example demo`. The gallery
+builds and mounts these same programs in its library tests.
 
 ## Inspect a frame
 

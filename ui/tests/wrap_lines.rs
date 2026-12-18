@@ -10,7 +10,7 @@ enum Ids {
 }
 impl Names<kind::Id> for Ids {}
 
-#[component]
+#[view]
 fn items<'a>(row: Element<'a>, n: u8) {
     (0..n).fold(row, |row, i| row.child(column().id(Ids::Item(i)).w(px(30.0)).h(px(10.0))))
 }

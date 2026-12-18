@@ -11,7 +11,7 @@ use craft_ui::web::WebApp;
 enum Ids { Field, Count, Add }
 impl Names<kind::Id> for Ids {}
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) {
     let draft = cx.input(String::new());
     let count = cx.input(0u32);

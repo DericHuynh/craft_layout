@@ -128,7 +128,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
 }
 
 /// One scrollbar: its track along the area's end edge, and its thumb.
-#[crate::component]
+#[crate::view]
 fn bar<'b>(vertical: bool, offset: crate::rx::Input<'b, (f32, f32)>, range: crate::rx::Derived<'b, (f32, f32)>, bounds: crate::rx::Derived<'b, crate::paint::Bounds>, visible: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) {
     crate::rx::view(move |cx| {
         let colors = crate::theme::colors();
@@ -195,7 +195,6 @@ fn bar<'b>(vertical: bool, offset: crate::rx::Input<'b, (f32, f32)>, range: crat
     })
 }
 
-impl<'b> IntoView<'b> for ScrollArea<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] ScrollArea<'b> => id: id }

@@ -347,7 +347,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
 }
 
 /// The grid of tags.
-#[crate::component]
+#[crate::view]
 fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'b Parts<'b, K>) {
     let (all, off, this, keys) = (p.all, p.off, p.this, p.keys);
     let mut el = crate::rx::row().flex_wrap().gap_1p5().role(Role::Grid).focusable().node_ref(p.grid_ref)
@@ -368,7 +368,7 @@ fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'
 
 /// A tag: a row holding a cell with its name, its detail and its remove
 /// button.
-#[crate::component]
+#[crate::view]
 fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, p: &'b Parts<'b, K>) {
     let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
     let me = cx.node_ref();
@@ -442,8 +442,4 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
 
 controls! {
     { ['b, K: Ord + Clone + 'static] TagGroup<'b, K> => id: id; label: label }
-}
-
-impl<'b, K: Ord + Clone + 'static> crate::rx::IntoView<'b> for TagGroup<'b, K> {
-    fn into_view(self) -> View<'b> { self.into() }
 }

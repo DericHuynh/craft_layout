@@ -22,7 +22,7 @@
 //! F7 go to the next change, `p` and Shift+F7 to the one before; the
 //! status line says which.
 
-use super::{Binding, Bound, IntoBinding, IntoView, Labeled, Ui, View, div};
+use super::{Binding, Bound, IntoBinding, Labeled, Ui, View, div};
 use crate::a11y::Role;
 use crate::highlight::{Language, SyntaxColors, Token};
 use crate::rx::{Ctx, Text, outer, span};
@@ -530,7 +530,6 @@ impl<'b> From<DiffView<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for DiffView<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] DiffView<'b> => id: id; label: name }

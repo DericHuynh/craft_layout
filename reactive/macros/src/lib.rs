@@ -7,7 +7,7 @@
 //!   craft_planes, its own expansion): a
 //!   struct whose fields are cells of their own; `#[model]` on a field
 //!   whose type is a model too.
-//! - `#[component]`, `#[derive(Component)]` and `#[derive(Scoped)]`
+//! - `#[view]`
 //!   (craft_ui): views and their state.
 //! - `#[open_enum]` (craft_ui): a public enum that can grow, with
 //!   exhaustive views in `snake_name_views`.
@@ -231,84 +231,15 @@ pub fn name(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 
-/// Rebuild a UI state struct with its handles narrowed to the current scope.
-/// Fields containing a direct scope lifetime argument use their own
-/// `within`. Move plain values and references without conversion.
-#[proc_macro_derive(Scoped, attributes(scoped, within))]
-pub fn derive_scoped(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    expand_scoped(&input).unwrap_or_else(Error::into_compile_error).into()
-}
-
-fn expand_scoped(input: &DeriveInput) -> syn::Result<Tokens> {
-    let name = &input.ident;
-    let Data::Struct(data) = &input.data else {
-        return Err(Error::new_spanned(name, "Scoped needs a struct of component state"));
-    };
-    let mut lifetimes = input.generics.lifetimes();
-    let (Some(scope), None) = (lifetimes.next(), lifetimes.next()) else {
-        return Err(Error::new_spanned(name, "Scoped needs one scope lifetime, e.g. Editor<'b>"));
-    };
-    let child = if scope.lifetime.ident == "__child" {
-        syn::Lifetime::new("'__inner", name.span())
-    } else {
-        syn::Lifetime::new("'__child", name.span())
-    };
-    let (params, args, bounds) = input.generics.split_for_impl();
-    let mut narrowed = input.generics.clone();
-    narrowed.lifetimes_mut().next().unwrap().lifetime = child.clone();
-    let (_, inner, _) = narrowed.split_for_impl();
-    let mut assignments = Vec::new();
-    for (i, field) in data.fields.iter().enumerate() {
-        let member = field.ident.clone().map(syn::Member::Named)
-            .unwrap_or_else(|| syn::Member::Unnamed(i.into()));
-        let mut narrow = matches!(&field.ty, syn::Type::Path(path) if path.path.segments.iter().any(|s|
-            matches!(&s.arguments, syn::PathArguments::AngleBracketed(a) if a.args.iter().any(|arg|
-                matches!(arg, syn::GenericArgument::Lifetime(l) if l == &scope.lifetime)))));
-        for attr in field.attrs.iter().filter(|a| a.path().is_ident("scoped") || a.path().is_ident("within")) {
-            attr.parse_nested_meta(|meta| {
-                if !meta.path.is_ident("skip") { return Err(meta.error("expected #[scoped(skip)]")); }
-                narrow = false;
-                Ok(())
-            })?;
-        }
-        let value = if narrow { quote!(self.#member.within()) } else { quote!(self.#member) };
-        assignments.push(quote!(#member: #value));
-    }
-    Ok(quote! {
-        impl #params ::craft_ui::rx::ScopeFamily for #name #args #bounds {
-            type Scoped<#child> = #name #inner;
-        }
-        impl #params ::craft_ui::rx::Scoped for #name #args #bounds {
-            fn within<#child>(self) -> #name #inner where Self: #child {
-                use ::craft_ui::rx::Scoped as _;
-                #name { #(#assignments),* }
-            }
-        }
-    })
-}
-
-/// Compatibility spelling for `#[derive(Scoped)]`.
-#[proc_macro_derive(Within, attributes(within, scoped))]
-pub fn derive_within(input: TokenStream) -> TokenStream { derive_scoped(input) }
-
-/// Use a struct with a `view(self, cx: &mut Ui<'b>)` method as a child.
-/// State is constructed by the caller and the view builds at mount time.
-#[proc_macro_derive(Component)]
-pub fn derive_component(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    component::derive(&input).unwrap_or_else(Error::into_compile_error).into()
-}
-
-mod component;
+mod view;
 
 /// Turn a function or method into a view. The resulting function has the
 /// same arguments and returns `View` in the scope of its `Ui` or `Sub`.
 /// The last expression, branches and explicit returns can be any `IntoView`.
-/// Context-free methods name their enclosing scope with `#[component('b)]`.
+/// Context-free methods name their enclosing scope with `#[view('b)]`.
 #[proc_macro_attribute]
-pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
     let scope = if attr.is_empty() { None } else { Some(parse_macro_input!(attr as syn::Lifetime)) };
     let function = parse_macro_input!(item as syn::ItemFn);
-    component::expand(function, scope).unwrap_or_else(Error::into_compile_error).into()
+    view::expand(function, scope).unwrap_or_else(Error::into_compile_error).into()
 }

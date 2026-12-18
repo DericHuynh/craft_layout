@@ -65,7 +65,7 @@ use OverlaysMsg as M;
 const ACTIONS: [(OverlaysChoice, IconName, Shortcut); 4] = [(OverlaysChoice::Rename, IconName::Pencil, craft_ui::shortcut!("f2")), (OverlaysChoice::Duplicate, IconName::Copy, craft_ui::shortcut!("mod-d")), (OverlaysChoice::Share, IconName::Send, craft_ui::shortcut!("mod-shift-s")), (OverlaysChoice::Delete, IconName::Trash, craft_ui::shortcut!("backspace"))];
 
 /// The page on the new API (`craft_ui::rx`).
-#[component]
+#[view]
 pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::{caption, card, card_title, heading};
     use rx::components::{Avatar, Button, HoverCard, Kbd, Popover};
@@ -127,7 +127,7 @@ pub fn page(cx: &mut rx::Ui) {
         )
 }
 
-#[component]
+#[view]
 fn profile() {
     use crate::ui::rx::caption;
     use rx::components::{Avatar, Tag};

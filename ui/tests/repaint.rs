@@ -57,7 +57,7 @@ struct State {
 
 const LAYER_COLORS: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
-#[component]
+#[view]
 fn ui(cx: &mut Ui, state: State) {
     let State { count, rows, accent, wide, hidden, layers, raised, clipped, faded, tinted, wave, cover, ticker, bar } = state;
     // Read once each, as cells, so rules share them.
@@ -724,7 +724,7 @@ fn far_rows(seed: u64) {
 /// A UI drawing every command the frame format has: gradients, shadows,
 /// dashed and uneven borders, rings, glyphs, every path command, icons and
 /// clips.
-#[component]
+#[view]
 fn every_command(cx: &mut Ui, step: HostCell<i32>) {
     let step = cx.derive(move |cx| step.get(cx));
     column()

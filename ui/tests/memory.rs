@@ -230,7 +230,7 @@ fn attribution() {
 
 /// An inbox row as `bench_compare` builds it: ~25 elements, a dozen
 /// bindings.
-#[component]
+#[view]
 fn inbox_row(cx: &mut Ui, i: usize) {
         let unread = cx.input(i % 3 == 0);
         let tags = cx.input(i as u32 % 8);

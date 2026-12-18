@@ -207,7 +207,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
 /// scope that owns the menu, `'b`); everything the panel itself holds
 /// lives as long as it does (`'c`), so a submenu's panel is built the same
 /// way, one level down.
-#[crate::component]
+#[crate::view]
 fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     cx: &mut crate::rx::Sub<'c, 'p>,
     menu: &'b PopupMenu<'b>,

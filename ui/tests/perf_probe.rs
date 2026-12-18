@@ -20,7 +20,7 @@ use craft_ui::web::WebApp;
 
 /// `token`: each row's gap is a spacing token (`SpaceToken::Sm`, 8px)
 /// resolved against the theme, rather than `gap_2`'s 8px.
-#[component]
+#[view]
 fn list(cx: &mut Ui, n: usize, token: bool) {
     column()
         .child(row().h_10().px_2().items_center().child(
@@ -37,7 +37,7 @@ fn list(cx: &mut Ui, n: usize, token: bool) {
         }).collect::<Vec<_>>()))
 }
 
-#[component]
+#[view]
 fn buttons(rows: usize) {
     let mut col = column();
     for r in 0..rows {

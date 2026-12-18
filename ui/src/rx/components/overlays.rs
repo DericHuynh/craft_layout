@@ -380,12 +380,12 @@ pub enum ToastPosition {
 
 /// Where `toasts` show: the window's bottom-right corner, newest at the
 /// bottom, above dialogs.
-#[crate::component]
+#[crate::view]
 pub fn toaster<'b>(toasts: &'b Toasts<'b>) { toaster_at(toasts, ToastPosition::BottomRight) }
 
 /// Where `toasts` show: at `position` in the window, newest nearest the
 /// window's edge, above dialogs.
-#[crate::component]
+#[crate::view]
 pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     use crate::view::arrange::{ItemBuilder, OverlayItem};
     let limit = toasts.limit;
@@ -411,7 +411,7 @@ pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     })
 }
 
-#[crate::component]
+#[crate::view]
 fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: Input<'c, (u64, crate::components::Notification)>, home: Input<'b, Option<crate::view::ElementRef>>) {
     use crate::components::{AlertVariant, IconName};
     use crate::motion::Motion;
@@ -712,7 +712,7 @@ impl<'b> From<AlertDialog<'b>> for View<'b> {
 
 /// An alert dialog as it mounts: its open state resolved once, for the
 /// dialog and its buttons.
-#[crate::component]
+#[crate::view]
 fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) {
     {
         let AlertDialog { mut dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;

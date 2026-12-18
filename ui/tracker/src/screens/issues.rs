@@ -20,7 +20,7 @@ impl core::fmt::Display for SortBy {
 }
 
 impl<'b> Store<'b> {
-    #[component]
+    #[view]
     pub(super) fn issues_page<'p: 'b>(self, cx: &mut Ui<'b>, toasts: &'p Toasts<'p>) {
         let query = cx.input(String::new());
         let status = cx.input(None::<Status>);
@@ -74,7 +74,7 @@ impl<'b> Store<'b> {
 }
 
 /// One issue in the list: its row reads the issue itself.
-#[component]
+#[view]
 fn issue_row<'c>(cx: &mut Ui<'c>, store: Store<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Issue>, picked: Input<'c, BTreeSet<u32>>) {
     let id = *item.key();
     let issue = move |cx: &Ctx<'c>| Some(cx[item].clone());

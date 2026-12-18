@@ -126,7 +126,7 @@ fn trace_of(build: impl for<'b> FnOnce(&mut Ui<'b>, Rc<RefCell<Option<()>>>) -> 
     TRACE.with(|t| t.take())
 }
 
-#[component]
+#[view]
 fn look_here(seen: &Rc<RefCell<Option<()>>>) {
     TRACE.with(|t| t.borrow_mut().clear());
     let _ = craft_ui::rx::look::<Probe>(&());

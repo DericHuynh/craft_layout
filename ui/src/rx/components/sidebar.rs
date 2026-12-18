@@ -183,7 +183,6 @@ impl<'b> From<SidebarTrigger<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for SidebarTrigger<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 impl Default for Sidebar<'_> {
     fn default() -> Self { Sidebar::new() }
@@ -311,7 +310,6 @@ fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl 
     crate::rx::column().gap_1().child(row).child(under)
 }
 
-impl<'b> IntoView<'b> for Sidebar<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] Sidebar<'b> => id: id; label: name }

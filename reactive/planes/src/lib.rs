@@ -853,7 +853,9 @@ fn disposed() -> ! { panic!("a cell read after its scope was disposed") }
 /// (`&'s &'p ()` makes `'p: 's` implied; the root's parent is the caller's
 /// `'env`). A handle works in its own scope and those within it
 /// ([`Under`]): a parent's handle in a child, never a child's in its
-/// parent, where it would outlive its scope:
+/// parent, where it would outlive its scope. The root lifetime stays
+/// invariant to distinguish contexts; the scope and parent lifetimes
+/// are covariant so plain data containing handles can narrow in Rust:
 ///
 /// ```compile_fail
 /// craft_planes::fresh(|cx| {
@@ -875,7 +877,7 @@ fn disposed() -> ! { panic!("a cell read after its scope was disposed") }
 ///     cx.dispose(s);
 /// });
 /// ```
-pub struct Fresh<'r, 's, 'p>(PhantomData<(fn(&'r ()) -> &'r (), fn(&'s ()) -> &'s (), &'s &'p ())>);
+pub struct Fresh<'r, 's, 'p>(PhantomData<(fn(&'r ()) -> &'r (), &'s &'p ())>);
 
 impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
     type Stamp = ();
@@ -1150,10 +1152,12 @@ pub trait Handle<B: Brand>: Copy {
 macro_rules! handle {
     ($(#[$m:meta])* $name:ident <$($t:ident),*>) => {
         $(#[$m])*
-        pub struct $name<$($t,)* B: Brand = Dynamic> {
+        pub struct $name<$($t,)* B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> {
             id: Id,
             /// Its context's number ([`Dynamic`]), or nothing (a named brand).
-            stamp: B::Stamp,
+            /// A separate type parameter avoids making the brand invariant via
+            /// an associated type. Only the real brand stamp has constructors.
+            stamp: Stamp,
             /// Invariant in the value types (a handle shortened to a value
             /// type of a shorter lifetime could store a value its original
             /// reads after that value is gone); covariant in the brand.
@@ -1168,10 +1172,12 @@ macro_rules! handle {
             /// ```compile_fail
             /// craft_planes::fresh(|cx| {
             ///     let x = cx.input(1u64);
-            ///     cx.scope(|cx| {
+            ///     let (child, selected) = cx.scope(|cx| {
             ///         let y = cx.input(2u64);
-            ///         let _wider: craft_planes::Input<u64, _> = if true { x } else { y.within() };
+            ///         if cx[x] == 1 { y.within() } else { x }
             ///     });
+            ///     cx.dispose(child);
+            ///     let _ = cx[selected];
             /// });
             /// ```
             #[inline(always)]
@@ -2956,7 +2962,7 @@ impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> fo
 }
 
 /// `which`: the key a cell chooses, and per key whether it is the one.
-pub struct Which<K, B: Brand = Dynamic> { source: Derived<K, B>, is: Family<K, bool, B> }
+pub struct Which<K, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { source: Derived<K, B, Stamp>, is: Family<K, bool, B, Stamp> }
 impl<K, B: Brand> Clone for Which<K, B> { fn clone(&self) -> Self { *self } }
 impl<K, B: Brand> Copy for Which<K, B> {}
 

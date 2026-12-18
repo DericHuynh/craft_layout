@@ -82,7 +82,7 @@ use crate::round;
 /// Simulated network latency, in milliseconds.
 const LATENCY: f64 = 900.0;
 
-#[component]
+#[view]
 pub fn page<'b>(cx: &mut rx::Ui<'b>) {
     use crate::ui::rx::heading;
     let action = optimistic_list(cx);

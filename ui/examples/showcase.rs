@@ -74,7 +74,7 @@ fn panel_style() -> StyleRefinement {
 
 /// A task board: its own collection of tasks, open ones listed by rank.
 /// `status` is a value the whole app shares (set from any window).
-#[component]
+#[view]
 fn board(cx: &mut Ui, title: &'static str, status: HostCell<String>) {
     // App data: a collection, a cell per task.
     let tasks = cx.keyed::<u32, Task>();
@@ -121,7 +121,7 @@ fn board(cx: &mut Ui, title: &'static str, status: HostCell<String>) {
 
 /// One task's row. `item` is the task in its collection: `cx[item]` reads
 /// it, and in a handler `cx[item].done = true` writes it.
-#[component]
+#[view]
 fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
     let id = *item.key();
     // The row's own state: kept while the task is listed.
@@ -174,7 +174,7 @@ fn main_window(status: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> 
 }
 
 /// The inspector window: it reads and sets the app's shared status.
-#[component]
+#[view]
 fn inspector(status: HostCell<String>) {
     let shown = status.clone();
     column()

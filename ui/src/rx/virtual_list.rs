@@ -877,6 +877,3 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
         if next != at { cx[self.window.offset].1 = pixels(next); }
     }
 }
-
-use super::IntoView;
-impl<'b, K: 'static> IntoView<'b> for KeyedVirtualList<'b, K> { fn into_view(self) -> View<'b> { self.into() } }

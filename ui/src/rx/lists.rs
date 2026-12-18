@@ -31,24 +31,11 @@
 use super::*;
 use craft_planes::Ranked;
 
-/// A cell made in a view's scope, as a feature struct keeps it
-/// (`draft: InputRef<'b, String>`): `Input<'b, T>`, the same
-/// handle, named shorter. `'b` is the scope's lifetime; the `'static` in
-/// the long form is the window's reactive root, the same for every handle.
-pub type InputRef<'b, T> = Input<'b, T>;
-/// A rule's handle, as [`InputRef`] an input's.
-pub type DerivedRef<'b, T> = Derived<'b, T>;
-/// A collection's handle, as [`InputRef`] an input's.
-pub type KeyedRef<'b, K, V> = Keyed<'b, K, V>;
-/// A selection's handle (`cx.filter`, `cx.sort_by`), as [`InputRef`] an
-/// input's.
-pub type SelectionRef<'b, K, V, S = ()> = &'b Selection<'b, K, V, S>;
-
 /// A row's item in a collection: the entry itself (the engine's
 /// [`Entry`](craft_planes::Entry)). `cx[entry]` reads it (tracking that
 /// key only); in a handler, `cx[entry].done = true` writes it, even when the
 /// row shows it through a filter or an order ([`Selection`]).
-pub type Entry<'b, K, V> = craft_planes::Entry<K, V, Brand<'b>>;
+pub type Entry<'b, K, V> = craft_planes::Entry<K, V, Brand<'b>, ()>;
 
 /// A row of a collection: its scope and its entry.
 pub struct EntryRow<'a, 'c, 'b, K, V> {

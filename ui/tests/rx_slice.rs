@@ -10,7 +10,7 @@ use craft_ui::rx::{self, Row, Ui, div, label, show, text};
 enum Ids { Root, Count, Plus, Toggle, Branch, BranchCount, BranchPlus, Row(u32), Delete(u32), List }
 impl Names<kind::Id> for Ids {}
 
-#[component]
+#[view]
 fn counter(cx: &mut Ui) {
     let count = cx.input(0);
     div()
@@ -26,7 +26,7 @@ fn a_counter_counts() {
     assert_eq!(app.text(Ids::Count), "2");
 }
 
-#[component]
+#[view]
 fn branchy(cx: &mut Ui) {
     let open = cx.input(true);
     div()
@@ -52,7 +52,7 @@ fn a_branch_keeps_its_state_while_shown_and_loses_it_when_hidden() {
     assert_eq!(app.text(Ids::BranchCount), "0", "a fresh branch");
 }
 
-#[component]
+#[view]
 fn list(cx: &mut Ui) {
     let items = cx.input(vec![1u32, 2, 3]);
     div().id(Ids::List)
@@ -81,7 +81,7 @@ fn rows_remove_themselves_and_free_their_elements() {
 enum More { Root, Bar, Grow, Keys, Typed, Hover }
 impl Names<kind::Id> for More {}
 
-#[component]
+#[view]
 fn more(cx: &mut Ui) {
     let wide = cx.input(false);
     let keys = cx.input(String::new());
@@ -121,7 +121,7 @@ enum Screen { List, Item(u32) }
 
 /// `when` hands its branch the payload; a handler starts a task its scope
 /// owns, and the task's completion writes in that scope.
-#[component]
+#[view]
 fn routed(cx: &mut Ui) {
     let screen = cx.input(Screen::List);
     let loaded = cx.input(String::new());

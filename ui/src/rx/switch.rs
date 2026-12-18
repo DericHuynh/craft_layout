@@ -186,6 +186,3 @@ impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
         })
     }
 }
-
-use super::IntoView;
-impl<'b, K: PartialEq + Clone + 'static> IntoView<'b> for Switch<'b, K> { fn into_view(self) -> View<'b> { self.into() } }

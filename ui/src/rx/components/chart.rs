@@ -1,4 +1,4 @@
-use super::{Ctx, IntoView, View, div};
+use super::{Ctx, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
 use crate::rx::Text;
@@ -409,7 +409,6 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> IntoView<'b> for Chart<'b, T> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, T: Clone + PartialEq + 'static] Chart<'b, T> => id: id; label: name }
@@ -630,7 +629,6 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
     }
 }
 
-impl<'b, N: Clone + PartialEq + 'static> IntoView<'b> for Sankey<'b, N> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, N: Clone + PartialEq + 'static] Sankey<'b, N> => id: id; label: name }

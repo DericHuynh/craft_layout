@@ -151,7 +151,7 @@ fn row40_identically_titled_panels_keep_their_identity_when_one_is_renamed() {
 /// conditional panel before stateful siblings leaves their state alone.
 #[test]
 fn row24_a_conditional_panel_does_not_shift_its_siblings_state() {
-    #[component]
+    #[view]
     fn counter(cx: &mut Ui, i: u8) {
         let count = cx.input(0u32);
         button().id(Ids::Bump(i)).child(text(move |cx| Text::data(format!("{}", cx[count])))).on(Click, move |cx, _| cx[count] += 1)

@@ -276,7 +276,6 @@ impl<'b> From<Resizable<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for Resizable<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] Resizable<'b> => id: id; label: name; size: size }

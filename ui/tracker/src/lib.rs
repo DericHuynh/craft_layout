@@ -75,7 +75,7 @@ pub fn app(data: Data) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
     move |cx| main_window(cx, data)
 }
 
-#[component]
+#[view]
 fn main_window(cx: &mut Ui, data: Data) {
     let store = Store::new(cx, &data);
     let toasts = Toasts::new(cx);

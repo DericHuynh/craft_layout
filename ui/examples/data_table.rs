@@ -24,7 +24,7 @@ const PACKAGES: [Package; 6] = [
     Package { id: 6, name: "libc", downloads: 480, license: "MIT" },
 ];
 
-#[component]
+#[view]
 fn packages(cx: &mut Ui) {
     let all = cx.keyed::<u32, Package>();
     for p in PACKAGES { cx.insert(all, p.id, p); }

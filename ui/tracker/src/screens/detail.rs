@@ -12,7 +12,7 @@ use craft_ui::rx::components::TextInput;
 use craft_ui::window::open_window;
 
 impl<'b> Store<'b> {
-    #[component]
+    #[view]
     pub(super) fn detail<'p: 'b>(self, cx: &mut Ui<'b>, toasts: &'p Toasts<'p>, data: Data, id: u32) {
         if cx.get(self.issues, &id).is_none() { return label(Text::untranslated("No such issue")) }
         // The issue itself, and its title, as places the inputs bind to.
@@ -61,7 +61,7 @@ impl<'b> Store<'b> {
     }
 }
 
-#[component]
+#[view]
 fn comment_row<'c, 'b: 'c>(cx: &mut Ui<'c>, store: Store<'c>, entry: &'c Entry<'b, u32, Issue>, at: usize) {
     let author = move |cx: &Ctx<'c>| cx[entry].comments.get(at)
         .and_then(|comment| cx.get(store.people, &comment.author))
@@ -97,7 +97,7 @@ fn add_comment<'b>(cx: &mut Ui<'b>, store: Store<'b>, entry: &Entry<'b, u32, Iss
 
 /// The issue in a window of its own: the same shared record, so it follows
 /// edits made in the main window.
-#[component]
+#[view]
 fn window_view<'b>(cx: &mut Ui<'b>, data: Data, id: u32) {
     let issues = cx.shared(&data.issues);
     if cx.get(issues, &id).is_none() { return label(Text::untranslated("No such issue")) }

@@ -10,7 +10,7 @@
 //! the rows whose answer flips, and the rows follow their source's order
 //! per changed entry while no column sorts them.
 
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
 use super::SelectionValue;
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Order, Shown, Splice};
@@ -362,7 +362,6 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
     }
 }
 
-impl<'b, K: Ord + Clone + 'static, V: 'static> IntoView<'b> for Table<'b, K, V> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, K: Ord + Clone + 'static, V: 'static] Table<'b, K, V> => id: id; label: name }
@@ -861,7 +860,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 }
 
 /// A body row, for its key.
-#[crate::component]
+#[crate::view]
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) {
     let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();

@@ -6,7 +6,7 @@ use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
 
 impl<'b> Store<'b> {
-    #[component]
+    #[view]
     pub(super) fn board(self, cx: &mut Ui<'b>) {
         let mut board = row().gap_4().items_start();
         for (n, status) in Status::ALL.into_iter().enumerate() {

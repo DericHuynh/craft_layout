@@ -756,7 +756,7 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
     req.out.into_inner()
 }
 
-#[crate::component]
+#[crate::view]
 fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) {
     let submit = options.submit.take();
     let rows = options.rows;
@@ -1416,7 +1416,7 @@ fn caret_at<'b: 'c, 'c>(cx: &Ctx<'c>, places: crate::rx::Derived<'b, Option<allo
 
 /// Text to select with the pointer and copy, not to edit, after the kit's
 /// `selectable_text`.
-#[crate::component]
+#[crate::view]
 pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) {
     let content = content.into();
     super::view(move |cx| {
@@ -1426,8 +1426,6 @@ pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) {
     })
 }
 
-use super::IntoView;
-impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] TextInput<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description; size: options.size }

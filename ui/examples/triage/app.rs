@@ -385,7 +385,7 @@ impl Server {
 struct Tracker<'b> {
     issues: Keyed<'b, u32, Issue>,
     people: Keyed<'b, u32, &'static str>,
-    open: SelectionRef<'b, u32, Issue>,
+    open: &'b Selection<'b, u32, Issue>,
     open_count: Derived<'b, usize>,
     next: Input<'b, u32>,
     draft: Input<'b, String>,
@@ -477,7 +477,7 @@ impl<'b> Tracker<'b> {
 impl<'b> Tracker<'b> {
     /// The window: title bar, menus, a resizable sidebar beside the page, the
     /// status bar; keys bound for the whole app.
-    #[component]
+    #[view]
     fn view(self, cx: &mut Ui<'b>, online: HostCell<bool>, labels: &Shared<u32, &'static str>) {
         let server = Server::default();
         let issues = self.issues_page(cx, server.clone(), online.clone());
@@ -547,7 +547,7 @@ impl<'b> Tracker<'b> {
             ))
     }
 
-    #[component('b)]
+    #[view('b)]
     fn sidebar(self, collapsed: Input<'b, bool>) {
         let item = move |page: Page, name: M, icon: IconName| SidebarItem::new(name).icon(icon).active(move |cx| cx[self.page] == page).on_click(move |cx| cx[self.page] = page);
         Sidebar::new().label(M::App)
@@ -561,7 +561,7 @@ impl<'b> Tracker<'b> {
 
     /// What the app is doing: syncing (its icon turns on the animation clock
     /// while it does), online or not, the region it formats for.
-    #[component('b)]
+    #[view('b)]
     fn status_bar(self, online: HostCell<bool>) {
         let health = online.clone();
         StatusBar::new()
@@ -588,7 +588,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// A new issue, in three steps; Enter submits from any of them.
-    #[component('b)]
+    #[view('b)]
     fn new_issue_dialog(self) {
         Dialog::new(self.adding).title(M::NewIssue).on_submit(move |cx| self.create(cx))
             .content_element(move |_| column().gap_3().children((
@@ -607,7 +607,7 @@ impl<'b> Tracker<'b> {
 
     // --- Issues: the list and the selected issue -----------------------------------
 
-    #[component]
+    #[view]
     fn issues_page(self, cx: &mut Ui<'b>, server: Server, online: HostCell<bool>) {
         let search = cx.node_ref();
         // Focus the search box once the page is laid out.
@@ -666,7 +666,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// One issue: its fields, its comments from the server, its menu.
-    #[component]
+    #[view]
     fn detail<'c>(self, cx: &mut Sub<'c, 'b>, id: u32, server: Server) {
         let issue = cells(cx.alloc(self.issues.within().entry(id)));
         // The title as a binding of its own, through a lens on the entry.
@@ -747,7 +747,7 @@ impl<'b> Tracker<'b> {
 
     // --- Board: cards by stage -------------------------------------------------------
 
-    #[component]
+    #[view]
     fn board_page(self, cx: &mut Ui<'b>) {
         let hovered = cx.input(None::<u32>);
         let attached = cx.input(0usize);
@@ -807,7 +807,7 @@ impl<'b> Tracker<'b> {
 
     // --- Insights: queries, charts, the sprint ---------------------------------------
 
-    #[component]
+    #[view]
     fn insights_page(self, cx: &mut Ui<'b>, labels: &Shared<u32, &'static str>) {
         let (done, todo) = cx.partition(self.issues, |_, i| i.done);
         let points = cx.sum(todo, |_, i| i.points);
@@ -890,7 +890,7 @@ impl<'b> Tracker<'b> {
 
     // --- Settings ----------------------------------------------------------------------
 
-    #[component]
+    #[view]
     fn settings_page(self, cx: &mut Ui<'b>) {
         let dark = cx.input(false);
         let compact = cx.input(false);
@@ -973,7 +973,7 @@ impl<'b> Tracker<'b> {
 /// A design system's card: a plain value, applied with `.style(..)`.
 fn card() -> StyleRefinement { craft_ui::rx::style().p_3().rounded_xl().border_1().bg(ColorToken::Background) }
 
-#[component]
+#[view]
 pub fn app(cx: &mut Ui, online: HostCell<bool>, labels: &Shared<u32, &'static str>) {
     let t = Tracker::new(cx);
     // Work the app owns: a first sync, cancelled if the app goes.

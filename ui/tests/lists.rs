@@ -20,7 +20,7 @@ fn task(id: u32, title: &str) -> Task { Task { id, title: title.into(), done: fa
 fn starting() -> Vec<Task> { vec![task(1, "Write"), task(2, "Test"), task(3, "Ship")] }
 
 /// A task row given how to read its title and how to mark it done.
-#[component]
+#[view]
 fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx<'c>) -> String + 'c, done: impl Fn(&mut Ui<'c>) + 'c) {
     let clicks = cx.input(0u32);
     row()

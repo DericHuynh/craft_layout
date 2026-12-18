@@ -8,7 +8,7 @@
 //! and the few large nodes above it). Other languages, and builds without
 //! the feature, go through the tokenizer ([`crate::highlight::tokens`]).
 
-use super::{Binding, Bound, IntoBinding, IntoView, Labeled, Ui, View, div};
+use super::{Binding, Bound, IntoBinding, Labeled, Ui, View, div};
 use crate::a11y::Role;
 use crate::highlight::{CodeHighlighting, Language, SyntaxColors, SyntaxTheme};
 use crate::rx::Text;
@@ -173,7 +173,6 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
     }
 }
 
-impl<'b> IntoView<'b> for CodeEditor<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] CodeEditor<'b> => id: id; label: name }

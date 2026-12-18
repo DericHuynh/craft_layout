@@ -31,7 +31,7 @@ enum Ids {
 impl Names<kind::Id> for Ids {}
 
 
-#[component]
+#[view]
 fn counter(cx: &mut Ui) {
     let count = cx.input(0i32);
     column()
@@ -108,7 +108,7 @@ fn components<'b>() -> Element<'b> {
 
 const SWATCHES: [u32; 4] = [0xef4444, 0x22c55e, 0x3b82f6, 0xeab308];
 
-#[component]
+#[view]
 fn repaint(cx: &mut Ui) {
     let tick = cx.input(0i32);
     let covered = cx.input(true);
@@ -146,7 +146,7 @@ fn repaint(cx: &mut Ui) {
         .child(column().h_4().border_2().border_color(Sides::ALL, rgb(0x1e3a8a)).bg(rgb(0x60a5fa)).style_with(move |cx, s| s.w(px(40.0 + (cx[tick] * 29).rem_euclid(260) as f32))))
 }
 
-#[component]
+#[view]
 fn list() {
     column()
         .p_6()
@@ -173,7 +173,7 @@ fn list() {
 }
 
 /// The demo (`export_app!` runs it; `tests/repaint.rs` drives it natively).
-#[component]
+#[view]
 pub fn app(cx: &mut Ui) {
     column()
         .p_8()

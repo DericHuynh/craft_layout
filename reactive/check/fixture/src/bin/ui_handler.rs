@@ -1,7 +1,7 @@
 use craft_ui::prelude::*;
 use craft_ui::rx::button;
 
-#[component]
+#[view]
 fn counter(cx: &mut Ui) {
     let a = cx.input(1i32);
     let b = cx.input(2i32);

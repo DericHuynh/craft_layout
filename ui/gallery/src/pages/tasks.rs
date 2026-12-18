@@ -124,7 +124,7 @@ impl Filter {
 
 /// The page: the tasks are the app's (the sidebar counts them), so they
 /// outlive the page.
-#[component]
+#[view]
 pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) {
     use crate::ui::rx::{caption, card, heading};
     use rx::components::{Button, ButtonGroup, Separator};
@@ -181,7 +181,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) {
 
 /// One task. It edits the tasks by its id, so it needs nothing but them and
 /// its own item.
-#[component]
+#[view]
 fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'b, Vec<Task>>, task: rx::Input<'c, Task>) {
     use rx::components::Button;
     let id = cx[task].id;

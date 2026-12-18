@@ -210,7 +210,7 @@ fn initials(sender: &str) -> String {
     sender.split(' ').filter_map(|w| w.chars().next()).collect()
 }
 
-#[component]
+#[view]
 fn Button(words: Signal<&'static str>) -> impl IntoView {
     view! {
         row(class = "button") {
@@ -219,7 +219,7 @@ fn Button(words: Signal<&'static str>) -> impl IntoView {
     }
 }
 
-#[component]
+#[view]
 fn Tag(key: u32, bit: u8, msgs: KeyedFields<u32, Msg>) -> impl IntoView {
     view! {
         row(class = "tag", class:hidden = move || msgs.get(&key, TAGBITS).unwrap_or(0) & (1 << bit) == 0) {
@@ -228,7 +228,7 @@ fn Tag(key: u32, bit: u8, msgs: KeyedFields<u32, Msg>) -> impl IntoView {
     }
 }
 
-#[component]
+#[view]
 fn MessageRow(key: u32, msgs: KeyedFields<u32, Msg>, selected: Selector<Option<u32>>) -> impl IntoView {
     let some = Some(key);
     let unread = move || msgs.get(&key, UNREAD).unwrap_or(false);
@@ -262,7 +262,7 @@ fn MessageRow(key: u32, msgs: KeyedFields<u32, Msg>, selected: Selector<Option<u
     }
 }
 
-#[component]
+#[view]
 fn Stat(name: &'static str, value: Signal<usize>) -> impl IntoView {
     view! {
         column(class = "stat") {
@@ -273,7 +273,7 @@ fn Stat(name: &'static str, value: Signal<usize>) -> impl IntoView {
     }
 }
 
-#[component]
+#[view]
 fn Inbox(ctx: Ctx) -> impl IntoView {
     let msgs = ctx.msgs;
     // A memo per count, read by the badge and the stat. `BC_NO_COUNTS=1`

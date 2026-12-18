@@ -433,6 +433,14 @@ macro_rules! __model_impl {
         impl<R: 'static, B: $crate::Brand> ::core::clone::Clone for $cells<R, B> { fn clone(&self) -> Self { *self } }
         impl<R: 'static, B: $crate::Brand> ::core::marker::Copy for $cells<R, B> {}
 
+        impl<'r, 's, 'p, R: 'static> $cells<R, $crate::Fresh<'r, 's, 'p>> {
+            /// The same model's handles narrowed into a shorter scope.
+            /// This rebuilds the field handles, not the model or its cells.
+            pub fn within<'t, 'q>(self) -> $cells<R, $crate::Fresh<'r, 't, 'q>> where 's: 't {
+                <$name as $crate::Model>::__cells(self.__whole.within())
+            }
+        }
+
         /// The model's fields borrowed mutably at once ([`Cx::fields`]).
         $vis struct $muts<'a> {
             $(

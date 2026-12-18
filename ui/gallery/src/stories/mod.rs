@@ -923,7 +923,7 @@ fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg,
 
 /// `view` in a form whose submit counts: Enter that nothing inside used
 /// (in a field, or on a box, a switch or a radio) submits it.
-#[component]
+#[view]
 pub(super) fn in_form<'b>(cx: &mut rx::Ui<'b>, view: impl rx::IntoView<'b>) {
     let sent = cx.input(0u64);
     rx::column().gap_3().items_start().on(rx::Submit, move |cx, _| cx[sent] += 1)
@@ -956,7 +956,7 @@ fn quoted(s: &str) -> String { format!("{s:?}") }
 
 /// `view`, laid out right to left when `rtl` (the `right to left`
 /// control: arrows that run with the text).
-#[component]
+#[view]
 fn directed<'c>(rtl: bool, view: rx::View<'c>) {
     if !rtl { return view }
     let rules = craft_ui::style::LayoutDefaults { dir: craft_ui::style::Dir::Rtl, dir_auto: false, ..craft_ui::style::layout_defaults() };
@@ -973,7 +973,7 @@ fn directed_code(rtl: bool, code: String) -> String {
 
 /// A story's page: where it is, its title and what it is for, the stage
 /// with the component, and the panel of its controls and code.
-#[component]
+#[view]
 pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) {
     use rx::components::TabBar;
     let Parts { canvas, controls, code } = (story.spec().parts)(cx);

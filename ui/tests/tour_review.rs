@@ -121,7 +121,7 @@ enum SortKey { Rank(i32), Title(String) }
 
 // --- The component ------------------------------------------------------------------
 
-#[component]
+#[view]
 pub fn tasks<'b>(cx: &mut Ui<'b>) {
     let tasks = cx.keyed::<u32, Task>();
     for (id, title) in [(1, "Write the spec"), (2, "Review the API"), (3, "Ship it")] {
@@ -192,7 +192,7 @@ pub fn tasks<'b>(cx: &mut Ui<'b>) {
             .on_ok(move |cx| { cx.retain(tasks, |_, t| !t.done); }))
 }
 
-#[component]
+#[view]
 fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
     let id = *item.key();
     let title = cx.untracked(item).title.clone();
@@ -231,7 +231,7 @@ impl Recipe<looks::Select> for Roomy {
 
 /// Two boards, each under its own id scope; the team's in a compact
 /// spacing that follows a switch, with its select restyled.
-#[component]
+#[view]
 fn app(cx: &mut Ui) {
     let compact = cx.input(false);
     column().gap_4()

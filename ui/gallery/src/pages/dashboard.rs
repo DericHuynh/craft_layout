@@ -87,7 +87,7 @@ fn noise(seed: u32, i: u32) -> f32 {
 }
 
 /// The page on the new API (`craft_ui::rx`).
-#[component]
+#[view]
 pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::{card, card_title, heading};
     use rx::components::{Button, Tag};
@@ -201,7 +201,7 @@ fn trends<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
 }
 
 /// A subtree with its own theme: dark here whatever the window's is.
-#[component]
+#[view]
 fn dark_card() {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Kbd, Tag};

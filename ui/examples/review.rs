@@ -110,7 +110,7 @@ const PRIOS: [Prio; 3] = [Prio::Low, Prio::High, Prio::Urgent];
 struct Tracker<'b> {
     issues: Keyed<'b, u32, Issue>,
     /// The open ones, following the collection entry by entry.
-    shown: SelectionRef<'b, u32, Issue>,
+    shown: &'b Selection<'b, u32, Issue>,
     open: Derived<'b, usize>,
     next: Input<'b, u32>,
     draft: Input<'b, String>,
@@ -174,7 +174,7 @@ impl<'b> Tracker<'b> {
         for id in ids { self.close(cx, id); }
     }
 
-    #[component('b)]
+    #[view('b)]
     fn header(self) {
         row().items_center().gap_3().children((
             label(Msg::Title).text_2xl().font_bold(),
@@ -187,7 +187,7 @@ impl<'b> Tracker<'b> {
 
     /// The open issues, straight from the selection: rows keyed by id,
     /// each cell following its own entry, sortable columns, Enter closes.
-    #[component('b)]
+    #[view('b)]
     fn table(self) {
         div().h(px(220.0)).rounded_lg().border_1().border_color(Sides::ALL, ColorToken::Border).overflow_hidden()
             .child(Table::new(self.shown)
@@ -199,7 +199,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// Open issues per priority, counted in one pass.
-    #[component('b)]
+    #[view('b)]
     fn chart(self) {
         let counts = move |cx: &Ctx<'b>| {
             let mut n = [0.0f32; 3];
@@ -210,7 +210,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// A row per open issue, each reading its own entry's title alone.
-    #[component('b)]
+    #[view('b)]
     fn list(self) {
         column().gap_1().child(for_each_in(self.shown).row_element(move |row| {
             let issue = row.cx.alloc(self.issues.within().entry(*row.item.key()));
@@ -221,7 +221,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// Enter in the title creates, as the Create button does.
-    #[component('b)]
+    #[view('b)]
     fn dialog(self) {
         Dialog::new(self.adding).title(Msg::NewIssue)
             .on_submit(move |cx| self.create(cx))
@@ -238,7 +238,7 @@ impl<'b> Tracker<'b> {
     }
 
     /// A command palette: actions and closures, searched by name.
-    #[component('b)]
+    #[view('b)]
     fn palette(self) {
         CommandPalette::new(self.palette).id(Ids::Palette).commands([
             Command::of(Act::NewIssue),
@@ -246,7 +246,7 @@ impl<'b> Tracker<'b> {
         ])
     }
 
-    #[component('b)]
+    #[view('b)]
     fn view(self) {
         column().p_6().gap_4()
             // Keys bound in the keymap, handled here.
@@ -256,7 +256,7 @@ impl<'b> Tracker<'b> {
     }
 }
 
-#[component]
+#[view]
 fn app(cx: &mut Ui) { Tracker::new(cx).view() }
 
 // --- Checked, headless --------------------------------------------------------

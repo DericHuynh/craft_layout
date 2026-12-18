@@ -20,7 +20,7 @@ fn t(s: &'static str) -> Text { Text::untranslated(s) }
 fn measured<'b>(id: C, control: impl IntoView<'b>) -> rx::Element<'b> { rx::div().flex_none().id(id).child(control.into_view()) }
 
 /// Every control, unsized: they take the subtree's size.
-#[component]
+#[view]
 fn toolbar(cx: &mut Ui) {
     let on = cx.input(true);
     let pick = cx.input(Some(1u8));

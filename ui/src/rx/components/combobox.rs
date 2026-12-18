@@ -28,7 +28,7 @@
 
 use super::*;
 #[allow(unused_imports)]
-use crate::rx::{IntoView, Sub};
+use crate::rx::{Sub};
 
 /// What a combobox does with text that names no option when focus leaves
 /// it.
@@ -169,12 +169,11 @@ impl<'b, T: Clone + PartialEq + 'static> From<Combobox<'b, T>> for View<'b> {
     fn from(c: Combobox<'b, T>) -> View<'b> { crate::rx::view(move |cx| combobox(cx, c)) }
 }
 
-impl<'b, T: Clone + PartialEq + 'b> IntoView<'b> for Combobox<'b, T> { fn into_view(self) -> View<'b> { self.into() } }
 
 /// Whether `name` contains `query`, ignoring case.
 fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contains(&query.to_lowercase()) }
 
-#[crate::component]
+#[crate::view]
 fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) {
     use crate::events::Key;
     use crate::looks::SelectPart;

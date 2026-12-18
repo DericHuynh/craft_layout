@@ -85,7 +85,7 @@ pub enum Order {
 
 // --- A component: a function from the scope to a view ---------------------------
 
-#[component]
+#[view]
 pub fn tasks(cx: &mut Ui) {
     // A keyed collection: a cell per task, so an edit re-runs that task's row.
     let tasks = cx.keyed::<u32, Task>();
@@ -161,7 +161,7 @@ pub fn tasks(cx: &mut Ui) {
 
 /// One task. `item` is the task's own cell: `cx[item]` reads it, and in a
 /// handler `cx[item].done = true` writes it.
-#[component]
+#[view]
 fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
     let id = *item.key();
     let gap = env::get(cx, Spacing);
@@ -181,7 +181,7 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
 }
 
 /// The app: a subtree that provides its own spacing.
-#[component]
+#[view]
 fn app(_: &mut Ui) {
     env::provide(Spacing, 6.0, tasks)
 }

@@ -15,7 +15,7 @@ use super::TextInput;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::rx::components::{Binding, IntoBinding};
-use crate::rx::{Ctx, IntoView, Text, Ui, View};
+use crate::rx::{Ctx, Text, Ui, View};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -127,12 +127,11 @@ impl<'b> From<TokenField<'b>> for View<'b> {
             let mut field = TextInput { build: TextInput::new(text).build, options };
             field = field.atoms(tokens).highlight_with(shown);
             if let Some(f) = tokenize { field = field.tokenize(f); }
-            input(field).into_view()
+            input(field)
         })
     }
 }
 
-impl<'b> IntoView<'b> for TokenField<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b] TokenField<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description }

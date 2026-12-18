@@ -5,7 +5,7 @@
 //! selected through `which` and `members`, so a move or a change runs
 //! the rules of the rows it changes and no others.
 
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div, kit};
 use crate::a11y::{Orientation, Role, State};
 use crate::events::{Key, Modifiers};
 #[allow(unused_imports)]
@@ -476,7 +476,6 @@ impl<'b, K: Ord + Clone + 'static> From<Listbox<'b, K>> for View<'b> {
     }
 }
 
-impl<'b, K: Ord + Clone + 'static> IntoView<'b> for Listbox<'b, K> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, K: Ord + Clone + 'static] Listbox<'b, K> => id: id; label: name }
@@ -600,7 +599,6 @@ impl<'b, K: Ord + Clone + 'static> From<GridList<'b, K>> for View<'b> {
     fn from(grid: GridList<'b, K>) -> View<'b> { grid.list.into() }
 }
 
-impl<'b, K: Ord + Clone + 'static> IntoView<'b> for GridList<'b, K> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
     { ['b, K: Ord + Clone + 'static] GridList<'b, K> => id: list.id; label: list.name }
@@ -1156,7 +1154,7 @@ struct Rows<'b, K: 'static> {
 }
 
 /// The row that shows the next page loading: no option the keys reach.
-#[crate::component]
+#[crate::view]
 fn loader_row<'c>(role: Role) {
     crate::rx::row().items_center().gap_2().px_2().py_1p5().role(role).aria_label(crate::strings::KitMessage::LoadingMore)
         .text_sm().text_color(crate::theme::colors().muted_foreground)
@@ -1166,7 +1164,7 @@ fn loader_row<'c>(role: Role) {
 
 /// An option, for its key; `set` declares its place in the whole set (a
 /// windowed list's).
-#[crate::component]
+#[crate::view]
 fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) {
     let Rows { text, off, checked, description, option, outline, which, members, entry, entered, press, hovered, steer, this, mode, checks, virtual_focus, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
     let me = cx.node_ref();

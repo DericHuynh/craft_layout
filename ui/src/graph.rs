@@ -386,7 +386,7 @@ mod tests {
     use super::with;
 
     /// A title over 40 rows in a scrolling list.
-    #[crate::component]
+    #[crate::view]
     fn rows(_: &mut Ui) {
         column()
             .p_2()

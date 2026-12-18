@@ -60,7 +60,7 @@ mod craft {
         value
     }
 
-    #[component]
+    #[view]
     pub fn counter(_cx: &mut Ui) {
         let count = host_value();
         column()
@@ -107,7 +107,7 @@ mod craft {
 
     /// A toolbar whose button bumps the middle row's value, over `n` rows.
     /// Each row's value is its own cell, so a bump updates one text.
-    #[component]
+    #[view]
     pub fn list(cx: &mut Ui, n: usize) {
         let target = host_value();
         let mut rows = Vec::with_capacity(n);

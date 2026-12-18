@@ -82,7 +82,7 @@ async fn fetch_people(page: usize) -> Vec<Person> {
 /// The page on the new API (`craft_ui::rx`): server state is a resource
 /// (a value cell and a pending cell, refetched when its key changes), and
 /// an optimistic update a handler writing the cell before its task lands.
-#[component]
+#[view]
 pub fn page(cx: &mut rx::Ui) {
     use crate::ui::rx::heading;
     let people = people(cx);
@@ -132,7 +132,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         )
 }
 
-#[component]
+#[view]
 fn person_row<'c>(person: Person, cell: rx::Input<'c, Person>) {
     use crate::ui::rx::caption;
     use rx::components::Avatar;

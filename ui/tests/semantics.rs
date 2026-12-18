@@ -60,7 +60,7 @@ enum Issues {
 }
 impl Names<kind::Id> for Issues {}
 
-#[component]
+#[view]
 fn issues(cx: &mut Ui) {
     let mut list = column().child(Button::new(IssueMsg::NewIssue));
     for n in [1u32, 2] {

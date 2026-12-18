@@ -9,7 +9,7 @@ enum Ids { Address(u8), ToggleBilling, Reset, Submit, Status }
 mod address {
     use super::*;
 
-    #[derive(Clone, Copy, Scoped, Component)]
+    #[derive(Clone, Copy)]
     pub struct AddressForm<'b> {
         id: u8,
         address: Input<'b, String>,
@@ -27,8 +27,10 @@ mod address {
             cx[self.address].clear();
         }
 
-        #[component]
-        fn view(self, _cx: &mut Ui<'b>) {
+    }
+
+    impl<'b> Component<'b> for AddressForm<'b> {
+        fn view(self, _cx: &mut Ui<'b>) -> impl IntoView<'b> {
             TextInput::new(self.address)
                 .id(Ids::Address(self.id))
                 .label(Text::untranslated(if self.id == 0 { "Shipping address" } else { "Billing address" }))
@@ -38,7 +40,7 @@ mod address {
 
 use address::AddressForm;
 
-#[derive(Clone, Copy, Scoped, Component)]
+#[derive(Clone, Copy)]
 struct Checkout<'b> {
     shipping: AddressForm<'b>,
     billing: AddressForm<'b>,
@@ -56,14 +58,16 @@ impl<'b> Checkout<'b> {
         }
     }
 
-    #[component]
-    fn view(self, _cx: &mut Ui<'b>) {
+}
+
+impl<'b> Component<'b> for Checkout<'b> {
+    fn view(self, _cx: &mut Ui<'b>) -> impl IntoView<'b> {
         column().gap_4().p_4()
             .child(self.shipping)
             .child(Button::new(Text::untranslated("Toggle billing")).id(Ids::ToggleBilling)
                 .on_click(move |cx| cx[self.billing_open] = !cx[self.billing_open]))
             .child(show(move |cx| cx[self.billing_open])
-                .then_with(self.billing, |_, billing| billing.into_view()))
+                .then(move |_| self.billing.into_view()))
             .child(Button::new(Text::untranslated("Place order")).id(Ids::Submit)
                 .disabled(move |cx| !cx[self.shipping.valid] || !cx[self.billing.valid])
                 .on_click(move |cx| cx[self.submitted] = true))
@@ -81,9 +85,8 @@ impl<'b> Checkout<'b> {
     }
 }
 
-#[component]
-fn app(cx: &mut Ui) {
-    Checkout::new(cx)
+fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
+    Checkout::new(cx).into()
 }
 
 fn main() {

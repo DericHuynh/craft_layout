@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 const W: u32 = 360;
 const H: u32 = 300;
 
-#[component]
+#[view]
 fn scene() {
     let tile = || column().w(px(70.0)).h(px(50.0)).rounded_lg();
     column()

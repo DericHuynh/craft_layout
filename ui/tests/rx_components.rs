@@ -34,7 +34,7 @@ fn frozen(key: &str, got: impl core::fmt::Debug) {
     assert_eq!(got, want, "{key}: the old kit's value");
 }
 
-#[component]
+#[view]
 fn panel(cx: &mut Ui) {
     let count = cx.input(0);
     let locked = cx.input(false);

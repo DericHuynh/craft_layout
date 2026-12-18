@@ -267,7 +267,7 @@ impl craft_ui::recipe::Recipe<craft_ui::looks::FocusIndicator> for Violet {
 }
 
 /// A split button: the action, and a caret opening more.
-#[component]
+#[view]
 fn split_button(cx: &mut Ui, runs: Rc<Cell<u32>>, id: Ids) {
     let more = cx.input(false);
     let r = runs.clone();

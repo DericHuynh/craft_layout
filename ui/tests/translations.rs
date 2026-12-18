@@ -93,7 +93,7 @@ fn select_chooses_by_a_message_argument_s_case_or_a_string_s_value() {
 fn a_message_type_left_untranslated_in_a_subtree_is_noticed() {
     use craft_ui::strings::{clear_untranslated, untranslated};
     clear_untranslated();
-    #[component]
+    #[view]
     fn shown(_: &mut Ui) { column().child(label(TaskMsg::Title)).child(label(ShopMsg::Welcome)).child(label(ShopMsg::Welcome)) }
     let _english = Harness::rx(300.0, 100.0, shown);
     assert!(untranslated().is_empty(), "English everywhere: nothing to translate");
@@ -142,7 +142,7 @@ fn a_right_to_left_translation_lays_its_subtree_out_right_to_left() {
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     enum Ids { A, B }
     impl Names<kind::Id> for Ids {}
-    #[component]
+    #[view]
     fn page(_: &mut Ui) { row().w(px(300.0)).child(label(Side::Start).id(Ids::A)).child(label(Side::End).id(Ids::B)) }
     let ltr = Harness::rx(300.0, 100.0, page);
     assert!(ltr.bounds(Ids::A).x < ltr.bounds(Ids::B).x);

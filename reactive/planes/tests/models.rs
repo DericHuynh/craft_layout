@@ -402,3 +402,18 @@ fn a_writable_models_fields_are_lent_after_a_refresh() {
     });
 }
 
+
+#[test]
+fn narrowing_nested_model_handles_preserves_the_fields() {
+    craft_planes::fresh(|cx| {
+        let doc = cx.model(Doc { title: "Notes".into(), editor: Editor { wrap: true, size: 14, font: "Inter".into() }, saved: 0 });
+        let (child, ()) = cx.scope(|cx| {
+            let doc = doc.within();
+            assert_eq!(cx[doc.editor.size], 14);
+            cx[doc.editor.size] = 18;
+            assert_eq!(cx[doc.title], "Notes");
+        });
+        cx.dispose(child);
+        assert_eq!(cx[doc.editor.size], 18);
+    });
+}

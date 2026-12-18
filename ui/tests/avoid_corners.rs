@@ -69,7 +69,7 @@ fn tile<'a>(id: Option<Tiles>) -> Element<'a> {
     match id { Some(id) => t.id(id), None => t }
 }
 
-#[component]
+#[view]
 fn tile_grid(by_item: bool) {
     let g = grid().grid_cols(3).gap(Axes::BOTH, px(6.0)).w(px(240.0)).h(px(180.0)).rounded(px(36.0)).p(px(2.0)).bg(rgb(0x1e293b));
     let g = if by_item { g.avoid_corners_by_item() } else { g.avoid_corners() };
