@@ -310,7 +310,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let (back, on) = if rtl { (crate::keymap::KitAction::Right, crate::keymap::KitAction::Left) } else { (crate::keymap::KitAction::Left, crate::keymap::KitAction::Right) };
     // The submenus open here: hovering another item closes them.
     let subs: &'c core::cell::RefCell<Vec<Input<'c, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
-    let mut overlay = div().part(crate::name::Part::Content).look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu)).p_1()
+    let mut overlay = div().part(crate::name::Part::Content)
         .min_w(crate::style::px(menu.min_width)).max_h(crate::style::relative(1.0))
         .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -356,7 +356,8 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     };
     // A menu taller than the window fits it and scrolls: its last item
     // stays reachable.
-    let mut panel = div().role(Role::Menu).min_h_0().flex_shrink_1().overflow_y_scroll()
+    let mut panel = div().role(Role::Menu).look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu))
+        .p_1().min_h_0().flex_shrink_1().overflow_y_scroll()
         .aria_busy(move |cx| menu.is_loading(crate::rx::outer(cx)));
     if let Some(slot) = panel_ref { panel = panel.node_ref(slot); }
     let mut index = 0;
