@@ -1216,6 +1216,12 @@ pub struct NumberInput<'b> {
     /// and the write of what it reads.
     resolve: Box<dyn FnOnce(&mut Ui<'b>) -> (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ctx<'b>, Option<f64>) + 'b>) + 'b>,
     digits: u8,
+    grouping: bool,
+    stepper: Option<(f64, f64, f64)>,
+    disabled: Option<super::Prop<'b, bool>>,
+    read_only: Option<super::Prop<'b, bool>>,
+    placeholder: crate::rx::Text,
+    error: Option<Rule<'b, Option<crate::rx::Text>>>,
     label: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -1235,17 +1241,38 @@ impl<'b> NumberInput<'b> {
             let set = move |cx: &mut Ctx<'b>, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
             (Box::new(move |cx: &Ctx<'b>| cx[value].to_f64()), Box::new(set))
         };
-        NumberInput { resolve: Box::new(resolve), digits: 2, label: None, id: None, style: StyleRefinement::default() }
+        NumberInput { resolve: Box::new(resolve), digits: 2, grouping: true, stepper: None, disabled: None, read_only: None, placeholder: crate::rx::Text::default(), error: None, label: None, id: None, style: StyleRefinement::default() }
     }
+    /// A bounded stepping field, read as an editable spinbutton.
+    pub fn stepper(mut self, min: f64, max: f64, step: f64) -> Self {
+        assert!(min.is_finite() && max.is_finite() && min <= max && step.is_finite() && step > 0.0 && min >= -(f32::MAX as f64) && max <= f32::MAX as f64, "invalid number field range");
+        self.stepper = Some((min, max, step));
+        self
+    }
+    /// Show the locale's digit-grouping marks; when off, reject them while editing.
+    pub fn grouping(mut self, grouping: bool) -> Self { self.grouping = grouping; self }
+    /// Placeholder visible for an empty numeric value.
+    pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
+    /// Keep the field focusable but prevent text edits and stepping.
+    pub fn read_only_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
+    /// Reactive validation error, exposed as invalid state and description.
+    pub fn error(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.error = Some(Box::new(f)); self }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
 }
 
 /// The region's decimal mark and grouping mark, read from how it writes a
 /// sample.
+fn digit(c: char) -> Option<char> {
+    let cp = c as u32;
+    // Decimal digits from common numbering systems, including pasted
+    // digits that differ from the display locale.
+    [0x30, 0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0, 0x1040, 0xff10]
+        .into_iter().find_map(|zero| cp.checked_sub(zero).filter(|&d| d < 10).and_then(|d| char::from_digit(d, 10)))
+}
 fn number_marks() -> (char, Option<char>) {
-    let decimal = crate::intl::Quantity::decimal(1.5, 1).map(crate::intl::number).and_then(|s| s.chars().find(|c| !c.is_ascii_digit())).unwrap_or('.');
-    let group = crate::intl::number(1_234_567u32).chars().find(|c| !c.is_ascii_digit());
+    let decimal = crate::intl::Quantity::decimal(1.5, 1).map(crate::intl::number).and_then(|s| s.chars().find(|c| digit(*c).is_none())).unwrap_or('.');
+    let group = crate::intl::number(1_234_567u32).chars().find(|c| digit(*c).is_none());
     (decimal, group)
 }
 
@@ -1258,7 +1285,7 @@ fn parse_number(text: &str, decimal: char, group: Option<char>) -> Option<f64> {
             '-' | '\u{2212}' => plain.push('-'),
             c if c == decimal => plain.push('.'),
             c if Some(c) == group || c.is_whitespace() || c == '\u{a0}' || c == '\u{202f}' => {}
-            c if c.is_ascii_digit() => plain.push(c),
+            c if digit(c).is_some() => plain.push(digit(c).unwrap_or(c)),
             _ => return None,
         }
     }
@@ -1275,11 +1302,17 @@ fn edit_form(value: f64, decimal: char) -> String {
 
 impl<'b> From<NumberInput<'b>> for View<'b> {
     fn from(n: NumberInput<'b>) -> View<'b> {
-        let NumberInput { resolve, digits, label, id, style } = n;
+        let NumberInput { resolve, digits, grouping, stepper, disabled, read_only, placeholder, error, label, id, style } = n;
         super::restyle(crate::rx::view(move |cx| {
             let (get, set) = resolve(cx);
             let (get, set) = (cx.alloc(get), cx.alloc(set));
-            let display = move |v: Option<f64>| v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
+            let off = cx.disabled_flag(disabled);
+            let read_only = cx.read_only_flag(read_only);
+            let error = cx.alloc(error);
+            let display = move |v: Option<f64>| {
+                let value = v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
+                if grouping { value } else { let mark = number_marks().1; value.chars().filter(|c| Some(*c) != mark).collect() }
+            };
             let start = display(get(cx));
             let draft = cx.input(start);
             let editing = cx.input(false);
@@ -1295,7 +1328,10 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 let cx = cx;
                 let (decimal, group) = number_marks();
                 if text.trim().is_empty() { set(cx, None); return; }
-                if let Some(v) = parse_number(&text, decimal, group) && get(cx) != Some(v) { set(cx, Some(v)); }
+                if let Some(mut v) = parse_number(&text, decimal, group) {
+                    if let Some((min, max, _)) = stepper { v = v.clamp(min, max); }
+                    if get(cx) != Some(v) { set(cx, Some(v)); }
+                }
             });
             // Editing when the region changes: the edit form is written
             // again in the new region's marks, so what follows is read the
@@ -1307,14 +1343,58 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                 let cx = cx;
                 if cx[editing] { cx[draft] = get(cx).map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
             });
-            let mut input = crate::rx::text_input::TextInput::new(draft).input_kind(crate::editing::InputKind::Number);
+            let mut input = crate::rx::text_input::TextInput::new(draft).input_kind(crate::editing::InputKind::Number)
+                .placeholder(placeholder).disabled(move |cx| off.holds(cx)).read_only_with(move |cx| read_only.holds(cx))
+                .invalid(move |cx| error.as_ref().is_some_and(|f| f(cx).is_some()))
+                .error_text(move |cx| error.as_ref().and_then(|f| f(cx)))
+                .accept(move |text| {
+                    let (decimal, group) = number_marks();
+                    let mut sign = false;
+                    let mut point = false;
+                    let mut seen = false;
+                    for c in text.chars() {
+                        if digit(c).is_some() { seen = true; }
+                        else if c == decimal && !point { point = true; seen = true; }
+                        else if matches!(c, '-' | '\u{2212}') && !sign && !seen { sign = true; }
+                        else if grouping && (Some(c) == group || c.is_whitespace()) { }
+                        else { return false; }
+                    }
+                    true
+                });
+            if let Some((min, max, step)) = stepper {
+                input = input.leave_up_down().leave_home_end().spin_button(step as f32, move |cx| get(cx).map(|v| [v.clamp(min, max) as f32, min as f32, max as f32]));
+            }
             if let Some(l) = &label { input = input.label(l.clone()); }
             let mut root = div().on(crate::rx::FocusWithin, move |cx, &on| {
                 let cx = cx;
                 cx[editing] = on;
                 // Focus switches the field to the edit form of the value.
                 if on { let (decimal, _) = number_marks(); cx[draft] = get(cx).map(|v| edit_form(v, decimal)).unwrap_or_default(); }
-            }).child(input);
+            });
+            if let Some((min, max, step)) = stepper {
+                let field = cx.node_ref();
+                input = input.node_ref(field);
+                let put = move |cx: &mut Ui<'b>, by: f64, bound: Option<f64>| {
+                    if off.holds(cx) || read_only.holds(cx) { return; }
+                    let v = bound.unwrap_or_else(|| get(cx).unwrap_or(min) + by).clamp(min, max);
+                    set(cx, Some(v));
+                    let (decimal, _) = number_marks();
+                    cx[draft] = if cx[editing] { edit_form(v, decimal) } else { display(Some(v)) };
+                };
+                let button = |up| Button::icon_only(if up { crate::components::IconName::ChevronUp } else { crate::components::IconName::ChevronDown }, if up { crate::strings::KitMessage::Increase } else { crate::strings::KitMessage::Decrease })
+                    .compact().ghost().disabled(move |cx| off.holds(cx) || read_only.holds(cx) || get(cx).is_some_and(|v| if up { v >= max } else { v <= min }))
+                    .on_click(move |cx| { put(cx, if up { step } else { -step }, None); if let Some(el) = cx[field] { el.focus(); } });
+                root = root.on(crate::rx::KeyDown, move |cx, event| {
+                    use crate::events::Key;
+                    if !cx[field].is_some_and(|r| r.is_focused()) { return; }
+                    match event.key {
+                        Key::Up => put(cx, step, None), Key::Down => put(cx, -step, None),
+                        Key::PageUp => put(cx, 10.0 * step, None), Key::PageDown => put(cx, -10.0 * step, None),
+                        Key::Home => put(cx, 0.0, Some(min)), Key::End => put(cx, 0.0, Some(max)), _ => return,
+                    }
+                    event.stop_propagation();
+                }).child(crate::rx::row().items_center().gap_1().child(input).child(div().child(button(true)).child(button(false))));
+            } else { root = root.child(input); }
             root.id = id;
             root
         }), style)
@@ -1330,7 +1410,7 @@ controls! {
     { ['b] Radio<'b> => id: id; disabled: disabled; label: label; size: size }
     { ['b] Slider<'b> => value(f32): value; id: id; disabled: disabled; label: name; size: size }
     { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => value(V): value; id: id; disabled: disabled; size: size }
-    { ['b] NumberInput<'b> => id: id; label: label }
+    { ['b] NumberInput<'b> => id: id; label: label; disabled: disabled }
 }
 
 /// A form, after React Aria's `Form`: its fields, a submit (Enter in a

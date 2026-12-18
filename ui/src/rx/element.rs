@@ -364,6 +364,7 @@ pub(crate) struct Overlay<'b> {
     /// Whether it is a focus scope: focus enters it when it opens and
     /// returns when it goes; `true` keeps Tab inside (a modal).
     pub(crate) modal: Option<crate::graph::FocusScope>,
+    pub(crate) restore_target: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// What an outside press or Escape does (an overlay's).
     pub(crate) dismiss: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// While it holds: no pointer, focus or reading (a dialog leaving).
@@ -778,6 +779,9 @@ impl<'b> Element<'b> {
     /// A focus scope that does not keep Tab inside (a menu): focus enters
     /// it when it opens and returns when it goes.
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Enter); self }
+    /// Where a focus scope returns focus on closing, if this node is still
+    /// mounted and visible. Otherwise it uses its opener.
+    pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.overlay_part().restore_target = Some(target); self }
     /// A list that answers a field it belongs to (a combobox's): focus
     /// stays in the field when it opens, and a press inside it does not
     /// move focus, so typing goes on while the pointer chooses.
@@ -833,6 +837,13 @@ impl<'b> Element<'b> {
     /// With no name of its own, it is named by the words of the element it
     /// is anchored to (a popover by its trigger).
     pub fn named_by_anchor(mut self) -> Self { self.semantics_part().declared.named_by_anchor = true; self }
+    /// Name this region by the control that points to it with aria_controls.
+    pub fn named_by_controller(mut self) -> Self { self.semantics_part().declared.named_by_controller = true; self }
+    /// Current page, step, date or other item, following a reactive rule.
+    pub fn aria_current(mut self, kind: crate::a11y::CurrentKind, current: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        self.semantics_part().declared.current_kind = kind;
+        self.state(crate::a11y::State::Current, current)
+    }
     /// An anchored overlay dismissed (`.on(Dismiss, ..)`) when a scroll
     /// moves what it is anchored to; a scroll elsewhere, or inside it,
     /// leaves it open.

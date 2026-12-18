@@ -667,10 +667,13 @@ pub(crate) struct Pointer {
 #[derive(Default)]
 pub(crate) struct Focus {
     pub(crate) focused: Option<El>,
+    pub(crate) previous: Option<El>,
     /// Where focus goes after the focused element was removed with its
     /// overlay: the element the overlay is anchored to, and whether focus
     /// was visible. `app::settle` applies it.
     pub(crate) focus_return: Option<(El, bool)>,
+    /// Explicit restoration targets, updated as reactive node refs mount.
+    pub(crate) restore_targets: hashbrown::HashMap<El, El>,
     /// Open modal overlays, oldest first, each with what had focus when it
     /// opened. Tab stays inside the newest; closing it gives focus back.
     pub(crate) modals: Vec<(El, Option<El>, bool, bool)>,

@@ -973,6 +973,16 @@ pub(crate) fn focus(target: Option<El>) {
 /// Move focus to `target`; `visible` when the keyboard moved it, so it
 /// shows a ring, and not when a pointer press did.
 pub(crate) fn focus_with(target: Option<El>, visible: bool) {
+    // All focus requests (including app code and accessibility actions)
+    // respect the active modal, not only keyboard traversal.
+    let target = graph::with(|g| {
+        let target = match target { Some(el) if !g.focus_exposed(el) => g.focus.focused.filter(|&f| g.focus_exposed(f)), other => other };
+        match (target, g.top_modal()) {
+            (Some(el), Some(modal)) if !g.scope_contains(modal, el) =>
+                g.focus.focused.filter(|&f| g.focus_exposed(f) && g.scope_contains(modal, f)).or_else(|| g.entry_focus(modal)).or(Some(modal)),
+            _ => target,
+        }
+    }).flatten();
     let previous = graph::with(|graph| {
         let previous = graph.focus.focused;
         if let Some(target) = target {
@@ -990,6 +1000,7 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
             graph.set_state_bit(target, FOCUS, true);
             graph.set_focus_within(target, true);
         }
+        graph.focus.previous = previous;
         graph.focus.focused = target;
         if let Some(target) = target {
             graph.remember_in_landmarks(target);

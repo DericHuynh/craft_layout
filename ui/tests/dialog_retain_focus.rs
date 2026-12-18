@@ -70,3 +70,47 @@ fn focus_without_a_pointer() {
     app.focus(Ids::Other);
     assert!(app.is_focused(Ids::Other));
 }
+
+#[test]
+fn application_focus_requests_cannot_escape_a_modal() {
+    use craft_ui::rx::components::Dialog;
+    let mut app = Harness::rx(500.0, 400.0, |cx| {
+        let open = cx.input(false);
+        let outside = cx.node_ref();
+        column()
+            .child(div().role(Role::Button).focusable().aria_label(Text::data("outside")).node_ref(outside))
+            .child(Button::new(Text::data("open")).on_click(move |cx| cx[open] = true))
+            .child(Dialog::new(open).title(Text::data("Scope")).content(move |_| {
+                Button::new(Text::data("try to escape")).on_click(move |cx| {
+                    if let Some(el) = cx[outside] { el.focus(); }
+                }).into()
+            })).into()
+    });
+    app.click("open");
+    app.click("try to escape");
+    assert!(app.is_focused(Role::Button.labeled("try to escape")));
+    app.press(Key::Escape);
+    assert!(app.is_focused(Role::Button.labeled("open")));
+}
+
+#[test]
+fn focused_child_can_disappear_without_escaping_the_modal() {
+    use craft_ui::rx::components::Dialog;
+    let mut app = Harness::rx(500.0, 400.0, |cx| {
+        let open = cx.input(false);
+        column()
+            .child(Button::new(Text::data("open")).on_click(move |cx| cx[open] = true))
+            .child(Dialog::new(open).title(Text::data("Scope")).content(move |cx| {
+                let visible = cx.input(true);
+                column()
+                    .child(show(move |cx| cx[visible]).then(move |_| Button::new(Text::data("remove me")).on_click(move |cx| cx[visible] = false).into()))
+                    .child(Button::new(Text::data("remaining"))).into()
+            })).into()
+    });
+    app.click("open");
+    app.click("remove me");
+    assert!(!app.exists(Role::Button.labeled("remove me")));
+    assert!(app.is_focused(Role::Button.labeled("Close")) || app.is_focused(Role::Button.labeled("remaining")), "focus stays within the modal");
+    app.press(Key::Escape);
+    assert!(app.is_focused(Role::Button.labeled("open")));
+}

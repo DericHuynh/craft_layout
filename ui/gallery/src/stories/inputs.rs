@@ -564,12 +564,18 @@ pub(super) const NUMBER_INPUT: Spec = Spec {
 fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let amount = cx.input(12.5f64);
     let digits = cx.input(1u8);
+    let (stepping, readonly, grouping, invalid, disabled) = (cx.input(false), cx.input(false), cx.input(true), cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(dynamic(move |cx| cx[digits], move |_, digits| NumberInput::new(amount).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject).into()))
+        .child(dynamic(move |cx| (cx[digits], cx[stepping], cx[grouping]), move |_, (digits, stepping, grouping)| {
+            let n = NumberInput::new(amount).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject)
+                .grouping(grouping).placeholder(M::Amount).read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
+                .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
+            if stepping { n.stepper(0.0, 100.0, 0.5).into() } else { n.into() }
+        }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Chosen(format!("{}", cx[amount])))))
         .into();
     let code = cx.derive(move |cx| format!("let amount = cx.input(12.5);\nNumberInput::new(amount).label(\"Amount\"){}", if cx[digits] == 1 { "\n    .fraction_digits(2)" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals])] }
+    Parts { canvas, code, controls: alloc::vec![choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]), bool_arg(stepping, Arg::Step), bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled)] }
 }
 
 pub(super) const OTP_INPUT: Spec = Spec {
@@ -599,18 +605,22 @@ pub(super) const TIME_FIELD: Spec = Spec {
 fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let time = cx.input(None::<Time>);
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
+    let (readonly, disabled, invalid, required) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(dynamic(move |cx| (cx[precision], cx[cycle]), move |_, (precision, cycle)| TimeField::new(time)
-            .precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
-            .hour_cycle([HourCycle::H12, HourCycle::H24][cycle as usize])
-            .label(M::StartTime).id(Ids::Subject).into()))
+        .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required]), move |_, (precision, cycle, required)| {
+            let t = TimeField::new(time).precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
+                .hour_cycle([HourCycle::H12, HourCycle::H24][cycle as usize]).label(M::StartTime).id(Ids::Subject)
+                .read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
+                .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
+            if required { t.required().into() } else { t.into() }
+        }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[time] {
             Some(t) => M::Chosen(format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)),
             None => M::NothingChosen,
         })))
         .into();
     let code = cx.derive(move |cx| format!("TimeField::new(start)\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]));
-    Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24])] }
+    Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid), bool_arg(required, Arg::Required)] }
 }
 
 pub(super) const DATE_PICKER: Spec = Spec {

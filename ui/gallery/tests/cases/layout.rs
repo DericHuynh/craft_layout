@@ -90,7 +90,7 @@ mod collapsible {
     fn a_heading_over_a_named_panel() {
         play(Story::Collapsible, vec![
             see("Its trigger sits in a heading").check(C::aria("heading \"Order details\"")),
-            s("click:Order details", "Open it: its panel is a group named by the trigger").check(C::aria("group \"Order details\"")),
+            s("click:Order details", "Open it: its panel is a group named by the trigger").check(C::aria("group \"Order details\"")).check(C::controls("Order details", "group", "Order details")).check(C::says("Order details", "labelled by")),
         ]);
     }
 

@@ -31,6 +31,32 @@ mod stepper {
             code_says(&[".vertical()"]),
         ].concat());
     }
+    #[test]
+    fn readonly_progress_status() {
+        play(Story::Stepper, vec![
+            see("The shipping step is current").check(C::says("Shipping", "current step")),
+            s("click:#Arg::ReadOnly", "Show progress without interactive steps").check(C::aria("list \"Steps\"")).check(C::aria("img \"Completed\"")).check(C::aria("img \"Current\"")).check(C::aria("img \"Not completed\"")).check(C::never_says("Completed", "tab stop")).check(C::never_says("Current", "focusable")).check(C::never_says("Not completed", "focusable")),
+            s("click:#Arg::Step", "Focus the step slider"),
+            s("key:Home", "Return to the beginning").check(C::says("Cart", "current step")).check(C::no_aria("img \"Completed\"")),
+            s("click:#Arg::Empty", "No current step").check(C::no_aria("img \"Current\"")).check(C::no_aria("img \"Completed\"")),
+        ]);
+    }
+
+    #[test]
+    fn navigation_controls_skip_disabled_steps() {
+        play(Story::Stepper, vec![
+            s("click:#Arg::Actions", "Show the navigation controls"),
+            s("click:#Arg::Skip", "Disable shipping"),
+            s("click:#Arg::Step", "Focus the step slider"),
+            s("key:Home", "Go to the first step").check(C::says("Previous", "disabled")),
+            s("click:@Next", "Skip shipping").check(C::says("Payment", "current step")),
+            s("click:@Next", "Go to the last step").check(C::says("Done", "current step")).check(C::says("Next", "disabled")).check(C::focused("@Done")),
+            s("click:@Previous", "Back to payment").check(C::says("Payment", "current step")),
+            s("click:@Previous", "Skip back over shipping").check(C::says("Cart", "current step")).check(C::focused("@Cart")),
+            s("click:#Arg::Disabled", "Disable the whole stepper").check(C::says("Previous", "disabled")).check(C::says("Next", "disabled")),
+        ]);
+    }
+
 }
 
 mod breadcrumb {
@@ -53,6 +79,16 @@ mod breadcrumb {
             code_says(&["BreadcrumbSeparator::Slash"]),
         ].concat());
     }
+    #[test]
+    fn current_page_disabled_link_and_landmark_name() {
+        play(Story::Breadcrumb, vec![
+            see("The current page is a link in a navigation list").check(C::aria("list:")).check(C::aria("listitem")).check(C::aria("link \"Data\"")).check(C::says("Data", "current page")),
+            s("click:#Arg::Disabled", "Disable Library").check(C::says("Library", "disabled")).check(C::never_says("Library", "tab stop")),
+            s("click:@Library", "Activation does nothing").check(C::text("#Ids::Subject", "Data")),
+            s("click:#Arg::Label", "Name the landmark").check(C::aria("navigation \"Library\"")),
+        ]);
+    }
+
 }
 
 mod sidebar {

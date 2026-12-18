@@ -1131,7 +1131,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   for (const node of update.nodes) {
     if (node.id === 0) { layer._craftKids = node.children; touched.push(layer); continue; }
     const editableCombo = node.role === 'combobox' && node.autocomplete != null;
-    let tag = editableCombo ? 'input' : A11Y_TAGS[node.role] || 'div';
+    let tag = editableCombo || node.editableText ? 'input' : A11Y_TAGS[node.role] || 'div';
     if (tag === 'h') tag = `h${Math.min(Math.max(node.level || 2, 1), 6)}`;
     let el = byId.get(node.id);
     if (!el || el.tagName.toLowerCase() !== tag) {
@@ -1150,8 +1150,8 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
       byId.set(node.id, el);
     }
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
-    if (tag === 'input') attr(el, 'role', editableCombo ? 'combobox' : undefined);
-    if (editableCombo && el.value !== (node.valueText || '')) el.value = node.valueText || '';
+    if (tag === 'input') attr(el, 'role', editableCombo ? 'combobox' : node.editableText ? node.role : undefined);
+    if ((editableCombo || node.editableText) && el.value !== (node.valueText || '')) el.value = node.valueText || '';
     if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : node.role === 'searchbox' ? 'search' : 'text'; if (el.type !== type) el.type = type; }
     // A native checkbox reads its `checked` property, not `aria-checked`.
     // Mixed is neither: the native box shows it as indeterminate.
@@ -1189,7 +1189,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-sort', node.sort);
     // Loading its next page; a drop indicator says what it is.
     attr(el, 'aria-busy', node.busy ? 'true' : undefined);
-    attr(el, 'aria-current', node.current ? 'page' : undefined);
+    attr(el, 'aria-current', node.current ? node.currentKind || 'page' : undefined);
     attr(el, 'aria-roledescription', node.roleDescription);
     el._craftActive = node.activeDescendant;
     el._craftControls = node.controls;
@@ -1242,7 +1242,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   if (update.focus != null) {
     const el = byId.get(update.focus);
     const node = update.nodes.find((n) => n.id === update.focus);
-    if (el && node && (node.role === 'textbox' || node.role === 'searchbox' || node.role === 'combobox' && node.autocomplete != null) && canvas) {
+    if (el && node && (node.role === 'textbox' || node.role === 'searchbox' || node.role === 'combobox' && node.autocomplete != null || node.editableText) && canvas) {
       if (!el.id) el.id = prefix + update.focus;
       canvas.setAttribute('aria-activedescendant', el.id);
       if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });

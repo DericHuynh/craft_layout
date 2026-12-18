@@ -80,7 +80,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
             // The press that closed it from outside: ending on the trigger,
             // it does not open it again.
             let dismissed_by = cx.input(None::<u64>);
-            let anchor = cx.node_ref();
+            let (anchor, target) = (cx.node_ref(), cx.node_ref());
             let content = cx.alloc(content);
             let surface = kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover);
             let style = cx.alloc(style);
@@ -90,6 +90,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 let now = !cx[open];
                 cx[open] = now;
             });
+            if dialog { root = root.lend_to_control().aria_haspopup(crate::a11y::Popup::Dialog).expanded(move |cx| cx[open]).aria_controls(target); }
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
                 let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).closes_on_scroll().on(crate::rx::Dismiss, move |cx, _| {
@@ -104,7 +105,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                     b
                 };
                 if dialog {
-                    panel = panel.role(Role::Dialog).focus_scope().child(dismiss());
+                    panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
                     panel = match label { Some(l) => panel.aria_label(l.clone()), None => panel.named_by_anchor() };
                 }
                 if let Some(content) = content { panel = panel.child(content(cx)); }
@@ -150,6 +151,7 @@ pub struct Dialog<'b> {
     on_close_request: Option<Rc<dyn Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b>>,
     /// Run by an Enter nothing focused inside used (`Submit`).
     on_submit: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
+    restore_focus: Option<Input<'b, Option<crate::view::ElementRef>>>,
     pub(super) id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -161,7 +163,7 @@ impl Styled for Dialog<'_> {
 impl<'b> Dialog<'b> {
     /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, id: None, style: StyleRefinement::default() }
+        Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, restore_focus: None, id: None, style: StyleRefinement::default() }
     }
     /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
@@ -198,6 +200,8 @@ impl<'b> Dialog<'b> {
     /// of its own runs `f` (a button still takes Enter itself), as a form's
     /// submit. The footer's primary button usually runs the same.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_submit = Some(Rc::new(f)); self }
+    /// Return focus to this mounted node instead of the opener, if possible.
+    pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.restore_focus = Some(target); self }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
 }
@@ -205,7 +209,7 @@ impl<'b> Dialog<'b> {
 impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Dialog { open, title, name, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, id, style } = d;
+            let Dialog { open, title, name, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, restore_focus, id, style } = d;
             let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
@@ -279,7 +283,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     if y != 0.0 { s.translate_y(y) } else { s }
                 });
                 let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx.nested(), CloseReason::Backdrop) });
-                let layer = div().modal().size_full()
+                let mut layer = div().modal().size_full()
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
                     .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.nested(), CloseReason::Escape) })
@@ -294,6 +298,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         Some((Edge::Top, _)) => at.top(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                         Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                     })));
+                if let Some(target) = restore_focus { layer = layer.restore_focus_to(target.within()); }
                 crate::rx::portal(layer)
             })
         })
@@ -310,6 +315,12 @@ pub struct Toasts<'b> {
     list: Input<'b, Vec<(u64, crate::components::Notification)>>,
     next: Input<'b, u64>,
     paused: Input<'b, bool>,
+    focused: Input<'b, bool>,
+    /// Region and previous focus for notification focus restoration.
+    region: Input<'b, Option<crate::view::ElementRef>>,
+    return_to: Input<'b, Option<crate::view::ElementRef>>,
+    pending_focus: Input<'b, bool>,
+    label: crate::rx::Text,
     /// The ones on their way out: shown, fading, then removed.
     leaving: Input<'b, Vec<u64>>,
     /// How many show at once.
@@ -319,11 +330,21 @@ pub struct Toasts<'b> {
 impl<'b> Toasts<'b> {
     /// A window's toasts, none shown yet, at most five at once.
     pub fn new(cx: &mut Ui<'b>) -> &'b Toasts<'b> {
+        Self::with_limit(cx, 5, crate::strings::KitMessage::Notifications)
+    }
+    /// Create a notification queue with the given visible capacity and landmark name.
+    /// Waiting toasts are FIFO; their timers start when they become visible.
+    pub fn with_limit(cx: &mut Ui<'b>, limit: usize, label: impl Into<crate::rx::Text>) -> &'b Toasts<'b> {
+        assert!(limit > 0, "a toast queue must be able to show at least one item");
         let list = cx.input(Vec::new());
         let next = cx.input(0u64);
         let paused = cx.input(false);
+        let focused = cx.input(false);
+        let region = cx.node_ref();
+        let return_to = cx.node_ref();
+        let pending_focus = cx.input(false);
         let leaving = cx.input(Vec::new());
-        cx.alloc(Toasts { list, next, paused, leaving, limit: 5 })
+        cx.alloc(Toasts { list, next, paused, focused, region, return_to, pending_focus, label: label.into(), leaving, limit })
     }
     /// Show `notification`, replacing one with the same id. Its key.
     pub fn push<'c>(&self, cx: &mut Ctx<'c>, notification: crate::components::Notification) -> u64 where 'b: 'c {
@@ -331,6 +352,8 @@ impl<'b> Toasts<'b> {
             && let Some(at) = cx[self.list].iter().position(|(_, n)| n.id == Some(id))
         {
             let key = cx[self.list][at].0;
+            // Replace in place, preserving queue position. The visible
+            // row observes the new notification and restarts its timer.
             cx[self.list][at].1 = notification;
             return key;
         }
@@ -341,7 +364,11 @@ impl<'b> Toasts<'b> {
     }
     /// Closes the toast `key`: it fades out, then goes.
     pub fn dismiss<'c>(&self, cx: &mut Ctx<'c>, key: u64) where 'b: 'c {
-        if cx[self.list].iter().any(|(k, _)| *k == key) && !cx[self.leaving].contains(&key) { cx[self.leaving].push(key); }
+        let Some(at) = cx[self.list].iter().position(|(k, _)| *k == key) else { return; };
+        if at >= self.limit {
+            // Not mounted, hence no exit task to remove it.
+            cx[self.list].remove(at);
+        } else if !cx[self.leaving].contains(&key) { cx[self.leaving].push(key); }
     }
     /// Closes every toast: they fade out, then go.
     pub fn clear<'c>(&self, cx: &mut Ctx<'c>) where 'b: 'c {
@@ -393,8 +420,17 @@ pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     // Where it is mounted, out of the flow: its toasts' actions run from
     // here up, as a menu's from its trigger.
     let home = cx.node_ref();
-    let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item, home));
-    let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over).child(rows);
+    let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list.iter().take(limit).map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item, home));
+    let mut root = div().part(crate::name::Part::Toaster).node_ref(toasts.region)
+        .role(Role::Region).aria_label(toasts.label.clone()).focusable().tab_stop(|_| false)
+        .z_order(100).w(crate::style::px(356.0)).gap_2()
+        .on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over)
+        .on(crate::rx::FocusWithin, move |cx, &within| {
+            cx[toasts.focused] = within;
+            if within {
+                cx[toasts.return_to] = crate::graph::with(|g| g.focus.previous.map(crate::view::ElementRef)).flatten();
+            } else { cx[toasts.pending_focus] = false; }
+        }).child(rows);
     let edge = crate::style::px(16.0);
     use ToastPosition as P;
     let at = OverlayItem::out_of_flow();
@@ -416,28 +452,57 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
     use crate::components::{AlertVariant, IconName};
     use crate::motion::Motion;
     let (key, n) = cx[item].clone();
+    let row = cx.node_ref();
+    // If a previous focused toast left and this is the first queued item,
+    // transfer focus when the new row mounts.
+    cx.on_settled(move |cx| {
+        if cx[toasts.pending_focus] && cx[toasts.region].is_some_and(|r| r.is_focused())
+            && let Some(el) = cx[row] {
+            cx[toasts.pending_focus] = false;
+            el.focus_within();
+        }
+    });
     // Fades in, and out once dismissed; then it goes.
     let gone = cx.derive(move |cx| cx[toasts.leaving].contains(&key));
     let shown = cx.animated_from(Some(0.0), move |cx| if cx[gone] { 0.0 } else { 1.0 }, |to| if to > 0.0 { Motion::ToastEnter.ms() } else { Motion::ToastExit.ms() });
     let on_dismiss = n.on_dismiss;
     cx.effect(move |cx| cx[gone], move |cx, gone| if gone {
+        if cx[row].is_some_and(|r| r.is_focused() || r.focused_inside().is_some()) {
+            let other = crate::graph::with(|g| {
+                let region = cx[toasts.region]?.0;
+                let row = cx[row]?.0;
+                g.exposed_in_order(region, |el, d| el != region && !g.contains(row, el) && crate::graph::Graph::takes_focus(d)).into_iter().next().map(crate::view::ElementRef)
+            }).flatten();
+            if let Some(other) = other { other.focus(); }
+            else if cx[toasts.list].iter().any(|(k, _)| *k != key && !cx[toasts.leaving].contains(k)) {
+                cx[toasts.pending_focus] = true;
+                if let Some(region) = cx[toasts.region] { region.focus(); }
+            } else if let Some(back) = cx[toasts.return_to] { back.focus(); }
+        }
         if let Some(name) = on_dismiss { crate::rx::queue_action_from(name, cx[home]); }
         cx.task(crate::tasks::sleep(Motion::ToastExit.ms()), move |cx, ()| {
             cx[toasts.list].retain(|(k, _)| *k != key);
             cx[toasts.leaving].retain(|k| *k != key);
         });
     });
-    // Hides itself after its time (counted once it is in), waiting while
-    // the toaster is hovered; the task is this row's, cancelled when the
-    // toast goes first.
-    if let Some(ms) = n.autohide.map(|ms| ms + Motion::ToastEnter.ms()) {
-        fn arm<'c, 'b: 'c>(cx: &mut Ui<'c>, toasts: &'b Toasts<'b>, key: u64, ms: f64) {
-            cx.task(crate::tasks::sleep(ms), move |cx, ()| {
-                if cx[toasts.paused] { arm(cx, toasts, key, 500.0) } else { toasts.dismiss(cx, key) }
-            });
-        }
-        arm(cx, toasts, key, ms);
-    }
+    // Count only time while the toast is visible and neither hovered nor
+    // focused. Invalidation of the generation cancels an older deadline.
+    let timer = cx.alloc(core::cell::Cell::new((0u64, 0.0f64, None::<f64>)));
+    let previous = cx.alloc(core::cell::RefCell::new(None::<crate::components::Notification>));
+    cx.effect(move |cx| (cx[item].1.clone(), cx[toasts.paused] || cx[toasts.focused], cx[gone]), move |cx, (notification, paused, gone)| {
+        let (generation, remaining, since) = timer.get();
+        let generation = generation + 1;
+        let restarted = previous.borrow().as_ref() != Some(&notification);
+        *previous.borrow_mut() = Some(notification.clone());
+        let remaining = if restarted { notification.autohide.map(|ms| ms + Motion::ToastEnter.ms()).unwrap_or(f64::INFINITY) }
+            else { remaining - since.map_or(0.0, |at| (crate::tasks::now() - at).max(0.0)) };
+        let remaining = remaining.max(0.0);
+        if paused || gone || !remaining.is_finite() { timer.set((generation, remaining, None)); return; }
+        timer.set((generation, remaining, Some(crate::tasks::now())));
+        cx.task(crate::tasks::sleep(remaining), move |cx, ()| {
+            if timer.get().0 == generation { toasts.dismiss(cx, key); }
+        });
+    });
     let colors = crate::theme::colors();
     let (color, kind_icon) = match n.kind {
         AlertVariant::Neutral => (colors.muted_foreground, IconName::Info),
@@ -451,7 +516,9 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
     body = body.child(div().text_color(colors.muted_foreground).child(n.message.element()));
     // Named by its id if it has one, else by its key.
     let part = match n.id { Some(id) => crate::components::ToastId::Named(id), None => crate::components::ToastId::Auto(key) };
-    crate::rx::row().part(part).items_start().gap_3().p_4().role(Role::Alert)
+    crate::rx::row().part(part).items_start().gap_3().p_4().node_ref(row).role(Role::AlertDialog).live()
+        .aria_label_with(move |cx| cx[item].1.title.clone().unwrap_or_else(|| cx[item].1.message.clone()))
+        .aria_description_with(move |cx| if cx[item].1.title.is_some() { cx[item].1.message.clone() } else { crate::rx::Text::default() })
         .inert(move |cx| cx[gone])
         .style_with(move |cx, s| s.opacity(cx[shown]))
         .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
@@ -486,6 +553,8 @@ impl<'b> Sheet<'b> {
     }
     /// The window edge it slides in from (the right by default).
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
+    /// Return focus to a node instead of the opener.
+    pub fn restore_focus_to(self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { Sheet(self.0.restore_focus_to(target)) }
     /// Its width, or its height on the top or bottom edge (380 px by default).
     pub fn size(mut self, size: crate::style::Px) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size.0 } self }
     /// The heading at its top, which also names it for assistive technology.

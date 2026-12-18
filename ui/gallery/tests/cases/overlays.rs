@@ -63,6 +63,40 @@ mod dialog {
             s("key:Tab", "And Tab from the last wraps to the first").check(C::focused("@Close")),
         ]);
     }
+    #[test]
+    fn explicit_focus_restoration_and_fallback() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::ChildFocus", "Set a restoration target"),
+            s("click:Edit profile", "Open"),
+            s("key:Escape", "Close to the explicit target").check(C::focused("@Next")),
+            s("click:#Arg::Empty", "Remove the target"),
+            s("click:Edit profile", "Open again"),
+            s("key:Escape", "Restore to the opener when the target is absent").check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn focus_scope_containment_with_removable_content() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Actions", "Add removable controls"),
+            s("click:Edit profile", "Open"),
+            s("click:@Focus outside", "An app focus request cannot escape").check(C::focused("@Focus outside")),
+            s("click:@Remove focused button", "Remove the focused control").check(C::hides("@Remove focused button")).check(C::focused("@Display name")),
+            s("key:Escape", "Close after content changed").check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn restores_to_explicit_target_even_with_removed_opener() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::ChildFocus", "Set the next button as restore target"),
+            s("click:#Arg::Actions", "Add removable controls"),
+            s("click:Edit profile", "Open"),
+            s("click:@Remove opener", "Remove the original trigger"),
+            s("key:Escape", "Close to the explicit target").check(C::focused("@Next")).check(C::hides("@Edit profile")),
+        ]);
+    }
+
 }
 
 mod alert_dialog {
@@ -123,7 +157,7 @@ mod popover {
     fn a_dialog_named_by_its_trigger() {
         play(Story::Popover, [
             vec![
-                s("click:Filters", "Open it: a dialog named by its trigger").check(C::aria("dialog \"Filters\"")),
+                s("click:Filters", "Open it: a dialog named by its trigger").check(C::aria("dialog \"Filters\"")).check(C::controls("Filters", "dialog", "Filters")).check(C::says("Filters", "labelled by")),
                 s("key:Escape", "Close it"),
                 s("click:#Arg::Label", "Give it a label of its own").check(C::checked("#Arg::Label", true)),
                 s("click:Filters", "Open it: named by its label").check(C::aria("dialog \"Filter options\"")),

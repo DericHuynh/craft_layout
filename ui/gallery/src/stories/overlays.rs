@@ -31,20 +31,34 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let name = cx.input(String::from("Ada"));
     let saved = cx.input(None::<String>);
     let centered = cx.input(false);
+    let (restore, missing) = (cx.input(false), cx.input(false));
+    let (actions, removed, opener_removed) = (cx.input(false), cx.input(false), cx.input(false));
+    let target = cx.node_ref();
+    let opener = cx.node_ref();
     let canvas = rx::column().gap_3().items_start()
-        .child(Button::new(M::EditProfile).outline().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(dynamic(move |cx| cx[centered], move |_, centered| {
+        .child(rx::show(move |cx| !cx[opener_removed]).then(move |_| Button::new(M::EditProfile).outline().id(Ids::Subject).node_ref(opener).on_click(move |cx| { cx[removed] = false; cx[open] = true; }).into()))
+        .child(dynamic(move |cx| (cx[centered], cx[restore]), move |_, (centered, restore)| {
             let d = Dialog::new(open).title(M::ProfileTitle)
-                .content(move |_| TextInput::new(name).label(M::DisplayName).into())
+                .content(move |_| {
+                    rx::column().gap_2().child(TextInput::new(name).label(M::DisplayName))
+                        .child(rx::show(move |cx| cx[actions]).then(move |_| {
+                            rx::column()
+                                .child(Button::new(M::FocusOutside).on_click(move |cx| { if let Some(el) = cx[opener] { el.focus(); } }))
+                                .child(rx::show(move |cx| !cx[removed]).then(move |_| Button::new(M::RemoveFocused).on_click(move |cx| cx[removed] = true).into()))
+                                .child(Button::new(M::RemoveOpener).on_click(move |cx| cx[opener_removed] = true)).into()
+                        })).into()
+                })
                 .footer_element(move |_| rx::row().gap_2().justify_end()
                     .child(Button::new(M::CancelIt).ghost().on_click(move |cx| cx[open] = false))
                     .child(Button::new(M::SaveIt).primary().on_click(move |cx| { cx[saved] = Some(cx[name].clone()); cx[open] = false; })));
+            let d = if restore { d.restore_focus_to(target) } else { d };
             if centered { d.centered().into() } else { d.into() }
         }))
+        .child(rx::show(move |cx| cx[restore] && !cx[missing]).then(move |_| Button::new(M::NextPerson).node_ref(target).into()))
         .child(said(move |cx| match &cx[saved] { Some(n) => M::SavedName(n.clone()), None => M::NothingChosen }))
         .into();
     let code = cx.derive(move |cx| format!("Dialog::new(open).title(\"Profile\"){}\n    .content(|_| TextInput::new(name).label(\"Display name\").into())\n    .footer(|_| row()\n        .child(Button::new(\"Cancel\").ghost())\n        .child(Button::new(\"Save\").primary()).into())", if cx[centered] { ".centered()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(centered, Arg::Centered)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions)] }
 }
 
 pub(super) const ALERT_DIALOG: Spec = Spec {

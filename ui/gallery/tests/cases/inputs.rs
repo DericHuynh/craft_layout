@@ -1372,10 +1372,51 @@ mod number_input {
         play(Story::NumberInput, vec![
             s("click:@Amount", "Put the caret in it"),
             s("key:shift-Home", "Select what it holds"),
-            s("type:7x", "Type a digit and a letter: the value stays").check(C::text("#Ids::Value", "Chosen: 12.5")),
-            s("key:Backspace", "Take the letter back").check(C::text("#Ids::Value", "Chosen: 7")),
+            s("type:7", "Replace the number").check(C::text("#Ids::Value", "Chosen: 7")),
+            s("type:x", "Reject a letter without changing the draft").check(C::text("#Ids::Value", "Chosen: 7")),
+            s("type:2", "Continue entering digits").check(C::text("#Ids::Value", "Chosen: 72")),
         ]);
     }
+    #[test]
+    fn spinbutton_keys_and_bounds() {
+        play(Story::NumberInput, vec![
+            s("click:#Arg::Step", "Enable step controls").check(C::aria("spinbutton \"Amount\"")).check(C::says("Amount", "range 0..100")),
+            s("click:@Amount", "Focus the editor"),
+            s("key:Up", "Increment by half").check(C::text("#Ids::Value", "Chosen: 13")),
+            s("key-repeat:Up", "A held arrow increments again").check(C::text("#Ids::Value", "Chosen: 13.5")),
+            s("key:Down", "Decrement by half").check(C::text("#Ids::Value", "Chosen: 13")),
+            s("key:Home", "Go to the minimum").check(C::text("#Ids::Value", "Chosen: 0")),
+            s("key:End", "Go to the maximum").check(C::text("#Ids::Value", "Chosen: 100")),
+            s("key:PageDown", "Decrement by ten steps").check(C::text("#Ids::Value", "Chosen: 95")),
+            s("key:PageUp", "Increment by ten steps").check(C::text("#Ids::Value", "Chosen: 100")),
+        ]);
+    }
+
+    #[test]
+    fn read_only_and_invalid() {
+        play(Story::NumberInput, vec![
+            s("click:#Arg::ReadOnly", "Read only").check(C::says("Amount", "read only")),
+            s("click:@Amount", "The field remains focusable"),
+            s("type:4", "Editing is suppressed").check(C::text("#Ids::Value", "Chosen: 12.5")),
+            s("click:#Arg::Invalid", "Show the validation state").check(C::says("Amount", "invalid")).check(C::described("Amount", "Enter a valid value.")),
+            s("click:@Amount", "Re-enter the field without changing it"),
+            s("key:Tab", "Blur without changes").check(C::says("Amount", "invalid")).check(C::described("Amount", "Enter a valid value.")),
+            s("click:#Arg::Disabled", "Disable the field").check(C::says("Amount", "disabled")).check(C::never_says("Amount", "tab stop")),
+        ]);
+    }
+
+    #[test]
+    fn disabling_grouping_rejects_group_marks() {
+        play(Story::NumberInput, vec![
+            s("click:#Arg::Multiple", "Turn digit grouping off"),
+            s("click:@Amount", "Focus the number"),
+            s("key:shift-Home", "Select its value"),
+            s("type:1234", "Enter a large number").check(C::text("#Ids::Value", "Chosen: 1234")),
+            s("type:,", "Reject a grouping mark").check(C::text("#Ids::Value", "Chosen: 1234")),
+            s("key:Tab", "Blur shows ungrouped digits").check(C::shows("1234.00")),
+        ]);
+    }
+
 }
 
 mod otp_input {
@@ -1433,6 +1474,30 @@ mod time_field {
             code_says(&["TimePrecision::Second"]),
         ].concat());
     }
+    #[test]
+    fn segment_spinbutton_keys() {
+        play(Story::TimeField, vec![
+            s("click:@Hour", "Focus the hour"),
+            s("key:End", "Go to 23").check(C::says("Hour", "value text \"23\"")),
+            s("key:PageDown", "Step down when a page step is absent").check(C::says("Hour", "value text \"22\"")).check(C::announced("22")),
+            s("key:PageUp", "Step up").check(C::says("Hour", "value text \"23\"")),
+            s("key:Home", "Go to 00").check(C::says("Hour", "value text \"0\"")),
+        ]);
+    }
+
+    #[test]
+    fn required_invalid_read_only_disabled_segments() {
+        play(Story::TimeField, vec![
+            s("click:#Arg::Required", "Required segments").check(C::says("Hour", "required")).check(C::says("Minute", "required")),
+            s("click:#Arg::Invalid", "Invalid segments").check(C::says("Hour", "invalid")).check(C::described("Hour", "Enter a valid value.")),
+            s("click:#Arg::ReadOnly", "Read only").check(C::says("Hour", "read only")).check(C::says("Minute", "read only")),
+            s("click:@Hour", "The segment remains focusable"),
+            s("key:Up", "No editing").check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("click:#Arg::Disabled", "Disable the field").check(C::says("Hour", "disabled")).check(C::never_says("Hour", "tab stop")),
+            s("click:@Hour", "Pointer cannot focus a disabled segment").check(C::unfocused("@Hour")).check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
 }
 
 mod date_picker {

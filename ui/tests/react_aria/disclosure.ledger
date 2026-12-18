@@ -4,7 +4,7 @@ disclosure/useDisclosure.test.ts::useDisclosure > should handle expanding on pre
 disclosure/useDisclosure.test.ts::useDisclosure > should handle expanding on press start event (with keyboard)	ported	tests/form_options.rs::a_collapsible_has_a_trigger_of_its_own
 disclosure/useDisclosure.test.ts::useDisclosure > should not toggle when disabled	ported	tests/kit.rs::pointer_requests_next_controlled_state_and_respects_disabled
 disclosure/useDisclosure.test.ts::useDisclosure > should keep panel hidden when toggling disabled state	ported	gallery/tests/cases/layout.rs::toggling_disabled_keeps_it_closed
-disclosure/useDisclosure.test.ts::useDisclosure > should set correct IDs for accessibility	gap	missing: a disclosure trigger points at its panel (aria-controls) and the panel is labelled by its trigger (aria-labelledby)
+disclosure/useDisclosure.test.ts::useDisclosure > should set correct IDs for accessibility	ported	gallery/tests/cases/layout.rs::a_heading_over_a_named_panel
 disclosure/useDisclosure.test.ts::useDisclosure > should expand when beforematch event occurs	n/a	browser find-in-page revealing hidden=until-found content
 disclosure/useDisclosure.test.ts::useDisclosure > should not expand when beforematch event occurs if controlled and closed	n/a	browser find-in-page revealing hidden=until-found content
 rac/Disclosure.ssr.test.js::Disclosure SSR > should render without errors	n/a	SSR

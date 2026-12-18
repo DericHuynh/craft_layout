@@ -130,23 +130,58 @@ impl Graph<'_> {
         self.focus.landmark_last.extend(around.into_iter().map(|landmark| (landmark, el)));
     }
 
+    /// Logical scope membership includes portals anchored inside the scope.
+    pub(crate) fn scope_contains(&self, scope: El, mut el: El) -> bool {
+        let mut seen = Vec::new();
+        loop {
+            if seen.contains(&el) { return false; }
+            seen.push(el);
+            let path = self.path(el);
+            if path.contains(&scope) { return true; }
+            let Some(root) = path.iter().find(|&&at| self.parent(at) == Some(self.overlay)) else { return false; };
+            let Some(to) = self.data(*root).and_then(|d| d.anchor()).and_then(|a| a.to) else { return false; };
+            el = to;
+        }
+    }
+
+    /// Focus cannot be assigned to an unmounted or inert/hidden descendant.
+    pub(crate) fn focus_exposed(&self, el: El) -> bool {
+        let path = self.path(el);
+        !path.is_empty() && path.into_iter().all(|at| self.data(at).is_some_and(Self::exposed))
+    }
+
     /// `el` is going (removed or turned inert): focus inside an overlay
     /// goes back to what it is anchored to, and a focus scope gives focus
     /// back to what had it when it opened, if focus was inside it (or
     /// nowhere).
     pub(super) fn release_focus(&mut self, el: El) {
+        let explicit = self.focus.restore_targets.remove(&el);
         if let Some(back) = self.focus_return_for(el) {
             self.focus.focus_return = Some(back);
         }
         if let Some(at) = self.focus.modals.iter().position(|&(modal, ..)| modal == el) {
             let (_, opener, visible, _) = self.focus.modals.remove(at);
-            let inside = self.focus.focused.is_none_or(|focused| self.path(focused).contains(&el));
-            if inside && let Some(opener) = opener.filter(|&opener| self.data(opener).is_some() && !self.path(opener).contains(&el)) {
-                self.focus.focus_return = Some((opener, visible));
+            let inside = self.focus.focused.is_none_or(|focused| self.scope_contains(el, focused));
+            // Closing a lower scope while another is open must not strand
+            // that scope's opener in a removed tree.
+            let rebase: Vec<_> = self.focus.modals.iter().enumerate().filter_map(|(i, &(_, from, ..))| from.filter(|&from| self.scope_contains(el, from)).map(|_| i)).collect();
+            for i in rebase { self.focus.modals[i].1 = opener; }
+            if inside {
+                let valid = |&target: &El| self.focus_exposed(target) && !self.scope_contains(el, target);
+                if let Some(target) = explicit.filter(valid).or_else(|| opener.filter(valid)) {
+                    self.focus.focus_return = Some((target, visible));
+                }
             }
             if self.focus.modal_focus.is_some_and(|(modal, _)| modal == el) {
                 self.focus.modal_focus = None;
             }
+        } else if let Some(focused) = self.focus.focused
+            && self.scope_contains(el, focused)
+            && let Some(scope) = self.focus.modals.iter().rev().map(|m| m.0).find(|&scope| self.scope_contains(scope, focused) && !self.scope_contains(el, scope))
+        {
+            // A focused child went away, but its scope is still open.
+            let visible = self.data(focused).is_some_and(|d| d.state & FOCUS_VISIBLE != 0);
+            self.focus.modal_focus = Some((scope, visible));
         }
     }
 
@@ -159,6 +194,8 @@ impl Graph<'_> {
             return None;
         }
         let root = *path.iter().find(|&&at| self.parent(at) == Some(self.overlay))?;
+        // Removing a child of the overlay does not close the overlay.
+        if !self.scope_contains(el, root) { return None; }
         let to = self.data(root)?.anchor()?.to?;
         let visible = self.data(focused).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
         Some((self.first_focusable(to).unwrap_or(to), visible))

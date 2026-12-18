@@ -70,8 +70,11 @@ fn focus() {
     // A modal that opened takes focus: its first focusable element (a Tab
     // stop, unless it has none), else itself.
     if let Some((modal, visible)) = graph::with(|graph| graph.focus.modal_focus.take()).flatten() {
-        let target = graph::with(|graph| graph.entry_focus(modal).unwrap_or(modal));
-        crate::events::focus_with(target, visible);
+        let target = graph::with(|graph| {
+            if graph.focus.focused.is_some_and(|f| graph.focus_exposed(f) && graph.scope_contains(modal, f)) { None }
+            else if graph.focus_exposed(modal) { Some(graph.entry_focus(modal).unwrap_or(modal)) } else { None }
+        }).flatten();
+        if let Some(target) = target { crate::events::focus_with(Some(target), visible); }
     }
 }
 

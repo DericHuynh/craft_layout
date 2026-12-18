@@ -819,12 +819,14 @@ mod navigation {
     }
 
     #[test]
-    fn breadcrumb_steps_are_links_but_the_last() {
+    fn breadcrumb_steps_are_links_with_noninteractive_current_page() {
         let went = Rc::new(core::cell::RefCell::new(""));
         let (w1, w2) = (went.clone(), went.clone());
         let mut app = Harness::rx(500.0, 100.0, move |_| Breadcrumb::new().step(Text::untranslated("Home"), move |_| *w1.borrow_mut() = "home").step(Text::untranslated("Library"), move |_| *w2.borrow_mut() = "library").current(Text::untranslated("Data")).into());
         let links: Vec<String> = nodes(&app, Role::Link).into_iter().map(|link| link.name).collect();
-        assert_eq!(links, ["Home", "Library"]);
+        assert_eq!(links, ["Home", "Library", "Data"]);
+        let current = nodes(&app, Role::Link).into_iter().find(|link| link.name == "Data").unwrap();
+        assert!(current.current && !current.focusable);
         app.click("Data");
         assert_eq!(*went.borrow(), "");
         app.click("Library");
@@ -1705,7 +1707,7 @@ mod notification {
     fn toast_exposes_alert_semantics() {
         let (_, mut app) = app();
         app.click("Save");
-        let alert = node(&app, Role::Alert);
+        let alert = node(&app, Role::AlertDialog);
         assert!(alert.bounds.x + alert.bounds.width <= 800.0 - 15.0 && alert.bounds.y + alert.bounds.height <= 600.0 - 15.0, "bottom right: {:?}", alert.bounds);
         assert!(app.exists("Saved") && app.exists("Your changes were saved."));
     }
@@ -1719,7 +1721,7 @@ mod notification {
         assert_eq!(count(&app), 1, "still mounted while it leaves");
         app.advance(300.0);
         assert_eq!(count(&app), 0);
-        assert!(nodes(&app, Role::Alert).is_empty());
+        assert!(nodes(&app, Role::AlertDialog).is_empty());
     }
 
     #[test]
@@ -1741,7 +1743,7 @@ mod notification {
         let (_, mut app) = app();
         app.click("Save");
         app.advance(500.0);
-        let toast = node(&app, Role::Alert).bounds;
+        let toast = node(&app, Role::AlertDialog).bounds;
         app.hover((toast.x + 10.0, toast.y + 10.0));
         app.advance(20_000.0);
         assert_eq!(count(&app), 1, "hovering pauses the timeout");

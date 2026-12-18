@@ -74,6 +74,7 @@ impl Graph<'_> {
         // control inside them.
         let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();
         let mut links = Vec::new();
+        let mut named_by_controller = hashbrown::HashSet::new();
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) {
@@ -122,6 +123,7 @@ impl Graph<'_> {
                 let Some(data) = self.data(el) else { continue };
                 let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
                 let declared = semantics.map(|s| s.declared).unwrap_or_default();
+                if declared.named_by_controller || declared.named_by_anchor { named_by_controller.insert(el); }
                 // Named by another element's words, then its own.
                 let name = match declared.labelled_by.and_then(|by| self.labelled_by(el, by)) {
                     Some(first) if name.is_empty() => first,
@@ -166,6 +168,7 @@ impl Graph<'_> {
                     controls: None,
                     labelled_by: None,
                     autocomplete: declared.autocomplete,
+                    editable_text: declared.editable_text,
                     rtl: data.rtl(),
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
                     element: el,
@@ -176,6 +179,7 @@ impl Graph<'_> {
                     structure: declared.structure,
                     busy: semantics.is_some_and(|s| s.busy),
                     current: semantics.is_some_and(|s| s.current),
+                    current_kind: declared.current_kind,
                     role_description: semantics.and_then(|s| s.role_description.as_ref()).map_or("", ElementText::as_str).to_string(),
                 });
                 next_parent = Some(id);
@@ -205,7 +209,7 @@ impl Graph<'_> {
                 out[from].controls = Some(out[to].id);
                 // An unlabelled menu takes the name of the button or item
                 // that opened it. Context menus have no such controller.
-                if out[to].role == Role::Menu && out[to].name.is_empty() && !out[from].name.is_empty() {
+                if (out[to].role == Role::Menu && out[to].name.is_empty() || named_by_controller.contains(&out[to].element)) && !out[from].name.is_empty() {
                     out[to].name = out[from].name.clone();
                     out[to].labelled_by = Some(out[from].id);
                 }

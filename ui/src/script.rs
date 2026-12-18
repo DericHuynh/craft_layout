@@ -447,6 +447,7 @@ impl core::fmt::Display for Check {
 pub fn facts(n: &crate::a11y::A11yNode) -> Vec<String> {
     let mut out = Vec::new();
     if !n.description.is_empty() { out.push(alloc::format!("described {:?}", n.description)); }
+    if n.current { out.push(alloc::format!("current {}", n.current_kind.aria())); }
     for (on, fact) in [(n.disabled, "disabled"), (n.invalid, "invalid"), (n.read_only, "read only"), (n.required, "required"), (n.busy, "busy"), (n.current, "current")] {
         if on { out.push(String::from(fact)); }
     }

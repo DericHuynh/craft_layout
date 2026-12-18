@@ -28,6 +28,7 @@ pub(crate) enum Command {
     /// An overlay that is a focus scope of this kind: a press inside
     /// keeps focus in or before it, and it gives focus back when it goes.
     FocusScope(El, FocusScope),
+    RestoreTarget(El, Option<El>),
 }
 
 /// What kind of focus scope an overlay is.
@@ -115,6 +116,9 @@ impl Graph<'_> {
                 Command::Canvas(el, canvas) => self.set_canvas(el, canvas),
                 Command::Anchor(el, anchor) => self.set_anchor(el, anchor),
                 Command::Remove(el) => self.remove(el),
+                Command::RestoreTarget(el, target) => {
+                    if let Some(target) = target { if self.data(el).is_some() { self.focus.restore_targets.insert(el, target); } } else { self.focus.restore_targets.remove(&el); }
+                }
                 Command::FocusScope(el, kind) => {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
                     self.win.focus.modals.push((el, self.win.focus.focused, visible, kind == FocusScope::Modal));

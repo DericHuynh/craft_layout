@@ -364,6 +364,13 @@ impl Autocomplete {
     }
 }
 
+/// What the current item represents (ARIA current).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CurrentKind { #[default] Page, Step, Date, Time, Location, Item }
+impl CurrentKind {
+    pub fn aria(self) -> &'static str { match self { Self::Page => "page", Self::Step => "step", Self::Date => "date", Self::Time => "time", Self::Location => "location", Self::Item => "true" } }
+}
+
 /// What an element declares about itself once, when it is built, beyond
 /// its role and name: which way it runs, its level, its value's step, its
 /// place in its set, and why it declines focus. Each is `None` until a
@@ -389,6 +396,8 @@ pub struct Declared {
     pub has_popup: Option<Popup>,
     /// How an editable combobox completes text.
     pub autocomplete: Option<Autocomplete>,
+    /// An editable numeric text field, rather than a segmented spin button.
+    pub editable_text: bool,
     /// Its popup and expanded states are the first control's inside it
     /// (a menu's trigger, the app's button): it is not exposed for them.
     pub lends: bool,
@@ -404,6 +413,10 @@ pub struct Declared {
     /// With no name of its own, named by the words of the element it is
     /// anchored to (a popover or a hover card by its trigger).
     pub named_by_anchor: bool,
+    /// Named by the exposed control that references this element.
+    pub named_by_controller: bool,
+    /// What its Current state represents.
+    pub current_kind: CurrentKind,
     /// An anchored overlay that closes (is dismissed) when a scroll moves
     /// what it is anchored to (a tooltip, a popover).
     pub closes_on_scroll: bool,
@@ -607,6 +620,8 @@ pub struct A11yNode {
     pub labelled_by: Option<u64>,
     /// How an editable combobox completes text.
     pub autocomplete: Option<Autocomplete>,
+    /// An editable numeric text field, rather than a segmented spin button.
+    pub editable_text: bool,
     /// Whether it lays out right to left: its reading order runs from
     /// the right (the focus-order audit's).
     pub rtl: bool,
@@ -629,6 +644,7 @@ pub struct A11yNode {
     pub busy: bool,
     /// The current item of its set (`aria-current="page"`).
     pub current: bool,
+    pub current_kind: CurrentKind,
     /// What kind of thing it is, in words (`aria-roledescription`); empty
     /// when its role says.
     pub role_description: String,
@@ -910,6 +926,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some(id) = node.controls { out.push_str(&alloc::format!(",\"controls\":{id}")); }
     if let Some(id) = node.labelled_by { out.push_str(&alloc::format!(",\"labelledBy\":{id}")); }
+    if node.editable_text { out.push_str(",\"editableText\":true"); }
     if let Some(a) = node.autocomplete {
         out.push_str(",\"autocomplete\":");
         escape(out, a.aria());
@@ -956,7 +973,8 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
         out.push_str(",\"busy\":true");
     }
     if node.current {
-        out.push_str(",\"current\":true");
+        out.push_str(",\"current\":true,\"currentKind\":");
+        escape(out, node.current_kind.aria());
     }
     if !node.role_description.is_empty() {
         out.push_str(",\"roleDescription\":");

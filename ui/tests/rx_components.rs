@@ -630,7 +630,7 @@ fn toasts_show_in_the_corner_hide_after_their_time_and_close() {
     assert!(app.exists("Saved"));
     let b = app.bounds("Saved");
     assert!(b.x > 400.0 && b.y > 400.0, "in the bottom-right corner: {b:?}");
-    assert!(app.accessibility().iter().any(|n| n.role == Role::Alert), "announced");
+    assert!(app.accessibility().iter().any(|n| n.role == Role::AlertDialog), "announced");
     app.click(Toast::Fail);
     assert_eq!(app.text(Toast::Count), "2");
     app.advance(6000.0);

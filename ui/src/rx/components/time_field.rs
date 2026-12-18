@@ -107,6 +107,9 @@ pub struct TimeField<'b> {
     precision: TimePrecision,
     cycle: HourCycle,
     disabled: Option<super::Prop<'b, bool>>,
+    read_only: Option<super::Prop<'b, bool>>,
+    required: bool,
+    error: Option<super::Rule<'b, Option<crate::rx::Text>>>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -120,8 +123,14 @@ impl<'b> TimeField<'b> {
     /// A field over `value`, showing hours and minutes on a 24-hour clock;
     /// empty while `None`.
     pub fn new(value: impl IntoBinding<'b, Option<Time>>) -> Self {
-        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, name: None, id: None, style: StyleRefinement::default() }
+        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, read_only: None, required: false, error: None, name: None, id: None, style: StyleRefinement::default() }
     }
+    /// Read-only while the rule holds: the segments remain navigable.
+    pub fn read_only_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
+    /// A required time field.
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// A validation error, read with each segment and displayed under the field.
+    pub fn error(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.error = Some(Box::new(f)); self }
     /// Whether it shows seconds too (minutes by default).
     pub fn precision(mut self, precision: TimePrecision) -> Self { self.precision = precision; self }
     /// A 12-hour clock with AM and PM, or 24 hours (the default).
@@ -132,9 +141,14 @@ impl<'b> From<TimeField<'b>> for View<'b> {
     fn from(mut field: TimeField<'b>) -> View<'b> {
         let style = core::mem::take(&mut field.style);
         super::restyle(crate::rx::view(move |cx| {
-            let TimeField { value, precision, cycle, disabled, name, id, style: _ } = field;
+            let TimeField { value, precision, cycle, disabled, read_only, required, error, name, id, style: _ } = field;
             let value: Bound<'b, Option<Time>> = cx.place(value);
             let disabled = cx.disabled_flag(disabled);
+            let read_only = cx.flag(read_only);
+            let error = cx.alloc(error);
+            let invalid = move |cx: &Ctx<'b>| error.as_ref().is_some_and(|f| f(cx).is_some());
+            let description = move |cx: &Ctx<'b>| error.as_ref().and_then(|f| f(cx)).unwrap_or_default();
+            let announcement = cx.input(String::new());
             let mut parts = alloc::vec![Part::Hour, Part::Minute];
             if precision == TimePrecision::Second { parts.push(Part::Second); }
             if cycle == HourCycle::H12 { parts.push(Part::Period); }
@@ -149,6 +163,10 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             let look = super::kit::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field);
             let mut root = crate::rx::row().items_center().gap_0p5().look(&look).role(Role::Group)
                 .state(State::Disabled, move |cx| disabled.holds(cx))
+                .state(State::ReadOnly, move |cx| read_only.holds(cx))
+                .state(State::Required, move |_| required)
+                .state(State::Invalid, invalid)
+                .aria_description_with(description)
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
                 // A press outside the parts focuses the first.
                 .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if !disabled.holds(cx) { focus(cx, 0) });
@@ -166,6 +184,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 };
                 // A character typed into it: a digit, or A or P.
                 let typed_char = move |cx: &mut Ctx<'b>, c: char| -> bool {
+                    if read_only.holds(cx) || disabled.holds(cx) { return false; }
                     if part == Part::Period && matches!(c.to_ascii_lowercase(), 'a' | 'p') { set(cx, (c.to_ascii_lowercase() == 'p') as u8); return true; }
                     if !c.is_ascii_digit() || part == Part::Period { return false; }
                     let (v, full) = typed(cx[held], c as u8 - b'0', range);
@@ -180,8 +199,24 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                     Part::Second => crate::strings::KitMessage::Second,
                     Part::Period => crate::strings::KitMessage::Period,
                 };
+                let spoken = move |cx: &Ctx<'b>| match (part, current(cx)) {
+                    (Part::Period, Some(0)) => crate::rx::Text::from(crate::strings::KitMessage::Am),
+                    (Part::Period, Some(_)) => crate::rx::Text::from(crate::strings::KitMessage::Pm),
+                    (_, Some(v)) => crate::rx::Text::data(crate::intl::number(v as u32)),
+                    (_, None) => crate::rx::Text::data(""),
+                };
+                // Watching the value, not focus, prevents an unnecessary
+                // live announcement when merely entering the segment.
+                cx.effect(current, move |cx, _| if cx[refs[i]].is_some_and(|el| el.is_focused()) {
+                    cx[announcement] = spoken(cx).into_words();
+                });
                 let segment = div().px_1().rounded_sm().role(Role::SpinButton).aria_label(name).node_ref(refs[i])
                     .focusable().tab_stop(move |cx| !disabled.holds(cx))
+                    .state(State::Disabled, move |cx| disabled.holds(cx))
+                    .state(State::ReadOnly, move |cx| read_only.holds(cx))
+                    .state(State::Required, move |_| required)
+                    .state(State::Invalid, invalid).aria_description_with(description)
+                    .aria_value_text(spoken)
                     .aria_value(move |cx| current(cx).map(|v| [v as f32, range.0 as f32, range.1 as f32]))
                     .when(State::Focus, move |s| s.bg(colors.accent))
                     .on(crate::rx::Focus, move |cx, _| cx[held] = None)
@@ -193,8 +228,8 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                         use crate::events::Key;
                         if disabled.holds(cx) { return; }
                         match event.key {
-                            Key::Up | Key::Down => {
-                                let up = event.key == Key::Up;
+                            Key::Up | Key::Down | Key::PageUp | Key::PageDown if !read_only.holds(cx) => {
+                                let up = matches!(event.key, Key::Up | Key::PageUp);
                                 let span = range.1 - range.0 + 1;
                                 let next = match current(cx) {
                                     None => if up { range.0 } else { range.1 },
@@ -203,9 +238,13 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                                 set(cx, next);
                                 cx[held] = None;
                             }
+                            Key::Home | Key::End if !read_only.holds(cx) => {
+                                set(cx, if event.key == Key::Home { range.0 } else { range.1 });
+                                cx[held] = None;
+                            }
                             Key::Left => { if i > 0 { focus(cx, i - 1); } }
                             Key::Right => { if i + 1 < parts.len() { focus(cx, i + 1); } }
-                            Key::Backspace | Key::Delete => { cx[value] = None; cx[held] = None; }
+                            Key::Backspace | Key::Delete if !read_only.holds(cx) => { cx[value] = None; cx[held] = None; }
                             Key::Char(c) if typed_char(cx, c) => {}
                             _ => return,
                         }
@@ -223,14 +262,15 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             // which may move on as it fills.
             let typers: &'b [&'b dyn Fn(&mut Ctx<'b>, char) -> bool] = cx.alloc(typers);
             root = root.on(crate::rx::Typed, move |cx, text| {
-                if disabled.holds(cx) { return; }
+                if disabled.holds(cx) || read_only.holds(cx) { return; }
                 for c in text.chars() {
                     let Some(at) = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())) else { break };
                     typers[at](cx, c);
                 }
             });
+            root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| crate::rx::Text::data(cx[announcement].clone()))));
             root.id = id;
-            root
+            div().gap_1().child(root).child(crate::rx::show(invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
         }), style)
     }
 }

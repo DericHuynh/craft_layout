@@ -138,7 +138,14 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
             node.set_busy();
         }
         if n.current {
-            node.set_aria_current(accesskit::AriaCurrent::Page);
+            node.set_aria_current(match n.current_kind {
+                super::CurrentKind::Page => accesskit::AriaCurrent::Page,
+                super::CurrentKind::Step => accesskit::AriaCurrent::Step,
+                super::CurrentKind::Date => accesskit::AriaCurrent::Date,
+                super::CurrentKind::Time => accesskit::AriaCurrent::Time,
+                super::CurrentKind::Location => accesskit::AriaCurrent::Location,
+                super::CurrentKind::Item => accesskit::AriaCurrent::True,
+            });
         }
         if !n.role_description.is_empty() {
             node.set_role_description(n.role_description.as_str());

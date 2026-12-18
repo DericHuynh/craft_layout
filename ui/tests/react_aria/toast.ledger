@@ -1,18 +1,18 @@
-toast/useToast.test.js::useToast > handles defaults	gap	missing: each toast an alertdialog labelled by its title and described by its content, inside a named region (craft_ui exposes role alert: tests/kit.rs::toast_exposes_alert_semantics)
-toast/useToast.test.js::useToast > handles close button	gap	untested: a toast's close button is named and tied to its toast
+toast/useToast.test.js::useToast > handles defaults	ported	gallery/tests/cases/display.rs::accessible_toast_region_and_title
+toast/useToast.test.js::useToast > handles close button	ported	gallery/tests/cases/display.rs::accessible_toast_region_and_title
 toast/useToast.test.js::useToast > passes through data attributes	n/a	data attributes
 toast/useToast.test.js::single toast at a time > moves focus to the next toast when it appears	gap	missing: with one toast shown at a time, focus moves to the next toast when it appears if it was in the last
 rac/Toast.test.js::Toast > should trigger a toast	ported	tests/rx_components.rs::toasts_show_in_the_corner_hide_after_their_time_and_close
 rac/Toast.test.js::Toast > removes a toast via timeout	ported	tests/rx_components.rs::toasts_show_in_the_corner_hide_after_their_time_and_close
 rac/Toast.test.js::Toast > pauses timers when hovering	ported	tests/kit.rs::focus_pauses_autohide_and_present_phase_is_projected
-rac/Toast.test.js::Toast > pauses timers when focusing	gap	untested: keyboard focus inside a toast pauses its timeout
-rac/Toast.test.js::Toast > can focus toast region using F6	gap	missing: F6 focuses the toast region (a landmark)
-rac/Toast.test.js::Toast > should restore focus when a toast exits	gap	missing: when a focused toast closes (keyboard or pointer), focus returns to where it was before the toast region
+rac/Toast.test.js::Toast > pauses timers when focusing	ported	gallery/tests/cases/display.rs::accessible_toast_region_and_title
+rac/Toast.test.js::Toast > can focus toast region using F6	ported	gallery/tests/cases/display.rs::accessible_toast_region_and_title
+rac/Toast.test.js::Toast > should restore focus when a toast exits	ported	gallery/tests/cases/display.rs::accessible_toast_region_and_title
 rac/Toast.test.js::Toast > should restore focus when removing with the mouse	gap	missing: when a focused toast closes (keyboard or pointer), focus returns to where it was before the toast region
 rac/Toast.test.js::Toast > should move focus to remaining toast when a toast exits and there are more	gap	missing: when a focused toast closes and others remain, focus moves to a remaining toast
 rac/Toast.test.js::Toast > should move focus from the last toast to remaining toast when a the last toast is closed	gap	missing: when a focused toast closes and others remain, focus moves to a remaining toast
 rac/Toast.test.js::Toast > should support programmatically closing toasts	ported	tests/kit.rs::close_with_id_and_element_id_removes_only_matching_key
-rac/Toast.test.js::Toast > should support custom aria-label	gap	missing: a toast region landmark with a name that can be set
+rac/Toast.test.js::Toast > should support custom aria-label	ported	gallery/tests/cases/display.rs::accessible_toast_region_and_title
 rac/Toast.test.js::Toast > should render the toast region in the portal container provided by PortalProvider	n/a	portal container
 rac/Toast.test.js::Toast > supports showing a toast again > should restart the timer of a toast that is shown again	gap	untested: a toast shown again restarts its timeout
 rac/Toast.test.js::Toast > supports closing the focused toast > should time out the next toast after the last toast closed with focus in it	gap	untested: after the focused last toast closes, the next toast's timeout runs

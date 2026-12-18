@@ -13,16 +13,16 @@ rac/ProgressBar.test.js::ProgressBar > should support slot	n/a	class names, DOM 
 rac/ProgressBar.test.js::ProgressBar > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/ProgressList.test.js::ProgressList > should render with default classes	n/a	class names, DOM props, render functions, refs and slots
 rac/ProgressList.test.js::ProgressList > should render with custom classes	n/a	class names, DOM props, render functions, refs and slots
-rac/ProgressList.test.js::ProgressList > should mark earlier steps as completed and the selected step as current	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
-rac/ProgressList.test.js::ProgressList > should update the completed and current steps when selectedKey changes	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
-rac/ProgressList.test.js::ProgressList > should mark no step as completed or current when selectedKey isn't in the collection	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should mark earlier steps as completed and the selected step as current	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/ProgressList.test.js::ProgressList > should update the completed and current steps when selectedKey changes	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/ProgressList.test.js::ProgressList > should mark no step as completed or current when selectedKey isn't in the collection	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
 rac/ProgressList.test.js::ProgressList > should provide isCurrent, isCompleted and the step number to render props	n/a	render props
 rac/ProgressList.test.js::ProgressList > should support DOM props	n/a	class names, DOM props, render functions, refs and slots
 rac/ProgressList.test.js::ProgressList > should not forward the step id to the DOM	n/a	DOM prop filtering
 rac/ProgressList.test.js::ProgressList > should support custom render function	n/a	class names, DOM props, render functions, refs and slots
 rac/ProgressList.test.js::ProgressList > should support refs	n/a	class names, DOM props, render functions, refs and slots
 rac/ProgressList.test.js::ProgressList > should support slots	n/a	class names, DOM props, render functions, refs and slots
-rac/ProgressList.test.js::ProgressList > should expose each ProgressListItemContent as a non-focusable image labelled with its step state	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
+rac/ProgressList.test.js::ProgressList > should expose each ProgressListItemContent as a non-focusable image labelled with its step state	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
 rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent with the step state and %j	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)
 rac/ProgressList.test.js::ProgressList > should preserve the ProgressListItemContent id when labelling with its contents	n/a	DOM id preservation
 rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent outside an item with %j	gap	missing: a read-only progress list (role list of steps, the current one aria-current="step", each step's marker a non-focusable image named with its state: Completed, Current, Not completed)

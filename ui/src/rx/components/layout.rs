@@ -284,13 +284,14 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             let off = cx.disabled_flag(disabled);
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
+            let (panel, labelled) = (cx.node_ref(), panel_label.is_none() && label.is_some());
             let name = panel_label.or_else(|| label.clone());
             if let Some(label) = label {
                 // A press, Enter or Space activates it as a button: once,
                 // however long a key is held.
                 let mut button = crate::rx::row().items_center().gap_1().role(Role::Button).focusable().cursor_pointer()
                     .text_sm().font_medium().rounded_sm()
-                    .state(State::Expanded, move |cx| cx[open])
+                    .state(State::Expanded, move |cx| cx[open]).aria_controls(panel)
                     .state(State::Disabled, move |cx| off.holds(cx))
                     .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s })
                     .on(crate::rx::Click, move |cx, _| if !off.holds(cx) { let next = !cx[open]; cx[open] = next; });
@@ -310,7 +311,11 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             let name: &'b Option<crate::rx::Text> = cx.alloc(name);
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
                 let inner = match content { Some(f) => f(cx), None => View::empty() };
-                match name { Some(n) => div().role(Role::Group).aria_label(n.clone()).child(inner).into(), None => inner }
+                match name { Some(n) => {
+                    let mut group = div().role(Role::Group).node_ref(panel.within()).aria_label(n.clone()).child(inner);
+                    if labelled { group = group.named_by_controller(); }
+                    group.into()
+                }, None => inner }
             }));
             root.take_app_style(&style);
             root
@@ -337,7 +342,7 @@ pub enum BreadcrumbSeparator {
 }
 
 /// A breadcrumb step's text, and its icon.
-struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName> }
+struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName>, disabled: bool }
 
 impl Styled for Breadcrumb<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -349,13 +354,15 @@ impl<'b> Breadcrumb<'b> {
     /// What stands between its steps (a chevron by default).
     pub fn separator(mut self, separator: BreadcrumbSeparator) -> Self { self.separator = separator; self }
     /// A step that goes back when clicked.
-    pub fn step(mut self, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, Some(Box::new(on_click)))); self }
+    pub fn step(mut self, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None, disabled: false }, Some(Box::new(on_click)))); self }
     /// A step with an icon before its text.
-    pub fn icon_step(mut self, icon: crate::components::IconName, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: Some(icon) }, Some(Box::new(on_click)))); self }
+    pub fn icon_step(mut self, icon: crate::components::IconName, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: Some(icon), disabled: false }, Some(Box::new(on_click)))); self }
+    /// A previous step that is not currently navigable.
+    pub fn disabled_step(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None, disabled: true }, None)); self }
     /// The current page.
-    pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, None)); self }
+    pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None, disabled: false }, None)); self }
     /// The current page, its text following cells.
-    pub fn current_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(move |cx| f(cx).into())), icon: None }, None)); self }
+    pub fn current_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(move |cx| f(cx).into())), icon: None, disabled: false }, None)); self }
 }
 
 impl Default for Breadcrumb<'_> {
@@ -369,10 +376,11 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
         let (step_look, current_look, separator_look) = (look(BreadcrumbPart::Step), look(BreadcrumbPart::Current), look(BreadcrumbPart::Separator));
         let count = b.steps.len();
         let separator = b.separator;
-        let mut root = crate::rx::row().items_center().role(Role::Navigation).look(&look(BreadcrumbPart::Root));
+        let mut list = crate::rx::row().items_center().role(Role::List).look(&look(BreadcrumbPart::Root));
+        let mut root = crate::rx::div().role(Role::Navigation);
         // Its landmark's name: the app's, else the kit's message.
         root = root.aria_label(b.label.clone().unwrap_or_else(|| crate::strings::KitMessage::Breadcrumb.into()));
-        for (index, (Step { text, text_with, icon }, on_click)) in b.steps.into_iter().enumerate() {
+        for (index, (Step { text, text_with, icon, disabled }, on_click)) in b.steps.into_iter().enumerate() {
             let last = index + 1 == count;
             let mut step = crate::rx::row().items_center();
             if let Some(icon) = icon { step = step.child(crate::rx::icon(icon)); }
@@ -385,7 +393,12 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
             if let (Some(f), false) = (on_click, last) {
                 step = step.look(&step_look.interactions()).role(Role::Link).focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| f(cx));
             }
-            root = root.child(step);
+            if disabled {
+                step = step.role(Role::Link).state(State::Disabled, |_| true).not_focusable("disabled breadcrumb").opacity(0.5);
+            } else if last {
+                step = step.role(Role::Link).aria_current(crate::a11y::CurrentKind::Page, |_| true).not_focusable("the current page is not a navigation action");
+            }
+            list = list.child(div().role(Role::ListItem).child(step));
             if !last {
                 let mark = match separator {
                     BreadcrumbSeparator::Chevron => crate::rx::icon(crate::components::IconName::ChevronRight).size(crate::style::Axes::BOTH, crate::style::px(14.0)),
@@ -393,11 +406,11 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
                     BreadcrumbSeparator::Slash => crate::rx::Text::data("/").element(),
                     BreadcrumbSeparator::Dot => crate::rx::Text::data("·").element(),
                 };
-                root = root.child(div().look(&separator_look).role(Role::Presentation).child(mark));
+                list = list.child(div().look(&separator_look).role(Role::Presentation).child(mark));
             }
         }
         root.style.refine(&b.style);
-        root.into()
+        root.child(list).into()
     }
 }
 

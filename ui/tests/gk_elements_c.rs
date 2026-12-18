@@ -480,7 +480,7 @@ mod toast {
     fn test_toast_builder() {
         let mut app = showing(|| Notification::success(Text::untranslated("Test description")).title(Text::untranslated("Test Title")).autohide(Some(3000.0)));
         assert!(app.exists("Test Title") && app.exists("Test description"));
-        assert_eq!(nodes(&app, Role::Alert).len(), 1);
+        assert_eq!(nodes(&app, Role::AlertDialog).len(), 1);
         Check::painted(TOAST, ColorToken::Success).holds(&app).unwrap();
         Check::icons(TOAST, 1).holds(&app).unwrap();
         Check::near(TOAST, Side::Bottom).holds(&app).unwrap();

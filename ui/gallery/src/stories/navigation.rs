@@ -17,15 +17,18 @@ pub(super) const STEPPER: Spec = Spec {
 
 fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let current = cx.input(1usize);
-    let vertical = cx.input(false);
-    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| cx[vertical], move |_, vertical| {
-        let s = Stepper::new(current).steps([Step::new(M::Cart), Step::new(M::Shipping), Step::new(M::Payment), Step::new(M::DoneStep)]);
+    let (vertical, readonly, navigation, skip, disabled, empty) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| (cx[vertical], cx[readonly], cx[navigation], cx[skip]), move |_, (vertical, readonly, navigation, skip)| {
+        let steps = [Step::new(M::Cart), if skip { Step::new(M::Shipping).disabled() } else { Step::new(M::Shipping) }, Step::new(M::Payment), Step::new(M::DoneStep)];
+        if readonly { return ProgressList::new(move |cx| if cx[empty] { None } else { Some(cx[current]) }).steps(steps).into(); }
+        let mut s = Stepper::new(current).steps(steps).disabled(move |cx| cx[disabled]);
+        if navigation { s = s.navigation_buttons(); }
         if vertical { s.vertical().into() } else { s.into() }
     })).into();
     let step = cx.input(1.0f32);
     cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
     let code = cx.derive(move |cx| format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()), bool_arg(vertical, Arg::Vertical)] }
+    Parts { canvas, code, controls: alloc::vec![(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()), bool_arg(vertical, Arg::Vertical), bool_arg(readonly, Arg::ReadOnly), bool_arg(navigation, Arg::Actions), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled), bool_arg(empty, Arg::Empty)] }
 }
 
 pub(super) const BREADCRUMB: Spec = Spec {
@@ -39,13 +42,13 @@ const SEPARATORS: [(BreadcrumbSeparator, &str); 4] = [(BreadcrumbSeparator::Chev
 fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let separator = cx.input(0u8);
     let went = cx.input(None::<M>);
+    let (disabled, custom) = (cx.input(false), cx.input(false));
     let canvas = rx::div().gap_3()
-        .child(dynamic(move |cx| cx[separator], move |_, separator| {
-            Breadcrumb::new().separator(SEPARATORS[separator as usize].0)
-                .step(M::Home, move |cx| cx[went] = Some(M::Home))
-                .step(M::Library, move |cx| cx[went] = Some(M::Library))
-                .current(M::Data)
-                .into()
+        .child(dynamic(move |cx| (cx[separator], cx[disabled], cx[custom]), move |_, (separator, disabled, custom)| {
+            let b = Breadcrumb::new().separator(SEPARATORS[separator as usize].0).step(M::Home, move |cx| cx[went] = Some(M::Home));
+            let b = if disabled { b.disabled_step(M::Library) } else { b.step(M::Library, move |cx| cx[went] = Some(M::Library)) };
+            let b = if custom { b.label(M::Library) } else { b };
+            b.current(M::Data).into()
         }))
         .child(rx::div().text_sm().id(Ids::Subject).child(rx::text(move |cx| match &cx[went] {
             Some(page) => M::BackTo(craft_ui::strings::text(page)),
@@ -56,7 +59,7 @@ fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         "Breadcrumb::new(){}\n    .step(\"Home\", go_home)\n    .step(\"Library\", go_library)\n    .current(\"Data\")",
         match cx[separator] { 0 => String::new(), v => format!(".separator(BreadcrumbSeparator::{})", SEPARATORS[v as usize].1) },
     ));
-    Parts { canvas, code, controls: alloc::vec![choice(separator, Arg::Separator, &[M::Chevron, M::Slash, M::Arrow, M::DotSep])] }
+    Parts { canvas, code, controls: alloc::vec![choice(separator, Arg::Separator, &[M::Chevron, M::Slash, M::Arrow, M::DotSep]), bool_arg(disabled, Arg::Disabled), bool_arg(custom, Arg::Label)] }
 }
 
 pub(super) const SIDEBAR: Spec = Spec {

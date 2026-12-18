@@ -1561,6 +1561,14 @@ pub enum KitMessage {
     #[text("Previous")] Previous,
     /// A pagination or carousel control's step forward.
     #[text("Next")] Next,
+    #[text("Steps")] Steps,
+    #[text("Completed")] StepCompleted,
+    #[text("Current")] StepCurrent,
+    #[text("Not completed")] StepIncomplete,
+    #[text("Notifications")] Notifications,
+    #[text("Increase")] Increase,
+    #[text("Decrease")] Decrease,
+    #[text("Number field")] NumberField,
     /// A page's number, as a pagination control shows it.
     #[text("Page {0}")] Page(usize),
     /// A pagination control's landmark.

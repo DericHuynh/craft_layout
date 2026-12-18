@@ -72,9 +72,9 @@ rac/TimeField.test.js::TimeField > should support slot	n/a	class names, DOM prop
 rac/TimeField.test.js::TimeField > should support render props	n/a	class names, DOM props, render functions and slots
 rac/TimeField.test.js::TimeField > should support disabled render prop	n/a	class names, DOM props, render functions and slots
 rac/TimeField.test.js::TimeField > should support required render prop	n/a	class names, DOM props, render functions and slots
-rac/TimeField.test.js::TimeField > should support required state	gap	missing: a required time field exposes aria-required
+rac/TimeField.test.js::TimeField > should support required state	ported	gallery/tests/cases/inputs.rs::required_invalid_read_only_disabled_segments
 rac/TimeField.test.js::TimeField > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)
-rac/TimeField.test.js::TimeField > supports validation errors	gap	missing: time field validation: aria-invalid and an error message
+rac/TimeField.test.js::TimeField > supports validation errors	ported	gallery/tests/cases/inputs.rs::required_invalid_read_only_disabled_segments
 rac/TimeField.test.js::TimeField > selects AM or PM by typing the first letter	ported	tests/kit.rs::a_twelve_hour_field_has_am_and_pm
 rac/TimeField.test.js::TimeField > does not crash for locales whose 12-hour time has no day period	n/a	regression guard for a JavaScript Intl formatting quirk (crash), not a behavior
 rac/TimeField.test.js::TimeField > selects the day period in %s	gap	missing: typing a locale's own day-period marker (craft_ui takes only a and p)

@@ -109,6 +109,8 @@ struct Options<'b> {
     search_field: bool,
     /// An editable combobox: this field is the actual focused ARIA combobox.
     combobox: Option<(super::Derived<'b, bool>, Input<'b, Option<crate::view::ElementRef>>)>,
+    spin: Option<(f32, Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>)>,
+    accept: Option<Box<dyn Fn(&str) -> bool + 'b>>,
     /// A search field's clear (Escape, or its clear button), besides
     /// emptying it.
     on_clear: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
@@ -136,6 +138,12 @@ impl<'b> TextInput<'b> {
     }
     pub(crate) fn editable_combobox(mut self, showing: super::Derived<'b, bool>, list: Input<'b, Option<crate::view::ElementRef>>) -> Self {
         self.options.combobox = Some((showing, list));
+        self
+    }
+    /// Reject proposed edits before changing the text, caret or undo history.
+    pub fn accept(mut self, f: impl Fn(&str) -> bool + 'b) -> Self { self.options.accept = Some(Box::new(f)); self }
+    pub(crate) fn spin_button(mut self, step: f32, value: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b) -> Self {
+        self.options.spin = Some((step, Box::new(value)));
         self
     }
     /// A search field (React Aria's `SearchField`): read as a search box;
@@ -323,6 +331,7 @@ struct Editor<'b> {
     /// Ranges that edit as one unit, and what makes new ones.
     atoms: Option<Input<'b, Vec<(usize, usize)>>>,
     tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>>,
+    accept: Option<&'b dyn Fn(&str) -> bool>,
 }
 
 impl<'b> Editor<'b> {
@@ -445,27 +454,33 @@ impl<'b> Editor<'b> {
         cx[self.preedit] = String::new();
         if !cx[self.marks].is_empty() { cx[self.marks] = Vec::new(); }
     }
-    fn insert(&self, cx: &mut Ctx<'b>, typed: &str) {
-        if !self.editable(cx) { return; }
+    fn insert(&self, cx: &mut Ctx<'b>, typed: &str) -> bool {
+        if !self.editable(cx) { return false; }
         // One line takes no line breaks: pasted lines run on with a space.
         let typed = if self.multiline { alloc::borrow::Cow::Borrowed(typed) } else { one_line(typed) };
         let one = typed.chars().count() == 1;
         let (anchor, caret) = self.latest(cx);
-        self.record(cx, if one && anchor == caret { Run::Typing(caret) } else { Run::None });
         let (start, end) = self.whole(cx, self.range(cx));
+        if let Some(accept) = self.accept {
+            let mut proposed = cx[self.value].clone();
+            proposed.replace_range(start..end, &typed);
+            if !accept(&proposed) { return false; }
+        }
+        self.record(cx, if one && anchor == caret { Run::Typing(caret) } else { Run::None });
         let at = start + typed.len();
         self.write(cx, |text| text.replace_range(start..end, &typed), (at, at));
         self.shift_atoms(cx, start, end, typed.len());
         self.find_atoms(cx, start, at);
         self.history.borrow_mut().run = if one { Run::Typing(at) } else { Run::None };
+        true
     }
     /// Pasted text that was copied from a field with atoms takes them back.
     fn paste(&self, cx: &mut Ctx<'b>, pasted: &str) {
         let copied = COPIED.with(|c| c.borrow().clone()).filter(|(text, _)| text == pasted && self.atoms.is_some());
-        self.insert(cx, pasted);
+        if !self.insert(cx, pasted) { return; }
         let (Some((_, ranges)), Some(atoms)) = (copied, self.atoms) else { return };
         if !self.editable(cx) || ranges.is_empty() { return; }
-        let at = self.latest(cx).1 - pasted.len();
+        let Some(at) = self.latest(cx).1.checked_sub(pasted.len()) else { return; };
         let mut all = cx[atoms].clone();
         all.retain(|&(a, b)| !ranges.iter().any(|&(x, y)| a < y + at && x + at < b));
         all.extend(ranges.iter().map(|&(a, b)| (a + at, b + at)));
@@ -800,10 +815,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let mac_keys = options.mac;
     let atoms = options.atoms.take();
     let tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>> = match options.tokenize.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let accept: Option<&'b dyn Fn(&str) -> bool> = options.accept.take().map(|f| &**cx.alloc(f) as &'b dyn Fn(&str) -> bool);
     let marks = cx.input(Vec::new());
     let ed: &'b Editor<'b> = cx.alloc(Editor {
         value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(), known,
-        prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize,
+        prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, accept,
     });
     // The app's writes to the value (and its refusals of the field's).
     cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, now));
@@ -1046,7 +1062,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let name = options.label.clone().or_else(|| Some(options.placeholder.clone()).filter(|p| !p.is_empty()));
     let mut root = div()
         .focusable()
-        .role(if plain { Role::Text } else if options.combobox.is_some() { Role::Combobox } else if search { Role::Searchbox } else { Role::TextInput })
+        .role(if plain { Role::Text } else if options.combobox.is_some() { Role::Combobox } else if options.spin.is_some() { Role::SpinButton } else if search { Role::Searchbox } else { Role::TextInput })
         .overflow_hidden()
         // Disabled: out of the tab order and unfocusable, so no key or
         // host edit reaches it.
@@ -1057,6 +1073,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         root = root.aria_haspopup(crate::a11y::Popup::Listbox)
             .aria_autocomplete(crate::a11y::Autocomplete::List)
             .aria_controls(list).expanded(move |cx| cx[showing]);
+    }
+    if let Some((step, range)) = options.spin.take() {
+        root.semantics_part().declared.editable_text = true;
+        root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range);
     }
     // Its value, as screen readers read a field's (and `Harness::value`).
     if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
@@ -1189,7 +1209,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             };
             if handled { event.stop_propagation(); }
         })
-        .on(crate::rx::Typed, move |cx, typed| ed.insert(cx, typed))
+        .on(crate::rx::Typed, move |cx, typed| { ed.insert(cx, typed); })
         // A press puts the caret; two in a row select the word there,
         // three its line (one line: all of it).
         .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {

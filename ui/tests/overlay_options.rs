@@ -110,7 +110,7 @@ fn a_toast_takes_another_icon_or_none() {
     app.click(Ids::Save);
     app.advance(400.0);
     assert!(!painted(&app, IconName::Star) && !painted(&app, IconName::Info) && !painted(&app, IconName::CircleCheck));
-    assert_eq!(nodes(&app, Role::Alert).len(), 1, "a neutral toast is still announced");
+    assert_eq!(nodes(&app, Role::AlertDialog).len(), 1, "a neutral toast is still announced");
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn a_toast_action_runs_and_closes_it_and_dismissal_is_heard() {
     assert_eq!(nodes(&app, Role::Button).iter().filter(|n| n.name == "Undo").count(), 1, "the action is a button");
     app.click("Undo");
     app.advance(400.0);
-    assert!(nodes(&app, Role::Alert).is_empty(), "the action closes the toast");
+    assert!(nodes(&app, Role::AlertDialog).is_empty(), "the action closes the toast");
     assert_eq!(*log.borrow(), ["undo", "gone"], "the action ran, then the dismissal was heard");
 }
 
@@ -131,7 +131,7 @@ fn toasts_show_at_the_corner_asked() {
     for (position, top, left) in [(ToastPosition::TopLeft, true, true), (ToastPosition::TopRight, true, false), (ToastPosition::BottomLeft, false, true), (ToastPosition::BottomCenter, false, false)] {
         let mut app = toasts(Log::default(), position, || Notification::info(Text::untranslated("Hello")));
         app.click(Ids::Save);
-        let b = nodes(&app, Role::Alert)[0].bounds;
+        let b = nodes(&app, Role::AlertDialog)[0].bounds;
         let center = b.x + b.width / 2.0;
         assert_eq!(b.y < 300.0, top, "{position:?}: {b:?}");
         match position {

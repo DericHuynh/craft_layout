@@ -296,16 +296,19 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let action = cx.input(true);
     let icon = cx.input(true);
     let undone = cx.input(0u32);
+    let multiple = cx.input(true);
+    let (custom, titled) = (cx.input(false), cx.input(false));
     let canvas = rx::column().gap_3().items_start()
         // The toast's Undo runs from its toaster, here, up.
         .on(Trash::Undo, move |cx, _| cx[undone] += 1)
         // A toaster per corner: the button and its toasts, built again
         // as the corner changes.
-        .child(dynamic(move |cx| cx[corner], move |cx, corner| {
-            let toasts = Toasts::new(cx);
+        .child(dynamic(move |cx| (cx[corner], cx[multiple], cx[custom]), move |cx, (corner, multiple, custom)| {
+            let toasts = Toasts::with_limit(cx, if multiple { 5 } else { 1 }, if custom { M::Activity } else { M::Notifications });
             rx::column().gap_3().items_start()
                 .child(Button::new(M::ShowToast).on_click(move |cx| {
                     let mut n = Notification::success(M::MovedToTrash);
+                    if cx[titled] { n = n.title(M::Notifications); }
                     if cx[action] { n = n.action(M::UndoIt, Trash::Undo); }
                     if !cx[icon] { n = n.no_icon(); }
                     toasts.push(cx, n);
@@ -325,6 +328,7 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(corner, Arg::Position, &[M::BottomRight, M::BottomLeft, M::TopRight, M::TopLeft]),
         bool_arg(action, Arg::Action),
         bool_arg(icon, Arg::Icon),
+        bool_arg(multiple, Arg::Multiple), bool_arg(custom, Arg::Label), bool_arg(titled, Arg::Title),
     ] }
 }
 

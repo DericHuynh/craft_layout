@@ -3,8 +3,8 @@ stately/toast/useToastState.test.js::useToastState > should add a new toast with
 stately/toast/useToastState.test.js::useToastState > should be able to add multiple toasts	ported	tests/rx_components.rs::toasts_show_in_the_corner_hide_after_their_time_and_close
 stately/toast/useToastState.test.js::useToastState > should be able to display three toasts and remove the middle toast via timeout then the visible toast	gap	missing: a limit on visible toasts, the rest queued in order and shown as others close
 stately/toast/useToastState.test.js::useToastState > should be able to display one toast, add multiple toasts, and remove the middle not visible one programmatically	gap	missing: a limit on visible toasts, the rest queued in order and shown as others close
-stately/toast/useToastState.test.js::useToastState > should be able to display one toast, add multiple toasts	gap	missing: a limit on visible toasts, the rest queued in order and shown as others close
-stately/toast/useToastState.test.js::useToastState > should maintain the toast queue order on close	gap	missing: a limit on visible toasts, the rest queued in order and shown as others close
+stately/toast/useToastState.test.js::useToastState > should be able to display one toast, add multiple toasts	ported	gallery/tests/cases/display.rs::single_visible_toast_queue
+stately/toast/useToastState.test.js::useToastState > should maintain the toast queue order on close	ported	gallery/tests/cases/display.rs::single_visible_toast_queue
 stately/toast/useToastState.test.js::useToastState > should close a toast	ported	tests/kit.rs::close_with_id_and_element_id_removes_only_matching_key
-stately/toast/useToastState.test.js::useToastState > should queue toasts	gap	missing: a limit on visible toasts, the rest queued in order and shown as others close
+stately/toast/useToastState.test.js::useToastState > should queue toasts	ported	gallery/tests/cases/display.rs::single_visible_toast_queue
 stately/toast/useToastState.test.js::useToastState > should use provided wrapUpdate	n/a	view-transition update wrapper

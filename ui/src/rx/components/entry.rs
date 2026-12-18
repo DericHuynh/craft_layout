@@ -121,6 +121,10 @@ pub struct Stepper<'b> {
     steps: Vec<Step>,
     value: super::Binding<'b, usize>,
     vertical: bool,
+    completed: Option<Rule<'b, Vec<usize>>>,
+    limit_navigation: bool,
+    navigation_buttons: bool,
+    label: Option<crate::rx::Text>,
     disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -133,19 +137,28 @@ impl Styled for Stepper<'_> {
 impl<'b> Stepper<'b> {
     /// A stepper on the step at `current` (from 0).
     pub fn new(current: impl super::IntoBinding<'b, usize>) -> Self {
-        Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, disabled: None, id: None, style: StyleRefinement::default() }
+        Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, completed: None, limit_navigation: false, navigation_buttons: false, label: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a step at the end.
     pub fn step(mut self, step: Step) -> Self { self.steps.push(step); self }
     /// Adds steps at the end.
     pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
+    /// Completed steps explicitly, for workflows where progress is not
+    /// simply inferred from the current step.
+    pub fn completed(mut self, f: impl Fn(&Ctx<'b>) -> Vec<usize> + 'b) -> Self { self.completed = Some(Box::new(f)); self }
+    /// Only allow navigation as far as the first unfinished enabled step.
+    pub fn limit_navigation(mut self) -> Self { self.limit_navigation = true; self }
+    /// Show Previous and Next controls, skipping disabled steps.
+    pub fn navigation_buttons(mut self) -> Self { self.navigation_buttons = true; self }
+    /// Name the step navigation for assistive technology.
+    pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
     /// Steps run down instead of across.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
 impl<'b> From<Stepper<'b>> for View<'b> {
     fn from(s: Stepper<'b>) -> View<'b> {
-        let Stepper { steps, value, vertical, disabled, id, style } = s;
+        let Stepper { steps, value, vertical, completed, limit_navigation, navigation_buttons, label, disabled, id, style } = s;
         crate::rx::view(move |cx| {
             use crate::looks::{StepPhase, StepperOptions, StepperPart};
             let value = cx.place(value);
@@ -157,13 +170,27 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
             let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
             let count = steps.len();
+            let usable: &'b [bool] = cx.alloc(steps.iter().map(|s| !s.disabled).collect::<Vec<_>>());
+            let completed = cx.derive(move |cx| match &completed { Some(f) => f(cx), None => (0..cx[current]).collect() });
+            let frontier = cx.derive(move |cx| {
+                let after = cx[completed].iter().copied().filter(|&i| i < count).max().map_or(0, |i| i + 1);
+                (after..count).find(|&i| usable[i]).unwrap_or(count.saturating_sub(1))
+            });
+            let available = move |cx: &Ctx<'b>, at: usize| usable.get(at).copied().unwrap_or(false) && (!limit_navigation || at <= cx[frontier] || at == cx[current]);
+            let next_from = move |cx: &Ctx<'b>, at: usize, forward: bool| {
+                if forward { (at.saturating_add(1)..count).find(|&i| available(cx, i)) } else { (0..at.min(count)).rev().find(|&i| available(cx, i)) }
+            };
+            let next = move |cx: &Ctx<'b>, forward: bool| next_from(cx, cx[current], forward);
+            let mut refs = Vec::new();
+            for _ in 0..count { refs.push(cx.node_ref()); }
+            let refs: &'b [_] = cx.alloc(refs);
             // The toolbar's look down; across, one line that never wraps (a
             // line between steps would dangle at a line's end), the lines
             // level with the markers' middles.
             let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
-            let mut bar = roving(cx, row.role(Role::Toolbar), vertical, disabled);
+            let mut bar = roving(cx, row.role(Role::Toolbar).aria_label(label.unwrap_or_else(|| crate::strings::KitMessage::Steps.into())), vertical, disabled);
             for (at, step) in steps.into_iter().enumerate() {
-                let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at < now { StepPhase::Done } else if at == now { StepPhase::Current } else { StepPhase::Next } };
+                let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at == now { StepPhase::Current } else if cx[completed].contains(&at) { StepPhase::Done } else { StepPhase::Next } };
                 let off = step.disabled;
                 // Its look by phase: the phase's look over the one for steps to come.
                 let marker = div().look(&look(StepperPart::Marker, StepPhase::Next))
@@ -178,7 +205,8 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                 let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(step.title.element()));
                 if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(d.element())); }
                 let mut button = crate::rx::row().role(Role::Button).focusable().look(&look(StepperPart::Step, StepPhase::Next))
-                    .aria_label(step.title.clone())
+                    .node_ref(refs[at]).aria_label(step.title.clone())
+                    .aria_current(crate::a11y::CurrentKind::Step, move |cx| cx[current] == at)
                     .state(State::Selected, move |cx| phase(cx) == StepPhase::Current)
                     .child(marker).child(text);
                 let when_disabled: &'b StyleRefinement = cx.alloc(look(StepperPart::Step, StepPhase::Next).disabled);
@@ -186,14 +214,14 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                     button = button.state(State::Disabled, |_| true).style_with(move |_, s| { let mut s = s.opacity(0.5); s.refine(when_disabled); s });
                 } else {
                     button = button.cursor_pointer()
-                        .state(State::Disabled, move |cx| disabled.holds(cx))
-                        .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
-                        .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { set(cx, at) });
+                        .state(State::Disabled, move |cx| disabled.holds(cx) || !available(cx, at))
+                        .style_with(move |cx, s| if disabled.holds(cx) || !available(cx, at) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
+                        .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && available(cx, at) { set(cx, at) });
                 }
                 // A line to the next step, done once this one is: below the
                 // step when down; across, between the steps, the lines
                 // sharing the room the steps leave equally.
-                let line = (at + 1 < count).then(|| div().look(&look(StepperPart::Line, StepPhase::Next)).style_with(move |cx, s| { let mut s = s; if cx[current] > at { s.refine(&look(StepperPart::Line, StepPhase::Done).base); } s }));
+                let line = (at + 1 < count).then(|| div().look(&look(StepperPart::Line, StepPhase::Next)).style_with(move |cx, s| { let mut s = s; if cx[completed].contains(&at) { s.refine(&look(StepperPart::Line, StepPhase::Done).base); } s }));
                 if vertical {
                     let mut item = div().look(&look(StepperPart::Item, StepPhase::Next)).child(button);
                     if let Some(line) = line { item = item.child(line); }
@@ -207,8 +235,72 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             // rather than spill over its neighbors.
             let mut root = div();
             root = if vertical { root.child(bar) } else { root.scroll_x().child(bar) };
+            if navigation_buttons {
+                let nav = |forward| Button::new(if forward { crate::strings::KitMessage::Next } else { crate::strings::KitMessage::Previous })
+                    .disabled(move |cx| disabled.holds(cx) || next(cx, forward).is_none())
+                    .on_click(move |cx| {
+                        if let Some(at) = next(cx, forward) {
+                            set(cx, at);
+                            // The new button may become disabled at an end.
+                            // Give focus to the step only in that case.
+                            if next_from(cx, at, forward).is_none() && let Some(el) = cx[refs[at]] { el.focus(); }
+                        }
+                    });
+                root = root.child(crate::rx::row().justify_between().child(nav(false)).child(nav(true)));
+            }
             root.take_app_style(&style);
             root.id = id;
+            root
+        })
+    }
+}
+
+/// A read-only list of steps in a process. A selected step is current;
+/// preceding steps are complete. An absent/out-of-range selection leaves
+/// every step incomplete. No step takes keyboard focus.
+pub struct ProgressList<'b> {
+    current: Rule<'b, Option<usize>>,
+    steps: Vec<Step>,
+    label: Option<crate::rx::Text>,
+    style: StyleRefinement,
+}
+impl<'b> ProgressList<'b> {
+    /// Track the current step; `None` or an out-of-range index marks no progress.
+    pub fn new(current: impl Fn(&Ctx<'b>) -> Option<usize> + 'b) -> Self { Self { current: Box::new(current), steps: Vec::new(), label: None, style: StyleRefinement::default() } }
+    /// Append the displayed steps in workflow order.
+    pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
+    /// Set the accessible name of the progress list.
+    pub fn label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.label = Some(label.into()); self }
+}
+impl Styled for ProgressList<'_> { fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style } }
+impl<'b> From<ProgressList<'b>> for View<'b> {
+    fn from(list: ProgressList<'b>) -> Self {
+        crate::rx::view(move |cx| {
+            use crate::looks::{StepPhase, StepperOptions, StepperPart};
+            use crate::strings::KitMessage;
+            let current = cx.derive(list.current);
+            let count = list.steps.len();
+            let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical: true });
+            let mut root = div().gap_3().role(Role::List).aria_label(list.label.unwrap_or_else(|| KitMessage::Steps.into()));
+            for (at, step) in list.steps.into_iter().enumerate() {
+                let phase = move |cx: &Ctx<'b>| match cx[current].filter(|&i| i < count) {
+                    Some(i) if i == at => StepPhase::Current,
+                    Some(i) if i > at => StepPhase::Done,
+                    _ => StepPhase::Next,
+                };
+                let marker = div().look(&look(StepperPart::Marker, StepPhase::Next)).role(Role::Image)
+                    .aria_label_with(move |cx| match phase(cx) { StepPhase::Done => KitMessage::StepCompleted, StepPhase::Current => KitMessage::StepCurrent, StepPhase::Next => KitMessage::StepIncomplete })
+                    .style_with(move |cx, mut s| { s.refine(&look(StepperPart::Marker, phase(cx)).base); s })
+                    .child(crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).into()))
+                    .child(crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()));
+                let mut words = div().gap_1().child(step.title.element());
+                if let Some(d) = step.description { words = words.child(d.element()); }
+                root = root.child(crate::rx::row().items_center().gap_2().role(Role::ListItem).aria_label(step.title)
+                    .aria_current(crate::a11y::CurrentKind::Step, move |cx| phase(cx) == StepPhase::Current)
+                    .aria_set_position(at + 1, count)
+                    .child(marker).child(words));
+            }
+            root.take_app_style(&list.style);
             root
         })
     }

@@ -556,6 +556,35 @@ mod typography {
 mod toast {
     use super::*;
 
+    #[test]
+    fn single_visible_toast_queue() {
+        const SECOND: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(2)";
+        const THIRD: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(3)";
+        play(Story::Toast, vec![
+            s("click:#Arg::Multiple", "Only one toast at a time"),
+            s("click:Show toast", "First toast").check(C::shows(FIRST_TOAST)).check(C::aria("region \"Notifications\"")).check(C::aria("alertdialog \"Moved to trash\"")),
+            s("click:Show toast", "Queue the second").check(C::shows(FIRST_TOAST)).check(C::hides(SECOND)),
+            s("click:Show toast", "Queue the third").check(C::shows(FIRST_TOAST)).check(C::hides(THIRD)),
+            s("click:#Ids::Stage / Part::Toaster / ToastId::Auto(1) / Part::Close", "Dismiss first").check(C::hides(FIRST_TOAST)).check(C::shows(SECOND)).check(C::hides(THIRD)),
+            s("click:#Ids::Stage / Part::Toaster / ToastId::Auto(2) / Part::Close", "Dismiss second").check(C::hides(SECOND)).check(C::shows(THIRD)),
+        ]);
+    }
+
+
+    #[test]
+    fn accessible_toast_region_and_title() {
+        play(Story::Toast, vec![
+            s("click:#Arg::Label", "Use a custom region name"),
+            s("click:#Arg::Title", "Give the notification a title"),
+            s("click:Show toast", "Announce the new toast").check(C::aria("region \"Activity\"")).check(C::aria("alertdialog \"Notifications\"")).check(C::described("Notifications", "Moved to trash")).check(C::aria("button \"Close\"")),
+            s("key:shift-F6", "Navigate to notifications").check(C::focused("@Activity")),
+            s("key:Tab", "Enter the toast").check(C::focused("@Undo")),
+            s("wait:7000", "Keyboard focus pauses its timeout").check(C::shows(FIRST_TOAST)),
+            s("key:Tab", "Go to the close button").check(C::focused("#Ids::Stage / Part::Toaster / ToastId::Auto(1) / Part::Close")),
+            s("key:Enter", "Dismiss the focused toast").check(C::hides(FIRST_TOAST)).check(C::focused("@Show toast")),
+        ]);
+    }
+
     /// Show and undo
     #[test]
     fn show_and_undo() {
