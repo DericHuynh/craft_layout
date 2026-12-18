@@ -151,6 +151,9 @@ impl<'b, T: 'static> Val<'b, T> {
 pub(crate) struct Flag<'b>(Option<Val<'b, bool>>, Option<crate::env::DisabledHere>);
 
 impl<'b> Flag<'b> {
+    /// A fixed flag without allocating a cell or a closure.
+    pub(crate) fn constant(on: bool) -> Self { Flag(on.then_some(Val::Const(&true)), None) }
+
     /// Whether it holds now.
     #[inline]
     pub(crate) fn holds(self, cx: &Ctx<'b>) -> bool { self.0.is_some_and(|v| *v.get(cx)) || self.1.is_some_and(|scope| scope.holds(cx)) }

@@ -644,7 +644,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             expand: None,
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle_cell.get().is_some_and(|h| h.scroll_by(cx, dy)))),
             orientation: crate::a11y::Orientation::Vertical,
-            rtl,
+            rtl: super::Flag::constant(rtl),
             mac,
             focus_root: true,
             role: Role::Row,

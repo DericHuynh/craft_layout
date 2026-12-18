@@ -913,7 +913,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             expand: None,
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle.get().is_some_and(|h| h.scroll_by(cx, dy)))),
             orientation,
-            rtl,
+            rtl: super::Flag::constant(rtl),
             mac,
             focus_root: virtual_focus && !outside_field && query.is_none(),
             role: Role::Option,

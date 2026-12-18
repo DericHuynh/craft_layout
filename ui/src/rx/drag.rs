@@ -260,7 +260,7 @@ pub(crate) struct Wiring<'b, K: 'static> {
     /// Which way the items run.
     pub orientation: Orientation,
     /// Laid out right to left.
-    pub rtl: bool,
+    pub rtl: super::components::Flag<'b>,
     /// Modifiers as a Mac takes them.
     pub mac: bool,
     /// Focus goes back to the collection's own element after a drop (its
@@ -822,7 +822,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let current = cx[self.target].clone();
                 let step = self.with_flow(cx, |flow| {
                     let valid = |t: &DropTarget<K>| self.valid(cx, flow, &inc, t);
-                    dnd::drop_key(flow, current.as_ref(), event.key, event.modifiers, self.w.orientation, self.w.rtl, &valid)
+                    dnd::drop_key(flow, current.as_ref(), event.key, event.modifiers, self.w.orientation, self.w.rtl.holds(cx), &valid)
                 });
                 match step {
                     DropKey::Target(t) => self.aim(cx, Some(t)),
