@@ -1,8 +1,8 @@
 //! The component stories, as Storybook shows them: each component alone on
-//! a stage, its arguments as live controls under it, and the code that
-//! builds it as the controls set it. A story rebuilds its component when
-//! an argument changes (`live`), so what the stage shows is exactly what
-//! the code says.
+//! a stage, its arguments as live controls under it, and code
+//! summarizing the current configuration. Source code shows a standalone
+//! starter compiled and mounted by the gallery tests. A story uses `dynamic`
+//! to rebuild when its structural arguments change.
 
 use alloc::format;
 use alloc::string::String;
@@ -10,6 +10,8 @@ use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
+
+include!(concat!(env!("OUT_DIR"), "/starters.rs"));
 
 mod actions;
 mod display;
@@ -861,7 +863,7 @@ struct Spec {
 /// `Value`, what it reports; `Count`, a second thing it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, Value, Count, Control, Group, Scroller, Beside, Inner, Heading }
+pub enum Ids { Stage, Panel, Arguments, Width, CodeBlock, Subject, ControlsTab, CodeTab, SourceTab, Value, Count, Control, Group, Scroller, Beside, Inner, Heading }
 
 impl Names<kind::Id> for Ids {}
 
@@ -909,15 +911,6 @@ struct Parts<'b> {
     canvas: rx::View<'b>,
     controls: Vec<(Arg, rx::View<'b>)>,
     code: rx::Derived<'b, String>,
-}
-
-/// The component built by `build` from the arguments `args` reads, built
-/// again whenever they change.
-pub(crate) fn live<'b, A: Ord + Clone + 'static>(args: impl Fn(&rx::Ctx<'b>) -> A + 'b, build: impl for<'a, 'c> Fn(&'a mut rx::Sub<'c, 'b>, A) -> rx::View<'c> + 'b) -> rx::View<'b> {
-    rx::for_each(move |cx| [args(cx)]).key(|a: &A| a.clone()).row(move |rx::Row { cx, item, .. }| {
-        let a = cx.untracked(item).clone();
-        build(cx, a)
-    })
 }
 
 /// A choice among `options`, as pills, going on to more lines on a
@@ -1002,7 +995,7 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
             .child(rx::row().w_full().items_center().justify_center().p_6().rounded_xl().bg(colors().background).text_color(colors().foreground).shadow_md()
                 .style_with(move |cx, s| if cx[width] == 1 && !cx[narrow] { s.max_w(px(375.0)) } else { s })
                 .child(canvas))));
-    let mut rows = rx::div();
+    let mut rows = rx::div().id(Ids::Arguments);
     for (i, (arg, control)) in controls.into_iter().enumerate() {
         rows = rows.child(rx::row().items_center().gap_4().flex_wrap().py_3().px_4()
             .style_with(move |_, s| if i > 0 { s.border_t_1().border_color(Sides::ALL, colors().border) } else { s })
@@ -1013,9 +1006,14 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
         .child(rx::text(move |cx| Text::data(cx[code].clone()))));
     let addons = rx::div().id(Ids::Panel).rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_2().pt_1().border_b_1().border_color(Sides::ALL, colors().border)
-            .child(TabBar::new(panel).tab(0u8, M::Controls).tab_id(Ids::ControlsTab).tab(1, M::Code).tab_id(Ids::CodeTab)))
+            .child(TabBar::new(panel).tab(0u8, M::Controls).tab_id(Ids::ControlsTab).tab(1, M::Code).tab_id(Ids::CodeTab)
+                .tab(2, M::SourceCode).tab_id(Ids::SourceTab)))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 0 { s } else { s.hidden() }).child(rows))
-        .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block));
+        .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block))
+        .child(rx::show(move |cx| cx[panel] == 2).then(move |rx::Row { cx, .. }| {
+            let source = cx.input(String::from(story.starter()));
+            rx::components::TextInput::new(source).code().multiline(16).read_only().label(M::SourceCode).into()
+        }));
     // Its tests: its own and its component's, run here.
     let tests = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::Test)))

@@ -7,7 +7,7 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
-use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const SWITCH: Spec = Spec {
@@ -19,7 +19,7 @@ fn switch<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let on = cx.input(true);
     let states = States::new(cx);
     let canvas = rx::row().items_start().gap_3()
-        .child(live(move |cx| states.get(cx), move |_, st| states.apply(Switch::new(on).accessibility_label(M::Wifi).id(Ids::Subject), st, M::WifiHint).into()))
+        .child(dynamic(move |cx| states.get(cx), move |_, st| states.apply(Switch::new(on).accessibility_label(M::Wifi).id(Ids::Subject), st, M::WifiHint).into()))
         .child(rx::div().text_sm().font_medium().child(rx::label(M::Wifi)));
     let canvas = super::in_form(cx, canvas);
     let code = cx.derive(move |cx| format!("let on = cx.input({});\nSwitch::new(on).accessibility_label(\"Wi-Fi\"){}", cx[on], states.code(cx, "Uses more battery.")));
@@ -91,7 +91,7 @@ fn checkbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let checked = cx.input(false);
     let mixed = cx.input(false);
     let states = States::new(cx);
-    let canvas = live(move |cx| (cx[mixed], states.get(cx)), move |_, (mixed, st)| {
+    let canvas = dynamic(move |cx| (cx[mixed], states.get(cx)), move |_, (mixed, st)| {
         let c = states.apply(Checkbox::new(checked).label(M::Agree).id(Ids::Subject), st, M::AgreeHint);
         if mixed { c.indeterminate(|_| true).into() } else { c.into() }
     });
@@ -110,7 +110,7 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let step = cx.input(0u8);
     let shown = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(live(move |cx| (cx[step], cx[shown]), move |_, (step, shown)| {
+        .child(dynamic(move |cx| (cx[step], cx[shown]), move |_, (step, shown)| {
             let slider = Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).label(M::Volume).id(Ids::Subject);
             if shown { slider.show_value().into() } else { slider.into() }
         }))
@@ -132,7 +132,7 @@ pub(super) const RATING: Spec = Spec {
 fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(3usize);
     let stars = cx.input(5.0f32);
-    let canvas = live(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
+    let canvas = dynamic(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
         .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)).label(M::YourRating).id(Ids::Subject))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max))))
         .into());
@@ -157,7 +157,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let tab_types = cx.input(false);
     let labelled = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types], cx[labelled]);
-    let canvas = rx::div().w_full().max_w(px(360.0)).gap_2().child(live(args, move |_, (p, affixes, multiline, tab_types, labelled)| {
+    let canvas = rx::div().w_full().max_w(px(360.0)).gap_2().child(dynamic(args, move |_, (p, affixes, multiline, tab_types, labelled)| {
         let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).read_only_with(move |cx| cx[read_only]);
         if labelled { field = field.labelled_by(Ids::Value); }
         if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
@@ -191,7 +191,7 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let remote = cx.input(false);
     let (empty, read_only) = (cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only]), move |cx, (p, mode, off, remote, empty, read_only)| {
+        .child(dynamic(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only]), move |cx, (p, mode, off, remote, empty, read_only)| {
             let c = Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone())).items_with(move |cx| cx[languages].clone())
                 .placeholder(Text::data(p)).accessibility_label(M::Language).id(Ids::Subject).w_full();
             // Loaded as you type: the field's text is the query, each answer
@@ -232,7 +232,7 @@ fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let disabled = cx.input(false);
     // Built again when the text or the mark changes: the field with it,
     // as the label names its own control.
-    let canvas = live(move |cx| (cx[text].clone(), cx[required]), move |cx, (text, required)| {
+    let canvas = dynamic(move |cx| (cx[text].clone(), cx[required]), move |cx, (text, required)| {
         let email = cx.input(String::new());
         let field = cx.node_ref();
         let label = Label::new(Text::data(text)).for_control(field).disabled(move |cx| cx[disabled]);
@@ -257,7 +257,7 @@ fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let name = cx.input(String::new());
     let (required, check, beside) = (cx.input(true), cx.input(true), cx.input(false));
     let args = move |cx: &rx::Ctx<'b>| (cx[required], cx[check], cx[beside]);
-    let canvas = rx::div().w_full().max_w(px(440.0)).child(live(args, move |_, (required, check, beside)| {
+    let canvas = rx::div().w_full().max_w(px(440.0)).child(dynamic(args, move |_, (required, check, beside)| {
         let mut field = Field::new(M::DisplayName, TextInput::new(name).id(Ids::Subject)).description(M::ShownToOthers);
         if required { field = field.required(); }
         if check { field = field.error(move |cx| cx[name].trim().is_empty().then_some(M::SayAName)); }
@@ -285,7 +285,7 @@ fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (blocked, horizontal, rtl) = (cx.input(true), cx.input(false), cx.input(false));
     let states = States::new(cx);
     let canvas = rx::div().gap_3()
-        .child(live(move |cx| (cx[blocked], cx[horizontal], cx[rtl], states.get(cx)), move |_, (blocked, horizontal, rtl, st)| {
+        .child(dynamic(move |cx| (cx[blocked], cx[horizontal], cx[rtl], states.get(cx)), move |_, (blocked, horizontal, rtl, st)| {
             let group = RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise).id(Ids::Subject)
                 .disabled_options(move |&v| blocked && v == 1);
             let group = states.apply(group, st, M::PlanHint);
@@ -309,7 +309,7 @@ pub(super) const FIELDSET: Spec = Spec {
 fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (email, sms) = (cx.input(true), cx.input(false));
     let (disabled, read_only, required) = (cx.input(false), cx.input(false), cx.input(false));
-    let canvas = rx::div().w_full().max_w(px(420.0)).id(Ids::Subject).child(live(move |cx| cx[required], move |_, required| {
+    let canvas = rx::div().w_full().max_w(px(420.0)).id(Ids::Subject).child(dynamic(move |cx| cx[required], move |_, required| {
         let set = Fieldset::new(M::Notifications).description(M::WhereWeReach);
         let set = if required { set.required() } else { set };
         set
@@ -336,7 +336,7 @@ fn form<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (mode, group_mode, box_mode) = (cx.input(0u8), cx.input(0u8), cx.input(0u8));
     let inherit = |m: u8| [None, Some(Native), Some(Aria)][m as usize];
     let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[group_mode], cx[box_mode]);
-    let canvas = rx::column().gap_3().w_full().max_w(px(440.0)).child(live(args, move |_, (mode, group_mode, box_mode)| {
+    let canvas = rx::column().gap_3().w_full().max_w(px(440.0)).child(dynamic(args, move |_, (mode, group_mode, box_mode)| {
         let mut email_box = Checkbox::new(email).label(M::EmailChannel);
         if let Some(v) = inherit(box_mode) { email_box = email_box.validation(v); }
         let mut contact = Fieldset::new(M::ContactBy).required()
@@ -393,7 +393,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let shown = cx.input(today);
     let turns = cx.input(0usize);
     let canvas = rx::column().gap_3().items_start()
-        .child(live(move |cx| cx[sunday], move |_, sunday| {
+        .child(dynamic(move |cx| cx[sunday], move |_, sunday| {
             Calendar::new(value).today(today).first_day_of_week(if sunday == 1 { Weekday::Sunday } else { Weekday::Monday })
                 .visible_month(shown).on_month_change(move |cx, _| cx[turns] += 1).into()
         }))
@@ -448,7 +448,7 @@ fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     cx.effect(move |cx| cx[sample], move |cx, at| { let v = token_sample(at); if cx[value] != v { cx[value] = v; } });
     let args = move |cx: &rx::Ctx<'b>| (cx[multiline], cx[disabled], cx[keys]);
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
-        .child(live(args, move |cx, (multiline, off, keys)| {
+        .child(dynamic(args, move |cx, (multiline, off, keys)| {
             let field = cx.node_ref();
             let mut f = TokenField::new(value).label(M::MessageLabel).description(M::MentionHint).placeholder(M::WriteMessage).tokenize(mentions).id(Ids::Subject)
                 .read_only_with(move |cx| cx[read_only]).with_input(move |i| i.node_ref(field));
@@ -514,7 +514,7 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
     let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(args, move |cx, (search, clear, off, many, empty, allow, closing, auto)| {
+        .child(dynamic(args, move |cx, (search, clear, off, many, empty, allow, closing, auto)| {
             let trigger = cx.node_ref();
             let items: alloc::vec::Vec<String> = if empty { alloc::vec![] } else { LANGUAGES.map(String::from).to_vec() };
             let label = rx::div().id(Ids::Control).child(Label::new(M::Language).for_control(trigger));
@@ -563,7 +563,7 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let amount = cx.input(12.5f64);
     let digits = cx.input(1u8);
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(live(move |cx| cx[digits], move |_, digits| NumberInput::new(amount).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject).into()))
+        .child(dynamic(move |cx| cx[digits], move |_, digits| NumberInput::new(amount).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject).into()))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Chosen(format!("{}", cx[amount])))))
         .into();
     let code = cx.derive(move |cx| format!("let amount = cx.input(12.5);\nNumberInput::new(amount).label(\"Amount\"){}", if cx[digits] == 1 { "\n    .fraction_digits(2)" } else { "" }));
@@ -579,7 +579,7 @@ fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.input(String::new());
     let (length, masked) = (cx.input(0u8), cx.input(false));
     let canvas = rx::div().gap_3()
-        .child(live(move |cx| (cx[length], cx[masked]), move |_, (length, masked)| {
+        .child(dynamic(move |cx| (cx[length], cx[masked]), move |_, (length, masked)| {
             let o = OtpInput::new(code).length([4, 6][length as usize]).label(M::VerifyCode).id(Ids::Subject);
             if masked { o.masked().into() } else { o.into() }
         }))
@@ -598,7 +598,7 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let time = cx.input(None::<Time>);
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(live(move |cx| (cx[precision], cx[cycle]), move |_, (precision, cycle)| TimeField::new(time)
+        .child(dynamic(move |cx| (cx[precision], cx[cycle]), move |_, (precision, cycle)| TimeField::new(time)
             .precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
             .hour_cycle([HourCycle::H12, HourCycle::H24][cycle as usize])
             .label(M::StartTime).id(Ids::Subject).into()))
@@ -622,7 +622,7 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (day, days) = (cx.input(None::<Date>), cx.input(None::<DateRange>));
     let range = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(320.0))
-        .child(live(move |cx| cx[range], move |_, range| if range {
+        .child(dynamic(move |cx| cx[range], move |_, range| if range {
             DatePicker::new(days).month(september).id(Ids::Subject).into()
         } else {
             DatePicker::new(day).month(september).id(Ids::Subject).into()
@@ -670,7 +670,7 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let drag = cx.input(false);
     let order = cx.input(alloc::vec![0u8, 1, 2, 3, 4]);
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(move |cx| (cx[searchable], cx[several], cx[drag]), move |_, (searchable, several, drag)| {
+        .child(dynamic(move |cx| (cx[searchable], cx[several], cx[drag]), move |_, (searchable, several, drag)| {
             let mut list = List::labeled(selected, |_, i: &u8| PRODUCE[*i as usize].clone()).label(M::Produce)
                 .sections(move |cx| alloc::vec![
                     ListSection::titled(M::Fruit, cx[order].iter().copied().filter(|i| *i < 3).collect::<alloc::vec::Vec<_>>()),
@@ -757,7 +757,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (preselected, drag, pages, layout, search) = (cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(0u8));
     let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search))| {
+        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search))| {
             let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
             let acted = cx.input(None::<u16>);
             let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
@@ -893,7 +893,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let on_release = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages], cx[on_release]));
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
-        .child(live(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release))| {
+        .child(dynamic(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release))| {
             let picked = cx.input(Picked::<u16>::none());
             let acted = cx.input(None::<u16>);
             let shown = cx.input(None::<u16>);
@@ -1022,7 +1022,7 @@ const EDITOR_ROWS: [u32; 2] = [4, 9];
 fn code_editor<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (language, read_only, rows) = (cx.input(0u8), cx.input(false), cx.input(1u8));
     let canvas = rx::column().gap_3().w_full().max_w(px(640.0))
-        .child(live(move |cx| (cx[language], cx[read_only], cx[rows]), move |cx, (language, read_only, rows)| {
+        .child(dynamic(move |cx| (cx[language], cx[read_only], cx[rows]), move |cx, (language, read_only, rows)| {
             let (lang, _, sample) = SAMPLES[language as usize];
             let rows = EDITOR_ROWS[rows as usize];
             let code = cx.input(String::from(sample));

@@ -150,7 +150,7 @@ pub const NARROW: f32 = 700.0;
 enum Open { Page(Page), Story(Story), Designer }
 
 /// The state the explorer and the bars share.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Within)]
 struct Nav<'b> {
     open: rx::Input<'b, Open>,
     visited: rx::Input<'b, Vec<Page>>,
@@ -160,12 +160,6 @@ struct Nav<'b> {
     /// content; a wide window's by its button).
     rail: rx::Input<'b, bool>,
     narrow: rx::Derived<'b, bool>,
-}
-
-impl<'b> Nav<'b> {
-    fn within<'c>(self) -> Nav<'c> where 'b: 'c {
-        Nav { open: self.open.within(), visited: self.visited.within(), tasks: self.tasks.within(), query: self.query.within(), rail: self.rail.within(), narrow: self.narrow.within() }
-    }
 }
 
 /// Opens `to`; on a phone, folds the sidebar back to its rail.
@@ -247,7 +241,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     content = content.child(rx::for_each(move |cx| match cx[open] { Open::Story(story) => alloc::vec![story], _ => alloc::vec![] })
         .key(|story: &Story| *story)
         .row(move |rx::Row { cx, item, .. }| { let story = *cx.untracked(item); stories::view(cx, story, narrow.within(), themes.within()) }));
-    content = content.child(rx::show(move |cx| cx[open] == Open::Designer).then(move |rx::Row { cx, .. }| themes::designer(cx, themes.within())));
+    content = content.child(rx::show(move |cx| cx[open] == Open::Designer).then_with(themes, |cx, this| themes::designer(cx, this)));
     let settings = Settings { themes, compact, shown: cx.input(false) };
     themes.ui(move |_| rx::column()
         .size_full()
@@ -255,7 +249,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .text_color(colors().foreground)
         .bounds(size)
         .flash_updates_with(move |cx| cx[themes.flash].ui())
-        .child(rx::show(move |cx| cx[narrow]).then(move |_| app_bar(nav.within(), settings.within()).into()))
+        .child(rx::show(move |cx| cx[narrow]).then_element(move |_| app_bar(nav.within(), settings.within())))
         .child(rx::row().items_stretch().min_h_0().flex_1()
             .child(sidebar(nav.within(), settings.within(), size.within()))
             .child(rx::div().min_w_0().min_h_0().flex_1()
@@ -275,16 +269,12 @@ impl FlashScope {
 }
 
 /// The settings' cells.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Within)]
 struct Settings<'b> {
     themes: Themes<'b>,
     compact: rx::Input<'b, bool>,
     /// A phone's settings are unfolded.
     shown: rx::Input<'b, bool>,
-}
-
-impl<'b> Settings<'b> {
-    fn within<'c>(self) -> Settings<'c> where 'b: 'c { Settings { themes: self.themes.within(), compact: self.compact.within(), shown: self.shown.within() } }
 }
 
 /// The product's mark: a gradient tile with the palette.
@@ -424,7 +414,7 @@ fn sidebar<'b>(nav: Nav<'b>, settings: Settings<'b>, window: rx::Derived<'b, Bou
                 .child(rx::div().text_base().font_extrabold().tracking_tight().child(rx::label(ShellMsg::Product)))
                 .child(rx::div().text_xs().font_medium().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery))))
             // A phone's button is in the app bar.
-            .child(rx::show(move |cx| !cx[narrow]).then(move |_| menu(nav.within(), Ids::Menu))))
+            .child(rx::show(move |cx| !cx[narrow]).then_with(nav, |_, this| menu(this, Ids::Menu))))
         .child(search(nav).style_with(folded));
     let panel = rx::column().id(Ids::Sidebar).role(Role::Navigation).aria_label(ShellMsg::Navigation)
         .border_r_1()

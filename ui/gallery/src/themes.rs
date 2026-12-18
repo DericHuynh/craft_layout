@@ -141,7 +141,7 @@ impl FlashScope {
 
 /// The scopes' cells: what theme each has picked, the designer's, and
 /// which flash their updates.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Within)]
 pub struct Themes<'b> {
     pub ui: rx::Input<'b, Preset>,
     pub components: rx::Input<'b, Preset>,
@@ -170,14 +170,6 @@ impl<'b> Themes<'b> {
         let ui_theme = cx.derive(move |cx| Rc::new(cx[ui].theme(&cx[custom])));
         let components_theme = cx.derive(move |cx| Rc::new(cx[components].theme(&cx[custom])));
         Themes { ui, components, base, accent, radius, custom, ui_theme, components_theme, open_ui: cx.input(false), open_components: cx.input(false), design: cx.input(false), flash: cx.input(flash) }
-    }
-
-    pub fn within<'c>(self) -> Themes<'c> where 'b: 'c {
-        Themes {
-            ui: self.ui.within(), components: self.components.within(), base: self.base.within(), accent: self.accent.within(),
-            radius: self.radius.within(), custom: self.custom.within(), ui_theme: self.ui_theme.within(), components_theme: self.components_theme.within(),
-            open_ui: self.open_ui.within(), open_components: self.open_components.within(), design: self.design.within(), flash: self.flash.within(),
-        }
     }
 
     fn picked(self, scope: Scope) -> rx::Input<'b, Preset> { match scope { Scope::Ui => self.ui, Scope::Components => self.components } }

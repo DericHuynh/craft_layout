@@ -22,6 +22,7 @@ const CASES: &[&str] = &["actions", "inputs", "display", "layout", "navigation",
 const FILES: &[&str] = &["kit", "rx_components", "textarea", "combobox", "control_sizes", "display_options", "form_options", "overlay_options", "select_parts", "dialog_retain_focus"];
 
 fn main() {
+    starters();
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let ui = Path::new(&manifest).parent().unwrap().to_path_buf();
     let tests = ui.join("tests");
@@ -158,4 +159,39 @@ fn std_paths(line: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The source tab and the compiler receive the same standalone program.
+/// Match exhaustively so a new story needs a starter. Test each in its
+/// own module, with no imports from the gallery.
+fn starters() {
+    println!("cargo:rerun-if-changed=src/stories/starters.txt");
+    let mut programs = String::new();
+    let mut arms = String::new();
+    for (n, entry) in include_str!("src/stories/starters.txt").trim().split("\n\n").enumerate() {
+        let (title, body) = entry.split_once('\n').unwrap();
+        let story = title.strip_prefix("// ").expect("starter must start with // StoryName");
+        let body = body.lines().map(|line| format!("        {line}")).collect::<Vec<_>>().join("\n");
+        let alias = if body.contains("t(\"") { "\n    let t = Text::untranslated;" } else { "" };
+        let source = format!(r#"// In ui/examples/demo.rs, run cargo run --example demo
+use craft_ui::prelude::*;
+use craft_ui::rx::components::*;
+
+fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {{{alias}
+    let component = {{
+{body}
+    }};
+    component.into_view()
+}}
+
+fn main() {{
+    let app = Harness::rx(640.0, 480.0, app);
+    app.save_svg("target/frames/demo.svg");
+}}
+"#);
+        writeln!(arms, "Story::{story} => {source:?},").unwrap();
+        writeln!(programs, "#[cfg(test)] #[allow(dead_code, unused_variables, unused_imports)] mod starter_{n} {{\n{source}\n#[test] fn mounts() {{ let _ = Harness::rx(640.0, 480.0, app); }}\n}}").unwrap();
+    }
+    let out = format!("impl Story {{\n/// A complete, compile-tested headless example.\npub fn starter(self) -> &'static str {{ match self {{\n{arms}}} }} }}\n{programs}");
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("starters.rs"), out).unwrap();
 }

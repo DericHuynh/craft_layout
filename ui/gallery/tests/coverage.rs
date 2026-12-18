@@ -59,11 +59,10 @@ impl Page {
     /// The controls in the story's panel, in reading order: switches,
     /// option pills, sliders and fields (not the panel's own tabs).
     fn controls(&mut self) -> Vec<A11yNode> {
-        let panel = self.bounds("#Ids::Panel");
+        let panel = self.bounds("#Ids::Arguments");
         self.nodes().into_iter()
             .filter(|n| inside(&n.bounds, &panel))
             .filter(|n| matches!(n.role, Role::Switch | Role::Tab | Role::Slider | Role::TextInput))
-            .filter(|n| !(n.role == Role::Tab && (n.name == "Controls" || n.name == "Code")))
             .collect()
     }
 }

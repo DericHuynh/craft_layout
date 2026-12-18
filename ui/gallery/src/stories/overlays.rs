@@ -6,7 +6,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{Edge, IconName};
-use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, bool_arg};
+use super::{Spec, Group, Parts, Ids, Arg, M, choice, bool_arg};
 
 
 /// Twelve lines of `make(n)`, to scroll.
@@ -33,13 +33,12 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let centered = cx.input(false);
     let canvas = rx::column().gap_3().items_start()
         .child(Button::new(M::EditProfile).outline().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(live(move |cx| cx[centered], move |_, centered| {
+        .child(dynamic(move |cx| cx[centered], move |_, centered| {
             let d = Dialog::new(open).title(M::ProfileTitle)
                 .content(move |_| TextInput::new(name).label(M::DisplayName).into())
-                .footer(move |_| rx::row().gap_2().justify_end()
+                .footer_element(move |_| rx::row().gap_2().justify_end()
                     .child(Button::new(M::CancelIt).ghost().on_click(move |cx| cx[open] = false))
-                    .child(Button::new(M::SaveIt).primary().on_click(move |cx| { cx[saved] = Some(cx[name].clone()); cx[open] = false; }))
-                    .into());
+                    .child(Button::new(M::SaveIt).primary().on_click(move |cx| { cx[saved] = Some(cx[name].clone()); cx[open] = false; })));
             if centered { d.centered().into() } else { d.into() }
         }))
         .child(said(move |cx| match &cx[saved] { Some(n) => M::SavedName(n.clone()), None => M::NothingChosen }))
@@ -59,7 +58,7 @@ fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let danger = cx.input(true);
     let canvas = rx::column().gap_3().items_start()
         .child(Button::new(M::DeleteProject).danger().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(live(move |cx| cx[danger], move |_, danger| {
+        .child(dynamic(move |cx| cx[danger], move |_, danger| {
             let a = AlertDialog::new(open).title(M::DeleteProjectQ).ok_text(M::DeleteIt).cancel_text(M::CancelIt)
                 .on_ok(move |cx| cx[answer] = Some(true))
                 .on_cancel(move |cx| cx[answer] = Some(false));
@@ -84,7 +83,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::row().gap_4().items_start()
             // The trigger in a scroll area of its own: scrolling it closes the popover.
             .child(rx::column().id(Ids::Scroller).h(px(140.0)).w(px(180.0)).scroll_y().gap_2().p_1()
-                .child(live(move |cx| (cx[named], cx[dismiss]), move |_, (named, dismiss)| {
+                .child(dynamic(move |cx| (cx[named], cx[dismiss]), move |_, (named, dismiss)| {
                     let mut p = Popover::new().dialog().trigger(Button::new(M::Filters).outline().icon(IconName::Filter).id(Ids::Subject))
                         .content(move |_| rx::column().p_3().gap_2()
                             .child(rx::div().id(Ids::Heading).text_sm().font_semibold().child(rx::label(M::FilterBy)))
@@ -116,7 +115,7 @@ fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (delay, close, pending) = (cx.input(0u8), cx.input(0u8), cx.input(false));
     let args = move |cx: &rx::Ctx<'b>| (cx[delay], cx[close]);
     // In a scroll area: scrolling it hides the tooltip.
-    let canvas = rx::column().id(Ids::Scroller).h(px(160.0)).w_full().max_w(px(420.0)).scroll_y().child(live(args, move |_, (delay, close)| {
+    let canvas = rx::column().id(Ids::Scroller).h(px(160.0)).w_full().max_w(px(420.0)).scroll_y().child(dynamic(args, move |_, (delay, close)| {
         let mut tip = Tooltip::new(M::CopiesAddress);
         if let Some(ms) = [None, Some(0.0), Some(1000.0)][delay as usize] { tip = tip.delay(ms); }
         tip = tip.close_delay([0.0, 450.0, 1500.0][close as usize]);
@@ -143,7 +142,7 @@ fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (disabled, named_by) = (cx.input(false), cx.input(0u8));
     let canvas = rx::row().p_4().gap_3().items_center()
         .child(Button::new(M::PreviousPerson).ghost())
-        .child(live(move |cx| cx[named_by], move |_, named_by| {
+        .child(dynamic(move |cx| cx[named_by], move |_, named_by| {
             // A link-like name, reached by Tab.
             let name = rx::div().id(Ids::Subject).role(Role::Link).focusable().text_sm().font_medium().underline().child(rx::label(M::AdaLovelace));
             let card = HoverCard::new(name, |_| rx::column().p_3().gap_1().max_w(px(240.0))
@@ -171,8 +170,8 @@ fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let edge = cx.input(1u8);
     let canvas = rx::column().gap_3().items_start()
         .child(Button::new(M::ShowCart).outline().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(live(move |cx| cx[edge], move |_, edge| Sheet::new(open).edge([Edge::Left, Edge::Right, Edge::Bottom][edge as usize]).size(px(280.0)).title(M::YourCart)
-            .content(|_| rx::div().text_sm().child(rx::label(M::TwoItems)).into()).into()))
+        .child(dynamic(move |cx| cx[edge], move |_, edge| Sheet::new(open).edge([Edge::Left, Edge::Right, Edge::Bottom][edge as usize]).size(px(280.0)).title(M::YourCart)
+            .content_element(|_| rx::div().text_sm().child(rx::label(M::TwoItems))).into()))
         .into();
     let code = cx.derive(move |cx| format!("Sheet::new(open).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\")\n    .content(|_| items())", ["Left", "Right", "Bottom"][cx[edge] as usize]));
     Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge])] }

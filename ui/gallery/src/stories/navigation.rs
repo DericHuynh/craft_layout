@@ -7,7 +7,7 @@ use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
 use alloc::string::String;
-use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, bool_arg, text_arg};
+use super::{Spec, Group, Parts, Ids, Arg, M, choice, bool_arg, text_arg};
 
 
 pub(super) const STEPPER: Spec = Spec {
@@ -18,7 +18,7 @@ pub(super) const STEPPER: Spec = Spec {
 fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let current = cx.input(1usize);
     let vertical = cx.input(false);
-    let canvas = rx::div().w_full().max_w(px(560.0)).child(live(move |cx| cx[vertical], move |_, vertical| {
+    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| cx[vertical], move |_, vertical| {
         let s = Stepper::new(current).steps([Step::new(M::Cart), Step::new(M::Shipping), Step::new(M::Payment), Step::new(M::DoneStep)]);
         if vertical { s.vertical().into() } else { s.into() }
     })).into();
@@ -40,7 +40,7 @@ fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let separator = cx.input(0u8);
     let went = cx.input(None::<M>);
     let canvas = rx::div().gap_3()
-        .child(live(move |cx| cx[separator], move |_, separator| {
+        .child(dynamic(move |cx| cx[separator], move |_, separator| {
             Breadcrumb::new().separator(SEPARATORS[separator as usize].0)
                 .step(M::Home, move |cx| cx[went] = Some(M::Home))
                 .step(M::Library, move |cx| cx[went] = Some(M::Library))
@@ -73,7 +73,7 @@ fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let width = craft_ui::viewport().x;
     let collapsed = cx.input(width > 0.0 && width < 640.0);
     let page = cx.input(M::InboxPage);
-    let canvas = rx::div().w_full().max_w(px(640.0)).child(live(move |cx| cx[right], move |_, right| {
+    let canvas = rx::div().w_full().max_w(px(640.0)).child(dynamic(move |cx| cx[right], move |_, right| {
         let item = move |label: M, icon: IconName| {
             let (this, go) = (label.clone(), label.clone());
             SidebarItem::new(label).icon(icon).active(move |cx| cx[page] == this).on_click(move |cx| cx[page] = go.clone())
@@ -110,7 +110,7 @@ fn pagination<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let page = cx.input(1usize);
     let (pages, compact) = (cx.input(0u8), cx.input(false));
     let canvas = rx::column().gap_3().w_full()
-        .child(live(move |cx| (cx[pages], cx[compact]), move |_, (pages, compact)| {
+        .child(dynamic(move |cx| (cx[pages], cx[compact]), move |_, (pages, compact)| {
             let p = Pagination::new(page, [10, 50][pages as usize]);
             if compact { p.compact().into() } else { p.into() }
         }))
@@ -172,9 +172,9 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // that are links (a navigation tree).
     let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[rtl], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[off], cx[described], cx[boxes], cx[links], cx[on_release]));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release]));
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
-        .child(live(args, move |cx, ((many, rtl, long, keep, wrap, moves, lazy, controls), (off, described, boxes, links, on_release))| {
+        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release))| {
             let selected = cx.input(None::<String>);
             // In a navigation tree, the file shown: view.rs to start.
             let opened = cx.input(links.then(|| String::from("view.rs")));
@@ -211,12 +211,11 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     item("target").disabled(true),
                     readme,
                 ]
-            }).label(M::Files).on_confirm(move |cx, k: &String| cx[opened] = Some(k.clone())).rtl(rtl).id(Ids::Subject);
+            }).label(M::Files).on_confirm(move |cx, k: &String| cx[opened] = Some(k.clone())).rtl_when(move |cx| cx[rtl]).disabled_when(move |cx| cx[off]).id(Ids::Subject);
             if many { tree = tree.selection(picked); }
             if keep { tree = tree.escape(Escape::Keep); }
             if wrap { tree = tree.wrap(); }
             if long { tree = tree.virtualized(28.0); }
-            if off { tree = tree.disabled(); }
             if boxes { tree = tree.checkboxes(); }
             if on_release { tree = tree.select_on_press_up(); }
             if links { tree = tree.navigation(move |cx| cx[opened].clone()); }
@@ -364,7 +363,7 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(Button::new(M::NextLandmark).outline().on_click(|_| { craft_ui::focus::landmark(true); }))
             .child(Button::new(M::PreviousLandmark).outline().on_click(|_| { craft_ui::focus::landmark(false); }))
             .child(Button::new(M::MainLandmark).outline().on_click(|_| { craft_ui::focus::main_landmark(); })))
-        .child(live(move |cx| (cx[main], cx[aside], cx[search], cx[second], cx[only]), move |_, (main, aside, search, second, only)| {
+        .child(dynamic(move |cx| (cx[main], cx[aside], cx[search], cx[second], cx[only]), move |_, (main, aside, search, second, only)| {
             let nav = rx::div().role(Role::Navigation).aria_label_with(move |cx| Text::data(cx[name].clone())).child(links());
             let nav = if search { rx::div().role(Role::Search).aria_label(M::FindLandmark).p_1().child(nav) } else { nav };
             let mut content = rx::column().gap_2().role(if main { Role::Main } else { Role::Region }).aria_label(M::ContentLandmark)

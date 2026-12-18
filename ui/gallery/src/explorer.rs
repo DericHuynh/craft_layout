@@ -152,7 +152,7 @@ pub fn status(cx: &rx::Ctx<'_>, story: Story) -> State {
 
 /// The explorer's player: the tests it is to run, one a turn so the page
 /// never waits on them all; whether it plays and follows each step.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Within)]
 struct Player<'b> {
     tests: &'b [&'static Test],
     queue: rx::Input<'b, Vec<u16>>,
@@ -167,10 +167,6 @@ struct Player<'b> {
 }
 
 impl<'b> Player<'b> {
-    fn within<'c>(self) -> Player<'c> where 'b: 'c {
-        Player { tests: self.tests, queue: self.queue.within(), current: self.current.within(), playing: self.playing.within(), follow: self.follow.within(), selected: self.selected.within(), turn: self.turn.within() }
-    }
-
     fn state(self, cx: &rx::Ctx<'b>, i: u16) -> State {
         if cx[self.playing] && cx[self.current] == Some(i) { return State::Running }
         if cx[self.queue].contains(&i) { return State::Queued }
@@ -529,7 +525,7 @@ fn detail<'b>(cx: &mut rx::Ui<'b>, player: Player<'b>) -> rx::Element<'b> {
     let tabs = TabBar::new(tab).tab(0u8, M::Steps).tab_id(ExplorerIds::StepsTab).tab(1, M::Source).tab_id(ExplorerIds::SourceTab).tab(2, M::Report).tab_id(ExplorerIds::ReportTab);
     // Built again when the choice, its run or the tab changes (a run is
     // no value to compare: its place stands for it).
-    let body = crate::stories::live(
+    let body = dynamic(
         move |cx| {
             let t = chosen(cx);
             let run = t.and_then(|t| last(cx, player.tests[t as usize])).map(|r| Rc::as_ptr(&r) as usize);

@@ -7,7 +7,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const BUTTON: Spec = Spec {
@@ -33,7 +33,7 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let long_presses = cx.input(0u64);
     let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel], cx[auto]);
     let canvas = rx::column().gap_3().items_center().id(Ids::Group)
-        .child(live(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel, auto)| {
+        .child(dynamic(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel, auto)| {
             let mut b = Button::new(Text::data(label)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
                 .disabled(move |cx| cx[disabled]).current(move |cx| cx[current])
                 .on_click_event(move |cx, e| { cx[presses] += 1; cx[shift] = e.modifiers.shift; if cx[once] { cx[disabled] = true; } });
@@ -95,7 +95,7 @@ fn shortcuts<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (mac, repeats, composing) = (super::mac_keys(cx), cx.input(false), cx.input(false));
     let ran = cx.input(0u64);
     let canvas = rx::column().gap_3().items_start()
-        .child(live(move |cx| (cx[keys].clone(), cx[repeats], cx[composing]), move |_, (keys, repeats, composing)| {
+        .child(dynamic(move |cx| (cx[keys].clone(), cx[repeats], cx[composing]), move |_, (keys, repeats, composing)| {
             let mut area = rx::div().id(Ids::Subject).role(craft_ui::a11y::Role::Region).aria_label(M::KeyArea).focusable()
                 .p_4().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::FocusAndPress))
                 .on(Run::It, move |cx, _| cx[ran] += 1);
@@ -131,7 +131,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let rtl = cx.input(false);
     let disabled = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled]);
-    let canvas = live(args, move |_, (style, vertical, manual, wrap, rtl, disabled)| {
+    let canvas = dynamic(args, move |_, (style, vertical, manual, wrap, rtl, disabled)| {
         let t = TabBar::new(tab).tab(0u8, M::Overview);
         let t = if disabled { t.disabled_tab(1, M::Activity) } else { t.tab(1, M::Activity) };
         let mut t = t.tab(2, M::SettingsTab);
@@ -176,7 +176,7 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let vertical = cx.input(false);
     let disabled = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[choose], cx[vertical]);
-    let group = live(args, move |_, (choose, vertical)| {
+    let group = dynamic(args, move |_, (choose, vertical)| {
         let mut g = ButtonGroup::new().outline().label(M::TextStyle).disabled(move |cx| cx[disabled])
             .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(M::Bold))
             .option(Format::Italic, Button::blank().icon(IconName::Italic).tooltip(M::Italic))
@@ -219,7 +219,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let by_date = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[destructive], cx[icons], cx[submenu], cx[rtl]);
     let canvas = rx::column().gap_3().items_start()
-        .child(live(args, move |_, (destructive, icons, submenu, rtl)| {
+        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl)| {
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
                 let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
@@ -276,7 +276,7 @@ fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let outline = cx.input(false);
     let disabled = cx.input(false);
     let canvas = rx::column().gap_3().items_start()
-        .child(live(move |cx| cx[outline], move |_, outline| {
+        .child(dynamic(move |cx| cx[outline], move |_, outline| {
             let t = Toggle::new(on).icon(IconName::Bold).label(M::Bold).disabled(move |cx| cx[disabled]);
             if outline { t.outline().into() } else { t.into() }
         }))

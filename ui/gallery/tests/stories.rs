@@ -264,3 +264,14 @@ fn a_shift_click_checks_a_run_of_table_rows() {
     app.frame(1200.0);
     assert_eq!(app.harness().text("#Ids::Subject"), "2 checked", "the run from Pro back to Hobby, in place of the last");
 }
+
+#[test]
+fn source_tab_exposes_the_compiled_example_for_the_open_story() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.frame(0.0);
+    let h = app.harness();
+    h.click(Story::Button).advance(400.0).click("#Ids::SourceTab").advance(300.0);
+    let source = Story::Button.starter();
+    assert!(source.contains("Button::new("));
+    assert!(h.accessibility().iter().any(|n| n.read_only && n.value_text.as_deref() == Some(source)));
+}

@@ -6,7 +6,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const CARD: Spec = Spec {
@@ -20,7 +20,7 @@ fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let footer = cx.input(true);
     let upgraded = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[title].clone(), cx[description].clone(), cx[footer]);
-    let canvas = rx::div().w_full().max_w(px(380.0)).id(Ids::Subject).child(live(args, move |_, (title, description, footer)| {
+    let canvas = rx::div().w_full().max_w(px(380.0)).id(Ids::Subject).child(dynamic(args, move |_, (title, description, footer)| {
         let card = Card::new().title(Text::data(title)).description(Text::data(description))
             .child(rx::div().text_sm().child(rx::text(move |cx| if cx[upgraded] { M::OnPro } else { M::ProPerks })));
         if !footer { return card.into(); }
@@ -55,7 +55,7 @@ fn aspect_ratio<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let ratio = cx.input(2u8);
     let contain = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[ratio], cx[contain]);
-    let canvas = rx::div().w_full().max_w(px(420.0)).child(live(args, |_, (ratio, contain)| {
+    let canvas = rx::div().w_full().max_w(px(420.0)).child(dynamic(args, |_, (ratio, contain)| {
         let (w, h, _) = RATIOS[ratio as usize];
         let picture = rx::row().id(Ids::Subject).items_center().justify_center().p_4().rounded_lg()
             .bg(linear_gradient(135.0, rgb(0x4f46e5), rgb(0xdb2777))).text_color(rgb(0xffffff)).font_semibold()
@@ -80,7 +80,7 @@ fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let indicator = cx.input(true);
     let disabled = cx.input(false);
     let copied = cx.input(0u64);
-    let canvas = rx::column().gap_2().w_full().max_w(px(420.0)).child(live(move |cx| cx[indicator], move |_, indicator| {
+    let canvas = rx::column().gap_2().w_full().max_w(px(420.0)).child(dynamic(move |cx| cx[indicator], move |_, indicator| {
         Collapsible::new(open).trigger_label(M::OrderDetails).show_indicator(indicator)
             .disabled(move |cx| cx[disabled])
             .beside(Button::icon_only(IconName::Copy, M::CopyOrderNumber).ghost().on_click(move |cx| cx[copied] += 1))
@@ -124,7 +124,7 @@ fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (agree, wifi, bold, plan, tab, level) = (cx.input(false), cx.input(true), cx.input(0u8), cx.input(Some(0u8)), cx.input(0u8), cx.input(40.0f32));
     let name = cx.input(String::new());
     // Every control unsized: the row's size reaches them all.
-    let canvas = rx::div().w_full().id(Ids::Subject).child(live(move |cx| (cx[size], cx[scale]), move |_, (size, scale)| {
+    let canvas = rx::div().w_full().id(Ids::Subject).child(dynamic(move |cx| (cx[size], cx[scale]), move |_, (size, scale)| {
         env::provide_rule(env::Theme, move |cx| {
             let theme = env::get(cx, env::Theme);
             if scale == 1 { alloc::rc::Rc::new((*theme).clone().with_controls(roomy())) } else { theme }
@@ -156,7 +156,7 @@ fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let open = cx.input(alloc::vec::Vec::<u8>::new());
     let inner = cx.input(alloc::vec::Vec::<u8>::new());
     let (multiple, bordered, disabled) = (cx.input(false), cx.input(true), cx.input(false));
-    let canvas = rx::div().w_full().max_w(px(420.0)).child(live(move |cx| (cx[multiple], cx[bordered]), move |_, (multiple, bordered)| Accordion::new(open).multiple(multiple).bordered(bordered)
+    let canvas = rx::div().w_full().max_w(px(420.0)).child(dynamic(move |cx| (cx[multiple], cx[bordered]), move |_, (multiple, bordered)| Accordion::new(open).multiple(multiple).bordered(bordered)
         .disabled(move |cx| cx[disabled])
         .section(0u8, M::ShippingQ, |_| rx::label(M::ShippingA).into())
         // Another accordion inside a section, opening on its own.
@@ -181,7 +181,7 @@ fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::components::GroupBoxVariant;
     let variant = cx.input(0u8);
     let (wifi, agree) = (cx.input(true), cx.input(false));
-    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(move |cx| cx[variant], move |_, variant| GroupBox::new()
+    let canvas = rx::div().w_full().max_w(px(360.0)).child(dynamic(move |cx| cx[variant], move |_, variant| GroupBox::new()
         .with_variant([GroupBoxVariant::Normal, GroupBoxVariant::Fill, GroupBoxVariant::Outline][variant as usize]).title(M::Connectivity)
         .child(Switch::new(wifi).label(M::Wifi)).child(Checkbox::new(agree).label(M::Agree)).into())).into();
     let code = cx.derive(move |cx| format!("GroupBox::new().with_variant(GroupBoxVariant::{}).title(\"Connectivity\")\n    .child(Switch::new(wifi).label(\"Wi-Fi\"))", ["Normal", "Fill", "Outline"][cx[variant] as usize]));
@@ -199,7 +199,7 @@ fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (vertical, rtl, disabled) = (cx.input(false), cx.input(false), cx.input(false));
     let args = move |cx: &rx::Ctx<'b>| (cx[vertical], cx[rtl], cx[disabled]);
     let canvas = rx::column().gap_3().items_start()
-        .child(live(args, move |_, (vertical, rtl, disabled)| {
+        .child(dynamic(args, move |_, (vertical, rtl, disabled)| {
             let mut bar = Toolbar::new().id(Ids::Subject)
                 .child(ToolbarGroup::new(M::TextStyle)
                     .child(Toggle::new(bold).icon(IconName::Bold).label(M::Bold))
@@ -239,7 +239,7 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // At least room for the navigator a step wider and the editor at its
     // default minimum (three control heights), beside the handle.
     let canvas = rx::column().gap_3().w_full().min_w(px(272.0)).max_w(px(480.0))
-        .child(live(move |cx| (cx[vertical], cx[label].clone(), cx[size]), move |_, (vertical, label, size)| {
+        .child(dynamic(move |cx| (cx[vertical], cx[label].clone(), cx[size]), move |_, (vertical, label, size)| {
             let mut group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
             if !label.is_empty() { group = group.label(Text::data(label)); }
             // Stacked, the group is taller: each panel keeps room for the
@@ -276,7 +276,7 @@ pub(super) const SCROLL_AREA: Spec = Spec {
 fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let always = cx.input(0u8);
     // Built again when the bar's setting changes: the area starts at the top.
-    let canvas = rx::div().w_full().max_w(px(320.0)).child(live(move |cx| cx[always], move |cx, always| {
+    let canvas = rx::div().w_full().max_w(px(320.0)).child(dynamic(move |cx| cx[always], move |cx, always| {
         let offset = cx.input((0.0f32, 0.0f32));
         let mut lines = rx::column();
         for i in 1..=30usize { lines = lines.child(rx::div().px_3().py_1().text_sm().child(rx::label(M::LineN(i)))); }
@@ -335,7 +335,7 @@ fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let back = cx.input(false);
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
         .child(rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-            .child(live(move |cx| cx[title].clone(), move |_, title| Header::new()
+            .child(dynamic(move |cx| cx[title].clone(), move |_, title| Header::new()
                 .start(Button::new(M::Back).icon(IconName::ChevronLeft).ghost().on_click(move |cx| cx[back] = true))
                 .title(Text::data(title))
                 .end(Button::new(M::EditStr).ghost())

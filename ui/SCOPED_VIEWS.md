@@ -1,0 +1,98 @@
+# Method-based views
+
+Run the [editor](examples/editor.rs) from `ui/` with the pinned Rust toolchain.
+
+```sh
+cargo run --example editor
+cargo run --example editor --features inspector
+```
+
+The first command drives a headless window, types into a field, hides and
+reopens its sidebar, checks the result and writes `target/frames/editor.svg`.
+The second also writes `target/editor.html`. Open it locally in a browser.
+
+## Pass state into a child
+
+```rust
+use craft_ui::prelude::*;
+
+#[derive(Clone, Copy, Within)]
+struct Editor<'b> {
+    title: Input<'b, String>,
+    visible: Input<'b, bool>,
+}
+
+impl<'b> Editor<'b> {
+    fn sidebar(self, _cx: &mut Ui<'b>) -> View<'b> {
+        text_of(move |cx| &cx[self.title]).into()
+    }
+
+    fn content(self, cx: &mut Ui<'b>) -> View<'b> {
+        let hint = cx.input(String::from("Open a document"));
+        column()
+            .child(show(move |cx| cx[self.visible])
+                .then_with(self, |cx, this| this.sidebar(cx))
+                .otherwise_element(move |_| text_of(move |cx| &cx[hint])))
+            .into()
+    }
+}
+```
+
+Methods in the same scope call one another directly. A boolean `show`
+creates a shorter scope. Its `then_with` and `otherwise_with` callbacks
+receive a copy of the state with handles narrowed to that scope. Rust
+reserves `self` for the receiver, so use any ordinary binding such as
+`this` in a closure. For a row or another existing scope, use
+`self.scoped(row.cx, |cx, this| this.sidebar(cx))` or
+`self.within().sidebar(row.cx)`.
+
+Derive `Within` on a struct with one scope lifetime. Each field whose type
+has that lifetime as a direct generic argument calls its own `within()`.
+This works recursively for nested state. Plain fields and references
+move directly. Use `#[within(skip)]` on a covariant field that already
+coerces. Rust checks that every handle outlives its destination.
+
+## Decide what should survive a change
+
+| Intent | API | What survives |
+| --- | --- | --- |
+| Edit a property | `style_with`, `text_of`, `Tree::disabled_when`, `rtl_when` | The current element and its state |
+| Toggle selection boxes | `Tree::checkboxes_when` | The same rows and treegrid role even when the boxes hide |
+| Show a branch | `show(...).then_with(state, ...)` | Parent state. A child starts fresh when shown again |
+| Replace a subtree on a key change | `dynamic(key, build)` | The child while its key compares equal |
+| Reorder several items | `for_each(...).key(...).row(...)` | Rows whose keys remain present |
+
+For example, `dynamic(move |cx| cx[document_id], |cx, id| editor(cx, id))`
+gives each newly opened document fresh local state. Allocate drafts above
+the call to keep them across switches. Use an immutable key with consistent
+`Ord` and `Eq` implementations.
+
+Callbacks returning an `Element` directly can use `dynamic_element`,
+`then_element`, `otherwise_element`, `row_element`, `content_element` and
+`footer_element`. The original methods still accept arbitrary views.
+The gallery's **Code** panel summarizes the selected configuration.
+**Source code** supplies a standalone starter for that component. Copy
+it into `ui/examples/demo.rs` and run `cargo run --example demo`.
+The gallery builds and mounts these same programs in its library tests.
+
+## Inspect a frame
+
+With the `inspector` feature enabled, create a `Harness::instrumented`
+window. Call `frame()` and `work()` before the interaction to establish
+the paint baseline and reset the counters. Then drive the interaction
+and save `window.inspector_html()`. Exporting advances the frame.
+
+- Select an element from the tree or click its box. For overlapping boxes
+  the preview chooses the last matching element in tree order. The list
+  lets you select the others.
+- The report shows source locations, layout, style layers, resolved text,
+  binding runs and direct reads. Select a **Readers of** button to see
+  which other elements read the same cell. Cell coordinates are local to
+  the snapshot and can be reused. Run counts cover each binding's lifetime.
+- **Show paint damage** overlays the frame's damage and composite rectangles.
+  Work totals count layout evaluations, painted elements and reused paint
+  since the last `work()` call.
+
+The inspector records ordinary element bindings, borrowed text and style
+transitions. It does not trace every transitive computation or shared
+template site. The HTML contains application text and source paths.

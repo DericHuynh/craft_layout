@@ -21,6 +21,12 @@ craft_flat replaced, `craft_layout` (a fork of
 [keru](https://github.com/kekelp/keru/)'s layout crate), is in this
 repository's git history.
 
+## Try a UI
+
+Run `cd ui && cargo run --example editor --features inspector` and open
+`ui/target/editor.html` from the repository root. The [editor guide](ui/SCOPED_VIEWS.md)
+covers state shared by methods, dynamic views, gallery starters and frame inspection.
+
 ## License
 
 MIT ([`LICENSE`](LICENSE)).
