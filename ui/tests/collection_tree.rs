@@ -345,6 +345,28 @@ fn typing_finds_a_row() {
     assert_eq!(d.for_search("ch", None), Some(GridKey::Cell(3, 0)));
 }
 
+#[test]
+fn focusing_a_grid_cell_restores_its_last_focused_child() {
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::{Button, Table}};
+    let mut app = craft_ui::app::Harness::rx(440.0, 220.0, |cx| {
+        let entries = cx.keyed::<u32, ()>();
+        cx.insert(entries, 1, ());
+        rx::div().h(px(160.0)).child(Table::new(entries).label(Text::untranslated("Item controls"))
+            .focus_mode(FocusMode::Cell)
+            .column(|column| column.view(Text::untranslated("Actions"), |_, _| {
+                rx::row().child(Button::new(Text::untranslated("First action")))
+                    .child(Button::new(Text::untranslated("Second action"))).into()
+            }).width(px(350.0)))).into()
+    });
+    app.press(Key::Tab);
+    assert!(app.is_focused("@First action"));
+    app.press(Key::Right);
+    assert!(app.is_focused("@Second action"));
+    app.focus(craft_ui::a11y::Role::Cell.labeled("First action Second action"));
+    assert!(app.is_focused("@Second action"));
+}
+
 /// Over a grid, the keys select rows from cells: Space in a cell selects
 /// its row, Shift+Down from a cell extends over rows, Ctrl+Shift+End
 /// extends to the last row, and Ctrl+A selects all.

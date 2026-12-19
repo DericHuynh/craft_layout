@@ -387,6 +387,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Select => &["kit::select::*", "rx_components::a_select_*", "select_parts::*"],
         OtpInput => &["kit::otp_input::*", "kit::otp_ring::*"],
         TimeField => &["kit::time_field::*"],
+        DateField => &["inputs::date_field::*"],
         DatePicker => &["kit::date_picker::*"],
         ColorPicker => &["kit::color_picker::*"],
         List => &["kit::list::*"],

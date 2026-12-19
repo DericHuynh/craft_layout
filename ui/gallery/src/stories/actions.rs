@@ -448,18 +448,29 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let formats = cx.input(0u8);
     let remove_target = cx.input(false);
     let removed = cx.input(false);
+    let visibility = cx.input(0u8);
+    let hidden = cx.input(false);
+    cx.effect(move |cx| cx[visibility], move |cx, _| cx[hidden] = false);
     let received = cx.input(None::<String>);
     let operation = cx.input(None::<DropOperation>);
     let ended = cx.input(None::<DropOperation>);
     let starts = cx.input(0u32);
     let canvas = rx::column().items_start().gap_3()
-        .child(dynamic(move |cx| (cx[copy_only], cx[formats]), move |_, (copy, format)| {
+        .child(rx::div().inert(move |cx| cx[visibility] == 3 && cx[hidden])
+            .child(dynamic(move |cx| (cx[copy_only], cx[formats]), move |_, (copy, format)| {
             let mut drag = rx::drag::DragAndDrop::new().draggable(move |cx, _| cx[drag_enabled])
                 .allowed_operations(if copy { Operations::COPY } else { Operations::ALL })
                 .on_drag_start(move |cx, _| {
                     cx[starts] += 1;
                     if cx[remove_target] && !cx[removed] {
                         cx.task(craft_ui::tasks::sleep(1400.0), move |cx, ()| cx[removed] = true);
+                    }
+                    if cx[visibility] == 3 {
+                        cx[hidden] = true;
+                    } else if cx[visibility] == 2 {
+                        cx.task(craft_ui::tasks::sleep(1400.0), move |cx, ()| {
+                            if cx[visibility] == 2 { cx[hidden] = true; }
+                        });
                     }
                 })
                 .on_drag_end(move |cx, event| cx[ended] = Some(event.operation));
@@ -475,8 +486,9 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             }
             Listbox::labeled(|_, _: &u8| M::DropNote).label(M::DropSource).items([0]).mode(Mode::None)
                 .drag_and_drop(drag).into()
-        }))
-        .child(rx::show(move |cx| !cx[removed]).then(move |_| dynamic(move |cx| cx[named], move |_, named| {
+        })))
+        .child(rx::div().inert(move |cx| cx[visibility] == 1)
+            .child(rx::show(move |cx| !cx[removed]).then(move |_| dynamic(move |cx| cx[named], move |_, named| {
             let zone = DropZone::new(M::DropNotesHere).id(Ids::DropTarget).disabled(move |cx| cx[disabled])
                 .drop_operation(move |cx, offer| match cx[preferred] {
                     1 => DropOperation::Copy,
@@ -499,12 +511,13 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 });
             let zone = if named { zone.accessibility_label(M::DropImport) } else { zone };
             zone.into()
-        })))
-        .child(rx::show(move |cx| cx[remove_target]).then(move |_| DropZone::new(M::DropBackupTarget)
-            .on_drop(move |cx, drop| {
-                cx[received] = Some(drop.items.texts.join(", "));
-                cx[operation] = Some(drop.operation);
-            }).into()))
+        }))))
+        .child(rx::div().inert(move |cx| cx[visibility] == 2 && cx[hidden]).child(
+            rx::show(move |cx| cx[remove_target] || cx[visibility] != 0).then(move |_| DropZone::new(M::DropBackupTarget)
+                .on_drop(move |cx, drop| {
+                    cx[received] = Some(drop.items.texts.join(", "));
+                    cx[operation] = Some(drop.operation);
+                }).into())))
         .child(Button::new(M::ClipboardOther).outline())
         .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].as_ref().map(|value| rx::Text::data(value.clone())).unwrap_or_else(|| M::DropNothing.into()))))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| match cx[operation] {
@@ -532,6 +545,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[M::DropDefaultOperation, M::DropCopyOperation, M::DropMoveOperation, M::DropRefuseOperation, M::DropCopyOnlyOffer]),
         choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]),
         bool_arg(remove_target, Arg::Removable),
+        choice(visibility, Arg::DropVisibility, &[M::DropShowAll, M::DropFirstHidden, M::DropHideBackup, M::DropHideSource]),
     ] }
 }
 

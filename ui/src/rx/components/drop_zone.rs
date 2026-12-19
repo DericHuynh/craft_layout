@@ -75,6 +75,7 @@ impl<'b> From<DropZone<'b>> for View<'b> {
                 expand: None,
                 scroll_by: None,
                 orientation: crate::a11y::Orientation::Vertical,
+                line_len: None,
                 rtl,
                 mac: crate::platform::platform().primary_is_command(),
                 focus_root: false,

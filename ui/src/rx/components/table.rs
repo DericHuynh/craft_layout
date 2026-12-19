@@ -10,7 +10,7 @@
 //! the rows whose answer flips, and the rows follow their source's order
 //! per changed entry while no column sorts them.
 
-use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
+use super::{Binding, Bound, Ctx, Disable, IntoBinding, Ui, View, div};
 use super::SelectionValue;
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Order, Shown, Splice};
@@ -441,7 +441,7 @@ struct Shared<'b, K: 'static, V: 'static> {
     off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
     press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers, bool),
     on_down: bool,
-    toggle: &'b dyn Fn(&mut Ui<'b>, K),
+    toggle: &'b dyn Fn(&mut Ui<'b>, K, bool),
     this: Option<crate::rx::Scope<'b>>,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
     child_modes: &'b [bool],
@@ -601,12 +601,19 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let cursor = cx.which(move |cx| if cx[header].is_some() { None } else { cx[cursor_key].clone() });
     let members = cx.members(move |cx| read(cx));
     let colors = crate::theme::colors();
-    let toggle = move |cx: &mut Ui<'b>, k: K| {
+    let toggle = move |cx: &mut Ui<'b>, k: K, shift: bool| {
+        if off(cx, &k) { return; }
         let mut picked = read(cx);
-        { let c: &Ctx<'b> = cx; logic.borrow_mut().toggle(&mut picked, &k, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
+        {
+            let c: &Ctx<'b> = cx;
+            let order = RowsNow { rows, cx: c };
+            let mut logic = logic.borrow_mut();
+            if shift { logic.extend(&mut picked, &k, &order, |k| selectable(c, k)); }
+            else { logic.toggle(&mut picked, &k, &order, |k| selectable(c, k)); }
+        }
         write(cx, &picked);
     };
-    let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
+    let toggle: &'b dyn Fn(&mut Ui<'b>, K, bool) = cx.alloc(toggle);
     // A row or cell pressed with the pointer (React Aria's
     // `useSelectableItem`): focus to it; then the row is selected when the
     // press is not its action, and the action runs when it is. A second
@@ -669,6 +676,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             expand: None,
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle_cell.get().is_some_and(|h| h.scroll_by(cx, dy)))),
             orientation: crate::a11y::Orientation::Vertical,
+            line_len: None,
             rtl: super::Flag::constant(rtl),
             mac,
             focus_root: true,
@@ -691,7 +699,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             let mut picked = read(cx);
             { let c: &Ctx<'b> = cx; logic.borrow_mut().toggle_all(&mut picked, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
             write(cx, &picked);
-        })).indeterminate(move |cx| some(cx) && !every(cx)).accessibility_label(crate::strings::KitMessage::SelectAllRows);
+        })).indeterminate(move |cx| some(cx) && !every(cx)).accessibility_label(crate::strings::KitMessage::SelectAllRows)
+            .disabled(move |cx| { rows.follow(cx); rows.len(cx) == 0 });
         header_row = header_row.child(check_box().role(Role::ColumnHeader).aria_structure(Structure { col_index: Some(1), ..Structure::default() }).child(all_box));
     }
     for (i, heading) in names.into_iter().enumerate() {
@@ -811,6 +820,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             };
             if let Some(target) = target {
                 if let Some(k) = target.row() { handle.scroll_to(cx, k, crate::rx::Align::Nearest); }
+                if matches!(target, GridKey::Cell(..)) { steer.set(Some(true)); }
                 set_focus(cx, target);
             }
         })
@@ -918,9 +928,16 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             .style_with(move |cx, s| if empty_now(cx) { s } else { s.hidden() })
             .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
     if let Some(loading) = loading {
-        root = root.aria_busy(loading).child(crate::rx::show(move |cx| loading(cx)).then(|_| crate::rx::row().role(Role::Row).items_center().gap_2().px_3().min_h_10()
-            .aria_label(crate::strings::KitMessage::LoadingMore).text_sm().text_color(crate::theme::colors().muted_foreground)
-            .child(super::spinner()).child(crate::rx::label(crate::strings::KitMessage::LoadingMore)).into()));
+        root = root.aria_busy(loading).child(crate::rx::show(move |cx| loading(cx)).then(move |_| {
+            let columns = columns_n + lead;
+            let message = crate::strings::KitMessage::LoadingMore;
+            let cell = crate::rx::row().role(Role::RowHeader).items_center().gap_2().px_3().min_h_10()
+                .aria_structure(Structure { col_span: Some(columns.max(1)), ..Structure::default() })
+                .text_sm().text_color(crate::theme::colors().muted_foreground)
+                .child(super::spinner().role(Role::ProgressBar).aria_label(crate::strings::KitMessage::Loading))
+                .child(crate::rx::label(message.clone()));
+            crate::rx::row().role(Role::Row).aria_label(message).child(cell).into()
+        }));
     }
     if let Some(name) = name { root = root.aria_label(name); }
     if let Some(z) = zone { root = z.wrap(root); }
@@ -979,17 +996,27 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         if let Some(hint) = z.hint(crate::rx::outer(cx), &k) { line = line.aria_description(hint); }
     }
     if checks {
-        let (get, set) = (state.clone(), k.clone());
-        let mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), move |cx, _| {
-            let k = set.clone();
-            crate::rx::enter(cx, this, move |cx| toggle(cx, k));
-        })).accessibility_label(crate::strings::KitMessage::SelectRow);
+        let (get, set, off) = (state.clone(), k.clone(), is_off.clone());
+        // The wrapper receives click modifiers, including keyboard activation.
+        // It applies the selection once, after the checkbox's read-only binding.
+        let mut mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), |_, _| {}))
+            .disabled(off).accessibility_label(crate::strings::KitMessage::SelectRow);
+        if let Some(label) = row_label {
+            let key = k.clone();
+            mine = mine.accessibility_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
+        }
+        let button = div().child(mine).on(crate::rx::Click, move |cx, event| {
+            let (key, shift) = (set.clone(), event.modifiers.shift);
+            crate::rx::enter(cx, this, move |cx| toggle(cx, key, shift));
+        });
         line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
-            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine));
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(button));
     }
     for i in 0..texts.len() {
         let me = GridKey::Cell(k.clone(), i);
         let cell_ref = cx.node_ref();
+        let last_child = &*cx.alloc(core::cell::Cell::new(None));
+        let child_focus = child_modes[i];
         let mut cell = active_outline(cell_box(i, widths, aligns, grows).role(Role::Cell)).text_sm().node_ref(cell_ref)
             .aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() })
             .aria_active_descendant({ let me = me.clone(); move |cx| focus.is(cx, &Some(me.clone())) })
@@ -1008,10 +1035,22 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
                 crate::rx::enter(cx, this, move |cx| press(cx, g, m, true));
             } })
             // Focus going into a control of the cell: the cell is where focus is.
-            .on(crate::rx::FocusWithin, { let me = me.clone(); move |cx, on| if *on {
-                let g = me.clone();
-                crate::rx::enter(cx, this, move |cx| set_focus(cx, g));
-            } });
+            .on(crate::rx::FocusWithin, { let me = me.clone(); move |cx, &on| {
+                if on {
+                    let g = me.clone();
+                    crate::rx::enter(cx, this, move |cx| set_focus(cx, g));
+                } else if child_focus && let Some(cell) = cx[cell_ref] && let Some(previous) = previous_control(cell) {
+                    last_child.set(Some(previous));
+                }
+            } })
+            .on(crate::rx::Focus, move |cx, &on| {
+                if on && child_focus && let Some(cell) = cx[cell_ref] {
+                    // A programmatic request can focus the cell itself while a
+                    // child still holds focus. In that case FocusWithin did not change.
+                    let remembered = previous_control(cell).or_else(|| last_child.get());
+                    if let Some(control) = cell_destination(cell, remembered, true) { control.focus(); }
+                }
+            });
         // A key brought focus here: on into the cell's controls, where its
         // column says so; else back to the table from a control it left.
         let at = me.clone();
@@ -1019,7 +1058,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             if !now { return; }
             let Some(first) = steer.take() else { return };
             let Some(el) = cx[cell_ref] else { return };
-            if child_modes[i] && let Some(c) = super::end_control(el, first) { c.focus(); return; }
+            if child_focus && let Some(c) = cell_destination(el, last_child.get(), first) { c.focus(); return; }
             if let Some(root) = crate::rx::outer(cx)[root_ref] && root.focused_inside().is_some() { root.focus(); }
         });
         if let Some(f) = &texts[i] {
@@ -1034,6 +1073,17 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         line = line.child(cell);
     }
     line
+}
+
+fn previous_control(cell: crate::view::ElementRef) -> Option<crate::view::ElementRef> {
+    let previous = crate::graph::with(|graph| graph.focus.previous).flatten().map(crate::view::ElementRef)?;
+    (previous != cell && cell.contains(previous)).then_some(previous)
+}
+
+fn cell_destination(cell: crate::view::ElementRef, remembered: Option<crate::view::ElementRef>, first: bool) -> Option<crate::view::ElementRef> {
+    remembered.filter(|child| {
+        cell.focus_stops().0.into_iter().any(|(candidate, enabled)| enabled && candidate == *child)
+    }).or_else(|| super::end_control(cell, first))
 }
 
 /// The source's order while no column sorts the rows, and a sort of its

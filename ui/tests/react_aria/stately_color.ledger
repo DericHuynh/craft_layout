@@ -26,12 +26,12 @@ stately/color/Color.test.tsx::Color > conversions > rgb to hsl	n/a	color-string 
 stately/color/Color.test.tsx::Color > conversions > rgb to hsb	n/a	color-string parsing and color-space math, not accessibility
 stately/color/Color.test.tsx::Color > conversions > hsl to hsb	n/a	color-string parsing and color-space math, not accessibility
 stately/color/Color.test.tsx::Color > conversions > hsb to hsl	n/a	color-string parsing and color-space math, not accessibility
-stately/color/Color.test.tsx::Color > #getColorName > should return localized color name	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes
+stately/color/Color.test.tsx::Color > #getColorName > should return localized color name	ported	gallery/tests/cases/inputs.rs::a_swatch_has_a_perceptual_color_name_in_the_app_language
 stately/color/useColor.test.js::useColor tests > should accept string value	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
 stately/color/useColor.test.js::useColor tests > should return the same Color object if provided as argument	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
 stately/color/useColor.test.js::useColor tests > should return undefined color and colorInt for invalid color value	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should revert to last valid input value	gap	missing: an unparsable code in the hex field is put back to the last valid one on commit
-stately/color/useColorFieldState.test.js::useColorFieldState tests > should not accept invalid characters	gap	missing: the hex field refuses characters that cannot be in a color code
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should revert to last valid input value	ported	gallery/tests/cases/inputs.rs::the_hex_field_rejects_non_hex_edits_and_reverts_an_incomplete_code
+stately/color/useColorFieldState.test.js::useColorFieldState tests > should not accept invalid characters	ported	gallery/tests/cases/inputs.rs::the_hex_field_rejects_non_hex_edits_and_reverts_an_incomplete_code
 stately/color/useColorFieldState.test.js::useColorFieldState tests > should update colorValue (uncontrolled)	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
 stately/color/useColorFieldState.test.js::useColorFieldState tests > should not update colorValue (controlled)	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
 stately/color/useColorFieldState.test.js::useColorFieldState tests > should call onChange when input is cleared	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component

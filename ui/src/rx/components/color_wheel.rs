@@ -98,7 +98,12 @@ impl<'b> From<ColorWheel<'b>> for View<'b> {
                 .border_2().border_color(Sides::ALL, colors.background).role(Role::Slider)
                 .focusable().node_ref(thumb).aria_label(name).aria_value_step(1.0)
                 .aria_value(move |cx| Some([wrap_hue(cx[value].h), 0.0, 360.0]))
-                .aria_value_text(move |cx| Text::data(alloc::format!("{}°", wrap_hue(cx[value].h))))
+                .aria_value_text(move |cx| {
+                    let h = wrap_hue(cx[value].h);
+                    let hue = super::color_name::hue_name(Rgba::from(Hsla { h, s: 1.0, l: 0.5, a: 1.0 }));
+                    let degrees = super::ColorChannel::Hue.display(h);
+                    Text::data(alloc::format!("{degrees}, {hue}"))
+                })
                 .disabled(move |cx| disabled.holds(cx)).tab_stop(move |cx| !disabled.holds(cx))
                 .when(State::FocusVisible, move |s| s.outline(2.0, colors.ring))
                 .style_with(move |cx, s| s.bg(Rgba::from(cx[value])))

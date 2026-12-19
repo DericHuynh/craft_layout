@@ -1323,7 +1323,7 @@ fn digit(c: char) -> Option<char> {
     [0x30, 0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0, 0x1040, 0xff10]
         .into_iter().find_map(|zero| cp.checked_sub(zero).filter(|&d| d < 10).and_then(|d| char::from_digit(d, 10)))
 }
-fn number_marks() -> (char, Option<char>) {
+pub(super) fn number_marks() -> (char, Option<char>) {
     let decimal = crate::intl::Quantity::decimal(1.5, 1).map(crate::intl::number).and_then(|s| s.chars().find(|c| digit(*c).is_none())).unwrap_or('.');
     let group = crate::intl::number(1_234_567u32).chars().find(|c| digit(*c).is_none());
     (decimal, group)
@@ -1331,7 +1331,7 @@ fn number_marks() -> (char, Option<char>) {
 
 /// `text` as a number written the region's way (grouping marks and spaces
 /// ignored, either minus), or `None` while it does not read as one.
-fn parse_number(text: &str, decimal: char, group: Option<char>) -> Option<f64> {
+pub(super) fn parse_number(text: &str, decimal: char, group: Option<char>) -> Option<f64> {
     let mut plain = String::new();
     for c in text.trim().chars() {
         match c {

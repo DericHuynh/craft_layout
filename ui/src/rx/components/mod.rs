@@ -393,13 +393,17 @@ impl<'b> Ui<'b> {
 
 mod bars;
 mod button;
+mod date_field;
 mod calendar;
 mod carousel;
 mod chart;
 mod code_editor;
 #[cfg(feature = "diff")]
 mod diff_view;
+mod color_field;
+mod color_name;
 mod color_picker;
+mod color_swatch;
 mod color_wheel;
 mod combobox;
 mod command;
@@ -426,12 +430,16 @@ mod tree;
 pub use bars::*;
 pub use button::*;
 pub use calendar::{Calendar, CalendarDuration, CalendarView, DatePicker, DateRange, DateValue};
+pub use date_field::DateField;
 pub use carousel::Carousel;
 pub use chart::{Chart, Sankey};
 pub use code_editor::{CodeEditor, highlighted, line_column};
 #[cfg(feature = "diff")]
 pub use diff_view::{DiffMode, DiffView};
+pub use color_field::{ColorChannel, ColorField};
+pub use color_name::{ColorNameMessage, ColorNamesGerman, color_name};
 pub use color_picker::{ColorPicker, hex_code};
+pub use color_swatch::{ColorSwatch, ColorSwatchPicker};
 pub use color_wheel::ColorWheel;
 pub use combobox::{Combobox, Unmatched};
 pub use command::{Command, CommandPalette};

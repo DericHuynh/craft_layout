@@ -115,6 +115,9 @@ OtpInput::new(cx.input(String::new())).length(6).label(t("Code"))
 // TimeField
 TimeField::new(cx.input(None::<Time>)).label(t("Start"))
 
+// DateField
+DateField::new(cx.input(None::<craft_ui::intl::Date>)).label(t("Birth date"))
+
 // DatePicker
 DatePicker::new(cx.input(None::<craft_ui::intl::Date>))
 

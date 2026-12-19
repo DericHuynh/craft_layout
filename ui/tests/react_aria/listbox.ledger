@@ -47,18 +47,18 @@ rac/ListBox.test.js::ListBox > should prevent Esc from clearing selection if esc
 rac/ListBox.test.js::ListBox > drag and drop > should support draggable items	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
 rac/ListBox.test.js::ListBox > drag and drop > should render drop indicators	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
 rac/ListBox.test.js::ListBox > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
-rac/ListBox.test.js::ListBox > drag and drop > should support dropping on options	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support dropping on the root	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support dropping into an empty ListBox with a ListBoxLoadMoreItem	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support horizontal orientation	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support grid layout	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support horizontal grid layout	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/ListBox.test.js::ListBox > drag and drop > should support onAction with drag and drop in virtualized list	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/ListBox.test.js::ListBox > drag and drop > should support dropping on options	ported	gallery/tests/cases/inputs.rs::an_option_can_receive_a_keyboard_drop_on_it
+rac/ListBox.test.js::ListBox > drag and drop > should support dropping on the root	ported	gallery/tests/cases/inputs.rs::a_list_accepts_a_keyboard_drop_on_its_root
+rac/ListBox.test.js::ListBox > drag and drop > should support dropping into an empty ListBox with a ListBoxLoadMoreItem	ported	gallery/tests/cases/inputs.rs::a_list_accepts_a_root_drop_while_its_first_page_is_loading
+rac/ListBox.test.js::ListBox > drag and drop > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::horizontal_drop_positions_follow_reading_direction
+rac/ListBox.test.js::ListBox > drag and drop > should support grid layout	ported	gallery/tests/cases/inputs.rs::grid_drags_move_a_full_line_in_either_orientation
+rac/ListBox.test.js::ListBox > drag and drop > should support horizontal grid layout	ported	gallery/tests/cases/inputs.rs::grid_drags_move_a_full_line_in_either_orientation
+rac/ListBox.test.js::ListBox > drag and drop > should support onAction with drag and drop in virtualized list	ported	gallery/tests/cases/inputs.rs::virtualized_options_keep_their_action_and_their_separate_drag_shortcut
 rac/ListBox.test.js::ListBox > drag and drop > should support drag and drop with sections	ported	gallery/tests/cases/inputs.rs::items_reorder_in_their_section
-rac/ListBox.test.js::ListBox > inside modals > should clear selection on first Escape, then allow the modal to close on the second Escape	gap	missing: Escape clears a listbox's selection first, then a second Escape closes the modal around it
-rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="none"	gap	missing: options that are links (open on activation, in every selection mode)
-rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s"	gap	missing: options that are links (open on activation, in every selection mode)
-rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s" selectionBehavior="replace"	gap	missing: options that are links (open on activation, in every selection mode)
+rac/ListBox.test.js::ListBox > inside modals > should clear selection on first Escape, then allow the modal to close on the second Escape	ported	gallery/tests/cases/inputs.rs::escape_clears_the_modal_listbox_before_closing_the_dialog
+rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="none"	ported	gallery/tests/cases/inputs.rs::linked_options_open_with_pointer_and_keyboard_without_selecting
+rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s"	ported	gallery/tests/cases/inputs.rs::linked_options_open_with_pointer_and_keyboard_without_selecting
+rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s" selectionBehavior="replace"	ported	gallery/tests/cases/inputs.rs::replace_mode_uses_single_click_and_space_for_selection_and_enter_for_links
 rac/ListBox.test.js::ListBox > selection with falsy keys > keyboard > should deselect item 0 when navigating back in replace selection mode	n/a	JS falsy-key (0) regression
 rac/ListBox.test.js::ListBox > selection with falsy keys > keyboard > should correctly handle starting selection at item 0 and extending to item 2	n/a	JS falsy-key (0) regression
 rac/ListBox.test.js::ListBox > selection with falsy keys > mouse > should deselect item 0 when clicking another item in replace selection mode	n/a	JS falsy-key (0) regression

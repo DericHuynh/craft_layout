@@ -478,6 +478,90 @@ mod combobox {
     use super::*;
 
     #[test]
+    fn select_all_replaces_the_query_without_selecting_options() {
+        play(Story::Combobox, vec![
+            s("click:Multiple choices", "Use an editable combobox with a multiple selection"),
+            s("click:@Language", "Focus the field"),
+            s("type:an", "Filter the list").check(C::expanded("Language", true)).check(C::active("Kangaroo"))
+                .check(C::caret("an|")).check(C::text("#Ids::Count", "Changes: 0")),
+            s("key:ctrl-a", "Select the input text while the list is open").check(C::caret("[an]"))
+                .check(C::no_aria("option \"Kangaroo\" [selected]")).check(C::text("#Ids::Count", "Changes: 0")),
+            s("type:do", "Replace the query without selecting anything")
+                .check(C::caret("do|")).check(C::active("Dog")).check(C::no_aria("option \"Kangaroo\""))
+                .check(C::text("#Ids::Group", "Chosen: nothing")).check(C::text("#Ids::Count", "Changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn a_multi_combobox_keeps_unmatched_text_after_tab() {
+        play(Story::Combobox, vec![
+            s("click:Multiple choices", "Use a combobox that allows custom text"),
+            s("click:@Language", "Focus the field"),
+            s("type:Test", "Enter a query that matches no option").check(C::caret("Test|")).check(C::expanded("Language", false)),
+            s("key:Tab", "The input keeps its custom text on blur")
+                .check(C::text("#Ids::Control", "Test")).check(C::text("#Ids::Group", "Chosen: nothing")),
+        ]);
+    }
+
+    #[test]
+    fn escape_enter_and_tab_leave_unmatched_text_and_existing_choices_intact() {
+        for key in ["key:Escape", "key:Enter", "key:Tab"] {
+            play(Story::Combobox, vec![
+                s("click:Preselected choices", "Start with Cat and Dog selected").check(C::text("#Ids::Group", "Chosen: Cat, Dog")),
+                s("click:@Language", "Focus the field"),
+                s("type:Den", "Enter unmatched text").check(C::caret("Den|")).check(C::expanded("Language", false)),
+                s(key, "Leave unmatched text and choices intact").check(C::expanded("Language", false))
+                    .check(C::text("#Ids::Control", "Den")).check(C::text("#Ids::Group", "Chosen: Cat, Dog")).check(C::text("#Ids::Count", "Changes: 0")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn keyboard_deselection_updates_the_value_and_keeps_the_list_open() {
+        play(Story::Combobox, vec![
+            s("click:Preselected choices", "Start with Cat and Dog selected"),
+            s("click:@Show options", "Open at the first selected option").check(C::active("Cat")).check(C::selected("Cat")).check(C::selected("Dog")),
+            s("key:Enter", "Deselect Cat").check(C::text("#Ids::Group", "Chosen: Dog"))
+                .check(C::text("#Ids::Count", "Changes: 1")).check(C::expanded("Language", true)),
+            s("key:Down", "Move to Dog").check(C::active("Dog")),
+            s("key:Enter", "Deselect Dog").check(C::text("#Ids::Group", "Chosen: nothing"))
+                .check(C::text("#Ids::Count", "Changes: 2")).check(C::expanded("Language", true)),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_deselection_reports_requests_without_replacing_controlled_choices() {
+        play(Story::Combobox, vec![
+            s("click:Controlled choices", "The app keeps Cat and Dog selected"),
+            s("click:@Show options", "Open at Cat").check(C::active("Cat")),
+            s("key:Enter", "Request deselecting Cat, without changing the app's value")
+                .check(C::text("#Ids::Beside", "Requested: Dog")).check(C::text("#Ids::Count", "Changes: 1"))
+                .check(C::selected("Cat")).check(C::selected("Dog")),
+            s("key:Down", "Move to Dog").check(C::active("Dog")),
+            s("key:Enter", "Request deselecting Dog from the original controlled choice")
+                .check(C::text("#Ids::Beside", "Requested: Cat")).check(C::text("#Ids::Count", "Changes: 2"))
+                .check(C::text("#Ids::Group", "Chosen: Cat, Dog")),
+        ]);
+    }
+
+    #[test]
+    fn required_multiple_choices_block_submission_until_a_selection_exists() {
+        play(Story::Combobox, vec![
+            s("click:Required multiple choices", "Show an empty required multi-combobox").check(C::marked("Language", "required")),
+            s("click:@Submit", "The form rejects the empty selection")
+                .check(C::focused("@Language")).check(C::marked("Language", "invalid"))
+                .check(C::described("Language", "Choose one of these options.")).check(C::text("#Ids::Inner", "Submitted 0 times")),
+            s("click:@Show options", "Open the options"),
+            s("click:@Cat", "Choose a value without closing the list").check(C::expanded("Language", true)).check(C::marked("Language", "!invalid")),
+            s("key:Tab", "Leave the field with its choice intact").check(C::text("#Ids::Group", "Chosen: Cat")),
+            s("click:@Submit", "Submit with one chosen option").check(C::text("#Ids::Inner", "Submitted 1 times")),
+            s("click:@Show options", "Reopen the selected options"),
+            s("click:@Cat", "Remove the last selected option").check(C::marked("Language", "invalid")),
+            s("click:@Submit", "The empty selection blocks submission again").check(C::text("#Ids::Inner", "Submitted 1 times")),
+        ]);
+    }
+
+    #[test]
     fn filtering_keeps_only_the_group_and_option_that_match() {
         play(Story::Combobox, vec![
             s("click:Grouped options", "Show grouped choices"),
@@ -497,6 +581,20 @@ mod combobox {
             s("click:@Show options", "Open both groups").check(C::expanded("Language", true)).check(C::aria("group \"Vegetables\"")),
             s("click:Fruit", "Press the visible section heading")
                 .check(C::expanded("Language", true)).check(C::focused("@Language")).check(C::aria("option \"Apple\"")),
+        ]);
+    }
+
+    #[test]
+    fn enter_chooses_from_an_open_list_without_submitting() {
+        play(Story::Combobox, vec![
+            s("click:In a dialog", "Put the combobox inside a submit handler"),
+            s("click:Choose a language", "Open the dialog"),
+            s("click:@Language", "Focus the combobox").check(C::text("#Ids::Count", "Submitted 0 times")),
+            s("key:Down", "Highlight the first option").check(C::active("Rust")),
+            s("key:Enter", "Choose it without submitting")
+                .check(C::caret("Rust|")).check(C::expanded("Language", false)).check(C::text("#Ids::Count", "Submitted 0 times")),
+            s("key:Enter", "With the list closed, Enter reaches the outer submit handler")
+                .check(C::text("#Ids::Count", "Submitted 1 times")),
         ]);
     }
 
@@ -593,7 +691,7 @@ mod combobox {
             s("click:@Language", "Focus the combobox"),
             s("key:Down", "Open the initial list").check(C::active("Rust")),
             s("type:r", "The current items disappear as the new query starts").check(C::expanded("Language", false)).check(C::text("#Ids::Count", "Loaded: 0")),
-            s("key:Escape", "Explicitly dismiss the pending list").check(C::expanded("Language", false)),
+            s("key:Escape", "Dismiss the pending list and revert the text").check(C::caret("|")).check(C::expanded("Language", false)),
             s("wait:1600", "Returning controlled items do not reopen the list")
                 .check(C::text("#Ids::Count", "Loaded: 1")).check(C::expanded("Language", false)).check(C::no_aria("option \"Rust\"")),
         ]);
@@ -615,20 +713,22 @@ mod combobox {
 
     #[test]
     fn action_options_work_by_keyboard_and_pointer_without_replacing_the_choice() {
-        play(Story::Combobox, vec![
-            s("click:Action options", "Show a combobox with action options"),
-            s("click:@Language", "Focus the field"),
-            s("type:L", "Filter to a single action option").check(C::active("Create L")),
-            s("key:Enter", "Run it by keyboard and restore the empty value")
-                .check(C::text("#Ids::Count", "Ran action: Create L")).check(C::caret("|"))
-                .check(C::text("#Ids::Value", "Chosen: nothing")),
-            s("click:@Show options", "Show regular options"),
-            s("click:@Cat", "Choose Cat").check(C::text("#Ids::Value", "Chosen: Cat")),
-            s("type:s", "Filter to the Cats action").check(C::active("Create Cats")),
-            s("click:@Create Cats", "Run it by pointer and restore Cat")
-                .check(C::text("#Ids::Count", "Ran action: Create Cats")).check(C::caret("Cat|"))
-                .check(C::text("#Ids::Value", "Chosen: Cat")),
-        ]);
+        for (first, second) in [("key:Enter", "key:Enter"), ("click:@Create L", "click:@Create Cats")] {
+            play(Story::Combobox, vec![
+                s("click:Action options", "Show a combobox with action options"),
+                s("click:@Language", "Focus the field"),
+                s("type:L", "Filter to a single action option").check(C::active("Create L")),
+                s(first, "Run the action and restore the empty value")
+                    .check(C::text("#Ids::Count", "Ran action: Create L")).check(C::caret("|"))
+                    .check(C::text("#Ids::Group", "Chosen: nothing")).check(C::text("#Ids::Inner", "Actions run: 1")),
+                s("click:@Show options", "Show regular options"),
+                s("click:@Cat", "Choose Cat").check(C::text("#Ids::Group", "Chosen: Cat")),
+                s("type:s", "Filter to the Cats action").check(C::active("Create Cats")),
+                s(second, "Run the action and restore Cat")
+                    .check(C::text("#Ids::Count", "Ran action: Create Cats")).check(C::caret("Cat|"))
+                    .check(C::text("#Ids::Group", "Chosen: Cat")).check(C::text("#Ids::Inner", "Actions run: 2")),
+            ]);
+        }
     }
 
     #[test]
@@ -1415,6 +1515,51 @@ mod calendar {
     }
 
     #[test]
+    fn a_pending_range_can_disable_ends_relative_to_its_start() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Range", "Enable date ranges"),
+            s("click:Week-limited range calendar", "Use a calendar with a relative range limit")
+                .check(C::never_says("Wednesday, September 9, 2026", "disabled"))
+                .check(C::never_says("Friday, September 25, 2026", "disabled")),
+            s("click:@Today, Thursday, September 17, 2026", "Choose the start and apply the range limit")
+                .check(C::says("Wednesday, September 9, 2026", "disabled"))
+                .check(C::says("Friday, September 25, 2026", "disabled"))
+                .check(C::never_says("Thursday, September 10, 2026", "disabled"))
+                .check(C::never_says("Thursday, September 24, 2026", "disabled")),
+            s("click:@Friday, September 25, 2026", "An end beyond the limit cannot complete the range")
+                .check(C::text("#Ids::Subject", "Picked: Sep 17, 2026 –")),
+            s("click:@Tuesday, September 22, 2026", "Choose an eligible end; the other dates become available again")
+                .check(C::text("#Ids::Subject", "Picked: Sep 17, 2026 – Sep 22, 2026"))
+                .check(C::never_says("Wednesday, September 9, 2026", "disabled"))
+                .check(C::never_says("Friday, September 25, 2026", "disabled")),
+        ]);
+    }
+
+    #[test]
+    fn a_calendar_can_toggle_separate_dates_independently() {
+        play(Story::Calendar, vec![
+            s("click:April 2026 calendar", "Show the April calendar")
+                .check(C::never_says("April 2026", "multiselectable")),
+            s("click:#Arg::PickMany", "Allow separate days to be selected")
+                .check(C::says("April 2026", "multiselectable"))
+                .check(C::no_aria("gridcell \"8\" [selected]"))
+                .check(C::no_aria("gridcell \"12\" [selected]")),
+            s("click:@Wednesday, April 8, 2026", "Pick the first day")
+                .check(C::aria("gridcell \"8\" [selected]"))
+                .check(C::text("#Ids::Subject", "Picked: Apr 8, 2026")),
+            s("click:@Sunday, April 12, 2026", "Pick another day without creating a range")
+                .check(C::aria("gridcell \"8\" [selected]"))
+                .check(C::aria("gridcell \"12\" [selected]"))
+                .check(C::no_aria("gridcell \"9\" [selected]"))
+                .check(C::text("#Ids::Subject", "Picked: Apr 8, 2026 and Apr 12, 2026")),
+            s("click:@Sunday, April 12, 2026", "Toggle off just the second day")
+                .check(C::no_aria("gridcell \"12\" [selected]"))
+                .check(C::aria("gridcell \"8\" [selected]"))
+                .check(C::text("#Ids::Subject", "Picked: Apr 8, 2026")),
+        ]);
+    }
+
+    #[test]
     fn day_focus_follows_the_input_method() {
         play(Story::Calendar, vec![
             see("The calendar exposes its grid and today").check(C::aria("application \"Calendar\"")).check(C::aria("grid \"September 2026\""))
@@ -2076,6 +2221,156 @@ mod time_field {
 
 }
 
+mod date_field {
+    use super::*;
+
+    #[test]
+    fn a_date_field_shows_keyboard_focus_on_its_group_and_segment() {
+        play(Story::DateField, vec![
+            see("The untouched field draws no focus outlines").check(C::outline("#Ids::Subject", false)).check(C::outline("@Month", false)),
+            s("click:@Set example date", "Start on the preceding control"),
+            s("key:Tab", "Move to the month with keyboard focus")
+                .check(C::focused("@Month")).check(C::outline("@Month", true)).check(C::outline("#Ids::Subject", true)),
+            s("key:shift-Tab", "Return to the preceding control")
+                .check(C::outline("@Month", false)).check(C::outline("#Ids::Subject", false)),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_date_field_marks_all_segments_and_skips_focus() {
+        play(Story::DateField, vec![
+            s("click:#Arg::Disabled", "Disable the segmented date field").check(C::says("Birth date", "disabled"))
+                .check(C::says("Month", "disabled")).check(C::says("Day", "disabled")).check(C::says("Year", "disabled"))
+                .check(C::marked("Month", "!readonly")).check(C::marked("Day", "!readonly")).check(C::marked("Year", "!readonly")),
+            s("click:@Set example date", "Start before the disabled field"),
+            s("key:Tab", "Skip the field and its segments").check(C::focused("@Submit")),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_read_only_date_field_exposes_both_states() {
+        play(Story::DateField, vec![
+            s("click:#Arg::ReadOnly", "Mark the field read-only"),
+            s("click:#Arg::Disabled", "Disable it as well").check(C::says("Birth date", "disabled"))
+                .check(C::marked("Birth date", "readonly")).check(C::says("Month", "disabled")).check(C::marked("Month", "readonly"))
+                .check(C::says("Day", "disabled")).check(C::marked("Day", "readonly"))
+                .check(C::says("Year", "disabled")).check(C::marked("Year", "readonly")),
+        ]);
+    }
+
+    #[test]
+    fn a_read_only_date_field_can_be_focused_but_cannot_be_edited() {
+        play(Story::DateField, vec![
+            s("click:@Set example date", "Set December 31, 2024"),
+            s("click:#Arg::ReadOnly", "Keep it readable and keep its segment values")
+                .check(C::marked("Birth date", "readonly")).check(C::never_says("Birth date", "disabled"))
+                .check(C::marked("Month", "readonly")).check(C::marked("Day", "readonly")).check(C::marked("Year", "readonly")),
+            s("click:@Day", "Focus the day").check(C::focused("@Day")),
+            s("key:Up", "The keyboard does not change the day").check(C::value("Day", 31.0))
+                .check(C::text("#Ids::Value", "Picked: Dec 31, 2024")),
+        ]);
+    }
+
+    #[test]
+    fn a_date_field_exposes_required_state() {
+        play(Story::DateField, vec![
+            see("The field starts optional").check(C::marked("Birth date", "!required")),
+            s("click:#Arg::Required", "Make the date required").check(C::marked("Birth date", "required"))
+                .check(C::marked("Month", "required")).check(C::marked("Day", "required")).check(C::marked("Year", "required")),
+        ]);
+    }
+
+    #[test]
+    fn a_controlled_valid_state_hides_a_native_required_error() {
+        play(Story::DateField, vec![
+            s("click:#Arg::Required", "Require a complete date"),
+            s("click:#Arg::Invalid", "Keep the visible invalid state controlled"),
+            s("click:@Submit", "The incomplete date still blocks submission")
+                .check(C::text("#Ids::Count", "Submissions: 0")).check(C::focused("@Month"))
+                .check(C::marked("Birth date", "!invalid")).check(C::hides("Enter a complete date.")),
+        ]);
+    }
+
+    #[test]
+    fn backspace_only_moves_back_after_a_date_segment_is_empty() {
+        play(Story::DateField, vec![
+            s("click:@Set example date", "Fill December 31, 2024"),
+            s("click:@Year", "Focus the year"),
+            s("key:Backspace", "Remove the final digit").check(C::value("Year", 202.0)),
+            s("key:Backspace", "Remove the next digit").check(C::value("Year", 20.0)),
+            s("key:Backspace", "Remove the next digit").check(C::value("Year", 2.0)),
+            s("key:Backspace", "Remove the last digit").check(C::focused("@Year")).check(C::shows("yyyy")),
+            s("key:Backspace", "Move back to the day").check(C::focused("@Day")),
+            s("key:Backspace", "Remove the second digit of the day").check(C::value("Day", 3.0)),
+            s("key:Backspace", "Empty the day").check(C::focused("@Day")).check(C::shows("dd")),
+            s("key:Backspace", "Move back to the month").check(C::focused("@Month")),
+        ]);
+    }
+
+    #[test]
+    fn repeated_backspace_moves_across_empty_date_segments() {
+        play(Story::DateField, vec![
+            s("click:@Year", "Focus the empty year"),
+            s("key:Backspace", "Move to the empty day").check(C::focused("@Day")),
+            s("key-repeat:Backspace", "Repeat the key-down to move to the month").check(C::focused("@Month")),
+        ]);
+    }
+
+    #[test]
+    fn repeated_arrows_move_across_date_segments() {
+        play(Story::DateField, vec![
+            s("click:@Set example date", "Fill December 31, 2024"),
+            s("click:@Month", "Focus the month"),
+            s("key:Right", "Move to the day").check(C::focused("@Day")),
+            s("key-repeat:Right", "Repeat the key-down to move to the year").check(C::focused("@Year")),
+        ]);
+    }
+
+    #[test]
+    fn enter_leaves_a_date_segment_focused_and_unchanged() {
+        play(Story::DateField, vec![
+            s("click:@Set example date", "Fill December 31, 2024"),
+            s("click:@Year", "Focus the year"),
+            s("key:Enter", "Keep both the focused segment and the date").check(C::focused("@Year"))
+                .check(C::value("Year", 2024.0)).check(C::text("#Ids::Count", "Submissions: 0")),
+        ]);
+    }
+
+    #[test]
+    fn localized_date_fields_keep_editable_segments_in_order() {
+        for (locale, first) in [
+            ("click:French (France)", "@Day"),
+            ("click:German (Germany)", "@Day"),
+            ("click:Japanese (Japan)", "@Year"),
+            ("click:Arabic (Egypt)", "@Day"),
+            ("click:Thai (Thailand)", "@Day"),
+        ] {
+            play(Story::DateField, vec![
+                s(locale, "Use the locale's short date order")
+                    .check(C::aria("spinbutton \"Month\"")).check(C::aria("spinbutton \"Day\"")).check(C::aria("spinbutton \"Year\"")),
+                s("click:@Set example date", "Start before the date field"),
+                s("key:Tab", "Focus the locale's leading segment").check(C::focused(first)),
+                s("click:@Day", "Focus the day"),
+                s("type:15", "Edit its day segment").check(C::value("Day", 15.0)),
+            ]);
+        }
+    }
+
+    #[test]
+    fn deleting_the_only_date_segment_restores_all_placeholders() {
+        play(Story::DateField, vec![
+            s("click:@Month", "Focus the month placeholder").check(C::shows("mm")),
+            s("type:11", "Type a month without filling the other segments")
+                .check(C::value("Month", 11.0)).check(C::text("#Ids::Value", "Picked: nothing")),
+            s("click:@Month", "Return to the partially filled month"),
+            s("key:Backspace", "Remove one digit").check(C::value("Month", 1.0)),
+            s("key:Backspace", "Restore the month placeholder")
+                .check(C::shows("mm")).check(C::shows("dd")).check(C::shows("yyyy"))
+                .check(C::text("#Ids::Value", "Picked: nothing")),
+        ]);
+    }
+}
+
 mod date_picker {
     use super::*;
 
@@ -2122,6 +2417,183 @@ mod date_picker {
 mod color_picker {
     use super::*;
 
+    #[test]
+    fn a_swatch_has_a_perceptual_color_name_in_the_app_language() {
+        play(Story::ColorPicker, vec![
+            s("click:@Single swatch", "Show a red swatch").check(C::aria("img \"vibrant red\"")),
+            s("click:#Arg::Label", "Append the app's label to the color name").check(C::aria("img \"vibrant red, Background\"")),
+            s("click:#Arg::Label", "Return to the color's own name").check(C::aria("img \"vibrant red\"")),
+            s("click:@German (Germany)", "The same color uses the German color vocabulary").check(C::aria("img \"lebhaftes rot\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_swatch_accepts_an_app_defined_color_name() {
+        play(Story::ColorPicker, vec![
+            s("click:@Single swatch", "Show a red swatch").check(C::aria("img \"vibrant red\"")),
+            s("click:#Arg::Name", "Use a product-specific name for the color")
+                .check(C::aria("img \"Fire truck red\"")).check(C::no_aria("img \"vibrant red\"")),
+        ]);
+    }
+
+    #[test]
+    fn the_swatch_palette_exposes_named_colors_and_selects_by_pointer() {
+        play(Story::ColorPicker, vec![
+            s("click:@Swatch palette", "Expose four color options as a listbox")
+                .check(C::aria_tree("- listbox \"Color swatches\":\n  - option \"vibrant red\":\n    - img \"vibrant red\"\n  - option \"very light vibrant green\"\n  - option \"very light vibrant cyan\"\n  - option \"dark vibrant blue\""))
+                .check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("click:@very light vibrant green", "Choose green with one pointer press")
+                .check(C::selected("very light vibrant green")).check(C::text("#Ids::Count", "Color changes: 1"))
+                .check(C::text("#Ids::Value", "Chosen: #00FF00")),
+        ]);
+    }
+
+    #[test]
+    fn the_swatch_palette_uses_an_explicit_or_referenced_label() {
+        play(Story::ColorPicker, vec![
+            s("click:@Swatch palette", "Show a listbox with its default name").check(C::aria("listbox \"Color swatches\"")),
+            s("click:#Arg::Label", "Use an app-supplied accessible name")
+                .check(C::aria("listbox \"Available colors\"")).check(C::no_aria("listbox \"Color swatches\"")),
+            s("click:#Arg::Label", "Remove the explicit name").check(C::aria("listbox \"Color swatches\"")),
+            s("click:#Arg::LabelledBy", "Give the listbox the name of a visible label")
+                .check(C::aria("listbox \"Available colors\"")).check(C::labelled_by("Available colors", "text", "Available colors")),
+        ]);
+    }
+
+    #[test]
+    fn the_swatch_palette_marks_the_bound_color_selected_on_mount() {
+        play(Story::ColorPicker, vec![
+            s("click:@Swatch palette", "Show the palette"),
+            s("click:#Arg::Preselected", "Mount the palette with cyan already chosen")
+                .check(C::selected("very light vibrant cyan")).check(C::text("#Ids::Value", "Chosen: #00FFFF"))
+                .check(C::text("#Ids::Count", "Color changes: 0")),
+            s("click:@Clear selection", "Begin just ahead of the listbox"),
+            s("key:Tab", "When empty it enters on the first swatch").check(C::focused("@vibrant red")),
+        ]);
+    }
+
+    #[test]
+    fn the_swatch_palette_moves_focus_then_selects_with_enter() {
+        play(Story::ColorPicker, vec![
+            s("click:@Swatch palette", "Show the palette"),
+            s("click:@Clear selection", "Begin immediately before the palette"),
+            s("key:Tab", "Tab enters on the first swatch").check(C::focused("@vibrant red")),
+            s("key:Right", "Right moves focus without changing the chosen color")
+                .check(C::focused("@very light vibrant green")).check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("key:Enter", "Enter chooses the focused color")
+                .check(C::selected("very light vibrant green")).check(C::text("#Ids::Value", "Chosen: #00FF00"))
+                .check(C::text("#Ids::Count", "Color changes: 1")),
+            s("key:Tab", "The remaining swatches are not separate Tab stops")
+                .check(C::unfocused("@very light vibrant green")).check(C::unfocused("@very light vibrant cyan"))
+                .check(C::unfocused("@dark vibrant blue")),
+        ]);
+    }
+
+    #[test]
+    fn the_hex_field_exposes_text_and_follows_the_bound_color() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hex color field", "Show a field with no initial color")
+                .check(C::aria("textbox \"Hex code\"")).check(C::marked("Hex code", "!required"))
+                .check(C::marked("Hex code", "!readonly")).check(C::marked("Hex code", "!invalid"))
+                .check(C::never_says("Hex code", "disabled")).check(C::never_says("Hex code", "range")),
+            s("click:@Hex code", "The field starts empty").check(C::caret("|")),
+            s("click:@Set sample color", "An app change fills the same field with the normalized code")
+                .check(C::says("Hex code", "value text \"#FF88A0\"")).check(C::text("#Ids::Value", "Chosen: #FF88A0"))
+                .check(C::text("#Ids::Count", "Color changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn a_color_field_exposes_required_and_invalid_states() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hex color field", "Show an optional unflagged field")
+                .check(C::marked("Hex code", "!required")).check(C::marked("Hex code", "!invalid")),
+            s("click:#Arg::Required", "Mark the value as required")
+                .check(C::marked("Hex code", "required")).check(C::marked("Hex code", "!invalid")),
+            s("click:#Arg::Invalid", "An app can flag the field")
+                .check(C::marked("Hex code", "invalid")).check(C::marked("Hex code", "required")),
+            s("click:#Arg::Invalid", "Remove the app flag")
+                .check(C::marked("Hex code", "!invalid")).check(C::marked("Hex code", "required")),
+        ]);
+    }
+
+    #[test]
+    fn a_read_only_color_field_can_be_focused_but_cannot_be_edited() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hex color field", "Show an editable color field").check(C::marked("Hex code", "!readonly")),
+            s("click:@Set sample color", "Set the field's color"),
+            s("click:#Arg::ReadOnly", "Make the field read-only").check(C::marked("Hex code", "readonly")),
+            s("click:@Hex code", "Read-only text remains focusable").check(C::focused("@Hex code")),
+            s("key:Home", "Put the caret at the start").check(C::caret("|#FF88A0")),
+            s("key:shift-End", "Select the code").check(C::caret("[#FF88A0]")),
+            s("type:#0000ff", "Typing cannot replace a read-only value").check(C::caret("[#FF88A0]")),
+            s("key:Up", "The step key cannot change a read-only value")
+                .check(C::text("#Ids::Value", "Chosen: #FF88A0")).check(C::text("#Ids::Count", "Color changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_color_field_is_skipped_by_tab_and_pointer_focus() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hex color field", "Show the color field"),
+            s("click:#Arg::Disabled", "Disable the field").check(C::says("Hex code", "disabled")),
+            s("click:@Set sample color", "Start at the button before the field"),
+            s("key:Tab", "Tab moves past the field").check(C::focused("@Submit")).check(C::unfocused("@Hex code")),
+            s("click:@Hex code", "A pointer press cannot focus the disabled field").check(C::unfocused("@Hex code")),
+            s("type:#0000ff", "The disabled field cannot be edited").check(C::says("Hex code", "value text \"#FF88A0\""))
+                .check(C::text("#Ids::Count", "Color changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn the_hex_field_rejects_non_hex_edits_and_reverts_an_incomplete_code() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hex color field", "Show the color field"),
+            s("click:@Set sample color", "Set the last valid color"),
+            s("click:@Hex code", "Focus the field"),
+            s("key:Home", "Put the caret at the start"),
+            s("key:shift-End", "Select the displayed value").check(C::caret("[#FF88A0]")),
+            s("paste:invalidColor", "Reject a paste that contains invalid characters").check(C::caret("[#FF88A0]")),
+            s("type:ab", "An in-progress code can still be typed").check(C::caret("ab|"))
+                .check(C::text("#Ids::Value", "Chosen: #FF88A0")),
+            s("key:Enter", "Enter restores the last valid code and reports no change")
+                .check(C::says("Hex code", "value text \"#FF88A0\"")).check(C::text("#Ids::Count", "Color changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn a_required_color_field_reports_a_missing_color_and_recovers_on_blur() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hex color field", "Show an empty field in a form"),
+            s("click:#Arg::Required", "Require a color at submission")
+                .check(C::marked("Hex code", "required")).check(C::marked("Hex code", "!invalid"))
+                .check(C::never_says("Hex code", "described")),
+            s("click:@Submit", "Submitting with no color exposes an error and focuses the field")
+                .check(C::marked("Hex code", "invalid")).check(C::described("Hex code", "Enter a color."))
+                .check(C::focused("@Hex code")).check(C::text("#Ids::Control", "Submitted 0 times")),
+            s("type:ff0", "Typing a valid code does not yet commit it")
+                .check(C::text("#Ids::Value", "Chosen: nothing")).check(C::described("Hex code", "Enter a color.")),
+            s("key:Tab", "Blur commits the code and clears the error")
+                .check(C::says("Hex code", "value text \"#FFFF00\"")).check(C::marked("Hex code", "!invalid"))
+                .check(C::never_says("Hex code", "described")).check(C::text("#Ids::Value", "Chosen: #FFFF00")),
+        ]);
+    }
+
+    #[test]
+    fn editing_the_hue_channel_preserves_the_other_channels() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hue channel field", "Show hue as degrees").check(C::aria("textbox \"Hue\""))
+                .check(C::says("Hue", "value text \"210°\"")).check(C::text("#Ids::Value", "Chosen: #AABBCC")),
+            s("click:@Set sample color", "Give focus to the button before the field"),
+            s("key:Tab", "Tab selects the formatted hue").check(C::focused("@Hue")),
+            s("type:100", "Replace the hue but leave the change uncommitted").check(C::caret("100|"))
+                .check(C::text("#Ids::Value", "Chosen: #AABBCC")),
+            s("key:Tab", "Leaving the field commits only its hue")
+                .check(C::says("Hue", "value text \"100°\"")).check(C::text("#Ids::Value", "Chosen: #B5CCAA"))
+                .check(C::text("#Ids::Count", "Color changes: 1")),
+        ]);
+    }
+
     /// Pick from the palette
     #[test]
     fn pick_from_the_palette() {
@@ -2149,7 +2621,7 @@ mod color_picker {
         play(Story::ColorPicker, vec![
             s("click:@Hue wheel", "Show the hue wheel")
                 .check(C::aria("slider \"Hue\"")).check(C::says("Hue", "range 0..360"))
-                .check(C::says("Hue", "value text \"0°\"")).check(C::value("Hue", 0.0)),
+                .check(C::says("Hue", "value text \"0°, red\"")).check(C::value("Hue", 0.0)),
             s("click:@Reset wheel", "Begin before the wheel"),
             s("key:Tab", "Focus the slider"),
             s("key:Right", "The slider steps one degree").check(C::value("Hue", 1.0)),
@@ -2345,6 +2817,48 @@ mod list {
 mod listbox {
     use super::*;
 
+    const CAT_URL: &str = "https://example.com/cat";
+    const DOG_URL: &str = "https://example.com/dog";
+
+    #[test]
+    fn linked_options_open_with_pointer_and_keyboard_without_selecting() {
+        for mode in ["click:none", "click:single", "click:multiple"] {
+            play(Story::Listbox, vec![
+                s(mode, "Set the selection mode"),
+                s("click:#Arg::Links", "Show options with destinations")
+                    .check(C::aria("option \"Cat\"")).check(C::href("Cat", CAT_URL))
+                    .check(C::aria("option \"Dog\"")).check(C::href("Dog", DOG_URL)),
+                s("click:@Cat", "Click Cat to open its destination without selecting it")
+                    .check(C::opened_exactly(CAT_URL)).check(C::never_says("Cat", "selected")),
+                s("key:Down", "Focus Dog without opening it").check(C::focused("@Dog")).check(C::opened_exactly(CAT_URL)),
+                s("key:Enter", "Open Dog with the keyboard and keep the selection empty")
+                    .check(C::opened_exactly("https://example.com/cat https://example.com/dog"))
+                    .check(C::never_says("Dog", "selected")).check(C::text("#Ids::Value", "Selected: 0")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn replace_mode_uses_single_click_and_space_for_selection_and_enter_for_links() {
+        for mode in ["click:single", "click:multiple"] {
+            play(Story::Listbox, vec![
+                s(mode, "Set the selection mode"),
+                s("click:Windows", "Use Control to move without selecting"),
+                s("click:#Arg::Links", "Use linked options").check(C::href("Cat", CAT_URL)).check(C::href("Dog", DOG_URL)),
+                s("click:#Arg::Replace", "Use replace selection"),
+                s("click:@Cat", "A single click selects Cat without opening the link")
+                    .check(C::selected("Cat")).check(C::opened_exactly("")),
+                s("key:ctrl-Down", "Focus Dog without replacing the selection")
+                    .check(C::focused("@Dog")).check(C::selected("Cat")).check(C::never_says("Dog", "selected")),
+                s("key:Space", "Space selects Dog without opening the link").check(C::selected("Dog")).check(C::opened_exactly("")),
+                s("key:Enter", "Enter opens Dog once").check(C::opened_exactly(DOG_URL)),
+                s("click:@Cat", "Select Cat for a pointer activation").check(C::opened_exactly(DOG_URL)),
+                s("click:@Cat", "Complete the double click to open Cat")
+                    .check(C::opened_exactly("https://example.com/dog https://example.com/cat")),
+            ]);
+        }
+    }
+
     #[test]
     fn options_can_have_names_distinct_from_their_visible_text() {
         play(Story::Listbox, vec![
@@ -2417,6 +2931,125 @@ mod listbox {
             s("click:Clear selection", "Start at the button before the list"),
             s("key:Tab", "Tab into the search field").check(C::focused("@Find an animal")),
         ]
+    }
+
+    #[test]
+    fn escape_clears_multiple_selection_in_an_autocomplete() {
+        play(Story::Listbox, [searching("click:a search field"), vec![
+            s("key:Down", "Highlight the first option").check(C::active("Cat")),
+            s("key:Enter", "Choose the first option").check(C::selected("Cat")),
+            s("key:Down", "Highlight the second option").check(C::active("Dog")),
+            s("key:Enter", "Choose it as well").check(C::selected("Dog")).check(C::text("#Ids::Value", "Selected: 2")),
+            s("key:Escape", "Clear both selected options while keeping the field focused")
+                .check(C::text("#Ids::Value", "Selected: 0")).check(C::focused("@Find an animal")),
+        ]].concat());
+    }
+
+    #[test]
+    fn escape_clears_the_modal_listbox_before_closing_the_dialog() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::Contain", "Put the listbox in a modal dialog"),
+            s("click:Open animal chooser", "Open the dialog and focus the first option")
+                .check(C::aria("dialog \"Choose an animal\"")).check(C::focused("@Cat")),
+            s("key:Enter", "Select Cat").check(C::selected("Cat")),
+            s("key:Escape", "Clear the selection without closing the dialog")
+                .check(C::text("#Ids::Value", "Selected: 0")).check(C::aria("dialog \"Choose an animal\"")),
+            s("key:Escape", "Close the dialog and restore its opener")
+                .check(C::no_aria("dialog \"Choose an animal\"")).check(C::focused("@Open animal chooser")),
+        ]);
+    }
+
+    #[test]
+    fn modal_autocomplete_escape_leaves_selection_when_configured_to_keep_it() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::Contain", "Put the autocomplete in a modal dialog"),
+            s("click:single", "Use single selection"),
+            s("click:#Arg::Preselected", "Start with a selected option"),
+            s("click:a search field", "Search before activating an option"),
+            s("click:#Arg::EscapeKeeps", "Keep selection on Escape"),
+            s("click:Open animal chooser", "Open and focus its searchbox")
+                .check(C::focused("@Find an animal")).check(C::selected("Cat")),
+            s("type:d", "Filter the options"),
+            s("key:Escape", "Clear the search without changing selection")
+                .check(C::caret("|")).check(C::selected("Cat")).check(C::focused("@Find an animal")),
+            s("key:Escape", "Escape from the empty search closes the dialog")
+                .check(C::no_aria("dialog \"Choose an animal\"")).check(C::focused("@Open animal chooser")),
+            s("click:#Arg::EscapeKeeps", "Restore the default selection behavior"),
+            s("click:Open animal chooser", "Open again with an initially selected option").check(C::selected("Cat")),
+            s("type:d", "Filter again"),
+            s("key:Escape", "Clear the query first").check(C::caret("|")).check(C::selected("Cat")),
+            s("key:Escape", "Clear the selection next").check(C::text("#Ids::Value", "Selected: 0"))
+                .check(C::aria("dialog \"Choose an animal\"")),
+            s("key:Escape", "Close only after input and selection are empty")
+                .check(C::no_aria("dialog \"Choose an animal\"")).check(C::focused("@Open animal chooser")),
+        ]);
+    }
+
+    #[test]
+    fn autocomplete_searchbox_points_to_its_list_and_supplies_keyboard_hints() {
+        play(Story::Listbox, [searching("click:a search field"), vec![
+            see("The focused searchbox exposes its suggestions and keyboard hints")
+                .check(C::aria("searchbox \"Find an animal\"")).check(C::controls(FIELD, "listbox", "Favorite animal"))
+                .check(C::says(FIELD, "autocomplete list")).check(C::search_keyboard()).check(C::active(FIELD)),
+        ]].concat());
+    }
+
+    #[test]
+    fn a_roving_autocomplete_leaves_arrow_keys_with_the_searchbox() {
+        play(Story::Listbox, [searching("click:Search with independent option focus"), vec![
+            see("Search and the list keep separate focus")
+                .check(C::aria("searchbox \"Find an animal\"")).check(C::active(FIELD))
+                .check(C::controls(FIELD, "listbox", "Favorite animal"))
+                .check(C::says(FIELD, "autocomplete list")).check(C::search_keyboard()),
+            s("key:Down", "Down leaves the field focused without an active option")
+                .check(C::active(FIELD)).check(C::focused("@Find an animal")),
+            s("type:dog", "Typing filters the list without moving focus or highlighting an option")
+                .check(C::caret("dog|")).check(C::active(FIELD)).check(C::shows("@Dog")).check(C::hides("@Cat")),
+            s("key:Tab", "Tab moves actual focus to the matching option").check(C::focused("@Dog")),
+        ]].concat());
+    }
+
+    #[test]
+    fn autocomplete_can_leave_the_first_match_unhighlighted_until_navigation() {
+        play(Story::Listbox, [searching("click:Search without automatic highlighting"), vec![
+            s("type:dog", "Filter to one option without automatically highlighting it")
+                .check(C::caret("dog|")).check(C::active(FIELD)).check(C::shows("@Dog")).check(C::hides("@Cat")),
+            s("key:Down", "Keyboard navigation still highlights the first match")
+                .check(C::active("Dog")).check(C::focused("@Find an animal")),
+        ]].concat());
+    }
+
+    #[test]
+    fn pasting_into_the_searchbox_clears_the_highlight_until_an_arrow() {
+        play(Story::Listbox, [searching("click:a search field"), vec![
+            s("type:a", "Type a search prefix and highlight its first result")
+                .check(C::active("Cat")).check(C::caret("a|")),
+            s("paste:n", "Paste a continuation that still matches")
+                .check(C::active(FIELD)).check(C::caret("an|")).check(C::shows("@Kangaroo")).check(C::hides("@Cat")),
+            s("key:Down", "Down starts at the first valid result of the pasted query")
+                .check(C::active("Kangaroo")).check(C::focused("@Find an animal")),
+        ]].concat());
+    }
+
+    #[test]
+    fn autocomplete_clear_button_empties_the_search_and_restores_input_focus() {
+        play(Story::Listbox, [searching("click:a search field"), vec![
+            s("type:dog", "Narrow the list to Dog")
+                .check(C::caret("dog|")).check(C::hides("@Cat")).check(C::aria("button \"Clear search\"")),
+            s("click:@Clear search", "Clear the query using its named button")
+                .check(C::caret("|")).check(C::focused("@Find an animal")).check(C::active(FIELD))
+                .check(C::shows("@Cat")).check(C::hides("@Clear search")),
+        ]].concat());
+    }
+
+    #[test]
+    fn enter_opens_the_highlighted_autocomplete_link_without_moving_input_focus() {
+        play(Story::Listbox, [vec![s("click:#Arg::Links", "Use links for the search results")], searching("click:a search field"), vec![
+            s("type:dog", "Filter to Dog and highlight its link")
+                .check(C::active("Dog")).check(C::href("Dog", DOG_URL)).check(C::opened_exactly("")),
+            s("key:Enter", "Open only that destination and preserve focus on the input")
+                .check(C::opened_exactly(DOG_URL)).check(C::focused("@Find an animal")).check(C::text("#Ids::Value", "Selected: 0")),
+        ]].concat());
     }
 
     fn searching_with_every_animal_selected() -> Vec<Step> {
@@ -2510,7 +3143,8 @@ mod listbox {
         play(Story::Listbox, [
             searching("click:a search field"),
             vec![
-                see("The first option is highlighted").check(C::active("Cat")),
+                see("The searchbox has focus before an option is highlighted").check(C::active(FIELD)),
+                s("key:Down", "Down highlights the first option").check(C::active("Cat")),
                 s("key:Down", "Down").check(C::active("Dog")),
                 s("key:Down", "Down").check(C::active("Kangaroo")),
                 s("key:Up", "Up").check(C::active("Dog")).check(C::focused("@Find an animal")),
@@ -2615,6 +3249,7 @@ mod listbox {
         play(Story::Listbox, [
             searching("click:a search field"),
             vec![
+                s("key:Down", "Move to the first option").check(C::active("Cat")),
                 s("key:Enter", "Enter selects Cat").check(C::text("#Ids::Value", "Selected: 1")).check(C::aria("option \"Cat\" [selected]")),
                 s("key:Down", "Down to Dog"),
                 s("key:Enter", "Enter adds it").check(C::text("#Ids::Value", "Selected: 2")),
@@ -3070,6 +3705,104 @@ mod listbox {
     }
 
     #[test]
+    fn an_option_can_receive_a_keyboard_drop_on_it() {
+        play(Story::Listbox, vec![
+            s("click:drop on options", "Make the destination's options accept drops"),
+            s("click:@Cat", "Focus the source option"),
+            s("key:Enter", "Start a drag and focus the first receiving option")
+                .check(C::active("Drop on Dog")).check(C::text("#Ids::Value", "Drops: 0")),
+            s("key:Enter", "Drop on Dog rather than inserting before it")
+                .check(C::text("#Ids::Value", "Drops: 1")).check(C::text("#Ids::Count", "Dog"))
+                .check(C::announced("Drop complete.")),
+        ]);
+    }
+
+    #[test]
+    fn a_list_accepts_a_keyboard_drop_on_its_root() {
+        play(Story::Listbox, vec![
+            s("click:drop on a list", "Make the destination itself accept drops"),
+            s("click:@Cat", "Focus the source option"),
+            s("key:Enter", "The root drop target gets keyboard focus").check(C::active("Drop on")),
+            s("key:Enter", "Drop on the list as a whole").check(C::text("#Ids::Value", "Drops: 1"))
+                .check(C::text("#Ids::Count", "No action yet")).check(C::announced("Drop complete.")),
+        ]);
+    }
+
+    #[test]
+    fn a_list_accepts_a_root_drop_while_its_first_page_is_loading() {
+        play(Story::Listbox, vec![
+            s("click:drop into a loading list", "Start loading the empty destination")
+                .check(C::aria("option \"Loading more…\"")),
+            s("click:@Cat", "Focus the source option"),
+            s("key:Enter", "The loading indicator does not receive the drag")
+                .check(C::active("Drop on")).check(C::aria("option \"Loading more…\"")),
+            s("key:Enter", "Drop on the list root while it is still loading")
+                .check(C::text("#Ids::Value", "Drops: 1")).check(C::announced("Drop complete."))
+                .check(C::aria("option \"Loading more…\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_drag_held_at_the_bottom_keeps_scrolling_without_pointer_movement() {
+        play(Story::Listbox, vec![
+            s("click:scroll while dragging", "A separate virtualized destination starts at its first options")
+                .check(C::shows("Dog")).check(C::hides("Animal 20")),
+            s("drag-hold:@Cat -> #Ids::Subject @bottom", "Hold the drag at the bottom edge of the destination"),
+            s("wait:0", "The viewport continues through options while the pointer stays still")
+                .check(C::shows("Animal 20")).check(C::hides("Dog")),
+            s("hover:#Ids::Count", "Leave the scrolling edge while remaining in the drag"),
+            s("wait:550", "The viewport stops where it was when the pointer left")
+                .check(C::shows("Animal 20")).check(C::hides("Dog")),
+            s("release", "Releasing outside the destination makes no drop").check(C::text("#Ids::Value", "Drops: 0")),
+        ]);
+    }
+
+    #[test]
+    fn page_keys_move_the_drop_target_in_both_directions() {
+        play(Story::Listbox, vec![
+            s("click:page through insertion targets", "Use pages of two options"),
+            s("click:@Cat", "Focus a source outside the destination"),
+            s("key:Enter", "The drag starts at the root target").check(C::active("Drop on")),
+            s("key:PageDown", "Move one page from the root").check(C::active("Insert between Panda and Snake")),
+            s("key:PageDown", "Move down one more page").check(C::active("Insert between Animal 6 and Animal 7")),
+            s("key:PageDown", "Stop at the end of the list").check(C::active("Insert after Animal 7")),
+            s("key:PageUp", "Move back one page").check(C::active("Insert between Snake and Animal 6")),
+            s("key:PageUp", "Move up another page").check(C::active("Insert between Kangaroo and Panda")),
+            s("key:PageUp", "Reach the first option").check(C::active("Insert between Dog and Kangaroo")),
+            s("key:PageUp", "Reach the root at the start").check(C::active("Drop on")),
+            s("key:Escape", "Cancel the drag").check(C::focused("@Cat")),
+        ]);
+    }
+
+    #[test]
+    fn page_keys_skip_options_that_do_not_accept_drops() {
+        play(Story::Listbox, vec![
+            s("click:page past unavailable options", "Refuse drops on the second and fifth options"),
+            s("click:@Cat", "Focus the source"),
+            s("key:Enter", "The initial target is the first option").check(C::active("Drop on Dog")),
+            s("key:PageDown", "Move one page down").check(C::active("Drop on Panda")),
+            s("key:PageDown", "Skip the fifth option, which refuses the drop").check(C::active("Drop on Animal 7")),
+            s("key:PageUp", "Move one page up").check(C::active("Drop on Snake")),
+            s("key:PageUp", "Skip the second option, which also refuses the drop").check(C::active("Drop on Dog")),
+            s("key:Escape", "Cancel the drag").check(C::focused("@Cat")),
+        ]);
+    }
+
+    #[test]
+    fn page_keys_find_the_nearest_accepting_target_at_unavailable_ends() {
+        play(Story::Listbox, vec![
+            s("click:page past unavailable ends", "Refuse drops on the first and last options"),
+            s("click:@Cat", "Focus the source"),
+            s("key:Enter", "Start at the first option that accepts the drop").check(C::active("Drop on Kangaroo")),
+            s("key:PageDown", "Move one page down").check(C::active("Drop on Snake")),
+            s("key:PageDown", "The last option refuses the drop, so stop just before it").check(C::active("Drop on Animal 6")),
+            s("key:PageUp", "Move one page up").check(C::active("Drop on Panda")),
+            s("key:PageUp", "The first option refuses the drop, so stop just after it").check(C::active("Drop on Kangaroo")),
+            s("key:Escape", "Cancel the drag").check(C::focused("@Cat")),
+        ]);
+    }
+
+    #[test]
     fn a_pointer_drag_on_an_unselected_option_leaves_the_selection_in_place() {
         play(Story::Listbox, vec![
             s("click:reorder", "Enable reordering"),
@@ -3129,6 +3862,44 @@ mod listbox {
             s("key:Left", "Left advances in right-to-left order").check(C::active("Insert between Kangaroo and Panda")),
             s("key:Right", "Right goes backward").check(C::active("Insert between Dog and Kangaroo")),
             s("key:Escape", "Cancel and restore focus").check(C::focused("@Dog")),
+        ]);
+    }
+
+    #[test]
+    fn grid_drags_move_a_full_line_in_either_orientation() {
+        play(Story::Listbox, vec![
+            s("click:none", "Use a list without selection"),
+            s("click:reorder", "Enable drag reordering"),
+            s("click:#Arg::GridLayout", "Lay out two options per row"),
+            s("click:@Cat", "Focus the first option"),
+            s("key:Enter", "Pick it up with the keyboard").check(C::active("Insert between Cat and Dog")),
+            s("key:Down", "Move to the same place on the next row").check(C::active("Insert between Kangaroo and Panda")),
+            s("key:Escape", "Cancel the first drag").check(C::focused("@Cat")),
+            s("click:#Arg::Horizontal", "Lay out two options per column"),
+            s("click:@Cat", "Focus the same option"),
+            s("key:Enter", "Pick it up again").check(C::active("Insert between Cat and Dog")),
+            s("key:Right", "Move to the same place in the next column").check(C::active("Insert between Kangaroo and Panda")),
+            s("key:Escape", "Cancel and restore the source focus").check(C::focused("@Cat")),
+        ]);
+    }
+
+    #[test]
+    fn virtualized_options_keep_their_action_and_their_separate_drag_shortcut() {
+        play(Story::Listbox, vec![
+            s("click:none", "Use options without selection"),
+            s("click:#Arg::Long", "Virtualize the long list"),
+            s("click:#Arg::Actions", "Give each option an action"),
+            s("click:reorder", "Enable reordering as well"),
+            s("click:@Cat", "A pointer click still runs the option's action").check(C::text("#Ids::Count", "Cat")),
+            s("key:Down", "Focus Dog by keyboard").check(C::focused("@Dog")),
+            s("key:Enter", "Enter acts without picking it up")
+                .check(C::text("#Ids::Count", "Dog")).check(C::focused("@Dog")),
+            s("key:alt-Enter", "Alt+Enter starts dragging instead")
+                .check(C::active("Insert between Dog and Kangaroo")).check(C::announced("Started dragging.")),
+            s("key:Down", "Move the target past Kangaroo").check(C::active("Insert between Kangaroo and Panda")),
+            s("key:Enter", "Drop at the new position without another row action")
+                .check(C::position("Dog", 3, 200)).check(C::text("#Ids::Count", "Dog"))
+                .check(C::announced("Drop complete.")),
         ]);
     }
 

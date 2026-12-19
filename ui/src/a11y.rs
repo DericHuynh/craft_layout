@@ -383,6 +383,8 @@ impl CurrentKind {
 pub struct Declared {
     /// Which way it runs (`aria-orientation`).
     pub orientation: Option<Orientation>,
+    /// More than one item can be selected at once (`aria-multiselectable`).
+    pub multiselectable: bool,
     /// Its level in a hierarchy (`aria-level`): a tree item's depth, a
     /// nested list's; a heading's is its role's.
     pub level: Option<usize>,
@@ -461,9 +463,9 @@ impl Sort {
 /// Where an element stands in a tree or a grid, counted from 1, when the
 /// tree cannot count it from its siblings: a tree item's level, a row's
 /// place among all a table's rows and their count (a windowed table shows
-/// a few), a cell's column and the column count, and how a column header
+/// a few), a cell's column and span, the column count, and how a column header
 /// sorts (`aria-level`, `aria-rowindex`, `aria-rowcount`, `aria-colindex`,
-/// `aria-colcount`, `aria-sort`). Each is `None` until declared.
+/// `aria-colcount`, `aria-colspan`, `aria-sort`). Each is `None` until declared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Structure {
     /// Its level in a hierarchy (`aria-level`), over a level declared once.
@@ -476,6 +478,8 @@ pub struct Structure {
     pub col_index: Option<usize>,
     /// How many columns there are.
     pub col_count: Option<usize>,
+    /// How many columns this cell covers, including its starting column.
+    pub col_span: Option<usize>,
     /// How its column sorts the rows.
     pub sort: Option<Sort>,
 }
@@ -497,6 +501,7 @@ impl core::fmt::Display for Structure {
             (None, Some(n)) => parts.push(alloc::format!("{n} columns")),
             _ => {}
         }
+        if let Some(span) = self.col_span { parts.push(alloc::format!("spans {span} columns")); }
         if let Some(s) = self.sort { parts.push(alloc::format!("sorted {}", s.aria())); }
         f.write_str(&parts.join(", "))
     }
@@ -665,6 +670,8 @@ pub struct A11yNode {
     pub structure: Structure,
     /// Its content is loading (`aria-busy`).
     pub busy: bool,
+    /// More than one item can be selected at once (`aria-multiselectable`).
+    pub multiselectable: bool,
     /// The current item of its set (`aria-current="page"`).
     pub current: bool,
     pub current_kind: CurrentKind,
@@ -886,7 +893,7 @@ pub(crate) fn escape(out: &mut String, s: &str) {
 /// `posInSet` with `setSize`, `activeDescendant` (a node id), `multiline`,
 /// `disabled`, `invalid`, `readOnly`, `required`, `busy`, `roleDescription`,
 /// `href` and `scroll`; in a grid or tree, `rowIndex`, `rowCount`,
-/// `colIndex`, `colCount` and `sort`.
+/// `colIndex`, `colCount`, `colSpan` and `sort`.
 pub fn to_json(nodes: &[A11yNode]) -> String {
     let mut out = String::from("[");
     for (i, node) in nodes.iter().enumerate() {
@@ -913,7 +920,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
         out.push_str(&alloc::format!(",\"level\":{level}"));
     }
     let s = node.structure;
-    for (key, v) in [("rowIndex", s.row_index), ("rowCount", s.row_count), ("colIndex", s.col_index), ("colCount", s.col_count)] {
+    for (key, v) in [("rowIndex", s.row_index), ("rowCount", s.row_count), ("colIndex", s.col_index), ("colCount", s.col_count), ("colSpan", s.col_span)] {
         if let Some(v) = v { out.push_str(&alloc::format!(",\"{key}\":{v}")); }
     }
     if let Some(sort) = s.sort {
@@ -995,6 +1002,9 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if node.busy {
         out.push_str(",\"busy\":true");
+    }
+    if node.multiselectable {
+        out.push_str(",\"multiselectable\":true");
     }
     if node.current {
         out.push_str(",\"current\":true,\"currentKind\":");

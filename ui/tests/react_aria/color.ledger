@@ -1,10 +1,10 @@
-color/useColorField.test.js::useColorField > handles defaults	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
-color/useColorField.test.js::useColorField > should return props for colorValue provided	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > handles defaults	ported	gallery/tests/cases/inputs.rs::the_hex_field_exposes_text_and_follows_the_bound_color
+color/useColorField.test.js::useColorField > should return props for colorValue provided	ported	gallery/tests/cases/inputs.rs::the_hex_field_exposes_text_and_follows_the_bound_color
 color/useColorField.test.js::useColorField > should return props for label	ported	tests/kit.rs::a_valid_hex_code_commits_and_closes_an_invalid_one_changes_nothing
-color/useColorField.test.js::useColorField > should return prop for invalid	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
-color/useColorField.test.js::useColorField > should return prop for required	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
-color/useColorField.test.js::useColorField > should return prop for readonly	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
-color/useColorField.test.js::useColorField > should return prop for disabled	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+color/useColorField.test.js::useColorField > should return prop for invalid	ported	gallery/tests/cases/inputs.rs::a_color_field_exposes_required_and_invalid_states
+color/useColorField.test.js::useColorField > should return prop for required	ported	gallery/tests/cases/inputs.rs::a_color_field_exposes_required_and_invalid_states
+color/useColorField.test.js::useColorField > should return prop for readonly	ported	gallery/tests/cases/inputs.rs::a_read_only_color_field_can_be_focused_but_cannot_be_edited
+color/useColorField.test.js::useColorField > should return prop for disabled	ported	gallery/tests/cases/inputs.rs::a_disabled_color_field_is_skipped_by_tab_and_pointer_focus
 color/useColorWheel.test.tsx::useColorWheel > sets input props	ported	gallery/tests/cases/inputs.rs::hue_wheel_exposes_a_degree_slider
 color/useColorWheel.test.tsx::useColorWheel > the slider is focusable	ported	gallery/tests/cases/inputs.rs::hue_wheel_is_a_single_tab_stop_with_a_focus_ring
 color/useColorWheel.test.tsx::useColorWheel > disabled	ported	gallery/tests/cases/inputs.rs::a_disabled_hue_wheel_cannot_take_keyboard_focus_or_change
@@ -34,15 +34,15 @@ rac/ColorField.test.js::ColorField > should support slot	n/a	class names, DOM pr
 rac/ColorField.test.js::ColorField > should support render props	n/a	class names, DOM props, render functions and slots
 rac/ColorField.test.js::ColorField > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/ColorField.test.js::ColorField > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)
-rac/ColorField.test.js::ColorField > should support read-only state	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
-rac/ColorField.test.js::ColorField > should support required state	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > should support read-only state	ported	gallery/tests/cases/inputs.rs::a_read_only_color_field_can_be_focused_but_cannot_be_edited
+rac/ColorField.test.js::ColorField > should support required state	ported	gallery/tests/cases/inputs.rs::a_color_field_exposes_required_and_invalid_states
 rac/ColorField.test.js::ColorField > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
 rac/ColorField.test.js::ColorField > should commit the typed value on Enter	ported	tests/kit.rs::a_valid_hex_code_commits_and_closes_an_invalid_one_changes_nothing
-rac/ColorField.test.js::ColorField > should restore the previous value on Enter if the typed value cannot be parsed	gap	missing: an unparsable code in the hex field is put back to the last valid one (craft_ui keeps the value but leaves the typed text, tests/kit.rs)
+rac/ColorField.test.js::ColorField > should restore the previous value on Enter if the typed value cannot be parsed	ported	gallery/tests/cases/inputs.rs::the_hex_field_rejects_non_hex_edits_and_reverts_an_incomplete_code
 rac/ColorField.test.js::ColorField > should call a user onKeyDown handler exactly once per key press	n/a	DOM key handler plumbing
 rac/ColorField.test.js::ColorField > inherits validationBehavior from Form	n/a	HTML constraint-validation mode inherited from a form
 rac/ColorField.test.js::ColorField > supports validation errors	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
-rac/ColorField.test.js::ColorField > should support the channel prop	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > should support the channel prop	ported	gallery/tests/cases/inputs.rs::editing_the_hue_channel_preserves_the_other_channels
 rac/ColorField.test.js::ColorField > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/ColorPicker.test.js::ColorPicker > renders	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes; the sliders and field following a code typed then tabbed away from (craft_ui commits on Enter)
 rac/ColorSlider.test.js::ColorSlider > should render a slider with default class	n/a	class names, DOM props, render functions and slots
@@ -63,15 +63,15 @@ rac/ColorSwatch.test.js::ColorSwatch > should support DOM props	n/a	class names,
 rac/ColorSwatch.test.js::ColorSwatch > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/ColorSwatch.test.js::ColorSwatch > should support render props	n/a	class names, DOM props, render functions and slots
 rac/ColorSwatch.test.js::ColorSwatch > should support slot	n/a	class names, DOM props, render functions and slots
-rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-label	gap	untested: a color picker named by the app's label instead of 'Pick a color'
+rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-label	ported	gallery/tests/cases/inputs.rs::a_swatch_has_a_perceptual_color_name_in_the_app_language
 rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-labelledby	gap	missing: naming a control by another element (aria-labelledby)
-rac/ColorSwatch.test.js::ColorSwatch > should support custom colorName	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > renders a listbox	gap	missing: the palette as a listbox of options: arrow keys move between swatches, one tab stop, the current one selected
+rac/ColorSwatch.test.js::ColorSwatch > should support custom colorName	ported	gallery/tests/cases/inputs.rs::a_swatch_accepts_an_app_defined_color_name
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > renders a listbox	ported	gallery/tests/cases/inputs.rs::the_swatch_palette_exposes_named_colors_and_selects_by_pointer
 rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom class	n/a	class names, DOM props, render functions and slots
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-label	gap	missing: a palette named by the app
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-labelledby	gap	missing: a palette named by the app
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports defaultValue	gap	untested: the palette marks the current color selected
-rac/ColorSwatchPicker.test.js::ColorSwatchPicker > handles keyboard input	gap	missing: the palette as a listbox of options: arrow keys move between swatches, one tab stop, the current one selected
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-label	ported	gallery/tests/cases/inputs.rs::the_swatch_palette_uses_an_explicit_or_referenced_label
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom aria-labelledby	ported	gallery/tests/cases/inputs.rs::the_swatch_palette_uses_an_explicit_or_referenced_label
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports defaultValue	ported	gallery/tests/cases/inputs.rs::the_swatch_palette_marks_the_bound_color_selected_on_mount
+rac/ColorSwatchPicker.test.js::ColorSwatchPicker > handles keyboard input	ported	gallery/tests/cases/inputs.rs::the_swatch_palette_moves_focus_then_selects_with_enter
 rac/ColorSwatchPicker.test.js::ColorSwatchPicker > item focus events > should report item focus transitions using %s	n/a	React focus callbacks
 rac/ColorSwatchPicker.test.js::ColorSwatchPicker > item focus events > should not report focus changes when a focused item rerenders	n/a	React focus callbacks
 rac/ColorWheel.test.js::ColorWheel > should render a color wheel with default class	n/a	class names, DOM props, render functions and slots

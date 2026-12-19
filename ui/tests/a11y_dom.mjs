@@ -95,7 +95,7 @@ if (docs.parentElement) fail('a removed node stayed');
 // The states beyond the name reach their attributes: a set's places, a
 // composite's active descendant (by element id), a mixed checkbox, a
 // splitter's orientation, a multi-line field, a row's level.
-const box = { id: 900, parent: null, role: 'listbox', name: 'Fruit', x: 0, y: 0, w: 100, h: 60, children: [901, 902], focusable: true, orientation: 'vertical', activeDescendant: 902 };
+const box = { id: 900, parent: null, role: 'listbox', name: 'Fruit', x: 0, y: 0, w: 100, h: 60, children: [901, 902], focusable: true, orientation: 'vertical', activeDescendant: 902, multiselectable: true };
 const opt = (id, n, pos) => ({ id, parent: 900, role: 'option', name: n, x: 0, y: 20 * pos, w: 100, h: 20, children: [], posInSet: pos, setSize: 2 });
 const mixed = { id: 903, parent: null, role: 'checkbox', name: 'All', x: 0, y: 70, w: 20, h: 20, children: [], checked: 'mixed', focusable: true };
 const notes = { id: 904, parent: null, role: 'textbox', name: 'Notes', x: 0, y: 100, w: 100, h: 40, children: [], multiline: true, focusable: true };
@@ -111,6 +111,7 @@ const list = byLabel('Fruit'), pear = byLabel('Pear');
 if (pear.attrs['aria-posinset'] !== '2' || pear.attrs['aria-setsize'] !== '2') fail('an option did not say its place in the set');
 if (!pear.id || list.attrs['aria-activedescendant'] !== pear.id) fail('the listbox did not point at its active option by id');
 if (list.attrs['aria-orientation'] !== 'vertical') fail('orientation did not reach aria-orientation');
+if (list.attrs['aria-multiselectable'] !== 'true') fail('multiple selection did not reach aria-multiselectable');
 const all3 = byLabel('All');
 if (all3.attrs['aria-checked'] !== 'mixed' || (all3.type === 'checkbox' && (!all3.indeterminate || all3.checked))) fail('a mixed checkbox did not read as mixed');
 if (byLabel('Notes').attrs['aria-multiline'] !== 'true') fail('a multi-line field did not say so');

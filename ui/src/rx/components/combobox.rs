@@ -281,11 +281,22 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     // load under way, or (allowed) its empty state.
     let showing = cx.derive(move |cx| cx[open] && !read_only && (allows_empty || !cx[shown].is_empty() || loading.is_some_and(|f| f(cx))));
     let close = move |cx: &mut Ui<'b>| { if cx[open] { cx[open] = false; } cx[active] = None; };
+    let form = super::forms::form_here();
+    let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+    let shows_error = super::forms::shows_now(form, native);
+    let invalid = move |cx: &Ctx<'b>| required && !disabled.holds(cx) && !read_only && shows_error(cx) && cx[chosen].is_empty();
+    let retain_error = (required && native).then(|| cx.input(false));
+    let reported_error = move |cx: &Ctx<'b>| invalid(cx) || retain_error.is_some_and(|slot| cx[slot]);
     let show_text = move |cx: &mut Ui<'b>, name: String| {
         let end = name.len();
         cx[text] = name;
         cx[caret] = end;
         cx[anchor_at] = end;
+    };
+    let revert = move |cx: &mut Ui<'b>| {
+        cx[typed] = false;
+        let name = if V::MANY { String::new() } else { cx[chosen].first().map(|v| words(cx, v)).unwrap_or_default() };
+        show_text(cx, name);
     };
     let commit = move |cx: &mut Ui<'b>, at: usize| {
         let Some(item) = cx[items].get(at).cloned() else { return; };
@@ -301,6 +312,9 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             (action.run)(cx, &item);
             return;
         }
+        // The corrected choice is valid immediately. Keep the native form's
+        // error message available until focus leaves the field.
+        if let Some(retain_error) = retain_error && invalid(cx) { cx[retain_error] = true; }
         if V::MANY { cx[value].pick(item); return; }
         close(cx);
         let name = words(cx, &item);
@@ -317,26 +331,18 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         if !V::MANY && let Some(at) = exact { return commit(cx, at); }
         if query.is_empty() { cx[typed] = false; return; }
         match unmatched {
-            Unmatched::Revert => {
-                cx[typed] = false;
-                let back = if V::MANY { String::new() } else { cx[chosen].first().map(|v| words(cx, v)).unwrap_or_default() };
-                show_text(cx, back);
-            }
+            Unmatched::Revert => revert(cx),
             Unmatched::Keep => {}
             Unmatched::Create => { cx[typed] = false; if let Some(f) = on_create { f(cx, query) } }
         }
     };
 
     let name_text = accessibility_label.unwrap_or_else(|| placeholder.clone());
-    let form = super::forms::form_here();
-    let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
-    let shows_error = super::forms::shows_now(form, native);
-    let invalid = move |cx: &Ctx<'b>| required && !disabled.holds(cx) && shows_error(cx) && cx[chosen].is_empty();
     let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at).leave_up_down()
         .label(name_text.clone()).editable_combobox(showing, list_ref);
     let input = match size { Some(size) => super::Sizes::with_size(input, size), None => input };
     let input = if required {
-        let input = input.required().invalid(invalid).error_text(move |cx| invalid(cx).then(|| crate::strings::KitMessage::ChooseAnOption.into()));
+        let input = input.required().invalid(invalid).error_text(move |cx| reported_error(cx).then(|| crate::strings::KitMessage::ChooseAnOption.into()));
         if native { input.blocking_submit() } else { input }
     } else { input };
     let input = input
@@ -392,6 +398,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             // closed, Escape is left to what is around.
             if cx[open] && event.key == Key::Escape {
                 close(cx);
+                if !is_open && unmatched == Unmatched::Revert { revert(cx); }
                 event.stop_propagation();
                 return;
             }
@@ -421,7 +428,11 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             if let Some(to) = outcome.focus && cx[active] != Some(to) { cx[active] = Some(to); }
             event.stop_propagation();
         })
-        .on(crate::rx::FocusWithin, move |cx, &on| if !on { close(cx); settle(cx); })
+        .on(crate::rx::FocusWithin, move |cx, &on| if !on {
+            close(cx);
+            settle(cx);
+            if let Some(retain_error) = retain_error { cx[retain_error] = false; }
+        })
         .child(input)
         .child(div().place(crate::rx::At::overlay(|at| at.right(crate::style::px(4.0)).top(crate::style::relative(0.5)).translate_center_y())).look(&kit::<crate::looks::Select>(&SelectPart::Chevron)).role(Role::Button).cursor_pointer()
             .aria_label(crate::strings::KitMessage::ShowOptions)
@@ -468,7 +479,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         crate::rx::portal(list)
     }));
     if required {
-        shell = shell.child(crate::rx::show(invalid).then(|_| div().role(Role::Text).live().text_sm()
+        shell = shell.child(crate::rx::show(reported_error).then(|_| div().role(Role::Text).live().text_sm()
             .text_color(crate::theme::colors().danger).child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()).into()));
     }
     shell

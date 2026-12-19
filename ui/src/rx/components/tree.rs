@@ -536,6 +536,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             expand: Some(cx.alloc(move |cx: &mut Ui<'b>, k: &K| if !cx[open].contains(k) { cx[open].insert(k.clone()); })),
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle.get().is_some_and(|h| h.scroll_by(cx, dy)))),
             orientation: crate::a11y::Orientation::Vertical,
+            line_len: None,
             rtl,
             mac,
             focus_root: true,

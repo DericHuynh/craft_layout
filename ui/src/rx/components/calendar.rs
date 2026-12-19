@@ -20,8 +20,10 @@ pub struct DateRange {
     pub end: Option<Date>,
 }
 
-/// What a [`Calendar`] picks into: one day, or a range of them.
+/// What a [`Calendar`] picks into: one day, a range, or several separate days.
 pub trait DateValue: Clone + PartialEq + 'static {
+    /// More than one day can be selected at once.
+    const MULTIPLE: bool = false;
     /// `day` picked.
     fn pick(&mut self, day: Date);
     /// Whether `day` is picked (a range's ends).
@@ -32,6 +34,8 @@ pub trait DateValue: Clone + PartialEq + 'static {
     fn complete(&self) -> bool;
     /// The day it shows first.
     fn anchor(&self) -> Option<Date>;
+    /// The start of a range awaiting its end.
+    fn pending_start(&self) -> Option<Date> { None }
     /// It written for the region here (a date picker's field), or `None`
     /// while nothing is picked.
     fn written(&self) -> Option<alloc::string::String>;
@@ -47,6 +51,8 @@ impl DateValue for Option<Date> {
 }
 
 impl DateValue for Option<DateRange> {
+    const MULTIPLE: bool = true;
+
     fn pick(&mut self, day: Date) {
         *self = Some(match *self {
             Some(DateRange { start, end: None }) if day >= start => DateRange { start, end: Some(day) },
@@ -57,10 +63,30 @@ impl DateValue for Option<DateRange> {
     fn between(&self, day: Date) -> bool { self.is_some_and(|r| r.end.is_some_and(|end| day > r.start && day < end)) }
     fn complete(&self) -> bool { self.is_some_and(|r| r.end.is_some()) }
     fn anchor(&self) -> Option<Date> { self.map(|r| r.start) }
+    fn pending_start(&self) -> Option<Date> { self.filter(|range| range.end.is_none()).map(|range| range.start) }
     fn written(&self) -> Option<alloc::string::String> {
         let r = (*self)?;
         let start = crate::intl::date(r.start, crate::intl::DateStyle::Medium);
         Some(match r.end { Some(end) => alloc::format!("{start} – {}", crate::intl::date(end, crate::intl::DateStyle::Medium)), None => alloc::format!("{start} –") })
+    }
+}
+
+impl DateValue for Vec<Date> {
+    const MULTIPLE: bool = true;
+
+    fn pick(&mut self, day: Date) {
+        if self.contains(&day) { self.retain(|&selected| selected != day); }
+        else { self.push(day); }
+    }
+    fn picked(&self, day: Date) -> bool { self.contains(&day) }
+    fn between(&self, _: Date) -> bool { false }
+    fn complete(&self) -> bool { !self.is_empty() }
+    fn anchor(&self) -> Option<Date> { self.first().copied() }
+    fn written(&self) -> Option<alloc::string::String> {
+        use crate::intl::{DateStyle, ListKind, date, list};
+        if self.is_empty() { return None; }
+        let names = self.iter().map(|&day| date(day, DateStyle::Medium)).collect::<Vec<_>>();
+        Some(list(&names, ListKind::And))
     }
 }
 
@@ -221,9 +247,11 @@ fn day_range(page: DayPage, spoken: bool) -> crate::rx::Text {
 /// It picks into an `Option<Date>`, or a range into an `Option<DateRange>`:
 /// a first pick starts the range, a second ends it (before the start, it
 /// starts again there), and a pick after a whole range starts a new one.
+/// It also picks into a `Vec<Date>` by toggling separate dates.
 pub struct Calendar<'b, V: DateValue> {
     value: Binding<'b, V>,
     disabled: Option<Box<dyn Fn(Date) -> bool + 'b>>,
+    unavailable_end: Option<Box<dyn Fn(Date, Date) -> bool + 'b>>,
     disabled_with: Option<super::Prop<'b, bool>>,
     error: Option<crate::rx::Text>,
     years: (i32, i32),
@@ -246,9 +274,9 @@ impl<'b, V: DateValue> Styled for Calendar<'b, V> {
 
 impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
-    /// `Option<DateRange>` to pick ranges.
+    /// `Option<DateRange>` to pick ranges, or a `Vec<Date>` to toggle dates independently.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), disabled: None, disabled_with: None, error: None, years: (1900, 2100), on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), today: None, name: None, id: None, style: StyleRefinement::default() }
+        Calendar { value: value.into_binding(), disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), today: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The day weeks start on (else the region's).
     pub fn first_day_of_week(mut self, day: crate::intl::Weekday) -> Self { self.first_weekday = Some(day as u8); self }
@@ -267,6 +295,12 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     pub fn today(mut self, day: Date) -> Self { self.today = Some(day); self }
     /// Days `f` rules out: shown, but not picked.
     pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    /// Disable a proposed end while a range is in progress. The rule takes
+    /// the picked start and the proposed end, in that order.
+    pub fn unavailable_range_end(mut self, unavailable: impl Fn(Date, Date) -> bool + 'b) -> Self {
+        self.unavailable_end = Some(Box::new(unavailable));
+        self
+    }
     /// Disables the whole calendar while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled_with = Some(super::Prop::Rule(Box::new(f))); self }
     /// Marks the selected dates invalid and gives them an accessible error description.
@@ -305,9 +339,13 @@ fn today() -> Date {
 
 #[crate::view]
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
-    let Calendar { value, disabled, disabled_with, error, years, on_select, on_month_change, view, month: opens, visible, first_weekday, duration, today: today_is, name, id, style: _ } = calendar;
+    let Calendar { value, disabled, unavailable_end, disabled_with, error, years, on_select, on_month_change, view, month: opens, visible, first_weekday, duration, today: today_is, name, id, style: _ } = calendar;
     let today = today_is.unwrap_or_else(today);
     let value: Bound<'b, V> = cx.place(value);
+    let unavailable_end = &*cx.alloc(unavailable_end);
+    let blocked_end = move |cx: &Ctx<'b>, day| {
+        cx[value].pending_start().zip(unavailable_end.as_ref()).is_some_and(|(start, off)| off(start, day))
+    };
     let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
     let off: &'b dyn Fn(Date) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: Date| false };
     let disabled = cx.disabled_flag(disabled_with);
@@ -370,7 +408,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let this = cx.this();
     let pick = crate::rx::callback_with(move |cx, day: Date| {
         crate::rx::enter(cx, this, move |cx| {
-            if disabled.holds(cx) || !in_years(day) { return; }
+            if disabled.holds(cx) || !in_years(day) || blocked_end(cx, day) { return; }
             move_day(cx, day);
             if off(day) { return; }
             cx[value].pick(day);
@@ -459,7 +497,9 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         for d in 0..columns {
             let at = w.cx.reader(move |cx| cx[shown_weeks].get(week).and_then(|w| w.get(d)).copied());
             let outside = w.cx.reader(move |cx| *duration.get(cx) == CalendarDuration::Month && at(cx).is_none_or(|x| x.first_of_month() != cx[month]));
-            let blocked = w.cx.reader(move |cx| disabled.holds(cx) || at(cx).is_none_or(|x| !in_years(x)));
+            let blocked = w.cx.reader(move |cx| disabled.holds(cx) || at(cx).is_none_or(|x| {
+                !in_years(x) || cx[value].pending_start().zip(unavailable_end.as_ref()).is_some_and(|(start, off)| off(start, x))
+            }));
             let unavailable = w.cx.reader(move |cx| at(cx).is_some_and(off));
             let picked = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].picked(x)));
             let between = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].between(x)));
@@ -546,6 +586,10 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 _ => return,
             };
             if !in_years(to) { return; }
+            if blocked_end(cx, to) {
+                event.stop_propagation();
+                return;
+            }
             if day_view && matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
                 cx[short_page] = cx[short_page].shift(if to < at { -1 } else { 1 });
             }
@@ -554,6 +598,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         })
         .child(names.style_with(move |cx, s| if *duration.get(cx) == CalendarDuration::Month { s } else { s.hidden() }))
         .child(days);
+    let day_grid = if V::MULTIPLE { day_grid.aria_multiselectable() } else { day_grid };
     // The month view: the year's months, three across.
     let mut months = crate::rx::column().gap_1();
     for r in 0..4u8 {

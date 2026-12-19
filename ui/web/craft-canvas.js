@@ -1176,6 +1176,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
     attr(el, 'aria-orientation', node.orientation);
     attr(el, 'aria-multiline', node.multiline ? 'true' : undefined);
+    attr(el, 'aria-multiselectable', node.multiselectable ? 'true' : undefined);
     attr(el, 'aria-posinset', node.posInSet === undefined ? undefined : String(node.posInSet));
     attr(el, 'aria-setsize', node.setSize === undefined ? undefined : String(node.setSize));
     // A heading's level is its tag; other roles (rows, list items) say it.
@@ -1186,6 +1187,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-rowcount', node.rowCount === undefined ? undefined : String(node.rowCount));
     attr(el, 'aria-colindex', node.colIndex === undefined ? undefined : String(node.colIndex));
     attr(el, 'aria-colcount', node.colCount === undefined ? undefined : String(node.colCount));
+    attr(el, 'aria-colspan', node.colSpan === undefined ? undefined : String(node.colSpan));
     attr(el, 'aria-sort', node.sort);
     // Loading its next page; a drop indicator says what it is.
     attr(el, 'aria-busy', node.busy ? 'true' : undefined);

@@ -324,6 +324,8 @@ pub(crate) struct Wiring<'b, K: 'static> {
     pub scroll_by: Option<&'b dyn Fn(&mut Ui<'b>, f32) -> bool>,
     /// Which way the items run.
     pub orientation: Orientation,
+    /// The number of items in each line of a grid, when there is one.
+    pub line_len: Option<usize>,
     /// Laid out right to left.
     pub rtl: super::components::Flag<'b>,
     /// Modifiers as a Mac takes them.
@@ -414,15 +416,43 @@ fn zone_at(x: f32, y: f32) -> Option<u64> {
 /// The zones in reading order (top to bottom, then left to right): where
 /// Tab takes a keyboard drag.
 fn zones_in_order() -> Vec<u64> {
+    placed_zones().into_iter().filter_map(|(id, root)| root.exposed_to_focus().then_some(id)).collect()
+}
+
+fn placed_zones() -> Vec<(u64, ElementRef)> {
     let all: Vec<Entry> = ZONES.with(|z| z.borrow().clone());
-    let mut placed: Vec<(f32, f32, u64)> = all.iter().filter_map(|e| {
+    let mut placed: Vec<_> = all.iter().filter_map(|e| {
         let root = e.root.get()?;
-        if !root.exposed_to_focus() { return None; }
         let bounds = root.bounds();
-        Some((bounds.y, bounds.x, e.id))
+        Some(((bounds.y, bounds.x, e.id), root))
     }).collect();
-    placed.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
-    placed.into_iter().map(|p| p.2).collect()
+    placed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+    placed.into_iter().map(|((_, _, id), root)| (id, root)).collect()
+}
+
+/// A target can become inert or hidden without unmounting. Once layout and
+/// state settle, advance an active keyboard drag to the next exposed target.
+pub(crate) fn recover_hidden_keyboard_target() -> bool {
+    let Some((source, target)) = SESSION.with(|s| s.borrow().as_ref().filter(|s| s.keyboard)
+        .and_then(|s| s.over.map(|target| (s.source, target)))) else { return false; };
+    let exposed = ZONES.with(|z| z.borrow().iter().find(|entry| entry.id == target).and_then(|entry| entry.root.get()))
+        .is_some_and(|root| root.exposed_to_focus());
+    if exposed { return false; }
+    let order = placed_zones();
+    let after = order.iter().position(|&(id, _)| id == target).map_or(0, |i| i + 1);
+    for &(id, root) in order[after..].iter().chain(&order[..after]) {
+        if id != source && id != target && root.exposed_to_focus() {
+            send(id, Call::Arrive { from: target, forward: true });
+        }
+    }
+    if source != target && order.iter().any(|&(id, root)| id == source && root.exposed_to_focus()) {
+        send(source, Call::Arrive { from: target, forward: true });
+    }
+    if SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.over == Some(target))) {
+        send(source, Call::Finished);
+        send_all(Call::End);
+    }
+    true
 }
 
 /// What a drop coming to a zone carries, as its validity asks.
@@ -487,6 +517,9 @@ pub(crate) struct Zone<'b, K: 'static> {
     press: RefCell<Option<Press<K>>>,
     /// The folder a drag rests on, and the count of rests, for opening it.
     hover: RefCell<(Option<K>, u64)>,
+    /// Last pointer point over the zone while an edge scroll can run.
+    scroll_at: Cell<Option<(f32, f32)>>,
+    scroll_scheduled: Cell<bool>,
     /// Keys the collection had before a drop from elsewhere: those new
     /// after it are selected and focused.
     before: RefCell<Option<BTreeSet<K>>>,
@@ -524,6 +557,8 @@ pub(crate) fn zone<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, cfg: DragAndDr
         this,
         press: RefCell::new(None),
         hover: RefCell::new((None, 0)),
+        scroll_at: Cell::new(None),
+        scroll_scheduled: Cell::new(false),
         before: RefCell::new(None),
         waiting,
         refocus: RefCell::new(None),
@@ -803,18 +838,13 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         match call {
             Call::Over(x, y) => {
                 let Some(inc) = self.incoming() else { return };
-                let t = self.target_at(cx, &inc, *x, *y);
-                self.rest(cx, t.as_ref());
-                let accepts = t.is_some();
-                if cx[self.target] != t { cx[self.target] = t; }
-                // Near an edge, the viewport scrolls on.
-                if accepts && let (Some(scroll), Some(root)) = (self.w.scroll_by, cx[self.root]) {
-                    let b = root.bounds();
-                    let dy = if self.w.orientation == Orientation::Horizontal { dnd::auto_scroll(*x, b.x, b.x + b.width) } else { dnd::auto_scroll(*y, b.y, b.y + b.height) };
-                    if dy != 0.0 { scroll(cx, dy); }
-                }
+                let point = (*x, *y);
+                let accepts = self.track_pointer_target(cx, &inc, point);
+                self.scroll_at.set(accepts.then_some(point));
+                self.schedule_scroll(cx);
             }
             Call::Leave => {
+                self.scroll_at.set(None);
                 self.rest(cx, None);
                 if cx[self.target].is_some() { cx[self.target] = None; }
                 if cx[self.keyboard] { cx[self.keyboard] = false; }
@@ -839,6 +869,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 }
             }
             Call::End => {
+                self.scroll_at.set(None);
                 self.rest(cx, None);
                 if cx[self.target].is_some() { cx[self.target] = None; }
                 if cx[self.keyboard] { cx[self.keyboard] = false; }
@@ -862,6 +893,36 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 }
             }
         }
+    }
+
+    fn track_pointer_target(&'b self, cx: &mut Ui<'b>, inc: &Incoming<K>, (x, y): (f32, f32)) -> bool {
+        let target = self.target_at(cx, inc, x, y);
+        self.rest(cx, target.as_ref());
+        let accepts = target.is_some();
+        if cx[self.target] != target { cx[self.target] = target; }
+        accepts
+    }
+
+    fn scroll_amount(&self, cx: &Ctx<'b>) -> f32 {
+        let Some((x, y)) = self.scroll_at.get() else { return 0.0 };
+        let Some(root) = cx[self.root] else { return 0.0 };
+        let b = root.bounds();
+        if self.w.orientation == Orientation::Horizontal { dnd::auto_scroll(x, b.x, b.x + b.width) }
+        else { dnd::auto_scroll(y, b.y, b.y + b.height) }
+    }
+
+    fn schedule_scroll(&'b self, cx: &mut Ui<'b>) {
+        let Some(scroll) = self.w.scroll_by else { return };
+        if self.scroll_amount(cx) == 0.0 || self.scroll_scheduled.replace(true) { return; }
+        cx.task(crate::tasks::sleep(16.0), move |cx, ()| {
+            self.scroll_scheduled.set(false);
+            let Some(point) = self.scroll_at.get() else { return };
+            let Some(inc) = self.incoming() else { return };
+            let speed = self.scroll_amount(cx);
+            if speed != 0.0 && self.track_pointer_target(cx, &inc, point) && scroll(cx, speed) {
+                self.schedule_scroll(cx);
+            }
+        });
     }
 
     /// A drag resting on `t`: a closed folder opens after a while.
@@ -980,7 +1041,13 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 }
                 let step = self.with_flow(cx, |flow| {
                     let valid = |t: &DropTarget<K>| self.valid(cx, flow, &inc, t);
-                    dnd::drop_key(flow, current.as_ref(), event.key, event.modifiers, self.w.orientation, self.w.rtl.holds(cx), &valid)
+                    let rtl = self.w.rtl.holds(cx);
+                    if let Some(len) = self.w.line_len
+                        && let Some(forward) = dnd::forward_key(&event.key, self.w.orientation, rtl) {
+                        let by_line = dnd::Paged(flow, crate::rx::collection::Paging::Rows(len));
+                        return dnd::page(&by_line, current.as_ref(), forward, &valid).map_or(DropKey::Ignore, DropKey::Target);
+                    }
+                    dnd::drop_key(flow, current.as_ref(), event.key, event.modifiers, self.w.orientation, rtl, &valid)
                 });
                 match step {
                     DropKey::Target(t) => self.aim(cx, Some(t)),

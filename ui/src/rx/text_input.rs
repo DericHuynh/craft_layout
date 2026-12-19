@@ -111,6 +111,9 @@ struct Options<'b> {
     search_field: bool,
     /// An editable combobox: this field is the actual focused ARIA combobox.
     combobox: Option<(super::Derived<'b, bool>, Input<'b, Option<crate::view::ElementRef>>)>,
+    /// A searchbox linked to a separate collection of suggestions.
+    search_list: Option<Input<'b, Option<crate::view::ElementRef>>>,
+    on_paste: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     spin: Option<(f32, Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>)>,
     accept: Option<Box<dyn Fn(&str) -> bool + 'b>>,
     /// A search field's clear (Escape, or its clear button), besides
@@ -153,6 +156,11 @@ impl<'b> TextInput<'b> {
     /// it), and so does its clear button, shown while it has text, which
     /// Tab passes over and which gives focus back to the field.
     pub fn search(mut self) -> Self { self.options.input_kind = crate::editing::InputKind::Search; self.options.search_field = true; self }
+    pub(crate) fn searching_list(mut self, list: Input<'b, Option<crate::view::ElementRef>>, on_paste: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        self.options.search_list = Some(list);
+        self.options.on_paste = Some(Box::new(on_paste));
+        self.search().autocorrect(false).spellcheck(false).enter_action(crate::editing::EnterAction::Go)
+    }
     /// What a search field's clear also does (Escape, or its clear
     /// button), after emptying it.
     pub fn on_clear(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.on_clear = Some(Box::new(f)); self }
@@ -479,17 +487,18 @@ impl<'b> Editor<'b> {
         true
     }
     /// Pasted text that was copied from a field with atoms takes them back.
-    fn paste(&self, cx: &mut Ctx<'b>, pasted: &str) {
+    fn paste(&self, cx: &mut Ctx<'b>, pasted: &str) -> bool {
         let copied = COPIED.with(|c| c.borrow().clone()).filter(|(text, _)| text == pasted && self.atoms.is_some());
-        if !self.insert(cx, pasted) { return; }
-        let (Some((_, ranges)), Some(atoms)) = (copied, self.atoms) else { return };
-        if !self.editable(cx) || ranges.is_empty() { return; }
-        let Some(at) = self.latest(cx).1.checked_sub(pasted.len()) else { return; };
+        if !self.insert(cx, pasted) { return false; }
+        let (Some((_, ranges)), Some(atoms)) = (copied, self.atoms) else { return true };
+        if !self.editable(cx) || ranges.is_empty() { return true; }
+        let Some(at) = self.latest(cx).1.checked_sub(pasted.len()) else { return true; };
         let mut all = cx[atoms].clone();
         all.retain(|&(a, b)| !ranges.iter().any(|&(x, y)| a < y + at && x + at < b));
         all.extend(ranges.iter().map(|&(a, b)| (a + at, b + at)));
         all.sort_unstable();
         cx[atoms] = all;
+        true
     }
     /// A copy or cut of `from..to`: its atoms, kept for a paste.
     fn remember(&self, cx: &Ctx<'b>, (from, to): (usize, usize)) {
@@ -803,6 +812,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let leave_home_end = options.leave_home_end;
     let search = !plain && options.search_field;
     let on_clear: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_clear.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let on_paste: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_paste.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // What the platform's keyboard is told: text gets the platform's help
     // (corrections, capitals, spelling), code and other kinds none.
     let keyboard = {
@@ -870,7 +880,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::Copy | OwnedOp::Cut if off.holds(cx) => HostOut::Text(None),
             OwnedOp::Copy => { ed.remember(cx, ed.range(cx)); HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())) }
             OwnedOp::Cut => HostOut::Text(Some(ed.cut(cx)).filter(|t| !t.is_empty())),
-            OwnedOp::Paste(t) => { ed.paste(cx, t); HostOut::Done }
+            OwnedOp::Paste(t) => { if ed.paste(cx, t) && let Some(f) = on_paste { f(cx); } HostOut::Done }
             OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
             OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
@@ -1078,6 +1088,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         root = root.aria_haspopup(crate::a11y::Popup::Listbox)
             .aria_autocomplete(crate::a11y::Autocomplete::List)
             .aria_controls(list).expanded(move |cx| cx[showing]);
+    }
+    if let Some(list) = options.search_list {
+        root = root.aria_autocomplete(crate::a11y::Autocomplete::List).aria_controls(list);
     }
     if let Some((step, range)) = options.spin.take() {
         root.semantics_part().declared.editable_text = true;

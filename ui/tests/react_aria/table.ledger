@@ -44,7 +44,7 @@ rac/Table.test.js::Table > should support select all with Mod+A	ported	gallery/t
 rac/Table.test.js::Table > should support select all with Mod+A (Control) on Windows	ported	gallery/tests/cases/display.rs::ctrl_a_checks_every_row
 rac/Table.test.js::Table > should not select all with Mod+A when selection mode is single	ported	gallery/tests/cases/display.rs::ctrl_a_checks_every_row
 rac/Table.test.js::Table > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/display.rs::escape_can_keep_the_checked_rows
-rac/Table.test.js::Table > should support range selection with shift+click on row checkboxes	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
+rac/Table.test.js::Table > should support range selection with shift+click on row checkboxes	ported	gallery/tests/cases/display.rs::shift_clicking_row_checkboxes_extends_from_the_same_anchor
 rac/Table.test.js::Table > should support range selection with shift+space on row checkboxes	ported	gallery/tests/cases/display.rs::shift_space_checks_a_run
 rac/Table.test.js::Table > should extend checkbox selection when selectedKeys is controlled	n/a	React controlled selection
 rac/Table.test.js::Table > should let Escape close a parent dialog when the selection cannot be emptied	ported	gallery/tests/cases/display.rs::escape_can_close_a_dialog_when_its_table_selection_cannot_be_cleared
@@ -110,16 +110,16 @@ rac/Table.test.js::Table > links > %s [each] > should support links with selecti
 rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	gap	missing: table rows that are links, in every selection mode
 rac/Table.test.js::Table > error state > should throw a warning if the rows are rendered staticly without ids but the cells are rendered dynamically	n/a	React errors about ids
 rac/Table.test.js::Table > error state > should throw an error if two rows share an id	n/a	React errors about ids
-rac/Table.test.js::Table > load more spinner > should render the load more element with the expected attributes	gap	missing: a load-more row exposed to assistive technology
+rac/Table.test.js::Table > load more spinner > should render the load more element with the expected attributes	ported	gallery/tests/cases/display.rs::the_table_exposes_a_spanning_loading_row_and_spinner
 rac/Table.test.js::Table > load more spinner > should still render the sentinel, but not render the spinner if it isnt loading	n/a	intersection sentinel
-rac/Table.test.js::Table > load more spinner > should not focus the load more row when using ArrowDown	gap	missing: a load-more row is skipped by Down, End and PageDown
-rac/Table.test.js::Table > load more spinner > should not focus the load more row when using End	gap	missing: a load-more row is skipped by Down, End and PageDown
-rac/Table.test.js::Table > load more spinner > should not focus the load more row when using PageDown	gap	missing: a load-more row is skipped by Down, End and PageDown
-rac/Table.test.js::Table > load more spinner > should disable the select all checkbox and column focusablity when the table is empty and loading	gap	missing: while an empty table loads, its select-all checkbox is disabled and its columns take no focus
-rac/Table.test.js::Table > load more spinner > should not render no results state and the loader at the same time	gap	missing: a loading row and an empty state are never shown together
-rac/Table.test.js::Table > load more spinner > should not include the loader in the selection when selecting all/deselecting all	gap	missing: the loading row is never part of select-all
+rac/Table.test.js::Table > load more spinner > should not focus the load more row when using ArrowDown	ported	gallery/tests/cases/display.rs::table_navigation_skips_the_loading_row_in_every_direction
+rac/Table.test.js::Table > load more spinner > should not focus the load more row when using End	ported	gallery/tests/cases/display.rs::table_navigation_skips_the_loading_row_in_every_direction
+rac/Table.test.js::Table > load more spinner > should not focus the load more row when using PageDown	ported	gallery/tests/cases/display.rs::table_navigation_skips_the_loading_row_in_every_direction
+rac/Table.test.js::Table > load more spinner > should disable the select all checkbox and column focusablity when the table is empty and loading	ported	gallery/tests/cases/display.rs::an_empty_loading_table_disables_selection_and_waits_to_show_its_empty_message
+rac/Table.test.js::Table > load more spinner > should not render no results state and the loader at the same time	ported	gallery/tests/cases/display.rs::an_empty_loading_table_disables_selection_and_waits_to_show_its_empty_message
+rac/Table.test.js::Table > load more spinner > should not include the loader in the selection when selecting all/deselecting all	ported	gallery/tests/cases/display.rs::selecting_every_table_row_excludes_the_loader
 rac/Table.test.js::Table > load more spinner > should not crash when dragging over the loader	n/a	crash regression
-rac/Table.test.js::Table > async loading > should render the loading element when loading	gap	missing: a loading row exposed to assistive technology while more rows load
+rac/Table.test.js::Table > async loading > should render the loading element when loading	ported	gallery/tests/cases/display.rs::an_asynchronous_page_updates_table_indices_without_numbering_the_loader
 rac/Table.test.js::Table > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/Table.test.js::Table > async loading > should span the sentinel across every column so it can be observed when scrolled horizontally	n/a	intersection sentinel
 rac/Table.test.js::Table > async loading > should properly render the renderEmptyState if table is empty	ported	gallery/tests/cases/display.rs::an_empty_table_says_so
@@ -129,7 +129,7 @@ rac/Table.test.js::Table > async loading > should automatically fire onLoadMore 
 rac/Table.test.js::Table > async loading > accepts a user defined scrollRef	n/a	intersection observer, scroll ref and virtualizer sentinel
 rac/Table.test.js::Table > async loading > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer, scroll ref and virtualizer sentinel
 rac/Table.test.js::Table > async loading > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer, scroll ref and virtualizer sentinel
-rac/Table.test.js::Table > async loading > virtualized > should have the correct row indicies after loading more items	gap	missing: rows loaded later keep correct aria-rowindex
+rac/Table.test.js::Table > async loading > virtualized > should have the correct row indicies after loading more items	ported	gallery/tests/cases/display.rs::an_asynchronous_page_updates_table_indices_without_numbering_the_loader
 rac/Table.test.js::Table > with pointer events > should show checkboxes on long press	gap	missing: a long touch press on a row shows the selection checkboxes
 rac/Table.test.js::Table > contexts > should not propagate the checkbox context from selection into other cells	n/a	React context leakage
 rac/Table.test.js::Table > Suspense > should support React Suspense without transitions	n/a	React Suspense

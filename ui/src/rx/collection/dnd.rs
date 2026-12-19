@@ -371,14 +371,7 @@ pub enum DropKey<K> {
 /// and End go to the first and last; Page Up and Down a page; Enter drops,
 /// Escape cancels, Tab leaves.
 pub fn drop_key<K: Clone + PartialEq>(flow: &dyn Flow<K>, current: Option<&DropTarget<K>>, key: Key, modifiers: Modifiers, orientation: Orientation, rtl: bool, valid: &dyn Fn(&DropTarget<K>) -> bool) -> DropKey<K> {
-    let horizontal = orientation == Orientation::Horizontal;
-    let forward = match key {
-        Key::Down if !horizontal => Some(true),
-        Key::Up if !horizontal => Some(false),
-        Key::Right if horizontal => Some(!rtl),
-        Key::Left if horizontal => Some(rtl),
-        _ => None,
-    };
+    let forward = forward_key(&key, orientation, rtl);
     let moved = match key {
         _ if forward.is_some() => next_valid(flow, current, forward.unwrap_or(true), valid, true),
         Key::Home => next_valid(flow, None, true, valid, false),
@@ -391,6 +384,16 @@ pub fn drop_key<K: Clone + PartialEq>(flow: &dyn Flow<K>, current: Option<&DropT
         _ => return DropKey::Ignore,
     };
     match moved { Some(t) => DropKey::Target(t), None => DropKey::Ignore }
+}
+
+pub(crate) fn forward_key(key: &Key, orientation: Orientation, rtl: bool) -> Option<bool> {
+    match (key, orientation) {
+        (Key::Down, Orientation::Vertical) => Some(true),
+        (Key::Up, Orientation::Vertical) => Some(false),
+        (Key::Right, Orientation::Horizontal) => Some(!rtl),
+        (Key::Left, Orientation::Horizontal) => Some(rtl),
+        _ => None,
+    }
 }
 
 /// How a drop indicator or a target is read (React Aria's

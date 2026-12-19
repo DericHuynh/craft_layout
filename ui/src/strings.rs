@@ -1486,6 +1486,20 @@ pub enum KitMessage {
     #[text("Today, {0}")] TodayDate(String),
     /// A date picker's field while nothing is picked.
     #[text("Pick a date")] PickDate,
+    /// The month of a date.
+    #[text("Month")] DateMonth,
+    /// The day of a date.
+    #[text("Day")] DateDay,
+    /// The year of a date.
+    #[text("Year")] DateYear,
+    /// An empty date field's month.
+    #[text("mm")] DateMonthPlaceholder,
+    /// An empty date field's day.
+    #[text("dd")] DateDayPlaceholder,
+    /// An empty date field's year.
+    #[text("yyyy")] DateYearPlaceholder,
+    /// A required date field's message.
+    #[text("Enter a complete date.")] DateRequired,
     /// A sidebar's trigger, which opens and closes it.
     #[text("Toggle sidebar")] ToggleSidebar,
     /// A table's checkbox that checks every row.
@@ -1521,6 +1535,8 @@ pub enum KitMessage {
     #[text("Opacity")] Opacity,
     /// A color picker's hex code field.
     #[text("Hex code")] HexCode,
+    /// Shown when a required color field has no color.
+    #[text("Enter a color.")] ColorRequired,
     /// A carousel's name, and a slide's.
     #[text("Carousel")] Carousel,
     #[text("Code editor")] CodeEditor,

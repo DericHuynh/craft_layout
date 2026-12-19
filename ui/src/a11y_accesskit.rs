@@ -85,6 +85,7 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if let Some(c) = s.row_count { node.set_row_count(c); }
         if let Some(i) = s.col_index { node.set_column_index(i.saturating_sub(1)); }
         if let Some(c) = s.col_count { node.set_column_count(c); }
+        if let Some(span) = s.col_span { node.set_column_span(span); }
         if let Some(sort) = s.sort {
             node.set_sort_direction(match sort {
                 crate::a11y::Sort::Ascending => accesskit::SortDirection::Ascending,
@@ -138,6 +139,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         }
         if n.busy {
             node.set_busy();
+        }
+        if n.multiselectable {
+            node.set_multiselectable();
         }
         if n.current {
             node.set_aria_current(match n.current_kind {

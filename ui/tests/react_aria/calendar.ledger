@@ -41,7 +41,7 @@ rac/Calendar.test.js::Calendar > selectDate > does not select anything when the 
 rac/Calendar.test.js::Calendar > should not modify selection when trying to select an unavailable date by keyboard	ported	gallery/tests/cases/inputs.rs::unavailable_day_keeps_the_previous_selection
 rac/Calendar.test.js::Calendar > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::repeated_arrow_keys_keep_moving
 rac/Calendar.test.js::Calendar > should not become focused just by setting the focused date	ported	gallery/tests/cases/inputs.rs::changing_the_visible_month_leaves_focus_on_the_external_button
-rac/Calendar.test.js::Calendar > should support multiple selection	gap	missing: a calendar that picks several separate days
+rac/Calendar.test.js::Calendar > should support multiple selection	ported	gallery/tests/cases/inputs.rs::a_calendar_can_toggle_separate_dates_independently
 rac/Calendar.test.js::Calendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
 rac/Calendar.test.js::Calendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
 rac/Calendar.test.js::Calendar > should support week view	ported	gallery/tests/cases/inputs.rs::calendar_shows_one_week
@@ -77,7 +77,7 @@ rac/RangeCalendar.test.tsx::RangeCalendar > should support selected state	ported
 rac/RangeCalendar.test.tsx::RangeCalendar > should support selected range states	ported	gallery/tests/cases/inputs.rs::all_days_of_the_selected_range_are_exposed_until_reset
 rac/RangeCalendar.test.tsx::RangeCalendar > should support controlled selected range states	ported	gallery/tests/cases/inputs.rs::all_days_of_the_selected_range_are_exposed_until_reset
 rac/RangeCalendar.test.tsx::RangeCalendar > should support unavailable state	ported	tests/gk_elements_d.rs::a_disabled_day_cannot_be_chosen
-rac/RangeCalendar.test.tsx::RangeCalendar > should allow changing the unavailable dates based on the anchor date	gap	missing: days ruled out depending on the range's start, once one is picked
+rac/RangeCalendar.test.tsx::RangeCalendar > should allow changing the unavailable dates based on the anchor date	ported	gallery/tests/cases/inputs.rs::a_pending_range_can_disable_ends_relative_to_its_start
 rac/RangeCalendar.test.tsx::RangeCalendar > should support disabled state	ported	gallery/tests/cases/inputs.rs::disabled_single_and_range_calendars_refuse_focus_and_selection
 rac/RangeCalendar.test.tsx::RangeCalendar > should support invalid state	ported	gallery/tests/cases/inputs.rs::invalid_dates_expose_the_error
 rac/RangeCalendar.test.tsx::RangeCalendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back

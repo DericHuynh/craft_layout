@@ -943,6 +943,11 @@ impl<'b> Element<'b> {
     /// Busy while `f` holds (`aria-busy`): its content is loading, as a
     /// list waiting for its next page.
     pub fn aria_busy(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Busy, f) }
+    /// Tells assistive technology that this collection allows more than one selection.
+    pub fn aria_multiselectable(mut self) -> Self {
+        self.semantics_part().declared.multiselectable = true;
+        self
+    }
     /// Which way it runs, for assistive technology (`aria-orientation`): a
     /// slider's track, a separator, a tab list, a toolbar.
     pub fn aria_orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.semantics_part().declared.orientation = Some(orientation); self }

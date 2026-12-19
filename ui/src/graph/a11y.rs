@@ -183,6 +183,7 @@ impl Graph<'_> {
                     scroll: data.scroll().map(|scroll| scroll.offset),
                     structure: declared.structure,
                     busy: semantics.is_some_and(|s| s.busy),
+                    multiselectable: declared.multiselectable,
                     current: semantics.is_some_and(|s| s.current),
                     current_kind: declared.current_kind,
                     role_description: semantics.and_then(|s| s.role_description.as_ref()).map_or("", ElementText::as_str).to_string(),

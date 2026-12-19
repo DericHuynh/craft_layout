@@ -850,6 +850,20 @@ mod drop_zone {
     use super::*;
 
     #[test]
+    fn a_focusable_source_with_dragging_disabled_cannot_start_a_keyboard_drag() {
+        play(Story::DropZone, vec![
+            s("click:#Arg::Drag", "Turn off dragging at the source"),
+            s("click:@Drag this note", "The item still takes focus").check(C::focused("@Drag this note"))
+                .check(C::never_says("Drag this note", "described")),
+            s("key:Enter", "Enter cannot begin a drag").check(C::focused("@Drag this note"))
+                .check(C::text("#Ids::Group", "0")),
+            s("key:Tab", "The target is reached by normal keyboard navigation").check(C::focused("@Drop notes here")),
+            s("key:Enter", "There is no drag to complete").check(C::text("#Ids::Group", "0"))
+                .check(C::text("#Ids::Value", "Nothing dropped")).check(C::text("#Ids::Inner", "Nothing dropped")),
+        ]);
+    }
+
+    #[test]
     fn a_drop_target_can_override_the_operation_or_decline_a_pointer_drag() {
         play(Story::DropZone, vec![
             s("click:Request copy", "The destination requests a copy"),
@@ -985,6 +999,48 @@ mod drop_zone {
                 .check(C::no_aria("button \"Drop notes here\"")).check(C::focused("@Backup target")),
             s("key:Enter", "Complete the drag at the surviving target")
                 .check(C::text("#Ids::Value", "Drag this note")).check(C::text("#Ids::Inner", "Moved")),
+        ]);
+    }
+
+    #[test]
+    fn a_target_hidden_from_assistive_technology_is_skipped_at_drag_start() {
+        play(Story::DropZone, vec![
+            s("click:First target hidden", "Keep one target out of the accessibility tree")
+                .check(C::no_aria("button \"Drop notes here\"")),
+            s("click:@Drag this note", "Focus the source"),
+            s("key:Enter", "Start the drag on the exposed backup target")
+                .check(C::focused("@Backup target")).check(C::text("#Ids::Group", "1")),
+            s("key:Enter", "Drop on the visible target").check(C::text("#Ids::Value", "Drag this note")),
+        ]);
+    }
+
+    #[test]
+    fn hiding_the_focused_drop_target_advances_focus_without_a_key() {
+        play(Story::DropZone, vec![
+            s("click:Hide the backup after starting", "The backup initially appears in the accessibility tree")
+                .check(C::aria("button \"Backup target\"")),
+            s("click:@Drag this note", "Focus the source"),
+            s("key:Enter", "Start the drag").check(C::focused("@Drop notes here")),
+            s("key:Tab", "Move focus to the backup before it becomes hidden").check(C::focused("@Backup target")),
+            s("wait:1700", "The backup becomes inaccessible and focus returns to the first target")
+                .check(C::no_aria("button \"Backup target\"")).check(C::focused("@Drop notes here")),
+            s("key:Tab", "The next stop is now the source").check(C::focused("@Drag this note")),
+            s("key:Escape", "Cancel").check(C::text("#Ids::Inner", "Canceled")),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_drag_navigation_and_cancellation_skip_a_hidden_source() {
+        play(Story::DropZone, vec![
+            s("click:Hide the source after starting", "The source becomes inaccessible once the drag begins"),
+            s("click:@Drag this note", "Focus the source before it is hidden"),
+            s("key:Enter", "Pick up the note and focus the first target")
+                .check(C::focused("@Drop notes here")).check(C::no_aria("option \"Drag this note\"")),
+            s("key:Tab", "Go to the backup target").check(C::focused("@Backup target")),
+            s("key:Tab", "Wrap to the first target and skip the hidden source").check(C::focused("@Drop notes here")),
+            s("key:shift-Tab", "Reverse Tab also skips the hidden source").check(C::focused("@Backup target")),
+            s("key:Escape", "Cancel without restoring focus into the hidden source")
+                .check(C::focused("@Backup target")).check(C::text("#Ids::Inner", "Canceled")),
         ]);
     }
 

@@ -129,6 +129,9 @@ pub enum Check {
     /// the caret is when nothing is selected, `[` and `]` around what is
     /// (`Ask |@ada`, `A[sk @a]da`).
     Caret(&'static str),
+    /// The focused search field requests a Go key and turns off spelling
+    /// and autocorrection for its search terms.
+    SearchKeyboard,
     /// The addresses last opened, joined by spaces.
     Opened(&'static str),
     /// The complete list of addresses opened by the harness's script steps.
@@ -218,11 +221,11 @@ impl Check {
     pub const fn controls(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::Controls(name, role, target) }
     /// Check the exposed target of an aria-labelledby relationship.
     pub const fn labelled_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::LabelledBy(name, role, target) }
+    /// Checks an accessible description's source element.
+    pub const fn described_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::DescribedBy(name, role, target) }
     /// The accessible node named `name` exposes the link destination `url`.
     pub const fn href(name: &'static str, url: &'static str) -> Check { Check::Href(name, url) }
     /// Where the control named `name` stands in a tree or a grid says
-    /// Checks an accessible description's source element.
-    pub const fn described_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::DescribedBy(name, role, target) }
     /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
     pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
     /// The target is hovered (`true`) or not, as its styles see it.
@@ -250,6 +253,8 @@ impl Check {
     /// The focused text field's text with its selection marked (`|` the
     /// caret, `[` `]` a selection).
     pub const fn caret(marked: &'static str) -> Check { Check::Caret(marked) }
+    /// Verify the host editing metadata for a suggestion search field.
+    pub const fn search_keyboard() -> Check { Check::SearchKeyboard }
     /// The addresses last asked to be opened, oldest first, joined by
     /// spaces.
     pub const fn opened(urls: &'static str) -> Check { Check::Opened(urls) }
@@ -443,6 +448,18 @@ impl Check {
                 let n = named(name, |n| n.href.is_some())?;
                 if n.href.as_deref() == Some(url) { Ok(()) } else { Err(alloc::format!("{name:?} exposes {:?} as its link destination", n.href)) }
             }
+            Check::SearchKeyboard => {
+                harness.enter_window();
+                let Some(state) = crate::editing::text_input_state() else { return Err(String::from("no text field has focus")); };
+                if state.input_kind == crate::editing::InputKind::Search
+                    && state.enter_action == Some(crate::editing::EnterAction::Go)
+                    && !state.autocorrect && !state.spellcheck
+                {
+                    Ok(())
+                } else {
+                    Err(alloc::format!("keyboard reports {:?}, {:?}, autocorrect {}, spellcheck {}", state.input_kind, state.enter_action, state.autocorrect, state.spellcheck))
+                }
+            }
             Check::Opened(want) => {
                 harness.enter_window();
                 let all = crate::platform::open_requests();
@@ -497,6 +514,7 @@ impl core::fmt::Display for Check {
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
             Check::Controls(name, role, target) => write!(f, "{name} controls {role} {target}"),
             Check::LabelledBy(name, role, target) => write!(f, "{name} is labelled by {role} {target}"),
+            Check::DescribedBy(name, role, target) => write!(f, "{name} is described by {role} {target}"),
             Check::Href(name, url) => write!(f, "{name} links to {url}"),
             Check::Structure(name, part) => write!(f, "{name} says {part}"),
             Check::State(target, state, on) => {
@@ -511,10 +529,10 @@ impl core::fmt::Display for Check {
             Check::Flagged(id, false) => write!(f, "the accessibility audit does not flag {id}"),
             Check::Described(name, part) => write!(f, "{name} is described as {part:?}"),
             Check::Caret(marked) => write!(f, "the field reads {marked:?}"),
+            Check::SearchKeyboard => write!(f, "the search field requests Go without autocorrection or spellcheck"),
             Check::Opened(urls) => write!(f, "opened {urls:?}"),
             Check::OpenedExactly(urls) => write!(f, "opened exactly {urls:?}"),
             Check::Clipboard(want) => write!(f, "clipboard response is {want:?}"),
-            Check::DescribedBy(name, role, target) => write!(f, "{name} is described by {role} {target}"),
             Check::Marked(name, mark) => write!(f, "{name} is marked {mark}"),
         }
     }
@@ -534,6 +552,7 @@ pub fn facts(n: &crate::a11y::A11yNode) -> Vec<String> {
     }
     if n.role == crate::a11y::Role::Button && let Some(on) = n.checked { out.push(String::from(if on { "pressed" } else { "not pressed" })); }
     if n.controls.is_some() { out.push(String::from("controls")); }
+    if n.multiselectable { out.push(String::from("multiselectable")); }
     if n.labelled_by.is_some() { out.push(String::from("labelled by")); }
     if let Some(a) = n.autocomplete { out.push(alloc::format!("autocomplete {}", a.aria())); }
     if let Some([_, min, max]) = n.value { out.push(alloc::format!("range {min}..{max}")); }

@@ -810,6 +810,9 @@ mod table {
                 s("click:#Arg::CellFocus", "Use cell-only keyboard focus"),
                 s("click:@Before the inventory", "Start outside the table"),
                 s("key:Tab", "The first cell takes focus").check(C::active("Apple")),
+                s("key:a", "Cell-only navigation goes to Apricot's name").check(C::active("Apricot")),
+                s("key:a", "The next matching name is Avocado").check(C::active("Avocado")),
+                s("key:a", "Cell-only navigation wraps to Apple's name").check(C::active("Apple")),
                 s("key:Right", "Move to the inventory column").check(C::active("One box")),
                 s("key:a", "Search moves to Apricot without leaving the column").check(C::active("Two boxes")),
                 s("key:a", "Keep the inventory column on Avocado").check(C::active("Three boxes")),
@@ -841,6 +844,124 @@ mod table {
             s("key:Escape", "Escape reaches and closes the dialog").check(C::hides("@Choose a fruit"))
                 .check(C::focused("@Open the fruit chooser")),
         ]);
+    }
+
+    fn enter_loading_table() -> Vec<Step> {
+        let mut steps = enter_fruit_table("click:Loading more rows");
+        steps.push(see("The loader is an announced row, not a selectable item")
+            .check(C::aria("row \"Loading more…\"")).check(C::aria("rowheader \"Loading more…\""))
+            .check(C::aria("progressbar \"Loading\"")).check(C::structure("Loading more…", "spans 3 columns")));
+        steps
+    }
+
+    #[test]
+    fn the_table_exposes_a_spanning_loading_row_and_spinner() {
+        play(Story::Table, [
+            enter_loading_table(),
+            vec![
+                s("click:@Finish loading", "Stop loading more rows")
+                    .check(C::hides("@Loading more…")).check(C::hides("@Loading"))
+                    .check(C::shows("@Banana row")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn table_navigation_skips_the_loading_row_in_every_direction() {
+        play(Story::Table, [
+            enter_loading_table(),
+            vec![
+                see("The first data row takes focus").check(C::active("Apple row")),
+                s("key:Down", "Move to Apricot").check(C::active("Apricot row")),
+                s("key:Down", "Move to Avocado").check(C::active("Avocado row")),
+                s("key:Down", "Move to Banana").check(C::active("Banana row")),
+                s("key:Down", "Down cannot reach the spinner").check(C::active("Banana row")),
+                s("key:Up", "Up starts from Banana, not the loader").check(C::active("Avocado row")),
+                s("key:Home", "Go back to the first row").check(C::active("Apple row")),
+                s("key:End", "End stops at the last data row").check(C::active("Banana row")),
+                s("key:Up", "Up again goes to the preceding row").check(C::active("Avocado row")),
+                s("key:Home", "Go back to the first row").check(C::active("Apple row")),
+                s("key:PageDown", "Paging down also stops at Banana").check(C::active("Banana row")),
+                s("key:Up", "Up follows the same row order").check(C::active("Avocado row")),
+                s("key:Right", "Enter the name cell").check(C::active("Avocado")),
+                s("key:Up", "Move to the same cell on the preceding row").check(C::active("Apricot")),
+                s("key:PageDown", "Paging a cell reaches the last data cell in that column").check(C::active("Banana")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn an_empty_loading_table_disables_selection_and_waits_to_show_its_empty_message() {
+        play(Story::Table, vec![
+            s("click:Loading more rows", "Show the loader and populated table"),
+            s("click:#Arg::Empty", "Remove all data rows while loading")
+                .check(C::says("Select all rows", "disabled"))
+                .check(C::aria("progressbar \"Loading\"")).check(C::hides("No fruit in stock")),
+            s("click:@Before the inventory", "Start before the empty table"),
+            s("key:Tab", "The table, not one of its headers, takes focus")
+                .check(C::focused("#Ids::Group")).check(C::active("Fruit inventory")),
+            s("key:Down", "Down cannot focus a placeholder or header").check(C::active("Fruit inventory")),
+            s("key:Up", "Up cannot focus a header either").check(C::active("Fruit inventory")),
+            s("click:@Finish loading", "Finish without any data rows")
+                .check(C::hides("@Loading")).check(C::shows("No fruit in stock")),
+        ]);
+    }
+
+    #[test]
+    fn selecting_every_table_row_excludes_the_loader() {
+        play(Story::Table, [
+            enter_loading_table(),
+            vec![
+                s("click:@Select all rows", "Select the data rows")
+                    .check(C::text("#Ids::Count", "4 checked"))
+                    .check(C::selected("Apple row")).check(C::selected("Banana row"))
+                    .check(C::no_aria("row \"Loading more…\" [selected]")),
+                s("click:@Apricot row", "Turn one row's checkbox off while loading")
+                    .check(C::text("#Ids::Count", "3 checked"))
+                    .check(C::checked("Apricot row", false))
+                    .check(C::selected("Avocado row"))
+                    .check(C::no_aria("row \"Loading more…\" [selected]")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn an_asynchronous_page_updates_table_indices_without_numbering_the_loader() {
+        play(Story::Table, vec![
+            s("click:Load a page of fruit after a delay", "An empty table loading its first page")
+                .check(C::aria("progressbar \"Loading\"")).check(C::hides("@Apple row"))
+                ,
+            s("click:@Load fruit", "Start loading the page"),
+            s("wait:1100", "The page replaces the spinner with indexed rows")
+                .check(C::structure("Apple row", "row 2")).check(C::structure("Apricot row", "row 3"))
+                .check(C::structure("Avocado row", "row 4")).check(C::structure("Banana row", "row 5"))
+                .check(C::hides("@Loading")),
+            s("click:@Load another page", "Show the loader after the populated page")
+                .check(C::structure("Apple row", "row 2")).check(C::structure("Apricot row", "row 3"))
+                .check(C::structure("Avocado row", "row 4")).check(C::structure("Banana row", "row 5"))
+                .check(C::aria("progressbar \"Loading\"")),
+        ]);
+    }
+
+    #[test]
+    fn shift_clicking_row_checkboxes_extends_from_the_same_anchor() {
+        play(Story::Table, [
+            enter_fruit_table("click:Loading more rows"),
+            vec![
+                s("click:@Finish loading", "Show the data without a loader"),
+                s("click:@Apple row", "Check Apple using its own checkbox")
+                    .check(C::checked("Apple row", true)).check(C::text("#Ids::Count", "1 checked")),
+                s("shift-click:@Avocado row", "Extend to Avocado's checkbox")
+                    .check(C::checked("Apple row", true)).check(C::checked("Apricot row", true))
+                    .check(C::checked("Avocado row", true)).check(C::checked("Banana row", false))
+                    .check(C::text("#Ids::Count", "3 checked")),
+                s("shift-click:@Apricot row", "Shorten the run to Apricot without changing its anchor")
+                    .check(C::checked("Apple row", true)).check(C::checked("Apricot row", true))
+                    .check(C::checked("Avocado row", false)).check(C::text("#Ids::Count", "2 checked")),
+                s("click:@Avocado row", "A plain click toggles only Avocado")
+                    .check(C::checked("Avocado row", true)).check(C::text("#Ids::Count", "3 checked")),
+            ],
+        ].concat());
     }
 
     /// Check every row
@@ -1094,6 +1215,20 @@ mod table {
             s("key:Left", "Left from the row: the last cell's last control").check(C::focused("@Details for Pro")),
             s("key:Left", "Its first").check(C::focused("@Edit Pro")),
             s("key:Left", "The cell before").check(C::active("$20")),
+        ]);
+    }
+
+    #[test]
+    fn reentering_a_child_focused_cell_restores_its_last_control() {
+        play(Story::Table, vec![
+            s("click:#Arg::Checkboxes", "Show the controls without selection checkboxes"),
+            s("click:#Arg::CellFocus", "Focus moves between cells"),
+            s("click:arrows go in", "A cell hands off focus to one of its controls"),
+            s("click:$20", "Start at Pro's price"),
+            s("key:Right", "Pro's first control takes focus on first entry").check(C::focused("@Edit Pro")),
+            s("key:Right", "Use Pro's second control").check(C::focused("@Details for Pro")),
+            s("key:Down", "Move to the next cell's first control").check(C::focused("@Edit Team")),
+            s("key:Up", "Return to Pro's last focused control").check(C::focused("@Details for Pro")),
         ]);
     }
 
