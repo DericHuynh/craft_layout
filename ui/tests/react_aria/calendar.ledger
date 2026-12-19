@@ -13,8 +13,8 @@ calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should mo
 calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_page_up_and_down
 calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one month with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_shift_page_up_and_down
 calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date to the start/end of the visible range with the home/end keys	ported	gallery/tests/cases/inputs.rs::two_weeks_home_and_end
-calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > the $name should be formatted as $expected when there is only one month visible	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
-calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > should format the visible range for $name	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
+calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > the $name should be formatted as $expected when there is only one month visible	ported	gallery/tests/cases/inputs.rs::a_retail_calendar_announces_all_twelve_single_periods
+calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > should format the visible range for $name	ported	gallery/tests/cases/inputs.rs::retail_calendar_range_announces_months_with_one_or_two_years
 rac/Calendar.test.js::Calendar > should render with default classes	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should render with custom classes	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support DOM props	n/a	class names, DOM props, render functions and slots
@@ -47,8 +47,8 @@ rac/Calendar.test.js::Calendar > should support weeksInMonth prop	n/a	craft_ui a
 rac/Calendar.test.js::Calendar > should support week view	ported	gallery/tests/cases/inputs.rs::calendar_shows_one_week
 rac/Calendar.test.js::Calendar > should support day view	ported	gallery/tests/cases/inputs.rs::calendar_shows_two_days
 rac/Calendar.test.js::Calendar > should handle changing the visible duration	ported	gallery/tests/cases/inputs.rs::changing_duration_keeps_the_current_date
-rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHeading with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
-rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
+rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHeading with a custom calendar	ported	gallery/tests/cases/inputs.rs::the_retail_heading_uses_the_nominal_month_and_selects_the_iso_day
+rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	ported	gallery/tests/cases/inputs.rs::the_retail_month_picker_starts_in_february_and_ends_in_january
 rac/Calendar.test.js::Calendar > supports minValue and maxValue	ported	gallery/tests/cases/inputs.rs::calendar_day_bounds_limit_day_navigation_and_year_options
 rac/Calendar.test.js::Calendar > should render the final supported year once	n/a	year dropdown option-list duplication; craft_ui's year pages end at the last year (tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back)
 rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone

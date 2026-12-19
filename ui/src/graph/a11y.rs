@@ -84,6 +84,14 @@ impl Graph<'_> {
                 if let Some(extra) = self.data(control).and_then(|node| node.extra()) {
                     if extra.live { visible.extend(self.children(control)); }
                     if let Some(semantics) = extra.semantics.as_deref() {
+                        if semantics.role == Some(Role::Row) {
+                            // A dragged row keeps the cells and content it owns.
+                            let mut children = self.children(control);
+                            while let Some(child) = children.pop() {
+                                visible.insert(child);
+                                children.extend(self.children(child));
+                            }
+                        }
                         for source in semantics.label_source.into_iter().chain(semantics.description_source).chain([semantics.details_source]).flatten() {
                             visible.extend(self.path(source.0));
                         }

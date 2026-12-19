@@ -58,7 +58,7 @@ rac/DateRangePicker.test.js::DateRangePicker > should render data- attributes on
 rac/DateRangePicker.test.js::DateRangePicker > supports validation errors	ported	gallery/tests/cases/inputs.rs::an_invalid_date_range_picker_links_the_error_until_both_dates_are_edited
 rac/DateRangePicker.test.js::DateRangePicker > should support close on select = true	ported	tests/kit.rs::a_range_closes_once_whole
 rac/DateRangePicker.test.js::DateRangePicker > should support close on select = false	ported	gallery/tests/cases/inputs.rs::single_and_range_pickers_can_stay_open_after_selection
-rac/DateRangePicker.test.js::DateRangePicker > should set a placeholder time when closing	gap	missing: a date-and-time range picker (time segments beside the dates)
+rac/DateRangePicker.test.js::DateRangePicker > should set a placeholder time when closing	ported	gallery/tests/cases/inputs.rs::a_date_and_time_range_fills_unset_times_when_the_calendar_closes
 rac/DateRangePicker.test.js::DateRangePicker > should disable button and date input when DatePicker is disabled	ported	gallery/tests/cases/inputs.rs::a_disabled_date_range_picker_disables_both_dates_and_its_button
 rac/DateRangePicker.test.js::DateRangePicker > should clear contexts inside popover	n/a	React context isolation
 rac/DateRangePicker.test.js::DateRangePicker > does not crash for locales whose 12-hour time has no day period	n/a	regression guard for a JavaScript Intl formatting quirk (crash), not a behavior

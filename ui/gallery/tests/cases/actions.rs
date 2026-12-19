@@ -892,6 +892,21 @@ mod drop_zone {
     }
 
     #[test]
+    fn a_keyboard_drag_hides_a_refusing_target_until_the_drop_ends() {
+        play(Story::DropZone, vec![
+            s("click:Two available destinations", "Show both drop controls")
+                .check(C::aria("button \"Drop notes here\"")).check(C::aria("button \"Backup target\"")),
+            s("click:Refuse the drop", "The first zone rejects the drag's offered operation"),
+            s("click:@Drag this note", "Focus the source before dragging"),
+            s("key:Enter", "Focus and expose only the willing destination")
+                .check(C::focused("@Backup target")).check(C::no_aria("button \"Drop notes here\""))
+                .check(C::outline("#Ids::DropTarget", false)),
+            s("key:Enter", "Deliver the note and restore the unavailable control")
+                .check(C::text("#Ids::Value", "Drag this note")).check(C::aria("button \"Drop notes here\"")),
+        ]);
+    }
+
+    #[test]
     fn the_target_receives_the_sources_restricted_offer_for_pointer_and_keyboard_drags() {
         play(Story::DropZone, vec![
             s("click:Require a copy-only offer", "Accept only text from a source that offers copy alone"),
@@ -1814,6 +1829,124 @@ mod menu {
             code_says(&["Dir::Rtl"]),
         ].concat());
     }
+}
+
+mod menu_virtualized {
+    use super::*;
+    use craft_ui::a11y::A11yNode;
+    use craft_ui::events::Key;
+    use craft_ui::prelude::{Harness, Role};
+
+    fn window(variant: &str, run: impl Fn(&mut Harness)) {
+        for (size, width, height) in SIZES {
+            craft_ui::trace::section(0, size);
+            let mut app = Harness::rx(width, height, story_page(Story::Menu));
+            app.click(Role::Tab.labeled(variant)).click(Role::Button.labeled("Actions"));
+            assert!(app.accessibility().iter().any(|node| node.role == Role::Menu));
+            run(&mut app);
+        }
+    }
+
+    fn items(app: &Harness) -> Vec<A11yNode> {
+        app.accessibility().into_iter().filter(|node| node.role == Role::MenuItem).collect()
+    }
+
+    #[test]
+    fn virtual_menu_positions_are_one_based() {
+        window("Virtual menu with three items", |app| {
+            let positions = items(app).into_iter().map(|item| item.pos_in_set).collect::<Vec<_>>();
+            assert_eq!(positions, [Some(1), Some(2), Some(3)]);
+        });
+    }
+
+    #[test]
+    fn virtual_menu_rows_report_the_full_set_size() {
+        window("Virtual menu with three items", |app| {
+            let sizes = items(app).into_iter().map(|item| item.size_of_set).collect::<Vec<_>>();
+            assert_eq!(sizes, [Some(3), Some(3), Some(3)]);
+        });
+    }
+
+    #[test]
+    fn virtual_menu_positions_continue_across_sections() {
+        window("Virtual menu with two sections", |app| {
+            let nodes = app.accessibility();
+            let group = |name| nodes.iter().find(|node| node.role == Role::Group && node.name == name).unwrap().id;
+            let first = group("First section");
+            let second = group("Second section");
+            let rows = items(app).into_iter().map(|item| (item.parent, item.pos_in_set, item.size_of_set)).collect::<Vec<_>>();
+            assert_eq!(rows, [(Some(first), Some(1), Some(4)), (Some(first), Some(2), Some(4)),
+                (Some(second), Some(3), Some(4)), (Some(second), Some(4), Some(4))]);
+        });
+        window("Virtual menu with long sections", |app| {
+            assert!(items(app).len() < 50);
+            app.press(Key::End);
+            let last = items(app).into_iter().find(|item| item.name == "Object 50").unwrap();
+            assert_eq!((last.pos_in_set, last.size_of_set, last.focused), (Some(50), Some(50), true));
+            let second = app.accessibility().into_iter().find(|node| node.role == Role::Group && node.name == "Second section").unwrap();
+            assert_eq!(last.parent, Some(second.id));
+            app.press(Key::Home);
+            assert!(app.is_focused(Role::MenuItem.labeled("Object 1")));
+        });
+    }
+
+    #[test]
+    fn a_virtual_menu_mounts_a_window_and_end_reveals_the_last_item() {
+        window("Virtual menu", |app| {
+            let first_rows = items(app);
+            assert!(!first_rows.is_empty() && first_rows.len() < 50);
+            assert_eq!((first_rows[0].pos_in_set, first_rows[0].size_of_set), (Some(1), Some(50)));
+            assert_eq!(first_rows.last().unwrap().pos_in_set, Some(first_rows.len()));
+            app.press(Key::End);
+            let last_rows = items(app);
+            assert!(last_rows.len() < 50);
+            let last = last_rows.last().unwrap();
+            assert_eq!((last.pos_in_set, last.size_of_set, last.focused), (Some(50), Some(50), true));
+            app.press(Key::Enter);
+            assert_eq!(app.text("#Ids::Count"), "Chosen: 50");
+            assert!(!app.accessibility().iter().any(|node| node.role == Role::Menu));
+            assert!(app.is_focused(Role::Button.labeled("Actions")));
+        });
+    }
+
+    #[test]
+    fn a_virtual_named_menu_keeps_pointer_focus_and_isolates_its_surroundings() {
+        use craft_ui::prelude::{Tailwind, TailwindContainer, Text, px};
+        use craft_ui::rx::{self, components::{Button, DropdownMenu}};
+        use craft_ui::script::Script;
+        let trigger = Role::Button.labeled("Open actions");
+        let menu = Role::Menu.labeled("Windowed actions");
+        let outside = Role::Separator.labeled("Outside the menu");
+        for (size, width, height) in SIZES {
+            craft_ui::trace::section(0, size);
+            for tray in [false, true] {
+                let mut app = Harness::rx(width, height, move |_| {
+                    let menu = DropdownMenu::new().trigger(Button::new(Text::untranslated("Open actions")))
+                        .menu(|menu| (1..=50).fold(menu.accessibility_label(Text::untranslated("Windowed actions")).virtualized(32.0, px(100.0)), |menu, index| {
+                            menu.item(Text::data(format!("Action {index}")), |_| {})
+                        }));
+                    let menu = if tray { menu.tray() } else { menu.isolate_accessibility() };
+                    rx::column().items_start().child(menu).child(rx::div().role(Role::Separator)
+                        .aria_label(Text::untranslated("Outside the menu")).w_full().h(px(1.0))).into()
+                });
+                assert!(app.exists(outside));
+                let open = if tray { "tap:@Open actions" } else { "click:@Open actions" };
+                app.play(&Script::new("Open the virtual menu", vec![s(open, "Open from the pointer")])).unwrap();
+                assert!(app.is_focused(menu));
+                assert!(!app.exists(outside));
+                let mounted = items(&app).len();
+                assert!(mounted > 0 && mounted < 50);
+                app.press(Key::End);
+                assert!(app.is_focused(Role::MenuItem.labeled("Action 50")));
+                assert!(!app.exists(outside));
+                app.press(Key::Escape);
+                assert!(!app.exists(menu));
+                assert!(app.exists(outside));
+                assert!(app.is_focused(trigger));
+            }
+        }
+    }
+
 }
 
 mod menu_subdialogs {

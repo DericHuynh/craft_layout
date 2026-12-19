@@ -376,6 +376,9 @@ pub fn first_weekday_in(region: &Language) -> u8 {
     }
 }
 
+/// The Unicode calendar algorithm identifiers used by ICU.
+pub use icu_datetime::preferences::CalendarAlgorithm;
+
 /// What of a date a heading or a picker names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DatePart {
@@ -399,10 +402,16 @@ pub fn date_part(date: Date, part: DatePart) -> String {
 
 /// [`date_part`], for `region`.
 pub fn date_part_in(region: &Language, date: Date, part: DatePart) -> String {
+    date_part_with_calendar(region, date, part, None)
+}
+
+pub(crate) fn date_part_with_calendar(region: &Language, date: Date, part: DatePart,
+    calendar: Option<icu_datetime::preferences::CalendarAlgorithm>) -> String {
     use icu_datetime::DateTimeFormatter;
     use icu_datetime::fieldsets::{E, M, Y, YM};
     let Ok(day) = icu_datetime::input::Date::try_new_iso(date.year, date.month, date.day) else { return alloc::format!("{:04}-{:02}", date.year, date.month) };
-    let prefs = (&region.0).into();
+    let mut prefs = icu_datetime::DateTimeFormatterPreferences::from(&region.0);
+    if let Some(calendar) = calendar { prefs.calendar_algorithm = Some(calendar); }
     let written = match part {
         DatePart::MonthYear => DateTimeFormatter::try_new(prefs, YM::long()).map(|f| f.format(&day).to_string()),
         DatePart::Month { short: false } => DateTimeFormatter::try_new(prefs, M::long()).map(|f| f.format(&day).to_string()),
@@ -434,11 +443,17 @@ pub fn date(date: Date, style: DateStyle) -> String {
 
 /// [`date`], for `region`.
 pub fn date_in(region: &Language, date: Date, style: DateStyle) -> String {
+    date_with_calendar(region, date, style, None)
+}
+
+pub(crate) fn date_with_calendar(region: &Language, date: Date, style: DateStyle,
+    calendar: Option<icu_datetime::preferences::CalendarAlgorithm>) -> String {
     use icu_datetime::DateTimeFormatter;
     use icu_datetime::fieldsets::{YMD, YMDE};
     let plain = || alloc::format!("{:04}-{:02}-{:02}", date.year, date.month, date.day);
     let Ok(day) = icu_datetime::input::Date::try_new_iso(date.year, date.month, date.day) else { return plain() };
-    let prefs = (&region.0).into();
+    let mut prefs = icu_datetime::DateTimeFormatterPreferences::from(&region.0);
+    if let Some(calendar) = calendar { prefs.calendar_algorithm = Some(calendar); }
     // A field set a style, each its own type: only its patterns are linked.
     let written = match style {
         DateStyle::Short => DateTimeFormatter::try_new(prefs, YMD::short()).map(|f| f.format(&day).to_string()),

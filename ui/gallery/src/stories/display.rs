@@ -458,6 +458,8 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 14 => return table_transfer_sample(cx),
                 15 => return table_touch_selection_sample(cx),
                 16 => return table_tree_sample(cx, rtl),
+                17 => return table_invoice_sample(cx, false),
+                18 => return table_invoice_sample(cx, true),
                 _ => return table_keyboard_sample(cx, sample, cells, empty.within()),
             }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
@@ -552,7 +554,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged)
             .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
             .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles)
-            .tab(15, TableSample::TouchSelection).tab(16, TableSample::FileHierarchy).into()),
+            .tab(15, TableSample::TouchSelection).tab(16, TableSample::FileHierarchy).tab(17, TableSample::InvoiceTotals).tab(18, TableSample::GroupedInvoices).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
@@ -645,6 +647,71 @@ enum TableSample {
     #[text("Date modified")] FileDate,
     #[text("Expansion changes: {0}")] ExpansionChanges(usize),
     #[text("Selection changes: {0}")] TreeSelectionChanges(usize),
+    #[text("Move files between folders")] MoveTreeFiles,
+    #[text("Walk nested drop boundaries")] NestedDropBoundaries,
+    #[text("Invoices")] Invoices,
+    #[text("Invoice totals")] InvoiceTotals,
+    #[text("Grouped invoices")] GroupedInvoices,
+    #[text("Title")] InvoiceTitle,
+    #[text("Status")] InvoiceStatus,
+    #[text("Payment Method")] PaymentMethod,
+    #[text("Price")] InvoicePrice,
+}
+
+#[derive(Clone, Copy)]
+struct Invoice {
+    title: &'static str,
+    status: &'static str,
+    method: &'static str,
+    price: &'static str,
+}
+
+fn table_invoice_sample<'b>(cx: &mut rx::Ui<'b>, grouped: bool) -> View<'b> {
+    const TOTAL: u8 = 7;
+    let invoices = cx.keyed::<u8, Invoice>();
+    for (key, (title, status, method, price)) in [
+        ("Website Design", "Paid", "Credit Card", "$1,200"),
+        ("Logo Creation", "Pending", "PayPal", "$350"),
+        ("SEO Optimization", "Overdue", "Bank Transfer", "$800"),
+        ("Social Media Setup", "Paid", "Debit Card", "$450"),
+        ("Content Writing", "Pending", "Credit Card", "$600"),
+        ("App Development", "Paid", "Wire Transfer", "$5,000"),
+        ("Maintenance Plan", "Overdue", "PayPal", "$200"),
+    ].into_iter().enumerate() {
+        cx.insert(invoices, key as u8, Invoice { title, status, method, price });
+    }
+    cx.insert(invoices, TOTAL, Invoice { title: "Total", status: "", method: "", price: if grouped { "Blah" } else { "$8,600" } });
+    if grouped {
+        for (key, title) in [(8, "Overdue"), (9, "Pending"), (10, "Paid")] {
+            cx.insert(invoices, key, Invoice { title, status: "", method: "", price: "" });
+        }
+    }
+    let selected = cx.input(alloc::vec::Vec::<u8>::new());
+    let mut table = Table::new(invoices).id(Ids::Group).label(TableSample::Invoices)
+        .row_label(|_, invoice| Text::data(invoice.title))
+        .column(move |c| c.text(TableSample::InvoiceTitle, |_, invoice| Text::data(invoice.title))
+            .width(px(if grouped { 124.0 } else { 112.0 })).flex(1.0).row_header()
+            .span_columns(move |key| match *key {
+                TOTAL => if grouped { 2 } else { 3 },
+                8.. => 3,
+                _ => 1,
+            }));
+    if !grouped {
+        table = table.column(|c| c.text(TableSample::InvoiceStatus, |_, invoice| Text::data(invoice.status)).width(px(68.0)).wrap());
+    }
+    table = table.column(|c| c.text(TableSample::PaymentMethod, |_, invoice| Text::data(invoice.method)).width(px(92.0)).wrap())
+        .column(|c| c.text(TableSample::InvoicePrice, |_, invoice| Text::data(invoice.price)).width(px(70.0)).align(Align::End))
+        .footer(TableRows::new(|_| alloc::vec![TOTAL]).label(TableSample::InvoiceTotals).bg(colors().muted).font_semibold());
+    if grouped {
+        table = table.selection(selected)
+            .body(TableRows::new(|_| alloc::vec![8, 2, 6]).label(Text::data("Overdue")))
+            .body(TableRows::new(|_| alloc::vec![9, 1, 4]).label(Text::data("Pending")))
+            .body(TableRows::new(|_| alloc::vec![10, 0, 3, 5]).label(Text::data("Paid")));
+    }
+    rx::column().gap_2()
+        .child(Button::new(TableSample::Before).outline().self_start())
+        .child(rx::div().h(px(220.0)).child(table))
+        .into()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -935,8 +1002,10 @@ fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
     for (key, file) in TREE_FILES.into_iter().enumerate() { cx.insert(files, key, file); }
     rx::column().w_full().items_start().gap_2()
         .child(TabBar::new(mode).pill().wrap().w_full().tab(0, TableSample::StartCollapsed)
-            .tab(1, TableSample::DefaultExpansion).tab(2, TableSample::ControlledExpansion))
+            .tab(1, TableSample::DefaultExpansion).tab(2, TableSample::ControlledExpansion)
+            .tab(3, TableSample::MoveTreeFiles).tab(4, TableSample::NestedDropBoundaries))
         .child(dynamic(move |cx| cx[mode], move |cx, mode| {
+            if mode >= 3 { return table_tree_drag_sample(cx, mode == 4, rtl); }
             let applied = cx.input(BTreeSet::from([0usize]));
             let requested = cx.input(BTreeSet::<usize>::new());
             let expansion_changes = cx.input(0usize);
@@ -972,6 +1041,66 @@ fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
                 .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::TreeSelectionChanges(cx[selection_changes]))))
                 .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| Text::data(names(&mut cx[chosen].iter().copied()))))).into()
         })).into()
+}
+
+fn table_tree_drag_sample<'b>(cx: &mut rx::Ui<'b>, nested: bool, rtl: bool) -> rx::View<'b> {
+    use rx::collection::dnd::{DropPosition, DropTarget};
+    const FILES: [TreeFile; 7] = [
+        TreeFile { name: "Documents", kind: "Directory", date: "10/20/2025", parent: None },
+        TreeFile { name: "Project", kind: "Directory", date: "8/2/2025", parent: Some(0) },
+        TreeFile { name: "Weekly Report", kind: "File", date: "7/10/2025", parent: Some(1) },
+        TreeFile { name: "Budget", kind: "File", date: "8/20/2025", parent: Some(1) },
+        TreeFile { name: "Photos", kind: "Directory", date: "2/3/2026", parent: None },
+        TreeFile { name: "Image 1", kind: "File", date: "1/23/2026", parent: Some(4) },
+        TreeFile { name: "Image 2", kind: "File", date: "2/3/2026", parent: Some(4) },
+    ];
+    let files = cx.keyed::<usize, TreeFile>();
+    for (key, file) in FILES.into_iter().enumerate() { cx.insert(files, key, file); }
+    let structure = cx.input(FILES.iter().enumerate().map(|(key, file)| (key, file.parent)).collect::<alloc::vec::Vec<_>>());
+    let drag = rx::drag::DragAndDrop::new().on_move(move |cx, event| {
+        let DropTarget::Item(target, position) = event.target else { return };
+        let next = {
+            let order = &cx[structure];
+            let parents = order.iter().copied().collect::<alloc::collections::BTreeMap<_, _>>();
+            let descendant_of = |mut key, includes: &dyn Fn(usize) -> bool| {
+                while let Some(parent) = parents[&key] {
+                    if includes(parent) { return true; }
+                    key = parent;
+                }
+                false
+            };
+            let dragged = |key| event.keys.contains(&key);
+            let moves = |key| dragged(key) || descendant_of(key, &dragged);
+            if moves(target) { return; }
+            let parent = if position == DropPosition::On { Some(target) } else { parents[&target] };
+            let mut remaining = order.iter().copied().filter(|(key, _)| !moves(*key)).collect::<alloc::vec::Vec<_>>();
+            let at = remaining.iter().position(|(key, _)| *key == target).expect("target was not moved");
+            let insert = if position == DropPosition::Before { at } else {
+                at + 1 + remaining[at + 1..].iter().take_while(|(key, _)| descendant_of(*key, &|key| key == target)).count()
+            };
+            let block = order.iter().copied().filter(|(key, _)| moves(*key)).map(|(key, was)| {
+                (key, if descendant_of(key, &dragged) { was } else { parent })
+            });
+            remaining.splice(insert..insert, block);
+            remaining
+        };
+        cx[structure] = next;
+    });
+    let tree = TableTree::new(1, move |cx| cx[structure].clone())
+        .default_expanded(if nested { alloc::vec![0, 1] } else { alloc::vec![4] });
+    let table = Table::new(files).tree(tree).label(TableSample::FileTree).rtl(rtl)
+        .selection(cx.input(alloc::vec::Vec::<usize>::new()))
+        .row_label(|_, file| Text::data(format!("{} row", file.name)))
+        .column(|c| c.view_with_row(TableSample::DragColumn, |_, _, row| {
+            row.drag_handle(TableSample::DragFile(String::from(FILES[*row.key()].name))).into()
+        }).width(px(48.0)))
+        .column(|c| c.text(TableSample::FileName, |_, file| Text::untranslated(file.name)).row_header().flex(1.0))
+        .column(|c| c.text(TableSample::FileType, |_, file| Text::untranslated(file.kind)).width(px(72.0)))
+        .column(|c| c.text(TableSample::FileDate, |_, file| Text::untranslated(file.date)).width(px(92.0)))
+        .drag_and_drop(drag);
+    rx::column().w_full().items_start().gap_1()
+        .child(Button::new(TableSample::BeforeFileTree).outline())
+        .child(rx::div().w_full().h(px(352.0)).child(table)).into()
 }
 
 fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

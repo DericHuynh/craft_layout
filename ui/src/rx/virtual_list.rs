@@ -103,16 +103,14 @@ pub(crate) struct Window<'b, K: 'static> {
     /// The heights of rows it no longer shows.
     kept: Kept<K>,
     /// Following the page (`follow`): no scroll of its own.
-    follow: Option<Follow>,
+    follow: Option<Follow<'b>>,
 }
 
-/// A list that follows the page: its viewport is the window, its offset
-/// how far the window's top is below the list's (`viewport` holds the
-/// list's bounds in the window).
-struct Follow {
-    /// The list's element: the page around it scrolls to keep the
-    /// reader's place.
+/// A list that follows an enclosing scroller. Without an explicit clip,
+/// the viewport is the window itself.
+struct Follow<'b> {
     el: Cell<Option<El>>,
+    clip: Option<Derived<'b, Bounds>>,
 }
 
 /// The heights of rows a list no longer shows (filtered out), kept until
@@ -170,10 +168,10 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
 
     /// A window following the page (`follow`).
     fn following(cx: &mut Ui<'b>, estimate: f32) -> &'b Self {
-        Self::make(cx, estimate, Some(Follow { el: Cell::new(None) }))
+        Self::make(cx, estimate, Some(Follow { el: Cell::new(None), clip: None }))
     }
 
-    fn make(cx: &mut Ui<'b>, estimate: f32, follow: Option<Follow>) -> &'b Self {
+    fn make(cx: &mut Ui<'b>, estimate: f32, follow: Option<Follow<'b>>) -> &'b Self {
         let mut tree = Measured::new();
         tree.set_estimate(units(estimate));
         let window = Window {
@@ -239,6 +237,11 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
 
     /// The offset and the viewport's height, in units.
     fn view<'c>(&self, cx: &Ctx<'c>) -> (i64, i64) where 'b: 'c {
+        if let Some(clip) = self.follow.as_ref().and_then(|follow| follow.clip) {
+            let clip = cx[clip];
+            let at = clip.y - cx[self.viewport].y;
+            return (if at < 0.0 { -units(-at) } else { units(at) }, units(clip.height));
+        }
         if self.follow.is_some() {
             // The window, from the list's top (negative while the list
             // starts below it).
@@ -254,6 +257,11 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
     fn shown<'c>(&self, cx: &Ctx<'c>) -> (usize, usize) where 'b: 'c {
         let (at, height) = self.view(cx);
         self.read(cx, |t| t.meeting(at - height / 2, at + height + height / 2))
+    }
+
+    fn room(&self, cx: &Ctx<'b>) -> (i64, i64) {
+        let (a, b) = self.shown(cx);
+        self.read(cx, |tree| (tree.top_at(a), tree.total() - tree.top_at(b)))
     }
 
     /// Before the rows change: the row the reader sees and where. A list
@@ -633,14 +641,10 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
 /// The list's scrolling container around `region`: room for the rows
 /// before and after the window, so the content is the whole list's height.
 fn container<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, region: View<'b>) -> KeyedVirtualList<'b, K> {
-    let room = move |cx: &Ctx<'b>| {
-        let (a, b) = window.shown(cx);
-        window.read(cx, |t| (t.top_at(a), t.total() - t.top_at(b)))
-    };
     let container = div().scroll_offset(window.offset).bounds(window.viewport)
-        .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).0)))))
+        .child(div().style_with(move |cx, s| s.h(px(pixels(window.room(cx).0)))))
         .child(region)
-        .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).1)))));
+        .child(div().style_with(move |cx, s| s.h(px(pixels(window.room(cx).1)))));
     KeyedVirtualList { container, offset: window.offset, window }
 }
 
@@ -661,18 +665,14 @@ pub(crate) fn follow<'b, K: Ord + Clone + 'static>(order: Box<dyn Order<'b, K> +
             return mount(cx, parent, anchor);
         }
         let window = Window::following(cx, FOLLOW_ESTIMATE);
-        let room = move |cx: &Ctx<'b>| {
-            let (a, b) = window.shown(cx);
-            window.read(cx, |t| (t.top_at(a), t.total() - t.top_at(b)))
-        };
         // As tall as the tree says, whatever is mounted: while the rows
         // and the room around them change over a round, what follows the
         // list (and the page's scroll range) stays where it is.
         let view: View<'b> = div().bounds(window.viewport)
             .style_with(move |cx, s| s.h(px(pixels(window.read(cx, |t| t.total())))))
-            .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).0)))))
+            .child(div().style_with(move |cx, s| s.h(px(pixels(window.room(cx).0)))))
             .child(region(window, Source::Order(order), row, Some(rekey)))
-            .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).1)))))
+            .child(div().style_with(move |cx, s| s.h(px(pixels(window.room(cx).1)))))
             .into();
         with_insert(Some((parent, anchor)), || mount_view(cx, view, parent));
         if let Some(f) = &window.follow { f.el.set(graph::with(|g| g.prev_sibling(anchor)).flatten()); }
@@ -714,6 +714,21 @@ fn stacks(parent: El) -> bool {
 pub(crate) fn windowed<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, source: Source<'b, K>, estimate: f32, row: RowFn<'b, K>) -> KeyedVirtualList<'b, K> {
     let window = Window::new(cx, estimate);
     container(window, region(window, source, row, None))
+}
+
+/// A window of rows within another element's scroll viewport. Several
+/// blocks can share the viewport and keep their own layout and semantics.
+pub(crate) fn windowed_in<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, viewport: Derived<'b, Bounds>, source: Source<'b, K>, estimate: f32, row: RowFn<'b, K>) -> KeyedVirtualList<'b, K> {
+    let window = Window::make(cx, estimate, Some(Follow { el: Cell::new(None), clip: Some(viewport) }));
+    let node = cx.node_ref();
+    let follow = window.follow.as_ref().unwrap();
+    cx.effect(move |cx| cx[node], move |_, node| follow.el.set(node.map(|node| node.0)));
+    let container = div().node_ref(node).bounds(window.viewport).flex_shrink_0()
+        .style_with(move |cx, s| s.h(px(pixels(window.read(cx, |tree| tree.total())))))
+        .child(div().style_with(move |cx, s| s.h(px(pixels(window.room(cx).0)))))
+        .child(region(window, source, row, None))
+        .child(div().style_with(move |cx, s| s.h(px(pixels(window.room(cx).1)))));
+    KeyedVirtualList { container, offset: window.offset, window }
 }
 
 /// A windowed list over `source`, its rows a template's.
@@ -767,6 +782,8 @@ pub enum Align {
 impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
     /// Its id: `key` under the id scope it mounts in.
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.container = self.container.id(key); self }
+    /// Gives the scroll container its role in a composite widget.
+    pub(crate) fn role(mut self, role: crate::a11y::Role) -> Self { self.container = self.container.role(role); self }
     /// Keeps the last row showing in place instead of the first (a chat
     /// timeline): content growing or arriving above it pushes what is
     /// above up, and a list scrolled to its end stays at its end.
@@ -847,7 +864,12 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
             Align::Start => top,
             Align::End => bottom - height,
             Align::Nearest => if top < at { top } else if bottom > at + height { bottom - height } else { at },
-        }.clamp(0, (end - height).max(0));
+        };
+        if let Some(follow) = self.window.follow.as_ref().filter(|follow| follow.clip.is_some()) {
+            if let Some(el) = follow.el.get() && next != at { scroll_page(el, pixels(next - at)); }
+            return true;
+        }
+        let next = next.clamp(0, (end - height).max(0));
         if next != at { cx[self.window.offset].1 = pixels(next); }
         true
     }

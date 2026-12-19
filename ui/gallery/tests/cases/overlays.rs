@@ -357,6 +357,85 @@ mod dialog {
 
 }
 
+mod dialog_focus_examples {
+    use super::*;
+
+    #[test]
+    fn a_popover_dialog_uses_its_visible_heading_and_restores_focus() {
+        play(Story::Dialog, vec![
+            s("click:@Help popover", "Show the help popover sample"),
+            see("The help button starts closed").check(C::expanded("Get help", false)),
+            s("click:@Get help", "Open the help dialog and move focus into it")
+                .check(C::expanded("Get help", true)).check(C::controls("Get help", "dialog", "Account help"))
+                .check(C::aria("heading \"Account help\"")).check(C::labelled_by("Account help", "heading", "Account help"))
+                .check(C::focused("@Account help")),
+            s("key:Escape", "Closing the dialog restores focus to the help button")
+                .check(C::focused("@Get help")).check(C::expanded("Get help", false)).check(C::no_aria("dialog \"Account help\"")),
+            s("click:@Get help", "Reopen the help dialog"),
+            s("click:@Outside the help popover", "An outside press closes the dialog")
+                .check(C::no_aria("dialog \"Account help\"")).check(C::focused("@Outside the help popover")),
+        ]);
+    }
+
+    fn initially_open_samples() -> [(&'static str, &'static str, &'static str); 3] {
+        [
+            ("click:@Popover already open", "dialog \"Mounted overlay\"", "@Close mounted overlay"),
+            ("click:@Select already open", "listbox \"Overlay trigger\"", "@Cat"),
+            ("click:@Modal already open", "dialog \"Mounted overlay\"", "@Close mounted overlay"),
+        ]
+    }
+
+    #[test]
+    fn each_initially_open_overlay_returns_to_its_trigger_without_previous_focus() {
+        for (sample, overlay, target) in initially_open_samples() {
+            play(Story::Dialog, vec![
+                s(sample, "Select a type of overlay that starts open"),
+                s("click:#Ids::Control", "Mount the open overlay from an unfocusable region")
+                    .check(C::aria(overlay)).check(C::focused(target)),
+                s("key:Escape", "Close the overlay and return focus to its trigger")
+                    .check(C::no_aria(overlay)).check(C::focused("@Overlay trigger")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn each_initially_open_overlay_returns_to_the_previously_focused_control() {
+        for (sample, overlay, target) in initially_open_samples() {
+            play(Story::Dialog, vec![
+                s(sample, "Select a type of overlay that starts open"),
+                s("a11y-focus:@Show open overlay", "Focus the control that mounts the example"),
+                s("key:Enter", "Mount the open overlay with keyboard focus on Show")
+                    .check(C::aria(overlay)).check(C::focused(target)),
+                s("key:Escape", "Close the overlay and return focus where it started")
+                    .check(C::no_aria(overlay)).check(C::focused("@Show open overlay")).check(C::unfocused("@Overlay trigger")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn deleting_a_row_returns_to_its_records_only_with_an_explicit_target() {
+        for (sample, overlay) in [
+            ("click:@Menu row deletion", "menuitem \"Delete row\""),
+            ("click:@Modal row deletion", "dialog \"Confirm deletion\""),
+        ] {
+            for explicit in [false, true] {
+                let mut steps = vec![s(sample, "Select a row with a delete action")];
+                if explicit { steps.push(s("click:@Return to records", "Assign the containing records as the return target")); }
+                steps.extend([
+                    s("click:@Records", "Begin navigation at the records that contain the rows"),
+                    s("key:Tab", "Tab reaches the first row's action").check(C::focused("@Alpha actions")),
+                    s("key:Enter", "Open the row's delete action").check(C::aria(overlay)).check(C::focused("@Delete row")),
+                    s("key:Enter", "Delete the row and close the overlay")
+                        .check(C::no_aria("button \"Alpha actions\"")).check(C::no_aria(overlay))
+                        .check(C::aria("button \"Beta actions\""))
+                        .check(if explicit { C::focused("@Records") } else { C::no_focus() }),
+                ]);
+                play(Story::Dialog, steps);
+            }
+        }
+    }
+}
+
 mod alert_dialog {
     use super::*;
 

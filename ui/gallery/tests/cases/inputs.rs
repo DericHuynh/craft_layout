@@ -1510,6 +1510,101 @@ mod calendar {
     use super::*;
 
     #[test]
+    fn a_retail_calendar_announces_all_twelve_single_periods() {
+        let mut steps = vec![s("click:Retail year 2023", "Open the 2023 retail year")
+            .check(C::aria(r#"grid "February 2023""#))
+            .check(C::aria_tree("- status:\n  - text: February 2023"))];
+        for (month, status) in [
+            ("March 2023", "- status:\n  - text: March 2023"),
+            ("April 2023", "- status:\n  - text: April 2023"),
+            ("May 2023", "- status:\n  - text: May 2023"),
+            ("June 2023", "- status:\n  - text: June 2023"),
+            ("July 2023", "- status:\n  - text: July 2023"),
+            ("August 2023", "- status:\n  - text: August 2023"),
+            ("September 2023", "- status:\n  - text: September 2023"),
+            ("October 2023", "- status:\n  - text: October 2023"),
+            ("November 2023", "- status:\n  - text: November 2023"),
+            ("December 2023", "- status:\n  - text: December 2023"),
+            ("January 2024", "- status:\n  - text: January 2024"),
+        ] {
+            steps.push(s("click:@Next", "Move ahead one fiscal period")
+                .check(C::aria_tree(status)).check(C::announced(month)));
+        }
+        play(Story::Calendar, steps);
+    }
+
+    #[test]
+    fn retail_calendar_range_announces_months_with_one_or_two_years() {
+        play(Story::Calendar, vec![
+            s("click:Retail quarter", "Show three retail periods within 2023")
+                .check(C::aria_tree("- status:\n  - text: August to October 2023"))
+                .check(C::aria(r#"grid "August 2023""#))
+                .check(C::aria(r#"grid "September 2023""#))
+                .check(C::aria(r#"grid "October 2023""#)),
+            s("click:@Next", "Advance three periods into the next Gregorian year")
+                .check(C::aria_tree("- status:\n  - text: November 2023 to January 2024"))
+                .check(C::announced("November 2023 to January 2024"))
+                .check(C::aria(r#"grid "November 2023""#))
+                .check(C::aria(r#"grid "December 2023""#))
+                .check(C::aria(r#"grid "January 2024""#)),
+        ]);
+    }
+
+    #[test]
+    fn the_retail_heading_uses_the_nominal_month_and_selects_the_iso_day() {
+        play(Story::Calendar, vec![
+            s("click:Retail appointment", "Open on the February 3 appointment")
+                .check(C::aria(r#"button "February 2022""#)),
+            s("a11y-focus:@Thursday, February 3, 2022", "The initial keyboard entry is the fifth fiscal day")
+                .check(C::focused("@Thursday, February 3, 2022"))
+                .check(C::text("@Thursday, February 3, 2022", "5")),
+        ]);
+        play(Story::Calendar, vec![
+            s("click:Retail calendar", "The first February period starts in Gregorian January")
+                .check(C::aria(r#"button "February 2022""#))
+                .check(C::text("@Sunday, January 30, 2022", "1")),
+            s("a11y-focus:@Sunday, January 30, 2022", "Enter the grid on its first fiscal day"),
+            s("key:Right", "Move to the second fiscal day"),
+            s("key:Right", "Move to the third fiscal day"),
+            s("key:Right", "Move to the fourth fiscal day"),
+            s("key:Right", "February 3 is the fifth fiscal day")
+                .check(C::focused("@Thursday, February 3, 2022")).check(C::aria(r#"button "February 2022""#))
+                .check(C::text("@Thursday, February 3, 2022", "5")),
+            s("key:Enter", "Commit the ISO civil day").check(C::text("#Ids::Subject", "Picked: Feb 3, 2022")),
+            s("key:PageDown", "The next period starts 28 days after the first one")
+                .check(C::focused("@Thursday, March 3, 2022")).check(C::text("@Thursday, March 3, 2022", "5")),
+            s("key:PageDown", "The third period starts 35 days after the second one")
+                .check(C::focused("@Thursday, April 7, 2022")).check(C::text("@Thursday, April 7, 2022", "5")),
+        ]);
+    }
+
+    #[test]
+    fn the_retail_month_picker_starts_in_february_and_ends_in_january() {
+        play(Story::Calendar, vec![
+            s("click:Retail calendar", "Open the retail calendar at the start of a fiscal year"),
+            s("click:@February 2022", "Open the fiscal months in order")
+                .check(C::selected("Feb"))
+                .check(C::says("Feb", "current true")).check(C::never_says("Jan", "current"))
+                .check(C::aria_tree(r#"- application "Calendar":
+  - button "Feb"
+  - button "Mar"
+  - button "Apr"
+  - button "May"
+  - button "Jun"
+  - button "Jul"
+  - button "Aug"
+  - button "Sep"
+  - button "Oct"
+  - button "Nov"
+  - button "Dec"
+  - button "Jan""#)),
+            s("click:@Jan", "January opens the final period of 2022")
+                .check(C::aria(r#"button "January 2023""#))
+                .check(C::text("@Sunday, January 1, 2023", "1")),
+        ]);
+    }
+
+    #[test]
     fn calendar_exposes_its_label_description_and_structured_details() {
         play(Story::Calendar, vec![
             s("click:Calendar references", "Open the calendar with visible naming and help elements")
@@ -3257,6 +3352,57 @@ mod date_picker {
             s("click:@Monday, September 7, 2026", "Pick the start"),
             s("click:@Friday, September 11, 2026", "Pick the end")
                 .check(C::shows("Sep 7, 2026 – Sep 11, 2026")).check(C::aria("grid \"September 2026\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_date_and_time_range_fills_unset_times_when_the_calendar_closes() {
+        play(Story::DatePicker, vec![
+            s("click:#Arg::DateAndTime", "Show both editable date and time endpoints")
+                .check(C::aria_tree(r#"- group "Trip dates":
+  - group "Start date"
+  - group "Start time":
+    - spinbutton "Hour"
+    - spinbutton "Minute"
+    - spinbutton "Second"
+    - spinbutton "AM or PM"
+  - group "End date"
+  - group "End time":
+    - spinbutton "Hour"
+    - spinbutton "Minute"
+    - spinbutton "Second"
+    - spinbutton "AM or PM""#))
+                .check(C::text("#Ids::Control", "Times: unset – unset")),
+            s("click:#Ids::Subject", "Open January 2023").check(C::aria("grid \"January 2023\"")),
+            s("click:@Friday, January 6, 2023", "Pick January 6 and leave the time draft unset")
+                .check(C::aria("grid \"January 2023\"")),
+            s("click:@Wednesday, January 11, 2023", "Pick January 11 and close with both times set to midnight")
+                .check(C::no_aria("grid \"January 2023\"")).check(C::no_aria("dialog"))
+                .check(C::text("#Ids::Value", "Picked: Jan 6, 2023 – Jan 11, 2023"))
+                .check(C::text("#Ids::Control", "Times: 00:00:00 – 00:00:00"))
+                .check(C::value("Hour", 12.0)).check(C::value("Second", 0.0)),
+            s("click:@Hour", "Enter the start hour segment").check(C::focused("@Hour")),
+            s("key:Up", "The defaulted time remains editable")
+                .check(C::text("#Ids::Control", "Times: 01:00:00 – 00:00:00")),
+        ]);
+    }
+
+    #[test]
+    fn closing_a_date_and_time_range_preserves_an_entered_time() {
+        play(Story::DatePicker, vec![
+            s("click:#Arg::DateAndTime", "Show date and time entry"),
+            s("click:#Arg::CloseOnSelect", "Leave the calendar open after choosing dates"),
+            s("click:@Hour", "Edit the start time before choosing a date"),
+            s("type:093015", "Enter the clock segments").check(C::value("Minute", 30.0)).check(C::value("Second", 15.0)),
+            s("key:p", "Choose PM").check(C::text("#Ids::Control", "Times: 21:30:15 – unset")),
+            s("click:#Ids::Subject", "Open the calendar"),
+            s("click:@Friday, January 6, 2023", "Start on January 6"),
+            s("click:@Wednesday, January 11, 2023", "Select the end while the calendar stays open")
+                .check(C::aria("grid \"January 2023\"")),
+            s("key:Escape", "Close the calendar and fill only the unset end time")
+                .check(C::no_aria("grid \"January 2023\""))
+                .check(C::text("#Ids::Value", "Picked: Jan 6, 2023 – Jan 11, 2023"))
+                .check(C::text("#Ids::Control", "Times: 21:30:15 – 00:00:00")),
         ]);
     }
 
@@ -5754,6 +5900,19 @@ mod grid_list {
                     .check(C::no_aria("button \"Insert between Dog and Kangaroo\"")),
             ],
         ].concat());
+    }
+
+    #[test]
+    fn accessible_drag_exposes_the_chosen_grid_row_and_its_cells() {
+        play(Story::GridList, vec![
+            s("click:Drag with the row", "Show three draggable rows")
+                .check(C::aria_tree("- grid \"Animals\":\n  - row \"Cat\":\n    - gridcell\n  - row \"Dog\":\n    - gridcell\n  - row \"Kangaroo\":\n    - gridcell")),
+            s("a11y-activate:@Dog", "Expose the dragged row and its cells to assistive technology")
+                .check(C::aria_tree("- grid \"Animals\":\n  - row \"Dog\":\n    - gridcell"))
+                .check(C::no_aria("row \"Cat\"")).check(C::no_aria("row \"Kangaroo\"")),
+            s("a11y-activate:@Dog", "Cancel and expose all rows and their cells again")
+                .check(C::aria_tree("- grid \"Animals\":\n  - row \"Cat\":\n    - gridcell\n  - row \"Dog\":\n    - gridcell\n  - row \"Kangaroo\":\n    - gridcell")),
+        ]);
     }
 
     #[test]

@@ -23,6 +23,7 @@ pub struct Popover<'b> {
     dialog: bool,
     /// Its name, over its trigger's words.
     label: Option<crate::rx::Text>,
+    labelled_by: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// Its Dismiss buttons' name, or the element naming them.
     dismiss_label: Option<crate::rx::Text>,
     dismiss_labelled_by: Option<crate::name::NameId>,
@@ -42,7 +43,7 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, isolate_accessibility: false, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, labelled_by: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, isolate_accessibility: false, id: None, style: StyleRefinement::default() } }
     /// It holds a dialog (React Aria's `Popover` with a `Dialog`): a dialog
     /// named by its trigger's words (or [`label`](Self::label)); focus goes
     /// into it as it opens and back to the trigger as it closes; a hidden
@@ -65,6 +66,11 @@ impl<'b> Popover<'b> {
     }
     /// Its name, in place of its trigger's words.
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
+    /// Its dialog is named by the referenced visible heading.
+    pub fn labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.labelled_by = Some(target);
+        self
+    }
     /// Its Dismiss buttons' name (the kit's "Dismiss" by default).
     pub fn dismiss_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dismiss_label = Some(text.into()); self }
     /// Its Dismiss buttons named first by the words of the element with id
@@ -93,7 +99,7 @@ impl Default for Popover<'_> {
 impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = p;
+            let Popover { trigger, content, placement, offset, open, dialog, label, labelled_by, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = p;
             let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
             let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
@@ -131,7 +137,12 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 if dialog {
                     panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
                     if isolate_accessibility { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
-                    panel = match label { Some(l) => panel.aria_label(l.clone()), None => panel.named_by_anchor() };
+                    if let Some(label) = label { panel = panel.aria_label(label.clone()); }
+                    if let Some(target) = labelled_by {
+                        panel = panel.aria_labelled_by_ref(target.within());
+                    } else if label.is_none() {
+                        panel = panel.named_by_anchor();
+                    }
                     panel.overlay_part().restore_callback = restore_callback.clone();
                 }
                 if let Some(content) = content { panel = panel.child(content(cx)); }

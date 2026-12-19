@@ -84,6 +84,7 @@ impl<'b> From<DropZone<'b>> for View<'b> {
             let button = div().role(Role::Button).focusable().node_ref(control).peer(Peer::DropControl)
                 .visually_hidden().pointer_events_none().place(At::overlay(|at| at.left_0().top_0()))
                 .disabled(move |cx| disabled.holds(cx))
+                .inert(move |cx| zone.keyboard_drop_refused(cx))
                 .aria_description_with(move |cx| zone.root_drop_hint(cx))
                 .on(crate::rx::Click, move |cx, event| {
                     if !disabled.holds(cx) { zone.activate_root(cx); }

@@ -394,6 +394,41 @@ fn isolated_menu_demo<'b>(tray: bool) -> rx::View<'b> {
         .child(menu).child(rx::div().role(Role::Separator).aria_label(S::Outside).w_full().h(px(1.0)).bg(colors().border)).into()
 }
 
+#[craft_ui::messages]
+enum VirtualMenuMsg {
+    #[text("Virtual menu")] Long,
+    #[text("Virtual menu with three items")] Short,
+    #[text("Virtual menu with two sections")] Sections,
+    #[text("Virtual menu with long sections")] LongSections,
+    #[text("Actions")] Trigger,
+    #[text("First section")] First,
+    #[text("Second section")] Second,
+    #[text("Object {0}")] Item(usize),
+    #[text("Chosen: {0}")] Chosen(usize),
+}
+
+fn virtual_menu_demo<'b>(cx: &mut rx::Ui<'b>, kind: u8) -> rx::View<'b> {
+    use VirtualMenuMsg as V;
+    let chosen = cx.input(None);
+    let add_items = move |menu: PopupMenu<'b>, indexes: core::ops::RangeInclusive<usize>| {
+        indexes.fold(menu, |menu, index| menu.item(V::Item(index), move |cx| cx[chosen] = Some(index)))
+    };
+    let menu = DropdownMenu::new().trigger(Button::new(V::Trigger).outline()).menu(move |menu| {
+        let height = if kind == 14 { 240.0 } else { 100.0 };
+        let menu = menu.virtualized(32.0, px(height));
+        match kind {
+            13 => add_items(menu, 1..=3),
+            14 => menu.section(V::First, |section| add_items(section, 1..=2))
+                .named_section(V::Second, |section| add_items(section, 3..=4)),
+            15 => menu.section(V::First, |section| add_items(section, 1..=25))
+                .named_section(V::Second, |section| add_items(section, 26..=50)),
+            _ => add_items(menu, 1..=50),
+        }
+    });
+    rx::column().items_start().gap_3().child(menu)
+        .child(rx::text(move |cx| match cx[chosen] { Some(item) => V::Chosen(item).into(), None => Text::from(M::NothingChosen) }).id(Ids::Count)).into()
+}
+
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::Mode;
     let destructive = cx.input(true);
@@ -417,6 +452,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ), cx[searched]);
     let menus = rx::row().gap_3().items_start()
         .child(dynamic(args, move |_, ((destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections, links, contain), searched)| {
+            if searched >= 12 { return rx::view(move |cx| virtual_menu_demo(cx, searched)); }
             if searched >= 10 { return isolated_menu_demo(searched == 11); }
             if searched >= 7 { return rx::view(move |cx| ordinary_menu_dialog_demo(cx, searched)); }
             if searched != 0 { return rx::view(move |cx| searched_menu_demo(cx, searched)); }
@@ -497,6 +533,9 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[searched] >= 12 {
+            return String::from("DropdownMenu::new()\n    .trigger(Button::new(\"Actions\"))\n    .menu(|menu| menu.virtualized(32.0, px(100.0)).item(\"Object 1\", |cx| …))");
+        }
         if cx[searched] >= 10 {
             let presentation = if cx[searched] == 11 { ".tray()" } else { ".isolate_accessibility()" };
             return format!("DropdownMenu::new(){presentation}\n    .trigger(Button::new(\"File operations\"))\n    .menu(|menu| menu.accessibility_label(\"Additional actions\").item(\"Foo\", |_| {{}}))");
@@ -550,7 +589,9 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(3, SearchMenuMsg::Subdialogs).tab(4, SearchMenuMsg::Mixed)
             .tab(5, SearchMenuMsg::AfterButtons).tab(6, SearchMenuMsg::BeforeButtons)
             .tab(7, MenuDialogMsg::Form).tab(8, MenuDialogMsg::Nested).tab(9, MenuDialogMsg::Information)
-            .tab(10, SearchMenuMsg::IsolatedMenu).tab(11, SearchMenuMsg::BottomTray).into()),
+            .tab(10, SearchMenuMsg::IsolatedMenu).tab(11, SearchMenuMsg::BottomTray)
+            .tab(12, VirtualMenuMsg::Long).tab(13, VirtualMenuMsg::Short).tab(14, VirtualMenuMsg::Sections)
+            .tab(15, VirtualMenuMsg::LongSections).into()),
         bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
         bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),

@@ -19,6 +19,17 @@ pub struct Time {
 impl Time {
     /// `hour`:`minute`, when they make a time.
     pub fn new(hour: u8, minute: u8) -> Option<Time> { (hour < 24 && minute < 60).then_some(Time { hour, minute, second: 0 }) }
+
+    pub(super) fn localized(self) -> String {
+        use icu_datetime::{NoCalendarFormatter, fieldsets::T, input};
+        let language = crate::intl::region();
+        if let Ok(locale) = icu_locale_core::Locale::try_from_str(&language.tag())
+            && let Ok(formatter) = NoCalendarFormatter::try_new((&locale).into(), T::hms())
+            && let Ok(time) = input::Time::try_new(self.hour, self.minute, self.second, 0) {
+            return formatter.format(&time).to_string();
+        }
+        alloc::format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
+    }
 }
 
 /// The parts a field shows.
@@ -39,6 +50,20 @@ pub enum HourCycle {
     /// 0 to 23.
     #[default]
     H24,
+}
+
+impl HourCycle {
+    pub(super) fn regional() -> Self {
+        use icu_datetime::{DateTimeFormatterPreferences, NoCalendarFormatter, fieldsets::T, input};
+        let language = crate::intl::region();
+        let Ok(locale) = icu_locale_core::Locale::try_from_str(&language.tag()) else { return Self::default() };
+        let Ok(formatter) = NoCalendarFormatter::try_new((&locale).into(), T::hm()) else { return Self::default() };
+        let mut preferences: DateTimeFormatterPreferences = (&locale).into();
+        preferences.hour_cycle = Some(icu_datetime::preferences::HourCycle::Clock12);
+        let Ok(twelve_hour) = NoCalendarFormatter::try_new(preferences, T::hm()) else { return Self::default() };
+        let afternoon = input::Time::try_new(13, 37, 0, 0).expect("a valid time");
+        if formatter.format(&afternoon).to_string() == twelve_hour.format(&afternoon).to_string() { Self::H12 } else { Self::H24 }
+    }
 }
 
 /// A part of the field.
@@ -116,6 +141,8 @@ fn day_periods(region: &crate::intl::Language) -> Option<([String; 2], bool)> {
     } else { None }
 }
 
+type PickerError<'b> = (&'b dyn Fn(&Ctx<'b>) -> bool, crate::rx::Input<'b, Option<crate::view::ElementRef>>);
+
 /// A time field.
 ///
 /// A time of day typed in parts, after the kit's `TimeField`: the hour,
@@ -133,6 +160,7 @@ pub struct TimeField<'b> {
     read_only: Option<super::Prop<'b, bool>>,
     required: bool,
     error: Option<super::Rule<'b, Option<crate::rx::Text>>>,
+    picker_error: Option<PickerError<'b>>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -146,7 +174,7 @@ impl<'b> TimeField<'b> {
     /// A field over `value`, showing hours and minutes on a 24-hour clock;
     /// empty while `None`.
     pub fn new(value: impl IntoBinding<'b, Option<Time>>) -> Self {
-        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, read_only: None, required: false, error: None, name: None, id: None, style: StyleRefinement::default() }
+        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, read_only: None, required: false, error: None, picker_error: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Read-only while the rule holds: the segments remain navigable.
     pub fn read_only_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
@@ -154,6 +182,10 @@ impl<'b> TimeField<'b> {
     pub fn required(mut self) -> Self { self.required = true; self }
     /// A validation error, read with each segment and displayed under the field.
     pub fn error(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.error = Some(Box::new(f)); self }
+    pub(super) fn picker_error(mut self, invalid: &'b dyn Fn(&Ctx<'b>) -> bool, error: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.picker_error = Some((invalid, error));
+        self
+    }
     /// Whether it shows seconds too (minutes by default).
     pub fn precision(mut self, precision: TimePrecision) -> Self { self.precision = precision; self }
     /// A 12-hour clock with AM and PM, or 24 hours (the default).
@@ -164,12 +196,13 @@ impl<'b> From<TimeField<'b>> for View<'b> {
     fn from(mut field: TimeField<'b>) -> View<'b> {
         let style = core::mem::take(&mut field.style);
         super::restyle(crate::rx::view(move |cx| {
-            let TimeField { value, precision, cycle, disabled, read_only, required, error, name, id, style: _ } = field;
+            let TimeField { value, precision, cycle, disabled, read_only, required, error, picker_error, name, id, style: _ } = field;
             let value: Bound<'b, Option<Time>> = cx.place(value);
             let disabled = cx.disabled_flag(disabled);
             let read_only = cx.flag(read_only);
             let error = cx.alloc(error);
-            let invalid = move |cx: &Ctx<'b>| error.as_ref().is_some_and(|f| f(cx).is_some());
+            let own_invalid = move |cx: &Ctx<'b>| error.as_ref().is_some_and(|f| f(cx).is_some());
+            let invalid = move |cx: &Ctx<'b>| picker_error.is_some_and(|(invalid, _)| invalid(cx)) || own_invalid(cx);
             let description = move |cx: &Ctx<'b>| error.as_ref().and_then(|f| f(cx)).unwrap_or_default();
             let announcement = cx.input(String::new());
             let mut parts = alloc::vec![Part::Hour, Part::Minute];
@@ -203,6 +236,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 // A press outside the parts focuses the first.
                 .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if !disabled.holds(cx) { focus(cx, 0) });
             if let Some(name) = name { root = root.aria_label(name); }
+            if let Some((_, error)) = picker_error { root = root.aria_described_by_ref(error); }
             // What each part does with a character typed into it.
             let mut typers: Vec<&'b dyn Fn(&mut Ctx<'b>, char) -> bool> = Vec::new();
             for (i, &part) in parts.iter().enumerate() {
@@ -248,7 +282,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 cx.effect(current, move |cx, _| if cx[refs[i]].is_some_and(|el| el.is_focused()) {
                     cx[announcement] = spoken(cx).into_words();
                 });
-                let segment = div().px_1().rounded_sm().role(Role::SpinButton).aria_label(name).node_ref(refs[i])
+                let mut segment = div().px_1().rounded_sm().role(Role::SpinButton).aria_label(name).node_ref(refs[i])
                     .focusable().tab_stop(move |cx| !disabled.holds(cx))
                     .state(State::Disabled, move |cx| disabled.holds(cx))
                     .state(State::ReadOnly, move |cx| read_only.holds(cx))
@@ -293,6 +327,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                         (_, Some(v)) => crate::rx::Text::data(alloc::format!("{v:02}")),
                         (_, None) => crate::rx::Text::data("--"),
                     }));
+                if let Some((_, error)) = picker_error { segment = segment.aria_described_by_ref(error); }
                 root = root.child(segment);
             }
             // Typed text goes a character at a time to the part with focus,
@@ -307,7 +342,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             });
             root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| crate::rx::Text::data(cx[announcement].clone()))));
             root.id = id;
-            div().gap_1().child(root).child(crate::rx::show(invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
+            div().gap_1().child(root).child(crate::rx::show(own_invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
         }), style)
     }
 }

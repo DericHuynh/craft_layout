@@ -29,6 +29,7 @@ pub(super) const DIALOG: Spec = Spec {
 
 fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let open = cx.input(false);
+    let (sample, fallback) = (cx.input(0u8), cx.input(0u8));
     let name = cx.input(String::from("Ada"));
     let saved = cx.input(None::<String>);
     let centered = cx.input(false);
@@ -145,10 +146,31 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             rx::div().role(Role::Status).aria_label(M::DialogTopLayerUpdate).aria_top_layer().visually_hidden()
         )))
         .child(said(move |cx| match &cx[saved] { Some(n) => M::SavedName(n.clone()), None => M::NothingChosen }));
-    let canvas = rx::column().child(profile.style_with(move |cx, s| if cx[scroll_demo] { s.hidden() } else { s }))
-        .child(rx::show(move |cx| cx[scroll_demo]).then(|rx::Row { cx, .. }| dialog_stack(cx).into())).into();
-    let code = cx.derive(move |cx| format!("Dialog::new(open).title(\"Profile\"){}\n    .content(|_| TextInput::new(name).label(\"Display name\").into())\n    .footer(|_| row()\n        .child(Button::new(\"Cancel\").ghost())\n        .child(Button::new(\"Save\").primary()).into())", if cx[centered] { ".centered()" } else { "" }));
+    let ordinary = rx::column().child(profile.style_with(move |cx, s| if cx[scroll_demo] { s.hidden() } else { s }))
+        .child(rx::show(move |cx| cx[scroll_demo]).then(|rx::Row { cx, .. }| dialog_stack(cx).into()));
+    let canvas = rx::column()
+        .child(ordinary.style_with(move |cx, style| if cx[sample] == 0 { style } else { style.hidden() }))
+        .child(dynamic(move |cx| (cx[sample], cx[fallback]), |cx, (sample, fallback)| dialog_focus_example(cx, sample, fallback == 1)))
+        .into();
+    let code = cx.derive(move |cx| {
+        match cx[sample] {
+            1 => "Popover::new().dialog().labelled_by_ref(heading)".into(),
+            2 => "Popover::new().dialog().open(open)".into(),
+            3 => "Select::new(value).open(open)".into(),
+            4 => "Dialog::new(open).restore_focus_with(restore)".into(),
+            5 if cx[fallback] == 1 => "DropdownMenu::new().menu(|menu| menu.restore_focus_to(rows))".into(),
+            5 => "DropdownMenu::new().menu(|menu| menu.item(delete, remove_row))".into(),
+            6 if cx[fallback] == 1 => "Dialog::new(open).restore_focus_to(rows)".into(),
+            6 => "Dialog::new(open).content(confirm_deletion)".into(),
+            _ => format!("Dialog::new(open).title(\"Profile\"){}\n    .content(|_| TextInput::new(name).label(\"Display name\").into())\n    .footer(|_| row()\n        .child(Button::new(\"Cancel\").ghost())\n        .child(Button::new(\"Save\").primary()).into())", if cx[centered] { ".centered()" } else { "" }),
+        }
+    });
     Parts { canvas, code, controls: alloc::vec![
+        choice(sample, Arg::Sample, &[
+            DialogCopy::Profile, DialogCopy::HeadingPopover, DialogCopy::OpenPopover, DialogCopy::OpenSelect,
+            DialogCopy::OpenModal, DialogCopy::MenuDelete, DialogCopy::ModalDelete,
+        ]),
+        choice(fallback, Arg::RestoringScope, &[DialogCopy::DefaultReturn, DialogCopy::ReturnToRecords]),
         bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions),
         bool_arg(tab_keys, Arg::TabKeys), bool_arg(nested, Arg::Nested),
         bool_arg(auto_focus, Arg::AutoFocus), bool_arg(focus_title, Arg::FocusTitle), bool_arg(additions, Arg::Removable), bool_arg(restore_with, Arg::Action),
@@ -172,6 +194,106 @@ fn dialog_stack<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .content_element(move |_| rx::column().child(Button::new(M::OpenUpperDialog).on_click(move |cx| cx[upper] = true))))
         .child(Dialog::new(upper).title(M::UpperDialog).id(StackDialog::Upper).centered()
             .content_element(move |_| rx::column().child(Button::new(M::CloseLowerDialog).on_click(move |cx| cx[lower] = false))))
+}
+
+#[messages]
+enum DialogCopy {
+    #[text("Edit profile dialog")] Profile,
+    #[text("Help popover")] HeadingPopover,
+    #[text("Popover already open")] OpenPopover,
+    #[text("Select already open")] OpenSelect,
+    #[text("Modal already open")] OpenModal,
+    #[text("Menu row deletion")] MenuDelete,
+    #[text("Modal row deletion")] ModalDelete,
+    #[text("Default focus return")] DefaultReturn,
+    #[text("Return to records")] ReturnToRecords,
+    #[text("Get help")] GetHelp,
+    #[text("Account help")] AccountHelp,
+    #[text("Contact support for help accessing your account.")] HelpDetail,
+    #[text("Outside the help popover")] OutsideHelp,
+    #[text("Mount open overlay without focus")] MountUnfocused,
+    #[text("Show open overlay")] ShowOverlay,
+    #[text("Overlay trigger")] Trigger,
+    #[text("Mounted overlay")] Overlay,
+    #[text("Close mounted overlay")] CloseOverlay,
+    #[text("Cat")] Cat,
+    #[text("Alpha actions")] Alpha,
+    #[text("Beta actions")] Beta,
+    #[text("Records")] Records,
+    #[text("Confirm deletion")] Confirm,
+    #[text("Delete row")] Delete,
+}
+
+fn dialog_focus_example<'b>(cx: &mut rx::Ui<'b>, sample: u8, fallback: bool) -> rx::View<'b> {
+    match sample {
+        1 => {
+            let heading = cx.node_ref();
+            rx::row().gap_2().items_start()
+                .child(Popover::new().dialog().labelled_by_ref(heading).trigger(Button::new(DialogCopy::GetHelp))
+                    .content_element(move |_| rx::column().gap_2().w(px(220.0))
+                        .child(rx::div().role(Role::Heading(2)).node_ref(heading.within()).font_semibold().child(rx::label(DialogCopy::AccountHelp)))
+                        .child(rx::label(DialogCopy::HelpDetail))))
+                .child(Button::new(DialogCopy::OutsideHelp)).into()
+        }
+        2..=4 => initially_open_overlay(cx, sample),
+        5..=6 => removable_overlay_row(cx, sample == 5, fallback),
+        _ => ().into(),
+    }
+}
+
+fn initially_open_overlay<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
+    let mounted = cx.input(false);
+    rx::column().gap_2().items_start()
+        .child(rx::div().id(Ids::Control).p_2().border_1().on(rx::Click, move |cx, _| cx[mounted] = true)
+            .child(rx::label(DialogCopy::MountUnfocused)))
+        .child(Button::new(DialogCopy::ShowOverlay).on_click(move |cx| cx[mounted] = true))
+        .child(rx::show(move |cx| cx[mounted]).then(move |rx::Row { cx, .. }| {
+            let open = cx.input(true);
+            match sample {
+                2 => Popover::new().open(open).dialog().label(DialogCopy::Overlay).trigger(Button::new(DialogCopy::Trigger))
+                    .content_element(move |_| rx::div().child(Button::new(DialogCopy::CloseOverlay).on_click(move |cx| cx[open] = false))).into(),
+                3 => {
+                    let selected = cx.input(None::<DialogCopy>);
+                    Select::new(selected).items([DialogCopy::Cat]).open(open).accessibility_label(DialogCopy::Trigger).into()
+                }
+                _ => {
+                    use craft_ui::focus::Restore;
+                    let anchor = cx.node_ref();
+                    let fallback = rx::HostCell::new(None);
+                    let trigger = fallback.clone();
+                    cx.effect(move |cx| cx[anchor], move |_, el| fallback.set(el));
+                    rx::column().items_start().child(Button::new(DialogCopy::Trigger).node_ref(anchor).on_click(move |cx| cx[open] = true))
+                        .child(Dialog::new(open).title(DialogCopy::Overlay).content_element(move |_| {
+                            rx::div().child(Button::new(DialogCopy::CloseOverlay).auto_focus().on_click(move |cx| cx[open] = false))
+                        }).restore_focus_with(move |context| {
+                            context.default_target.or_else(|| trigger.peek()).map_or(Restore::Default, Restore::Target)
+                        })).into()
+                }
+            }
+        })).into()
+}
+
+fn removable_overlay_row<'b>(cx: &mut rx::Ui<'b>, menu: bool, fallback: bool) -> rx::View<'b> {
+    let rows = cx.node_ref();
+    let removed = cx.input(false);
+    rx::column().gap_2().items_start().role(Role::Group).aria_label(DialogCopy::Records).focusable().tab_stop(|_| false).node_ref(rows)
+        .child(rx::show(move |cx| !cx[removed]).then(move |rx::Row { cx, .. }| {
+            let open = cx.input(false);
+            if menu {
+                DropdownMenu::new().trigger(Button::new(DialogCopy::Alpha)).menu(move |menu| {
+                    let menu = menu.item(DialogCopy::Delete, move |cx| cx[removed] = true);
+                    if fallback { menu.restore_focus_to(rows.within()) } else { menu }
+                }).into()
+            } else {
+                let dialog = Dialog::new(open).title(DialogCopy::Confirm)
+                    .content_element(move |_| rx::div().child(Button::new(DialogCopy::Delete).auto_focus().on_click(move |cx| cx[removed] = true)));
+                let dialog = if fallback { dialog.restore_focus_to(rows.within()) } else { dialog };
+                rx::column().items_start()
+                    .child(Button::new(DialogCopy::Alpha).on_click(move |cx| cx[open] = true))
+                    .child(dialog).into()
+            }
+        }))
+        .child(Button::new(DialogCopy::Beta)).into()
 }
 
 pub(super) const ALERT_DIALOG: Spec = Spec {

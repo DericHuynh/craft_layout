@@ -31,6 +31,8 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::DateRangeRequired => "Geben Sie einen vollständigen Datumsbereich ein.",
     KitMessage::StartDate => "Startdatum",
     KitMessage::EndDate => "Enddatum",
+    KitMessage::StartTime => "Startzeit",
+    KitMessage::EndTime => "Endzeit",
     KitMessage::OpenCalendar => "Kalender öffnen",
     KitMessage::ToggleSidebar => "Seitenleiste ein-/ausblenden",
     KitMessage::SelectAllRows => "Alle Zeilen auswählen",

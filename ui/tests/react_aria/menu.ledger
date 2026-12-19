@@ -1,7 +1,7 @@
 menu/useMenu.test.tsx::useMenuTrigger > calls an onAction passed directly to useMenuItem	ported	tests/kit.rs::item_click_fires_once_from_rows_without_an_id
-menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-posinset (1-based) for virtualized menu items	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
-menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-setsize for virtualized menu items	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
-menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets global aria-posinset across sections	gap	missing: virtualized menus whose items announce their place in the whole set, across sections
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-posinset (1-based) for virtualized menu items	ported	gallery/tests/cases/actions.rs::virtual_menu_positions_are_one_based
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets correct aria-setsize for virtualized menu items	ported	gallery/tests/cases/actions.rs::virtual_menu_rows_report_the_full_set_size
+menu/useMenu.test.tsx::useMenuItem with isVirtualized > sets global aria-posinset across sections	ported	gallery/tests/cases/actions.rs::virtual_menu_positions_continue_across_sections
 menu/useMenu.test.tsx::useMenuItem with isVirtualized > labels a section group via aria-label when the section has no heading	ported	gallery/tests/cases/actions.rs::visible_and_explicit_section_names_are_exposed_in_their_menu
 menu/useMenuTrigger.test.js::useMenuTrigger > should return default props for menu and menu trigger	ported	gallery/tests/cases/actions.rs::the_trigger_says_it_opens_a_menu
 menu/useMenuTrigger.test.js::useMenuTrigger > should return proper aria props for menu and menu trigger if menu is open	ported	gallery/tests/cases/actions.rs::popup_relationships_follow_mount_and_unmount
@@ -92,4 +92,4 @@ rac/Menu.test.tsx::Menu > async loading > should render the loading element when
 rac/Menu.test.tsx::Menu > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/Menu.test.tsx::Menu > async loading > should properly render the renderEmptyState if menu is empty	ported	gallery/tests/cases/actions.rs::empty_and_loading_menus_expose_the_correct_status
 rac/Menu.test.tsx::Menu > async loading > should only fire onLoadMore when intersection is detected regardless of loading state	n/a	intersection observer
-rac/VirtualizedMenu.test.tsx::virtualized menu > should support virtualized menu	gap	missing: virtualized menus whose items announce their place in the whole set
+rac/VirtualizedMenu.test.tsx::virtualized menu > should support virtualized menu	ported	gallery/tests/cases/actions.rs::a_virtual_menu_mounts_a_window_and_end_reveals_the_last_item

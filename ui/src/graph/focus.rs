@@ -294,7 +294,14 @@ impl Graph<'_> {
                 let explicit = setup.and_then(|scope| scope.restore_to);
                 let callback = setup.and_then(|scope| scope.restore_with.clone());
                 let valid = |&target: &El| self.focus_exposed(target) && !self.scope_contains(el, target);
-                let target = explicit.filter(valid).or_else(|| opener.filter(valid));
+                let target = explicit.filter(valid).or_else(|| opener.filter(valid)).or_else(|| {
+                    // An anchored scope can mount already open. Its focused
+                    // child may go first during disposal, before the panel can
+                    // infer a return target from that child.
+                    if opener.is_some() || kind != FocusScope::Enter { return None; }
+                    let anchor = self.data(el)?.anchor()?.to?;
+                    self.first_focusable(anchor).filter(valid)
+                });
                 if let Some(callback) = callback {
                     let fallback_scope = self.focus.modals[..at].iter().rev().map(|&(scope, ..)| scope)
                         .find(|&scope| self.scope_contains(scope, el) || opener.is_some_and(|opener| self.scope_contains(scope, opener)));

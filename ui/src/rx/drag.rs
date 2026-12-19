@@ -392,6 +392,8 @@ pub(crate) enum Call {
     AccessibleStart(ElementRef),
     /// Show the eligible destinations as assistive-technology controls.
     AccessibleExplore,
+    /// A keyboard drag started in the window.
+    KeyboardExplore,
     /// Move to the permanent control for a root drop, or to the source.
     AccessibleFocus { source: bool },
     /// A keyboard drag comes to it. The initial target uses its collection's
@@ -448,6 +450,10 @@ pub fn dragging() -> bool { SESSION.with(|s| s.borrow().is_some()) }
 
 pub(crate) fn accessible_dragging() -> bool {
     SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.input == DragInput::Accessible))
+}
+
+fn keyboard_dragging() -> bool {
+    SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.input == DragInput::Keyboard))
 }
 
 /// The sources with an activation action and, during an accessible drag,
@@ -674,6 +680,10 @@ impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
                 let drag = drag.clone();
                 crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &drag, DragInput::Keyboard, Modifiers::default()));
             });
+        if zone.w.folder.is_some() && zone.cfg.indicator_cell.is_some() {
+            let source = self.key.clone();
+            handle = handle.style_with(move |cx, style| if zone.handle_shown(crate::rx::outer(cx), &source) { style } else { style.hidden() });
+        }
         let key = self.key.clone();
         handle = handle.on(crate::rx::KeyDown, move |cx, event| {
             if event.key != Key::Enter || event.repeat || event.modifiers != Modifiers::default() { return; }
@@ -709,6 +719,7 @@ pub(crate) struct Zone<'b, K: 'static> {
     accessible_root: Rc<Cell<Option<ElementRef>>>,
     live: Rc<Cell<Option<ElementRef>>>,
     explore: Input<'b, bool>,
+    keyboard_explore: Input<'b, bool>,
     live_node: Input<'b, Option<ElementRef>>,
     rows: RefCell<BTreeMap<K, ElementRef>>,
     this: Option<Scope<'b>>,
@@ -750,6 +761,7 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
     let (keyboard, announce, preview, point, this, waiting) =
         (cx.input(false), cx.input(String::new()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.this(), cx.input(false));
     let explore = cx.input(accessible_dragging());
+    let keyboard_explore = cx.input(keyboard_dragging());
     let live_node = cx.node_ref();
     let zone: &'b Zone<'b, K> = cx.alloc(Zone {
         id,
@@ -770,6 +782,7 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
         accessible_root: Rc::new(Cell::new(None)),
         live: Rc::new(Cell::new(None)),
         explore,
+        keyboard_explore,
         live_node,
         rows: RefCell::new(BTreeMap::new()),
         this,
@@ -1017,6 +1030,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         } else if input == DragInput::Keyboard {
             self.say(cx, KitMessage::DragStarted);
             SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); });
+            send_all(Call::KeyboardExplore);
             self.arrive(cx, None);
             if cx[self.target].is_none() {
                 let origin = self.rows.borrow().get(key).copied().or(cx[self.root]);
@@ -1073,7 +1087,12 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
 
     /// The target is now `t`: its row scrolled into view.
     fn aim(&'b self, cx: &mut Ui<'b>, t: Option<DropTarget<K>>) {
-        if let Some(k) = t.as_ref().and_then(|t| t.key()) { (self.w.reveal)(cx, k); }
+        if let Some(target) = t.as_ref() && let Some(key) = target.key() {
+            if self.w.folder.is_some() && target.position() == Some(DropPosition::After) {
+                let last = self.with_flow(cx, |flow| dnd::subtree_end(flow, key));
+                (self.w.reveal)(cx, &last);
+            } else { (self.w.reveal)(cx, key); }
+        }
         if cx[self.target] != t { cx[self.target] = t; }
     }
 
@@ -1155,6 +1174,9 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             Call::AccessibleExplore => {
                 cx[self.explore] = accessible_dragging();
             }
+            Call::KeyboardExplore => {
+                cx[self.keyboard_explore] = keyboard_dragging();
+            }
             Call::AccessibleFocus { source } => {
                 if !accessible_dragging() { return; }
                 let target = if *source { None } else { Some(DropTarget::Root) };
@@ -1176,6 +1198,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             Call::End => {
                 self.scroll_at.set(None);
                 if cx[self.explore] { cx[self.explore] = false; }
+                if cx[self.keyboard_explore] { cx[self.keyboard_explore] = false; }
                 self.rest(cx, None);
                 if cx[self.target].is_some() { cx[self.target] = None; }
                 if cx[self.keyboard] { cx[self.keyboard] = false; }
@@ -1288,8 +1311,21 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
 
     pub(crate) fn root_targeted(&self, cx: &Ctx<'b>) -> bool { self.which.is(cx, &Some(DropTarget::Root)) }
 
+    /// A root control whose operation rule rejects the current keyboard drag.
+    pub(crate) fn keyboard_drop_refused(&self, cx: &Ctx<'b>) -> bool {
+        cx[self.keyboard_explore] && self.cfg.drop_operation.is_some()
+            && self.incoming().is_some_and(|offer| self.operation(cx, &offer) == DropOperation::Cancel)
+    }
+
     /// Whether an indicator takes focus in this zone during a keyboard drag.
     pub(crate) fn has_keyboard_target(&self, cx: &Ctx<'b>) -> bool { cx[self.keyboard] && cx[self.target].is_some() }
+
+    fn handle_shown(&self, cx: &Ctx<'b>, key: &K) -> bool {
+        if !self.has_keyboard_target(cx) { return true; }
+        SESSION.with(|session| session.borrow().as_ref().is_some_and(|session| {
+            session.source == self.id && session.origin.downcast_ref::<K>() == Some(key)
+        }))
+    }
 
     fn indicator_shown(&self, cx: &Ctx<'b>, target: &DropTarget<K>) -> bool {
         if self.which.is(cx, &Some(target.clone())) { return true; }
@@ -1302,11 +1338,11 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 // Prefer the next row's leading edge unless the current drop
                 // target uses the previous row's trailing edge.
                 DropTarget::Item(key, DropPosition::Before) => {
-                    let before = flow.prev(key).filter(|prev| flow.same_section(prev, key) != Some(false));
+                    let before = dnd::previous_sibling(flow, key).filter(|prev| flow.same_section(prev, key) != Some(false));
                     !before.is_some_and(|prev| self.which.is(cx, &Some(DropTarget::after(prev))))
                 }
                 DropTarget::Item(key, DropPosition::After) => {
-                    let after = flow.next(key).filter(|next| flow.same_section(key, next) != Some(false));
+                    let after = dnd::next_sibling(flow, key).filter(|next| flow.same_section(key, next) != Some(false));
                     after.is_none_or(|next| !self.valid(cx, flow, &inc, &DropTarget::before(next)))
                 }
                 _ => true,
@@ -1404,6 +1440,14 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             Some((DragInput::Keyboard, _)) if cx[self.keyboard] => {
                 let Some(inc) = self.incoming() else { return false };
                 let current = cx[self.target].clone();
+                let forward = if self.w.rtl.holds(cx) { Key::Left } else { Key::Right };
+                if event.key == forward && event.modifiers == Modifiers::default()
+                    && let Some(DropTarget::Item(key, DropPosition::On)) = &current
+                    && let Some(expand) = self.w.expand
+                    && self.w.folder.is_some_and(|branch| branch(cx, key) == Some(false)) {
+                    expand(cx, key);
+                    return true;
+                }
                 if current.is_none() && inc.internal && matches!(event.key, Key::Enter | Key::Space) {
                     self.finish(false);
                     return true;
@@ -1587,8 +1631,18 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             crate::rx::show(move |cx| self.indicator_shown(crate::rx::outer(cx), &shown))
                 .then(move |row| self.indicator(row.cx, target.clone()))
         };
-        div().child(indicator(DropPosition::Before)).child(row)
-            .child(indicator(DropPosition::On)).child(indicator(DropPosition::After))
+        let neighbors = div().child(indicator(DropPosition::Before)).child(row).child(indicator(DropPosition::On));
+        if self.w.folder.is_none() { return neighbors.child(indicator(DropPosition::After)); }
+        neighbors.child(crate::rx::regions::keyed(move |cx| {
+            let cx = crate::rx::outer(cx);
+            self.with_flow(cx, |flow| dnd::trailing_keys(flow, &key)).into_iter().filter_map(|key| {
+                let target = DropTarget::after(key);
+                self.indicator_shown(cx, &target).then(|| (target.clone(), target))
+            }).collect::<Vec<_>>()
+        }, move |row| {
+            let target = row.cx[row.item].clone();
+            self.indicator(row.cx, target).into()
+        }))
     }
 
     /// A row of item `key`, its element `me`: it drags, shows it is

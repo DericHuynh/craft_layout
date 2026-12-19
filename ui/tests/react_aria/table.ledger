@@ -143,9 +143,9 @@ rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pres
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
 rac/Table.test.js::Table > supports removing a column and adding it back static	n/a	React column removal
 rac/Table.test.js::Table > supports removing a column and adding it back dynamic	n/a	React column removal
-rac/Table.test.js::Table > should support table footer	gap	missing: a table footer exposed as its own row group
+rac/Table.test.js::Table > should support table footer	ported	gallery/tests/cases/display.rs::table_footer_has_its_own_rowgroup_and_participates_in_navigation
 rac/Table.test.js::Table > should support table footer with virtualizer	n/a	virtualizer with a footer
-rac/Table.test.js::Table > should support multiple table bodies	gap	missing: several table bodies exposed as row groups
+rac/Table.test.js::Table > should support multiple table bodies	ported	gallery/tests/cases/display.rs::table_multiple_bodies_keep_their_rows_and_keyboard_order
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > Tab from a focused cell moves focus to the first tabbable child	ported	gallery/tests/cases/display.rs::tab_goes_into_a_cells_controls
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > Tab from a cell with no tabbable children or from the last child in a cell exits the table	ported	gallery/tests/cases/display.rs::tab_goes_into_a_cells_controls
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > Shift+Tab from a child returns focus to the cell	ported	gallery/tests/cases/display.rs::tab_goes_into_a_cells_controls
@@ -166,5 +166,5 @@ rac/Treeble.test.js::Treeble > should support expandedKeys	ported	gallery/tests/
 rac/Treeble.test.js::Treeble > supports keyboard navigation of flattened rows	ported	gallery/tests/cases/display.rs::tree_table_arrows_follow_the_visible_row_order
 rac/Treeble.test.js::Treeble > supports keyboard navigation of cells	ported	gallery/tests/cases/display.rs::tree_table_arrows_open_branches_and_traverse_cells
 rac/Treeble.test.js::Treeble > supports selection	ported	gallery/tests/cases/display.rs::tree_table_extends_selection_through_expanded_child_rows
-rac/Treeble.test.js::Treeble > should support drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Treeble.test.js::Treeble > should properly walk through nested levels of drop positioning	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Treeble.test.js::Treeble > should support drag and drop	ported	gallery/tests/cases/display.rs::tree_table_opens_a_drop_folder_and_moves_a_row_into_it
+rac/Treeble.test.js::Treeble > should properly walk through nested levels of drop positioning	ported	gallery/tests/cases/display.rs::tree_table_walks_nested_drop_boundaries_in_both_directions

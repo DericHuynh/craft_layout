@@ -1508,6 +1508,10 @@ pub enum KitMessage {
     #[text("Start date")] StartDate,
     /// The end of an editable date range.
     #[text("End date")] EndDate,
+    /// The first clock time in a date-and-time range picker.
+    #[text("Start time")] StartTime,
+    /// The last clock time in a date-and-time range picker.
+    #[text("End time")] EndTime,
     /// Opens the calendar beside an editable date.
     #[text("Open calendar")] OpenCalendar,
     /// A sidebar's trigger, which opens and closes it.

@@ -1,4 +1,6 @@
-use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
+use super::{Binding, Bound, CalendarSystem, Ctx, IntoBinding, Ui, View, div};
+use super::{Disable, HourCycle, Labeled, Time, TimeField, TimePrecision};
+use super::calendar_system::Gregorian;
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Nested;
 use crate::a11y::{Role, State};
@@ -20,10 +22,23 @@ pub struct DateRange {
     pub end: Option<Date>,
 }
 
+/// A date range with independently editable wall-clock times for its endpoints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DateTimeRange {
+    /// The calendar dates, once the start has been picked or entered.
+    pub dates: Option<DateRange>,
+    /// The start time, which can be entered before its date.
+    pub start_time: Option<Time>,
+    /// The end time, which can be entered before its date.
+    pub end_time: Option<Time>,
+}
+
 /// What a [`Calendar`] picks into: one day, a range, or several separate days.
 pub trait DateValue: Clone + PartialEq + 'static {
     /// More than one day can be selected at once.
     const MULTIPLE: bool = false;
+    /// Whether this selection carries clock times that a picker completes on close.
+    const HAS_TIME: bool = false;
     /// `day` picked.
     fn pick(&mut self, day: Date);
     /// Whether `day` is picked (a range's ends).
@@ -32,6 +47,10 @@ pub trait DateValue: Clone + PartialEq + 'static {
     fn between(&self, day: Date) -> bool;
     /// Whether it is whole: a day, or a range with its end.
     fn complete(&self) -> bool;
+    /// Whether a required date picker has an entire value to submit.
+    fn ready_to_submit(&self) -> bool { self.complete() }
+    /// Fill any time left unset when a picker closes over a complete date selection.
+    fn finish_times(&mut self, _: Time) {}
     /// The day it shows first.
     fn anchor(&self) -> Option<Date>;
     /// The start of a range awaiting its end.
@@ -71,6 +90,37 @@ impl DateValue for Option<DateRange> {
     }
 }
 
+impl DateValue for DateTimeRange {
+    const MULTIPLE: bool = true;
+    const HAS_TIME: bool = true;
+
+    fn pick(&mut self, day: Date) { self.dates.pick(day); }
+    fn picked(&self, day: Date) -> bool { self.dates.picked(day) }
+    fn between(&self, day: Date) -> bool { self.dates.between(day) }
+    fn complete(&self) -> bool { self.dates.complete() }
+    fn anchor(&self) -> Option<Date> { self.dates.anchor() }
+    fn pending_start(&self) -> Option<Date> { self.dates.pending_start() }
+    fn ready_to_submit(&self) -> bool {
+        let (Some(DateRange { start, end: Some(end) }), Some(from), Some(to)) = (self.dates, self.start_time, self.end_time) else { return false };
+        (start, from) <= (end, to)
+    }
+    fn finish_times(&mut self, placeholder: Time) {
+        if self.dates.complete() {
+            self.start_time.get_or_insert(placeholder);
+            self.end_time.get_or_insert(placeholder);
+        }
+    }
+    fn written(&self) -> Option<alloc::string::String> {
+        let DateRange { start, end } = self.dates?;
+        let endpoint = |day, time: Option<Time>| {
+            let date = crate::intl::date(day, crate::intl::DateStyle::Medium);
+            match time { Some(time) => alloc::format!("{date}, {}", time.localized()), None => date }
+        };
+        let from = endpoint(start, self.start_time);
+        Some(match end { Some(day) => alloc::format!("{from} – {}", endpoint(day, self.end_time)), None => alloc::format!("{from} –") })
+    }
+}
+
 impl DateValue for Vec<Date> {
     const MULTIPLE: bool = true;
 
@@ -90,18 +140,14 @@ impl DateValue for Vec<Date> {
     }
 }
 
-/// How many weeks the day grid shows: always six, so the grid keeps its
-/// height from month to month.
+/// The minimum number of weeks shown, to keep the normal grid height stable.
 const WEEKS: i32 = 6;
 
-/// The weeks that show `month` (a first of a month), each from
-/// `first_weekday` (0 for Monday): always six of them (42 days), starting
-/// on the first weekday on or before its first, with days of the months
-/// around it before and after.
-pub(crate) fn weeks(month: Date, first_weekday: u8) -> Vec<[Date; 7]> {
-    let lead = (month.weekday() + 7 - first_weekday) % 7;
-    let start = month.add_days(-(lead as i32));
-    (0..WEEKS).map(|w| core::array::from_fn(|d| start.add_days(w * 7 + d as i32))).collect()
+/// Show at least six weeks, padding before the first day and after the last.
+fn weeks(month: Date, next_month: Date, first_weekday: u8) -> Vec<[Date; 7]> {
+    let start = start_of_week(month, first_weekday);
+    let rows = WEEKS.max((next_month.days_since(start) as i32 + 6) / 7);
+    (0..rows).map(|w| core::array::from_fn(|d| start.add_days(w * 7 + d as i32))).collect()
 }
 
 /// The first year of the page of years that shows `year`, within `years`
@@ -272,6 +318,7 @@ fn day_range(page: DayPage, spoken: bool) -> crate::rx::Text {
 /// It also picks into a `Vec<Date>` by toggling separate dates.
 pub struct Calendar<'b, V: DateValue> {
     value: Binding<'b, V>,
+    system: Option<Box<dyn CalendarSystem + 'b>>,
     disabled: Option<Box<dyn Fn(Date) -> bool + 'b>>,
     unavailable_end: Option<Box<dyn Fn(Date, Date) -> bool + 'b>>,
     disabled_with: Option<super::Prop<'b, bool>>,
@@ -306,8 +353,14 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges, or a `Vec<Date>` to toggle dates independently.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), min_date: None, max_date: None, on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), months: 1, alignment: CalendarSelectionAlignment::Start, today: None, name: None, description: None,
+        Calendar { value: value.into_binding(), system: None, disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), min_date: None, max_date: None, on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), months: 1, alignment: CalendarSelectionAlignment::Start, today: None, name: None, description: None,
             label_source: None, description_source: None, details_source: None, id: None, style: StyleRefinement::default() }
+    }
+    /// Use a different calendar for month boundaries, navigation, and names.
+    /// Values, date bounds, and callbacks still use ISO civil days.
+    pub fn calendar_system(mut self, system: impl CalendarSystem + 'b) -> Self {
+        self.system = Some(Box::new(system));
+        self
     }
     /// The day weeks start on (else the region's).
     pub fn first_day_of_week(mut self, day: crate::intl::Weekday) -> Self { self.first_weekday = Some(day as u8); self }
@@ -345,7 +398,7 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled_with = Some(super::Prop::Rule(Box::new(f))); self }
     /// Marks the selected dates invalid and gives them an accessible error description.
     pub fn error(mut self, message: impl Into<crate::rx::Text>) -> Self { self.error = Some(message.into()); self }
-    /// The years it reaches, both included. A date bound overrides the
+    /// The ISO years it reaches, both included. A date bound overrides the
     /// corresponding year on that side.
     pub fn years(mut self, first: i32, last: i32) -> Self { self.years = (first.min(last), first.max(last)); self }
     /// The first selectable date. Dates before it cannot receive focus or be selected.
@@ -399,7 +452,7 @@ fn today() -> Date {
 
 #[crate::view]
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
-    let Calendar { value, disabled, unavailable_end, disabled_with, error, years, min_date, max_date, on_select, on_month_change,
+    let Calendar { value, system, disabled, unavailable_end, disabled_with, error, years, min_date, max_date, on_select, on_month_change,
         view, month: opens, visible, first_weekday, duration, months: month_count, alignment, today: today_is,
         name, description, label_source, description_source, details_source, id, style: _ } = calendar;
     let today = today_is.unwrap_or_else(today);
@@ -408,11 +461,16 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let first_date = min_date.or_else(|| Date::new(first_year, 1, 1)).expect("calendar minimum year is representable");
     let last_date = max_date.or_else(|| Date::new(last_year, 12, 31)).expect("calendar maximum year is representable");
     assert!(first_date <= last_date, "calendar minimum date must not follow its maximum date");
-    let (first_month, last_month) = (first_date.first_of_month(), last_date.first_of_month());
-    let years = (first_date.year(), last_date.year());
+    let custom = system.is_some();
+    let system: &'b dyn CalendarSystem = match system {
+        Some(system) => &**cx.alloc(system),
+        None => &Gregorian,
+    };
+    let (first_month, last_month) = (system.first_of_month(first_date), system.first_of_month(last_date));
+    let years = (system.year(first_date), system.year(last_date));
     let contains = move |date: Date| (first_date..=last_date).contains(&date);
     let bounded_day = move |date: Date| date.clamp(first_date, last_date);
-    let bounded_month = move |date: Date| date.first_of_month().clamp(first_month, last_month);
+    let bounded_month = move |date: Date| system.first_of_month(date).clamp(first_month, last_month);
     let value: Bound<'b, V> = cx.place(value);
     let unavailable_end = &*cx.alloc(unavailable_end);
     let blocked_end = move |cx: &Ctx<'b>, day| {
@@ -430,10 +488,10 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let first_weekday = first_weekday.unwrap_or_else(crate::intl::first_weekday);
     let grid_name = name.as_ref().map(|name| &*cx.alloc(name.clone()));
     let month_count_at = move |cx: &Ctx<'b>| if *duration.get(cx) == CalendarDuration::Month { month_count } else { 1 };
-    let initial_month = initial.first_of_month().add_months(-alignment.months_before(month_count_at(cx)));
+    let initial_month = system.add_months(system.first_of_month(initial), -alignment.months_before(month_count_at(cx)));
     let showing: Bound<'b, Date> = cx.place(visible.unwrap_or_else(|| Binding::own(bounded_month(initial_month))));
     let first = bounded_month(cx[showing]);
-    let start = if initial >= first && initial < first.add_months(month_count_at(cx)) { initial } else { bounded_day(cx[showing]) };
+    let start = if initial >= first && initial < system.add_months(first, month_count_at(cx)) { initial } else { bounded_day(cx[showing]) };
     let month = cx.derive(move |cx| bounded_month(cx[showing]));
     // Each change of it heard once, not the month it opens on.
     if let Some(f) = on_month_change {
@@ -446,13 +504,15 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     // The day the keys move, the years' page.
     let cursor = cx.input(start);
     let short_page = cx.input(DayPage::around(start, initial_duration, first_weekday));
-    let date_in_month = |day: Date, month: Date| {
-        month.add_days(i32::from(day.day().min(Date::days_in_month(month.year(), month.month()))) - 1)
+    let month_index = move |day: Date| day.days_since(system.first_of_month(day)) as i32;
+    let date_in_month = move |day: Date, month: Date| {
+        let last = system.add_months(month, 1).days_since(month) as i32 - 1;
+        month.add_days(month_index(day).min(last))
     };
     let monthly_day = move |cx: &Ctx<'b>| {
         let month = cx[month];
         let day = cx[cursor];
-        if day >= month && day < month.add_months(month_count) { day } else { bounded_day(date_in_month(day, month)) }
+        if day >= month && day < system.add_months(month, month_count) { day } else { bounded_day(date_in_month(day, month)) }
     };
     let active_day = cx.derive(move |cx| {
         if *duration.get(cx) == CalendarDuration::Month { monthly_day(cx) } else { cx[cursor] }
@@ -464,13 +524,13 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         let day = if previous_duration == CalendarDuration::Month { monthly_day(cx) } else { cx[cursor] };
         previous_duration = now;
         cx[cursor] = day;
-        if now != CalendarDuration::Month { cx[showing] = day.first_of_month(); }
+        if now != CalendarDuration::Month { cx[showing] = system.first_of_month(day); }
         cx[short_page] = DayPage::around(day, now, first_weekday);
     });
     // A month written by an external controller also moves a short view.
     cx.effect(move |cx| cx[month], move |cx, now| {
         let duration = *duration.get(cx);
-        if duration == CalendarDuration::Month || cx[cursor].first_of_month() == now { return; }
+        if duration == CalendarDuration::Month || system.first_of_month(cx[cursor]) == now { return; }
         let day = bounded_day(date_in_month(cx[cursor], now));
         cx[cursor] = day;
         cx[short_page] = DayPage::around(day, duration, first_weekday);
@@ -479,7 +539,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         let first = year_page(year, years);
         if max_date.is_some() { first.min(years.1.saturating_sub(YEARS - 1).max(years.0)) } else { first }
     };
-    let page = cx.input(year_start(start.year()));
+    let page = cx.input(year_start(system.year(start)));
     let next_year_page = move |cx: &Ctx<'b>, forward| {
         year_start(if forward { cx[page].saturating_add(YEARS) } else { cx[page].saturating_sub(1) })
     };
@@ -488,14 +548,14 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         cx[cursor] = day;
         if *duration.get(cx) == CalendarDuration::Month {
             if day < cx[month] {
-                cx[showing] = day.first_of_month();
-            } else if day >= cx[month].add_months(month_count) {
-                cx[showing] = bounded_month(day.first_of_month().add_months(1 - month_count));
+                cx[showing] = system.first_of_month(day);
+            } else if day >= system.add_months(cx[month], month_count) {
+                cx[showing] = bounded_month(system.add_months(system.first_of_month(day), 1 - month_count));
             }
         } else {
             let next = cx[short_page].reaches(day, first_weekday);
             if next != cx[short_page] { cx[short_page] = next; }
-            if day.first_of_month() != cx[month] { cx[showing] = day.first_of_month(); }
+            if system.first_of_month(day) != cx[month] { cx[showing] = system.first_of_month(day); }
         }
     };
     let this = cx.this();
@@ -527,11 +587,11 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
             }
             CalendarView::Day => {
                 let shift = sign * month_count;
-                let to = bounded_month(cx[month].add_months(shift));
-                cx[cursor] = bounded_day(cx[active_day].add_months(shift));
+                let to = bounded_month(system.add_months(cx[month], shift));
+                cx[cursor] = bounded_day(system.add_months(cx[active_day], shift));
                 cx[showing] = to;
             }
-            CalendarView::Month => { cx[showing] = bounded_month(cx[month].add_months(12 * sign)); }
+            CalendarView::Month => { cx[showing] = bounded_month(system.add_years(cx[month], sign)); }
             CalendarView::Year => cx[page] = next_year_page(cx, forward),
         }
     };
@@ -539,8 +599,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         CalendarView::Day if *duration.get(cx) != CalendarDuration::Month => {
             intersects(cx[short_page].shift(if forward { 1 } else { -1 }))
         }
-        CalendarView::Day => if forward { cx[month].add_months(month_count - 1) < last_month } else { cx[month] > first_month },
-        CalendarView::Month => if forward { cx[month].year() < years.1 } else { cx[month].year() > years.0 },
+        CalendarView::Day => if forward { system.add_months(cx[month], month_count - 1) < last_month } else { cx[month] > first_month },
+        CalendarView::Month => if forward { system.year(cx[month]) < years.1 } else { system.year(cx[month]) > years.0 },
         CalendarView::Year => next_year_page(cx, forward) != cx[page],
     };
     let arrow = move |forward: bool| {
@@ -552,23 +612,36 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
             .on(crate::rx::Click, move |cx, _| if can_step(cx, forward) { step(cx, forward); })
             .child(crate::rx::icon(icon))
     };
+    let visible_range = move |cx: &Ctx<'b>, spoken| {
+        let first = cx[month];
+        let last = system.add_months(first, month_count - 1);
+        let full = |day| system.format_part(day, DatePart::MonthYear);
+        if first == last { return full(first); }
+        let en = matches!(crate::intl::region().tag().as_str(), "en" | "en-US");
+        let separator = if spoken && en { " to " } else { " – " };
+        let first = if en && system.format_part(first, DatePart::Year) == system.format_part(last, DatePart::Year) {
+            system.format_part(first, DatePart::Month { short: false })
+        } else { full(first) };
+        alloc::format!("{first}{separator}{}", full(last))
+    };
     let heading = div().px_2().h_8().rounded_md().flex_row().items_center().text_sm().font_medium().role(Role::Button).focusable().cursor_pointer()
         .disabled(move |cx| disabled.holds(cx))
         .when(State::Hover, move |s| s.bg(colors.accent))
         .on(crate::rx::Click, move |cx, _| {
             if disabled.holds(cx) { return; }
             let next = match cx[view] { CalendarView::Day => CalendarView::Month, CalendarView::Month | CalendarView::Year => CalendarView::Year };
-            if next == CalendarView::Year { cx[page] = year_start(cx[month].year()); }
+            if next == CalendarView::Year { cx[page] = year_start(system.year(cx[month])); }
             cx[view] = next;
         })
         .child(crate::rx::text(move |cx| {
             if cx[view] == CalendarView::Day && *duration.get(cx) != CalendarDuration::Month { return day_range(cx[short_page], false); }
             crate::rx::Text::from(crate::strings::KitMessage::Formatted(match cx[view] {
+            CalendarView::Day if custom => visible_range(cx, false),
             CalendarView::Day if month_count > 1 => alloc::format!("{} – {}",
-                crate::intl::date_part(cx[month], DatePart::MonthYear),
-                crate::intl::date_part(cx[month].add_months(month_count - 1), DatePart::MonthYear)),
-            CalendarView::Day => crate::intl::date_part(cx[month], DatePart::MonthYear),
-            CalendarView::Month => crate::intl::date_part(cx[month], DatePart::Year),
+                system.format_part(cx[month], DatePart::MonthYear),
+                system.format_part(system.add_months(cx[month], month_count - 1), DatePart::MonthYear)),
+            CalendarView::Day => system.format_part(cx[month], DatePart::MonthYear),
+            CalendarView::Month => system.format_part(system.first_of_year(cx[month]), DatePart::Year),
             CalendarView::Year => alloc::format!("{} – {}", cx[page], (cx[page] + YEARS - 1).min(years.1)),
             }))
         }));
@@ -586,9 +659,10 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
             let first = if day_view { cx[short_page].first } else { week };
             let last = if day_view { cx[short_page].last() } else { week.add_days(6) };
             let page_key = |dir: i32| match duration {
-                CalendarDuration::Month => at.add_months(if event.modifiers.shift { dir * 12 } else { dir * month_count }),
+                CalendarDuration::Month if event.modifiers.shift => system.add_years(at, dir),
+                CalendarDuration::Month => system.add_months(at, dir * month_count),
                 CalendarDuration::Days(_) => at.add_days(dir * row),
-                CalendarDuration::Weeks(_) if event.modifiers.shift => at.add_months(dir),
+                CalendarDuration::Weeks(_) if event.modifiers.shift => system.add_months(at, dir),
                 CalendarDuration::Weeks(_) => at.add_days(dir * row),
             };
             let to = match event.key {
@@ -613,19 +687,22 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 if to >= target.first && to <= target.last() { cx[short_page] = target; }
             }
             if duration == CalendarDuration::Month && matches!(event.key, Key::PageUp | Key::PageDown) {
-                let span = if event.modifiers.shift { 12 } else { month_count };
+                let sign = if to < at { -1 } else { 1 };
                 if can_step(cx, to > at) {
-                    cx[showing] = bounded_month(cx[month].add_months(if to < at { -span } else { span }));
+                    let month = if event.modifiers.shift { system.add_years(cx[month], sign) }
+                        else { system.add_months(cx[month], sign * month_count) };
+                    cx[showing] = bounded_month(month);
                 }
             }
             move_day(cx, to);
             event.stop_propagation();
         });
     for offset in 0..month_count {
-        let panel_month = move |cx: &Ctx<'b>| cx[month].add_months(offset);
+        let panel_month = move |cx: &Ctx<'b>| system.add_months(cx[month], offset);
         let shown_weeks = cx.derive(move |cx| {
             if *duration.get(cx) == CalendarDuration::Month {
-                weeks(panel_month(cx), first_weekday).into_iter().map(|week| week.to_vec()).collect()
+                let month = panel_month(cx);
+                weeks(month, system.add_months(month, 1), first_weekday).into_iter().map(|week| week.to_vec()).collect()
             } else { cx[short_page].grid() }
         });
         // Weekday names over the weeks.
@@ -647,10 +724,10 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 let at = w.cx.reader(move |cx| {
                     let date = cx[shown_weeks].get(week)?.get(d).copied()?;
                     if month_count > 1 && *duration.get(cx) == CalendarDuration::Month
-                        && date.first_of_month() != cx[month].add_months(offset) { return None; }
+                        && system.first_of_month(date) != system.add_months(cx[month], offset) { return None; }
                     Some(date)
                 });
-                let outside = w.cx.reader(move |cx| *duration.get(cx) == CalendarDuration::Month && at(cx).is_none_or(|x| x.first_of_month() != cx[month].add_months(offset)));
+                let outside = w.cx.reader(move |cx| *duration.get(cx) == CalendarDuration::Month && at(cx).is_none_or(|x| system.first_of_month(x) != system.add_months(cx[month], offset)));
                 let blocked = w.cx.reader(move |cx| disabled.holds(cx) || at(cx).is_none_or(|x| {
                     !contains(x) || cx[value].pending_start().zip(unavailable_end.as_ref()).is_some_and(|(start, off)| off(start, x))
                 }));
@@ -668,7 +745,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                     .role(Role::Button).node_ref(me).focusable()
                     .tab_stop(move |cx| at(cx) == Some(cx[active_day]))
                     .aria_label_with(move |cx| {
-                        let date = at(cx).map(|x| crate::intl::date(x, crate::intl::DateStyle::Full)).unwrap_or_default();
+                        let date = at(cx).map(|x| system.format_date(x, crate::intl::DateStyle::Full)).unwrap_or_default();
                         if at(cx) == Some(today) { crate::strings::KitMessage::TodayDate(date) } else { crate::strings::KitMessage::Formatted(date) }
                     })
                     .aria_current(crate::a11y::CurrentKind::Date, move |cx| at(cx) == Some(today))
@@ -688,7 +765,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                     .when(State::FocusVisible, move |s| s.outline(2.0, colors.ring))
                     .when(State::Hover, move |s| s.bg(colors.accent))
                     .on(crate::rx::Click, move |cx, _| if let Some(x) = at(cx) { pick(cx.nested(), x) })
-                    .child(crate::rx::text(move |cx| crate::rx::Text::data(at(cx).map(|x| alloc::format!("{}", x.day())).unwrap_or_default())));
+                    .child(crate::rx::text(move |cx| crate::rx::Text::data(at(cx).map(|x| crate::intl::number(i64::from(month_index(x) + 1))).unwrap_or_default())));
                 row = row.child(div().role(Role::GridCell).state(State::Selected, selected)
                     .state(State::Disabled, move |cx| blocked(cx) || unavailable(cx))
                     .flex_row().justify_center().child(cell).flex_1());
@@ -698,7 +775,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         let day_grid = crate::rx::column().role(Role::Grid)
             .aria_label_with(move |cx| {
                 let period: crate::rx::Text = if *duration.get(cx) == CalendarDuration::Month {
-                    crate::strings::KitMessage::Formatted(crate::intl::date_part(panel_month(cx), DatePart::MonthYear)).into()
+                    crate::strings::KitMessage::Formatted(system.format_part(panel_month(cx), DatePart::MonthYear)).into()
                 } else { day_range(cx[short_page], true) };
                 if let Some(name) = grid_name {
                     let name = name.translated().unwrap_or_else(|| name.clone());
@@ -721,7 +798,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         if month_count > 1 {
             panel = panel.child(div().role(Role::Heading(2)).text_center().text_sm().font_medium()
                 .style_with(move |cx, s| if *duration.get(cx) == CalendarDuration::Month { s } else { s.hidden() })
-                .child(crate::rx::text(move |cx| crate::strings::KitMessage::Formatted(crate::intl::date_part(panel_month(cx), DatePart::MonthYear)))));
+                .child(crate::rx::text(move |cx| crate::strings::KitMessage::Formatted(system.format_part(panel_month(cx), DatePart::MonthYear)))));
         }
         panel = panel.child(day_grid);
         if offset > 0 {
@@ -730,24 +807,33 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         day_grids = day_grids.child(panel);
     }
     // The month view: the year's months, three across.
-    let mut months = crate::rx::column().gap_1();
-    for r in 0..4u8 {
+    let month_rows = crate::rx::for_each(move |cx| {
+        let count = system.months_in_year(cx[month]);
+        (0..count).step_by(3).map(|start| (start, (count - start).min(3))).collect::<Vec<_>>()
+    }).row(move |w| {
+        let (start, count) = w.cx[w.item];
         let mut row = crate::rx::row().gap_1();
-        for c in 0..3u8 {
-            let m = r * 3 + c + 1;
-            let date = move |cx: &Ctx<'b>| Date::new(cx[month].year(), m, 1);
-            let month_disabled = move |cx: &Ctx<'b>| disabled.holds(cx) || date(cx).is_none_or(|d| d < first_month || d > last_month);
+        for offset in start..start + count {
+            let date = w.cx.reader(move |cx| system.add_months(system.first_of_year(cx[month]), i32::from(offset)));
+            let month_disabled = w.cx.reader(move |cx| disabled.holds(cx) || !(first_month..=last_month).contains(&date(cx)));
+            let selected = w.cx.reader(move |cx| cx[month] == date(cx));
             row = row.child(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
                 .disabled(month_disabled)
                 .when(State::Hover, move |s| s.bg(colors.accent))
-                .state(State::Selected, move |cx| cx[month].month() == m)
+                .state(State::Selected, selected)
+                .aria_current(crate::a11y::CurrentKind::Item, selected)
                 .style_with(move |cx, s| if month_disabled(cx) { s.opacity(0.4) }
-                    else if cx[month].month() == m { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s })
-                .on(crate::rx::Click, move |cx, _| if !month_disabled(cx) && let Some(d) = date(cx) { cx[showing] = d; cx[view] = CalendarView::Day; })
-                .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(date(cx).map(|d| crate::intl::date_part(d, DatePart::Month { short: true })).unwrap_or_default())))).flex_1());
+                    else if selected(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s })
+                .on(crate::rx::Click, move |cx, _| {
+                    if month_disabled(cx) { return; }
+                    let to = date(cx);
+                    crate::rx::enter(cx, this, move |cx| { cx[showing] = to; cx[view] = CalendarView::Day; });
+                })
+                .child(crate::rx::text(move |cx| crate::strings::KitMessage::Formatted(system.format_part(date(cx), DatePart::Month { short: true })))).flex_1());
         }
-        months = months.child(row);
-    }
+        row.into()
+    });
+    let months = crate::rx::column().gap_1().child(month_rows);
     // The year view: a page of years, five across.
     let mut year_rows = crate::rx::column().gap_1();
     for r in 0..4 {
@@ -759,14 +845,15 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 .inert(move |cx| !shown(cx))
                 .disabled(move |cx| disabled.holds(cx))
                 .when(State::Hover, move |s| s.bg(colors.accent))
-                .state(State::Selected, move |cx| cx[month].year() == year(cx))
+                .state(State::Selected, move |cx| system.year(cx[month]) == year(cx))
                 .style_with(move |cx, s| {
                     let s = if shown(cx) { s } else { s.invisible() };
-                    if cx[month].year() == year(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s }
+                    if system.year(cx[month]) == year(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s }
                 })
                 .on(crate::rx::Click, move |cx, _| {
                     if disabled.holds(cx) || !shown(cx) { return; }
-                    if let Some(d) = Date::new(year(cx), cx[month].month(), 1) { cx[showing] = bounded_month(d); }
+                    let shift = year(cx) - system.year(cx[month]);
+                    cx[showing] = bounded_month(system.add_years(cx[month], shift));
                     cx[view] = CalendarView::Month;
                 })
                 .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{}", year(cx))))).flex_1());
@@ -788,6 +875,13 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         .child(day_grids.style_with(shows(CalendarView::Day)))
         .child(months.style_with(shows(CalendarView::Month)))
         .child(year_rows.style_with(shows(CalendarView::Year)));
+    if custom {
+        root = root.child(div().role(Role::Status).live().visually_hidden()
+            .child(crate::rx::text(move |cx| crate::strings::KitMessage::Formatted(visible_range(cx, true))))
+            .style_with(move |cx, s| {
+                if cx[view] == CalendarView::Day && *duration.get(cx) == CalendarDuration::Month { s } else { s.hidden() }
+            }));
+    }
     let has_name = name.is_some();
     root = root.aria_label(name.unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::Calendar)));
     if let Some(source) = label_source {
@@ -816,6 +910,7 @@ pub struct DatePicker<'b, V: DateValue> {
     close_on_select: bool,
     name: Option<crate::rx::Text>,
     editor: Option<DatePickerEditor<'b, V>>,
+    time: TimeEditing,
     disabled: Option<super::Prop<'b, bool>>,
     required: bool,
     invalid: Option<super::Prop<'b, bool>>,
@@ -829,9 +924,9 @@ impl<'b, V: DateValue> Styled for DatePicker<'b, V> {
 }
 
 impl<'b, V: DateValue> DatePicker<'b, V> {
-    /// A field over `value`: an `Option<Date>`, or an `Option<DateRange>`.
+    /// A field over `value`, such as a date, a date range or a [`DateTimeRange`].
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, close_on_select: true, name: None, editor: None, disabled: None, required: false, invalid: None, error: None, id: None, style: StyleRefinement::default() }
+        DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, close_on_select: true, name: None, editor: None, time: TimeEditing::default(), disabled: None, required: false, invalid: None, error: None, id: None, style: StyleRefinement::default() }
     }
     /// What the field shows while no date is picked.
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
@@ -875,12 +970,47 @@ impl<'b> DatePicker<'b, Option<DateRange>> {
     }
 }
 
+impl<'b> DatePicker<'b, DateTimeRange> {
+    /// Include editable date and time segments for each endpoint.
+    pub fn editable(mut self) -> Self {
+        self.editor = Some(date_time_range_editor);
+        self
+    }
+
+    /// Whether the editable time shows seconds as well as hours and minutes.
+    pub fn time_precision(mut self, precision: TimePrecision) -> Self {
+        self.time.precision = precision;
+        self
+    }
+
+    /// Override the region's hour cycle for the editable time.
+    pub fn hour_cycle(mut self, cycle: HourCycle) -> Self {
+        self.time.cycle = Some(cycle);
+        self
+    }
+
+    /// Fill unset times with this time when the calendar closes after selecting both dates.
+    /// The default is midnight.
+    pub fn placeholder_time(mut self, time: Time) -> Self {
+        self.time.placeholder = time;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct TimeEditing {
+    precision: TimePrecision,
+    cycle: Option<HourCycle>,
+    placeholder: Time,
+}
+
 #[derive(Clone, Copy)]
 struct DatePickerEditing<'b> {
     required: bool,
     disabled: super::Flag<'b>,
     invalid: &'b dyn Fn(&Ctx<'b>) -> bool,
     error_ref: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
+    time: TimeEditing,
 }
 
 impl<'b> DatePickerEditing<'b> {
@@ -891,6 +1021,19 @@ impl<'b> DatePickerEditing<'b> {
 }
 
 fn range_editor<'b>(cx: &mut Ui<'b>, value: Bound<'b, Option<DateRange>>, options: DatePickerEditing<'b>) -> crate::rx::Element<'b> {
+    let (start, end) = range_field_values(cx, value);
+    let start = super::date_field::date_segments(cx, options.segments(start, Some(crate::strings::KitMessage::StartDate.into())));
+    let end = super::date_field::date_segments(cx, options.segments(end, Some(crate::strings::KitMessage::EndDate.into())));
+    range_endpoints(start, end)
+}
+
+fn range_endpoints<'b>(start: crate::rx::Element<'b>, end: crate::rx::Element<'b>) -> crate::rx::Element<'b> {
+    crate::rx::row().flex_wrap().items_center().gap_1().child(start)
+        .child(div().role(Role::Presentation).child(crate::rx::label(crate::rx::Text::data("–"))))
+        .child(end)
+}
+
+fn range_field_values<'b>(cx: &mut Ui<'b>, value: Bound<'b, Option<DateRange>>) -> (Bound<'b, Option<Date>>, Bound<'b, Option<Date>>) {
     let initial = cx[value];
     let start = cx.input(initial.map(|range| range.start));
     let end = cx.input(initial.and_then(|range| range.end));
@@ -906,13 +1049,26 @@ fn range_editor<'b>(cx: &mut Ui<'b>, value: Bound<'b, Option<DateRange>>, option
         published.set(range);
         if cx[value] != range { cx[value] = range; }
     });
-    let start = cx.alloc(start);
-    let end = cx.alloc(end);
-    let start = super::date_field::date_segments(cx, options.segments(start, Some(crate::strings::KitMessage::StartDate.into())));
-    let end = super::date_field::date_segments(cx, options.segments(end, Some(crate::strings::KitMessage::EndDate.into())));
-    crate::rx::row().flex_wrap().items_center().gap_1().child(start)
-        .child(div().role(Role::Presentation).child(crate::rx::label(crate::rx::Text::data("–"))))
-        .child(end)
+    (cx.alloc(start), cx.alloc(end))
+}
+
+fn date_time_range_editor<'b>(cx: &mut Ui<'b>, value: Bound<'b, DateTimeRange>, options: DatePickerEditing<'b>) -> crate::rx::Element<'b> {
+    use crate::strings::KitMessage;
+    let dates = cx.place(Binding::split(move |cx| cx[value].dates, move |cx, next| cx[value].dates = next));
+    let (start, end) = range_field_values(cx, dates);
+    let start_time = Binding::split(move |cx| cx[value].start_time, move |cx, next| cx[value].start_time = next);
+    let end_time = Binding::split(move |cx| cx[value].end_time, move |cx, next| cx[value].end_time = next);
+    let cycle = options.time.cycle.unwrap_or_else(HourCycle::regional);
+    let endpoint = |cx: &mut Ui<'b>, date, date_name: KitMessage, time, time_name: KitMessage| {
+        let date = super::date_field::date_segments(cx, options.segments(date, Some(date_name.into())));
+        let time = TimeField::new(time).label(time_name).precision(options.time.precision).hour_cycle(cycle)
+            .disabled(move |cx| options.disabled.holds(cx)).picker_error(options.invalid, options.error_ref);
+        let time = if options.required { time.required() } else { time };
+        crate::rx::row().flex_wrap().items_center().gap_1().child(date).child(time)
+    };
+    let start = endpoint(cx, start, KitMessage::StartDate, start_time, KitMessage::StartTime);
+    let end = endpoint(cx, end, KitMessage::EndDate, end_time, KitMessage::EndTime);
+    range_endpoints(start, end)
 }
 
 impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
@@ -921,9 +1077,18 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
         super::restyle(crate::rx::view(move |cx| {
             use crate::strings::KitMessage;
             let DatePicker { value, placeholder, disabled_dates, years, month, open, close_on_select,
-                name, editor, disabled, required, invalid, error, id, style: _ } = picker;
+                name, editor, time, disabled, required, invalid, error, id, style: _ } = picker;
             let value: Bound<'b, V> = cx.place(value);
             let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
+            if V::HAS_TIME {
+                let initially_open = cx[open];
+                let was_open = cx.alloc(core::cell::Cell::new(initially_open));
+                cx.effect(move |cx| cx[open], move |cx, open| if was_open.replace(open) && !open {
+                    let mut next = cx[value].clone();
+                    next.finish_times(time.placeholder);
+                    if cx[value] != next { cx[value] = next; }
+                });
+            }
             let off: Option<&'b dyn Fn(Date) -> bool> = match disabled_dates { Some(f) => Some(&**cx.alloc(f)), None => None };
             let grouped = name.is_some() || editor.is_some() || required || error.is_some() || invalid.is_some() || disabled.is_some();
             let disabled = cx.disabled_flag(disabled);
@@ -953,7 +1118,7 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
             let was_invalid = cx.input(false);
             let controlled = invalid.map(|rule| cx.val(rule));
             let error = &*cx.alloc(error);
-            let needs_date = move |cx: &Ctx<'b>| required && !cx[value].complete() && !disabled.holds(cx);
+            let needs_date = move |cx: &Ctx<'b>| required && !cx[value].ready_to_submit() && !disabled.holds(cx);
             cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused]), move |cx, (attempted, missing, editing)| {
                 let invalid = (attempted && missing) || (editing && cx[was_invalid]);
                 if cx[was_invalid] != invalid { cx[was_invalid] = invalid; }
@@ -972,10 +1137,11 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
                 .state(State::Required, move |_| required)
                 .state(State::Invalid, wrong);
             if let Some(editor) = editor {
-                let options = DatePickerEditing { required, disabled, invalid: &*cx.alloc(wrong), error_ref };
+                let options = DatePickerEditing { required, disabled, invalid: &*cx.alloc(wrong), error_ref, time };
                 group = group.child(editor(cx, value, options).on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on));
             }
             let mut root = crate::rx::column().gap_1();
+            if V::HAS_TIME && editor.is_some() { root = root.w_full(); }
             if native {
                 root = root.blocks_submit().state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
             }
@@ -1004,13 +1170,13 @@ mod tests {
     /// 2025 starts on a Friday and needs six Sunday-first weeks.
     #[test]
     fn a_month_shows_its_weeks_from_the_first_weekday() {
-        let rows = weeks(day(2025, 8, 1), 6);
+        let rows = weeks(day(2025, 8, 1), day(2025, 9, 1), 6);
         assert_eq!(rows.len(), 6);
         assert_eq!(rows[0][0], day(2025, 7, 27), "the Sunday before");
         assert_eq!(rows[5][0], day(2025, 8, 31));
-        let rows = weeks(day(2026, 2, 1), 6);
+        let rows = weeks(day(2026, 2, 1), day(2026, 3, 1), 6);
         assert_eq!(rows.len(), 6, "February 2026 fills four weeks exactly, and still shows six");
-        let monday = weeks(day(2026, 12, 1), 0);
+        let monday = weeks(day(2026, 12, 1), day(2027, 1, 1), 0);
         assert_eq!(monday[0][0], day(2026, 11, 30), "a Monday");
     }
 

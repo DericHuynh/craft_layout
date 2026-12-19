@@ -207,6 +207,43 @@ fn after_subtree<K>(flow: &dyn Flow<K>, key: &K) -> Option<K> {
     None
 }
 
+pub(crate) fn previous_sibling<K: PartialEq>(flow: &dyn Flow<K>, key: &K) -> Option<K> {
+    let depth = flow.depth(key);
+    let mut at = flow.prev(key);
+    while let Some(k) = at {
+        if flow.depth(&k) <= depth { return (flow.parent(&k) == flow.parent(key)).then_some(k); }
+        at = flow.prev(&k);
+    }
+    None
+}
+
+pub(crate) fn next_sibling<K: PartialEq>(flow: &dyn Flow<K>, key: &K) -> Option<K> {
+    after_subtree(flow, key).filter(|next| flow.parent(next) == flow.parent(key))
+}
+
+/// The final visible row in this branch, where its trailing target sits.
+pub(crate) fn subtree_end<K: Clone>(flow: &dyn Flow<K>, key: &K) -> K {
+    let depth = flow.depth(key);
+    let mut last = key.clone();
+    while let Some(next) = flow.next(&last) {
+        if flow.depth(&next) <= depth { break; }
+        last = next;
+    }
+    last
+}
+
+/// Every boundary that physically follows this row, inner level first.
+pub(crate) fn trailing_keys<K: Clone>(flow: &dyn Flow<K>, key: &K) -> Vec<K> {
+    let next = flow.next(key).map_or(0, |k| flow.depth(&k));
+    let mut at = Some(key.clone());
+    let mut keys = Vec::new();
+    while let Some(k) = at.filter(|k| next <= flow.depth(k)) {
+        at = flow.parent(&k);
+        keys.push(k);
+    }
+    keys
+}
+
 /// `key`'s ancestor (or itself) at `depth`.
 fn at_depth<K: Clone>(flow: &dyn Flow<K>, key: &K, depth: usize) -> K {
     let mut k = key.clone();
@@ -256,16 +293,7 @@ pub fn step<K: Clone + PartialEq>(flow: &dyn Flow<K>, from: Option<&DropTarget<K
                 let depth = flow.depth(k);
                 match flow.next(k) {
                     // A folder open: "after" it comes after its last child's.
-                    Some(c) if flow.depth(&c) > depth => {
-                        let mut last = c;
-                        let mut at = flow.next(&last);
-                        while let Some(n) = at {
-                            if flow.depth(&n) <= depth { break; }
-                            last = n;
-                            at = flow.next(&last);
-                        }
-                        Some(DropTarget::after(at_depth(flow, &last, depth + 1)))
-                    }
+                    Some(c) if flow.depth(&c) > depth => Some(DropTarget::after(at_depth(flow, &subtree_end(flow, k), depth + 1))),
                     _ => Some(DropTarget::on(k.clone())),
                 }
             }
@@ -423,8 +451,8 @@ pub fn label<K: Clone + PartialEq>(flow: &dyn Flow<K>, target: &DropTarget<K>) -
         DropTarget::Item(k, DropPosition::On) => DropLabel::On(k.clone()),
         DropTarget::Item(k, p) => {
             let (before, after) = match p {
-                DropPosition::Before => (flow.prev(k), Some(k.clone())),
-                _ => (Some(k.clone()), flow.next(k)),
+                DropPosition::Before => (previous_sibling(flow, k), Some(k.clone())),
+                _ => (Some(k.clone()), next_sibling(flow, k)),
             };
             match (before, after) {
                 (Some(a), Some(b)) => DropLabel::Between(a, b),

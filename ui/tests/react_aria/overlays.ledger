@@ -16,7 +16,7 @@ overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new ele
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented to a hidden container	n/a	DOM reparenting under a MutationObserver
 overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted
 overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times and restored out of order	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
-overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [row]	gap	untested: hiding everything but a row (the dragged row of a keyboard drag)
+overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [row]	ported	gallery/tests/cases/inputs.rs::accessible_drag_exposes_the_chosen_grid_row_and_its_cells
 overlays/ariaHideOutside.test.js::ariaHideOutside > should unhide after item reorder	n/a	DOM order of restored aria-hidden attributes
 overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > should hide everything except the provided element [button]	n/a	shadow DOM
 overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should not apply aria-hidden to direct parents of the shadow root	n/a	shadow DOM

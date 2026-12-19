@@ -707,6 +707,10 @@ enum CalendarSample {
     #[text("Both date bounds")] Both,
     #[text("Cross-year bounds")] CrossYear,
     #[text("Calendar references")] References,
+    #[text("Retail calendar")] Retail,
+    #[text("Retail year 2023")] RetailYear,
+    #[text("Retail quarter")] RetailQuarter,
+    #[text("Retail appointment")] RetailAppointment,
     #[text("Booking schedule")] Booking,
     #[text("Choose a day for your visit.")] Description,
     #[text("Use the calendar to pick an appointment.")] DefaultDescription,
@@ -714,6 +718,67 @@ enum CalendarSample {
     #[text("Allow at least 24 hours before an appointment.")] Rules,
     #[text("Hide calendar references")] Hide,
 }
+/// A 4–5–4 week retail calendar. Each fiscal year starts on the Sunday on
+/// or before February 4. A 53-week year adds a week to the final period.
+struct RetailCalendar;
+
+impl RetailCalendar {
+    fn start(year: i32) -> craft_ui::intl::Date {
+        let anchor = craft_ui::intl::Date::new(year, 2, 4).expect("February 4");
+        anchor.add_days(-i32::from((anchor.weekday() + 1) % 7))
+    }
+
+    fn period_start(year: i32, period: i32) -> craft_ui::intl::Date {
+        let weeks = period.div_euclid(3) * 13 + [0, 4, 9][period.rem_euclid(3) as usize];
+        Self::start(year).add_days(weeks * 7)
+    }
+
+    fn period(day: craft_ui::intl::Date, year: i32) -> i32 {
+        (0..12).rev().find(|&period| day >= Self::period_start(year, period)).expect("day in fiscal year")
+    }
+}
+
+impl craft_ui::rx::components::CalendarSystem for RetailCalendar {
+    fn first_of_month(&self, day: craft_ui::intl::Date) -> craft_ui::intl::Date {
+        let year = self.year(day);
+        Self::period_start(year, Self::period(day, year))
+    }
+
+    fn first_of_year(&self, day: craft_ui::intl::Date) -> craft_ui::intl::Date { Self::start(self.year(day)) }
+
+    fn year(&self, day: craft_ui::intl::Date) -> i32 {
+        let year = day.year();
+        if day < Self::start(year) { year - 1 } else { year }
+    }
+
+    fn months_in_year(&self, _: craft_ui::intl::Date) -> u8 { 12 }
+
+    fn add_months(&self, day: craft_ui::intl::Date, months: i32) -> craft_ui::intl::Date {
+        let year = self.year(day);
+        let period = Self::period(day, year);
+        let index = i64::from(year) * 12 + i64::from(period) + i64::from(months);
+        let to_year = index.div_euclid(12) as i32;
+        let to_period = index.rem_euclid(12) as i32;
+        let from = Self::period_start(year, period);
+        let to = Self::period_start(to_year, to_period);
+        let next = if to_period == 11 { Self::start(to_year + 1) } else { Self::period_start(to_year, to_period + 1) };
+        to.add_days(day.days_since(from).min(next.days_since(to) - 1) as i32)
+    }
+
+    fn add_years(&self, day: craft_ui::intl::Date, years: i32) -> craft_ui::intl::Date { self.add_months(day, years * 12) }
+
+    fn format_part(&self, day: craft_ui::intl::Date, part: craft_ui::intl::DatePart) -> String {
+        use craft_ui::intl::{Date, DatePart, date_part};
+        let fiscal_year = self.year(day);
+        let feb = Date::new(fiscal_year, 2, 1).expect("February 1");
+        let nominal = match part {
+            DatePart::Weekday => day,
+            _ => feb.add_months(Self::period(day, fiscal_year)),
+        };
+        date_part(nominal, part)
+    }
+}
+
 fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::{Date, DatePart, DateStyle, Weekday};
     // A fixed today, so its tests hold on any day.
@@ -741,6 +806,17 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().items_start()
         .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
+            if example >= 9 {
+                let (year, period, offset, count) = match example {
+                    9 => (2022, 0, 0, 1),
+                    10 => (2023, 0, 13, 1),
+                    11 => (2023, 6, 13, 3),
+                    _ => (2022, 0, 4, 1),
+                };
+                return Calendar::new(bounded).calendar_system(RetailCalendar).today(today)
+                    .month(RetailCalendar::period_start(year, period).add_days(offset))
+                    .first_day_of_week(Weekday::Sunday).visible_months(count).id(Ids::Control).into();
+            }
             if example == 8 {
                 let label = cx.node_ref();
                 let described = cx.node_ref();
@@ -843,6 +919,8 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             6 => return String::from("Calendar::new(day).min_date(first).max_date(last)"),
             7 => return String::from("Calendar::new(day).min_date(Date::new(2024, 8, 3)?)\n    .max_date(Date::new(2025, 2, 3)?)"),
             8 => return String::from("Calendar::new(day).label(\"Appointment date\")\n    .labelled_by_ref(heading).described_by_ref(help).details_ref(guidelines)"),
+            9 | 10 | 12 => return String::from("Calendar::new(day).calendar_system(RetailCalendar)"),
+            11 => return String::from("Calendar::new(day).calendar_system(RetailCalendar).visible_months(3)"),
             _ => {}
         }
         format!(
@@ -854,7 +932,9 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(duration, Arg::Kind, &[M::CalendarMonth, M::CalendarTwoDays, M::CalendarThreeDays, M::CalendarOneWeek, M::CalendarTwoWeeks]),
         choice(example, Arg::Sample, &[M::CalendarSeptember.into(), M::CalendarJune.into(), M::CalendarApril.into(),
             M::CalendarLimitedRange.into(), CalendarSample::Maximum.into(), CalendarSample::Minimum.into(),
-            CalendarSample::Both.into(), CalendarSample::CrossYear.into(), CalendarSample::References.into()] as &[Text]),
+            CalendarSample::Both.into(), CalendarSample::CrossYear.into(), CalendarSample::References.into(),
+            CalendarSample::Retail.into(), CalendarSample::RetailYear.into(), CalendarSample::RetailQuarter.into(),
+            CalendarSample::RetailAppointment.into()] as &[Text]),
         choice(layout, Arg::GridLayout, &[M::CalendarSingleMonth, M::CalendarNamedMonths, M::CalendarSelectedFirst, M::CalendarSelectedCenter, M::CalendarSelectedLast]),
         bool_arg(range, Arg::Range), bool_arg(many, Arg::PickMany), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
 }
@@ -1333,11 +1413,30 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::Date;
     let september = Date::new(2026, 9, 1).unwrap_or_else(|| unreachable!("a date"));
     let (day, days) = (cx.input(None::<Date>), cx.input(None::<DateRange>));
+    let date_times = cx.input(DateTimeRange::default());
+    let with_time = cx.input(false);
     let (range, close) = (cx.input(false), cx.input(true));
     let (editable, required, disabled) = (cx.input(false), cx.input(false), cx.input(false));
     let submissions = cx.input(0usize);
     let canvas = rx::div().w_full().max_w(px(320.0))
-        .child(dynamic(move |cx| (cx[range], cx[close], cx[editable], cx[required]), move |_, (range, close, editable, required)| {
+        .child(dynamic(move |cx| (cx[range], cx[close], cx[editable], cx[required], cx[with_time]), move |_, (range, close, editable, required, with_time)| {
+            if with_time {
+                let january = Date::new(2023, 1, 10).expect("a date");
+                let mut picker = DatePicker::new(date_times).editable().month(january).close_on_select(close)
+                    .time_precision(TimePrecision::Second)
+                    .label(M::CalendarTripDates).disabled(move |cx| cx[disabled]).id(Ids::Subject);
+                if required { picker = picker.required(); }
+                let clock = |time: Option<Time>| time.map(|time| format!("{:02}:{:02}:{:02}", time.hour, time.minute, time.second));
+                return rx::column().gap_2().items_start().child(picker)
+                    .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| {
+                        cx[date_times].dates.written().map_or(M::NothingPicked, M::Picked)
+                    })))
+                    .child(rx::div().id(Ids::Control).text_sm().child(rx::text(move |cx| {
+                        let DateTimeRange { start_time, end_time, .. } = cx[date_times];
+                        let unset = || Text::from(M::TimeNotSet).into_words();
+                        M::PickerTimes(clock(start_time).unwrap_or_else(unset), clock(end_time).unwrap_or_else(unset))
+                    }))).into();
+            }
             if !editable {
                 return if range { DatePicker::new(days).month(september).close_on_select(close).id(Ids::Subject).into() }
                 else { DatePicker::new(day).month(september).close_on_select(close).id(Ids::Subject).into() };
@@ -1364,8 +1463,14 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .into()
         }))
         .into();
-    let code = cx.derive(move |cx| format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0}){2}", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" }, if cx[close] { "" } else { "\n    .close_on_select(false)" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range), bool_arg(close, Arg::CloseOnSelect),
+    let code = cx.derive(move |cx| {
+        let close = if cx[close] { "" } else { "\n    .close_on_select(false)" };
+        if cx[with_time] {
+            return format!("let stay = cx.input(DateTimeRange::default());\nDatePicker::new(stay).editable()\n    .time_precision(TimePrecision::Second){close}");
+        }
+        format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0}){close}", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" })
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range), bool_arg(with_time, Arg::DateAndTime), bool_arg(close, Arg::CloseOnSelect),
         bool_arg(editable, Arg::LiveEdit), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
 }
 

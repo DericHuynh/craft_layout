@@ -842,6 +842,103 @@ mod table {
             s("key:Tab", "Tab to the inventory").check(C::focused("#Ids::Group"))]
     }
 
+    fn enter_invoice_table(sample: &'static str) -> Vec<Step> {
+        vec![s(sample, "Show the invoice table"),
+            s("click:@Before the inventory", "Start before the table"),
+            s("key:Tab", "Tab to the invoices").check(C::focused("#Ids::Group"))]
+    }
+
+    fn navigate_invoice_rows(rows: &[&'static str]) -> Vec<Step> {
+        let mut steps = vec![see("Tab enters the first data row").check(C::active(rows[0]))];
+        steps.extend(rows[1..].iter().map(|&name| s("key:Down", "Move down one row").check(C::active(name))));
+        steps.push(s("key:Down", "Stop at the footer").check(C::active("Total"))
+            .check(C::entirely_visible_in("@Total", "#Ids::Group")).check(C::outline("@Total", true)));
+        steps.extend(rows[..rows.len() - 1].iter().rev().map(|&name| s("key:Up", "Move up one row").check(C::active(name))));
+        steps.push(see("The first row is revealed again and the footer loses its focus ring")
+            .check(C::visible_in(rows[0], "#Ids::Group")).check(C::outline("@Total", false)));
+        steps
+    }
+
+    #[test]
+    fn table_footer_has_its_own_rowgroup_and_participates_in_navigation() {
+        let structure = r#"- table "Invoices":
+  - /children: equal
+  - rowgroup:
+    - /children: equal
+    - row:
+      - columnheader "Title"
+      - columnheader "Status"
+      - columnheader "Payment Method"
+      - columnheader "Price"
+  - rowgroup:
+    - /children: equal
+    - row "Website Design"
+    - row "Logo Creation"
+    - row "SEO Optimization"
+    - row "Social Media Setup"
+    - row "Content Writing"
+    - row "App Development"
+    - row "Maintenance Plan"
+  - rowgroup "Invoice totals":
+    - /children: equal
+    - row "Total":
+      - rowheader "Total"
+      - cell "$8,600""#;
+        play(Story::Table, [
+            enter_invoice_table("click:Invoice totals"),
+            vec![see("The eight data and footer rows belong to their own groups")
+                .check(C::aria_tree(structure)).check(C::structure("$8,600", "column 4"))],
+            navigate_invoice_rows(&["Website Design", "Logo Creation", "SEO Optimization", "Social Media Setup",
+                "Content Writing", "App Development", "Maintenance Plan", "Total"]),
+        ].concat());
+    }
+
+    #[test]
+    fn table_multiple_bodies_keep_their_rows_and_keyboard_order() {
+        let structure = r#"- table "Invoices":
+  - /children: equal
+  - rowgroup:
+    - /children: equal
+    - row:
+      - columnheader "Title"
+      - columnheader "Payment Method"
+      - columnheader "Price"
+  - rowgroup "Overdue":
+    - /children: equal
+    - row "Overdue":
+      - /children: equal
+      - rowheader "Overdue"
+    - row "SEO Optimization"
+    - row "Maintenance Plan"
+  - rowgroup "Pending":
+    - /children: equal
+    - row "Pending":
+      - /children: equal
+      - rowheader "Pending"
+    - row "Logo Creation"
+    - row "Content Writing"
+  - rowgroup "Paid":
+    - /children: equal
+    - row "Paid":
+      - /children: equal
+      - rowheader "Paid"
+    - row "Website Design"
+    - row "Social Media Setup"
+    - row "App Development"
+  - rowgroup "Invoice totals":
+    - /children: equal
+    - row "Total":
+      - rowheader "Total"
+      - cell "Blah""#;
+        play(Story::Table, [
+            enter_invoice_table("click:Grouped invoices"),
+            vec![see("The three bodies retain their respective three, three and four rows")
+                .check(C::aria_tree(structure)).check(C::structure("Blah", "column 3"))],
+            navigate_invoice_rows(&["Overdue", "SEO Optimization", "Maintenance Plan", "Pending", "Logo Creation",
+                "Content Writing", "Paid", "Website Design", "Social Media Setup", "App Development", "Total"]),
+        ].concat());
+    }
+
     #[test]
     fn keyboard_focus_draws_a_ring_on_the_current_table_part() {
         play(Story::Table, [
@@ -1850,6 +1947,136 @@ mod table {
                 .check(C::selected("Games row")).check(C::selected("Mario Kart row")).check(C::selected("Tetris row"))
                 .check(C::says("Pac-Man row", "selection state unselected"))
                 .check(C::text("#Ids::Count", "Selection changes: 2")).check(C::text("#Ids::DropTarget", "Games, Mario Kart, Tetris")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_opens_a_drop_folder_and_moves_a_row_into_it() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Move files between folders", "Start with Photos open and Documents closed"),
+            s("click:@Before the file tree", "Start before the hierarchy"),
+            s("key:Tab", "Enter on Documents").check(C::active("Documents row")),
+            s("key:Down", "Go to Photos").check(C::active("Photos row")),
+            s("key:Down", "Go to the first image").check(C::active("Image 1 row")),
+            s("key:Down", "Go to the second image").check(C::active("Image 2 row")),
+            s("key:Right", "Meet the second image's drag handle").check(C::focused("@Drag Image 2")),
+            s("key:Enter", "Expose the valid drop positions around folders and images")
+                .check(C::focused("@Insert after Image 2")).check(C::says("File tree", "multiselectable"))
+                .check(C::aria_tree(r#"- treegrid "File tree":
+  - rowgroup:
+    - row:
+      - gridcell:
+        - button "Insert before Documents"
+    - row:
+      - gridcell:
+        - button "Drop on Documents"
+    - row:
+      - gridcell:
+        - button "Insert between Documents and Photos"
+    - row:
+      - gridcell:
+        - button "Drop on Photos"
+    - row:
+      - gridcell:
+        - button "Insert before Image 1"
+    - row:
+      - gridcell:
+        - button "Drop on Image 1"
+    - row:
+      - gridcell:
+        - button "Insert between Image 1 and Image 2"
+    - row "Image 2 row":
+      - gridcell:
+        - button "Drag Image 2"
+    - row:
+      - gridcell:
+        - button "Insert after Image 2"
+    - row:
+      - gridcell:
+        - button "Insert after Photos""#))
+                .check(C::no_aria("button \"Drag Image 1\"")).check(C::no_aria("button \"Drop on Image 2\""))
+                .check(C::no_aria("button \"Drop on Project\"")),
+            s("key:Up", "Move before Image 2").check(C::focused("@Insert between Image 1 and Image 2")),
+            s("key:Up", "Move onto Image 1").check(C::focused("@Drop on Image 1")),
+            s("key:Up", "Move before Image 1").check(C::focused("@Insert before Image 1")),
+            s("key:Up", "Move onto Photos").check(C::focused("@Drop on Photos")),
+            s("key:Up", "Move between Documents and Photos").check(C::focused("@Insert between Documents and Photos")),
+            s("key:Up", "Move onto Documents").check(C::focused("@Drop on Documents")),
+            s("key:Right", "Open Documents and keep its drop target focused")
+                .check(C::focused("@Drop on Documents")).check(C::expanded("Documents row", true))
+                .check(C::aria_tree(r#"- treegrid "File tree":
+  - rowgroup:
+    - row:
+      - gridcell:
+        - button "Drop on Documents"
+    - row:
+      - gridcell:
+        - button "Insert before Project"
+    - row:
+      - gridcell:
+        - button "Drop on Project"
+    - row:
+      - gridcell:
+        - button "Insert after Project"
+    - row:
+      - gridcell:
+        - button "Insert between Documents and Photos""#)),
+            s("key:Enter", "Drop Image 2 under Documents, after Project")
+                .check(C::announced("Drop complete.")).check(C::position("Documents row", 1, 2))
+                .check(C::position("Project row", 1, 2)).check(C::position("Image 2 row", 2, 2))
+                .check(C::position("Photos row", 2, 2)).check(C::position("Image 1 row", 1, 1))
+                .check(C::structure("Image 2 row", "row 4")).check(C::structure("Image 2 row", "level 2"))
+                .check(C::structure("Photos row", "row 5")).check(C::no_aria("button \"Drop on Documents\"")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_walks_nested_drop_boundaries_in_both_directions() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Walk nested drop boundaries", "Start with Documents and Project open"),
+            s("click:@Before the file tree", "Start before the hierarchy"),
+            s("key:Tab", "Enter on Documents").check(C::active("Documents row")),
+            s("key:Down", "Go to the next level").check(C::active("Project row")),
+            s("key:Down", "Go to the first report").check(C::active("Weekly Report row")),
+            s("key:Down", "Go to the adjacent report").check(C::active("Budget row")),
+            s("key:Right", "Focus its drag handle").check(C::focused("@Drag Budget")),
+            s("key:Enter", "Start at the boundary after Budget").check(C::focused("@Insert after Budget")),
+            s("key:Down", "Move up one nesting level").check(C::focused("@Insert after Project")),
+            s("key:Down", "Move up to the root level").check(C::focused("@Insert between Documents and Photos")),
+            s("key:Down", "Move onto the next root").check(C::focused("@Drop on Photos")),
+            s("key:Up", "Return between the roots").check(C::focused("@Insert between Documents and Photos")),
+            s("key:Up", "Enter the level after Project").check(C::focused("@Insert after Project")),
+            s("key:Up", "Enter the level after Budget").check(C::focused("@Insert after Budget")),
+            s("key:Up", "Find the boundary between the deepest siblings").check(C::focused("@Insert between Weekly Report and Budget")),
+            s("key:Up", "Find the other report itself").check(C::focused("@Drop on Weekly Report")),
+            s("key:Up", "Find the first boundary in this level").check(C::focused("@Insert before Weekly Report")),
+            s("key:Up", "Return to Project").check(C::focused("@Drop on Project")),
+            s("key:Up", "Find the boundary at the start of its level").check(C::focused("@Insert before Project")),
+            s("key:Up", "Return to the Documents root").check(C::focused("@Drop on Documents")),
+            s("key:Up", "Find the first boundary in the whole tree").check(C::focused("@Insert before Documents")),
+            s("key:Escape", "Cancel without moving Budget").check(C::announced("Drop canceled.")).check(C::position("Budget row", 2, 2)),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_moves_rows_by_pointer_and_assistive_activation() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Move files between folders", "Start with Photos open and Documents closed"),
+            s("drag:@Image 2 row -> @Documents row", "Drop the second image into Documents with the pointer")
+                .check(C::no_aria("row \"Image 2 row\"")).check(C::position("Image 1 row", 1, 1)),
+            s("click:@Expand Documents", "Check the image's new parent")
+                .check(C::position("Project row", 1, 2)).check(C::position("Image 2 row", 2, 2)),
+            s("a11y-activate:@Drag Image 2", "Start another move by activating its accessible grip")
+                .check(C::aria("button \"Drop on Image 1\"")),
+            s("a11y-focus:@Drop on Image 1", "Focus the first image's valid target")
+                .check(C::focused("@Drop on Image 1")),
+            s("a11y-activate:@Drop on Image 1", "Make Image 2 a child of Image 1")
+                .check(C::announced("Drop complete.")).check(C::expanded("Image 1 row", false)),
+            s("click:@Expand Image 1", "Reveal the newly nested image")
+                .check(C::structure("Image 2 row", "level 3")).check(C::position("Image 2 row", 1, 1)),
         ]);
     }
 

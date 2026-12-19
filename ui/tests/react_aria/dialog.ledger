@@ -10,15 +10,15 @@ dialog/useDialog.test.js::useDialog > dev warnings > should warn when dialog has
 dialog/useDialog.test.js::useDialog > dev warnings > should not warn when aria-label is provided	n/a	absence of a React dev warning
 dialog/useDialog.test.js::useDialog > dev warnings > should not warn when aria-labelledby is provided	n/a	absence of a React dev warning
 dialog/useDialog.test.js::useDialog > dev warnings > should not warn when a title element is rendered	n/a	absence of a React dev warning
-rac/Dialog.browser.test.tsx::a %s that was open on mount restores focus to its trigger	gap	untested: a dialog open from the start returns focus, when it closes, to its trigger or to what had focus before it
-rac/Dialog.browser.test.tsx::a %s that was open on mount restores focus to the element focused before it	gap	untested: a dialog open from the start returns focus, when it closes, to its trigger or to what had focus before it
+rac/Dialog.browser.test.tsx::a %s that was open on mount restores focus to its trigger	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_its_trigger_without_previous_focus
+rac/Dialog.browser.test.tsx::a %s that was open on mount restores focus to the element focused before it	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_the_previously_focused_control
 rac/Dialog.ssr.test.js::Dialog SSR > should render without errors	n/a	SSR
 rac/Dialog.test.js::Dialog > should have a base default set of attributes	ported	tests/kit.rs::a_dialog_takes_an_accessible_name
 rac/Dialog.test.js::Dialog > works with modal	ported	tests/kit.rs::behind_a_modal_is_hidden_from_assistive_technology
 rac/Dialog.test.js::Dialog > should set aria-describedby when Text slot="description" is used in alertdialog	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
 rac/Dialog.test.js::Dialog > works with modal and custom underlay	n/a	custom underlay element
 rac/Dialog.test.js::Dialog > has dismiss button when isDismissable	ported	tests/kit.rs::close_trigger_supplies_accessible_button
-rac/Dialog.test.js::Dialog > works with popover	gap	missing: a dialog in a popover takes focus when it opens and gives it back when it closes
+rac/Dialog.test.js::Dialog > works with popover	ported	gallery/tests/cases/overlays.rs::a_popover_dialog_uses_its_visible_heading_and_restores_focus
 rac/Dialog.test.js::Dialog > should get default aria label from trigger	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
 rac/Dialog.test.js::Dialog > should support render props	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
 rac/Dialog.test.js::Dialog > should support Modal being used standalone	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
@@ -38,11 +38,11 @@ rac/Dialog.test.js::Dialog > portalProvider > should render the dialog in the po
 rac/Dialog.test.js::Dialog > portalContainer > should render the dialog in the portal container	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
 rac/Dialog.test.js::Dialog > ensure Input autoFocus works when opening Modal from MenuItem via keyboard	ported	gallery/tests/cases/overlays.rs::keyboard_activation_of_a_menu_item_preserves_the_dialog_fields_autofocus
 rac/Dialog.test.js::Dialog > should not close Modal when DateRangePicker is dismissed by outside click	ported	gallery/tests/cases/overlays.rs::dismissing_the_date_range_calendar_does_not_also_close_the_dialog
-rac/Dialog.test.js::Dialog > restoreFocus > a %s %s sends focus to the %s when its row is deleted from it	gap	missing: when the element that opened a dialog was removed (its row deleted), focus goes to its collection or neighbour
+rac/Dialog.test.js::Dialog > restoreFocus > a %s %s sends focus to the %s when its row is deleted from it	ported	gallery/tests/cases/overlays.rs::deleting_a_row_returns_to_its_records_only_with_an_explicit_target
 rac/Dialog.test.js::Dialog > restoreFocus > a %s restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::a_modal_dialog_uses_the_callback_destination
 rac/Dialog.test.js::Dialog > restoreFocus > does not restore focus when restoreFocus is false	n/a	React option (restoreFocus=false); craft_ui dialogs always restore
-rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to its trigger	gap	untested: a dialog open from the start returns focus, when it closes, to its trigger or to what had focus before it
-rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to the element focused before it	gap	untested: a dialog open from the start returns focus, when it closes, to its trigger or to what had focus before it
+rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to its trigger	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_its_trigger_without_previous_focus
+rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to the element focused before it	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_the_previously_focused_control
 rac/Sheet.test.js::Sheet > renders an accessible modal dialog with default class names and attributes	ported	tests/rx_components.rs::a_sheet_slides_from_its_edge_and_a_hover_card_waits
 rac/Sheet.test.js::Sheet > passes sheet render props to className, style, and children functions	n/a	render props and class names
 rac/Sheet.test.js::Sheet > supports custom class names on SheetContent	n/a	render props and class names
