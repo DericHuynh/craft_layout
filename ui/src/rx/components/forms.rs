@@ -792,10 +792,9 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let label_source = label_source.or(if name.is_none() { caption_ref } else { None });
             let format_value = format_value.map(|format| &**cx.alloc(format));
             let on_change_end = on_change_end.map(|f| &**cx.alloc(f));
-            let value = cx.place(value);
-            let get = move |cx: &Ctx<'b>| snap(cx[value], min, max, step);
-            let set = move |cx: &mut Ui<'b>, v: f32| cx[value] = v;
-            
+            let bound = cx.place(value);
+            let get = move |cx: &Ctx<'b>| snap(cx[bound], min, max, step);
+
             use crate::components::slider::{snap, value_at};
             use crate::looks::SliderPart;
             let (value, disabled) = (cx.derive(get), cx.disabled_flag(disabled));
@@ -807,9 +806,10 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let put = move |cx: &mut Ui<'b>, v: f32| {
                 if is_disabled(cx) { return None; }
                 let next = snap(v, min, max, step);
-                if get(cx) == next { return None; }
-                set(cx, next);
-                Some(next)
+                let previous = cx[bound];
+                // A user edit writes the snapped value even when the thumb was already there.
+                if previous != next { cx[bound] = next; }
+                (snap(previous, min, max, step) != next).then_some(next)
             };
             let commit = move |cx: &mut Ui<'b>, v: f32| {
                 if let Some(next) = put(cx, v) && let Some(f) = on_change_end { f(cx, next); }

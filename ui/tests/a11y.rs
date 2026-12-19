@@ -236,6 +236,33 @@ fn a_linked_number_field_inherits_disabled_state_from_the_slider_or_thumb() {
 }
 
 #[test]
+fn a_slider_press_writes_the_visible_step_to_an_unsnapped_binding() {
+    let commits = std::rc::Rc::new(std::cell::Cell::new(0));
+    let report = commits.clone();
+    let mut app = Harness::rx(300.0, 120.0, move |cx| {
+        let value = cx.input(40.0);
+        column().child(rx::components::Slider::new(value).step(25.0)
+            .label(Text::untranslated("Volume")).id(Ids::ValueSlider)
+            .on_change_end(move |_, _| report.set(report.get() + 1)))
+            .child(rx::text(move |cx| Text::data(format!("Value {}", cx[value]))))
+            .into()
+    });
+    let slider_value = |app: &Harness| app.accessibility().into_iter().find(|node| node.role == Role::Slider).unwrap().value;
+    assert_eq!(slider_value(&app), Some([50.0, 0.0, 100.0]));
+    assert!(app.exists("Value 40"));
+
+    app.click(Ids::ValueSlider);
+    assert!(app.exists("Value 50"));
+    assert_eq!(slider_value(&app), Some([50.0, 0.0, 100.0]));
+    assert_eq!(commits.get(), 0);
+
+    app.press(Key::Right);
+    assert!(app.exists("Value 75"));
+    assert_eq!(slider_value(&app), Some([75.0, 0.0, 100.0]));
+    assert_eq!(commits.get(), 1);
+}
+
+#[test]
 fn a_clean_percentage_field_keeps_the_slider_full_precision() {
     let requested = HostCell::new(0.125);
     let from_host = requested.clone();

@@ -5906,7 +5906,8 @@ mod grid_list {
             s("click:@Keep all rows selected", "Start before the grid without clearing selection"),
             s("key:Tab", "Tab to Cat").check(C::focused("@Cat")),
             s("key:End", "Move to the last selected row").check(C::focused("@Kangaroo")),
-            s("key:Right", "Move to its drag handle").check(C::focused("@Drag Kangaroo")),
+            s("key:Right", "Focus the last row's grip for all three selected items")
+                .check(C::active("Drag 3 selected items")).check(C::within("@Kangaroo", true)).check(C::unfocused("@Kangaroo")),
             s("key:Enter", "The initial drop position is after the whole selection")
                 .check(C::focused("@Insert after Kangaroo")).check(C::text("#Ids::Count", "Drag starts: 1")),
             s("key:Escape", "Cancel the drag without moving a row").check(C::text("#Ids::Value", "Order: Cat, Dog, Kangaroo")),

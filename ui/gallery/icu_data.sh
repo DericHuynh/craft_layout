@@ -1,11 +1,9 @@
 #!/bin/sh
 # Regenerate icu_data/: ICU4X's compiled data cut to the locales the
-# gallery ships. Numeric examples can select other formatting regions,
-# so their decimal and cardinal-plural data come from the full ICU4X
-# crates. .cargo/config.toml points ICU4X_DATA_DIR here, so every
-# icu_*_data crate in the build reads this instead of its every-locale data
-# (0.67 MB less wasm). Another region falls back to the root locale's
-# formats for the remaining data.
+# gallery ships. Numeric, date, and time fields can select other formatting
+# regions, so their decimal, plural, date pattern, and day-period data
+# come from the pinned ICU4X crates. .cargo/config.toml points
+# ICU4X_DATA_DIR here so all icu_*_data crates use this bundle.
 #
 # Run after the ICU4X crates change version. Needs icu4x-datagen at the
 # version of the data crates in Cargo.lock (`cargo install icu4x-datagen
@@ -44,4 +42,9 @@ for marker in decimal_digits_v1 decimal_symbols_v1; do
   cp "$registry/icu_decimal_data-$version/data/$marker.rs.data" icu_data/
 done
 cp "$registry/icu_plurals_data-$version/data/plurals_cardinal_v1.rs.data" icu_data/
+# The date field reads the locale's Gregorian date pattern. The time field
+# reads the locale's time pattern and both day-period names.
+for marker in datetime_patterns_date_gregorian_v1 datetime_patterns_time_v1 datetime_names_dayperiod_v1; do
+  cp "$registry/icu_datetime_data-$version/data/$marker.rs.data" icu_data/
+done
 du -sh icu_data
