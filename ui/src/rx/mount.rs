@@ -342,8 +342,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if let Some(target) = restore_target { cx.rule_effect(move |cx| cx[target], move |_, target| graph::send(Command::RestoreTarget(el, target.map(|r| r.0)))); }
             if let Some(callback) = restore_callback { graph::send(Command::RestoreCallback(el, callback)); }
             if let Some(f) = dismiss {
-                let id = cx.handler(move |cx, (): &()| f(cx));
-                let dismiss: Box<dyn Fn()> = Box::new(move || call(id, &()));
+                let id = cx.handler(move |cx, cause: &crate::events::DismissCause| f(cx, *cause));
+                let dismiss: crate::events::DismissHandler = Box::new(move |cause| call(id, &cause));
                 graph::with(|graph| graph.set_dismiss(el, Some(graph::Held::Owned(alloc::rc::Rc::new(dismiss)))));
             }
             if let Some(paint) = canvas {

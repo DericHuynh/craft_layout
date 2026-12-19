@@ -134,6 +134,8 @@ pub(crate) enum AfterLayout {
     ScrollTo(El, (f32, f32)),
     /// Scroll an element focused from the keyboard or the program into view.
     Reveal(El),
+    /// Scroll the bytes of a newly edited text range into view.
+    RevealText(El, usize, usize),
 }
 
 impl Graph<'_> {
@@ -144,6 +146,7 @@ impl Graph<'_> {
         self.after_layout.retain(|r| match (r, &request) {
             (AfterLayout::ScrollTo(a, _), AfterLayout::ScrollTo(b, _)) => a != b,
             (AfterLayout::Reveal(_), AfterLayout::Reveal(_)) => false,
+            (AfterLayout::RevealText(a, ..), AfterLayout::RevealText(b, ..)) => a != b,
             _ => true,
         });
         self.after_layout.push(request);
@@ -159,7 +162,11 @@ impl Graph<'_> {
     /// before reveals (a reveal reads where the scrolls left things).
     pub(super) fn run_after_layout(&mut self) {
         let mut requests = core::mem::take(&mut self.after_layout);
-        requests.sort_by_key(|r| matches!(r, AfterLayout::Reveal(_)));
+        requests.sort_by_key(|r| match r {
+            AfterLayout::ScrollTo(..) => 0,
+            AfterLayout::Reveal(_) => 1,
+            AfterLayout::RevealText(..) => 2,
+        });
         for request in requests {
             match request {
                 AfterLayout::ScrollTo(el, offset) => {
@@ -167,6 +174,13 @@ impl Graph<'_> {
                     crate::events::scroll_by(self, el, (offset.0 - current.0, offset.1 - current.1));
                 }
                 AfterLayout::Reveal(el) => self.reveal(el),
+                AfterLayout::RevealText(container, from, to) => {
+                    if let Some(text) = self.first_text_child(container)
+                        && let Some(bounds) = self.text_selection(text, from, to).into_iter().reduce(|a, b| a.union(&b))
+                    {
+                        self.reveal_bounds(text, bounds);
+                    }
+                }
             }
         }
     }

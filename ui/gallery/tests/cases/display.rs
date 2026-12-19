@@ -997,6 +997,94 @@ mod table {
         ].concat());
     }
 
+    const PROJECT_URL: &str = "https://example.com/project";
+
+    #[test]
+    fn table_row_links_navigate_without_selection() {
+        for keyboard in [false, true] {
+            let mut steps = vec![
+                s("click:Row links", "Show a table with link activation and no selection")
+                    .check(C::aria("row \"Project files row\"")).check(C::href("Project files row", PROJECT_URL))
+                    .check(C::never_says("Project files row", "selection state")),
+            ];
+            if keyboard {
+                steps.push(s("click:Before the linked files", "Start before the table"));
+                steps.push(s("key:Tab", "Enter the table").check(C::active("Project files row")));
+                steps.push(s("key:Enter", "Follow the first row's link"));
+            } else {
+                steps.push(s("click:Project files", "Follow the first row's link"));
+            }
+            steps.push(see("Exactly one navigation occurred").check(C::opened_exactly(PROJECT_URL)));
+            play(Story::Table, steps);
+        }
+    }
+
+    #[test]
+    fn table_row_links_separate_activation_from_toggle_selection() {
+        for (mode, selected) in [
+            ("a11y-activate:@Toggle one linked row", "Toggle one linked row"),
+            ("a11y-activate:@Toggle multiple linked rows", "Toggle multiple linked rows"),
+        ] {
+            for keyboard in [false, true] {
+                let mut steps = vec![
+                    s("click:Row links", "Show the linked rows"),
+                    s(mode, "Choose toggle selection").check(C::selected(selected)).check(C::href("Project files row", PROJECT_URL)),
+                ];
+                if keyboard {
+                    steps.push(s("click:Before the linked files", "Start before the table"));
+                    steps.push(s("key:Tab", "Enter the table").check(C::active("Project files row")));
+                    steps.push(s("key:Enter", "Enter follows the link"));
+                } else {
+                    steps.push(s("click:Project files", "A click follows the link while the selection is empty"));
+                }
+                steps.extend([
+                    see("Following the link leaves the row's selection unchanged")
+                        .check(C::opened_exactly(PROJECT_URL)).check(C::no_aria("row \"Project files row\" [selected]")),
+                    s("click:@Project files row", "Select the first row using its checkbox")
+                        .check(C::aria("row \"Project files row\" [selected]")),
+                    s("click:Before the linked files", "Reenter the table by keyboard"),
+                    s("key:Tab", "Return to the current linked row"),
+                    s("key:Down", "Move to the next linked row"),
+                    s("key:Space", "Space selects the new row without following the link")
+                        .check(C::aria("row \"Reference files row\" [selected]")).check(C::opened_exactly(PROJECT_URL)),
+                ]);
+                play(Story::Table, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn table_row_links_with_replace_select_before_link_activation() {
+        for (mode, selected) in [
+            ("a11y-activate:@Replace one linked row", "Replace one linked row"),
+            ("a11y-activate:@Replace multiple linked rows", "Replace multiple linked rows"),
+        ] {
+            for keyboard in [false, true] {
+                let mut steps = vec![
+                    s("click:Row links", "Show the linked rows"),
+                    s(mode, "Choose replace selection").check(C::selected(selected)).check(C::href("Project files row", PROJECT_URL)),
+                ];
+                if keyboard {
+                    steps.push(s("click:Before the linked files", "Start before the table"));
+                    steps.push(s("key:Tab", "Enter the table").check(C::active("Project files row")));
+                    steps.push(s("key:Escape", "Clear the initial selection without moving focus")
+                        .check(C::no_aria("row \"Project files row\" [selected]")));
+                    steps.push(s("key:Space", "Use Space to select the first row"));
+                } else {
+                    steps.push(s("click:Project files", "Use a click to select the first row"));
+                }
+                steps.push(see("The first row is selected with no navigation").settle_ms(0.0)
+                    .check(C::aria("row \"Project files row\" [selected]")).check(C::opened_exactly("")));
+                steps.push(if keyboard {
+                    s("key:Enter", "Enter follows the selected link")
+                } else {
+                    s("click:Project files", "Click the selected row again to follow its link")
+                }.check(C::opened_exactly(PROJECT_URL)));
+                play(Story::Table, steps);
+            }
+        }
+    }
+
     #[test]
     fn merged_table_cells_expose_their_spans_and_logical_indices() {
         play(Story::Table, vec![
@@ -1042,6 +1130,137 @@ mod table {
                 s("key:Left", "Skip to the cell before the merged columns").check(C::active("Apple")),
             ],
         ].concat());
+    }
+
+    #[test]
+    fn replace_tables_select_rows_without_rendering_checkboxes() {
+        play(Story::Table, vec![
+            s("click:Replace selected rows", "Open a table with replace selection")
+                .check(C::aria("row \"Apple row\"")).check(C::text("#Ids::Count", "0 selected"))
+                .check(C::no_aria("checkbox \"Select all rows\""))
+                .check(C::no_aria("checkbox \"Apple row\"")).check(C::no_aria("checkbox \"Apricot row\""))
+                .check(C::no_aria("checkbox \"Avocado row\"")).check(C::no_aria("checkbox \"Banana row\"")),
+            s("click:Apple", "Click Apple without a checkbox")
+                .check(C::aria("row \"Apple row\" [selected]")).check(C::text("#Ids::Count", "1 selected")),
+        ]);
+    }
+
+    #[test]
+    fn modified_mouse_and_keyboard_presses_toggle_in_a_replace_table() {
+        play(Story::Table, [
+            vec![
+                s("click:Replace selected rows", "Open a table with replace selection"),
+                s("press:@Avocado row", "Press the third row"),
+                s("release-with:ctrl", "Control-click adds the third row").check(C::aria("row \"Avocado row\" [selected]")),
+                s("press:@Apricot row", "Press the second row"),
+                s("release-with:ctrl", "Control-click adds the second row without losing the third")
+                    .check(C::aria("row \"Apricot row\" [selected]")).check(C::aria("row \"Avocado row\" [selected]"))
+                    .check(C::text("#Ids::Count", "2 selected")),
+                s("press:@Apricot row", "Press the selected second row again"),
+                s("release-with:ctrl", "Control-click removes only the second row")
+                    .check(C::no_aria("row \"Apricot row\" [selected]")).check(C::aria("row \"Avocado row\" [selected]"))
+                    .check(C::text("#Ids::Count", "1 selected")),
+                s("click:Plans", "Leave the fruit inventory to reset selection"),
+            ],
+            enter_fruit_table("click:Replace selected rows"),
+            vec![
+                see("Keyboard entry selects the first row").check(C::aria("row \"Apple row\" [selected]")),
+                s("key:ctrl-Down", "Move without selecting the second row").check(C::active("Apricot row")),
+                s("key:ctrl-Down", "Move without selecting the third row").check(C::active("Avocado row")),
+                s("key:ctrl-Space", "Add the third row as well as the first").check(C::aria("row \"Avocado row\" [selected]"))
+                    .check(C::aria("row \"Apple row\" [selected]")).check(C::text("#Ids::Count", "2 selected")),
+                s("key:ctrl-Up", "Focus the second row without changing selection").check(C::active("Apricot row")),
+                s("key:ctrl-Space", "Add the second row").check(C::aria("row \"Apricot row\" [selected]"))
+                    .check(C::text("#Ids::Count", "3 selected")),
+                s("key:ctrl-Space", "Remove only the second row").check(C::no_aria("row \"Apricot row\" [selected]"))
+                    .check(C::aria("row \"Apple row\" [selected]")).check(C::aria("row \"Avocado row\" [selected]")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn replace_tables_replace_on_mouse_and_keyboard_but_touch_toggles() {
+        play(Story::Table, [
+            vec![
+                s("click:Replace selected rows", "Open a table with replace selection"),
+                s("click:Avocado", "Click selects the third row").check(C::aria("row \"Avocado row\" [selected]")),
+                s("click:Apricot", "Click replaces the third row with the second")
+                    .check(C::aria("row \"Apricot row\" [selected]")).check(C::no_aria("row \"Avocado row\" [selected]"))
+                    .check(C::text("#Ids::Count", "1 selected")),
+                s("click:Apricot", "Clicking again keeps the second row").check(C::aria("row \"Apricot row\" [selected]")),
+                s("click:Plans", "Leave the fruit inventory to reset selection"),
+            ],
+            enter_fruit_table("click:Replace selected rows"),
+            vec![
+                s("key:Down", "Move to the second row").check(C::aria("row \"Apricot row\" [selected]")),
+                s("key:Down", "Move selection to the third row").check(C::aria("row \"Avocado row\" [selected]")),
+                s("key:Space", "Space on the third row keeps it selected").check(C::aria("row \"Avocado row\" [selected]"))
+                    .check(C::text("#Ids::Count", "1 selected")),
+                s("key:Up", "Arrow navigation replaces the third with the second").check(C::aria("row \"Apricot row\" [selected]"))
+                    .check(C::no_aria("row \"Avocado row\" [selected]")),
+                s("key:Space", "Space again keeps the second selected").check(C::aria("row \"Apricot row\" [selected]")),
+                s("click:Plans", "Leave the fruit inventory to reset selection"),
+                s("click:Replace selected rows", "Use the replace table with touch"),
+                s("tap:Avocado", "A touch selects the third row").check(C::aria("row \"Avocado row\" [selected]")),
+                s("tap:Apricot", "A touch adds the second row as well").check(C::aria("row \"Apricot row\" [selected]"))
+                    .check(C::aria("row \"Avocado row\" [selected]")).check(C::text("#Ids::Count", "2 selected")),
+                s("tap:Apricot", "A second touch takes only the second row out").check(C::no_aria("row \"Apricot row\" [selected]"))
+                    .check(C::aria("row \"Avocado row\" [selected]")).check(C::text("#Ids::Count", "1 selected")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn column_resize_stops_at_each_maximum_from_start_to_end() {
+        play(Story::Table, vec![
+            s("click:Resize columns", "Show the bounded column resizers")
+                .check(C::aria("slider \"Minimum stock\"")).check(C::aria("slider \"Maximum stock\""))
+                .check(C::value("Minimum stock", 64.0)).check(C::value("Maximum stock", 64.0))
+                .check(C::says("Minimum stock", "range 48..92")).check(C::says("Maximum stock", "range 48..100")),
+            s("drag:@Minimum stock -> #Ids::Control", "Drag the first column beyond its maximum")
+                .check(C::value("Minimum stock", 92.0)).check(C::value("Maximum stock", 64.0)),
+            s("drag:@Maximum stock -> #Ids::Control", "Drag the last column beyond its maximum")
+                .check(C::value("Minimum stock", 92.0)).check(C::value("Maximum stock", 100.0))
+                .check(C::says("Minimum stock", "range 48..92")).check(C::says("Maximum stock", "range 48..100")),
+        ]);
+    }
+
+    #[test]
+    fn column_resize_stops_at_each_maximum_from_end_to_start() {
+        play(Story::Table, vec![
+            s("click:Resize columns", "Show the bounded column resizers")
+                .check(C::value("Minimum stock", 64.0)).check(C::value("Maximum stock", 64.0)),
+            s("drag:@Maximum stock -> #Ids::Control", "Drag the last column beyond its maximum first")
+                .check(C::value("Minimum stock", 64.0)).check(C::value("Maximum stock", 100.0)),
+            s("drag:@Minimum stock -> #Ids::Control", "Drag the first column beyond its maximum")
+                .check(C::value("Minimum stock", 92.0)).check(C::value("Maximum stock", 100.0))
+                .check(C::says("Minimum stock", "range 48..92")).check(C::says("Maximum stock", "range 48..100")),
+        ]);
+    }
+
+    #[test]
+    fn closing_a_dialog_returns_focus_to_its_own_trigger_in_a_table_cell() {
+        play(Story::Table, vec![
+            s("click:Cell dialogs", "Show three dialog openers in the same cell")
+                .check(C::aria("button \"Open 1\"")).check(C::aria("button \"Open 2\"")).check(C::aria("button \"Open 3\"")),
+            s("click:@Open 2", "Open the second dialog")
+                .check(C::aria("dialog \"Second permission\"")).check(C::focused("@Agree")),
+            s("key:Escape", "Close the dialog and restore the exact opener")
+                .check(C::no_aria("dialog \"Second permission\"")).check(C::focused("@Open 2"))
+                .check(C::unfocused("@Open 1")).check(C::unfocused("@Open 3")),
+        ]);
+    }
+
+    #[test]
+    fn clicking_a_tag_groups_inner_cell_does_not_select_the_table_row() {
+        play(Story::Table, vec![
+            s("click:Cell with tags", "Show tags inside a table cell")
+                .check(C::aria("grid \"Games tags\"")).check(C::aria("gridcell \"Adventure\""))
+                .check(C::text("#Ids::Count", "0 selected")),
+            s("click:Adventure", "Click the inner tag cell itself")
+                .check(C::focused("@Adventure")).check(C::no_aria("row \"Games\" [selected]"))
+                .check(C::text("#Ids::Count", "0 selected")),
+        ]);
     }
 
     /// Check every row

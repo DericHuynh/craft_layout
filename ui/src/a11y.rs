@@ -383,10 +383,12 @@ impl CurrentKind {
 pub struct Declared {
     /// Which way it runs (`aria-orientation`).
     pub orientation: Option<Orientation>,
-    /// Tab treats this toolbar as one stop, remembering its last control.
-    pub(crate) toolbar_tab_stop: bool,
     /// More than one item can be selected at once (`aria-multiselectable`).
     pub multiselectable: bool,
+    /// This portal remains in the accessibility tree above a modal.
+    pub top_layer: bool,
+    /// Tab treats this toolbar as one stop, remembering its last control.
+    pub(crate) toolbar_tab_stop: bool,
     /// Its level in a hierarchy (`aria-level`): a tree item's depth, a
     /// nested list's; a heading's is its role's.
     pub level: Option<usize>,

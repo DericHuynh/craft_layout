@@ -749,24 +749,49 @@ fn mentions(text: &str) -> alloc::vec::Vec<(usize, usize)> {
     out
 }
 
+/// A comma closes the current tag, excluding its surrounding spaces.
+fn comma_tags(text: &str) -> alloc::vec::Vec<(usize, usize)> {
+    let mut start = 0;
+    let mut tags = alloc::vec::Vec::new();
+    for part in text.split_inclusive(',') {
+        if let Some(tag) = part.strip_suffix(',') {
+            let trimmed = tag.trim();
+            if !trimmed.is_empty() {
+                let from = start + tag.len() - tag.trim_start().len();
+                tags.push((from, from + trimmed.len()));
+            }
+        }
+        start += part.len();
+    }
+    tags
+}
+
 fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let sample = cx.input(0u8);
     let value = cx.input(token_sample(0));
     let (multiline, read_only, disabled, keys) = (cx.input(false), cx.input(false), cx.input(false), cx.input(0u8));
     let other = cx.input(String::new());
     cx.effect(move |cx| cx[sample], move |cx, at| { let v = token_sample(at); if cx[value] != v { cx[value] = v; } });
-    let args = move |cx: &rx::Ctx<'b>| (cx[multiline], cx[disabled], cx[keys]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[multiline], cx[disabled], cx[keys], cx[sample] == 4);
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
-        .child(dynamic(args, move |cx, (multiline, off, keys)| {
+        .child(dynamic(args, move |cx, (multiline, off, keys, wrapping_tags)| {
             let field = cx.node_ref();
-            let mut f = TokenField::new(value).label(M::MessageLabel).description(M::MentionHint).placeholder(M::WriteMessage).tokenize(mentions).id(Ids::Subject)
-                .read_only_with(move |cx| cx[read_only]).with_input(move |i| i.node_ref(field));
+            let label = if wrapping_tags { M::TagsLabel } else { M::MessageLabel };
+            let mut f = TokenField::new(value).label(label.clone()).id(Ids::Subject).read_only_with(move |cx| cx[read_only])
+                .with_input(move |input| {
+                    let input = input.node_ref(field);
+                    if wrapping_tags { input.grows_to(12) } else { input }
+                });
+            f = if wrapping_tags { f.tokenize(comma_tags) } else { f.description(M::MentionHint).placeholder(M::WriteMessage).tokenize(mentions) };
             if multiline { f = f.multiline(3); }
             if off { f = f.disabled(|_| true); }
             if keys > 0 { f = f.mac_keys(keys == 1); }
+            let field_view: rx::View<'_> = if wrapping_tags {
+                rx::div().w(px(125.0)).h(px(60.0)).scroll_y().id(Ids::Scroller).child(f).into()
+            } else { f.into() };
             rx::div().flex_col().gap_3()
-                .child(rx::div().id(Ids::Control).child(Label::new(M::MessageLabel).for_control(field)))
-                .child(f).into()
+                .child(rx::div().id(Ids::Control).child(Label::new(label).for_control(field)))
+                .child(field_view).into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| Text::data(cx[value].iter().map(|s| match s {
             Segment::Text(t) => t.clone(),
@@ -775,6 +800,9 @@ fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(TextInput::new(other).label(M::OtherField).id(Ids::Count).on_change(move |cx, t| cx[value] = alloc::vec![Segment::text(t.clone())]))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[sample] == 4 {
+            return String::from("div().w(px(125.0)).h(px(60.0)).scroll_y().child(\n    TokenField::new(tags).label(\"Tags\").tokenize(comma_tags)\n        .with_input(|input| input.grows_to(12)),\n)");
+        }
         let mut s = String::from("let message = cx.input(vec![Segment::text(\"Ask \"), Segment::token(\"@ada\")]);\nTokenField::new(message).label(\"Message\")\n    .tokenize(mentions)");
         if cx[multiline] { s += "\n    .multiline(3)"; }
         if cx[read_only] { s += "\n    .read_only_with(|_| true)"; }
@@ -783,7 +811,7 @@ fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         s
     });
     Parts { canvas, code, controls: alloc::vec![
-        choice(sample, Arg::Sample, &[M::SampleMention, M::SampleAdjacent, M::SampleHebrew, M::SampleEmpty]),
+        choice(sample, Arg::Sample, &[M::SampleMention, M::SampleAdjacent, M::SampleHebrew, M::SampleEmpty, M::SampleWrappingTags]),
         bool_arg(multiline, Arg::Multiline), bool_arg(read_only, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
         choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]),
     ] }

@@ -55,6 +55,18 @@ enum WizardMessage {
     #[text("Enter a name for the project.")] NameError,
     #[text("Create project")] Create,
     #[text("Created {0} for {1}.")] Created(String, String),
+    #[text("Progress markers")] ProgressMarkers,
+    #[text("Standalone marker")] StandaloneMarker,
+    #[text("Step A")] StepA,
+    #[text("Custom")] CustomLabel,
+    #[text("Custom step")] CustomStep,
+    #[text("External")] ExternalLabel,
+    #[text("Details")] ExternalDetail,
+    #[text("External step")] ExternalStep,
+    #[text("Use marker text")] ContentLabel,
+    #[text("Use a custom label")] NameLabel,
+    #[text("Use referenced labels")] ReferenceLabel,
+    #[text("Use custom and referenced labels")] CombinedLabel,
 }
 
 use WizardMessage as W;
@@ -65,6 +77,7 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (example, completion) = (cx.input(0u8), cx.input(0u8));
     let (step_labels, autofocus, random) = (cx.input(false), cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| (cx[vertical], cx[readonly], cx[navigation], cx[skip], cx[example], cx[step_labels], cx[autofocus], cx[random], cx[completion] == 0), move |cx, (vertical, readonly, navigation, skip, example, step_labels, autofocus, random, infer)| {
+        if example >= 6 { return progress_marker_sample(cx, example == 6); }
         if example > 1 { return wizard_forms(cx, example); }
         if example == 1 {
             let (current, completion, disabled) = (current.within(), completion.within(), disabled.within());
@@ -79,6 +92,13 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let step = cx.input(1.0f32);
     cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
     let code = cx.derive(move |cx| {
+        if cx[example] >= 6 {
+            return if cx[example] == 6 {
+                String::from("ProgressList::new(current)\n    .steps(steps)\n    .step_content(0, ProgressListItemContent::new(\"Step A\"))")
+            } else {
+                String::from("ProgressListItemContent::new(\"Step A\")")
+            };
+        }
         if cx[example] != 0 {
             let completed = if cx[completion] != 0 || cx[example] > 1 { "\n    .completed(completed_steps)" } else { "" };
             let free = if cx[random] || cx[example] == 5 { "\n    .allows_selecting_incomplete_steps()" } else { "" };
@@ -89,10 +109,34 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![
         (Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()),
         bool_arg(vertical, Arg::Vertical), bool_arg(readonly, Arg::ReadOnly), bool_arg(navigation, Arg::Actions), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled), bool_arg(empty, Arg::Empty),
-        choice(example, Arg::Variant, &[W::Stepper, W::Wizard, W::DomainForm, W::ProjectForm, W::ProjectOrdered, W::ProjectRandom]),
+        choice(example, Arg::Variant, &[W::Stepper, W::Wizard, W::DomainForm, W::ProjectForm, W::ProjectOrdered, W::ProjectRandom, W::ProgressMarkers, W::StandaloneMarker]),
         choice(completion, Arg::Value, &[W::Inferred, W::None, W::Unknown, W::First, W::Second, W::FirstTwo, W::Third]),
         bool_arg(step_labels, Arg::LabelledBy), bool_arg(autofocus, Arg::AutoFocus), bool_arg(random, Arg::AllowsEmpty),
     ] }
+}
+
+fn progress_marker_sample<'b>(cx: &mut rx::Ui<'b>, in_list: bool) -> rx::View<'b> {
+    let selection = cx.input(0u8);
+    let (external, detail) = (cx.node_ref(), cx.node_ref());
+    let caption = if in_list { W::ExternalLabel } else { W::ExternalStep };
+    let control = TabBar::new(selection).pill().wrap()
+        .tab(0, W::ContentLabel).tab(1, W::NameLabel).tab(2, W::ReferenceLabel).tab(3, W::CombinedLabel);
+    let sample = dynamic(move |cx| cx[selection], move |_, selection| {
+        let mut marker = ProgressListItemContent::new(W::StepA);
+        if matches!(selection, 1 | 3) { marker = marker.label(if in_list { W::CustomLabel } else { W::CustomStep }); }
+        if selection >= 2 {
+            marker = if in_list { marker.labelled_by_refs(external.within(), detail.within()) } else { marker.labelled_by_ref(external.within()) };
+        }
+        if in_list {
+            ProgressList::new(|_| Some(0)).steps([Step::new(W::StepA)]).step_content(0, marker).into()
+        } else { marker.into() }
+    });
+    let mut root = rx::column().gap_3().child(control)
+        .child(rx::div().role(Role::Text).aria_label(caption.clone()).node_ref(external).child(rx::label(caption)));
+    if in_list {
+        root = root.child(rx::div().role(Role::Text).aria_label(W::ExternalDetail).node_ref(detail).child(rx::label(W::ExternalDetail)));
+    }
+    root.child(sample).into()
 }
 
 struct WizardExample {
@@ -369,6 +413,8 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
         .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace))| {
             if matches!(demo, 6 | 7) { return tree_loading_demo(cx, demo == 7); }
+            if demo == 14 { return tree_route_demo(cx); }
+            if demo >= 8 { return tree_link_demo(cx, demo); }
             if demo > 0 { return tree_state_demo(cx, demo, off); }
             let selected = cx.input(None::<String>);
             // In a navigation tree, the file shown: view.rs to start.
@@ -473,6 +519,9 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             4 => return String::from("Tree::new(selected, |cx| folders(cx))\n    .on_expand(|cx, folder| add_children(cx, folder))"),
             5 => return String::from("Tree::new(focused, |_| files())\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection)"),
             6 | 7 => return String::from("Tree::new(focused, |_| files())\n    .loading_rows(|cx, parent| page_loading_label(cx, parent))\n    .empty(\"No files\")"),
+            8..=12 => return String::from("Tree::new(focused, |_| files())\n    .row_href(|file| destination(file))"),
+            13 => return String::from("Tree::new(focused, |_| folders())\n    .mode(Mode::None)\n    .on_action(|cx, key| open_folder(cx, key))"),
+            14 => return String::from("Tree::new(focused, |_| folders())\n    .navigation(|cx| cx[page])\n    .row_controls_with_navigation(|cx, state| current_path_label(cx, state))"),
             _ => {}
         }
         let mut code = String::from(if cx[long] {
@@ -501,7 +550,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
-        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty]),
+        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath]),
         bool_arg(moves, Arg::MoveInto),
         bool_arg(lazy, Arg::Lazy),
         bool_arg(many, Arg::PickMany),
@@ -517,6 +566,58 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
     ] }
+}
+
+fn tree_route_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let focused = cx.input(None::<&'static str>);
+    let page = cx.input(Some("view.rs"));
+    Tree::new(focused, |_| {
+        let item = |name| TreeItem::new(name, Text::untranslated(name)).link();
+        alloc::vec![item("src").child(item("ui").child(item("view.rs"))), item("README.md")]
+    }).label(M::Files).id(Ids::Subject).navigation(move |cx| cx[page])
+        .on_confirm(move |cx, page_key| cx[page] = Some(*page_key))
+        .row_controls_with_navigation(|_, state| {
+            let name = *state.key();
+            rx::show(move |cx| state.is_current_ancestor(cx)).then(move |_| {
+                rx::div().text_xs().child(rx::label(M::TreeRouteAncestor(name.into()))).into()
+            }).into()
+        }).into()
+}
+
+fn tree_link_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
+    use craft_ui::rx::collection::{Behavior, Mode};
+    use craft_ui::url::Url;
+    let focused = cx.input(None::<&'static str>);
+    let acted = cx.input(None::<&'static str>);
+    let mut tree = Tree::new(focused, move |_| {
+        let manual = TreeItem::new("Manual", Text::untranslated("Manual"));
+        let documents = TreeItem::new("Documents", Text::untranslated("Documents")).child(manual);
+        alloc::vec![documents.expanded(demo == 13), TreeItem::new("License", Text::untranslated("License"))]
+    }).label(M::Files).id(Ids::Subject);
+    tree = if demo == 13 {
+        tree.mode(Mode::None).row_controls(|_, _| rx::View::empty()).on_action(move |cx, key| cx[acted] = Some(*key))
+    } else {
+        tree = tree.row_href(|key| match *key {
+            "Documents" => Some(Url::from_static("https://example.com/documents")),
+            "License" => Some(Url::from_static("https://example.com/license")),
+            _ => None,
+        });
+        match demo {
+            8 => tree.mode(Mode::None),
+            9 => tree.selection(cx.input(None::<&'static str>)).checkboxes(),
+            10 => tree.selection(cx.input(alloc::vec::Vec::<&'static str>::new())).checkboxes(),
+            11 => tree.selection(cx.input(None::<&'static str>)).behavior(Behavior::Replace),
+            _ => tree.selection(cx.input(alloc::vec::Vec::<&'static str>::new())).behavior(Behavior::Replace),
+        }
+    };
+    rx::column().gap_2().items_start().w_full()
+        .child(Button::new(M::TreeBefore).outline())
+        .child(tree)
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| match cx[acted] {
+            Some(key) => M::OpenedFile(key.into()),
+            None => M::NothingOpened,
+        })))
+        .into()
 }
 
 fn tree_loading_demo<'b>(cx: &mut rx::Ui<'b>, empty: bool) -> rx::View<'b> {

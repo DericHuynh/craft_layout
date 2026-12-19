@@ -106,7 +106,7 @@ impl Graph<'_> {
     }
 
     /// The dismissable layers that show, oldest first.
-    pub(crate) fn dismissable(&self) -> Vec<(El, Held<Box<dyn Fn()>>)> {
+    pub(crate) fn dismissable(&self) -> Vec<(El, Held<crate::events::DismissHandler>)> {
         self.overlays.dismissable
             .iter()
             .filter(|&&el| self.layout_rect(el).is_some())

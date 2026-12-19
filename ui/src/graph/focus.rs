@@ -66,7 +66,7 @@ impl Graph<'_> {
         let anchored = self.anchored_overlays();
         let mut candidates = Vec::new();
         let mut selected_groups = hashbrown::HashSet::new();
-        let root = self.top_modal().unwrap_or(self.body);
+        let root = self.containing_scope().unwrap_or(self.body);
         let focused = self.focus.focused;
         // Each element, and whether an element around it keeps what is
         // inside it out of the order (`State::ArrowsOnly`).
@@ -264,7 +264,7 @@ impl Graph<'_> {
             self.focus.focus_return = Some(crate::focus::Return::to(back.0, back.1));
         }
         if let Some(at) = self.focus.modals.iter().position(|&(modal, ..)| modal == el) {
-            let (_, opener, visible, _) = self.focus.modals.remove(at);
+            let (_, opener, visible, kind) = self.focus.modals.remove(at);
             let inside = self.focus.focused.is_none_or(|focused| self.scope_contains(el, focused));
             // Closing a lower scope while another is open must not strand
             // that scope's opener in a removed tree.
@@ -280,7 +280,7 @@ impl Graph<'_> {
                     let fallback_scope = self.focus.modals[..at].iter().rev().map(|&(scope, ..)| scope)
                         .find(|&scope| self.scope_contains(scope, el) || opener.is_some_and(|opener| self.scope_contains(scope, opener)));
                     self.focus.focus_return = Some(crate::focus::Return { target, visible, fallback_scope, callback: Some(callback) });
-                } else if let Some(target) = target {
+                } else if kind != FocusScope::Contain && let Some(target) = target {
                     self.focus.focus_return = Some(crate::focus::Return::to(target, visible));
                 }
             }
@@ -299,7 +299,7 @@ impl Graph<'_> {
 
     pub(crate) fn can_restore_focus_to(&self, el: El) -> bool {
         self.focus_exposed(el) && self.data(el).is_some_and(Self::takes_focus)
-            && self.top_modal().is_none_or(|scope| self.scope_contains(scope, el))
+            && self.containing_scope().is_none_or(|scope| self.scope_contains(scope, el))
     }
 
     /// If the focused element is inside `el`, which is going, and `el` is
@@ -330,6 +330,17 @@ impl Graph<'_> {
     /// The newest open modal overlay.
     pub(crate) fn top_modal(&self) -> Option<El> {
         self.focus.modals.iter().rev().find(|&&(el, _, _, kind)| kind == FocusScope::Modal && self.data(el).is_some()).map(|&(el, ..)| el)
+    }
+
+    /// The innermost active containment scope, or the modal enclosing it.
+    pub(crate) fn containing_scope(&self) -> Option<El> {
+        let modal = self.top_modal();
+        self.focus.focused.and_then(|focused| {
+            self.focus.modals.iter().rev().find_map(|&(scope, _, _, kind)| {
+                (kind == FocusScope::Contain && self.scope_contains(scope, focused)
+                    && modal.is_none_or(|modal| self.scope_contains(modal, scope))).then_some(scope)
+            })
+        }).or(modal)
     }
 
     /// Whether `path` passes through an open focus scope.
@@ -414,7 +425,12 @@ impl Graph<'_> {
     /// (`block: "nearest"`): an element taller or wider than the container
     /// shows its start.
     pub(super) fn reveal(&mut self, el: El) {
-        let Some(mut target) = self.bounds(el) else { return };
+        let Some(target) = self.bounds(el) else { return };
+        self.reveal_bounds(el, target);
+    }
+
+    /// Reveals a region of an element through the same scroll containers.
+    pub(super) fn reveal_bounds(&mut self, el: El, mut target: Bounds) {
         let mut at = self.scroller_of(el);
         while let Some(scroller) = at {
             let (Some(view), Some(state)) = (self.bounds(scroller), self.data(scroller).and_then(|d| d.scroll())) else { break };

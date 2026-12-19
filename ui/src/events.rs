@@ -458,11 +458,19 @@ pub(crate) fn clipboard(request: &ClipboardRequest) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DismissCause {
+    OutsidePress(Option<crate::view::ElementRef>),
+    Escape,
+    Scroll,
+}
+
+pub(crate) type DismissHandler = Box<dyn Fn(DismissCause)>;
+
 /// Call the overlay dismiss handler `find` takes from the graph, if any.
-/// Whether one was called.
-fn call_dismiss(find: impl FnOnce() -> Option<graph::Held<Box<dyn Fn()>>>) -> bool {
+fn call_dismiss(cause: DismissCause, find: impl FnOnce() -> Option<graph::Held<DismissHandler>>) -> bool {
     let Some(dismiss) = find() else { return false };
-    (dismiss.get())();
+    (dismiss.get())(cause);
     true
 }
 
@@ -578,6 +586,11 @@ pub(crate) fn press_dragged() { DRAGGED.with(|d| d.set(true)); }
 /// its trigger does not open it again.
 pub fn current_press() -> Option<u64> {
     (HELD.with(Cell::get) && !graph::peek(|g| g.pointer.press_cancelled).unwrap_or(false)).then(|| PRESS.with(Cell::get))
+}
+
+/// The overlay above a backdrop handled this press.
+pub(crate) fn overlay_handled_press() -> bool {
+    current_press().is_some() && graph::peek(|graph| graph.pointer.overlay_handled_press).unwrap_or(false)
 }
 
 /// The button of the press being held; `None` between presses.
@@ -783,13 +796,16 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     graph::with(|graph| {
         graph.pointer.at = Some((x, y));
         graph.pointer.press_cancelled = false;
+        graph.pointer.overlay_handled_press = false;
     });
     settle();
     let Some(hit) = graph::with(|graph| graph.hit(x, y)) else { return };
     // An overlay with a dismiss handler closes when a primary press is
     // outside it (React Aria's `useInteractOutside`: a right or middle
     // press is not an interaction with the page).
-    if matches!(button, MouseButton::Left | MouseButton::Right) { dismiss_outside(hit, button); }
+    if matches!(button, MouseButton::Left | MouseButton::Right) && dismiss_outside(hit, button) {
+        graph::with(|graph| graph.pointer.overlay_handled_press = true);
+    }
     let Some(hit) = graph::with(|graph| graph.hit(x, y)).flatten() else { return };
     let path = graph::with(|graph| graph.path(hit)).unwrap_or_default();
     // Focus the nearest focusable element.
@@ -1009,7 +1025,7 @@ fn scroll_path(path: &[El], (x, y): (f32, f32), delta: (f32, f32), modifiers: Mo
         })
         .unwrap_or_default()
         .into_iter()
-        .for_each(|dismiss| (dismiss.get())());
+        .for_each(|dismiss| (dismiss.get())(DismissCause::Scroll));
     }
     settle();
 }
@@ -1072,12 +1088,12 @@ pub(crate) fn focus(target: Option<El>) {
 /// Move focus to `target`; `visible` when the keyboard moved it, so it
 /// shows a ring, and not when a pointer press did.
 pub(crate) fn focus_with(target: Option<El>, visible: bool) {
-    // All focus requests (including app code and accessibility actions)
-    // respect the active modal, not only keyboard traversal.
+    // App focus requests, accessibility actions and keyboard traversal
+    // all respect the active containing scope.
     let clearing = target.is_none();
     let target = graph::with(|g| {
         let target = match target { Some(el) if !g.focus_exposed(el) => g.focus.focused.filter(|&f| g.focus_exposed(f)), other => other };
-        match (target, g.top_modal()) {
+        match (target, g.containing_scope()) {
             (Some(el), Some(modal)) if !g.scope_contains(modal, el) =>
                 g.focus.focused.filter(|&f| g.focus_exposed(f) && g.scope_contains(modal, f)).or_else(|| g.entry_focus(modal)).or(Some(modal)),
             (None, Some(modal)) => g.focus.focused
@@ -1145,8 +1161,8 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
     }
 }
 
-fn dismiss_outside(hit: Option<El>, button: MouseButton) {
-    let called = call_dismiss(|| {
+fn dismiss_outside(hit: Option<El>, button: MouseButton) -> bool {
+    let called = call_dismiss(DismissCause::OutsidePress(hit.map(crate::view::ElementRef)), || {
         graph::with(|graph| {
             // The topmost overlay is the most recently opened one that shows;
             // only it closes, and only for a press outside it
@@ -1176,6 +1192,7 @@ fn dismiss_outside(hit: Option<El>, button: MouseButton) {
     if called {
         settle();
     }
+    called
 }
 
 crate::local::window_local! {
@@ -1294,7 +1311,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
         crate::focus::landmark(kit(crate::keymap::KitAction::NextLandmark));
     } else if kit(crate::keymap::KitAction::MainLandmark) {
         crate::focus::main_landmark();
-    } else if kit(crate::keymap::KitAction::Dismiss) && call_dismiss(|| graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
+    } else if kit(crate::keymap::KitAction::Dismiss) && call_dismiss(DismissCause::Escape, || graph::with(|graph| graph.dismissable().pop().map(|(_, dismiss)| dismiss)).flatten()) {
         settle();
     } else {
         // An arrow nothing used, inside an arrow-navigation region: focus

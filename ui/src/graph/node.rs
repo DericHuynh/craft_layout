@@ -298,7 +298,7 @@ pub(crate) struct Extra {
     pub anchor: Option<AnchorSpec>,
     pub(super) anchor_position: Option<(f32, f32)>,
     /// As `handlers`.
-    pub dismiss: Option<Held<Box<dyn Fn()>>>,
+    pub dismiss: Option<Held<crate::events::DismissHandler>>,
     /// Declared accessibility semantics (`.role`, `.aria_label`).
     pub semantics: Option<Box<crate::a11y::Semantics>>,
     /// Its accessibility id, once the tree has exposed it (0 before).
@@ -563,7 +563,7 @@ impl Node {
     }
 
     #[inline]
-    pub(crate) fn dismiss(&self) -> Option<Held<Box<dyn Fn()>>> {
+    pub(crate) fn dismiss(&self) -> Option<Held<crate::events::DismissHandler>> {
         self.extra().and_then(|extra| extra.dismiss.clone())
     }
 

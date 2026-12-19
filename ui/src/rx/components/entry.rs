@@ -338,14 +338,20 @@ impl<'b> From<Stepper<'b>> for View<'b> {
 pub struct ProgressList<'b> {
     current: Rule<'b, Option<usize>>,
     steps: Vec<Step>,
+    contents: alloc::collections::BTreeMap<usize, ProgressListItemContent<'b>>,
     label: Option<crate::rx::Text>,
     style: StyleRefinement,
 }
 impl<'b> ProgressList<'b> {
     /// Track the current step; `None` or an out-of-range index marks no progress.
-    pub fn new(current: impl Fn(&Ctx<'b>) -> Option<usize> + 'b) -> Self { Self { current: Box::new(current), steps: Vec::new(), label: None, style: StyleRefinement::default() } }
+    pub fn new(current: impl Fn(&Ctx<'b>) -> Option<usize> + 'b) -> Self { Self { current: Box::new(current), steps: Vec::new(), contents: Default::default(), label: None, style: StyleRefinement::default() } }
     /// Append the displayed steps in workflow order.
     pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
+    /// Replace a step's marker with app content, numbered from zero.
+    pub fn step_content(mut self, index: usize, content: ProgressListItemContent<'b>) -> Self {
+        self.contents.insert(index, content);
+        self
+    }
     /// Set the accessible name of the progress list.
     pub fn label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.label = Some(label.into()); self }
 }
@@ -353,23 +359,33 @@ impl Styled for ProgressList<'_> { fn style_mut(&mut self) -> &mut StyleRefineme
 impl<'b> From<ProgressList<'b>> for View<'b> {
     fn from(list: ProgressList<'b>) -> Self {
         crate::rx::view(move |cx| {
+            let ProgressList { current, steps, mut contents, label, style } = list;
             use crate::looks::{StepPhase, StepperOptions, StepperPart};
             use crate::strings::KitMessage;
-            let current = cx.derive(list.current);
-            let count = list.steps.len();
+            let current = cx.derive(current);
+            let count = steps.len();
             let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical: true });
-            let mut root = div().gap_3().role(Role::List).aria_label(list.label.unwrap_or_else(|| KitMessage::Steps.into()));
-            for (at, step) in list.steps.into_iter().enumerate() {
+            let mut root = div().gap_3().role(Role::List).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
+            for (at, step) in steps.into_iter().enumerate() {
                 let phase = move |cx: &Ctx<'b>| match cx[current].filter(|&i| i < count) {
                     Some(i) if i == at => StepPhase::Current,
                     Some(i) if i > at => StepPhase::Done,
                     _ => StepPhase::Next,
                 };
-                let marker = div().look(&look(StepperPart::Marker, StepPhase::Next)).role(Role::Image)
-                    .aria_label_with(move |cx| match phase(cx) { StepPhase::Done => KitMessage::StepCompleted, StepPhase::Current => KitMessage::StepCurrent, StepPhase::Next => KitMessage::StepIncomplete })
-                    .style_with(move |cx, mut s| { s.refine(&look(StepperPart::Marker, phase(cx)).base); s })
-                    .child(crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).into()))
-                    .child(crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()));
+                let phase_name = move |cx: &Ctx<'b>| match phase(cx) {
+                    StepPhase::Done => KitMessage::StepCompleted,
+                    StepPhase::Current => KitMessage::StepCurrent,
+                    StepPhase::Next => KitMessage::StepIncomplete,
+                };
+                let marker = if let Some(content) = contents.remove(&at) {
+                    content.marker(Some(Box::new(phase_name)))
+                } else {
+                    div().look(&look(StepperPart::Marker, StepPhase::Next)).role(Role::Image)
+                        .aria_label_with(phase_name)
+                        .style_with(move |cx, mut s| { s.refine(&look(StepperPart::Marker, phase(cx)).base); s })
+                        .child(crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).into()))
+                        .child(crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()))
+                };
                 let mut words = div().gap_1().child(step.title.element());
                 if let Some(d) = step.description { words = words.child(d.element()); }
                 root = root.child(crate::rx::row().items_center().gap_2().role(Role::ListItem).aria_label(step.title)
@@ -377,9 +393,68 @@ impl<'b> From<ProgressList<'b>> for View<'b> {
                     .aria_set_position(at + 1, count)
                     .child(marker).child(words));
             }
-            root.take_app_style(&list.style);
+            root.take_app_style(&style);
             root
         })
+    }
+}
+
+/// A non-focusable marker read as one image. A [`ProgressList`] reads
+/// its step's status before this marker's name.
+pub struct ProgressListItemContent<'b> {
+    text: crate::rx::Text,
+    label: Option<crate::rx::Text>,
+    sources: [Option<Input<'b, Option<crate::view::ElementRef>>>; 2],
+    style: StyleRefinement,
+}
+
+impl<'b> ProgressListItemContent<'b> {
+    /// The marker text. It supplies the name unless another name is given.
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self {
+        Self { text: text.into(), label: None, sources: [None, None], style: StyleRefinement::default() }
+    }
+    /// Use a separate accessible label before any referenced names.
+    pub fn label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.label = Some(label.into()); self }
+    /// Read the exposed label element after the marker's own label.
+    pub fn labelled_by_ref(mut self, label: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.sources = [Some(label), None];
+        self
+    }
+    /// Read two exposed label elements in the order supplied.
+    pub fn labelled_by_refs(mut self, first: Input<'b, Option<crate::view::ElementRef>>, second: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.sources = [Some(first), Some(second)];
+        self
+    }
+
+    fn marker(self, state: Option<Rule<'b, crate::strings::KitMessage>>) -> Element<'b> {
+        let Self { text, label, sources, style } = self;
+        let in_list = state.is_some();
+        let include_own = in_list || label.is_some();
+        let mut marker = div().role(Role::Image).child(div().role(Role::Presentation).child(text.element()))
+            .aria_label_with(move |cx| {
+                let state = state.as_ref().map(|state| state(cx).into());
+                let referenced = sources.iter().flatten().any(|&source| cx[source].is_some());
+                let own = label.as_ref().or_else(|| (!in_list || !referenced).then_some(&text));
+                crate::rx::text_input::joined(state.as_ref(), own)
+            });
+        marker = match sources {
+            [Some(first), Some(second)] => marker.aria_labelled_by_refs(first, second),
+            [Some(first), None] => marker.aria_labelled_by_ref(first),
+            _ => marker,
+        };
+        marker.semantics_part().declared.label_source_keeps_own = include_own;
+        marker.take_app_style(&style);
+        marker
+    }
+}
+
+impl Styled for ProgressListItemContent<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> From<ProgressListItemContent<'b>> for View<'b> {
+    fn from(content: ProgressListItemContent<'b>) -> Self {
+        crate::rx::view(move |_| content.marker(None))
     }
 }
 

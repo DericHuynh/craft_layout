@@ -94,7 +94,7 @@ rac/TokenField.browser.test.tsx::undo and redo > new edit after undo replaces re
 rac/TokenField.browser.test.tsx::undo and redo > restores the selection when undoing a replacement	ported	tests/gk_input_b.rs::test_undo_restores_selection
 rac/TokenField.scroll.browser.test.tsx::keeps a visible tag field in place after $delimiter and Backspace ($dir)	n/a	browser scroll jump of a contenteditable
 rac/TokenField.scroll.browser.test.tsx::keeps a visible field in place when Backspace leaves a trailing token (%s)	n/a	browser scroll jump of a contenteditable
-rac/TokenField.scroll.browser.test.tsx::scrolls newly created tokens into view when they wrap below the viewport	gap	missing: a token field (a text field holding atomic tokens such as mentions, crossed, selected and deleted as one unit): a new token that wraps below is scrolled into view
+rac/TokenField.scroll.browser.test.tsx::scrolls newly created tokens into view when they wrap below the viewport	ported	gallery/tests/cases/inputs.rs::a_wrapping_token_field_scrolls_a_new_token_into_its_viewport
 rac/TokenField.scroll.browser.test.tsx::keeps the caret in view when it moves before a trailing line break	n/a	contenteditable trailing <br> measurement
 rac/TokenField.test.js::TokenField > labeling > should link the input to the label via aria-labelledby	ported	gallery/tests/cases/inputs.rs::a_named_textbox_with_its_tokens
 rac/TokenField.test.js::TokenField > labeling > should link the input to the description via aria-describedby	ported	gallery/tests/cases/inputs.rs::a_named_textbox_with_its_tokens

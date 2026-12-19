@@ -625,7 +625,8 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 let item = refs[at];
                 let return_to = if search.is_some() { cx.input(None) } else { item };
                 let dialog = dialog.then_some(text);
-                let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item).aria_haspopup(crate::a11y::Popup::Menu)
+                let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item)
+                    .part(crate::name::Part::Item(at as u32)).aria_haspopup(crate::a11y::Popup::Menu)
                     .child(div().text_no_wrap().child(text.element()).flex_1())
                     .child(div().size_4().child(crate::rx::icon(if rtl { crate::components::IconName::ChevronLeft } else { crate::components::IconName::ChevronRight })).flex_shrink_0().ml_4());
                 row.style.refine(&row_look.base);

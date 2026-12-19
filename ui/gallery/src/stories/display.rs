@@ -398,8 +398,16 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release], cx[sample]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
         .child(dynamic(args, move |cx, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release, sample)| {
-            if sample == 7 { return table_spans_sample(cx); }
-            if sample != 0 { return table_keyboard_sample(cx, sample, cells, empty.within()); }
+            match sample {
+                0 => {}
+                7 => return table_spans_sample(cx),
+                8 => return table_replace_sample(cx),
+                9 => return table_resize_sample(cx),
+                10 => return table_dialog_sample(cx),
+                11 => return table_tags_sample(cx),
+                12 => return table_links_sample(cx),
+                _ => return table_keyboard_sample(cx, sample, cells, empty.within()),
+            }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
             table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
                 .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
@@ -441,6 +449,14 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
         .into();
     let code = cx.derive(move |cx| {
+        match cx[sample] {
+            8 => return String::from("Table::new(fruit)\n    .selection(chosen)\n    .behavior(Behavior::Replace)"),
+            9 => return String::from("Table::new(fruit)\n    .column(|c| left_column(c).width_range(px(48.0), px(92.0)))\n    .column(|c| right_column(c).width_range(px(48.0), px(100.0)))"),
+            10 => return String::from("Table::new(files)\n    .column(file_column)\n    .column(|c| c.view(\"Actions\", |cx, _| open_permission_dialogs(cx)))"),
+            11 => return String::from("Table::new(files).selection(chosen).tab_keys()\n    .column(file_column)\n    .column(|c| c.view(\"Tags\", |_, _| TagGroup::new(tags).label(\"Games tags\").into()))"),
+            12 => return String::from("Table::new(files).row_href(file_url)\n    .column(file_column)"),
+            _ => {}
+        }
         if cx[sample] == 7 {
             return String::from("Table::new(fruit)\n    .column(|c| fruit_column(c).row_header().span_columns(fruit_span))\n    .column(|c| bin_column(c).span_columns(bin_span))\n    .column(aisle_column)\n    .column(cost_column)");
         }
@@ -477,7 +493,9 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         (Arg::Sample, TabBar::new(sample).pill().wrap().id(Arg::Sample)
             .tab(0, TableSample::Plans).tab(1, TableSample::Fruit).tab(2, TableSample::SearchNames)
             .tab(3, TableSample::RemoveRow).tab(4, TableSample::RequiredSelection)
-            .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged).into()),
+            .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged)
+            .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
+            .tab(12, TableSample::Links).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
@@ -507,6 +525,32 @@ enum TableSample {
     #[text("Bin")] Bin,
     #[text("Aisle")] Aisle,
     #[text("Cost")] Cost,
+    #[text("Replace selected rows")] Replace,
+    #[text("Resize columns")] Resize,
+    #[text("Minimum stock")] Minimum,
+    #[text("Maximum stock")] Maximum,
+    #[text("Cell dialogs")] Dialogs,
+    #[text("Cell with tags")] Tags,
+    #[text("Files")] Files,
+    #[text("Name")] FileName,
+    #[text("Actions")] Actions,
+    #[text("Open 1")] OpenFirst,
+    #[text("Open 2")] OpenSecond,
+    #[text("Open 3")] OpenThird,
+    #[text("First permission")] FirstPermission,
+    #[text("Second permission")] SecondPermission,
+    #[text("Third permission")] ThirdPermission,
+    #[text("Agree")] Agree,
+    #[text("Tags")] TagsColumn,
+    #[text("Games tags")] GamesTags,
+    #[text("{0} selected")] SelectedCount(usize),
+    #[text("Row links")] Links,
+    #[text("Links only")] LinksOnly,
+    #[text("Toggle one linked row")] ToggleOneLink,
+    #[text("Toggle multiple linked rows")] ToggleMultipleLinks,
+    #[text("Replace one linked row")] ReplaceOneLink,
+    #[text("Replace multiple linked rows")] ReplaceMultipleLinks,
+    #[text("Before the linked files")] BeforeLinks,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -522,6 +566,99 @@ const FRUIT: [Fruit; 4] = [
 
 fn stock_fruit<'b>(cx: &mut rx::Ui<'b>, fruit: rx::Keyed<'b, u32, Fruit>) {
     for (idx, item) in FRUIT.into_iter().enumerate() { cx.insert(fruit, idx as u32 + 1, item); }
+}
+
+fn table_replace_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let fruit = cx.keyed::<u32, Fruit>();
+    stock_fruit(cx, fruit);
+    let chosen = cx.input(alloc::vec::Vec::<u32>::new());
+    let table = fruit_table(fruit, false, false).selection(chosen).behavior(rx::collection::Behavior::Replace)
+        .select_on_press_up().mac_keys(false);
+    rx::column().gap_2().items_start().w_full()
+        .child(Button::new(TableSample::Before).outline())
+        .child(rx::div().h(px(220.0)).w_full().child(table))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len())))).into()
+}
+
+fn table_resize_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let stock = cx.keyed::<u32, &'static str>();
+    cx.insert(stock, 1, "Apples");
+    let table = Table::new(stock).label(TableSample::Fruit).id(Ids::Group)
+        .column(|c| c.text(TableSample::Minimum, |_, _: &&str| Text::data("8")).width(px(64.0)).width_range(px(48.0), px(92.0)))
+        .column(|c| c.text(TableSample::Maximum, |_, _: &&str| Text::data("16")).width(px(64.0)).width_range(px(48.0), px(100.0)));
+    rx::column().gap_2().w_full()
+        .child(Button::new(TableSample::Before).outline().self_start())
+        .child(rx::div().h(px(140.0)).w_full().child(table))
+        .child(rx::div().id(Ids::Control).size_8().self_end()).into()
+}
+
+fn table_dialog_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let files = cx.keyed::<u32, &'static str>();
+    cx.insert(files, 1, "Games");
+    let chosen = cx.input(alloc::vec::Vec::<u32>::new());
+    let table = Table::new(files).label(TableSample::Files).selection(chosen)
+        .column(|c| c.text(TableSample::FileName, |_, file| Text::data(*file)).width(px(80.0)).row_header())
+        .column(|c| c.view(TableSample::Actions, |cx, _| {
+            let triggers = [(TableSample::OpenFirst, TableSample::FirstPermission), (TableSample::OpenSecond, TableSample::SecondPermission), (TableSample::OpenThird, TableSample::ThirdPermission)];
+            let mut buttons = rx::row().gap_1();
+            for (text, title) in triggers {
+                let open = cx.input(false);
+                buttons = buttons.child(Button::new(text).ghost().with_size(Size::Small).on_click(move |cx| cx[open] = true))
+                    .child(Dialog::new(open).title(title).not_closable().keyboard(true).content(|cx| {
+                        let agree = cx.input(false);
+                        Checkbox::new(agree).label(TableSample::Agree).into()
+                    }));
+            }
+            buttons.into()
+        }).width(px(196.0)));
+    rx::div().h(px(160.0)).w_full().child(table).into()
+}
+
+fn table_tags_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let files = cx.keyed::<u32, &'static str>();
+    cx.insert(files, 1, "Games");
+    let chosen = cx.input(alloc::vec::Vec::<u32>::new());
+    let table = Table::new(files).label(TableSample::Files).selection(chosen).tab_keys()
+        .row_label(|_, file| Text::data(*file))
+        .column(|c| c.text(TableSample::FileName, |_, file| Text::data(*file)).width(px(84.0)))
+        .column(|c| c.view(TableSample::TagsColumn, |_, _| {
+            TagGroup::new(|_| alloc::vec!["Adventure", "Puzzle"]).label(TableSample::GamesTags).into()
+        }).width(px(180.0)));
+    rx::column().gap_2().w_full()
+        .child(rx::div().h(px(140.0)).w_full().child(table))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len())))).into()
+}
+
+fn table_links_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use craft_ui::rx::collection::Behavior;
+    use craft_ui::url::Url;
+    let mode = cx.input(0u8);
+    rx::column().w_full().gap_2().items_start()
+        .child(TabBar::new(mode).pill().wrap().tab(0, TableSample::LinksOnly)
+            .tab(1, TableSample::ToggleOneLink).tab(2, TableSample::ToggleMultipleLinks)
+            .tab(3, TableSample::ReplaceOneLink).tab(4, TableSample::ReplaceMultipleLinks))
+        .child(Button::new(TableSample::BeforeLinks).outline())
+        .child(dynamic(move |cx| cx[mode], move |cx, mode| {
+            let files = cx.keyed::<u32, &'static str>();
+            cx.insert(files, 1, "Project files");
+            cx.insert(files, 2, "Reference files");
+            let links = Table::new(files).label(TableSample::Files).id(Ids::Group).mac_keys(false)
+                .row_label(|_, name| Text::data(format!("{name} row")))
+                .row_href(|key| match key {
+                    1 => Some(Url::from_static("https://example.com/project")),
+                    2 => Some(Url::from_static("https://example.com/reference")),
+                    _ => None,
+                })
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::data(*name)).width(px(180.0)).row_header());
+            let links = match mode {
+                1 => links.checked_one(cx.input(None::<u32>)),
+                2 => links.checked(cx.input(alloc::vec::Vec::<u32>::new())),
+                3 => links.selection(cx.input(None::<u32>)).behavior(Behavior::Replace),
+                4 => links.selection(cx.input(alloc::vec::Vec::<u32>::new())).behavior(Behavior::Replace),
+                _ => links.actions_only(),
+            };
+            rx::div().h(px(160.0)).w_full().child(links).into()
+        })).into()
 }
 
 fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

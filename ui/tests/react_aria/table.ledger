@@ -10,8 +10,8 @@ table/tableResizingTests.tsx::Resizing > minWidth can be a percent	n/a	column wi
 table/tableResizingTests.tsx::Resizing > maxWidth can be a percent	n/a	column width layout math (pixel, percent and fr widths, min and max)
 table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be less than a minWidth, from start to end	ported	tests/kit.rs::starting_widths_stay_and_a_drag_keeps_within_the_bounds
 table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be less than a minWidth, from end to start	ported	tests/kit.rs::starting_widths_stay_and_a_drag_keeps_within_the_bounds
-table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be more than a maxWidth, from start to end	gap	untested: dragging a column resizer stops at the column's maximum width
-table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be more than a maxWidth, from end to start	gap	untested: dragging a column resizer stops at the column's maximum width
+table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be more than a maxWidth, from start to end	ported	gallery/tests/cases/display.rs::column_resize_stops_at_each_maximum_from_start_to_end
+table/tableResizingTests.tsx::Resizing > interactions > cannot resize to be more than a maxWidth, from end to start	ported	gallery/tests/cases/display.rs::column_resize_stops_at_each_maximum_from_end_to_start
 table/tableResizingTests.tsx::Resizing > interactions > resizing the starter column will preserve fr column ratios to the right	n/a	column width redistribution when resizing, adding and removing columns
 table/tableResizingTests.tsx::Resizing > interactions > resizing the last column will lock columns to pixels to the left	n/a	column width redistribution when resizing, adding and removing columns
 table/tableResizingTests.tsx::Resizing > interactions > can handle removing a column	n/a	column width redistribution when resizing, adding and removing columns
@@ -34,7 +34,7 @@ table/useTableBackwardCompat.test.tsx::useTable > actions on rows > calls onActi
 rac/Table.browser.test.tsx::Table load more > fires onLoadMore when a virtualized table is scrolled to the bottom after scrolling far to the right	n/a	load-more on scroll (intersection)
 rac/Table.browser.test.tsx::Table load more > fires onLoadMore when a non-virtualized table is scrolled to the bottom after scrolling far to the right	n/a	load-more on scroll (intersection)
 rac/Table.ssr.test.js::Table SSR > should render without errors	n/a	SSR
-rac/Table.test.js::Table > should restore focus to the associated dialog trigger inside a cell	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight): focus returns to a dialog trigger inside a cell
+rac/Table.test.js::Table > should restore focus to the associated dialog trigger inside a cell	ported	gallery/tests/cases/display.rs::closing_a_dialog_returns_focus_to_its_own_trigger_in_a_table_cell
 rac/Table.test.js::Table > should render with default classes	n/a	class names, DOM props and render functions
 rac/Table.test.js::Table > should render with custom classes	n/a	class names, DOM props and render functions
 rac/Table.test.js::Table > should support DOM props	n/a	class names, DOM props and render functions
@@ -48,7 +48,7 @@ rac/Table.test.js::Table > should support range selection with shift+click on ro
 rac/Table.test.js::Table > should support range selection with shift+space on row checkboxes	ported	gallery/tests/cases/display.rs::shift_space_checks_a_run
 rac/Table.test.js::Table > should extend checkbox selection when selectedKeys is controlled	n/a	React controlled selection
 rac/Table.test.js::Table > should let Escape close a parent dialog when the selection cannot be emptied	ported	gallery/tests/cases/display.rs::escape_can_close_a_dialog_when_its_table_selection_cannot_be_cleared
-rac/Table.test.js::Table > should not render checkboxes for selection with selectionBehavior=replace	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
+rac/Table.test.js::Table > should not render checkboxes for selection with selectionBehavior=replace	ported	gallery/tests/cases/display.rs::replace_tables_select_rows_without_rendering_checkboxes
 rac/Table.test.js::Table > should support dynamic collections	n/a	React dynamic collections and falsy keys
 rac/Table.test.js::Table > should support rows with a falsy key	n/a	React dynamic collections and falsy keys
 rac/Table.test.js::Table > should support column hover when sorting is allowed	n/a	column hover render-state
@@ -105,9 +105,9 @@ rac/Table.test.js::Table > drag and drop > should select dropped item	gap	missin
 rac/Table.test.js::Table > drag and drop > should target the last row when dragging past the end of the table	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/Table.test.js::Table > column resizing > Column resizer accepts data attributes	n/a	data attributes and styles
 rac/Table.test.js::Table > should support overriding table style	n/a	data attributes and styles
-rac/Table.test.js::Table > links > %s [each] > should support links with selectionMode="none"	gap	missing: table rows that are links, in every selection mode
-rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	gap	missing: table rows that are links, in every selection mode
-rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	gap	missing: table rows that are links, in every selection mode
+rac/Table.test.js::Table > links > %s [each] > should support links with selectionMode="none"	ported	gallery/tests/cases/display.rs::table_row_links_navigate_without_selection
+rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	ported	gallery/tests/cases/display.rs::table_row_links_separate_activation_from_toggle_selection
+rac/Table.test.js::Table > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	ported	gallery/tests/cases/display.rs::table_row_links_with_replace_select_before_link_activation
 rac/Table.test.js::Table > error state > should throw a warning if the rows are rendered staticly without ids but the cells are rendered dynamically	n/a	React errors about ids
 rac/Table.test.js::Table > error state > should throw an error if two rows share an id	n/a	React errors about ids
 rac/Table.test.js::Table > load more spinner > should render the load more element with the expected attributes	ported	gallery/tests/cases/display.rs::the_table_exposes_a_spanning_loading_row_and_spinner
@@ -136,8 +136,8 @@ rac/Table.test.js::Table > Suspense > should support React Suspense without tran
 rac/Table.test.js::Table > Suspense > should support React Suspense with transitions	n/a	React Suspense
 rac/Table.test.js::Table > Suspense > should not render excessively in React Suspense with transitions	n/a	React Suspense
 rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
-rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
-rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	ported	gallery/tests/cases/display.rs::modified_mouse_and_keyboard_presses_toggle_in_a_replace_table
+rac/Table.test.js::Table > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	ported	gallery/tests/cases/display.rs::replace_tables_replace_on_mouse_and_keyboard_but_touch_toggles
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
 rac/Table.test.js::Table > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/display.rs::a_press_checks_a_row_as_it_goes_down_unless_told_otherwise
@@ -153,7 +153,7 @@ rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in ro
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger typeahead when typing in a text input child	ported	gallery/tests/cases/display.rs::tab_goes_into_a_cells_controls
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger selection when pressing Space or Enter in a text input child	ported	gallery/tests/cases/display.rs::tab_goes_into_a_cells_controls
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger selection when clicking on a tabbable child element	ported	gallery/tests/cases/display.rs::a_click_on_a_cells_control_is_the_controls
-rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger row selection when clicking a TagGroup tag nested inside a cell	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight)
+rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should not trigger row selection when clicking a TagGroup tag nested inside a cell	ported	gallery/tests/cases/display.rs::clicking_a_tag_groups_inner_cell_does_not_select_the_table_row
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > should still trigger selection when clicking on a row with no tabbable children	ported	gallery/tests/cases/display.rs::a_click_on_a_cells_control_is_the_controls
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > focusMode='child' > arrow navigating to a focusMode="child" cell focuses the child directly	ported	gallery/tests/cases/display.rs::with_tab_keys_a_cell_can_send_focus_straight_to_its_controls
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > focusMode='child' > allowsArrowNavigation allows arrow key row navigation when focused on child	ported	gallery/tests/cases/display.rs::with_tab_keys_a_cell_can_send_focus_straight_to_its_controls

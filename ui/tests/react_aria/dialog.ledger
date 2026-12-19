@@ -1,6 +1,6 @@
 dialog/useDialog.test.js::useDialog > should have role="dialog" by default	ported	tests/kit.rs::a_dialog_takes_an_accessible_name
 dialog/useDialog.test.js::useDialog > should accept role="alertdialog"	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
-dialog/useDialog.test.js::useDialog > should focus the overlay on mount	gap	missing: a dialog with nothing to auto-focus takes focus on itself, so its title is read first (craft_ui focuses its first control: tests/gk_elements_c.rs::a_plain_dialog_focuses_only_its_root)
+dialog/useDialog.test.js::useDialog > should focus the overlay on mount	ported	gallery/tests/cases/overlays.rs::a_plain_dialog_can_focus_its_own_title_on_opening
 dialog/useDialog.test.js::useDialog > should not focus the overlay if something inside is auto focused	ported	gallery/tests/cases/overlays.rs::opening_a_dialog_preserves_the_child_that_requested_focus
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should set aria-describedby on alertdialog when content is rendered	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should not auto-wire aria-describedby on regular dialog, but contentProps.id is still provided	n/a	hook return value (content id)
@@ -36,8 +36,8 @@ rac/Dialog.test.js::Dialog > onEnter and onExit > calls the latest onEnter and o
 rac/Dialog.test.js::Dialog > onEnter and onExit > supports onEnter and onExit on a standalone Modal	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
 rac/Dialog.test.js::Dialog > portalProvider > should render the dialog in the portal container provided by the PortalProvider	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
 rac/Dialog.test.js::Dialog > portalContainer > should render the dialog in the portal container	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
-rac/Dialog.test.js::Dialog > ensure Input autoFocus works when opening Modal from MenuItem via keyboard	gap	untested: a dialog opened from a menu item by keyboard focuses its auto-focus field
-rac/Dialog.test.js::Dialog > should not close Modal when DateRangePicker is dismissed by outside click	gap	untested: an outside press that dismisses a popover inside a modal closes only the popover
+rac/Dialog.test.js::Dialog > ensure Input autoFocus works when opening Modal from MenuItem via keyboard	ported	gallery/tests/cases/overlays.rs::keyboard_activation_of_a_menu_item_preserves_the_dialog_fields_autofocus
+rac/Dialog.test.js::Dialog > should not close Modal when DateRangePicker is dismissed by outside click	ported	gallery/tests/cases/overlays.rs::dismissing_the_date_range_calendar_does_not_also_close_the_dialog
 rac/Dialog.test.js::Dialog > restoreFocus > a %s %s sends focus to the %s when its row is deleted from it	gap	missing: when the element that opened a dialog was removed (its row deleted), focus goes to its collection or neighbour
 rac/Dialog.test.js::Dialog > restoreFocus > a %s restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::a_modal_dialog_uses_the_callback_destination
 rac/Dialog.test.js::Dialog > restoreFocus > does not restore focus when restoreFocus is false	n/a	React option (restoreFocus=false); craft_ui dialogs always restore

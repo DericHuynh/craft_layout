@@ -61,12 +61,13 @@ impl Return {
             return;
         };
         let Some((default, modality)) = graph::with(|g| {
+            if g.focus.focused.is_some_and(|el| g.focus_exposed(el)) { return None; }
             let default = self.target.filter(|&el| g.can_restore_focus_to(el)).or_else(|| {
                 let scope = self.fallback_scope.filter(|&el| g.focus_exposed(el))?;
                 g.first_focusable(scope).filter(|&el| g.can_restore_focus_to(el))
             });
-            (default, g.focus.modality)
-        }) else { return };
+            Some((default, g.focus.modality))
+        }).flatten() else { return };
         let choice = callback(RestoreContext { default_target: default.map(crate::view::ElementRef), modality });
         let target = match choice {
             Restore::Default => default,
@@ -75,7 +76,7 @@ impl Return {
             }
             Restore::Skip => None,
         };
-        crate::events::focus_with(target, self.visible && target.is_some());
+        crate::events::focus_with(target, modality != Modality::Pointer && target.is_some());
     }
 }
 

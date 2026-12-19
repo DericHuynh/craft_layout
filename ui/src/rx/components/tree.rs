@@ -151,6 +151,8 @@ pub struct Tree<'b, K: 'static> {
     selected: Binding<'b, Option<K>>,
     expanded: Option<Binding<'b, BTreeSet<K>>>,
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
+    action: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
+    row_href: Option<Box<RowHref<'b, K>>>,
     selection: Option<Placing<'b, K>>,
     logic: SelectionLogic<K>,
     select_on_focus: Option<bool>,
@@ -178,9 +180,32 @@ pub struct Tree<'b, K: 'static> {
     empty: Option<EmptyState<'b>>,
 }
 
-/// The controls at the end of a row, for its key.
-type RowControls<'b, K> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>, &K) -> View<'c> + 'b>;
+/// The controls at the end of a row, for its key and navigation state.
+type RowControls<'b, K> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>, TreeNavigationState<'b, K>) -> View<'c> + 'b>;
 type LoadingRows<'b, K> = dyn Fn(&Ctx<'b>, Option<&K>) -> Option<Text> + 'b;
+type RowHref<'b, K> = dyn Fn(&K) -> Option<crate::url::Url<'static>> + 'b;
+
+/// A tree row's reactive state relative to the current navigation route.
+#[derive(Clone)]
+pub struct TreeNavigationState<'b, K: 'static> {
+    key: K,
+    current: Option<crate::rx::Which<'b, Option<K>>>,
+    ancestors: Option<craft_planes::Members<K, BTreeSet<K>, crate::rx::Brand<'b>>>,
+}
+
+impl<'b, K: Ord + Clone + 'static> TreeNavigationState<'b, K> {
+    /// The row's item key.
+    pub fn key(&self) -> &K { &self.key }
+    /// Whether the row is the current route in a navigation tree.
+    pub fn is_current<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c {
+        self.current.is_some_and(|current| current.is(cx, &Some(self.key.clone())))
+    }
+    /// Whether the row contains the current route, including when the
+    /// route's branch is collapsed.
+    pub fn is_current_ancestor<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c {
+        self.ancestors.is_some_and(|ancestors| ancestors.is(cx, &self.key))
+    }
+}
 
 enum EmptyState<'b> {
     Message(Text),
@@ -195,7 +220,7 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A tree of `items` (following cells), selecting into `selected`.
     pub fn new(selected: impl IntoBinding<'b, Option<K>>, items: impl Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b) -> Self {
         Tree {
-            items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None,
+            items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None, action: None, row_href: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: None, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
             dnd: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false, empty: None,
@@ -222,6 +247,12 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// Runs `f` with an item that is not a folder when Enter is pressed on
     /// it (React Aria's `onAction`).
     pub fn on_confirm(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.confirm = Some(Box::new(f)); self }
+    /// Runs the action of a row, including a folder. Its chevron and the
+    /// branch navigation keys still expand and collapse it.
+    pub fn on_action(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.action = Some(Box::new(f)); self }
+    /// Makes rows with a destination open it on activation. Rows keep
+    /// their tree grid role and follow the configured selection behavior.
+    pub fn row_href(mut self, f: impl Fn(&K) -> Option<crate::url::Url<'static>> + 'b) -> Self { self.row_href = Some(Box::new(f)); self }
     /// Any number of items selected, kept where the app says (a `Vec<K>`,
     /// `BTreeSet<K>` or [`Picked<K>`]); `new`'s binding is then the
     /// focused item. Presses toggle by default ([`behavior`](Self::behavior)).
@@ -239,6 +270,9 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
         }));
         self
     }
+    /// How many rows can be selected. By default the selection's type
+    /// determines the mode. In `Mode::None` the binding tracks focus.
+    pub fn mode(mut self, mode: Mode) -> Self { self.logic.mode = mode; self }
     /// What a press does with [`selection`](Self::selection): toggle (the
     /// default) or replace.
     pub fn behavior(mut self, behavior: Behavior) -> Self { self.logic.behavior = behavior; self }
@@ -277,7 +311,14 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// focus stays on the tree until Right on an open folder or an item
     /// goes into them, on along them and back to the row past the last;
     /// Left on a closed one comes in from the end. Tab leaves the tree.
-    pub fn row_controls(mut self, f: impl for<'c> Fn(&mut Sub<'c, 'b>, &K) -> View<'c> + 'b) -> Self { self.controls = Some(Box::new(f)); self }
+    pub fn row_controls(self, f: impl for<'c> Fn(&mut Sub<'c, 'b>, &K) -> View<'c> + 'b) -> Self {
+        self.row_controls_with_navigation(move |cx, state| f(cx, state.key()))
+    }
+    /// Build row controls that can follow the current route and its ancestors.
+    pub fn row_controls_with_navigation(mut self, f: impl for<'c> Fn(&mut Sub<'c, 'b>, TreeNavigationState<'b, K>) -> View<'c> + 'b) -> Self {
+        self.controls = Some(Box::new(f));
+        self
+    }
     /// Tab, not the arrows, goes into a row's controls, along them and out
     /// of the tree; Shift+Tab comes back to the row (React Aria's
     /// `keyboardNavigationBehavior="tab"`).
@@ -353,24 +394,27 @@ struct Rows<'b, K: 'static> {
     boxes_visible: Option<super::Flag<'b>>,
     all_disabled: super::Flag<'b>,
     disabled_behavior: DisabledBehavior,
-    current: Option<&'b dyn Fn(&Ctx<'b>) -> Option<K>>,
+    current: Option<crate::rx::Which<'b, Option<K>>>,
+    current_ancestors: Option<craft_planes::Members<K, BTreeSet<K>, crate::rx::Brand<'b>>>,
     confirm: Option<&'b dyn Fn(&mut Ui<'b>, &K)>,
+    row_href: Option<&'b RowHref<'b, K>>,
+    selectable_rows: bool,
     check: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
     read: Reads<'b, K>,
 }
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up, empty } = tree;
+    let Tree { items, selected, expanded, confirm, action, row_href, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up, empty } = tree;
     let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
-    let current: Option<&'b dyn Fn(&Ctx<'b>) -> Option<K>> = match current { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let current = current.map(|f| cx.derive(f));
     let nav = current.is_some();
-    let grid = controls.is_some() || nav || checkboxes.is_some() || loading_rows.is_some();
+    let grid = controls.is_some() || nav || checkboxes.is_some() || loading_rows.is_some() || row_href.is_some();
     let rtl = match rtl { Some(super::Prop::Const(on)) => super::Flag::constant(on), other => cx.flag(other) };
     let permanently_disabled = matches!(all_disabled, Some(super::Prop::Const(true)));
     let disabled = all_disabled.is_some();
     let all_disabled = cx.flag(all_disabled);
-    let has_boxes = checkboxes.is_some() && logic.behavior != Behavior::Replace;
+    let has_boxes = checkboxes.is_some() && logic.mode != Mode::None && logic.behavior != Behavior::Replace;
     let boxes_visible = matches!(checkboxes, Some(super::Prop::Rule(_))).then(|| cx.flag(checkboxes));
     // A key brought focus to a row: on to its control (its link, in a
     // navigation tree).
@@ -392,10 +436,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     };
     let focused: Bound<'b, Option<K>> = cx.place(selected);
     let confirm: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match confirm { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let action: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = action.map(|f| &**cx.alloc(f));
+    let row_href = row_href.map(|f| &**cx.alloc(f));
+    let destination = move |k: &K| row_href.and_then(|href| href(k));
+    let explicit_action = move |k: &K| action.is_some() || destination(k).is_some();
     let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
     // One selected item is the one focused: focus moving selects it, a
     // press replaces it, and it is never emptied by a press or Escape.
-    let coupled = selection.is_none();
+    let coupled = selection.is_none() && logic.mode != Mode::None;
     if coupled { logic.behavior = Behavior::Replace; logic.disallow_empty = true; }
     let select_on_focus = select_on_focus.unwrap_or(logic.behavior == Behavior::Replace);
     let escape = escape.unwrap_or(if coupled { Escape::Keep } else { Escape::Clear });
@@ -426,6 +474,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         t.rebuild(cx[placement].iter().cloned());
         t.stamp()
     });
+    let current_rows = current.map(|route| cx.which(move |cx| cx[route].clone()));
+    let current_ancestors = if controls.is_some() {
+        current.map(|route| cx.members(move |cx| {
+            let _ = cx[built];
+            let Some(key) = &cx[route] else { return BTreeSet::new(); };
+            outline.borrow().ancestors(key).into_iter().collect::<BTreeSet<_>>()
+        }))
+    } else { None };
     let shown = cx.derive(move |cx| {
         let _ = cx[built];
         let mut t = outline.borrow_mut();
@@ -446,7 +502,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let (read, write): (Reads<'b, K>, Writes<'b, K>) = match selection {
         Some(place) => place(cx, all),
         None => (
-            cx.alloc(move |cx: &Ctx<'b>| cx[focused].iter().cloned().collect::<Picked<K>>()),
+            cx.alloc(move |cx: &Ctx<'b>| if coupled { cx[focused].iter().cloned().collect() } else { Picked::none() }),
             cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| {
                 let k = match p { Picked::Keys(keys) => keys.iter().next().cloned(), Picked::All => None };
                 if cx[focused] != k { cx[focused] = k; }
@@ -468,9 +524,13 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         if !cx[open].remove(&key) { cx[open].insert(key); }
     };
     let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
-    // An item's action: a folder opens or closes, an item is confirmed.
+    // A destination or explicit row action takes precedence over toggling
+    // the branch. Legacy confirmation still applies only to leaves.
     let act = move |cx: &mut Ui<'b>, k: &K| {
-        if folder(cx, k) { toggle(cx, k.clone()); } else if let Some(f) = confirm { f(cx, k); }
+        if let Some(url) = destination(k) { crate::platform::platform().open_url(&url); }
+        else if let Some(f) = action { f(cx, k); }
+        else if folder(cx, k) { toggle(cx, k.clone()); }
+        else if let Some(f) = confirm { f(cx, k); }
     };
     let this = cx.this();
     let handle: &'b Cell<Option<TreeWindow<'b, K>>> = cx.alloc(Cell::new(None));
@@ -493,7 +553,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         let mut picked = read(cx);
         // A selectable folder is selected by a press, not opened (React
         // Aria's tree); one that cannot be opens or closes.
-        let acts = |k: &K| if folder(cx, k) { mode == Mode::None } else { confirm.is_some() };
+        let acts = |k: &K| explicit_action(k) || if folder(cx, k) { mode == Mode::None } else { confirm.is_some() };
         let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
         if p.selects && !(p.primary && !coupled) && !selected_down {
             if down { downed.mark(&k); }
@@ -503,7 +563,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             write(cx, &picked);
         }
         if down { return; }
-        if coupled {
+        if coupled && !explicit_action(&k) {
             if folder(cx, &k) { toggle(cx, k.clone()); }
         } else if p.primary || (p.secondary && again) {
             act(cx, &k);
@@ -564,7 +624,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
         write(cx, &picked);
     }) as &'b dyn Fn(&mut Ui<'b>, K));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, confirm, check, read });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
 
     let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref).group(FocusGroup::Tree)
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -694,7 +754,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
                 let select = |k: &K| o.contains(k) && !off(c, k);
                 // A folder's Enter opens or closes it only when it cannot be
                 // selected (React Aria's tree: a selectable row selects).
-                let acts = |k: &K| !(disabled_behavior == DisabledBehavior::All && off(c, k)) && if folder(c, k) { coupled || mode == Mode::None } else { confirm.is_some() };
+                let acts = |k: &K| !(disabled_behavior == DisabledBehavior::All && off(c, k)) && (explicit_action(k) || if folder(c, k) { coupled || mode == Mode::None } else { confirm.is_some() });
                 let keyed = KeyedItems { delegate: &delegate, order: &*o, selectable: &select, actionable: &acts };
                 let mut l = logic.borrow_mut();
                 let mut t = search.borrow_mut();
@@ -709,6 +769,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             if let Some(k) = outcome.action { act(cx, &k); }
             if outcome.handled { event.stop_propagation(); }
         });
+    if action.is_some() || row_href.is_some() {
+        root = root.on(crate::rx::Focus, move |cx, &on| {
+            if !on || cx[focused].is_some() || !crate::events::focus_is_visible() { return; }
+            let _ = cx[shown];
+            let first = outline.borrow().keys().into_iter().find(|key| !off(cx, key));
+            if let Some(key) = first { cx[focused] = Some(key); }
+        });
+    }
     if let Some(name) = name { root = root.aria_label(name); }
     if mode == Mode::Multiple { root = root.aria_multiselectable(); }
     if loading_rows.is_some() { root = root.aria_busy(loading_root); }
@@ -735,7 +803,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
                 let target = {
                     let _ = cx[shown];
                     let o = outline.borrow();
-                    let now = current.and_then(|f| f(cx)).filter(|k| o.contains(k));
+                    let now = current.and_then(|route| cx[route].clone()).filter(|k| o.contains(k));
                     let shown_now = now.and_then(|k| if o.is_shown(&k) { Some(k) } else { o.ancestors(&k).into_iter().rev().find(|a| o.is_shown(a)) });
                     shown_now.or_else(|| cx[focused].clone().filter(|k| o.is_shown(k))).or_else(|| o.keys().into_iter().find(|k| !off(cx, k)))
                 };
@@ -808,7 +876,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 /// A row of the tree, for its key.
 #[crate::view]
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) {
-    let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, confirm, check, read } = *r;
+    let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -816,7 +884,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     let is_off = move |cx: &Ctx<'c>| all_disabled.holds(crate::rx::outer(cx)) || info(crate::rx::outer(cx), &k).is_some_and(|i| i.disabled);
     let k = key.clone();
     let o = is_off.clone();
-    let is_selected = move |cx: &Ctx<'c>| members.is(cx, &k) && !o(cx);
+    let is_selected = move |cx: &Ctx<'c>| selectable_rows && members.is(cx, &k) && !o(cx);
     let k = key.clone();
     let is_folder = move |cx: &Ctx<'c>| info(crate::rx::outer(cx), &k).is_some_and(|i| i.folder);
     let k = key.clone();
@@ -828,12 +896,13 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     let off = is_off.clone();
     let ring = crate::theme::colors().ring;
     let mut item = crate::rx::row().items_center().role(if grid { Role::Row } else { Role::TreeItem })
-        .state(State::Selected, is_selected.clone())
         // Focus stays on the tree; the focused item is announced.
         .aria_active_descendant(is_focused.clone())
         .state(State::Disabled, move |cx| all_disabled.holds(crate::rx::outer(cx)) || (disabled_behavior == DisabledBehavior::All && off(cx)))
         .look(&look.interactions())
         .when(State::group(FocusGroup::Tree, State::FocusVisible) & State::ActiveDescendant, move |s| s.outline(2.0, ring).outline_offset(-2.0));
+    if selectable_rows { item = item.state(State::Selected, is_selected.clone()); }
+    if let Some(url) = row_href.and_then(|href| href(&key)) { item = item.href(url.as_str()); }
     let l = level.clone();
     item = item.aria_structure_with(move |cx| Structure { level: Some(l(cx)), ..Structure::default() });
     let k = key.clone();
@@ -942,14 +1011,14 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         .child(crate::rx::text({ let k2 = k2.clone(); move |cx| info(crate::rx::outer(cx), &k2).and_then(|i| i.detail).unwrap_or_default() })).into());
     let k = key.clone();
     let mut label = div().truncate().min_w_0().child(crate::rx::text(move |cx| info(crate::rx::outer(cx), &k).map(|i| i.label).unwrap_or_default()));
-    if current.is_some() && info(crate::rx::outer(cx), &key).is_some_and(|i| i.link) {
+    if let Some(current) = current && info(crate::rx::outer(cx), &key).is_some_and(|i| i.link) {
         // A navigation tree's link: it runs the item's confirm, and says
         // whether it is the current page.
         let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
         let o = is_off.clone();
         label = label.role(Role::Link).focusable().look(&kit::<crate::looks::Link>(&()))
             .aria_label_with(move |cx| info(crate::rx::outer(cx), &k3).map(|i| i.label).unwrap_or_default())
-            .state(State::Current, move |cx| current.is_some_and(|f| f(crate::rx::outer(cx)).as_ref() == Some(&k1)))
+            .state(State::Current, move |cx| current.is(cx, &Some(k1.clone())))
             .state(State::Disabled, move |cx| o(cx))
             .on(crate::rx::Click, move |cx, event| {
                 event.stop_propagation();
@@ -962,7 +1031,10 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         .child(label.flex_1())
         .child(detail)
         .child(crate::rx::show({ let key = key.clone(); move |cx| { let k = key.clone(); loading.is_some_and(|f| f(crate::rx::outer(cx), &k)) } }).then(|_| div().pl_2().flex_shrink_0().child(super::spinner()).into()));
-    if let Some(f) = controls { item = item.child(crate::rx::row().items_center().gap_1().pl_2().flex_shrink_0().child(f(cx, &key))); }
+    if let Some(f) = controls {
+        let route = TreeNavigationState { key: key.clone(), current, ancestors: current_ancestors };
+        item = item.child(crate::rx::row().items_center().gap_1().pl_2().flex_shrink_0().child(f(cx, route)));
+    }
     if let Some(check) = check {
         let (k1, k2) = (key.clone(), key.clone());
         let mine = super::Checkbox::new(Binding::split(move |cx| read(crate::rx::outer(cx)).has(&k1, |_| true), move |cx, _| {

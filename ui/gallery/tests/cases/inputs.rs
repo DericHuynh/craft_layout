@@ -5603,6 +5603,21 @@ mod token_field {
         ]);
     }
 
+    #[test]
+    fn a_wrapping_token_field_scrolls_a_new_token_into_its_viewport() {
+        play(Story::TokenField, vec![
+            s("click:Wrapping tags", "Use a growing tag field in a short scroll viewport"),
+            s("click:#Ids::Subject", "Focus the empty tags field").check(C::aria("textbox \"Tags\"")),
+            s("type:Design,", "Create the first tag").check(C::entirely_visible_in("text=Design", "#Ids::Scroller")),
+            s("type: Engineering,", "Type another tag"),
+            s("type: Accessibility,", "Create a third tag on a wrapping line"),
+            s("type: Testing,", "Create the fourth tag and reveal its entire line")
+                .check(C::text(V, "[Design], [Engineering], [Accessibility], [Testing],"))
+                .check(C::entirely_visible_in("text=Testing", "#Ids::Scroller"))
+                .check(C::focused("#Ids::Subject")),
+        ]);
+    }
+
     /// RA TokenField: read only, it takes no edit
     #[test]
     fn read_only_refuses_edits() {

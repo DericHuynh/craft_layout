@@ -88,6 +88,8 @@ pub enum Check {
     Drawn(&'static str, bool),
     /// The target's bounds intersect the named viewport.
     VisibleIn(&'static str, &'static str),
+    /// The target's entire bounds are inside the named viewport.
+    EntirelyVisibleIn(&'static str, &'static str),
     /// The control named this is this place of this many in its set
     /// ("2 of 3"), as assistive technology reads it.
     Position(&'static str, usize, usize),
@@ -213,6 +215,8 @@ impl Check {
     pub const fn drawn(target: &'static str, on: bool) -> Check { Check::Drawn(target, on) }
     /// Some of the target is within the named viewport's bounds.
     pub const fn visible_in(target: &'static str, viewport: &'static str) -> Check { Check::VisibleIn(target, viewport) }
+    /// The target fits within the viewport to the nearest logical pixel.
+    pub const fn entirely_visible_in(target: &'static str, viewport: &'static str) -> Check { Check::EntirelyVisibleIn(target, viewport) }
     /// The control named `name` is `place` of `of` in its set.
     pub const fn position(name: &'static str, place: usize, of: usize) -> Check { Check::Position(name, place, of) }
     /// The item named `name` is the active one (focused, or the focused
@@ -363,13 +367,16 @@ impl Check {
                 let b = harness.bounds(target_of(target));
                 if (b.width > 1.5 && b.height > 1.5) == want { Ok(()) } else { Err(alloc::format!("{target} is {} by {}", b.width, b.height)) }
             }
-            Check::VisibleIn(target, viewport) => {
+            Check::VisibleIn(target, viewport) | Check::EntirelyVisibleIn(target, viewport) => {
                 for selector in [target, viewport] {
                     if !harness.exists(target_of(selector)) { return Err(missing(harness, selector)); }
                 }
-                let overlap = harness.bounds(target_of(target)).intersect(&harness.bounds(target_of(viewport)));
-                if overlap.width > 0.0 && overlap.height > 0.0 { Ok(()) }
-                else { Err(alloc::format!("{target} is outside {viewport}")) }
+                let bounds = harness.bounds(target_of(target));
+                let overlap = bounds.intersect(&harness.bounds(target_of(viewport)));
+                let visible = overlap.width > 0.0 && overlap.height > 0.0;
+                let entirely = overlap.width + 1.0 >= bounds.width && overlap.height + 1.0 >= bounds.height;
+                if visible && (!matches!(self, Check::EntirelyVisibleIn(..)) || entirely) { Ok(()) }
+                else { Err(alloc::format!("{target} has bounds {bounds:?} with visible portion {overlap:?} in {viewport}")) }
             }
             Check::NoAria(line) => {
                 let snapshot = harness.aria_snapshot();
@@ -531,6 +538,7 @@ impl core::fmt::Display for Check {
             Check::NoAria(line) => write!(f, "the accessibility tree has no {line}"),
             Check::Drawn(target, true) => write!(f, "{target} is drawn"),
             Check::VisibleIn(target, viewport) => write!(f, "{target} is visible inside {viewport}"),
+            Check::EntirelyVisibleIn(target, viewport) => write!(f, "all of {target} is visible inside {viewport}"),
             Check::Drawn(target, false) => write!(f, "{target} is visually hidden"),
             Check::Position(name, place, of) => write!(f, "{name} is {place} of {of}"),
             Check::Active(name) => write!(f, "{name} is the active item"),

@@ -369,7 +369,7 @@ pub(crate) struct Overlay<'b> {
     pub(crate) restore_target: Option<Input<'b, Option<crate::view::ElementRef>>>,
     pub(crate) restore_callback: Option<crate::focus::RestoreCallback>,
     /// What an outside press or Escape does (an overlay's).
-    pub(crate) dismiss: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    pub(crate) dismiss: Option<Box<dyn Fn(&mut Ui<'b>, crate::events::DismissCause) + 'b>>,
     /// While it holds: no pointer, focus or reading (a dialog leaving).
     pub(crate) inert: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
 }
@@ -835,6 +835,8 @@ impl<'b> Element<'b> {
     /// A scope that restores focus on removal. Its children can ask for
     /// initial focus with [`auto_focus`](Self::auto_focus).
     pub fn restoring_focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Restore); self }
+    /// Once focus enters, keep it within this scope without treating the rest of the page as a modal background.
+    pub fn containing_focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Contain); self }
     /// Where a focus scope returns focus on closing, if this node is still
     /// mounted and visible. Otherwise it uses its opener.
     pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.overlay_part().restore_target = Some(target); self }
@@ -973,6 +975,12 @@ impl<'b> Element<'b> {
     /// Tells assistive technology that this collection allows more than one selection.
     pub fn aria_multiselectable(mut self) -> Self {
         self.semantics_part().declared.multiselectable = true;
+        self
+    }
+    /// Keep this portal's root readable by assistive technology while a modal is open.
+    /// For notifications, which can appear after the modal opens.
+    pub fn aria_top_layer(mut self) -> Self {
+        self.semantics_part().declared.top_layer = true;
         self
     }
     /// Which way it runs, for assistive technology (`aria-orientation`): a

@@ -108,7 +108,7 @@ impl Graph<'_> {
         }
     }
 
-    pub(crate) fn set_dismiss(&mut self, el: El, dismiss: Option<Held<Box<dyn Fn()>>>) {
+    pub(crate) fn set_dismiss(&mut self, el: El, dismiss: Option<Held<crate::events::DismissHandler>>) {
         if let Some(data) = self.data_mut(el) {
             let registered = data.dismiss().is_some();
             if let Some(extra) = data.extra_for(dismiss.is_some()) {

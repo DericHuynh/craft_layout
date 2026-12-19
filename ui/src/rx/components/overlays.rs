@@ -27,9 +27,12 @@ pub struct Popover<'b> {
     dismiss_label: Option<crate::rx::Text>,
     dismiss_labelled_by: Option<crate::name::NameId>,
     restore_callback: Option<crate::focus::RestoreCallback>,
+    outside_press: Option<OutsidePress<'b>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
+
+type OutsidePress<'b> = Box<dyn Fn(&Ctx<'b>, Option<crate::view::ElementRef>) -> bool + 'b>;
 
 impl Styled for Popover<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -38,7 +41,7 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, id: None, style: StyleRefinement::default() } }
     /// It holds a dialog (React Aria's `Popover` with a `Dialog`): a dialog
     /// named by its trigger's words (or [`label`](Self::label)); focus goes
     /// into it as it opens and back to the trigger as it closes; a hidden
@@ -48,6 +51,12 @@ impl<'b> Popover<'b> {
     /// Choose where focus goes when this popover's dialog closes.
     pub fn restore_focus_with(mut self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self {
         self.restore_callback = Some(Rc::new(choose));
+        self
+    }
+    /// Decide whether a primary press outside the popover dismisses it.
+    /// Receives the hit element, or `None` when nothing was hit.
+    pub fn should_close_on_outside_press(mut self, should_close: impl Fn(&Ctx<'b>, Option<crate::view::ElementRef>) -> bool + 'b) -> Self {
+        self.outside_press = Some(Box::new(should_close));
         self
     }
     /// Its name, in place of its trigger's words.
@@ -80,7 +89,7 @@ impl Default for Popover<'_> {
 impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, restore_callback, id, style } = p;
+            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, id, style } = p;
             let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
             let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
@@ -88,6 +97,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
             let dismissed_by = cx.input(None::<u64>);
             let (anchor, target) = (cx.node_ref(), cx.node_ref());
             let content = cx.alloc(content);
+            let should_close = &*cx.alloc(outside_press);
             let surface = kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover);
             let style = cx.alloc(style);
             let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
@@ -99,10 +109,13 @@ impl<'b> From<Popover<'b>> for View<'b> {
             if dialog { root = root.lend_to_control().aria_haspopup(crate::a11y::Popup::Dialog).expanded(move |cx| cx[open]).aria_controls(target); }
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).closes_on_scroll().on(crate::rx::Dismiss, move |cx, _| {
+                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).closes_on_scroll();
+                panel.overlay_part().dismiss = Some(Box::new(move |cx, cause| {
+                    if let (crate::events::DismissCause::OutsidePress(hit), Some(should_close)) = (cause, should_close)
+                        && !should_close(crate::rx::outer(cx), hit) { return; }
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
-                });
+                }));
                 panel.style.refine(style);
                 // A hidden button that closes it, for screen-reader users.
                 let dismiss = move || {
@@ -113,10 +126,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 if dialog {
                     panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
                     panel = match label { Some(l) => panel.aria_label(l.clone()), None => panel.named_by_anchor() };
-                    if let Some(choose) = &restore_callback {
-                        let choose = choose.clone();
-                        panel = panel.restore_focus_with(move |details| choose(details));
-                    }
+                    panel.overlay_part().restore_callback = restore_callback.clone();
                 }
                 if let Some(content) = content { panel = panel.child(content(cx)); }
                 if dialog { panel = panel.child(dismiss()); }
@@ -158,12 +168,14 @@ pub struct Dialog<'b> {
     /// Escape closes it.
     keyboard: bool,
     backdrop_closes: bool,
+    outside_press: Option<OutsidePress<'b>>,
     /// Asked before any close, with why; `false` keeps it open.
     on_close_request: Option<Rc<dyn Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b>>,
     /// Run by an Enter nothing focused inside used (`Submit`).
     on_submit: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
     restore_focus: Option<Input<'b, Option<crate::view::ElementRef>>>,
     restore_callback: Option<crate::focus::RestoreCallback>,
+    focus_title: bool,
     pub(super) id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -175,7 +187,7 @@ impl Styled for Dialog<'_> {
 impl<'b> Dialog<'b> {
     /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, id: None, style: StyleRefinement::default() }
+        Dialog { open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, outside_press: None, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, focus_title: false, id: None, style: StyleRefinement::default() }
     }
     /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
@@ -221,14 +233,23 @@ impl<'b> Dialog<'b> {
         self.restore_callback = Some(Rc::new(choose));
         self
     }
+    /// Put initial focus on the dialog so assistive technology reads its title.
+    /// A child that explicitly requests initial focus takes precedence.
+    pub fn focus_title(mut self) -> Self { self.focus_title = true; self }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
+    /// Decide whether a click on the backdrop closes the dialog.
+    /// The callback receives the backdrop element.
+    pub fn should_close_on_outside_press(mut self, should_close: impl Fn(&Ctx<'b>, Option<crate::view::ElementRef>) -> bool + 'b) -> Self {
+        self.outside_press = Some(Box::new(should_close));
+        self
+    }
 }
 
 impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, restore_focus, restore_callback, id, style } = d;
+            let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, id, style } = d;
             let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
@@ -244,6 +265,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
             // A sheet slides from its edge; a dialog as its entrance says.
             let motion = if sheet.is_some() && entrance != DialogEntrance::None { crate::motion::Motion::Dialog } else { entrance.motion() };
             let (title, description, content, footer, style) = (cx.alloc(title), cx.alloc(description), cx.alloc(content), cx.alloc(footer), cx.alloc(style));
+            let should_close = &*cx.alloc(outside_press);
             let surface = cx.alloc(kit::<crate::looks::Surface>(&if sheet.is_some() { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Dialog }));
             crate::rx::show(move |cx| cx[open]).presence(motion).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let mut header = div().gap_1p5();
@@ -257,6 +279,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 }
                 use crate::components::Edge;
                 let mut panel = div().role(role).gap_4().p_6().look(surface);
+                if focus_title { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
                 if let Some((edge, _)) = sheet {
                     panel = panel.bind(move |handlers, cx| {
                         let ready = Rc::new(core::cell::Cell::new(false));
@@ -325,7 +348,15 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     }
                     s
                 });
-                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx.nested(), CloseReason::Backdrop) });
+                let backdrop_ref = cx.node_ref();
+                let backdrop = div().node_ref(backdrop_ref).bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx)))
+                    .on(crate::rx::Click, move |cx, _| {
+                        if backdrop_closes && !crate::events::overlay_handled_press()
+                            && should_close.as_ref().is_none_or(|test| test(crate::rx::outer(cx), cx[backdrop_ref]))
+                        {
+                            close(cx.nested(), CloseReason::Backdrop);
+                        }
+                    });
                 let mut layer = div().modal().size_full()
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
@@ -342,10 +373,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                     })));
                 if let Some(target) = restore_focus { layer = layer.restore_focus_to(target.within()); }
-                if let Some(choose) = &restore_callback {
-                    let choose = choose.clone();
-                    layer = layer.restore_focus_with(move |details| choose(details));
-                }
+                layer.overlay_part().restore_callback = restore_callback.clone();
                 crate::rx::portal(layer)
             })
         })
@@ -496,6 +524,7 @@ pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list.iter().take(limit).map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item, home));
     let mut root = div().part(crate::name::Part::Toaster).node_ref(toasts.region)
         .role(Role::Region).aria_label(toasts.label.clone()).focusable().tab_stop(|_| false)
+        .aria_top_layer()
         .z_order(100).w(crate::style::px(356.0)).gap_2()
         .on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over)
         .on(crate::rx::FocusWithin, move |cx, &within| {

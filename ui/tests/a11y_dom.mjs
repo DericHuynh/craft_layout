@@ -138,6 +138,13 @@ if (stock.attrs['aria-colindex'] !== '2' || stock.attrs['aria-colspan'] !== '2')
 const { colSpan, ...unmerged } = merged;
 applyAccessibility(layer, { nodes: [unmerged], removed: [], focus: saveId }, () => {});
 if (stock.hasAttribute('aria-colspan')) fail('a cleared column span remained in the DOM');
+const linkedRow = { ...row, children: [merged.id], href: 'https://example.com/reference' };
+applyAccessibility(layer, { nodes: [linkedRow], removed: [], focus: saveId }, () => {});
+const rowLink = byLabel('src');
+if (rowLink.tagName !== 'DIV' || rowLink.attrs.role !== 'row' || !rowLink.contains(stock) ||
+    rowLink.attrs['data-href'] !== linkedRow.href) fail('a row link lost its row, cells, or address');
+applyAccessibility(layer, { nodes: [{ ...row, children: [merged.id] }], removed: [], focus: saveId }, () => {});
+if (rowLink.hasAttribute('data-href')) fail('a removed row link retained its address');
 const examples = byLabel('Examples');
 if (examples.tagName !== 'A' || examples.href !== menuLink.href || examples.attrs.role !== 'menuitemradio' || examples.attrs['aria-checked'] !== 'false') {
   fail('a menu link did not keep its destination, menu role and selection state');

@@ -20,10 +20,34 @@ mod dialog {
     #[test]
     fn opening_a_dialog_preserves_the_child_that_requested_focus() {
         play(Story::Dialog, vec![
+            s("click:#Arg::FocusTitle", "Enable dialogue title focus when no child requests it"),
             s("click:#Arg::AutoFocus", "Make the second field request focus as it mounts"),
             s("click:Edit profile", "The dialog opens with focus in the second field")
                 .check(C::aria("dialog \"Profile\"")).check(C::focused("@Profile note")),
             s("key:Escape", "Closing the dialog restores focus to the opener").check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_activation_of_a_menu_item_preserves_the_dialog_fields_autofocus() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::AutoFocus", "Show the menu and enable autofocus on the second field"),
+            s("a11y-focus:@Edit profile", "Begin at the first control in the story"),
+            s("key:Tab", "Reach the profile actions menu").check(C::focused("@Profile actions")),
+            s("key:Enter", "Open the menu").check(C::focused("@Change display name")).check(C::aria("menuitem \"Change display name\"")),
+            s("key:Enter", "Open the dialog from the menu").check(C::no_aria("menuitem \"Change display name\""))
+                .check(C::aria("dialog \"Profile\"")).check(C::focused("@Profile note")),
+        ]);
+    }
+
+    #[test]
+    fn a_plain_dialog_can_focus_its_own_title_on_opening() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::FocusTitle", "Make the dialog announce its title first"),
+            s("click:Edit profile", "Focus the dialog itself before its first control")
+                .check(C::aria("dialog \"Profile\"")).check(C::focused("@Profile")).check(C::unfocused("@Display name")),
+            s("key:Tab", "Tab proceeds to the first dialog field").check(C::focused("@Display name")),
+            s("key:Escape", "Return focus when the modal closes").check(C::focused("@Edit profile")),
         ]);
     }
 
@@ -37,6 +61,86 @@ mod dialog {
                 .check(C::aria("button \"Added inside dialog\"")).check(C::no_aria("button \"Added outside dialog\"")),
             s("key:Escape", "Closing the modal exposes the control it previously concealed")
                 .check(C::no_aria("button \"Added inside dialog\"")).check(C::aria("button \"Added outside dialog\"")),
+        ]);
+    }
+
+    #[test]
+    fn notifications_created_during_a_modal_stay_exposed_alongside_it() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Removable", "Enable content that mounts dynamically"),
+            s("click:Edit profile", "Open the modal before notification content is mounted")
+                .check(C::no_aria("alertdialog \"Persistent notice\"")).check(C::no_aria("status \"Update from above the dialog\"")),
+            s("click:@Add dialog content", "Mount a notification and live status in the top layer with ordinary page content")
+                .check(C::aria("dialog \"Profile\"")).check(C::aria("alertdialog \"Persistent notice\""))
+                .check(C::aria("status \"Update from above the dialog\"")).check(C::no_aria("button \"Added outside dialog\"")),
+        ]);
+    }
+
+    #[test]
+    fn the_underlying_page_cannot_scroll_until_a_modal_closes() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Scrollbar", "Show a scrollable page behind the dialog"),
+            s("scroll:#Ids::Scroller:40", "The page scrolls before the modal opens").check(C::text("#Ids::Count", "Scroll position: 40")),
+            s("click:@Open lower dialog", "Open the first modal").check(C::aria("dialog \"Lower dialog\"")),
+            s("scroll:#Ids::Scroller:40", "A wheel event over the underlying page does not scroll it")
+                .check(C::text("#Ids::Count", "Scroll position: 40")),
+            s("key:Escape", "Close the modal"),
+            s("scroll:#Ids::Scroller:40", "Scrolling works again").check(C::text("#Ids::Count", "Scroll position: 80")),
+        ]);
+    }
+
+    #[test]
+    fn stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Scrollbar", "Show the stack of dialogs above a scrollable page"),
+            s("click:@Open lower dialog", "Open the lower modal"),
+            s("click:@Open upper dialog", "Open the upper modal").check(C::aria("dialog \"Upper dialog\"")),
+            s("key:Escape", "Close the upper modal and keep the lower one").check(C::aria("dialog \"Lower dialog\"")),
+            s("scroll:#Ids::Scroller:40", "The remaining lower modal locks the page").check(C::text("#Ids::Count", "Scroll position: 0")),
+            s("click:@Open upper dialog", "Reopen the upper modal"),
+            s("click:@Close lower dialog", "Close the lower one first").check(C::aria("dialog \"Upper dialog\""))
+                .check(C::no_aria("dialog \"Lower dialog\"")).check(C::no_aria("button \"Open lower dialog\"")),
+            s("scroll:#Ids::Scroller:40", "The remaining upper modal locks the page").check(C::text("#Ids::Count", "Scroll position: 0")),
+            s("key:Escape", "Close the last modal").check(C::aria("button \"Open lower dialog\"")).check(C::focused("@Open lower dialog")),
+            s("scroll:#Ids::Scroller:40", "The underlying page can scroll again").check(C::text("#Ids::Count", "Scroll position: 40")),
+        ]);
+    }
+
+    #[test]
+    fn an_outside_press_closes_only_the_upper_modal() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Scrollbar", "Show the dialog stack"),
+            s("click:@Open lower dialog", "Open the lower modal"),
+            s("click:@Open upper dialog", "Open the upper modal").check(C::no_aria("dialog \"Lower dialog\"")),
+            s("click:4,4", "Dismiss the upper modal at its backdrop").check(C::no_aria("dialog \"Upper dialog\""))
+                .check(C::aria("dialog \"Lower dialog\"")).check(C::focused("@Open upper dialog")),
+        ]);
+    }
+
+    #[test]
+    fn a_modal_can_filter_backdrop_clicks() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::BackdropFilter", "Use the application's backdrop filter"),
+            s("click:Edit profile", "Open the dialog").check(C::focused("@Display name")),
+            s("click:4,4", "A rejected backdrop click leaves the dialog open")
+                .check(C::aria("dialog \"Profile\"")).check(C::focused("@Display name")),
+            s("click:@Allow backdrop dismissal", "Allow subsequent backdrop clicks"),
+            s("click:4,4", "An accepted backdrop click dismisses the dialog")
+                .check(C::no_aria("dialog \"Profile\"")).check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn dismissing_the_date_range_calendar_does_not_also_close_the_dialog() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Range", "Include a date range editor in the modal"),
+            s("click:Edit profile", "Open the modal").check(C::aria("dialog \"Profile\"")),
+            s("click:@Open calendar", "Show the range calendar").check(C::aria("grid \"April 2026\"")),
+            s("click:@Tuesday, April 7, 2026", "Choose the first day and keep choosing").check(C::aria("grid \"April 2026\"")),
+            s("click:4,4", "The first outside press dismisses only the date picker")
+                .check(C::no_aria("grid \"April 2026\"")).check(C::aria("dialog \"Profile\"")),
+            s("click:4,4", "A separate outside press dismisses the modal")
+                .check(C::no_aria("dialog \"Profile\"")).check(C::focused("@Edit profile")),
         ]);
     }
 
@@ -404,6 +508,25 @@ mod popover {
     }
 
     #[test]
+    fn focus_stays_in_the_entered_scope_with_another_containing_scope_beside_it() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:#Arg::Multiple", "Mount two adjacent scopes with separate containment")
+                .check(C::aria("button \"First action in second scope\"")),
+            s("click:@First scope action", "Enter the first scope").check(C::focused("@First scope action")),
+            s("key:Tab", "Move forward within the first scope").check(C::focused("@Middle scope action")),
+            s("key:Tab", "Skip its hidden control").check(C::focused("@Last scope action")),
+            s("key:Tab", "Wrap within the entered scope").check(C::focused("@First scope action")),
+            s("key:shift-Tab", "Wrap in reverse").check(C::focused("@Last scope action")),
+            s("key:shift-Tab", "Move to the middle").check(C::focused("@Middle scope action")),
+            s("key:shift-Tab", "Return to the first control").check(C::focused("@First scope action")),
+            s("key:Home", "The first scope rejects an app focus request to the second").check(C::focused("@First scope action")),
+            s("key:Escape", "Unmount both scopes and release their focus containment")
+                .check(C::hides("@First action in second scope")),
+        ]);
+    }
+
+    #[test]
     fn an_explicit_restore_target_is_skipped_after_focus_leaves_the_scope() {
         play(Story::Popover, vec![
             s("click:#Arg::RestoringScope", "Show controls on either side of the scope"),
@@ -489,6 +612,21 @@ mod popover {
             s("click:Filters", "Open the popover from its own trigger").check(C::focused("@Only unread")),
             s("key:Escape", "Dismiss the popover and focus the chosen destination")
                 .check(C::no_aria("dialog \"Filters\"")).check(C::focused("@Before scope")),
+        ]);
+    }
+
+    #[test]
+    fn an_outside_press_can_be_allowed_or_ignored_based_on_its_element() {
+        play(Story::Popover, vec![
+            s("click:#Arg::OutsideFilter", "Protect the adjacent Activity scroller"),
+            s("click:Filters", "Open the popover").check(C::aria("dialog \"Filters\"")),
+            s("click:Activity 1", "An outside press on Activity leaves the popover open")
+                .check(C::aria("dialog \"Filters\"")),
+            s("click:4,4", "A click in the unprotected page margin dismisses the popover")
+                .check(C::no_aria("dialog \"Filters\"")),
+            s("click:Filters", "Reopen").check(C::aria("dialog \"Filters\"")),
+            s("key:Escape", "Keyboard dismissal remains available")
+                .check(C::no_aria("dialog \"Filters\"")).check(C::focused("@Filters")),
         ]);
     }
 

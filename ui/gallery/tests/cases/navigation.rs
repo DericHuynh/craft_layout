@@ -43,6 +43,41 @@ mod stepper {
     }
 
     #[test]
+    fn a_progress_marker_names_its_status_before_its_custom_and_referenced_labels() {
+        play(Story::Stepper, vec![
+            s("click:Progress markers", "Use a custom marker on the current step")
+                .check(C::aria("img \"Current Step A\"")).check(C::never_says("Current Step A", "tab stop")),
+            s("click:Use a custom label", "Read the current status and custom label together")
+                .check(C::aria("img \"Current Custom\"")),
+            s("click:Use referenced labels", "Read the status before both referenced names")
+                .check(C::aria("img \"Current External Details\""))
+                .check(C::labelled_by("Current External Details", "text", "External"))
+                .check(C::labelled_by("Current External Details", "text", "Details")),
+            s("click:Use custom and referenced labels", "Read the custom label between the status and referenced labels")
+                .check(C::aria("img \"Current Custom External Details\""))
+                .check(C::labelled_by("Current Custom External Details", "text", "External"))
+                .check(C::labelled_by("Current Custom External Details", "text", "Details"))
+                .check(C::never_says("Current Custom External Details", "tab stop")).check(C::never_says("Current Custom External Details", "focusable")),
+        ]);
+    }
+
+    #[test]
+    fn a_standalone_progress_marker_uses_its_content_or_supplied_labels() {
+        play(Story::Stepper, vec![
+            s("click:Standalone marker", "Use the marker outside a progress list")
+                .check(C::aria("img \"Step A\"")).check(C::never_says("Step A", "labelled by")),
+            s("click:Use a custom label", "Use the supplied name without a step status")
+                .check(C::aria("img \"Custom step\"")).check(C::never_says("Custom step", "labelled by")),
+            s("click:Use referenced labels", "The referenced label replaces the marker text")
+                .check(C::aria("img \"External step\"")).check(C::labelled_by("External step", "text", "External step")),
+            s("click:Use custom and referenced labels", "Read the custom label before the referenced name")
+                .check(C::aria("img \"Custom step External step\""))
+                .check(C::labelled_by("Custom step External step", "text", "External step"))
+                .check(C::never_says("Custom step External step", "tab stop")),
+        ]);
+    }
+
+    #[test]
     fn navigation_controls_skip_disabled_steps() {
         play(Story::Stepper, vec![
             s("click:#Arg::Actions", "Show the navigation controls"),
@@ -773,6 +808,91 @@ mod tree {
         ]);
     }
 
+    #[test]
+    fn tree_links_activate_by_mouse_or_keyboard_without_selection() {
+        for activate in ["click:@Documents", "key:Enter"] {
+            play(Story::Tree, vec![
+                s("click:Links without selection", "Show rows with destinations")
+                    .check(C::aria("row \"Documents\"")).check(C::href("Documents", "https://example.com/documents")),
+                s("click:@Before files", "Start before the tree"),
+                s("key:Tab", "Tab in on its first row").check(C::active("Documents")),
+                s(activate, "Activation opens the row's destination")
+                    .check(C::opened_exactly("https://example.com/documents"))
+                    .check(C::expanded("Documents", false)).check(C::no_aria("row \"Documents\" [level=1] [selected]")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn toggle_tree_links_open_and_checkbox_or_space_selects_without_opening() {
+        for variant in ["click:Toggle single link selection", "click:Toggle multiple link selection"] {
+            for (activate, select) in [("click:@Documents", "click:@License"), ("key:Enter", "key:Space")] {
+                let keyboard = activate == "key:Enter";
+                let mut steps = vec![
+                    s(variant, "Enable toggle selection and row destinations")
+                        .check(C::aria("row \"Documents\"")).check(C::href("Documents", "https://example.com/documents")),
+                    s("click:@Before files", "Start before the tree"),
+                    s("key:Tab", "Tab in on its first row").check(C::active("Documents")),
+                    s(activate, "Activation first opens the row's destination")
+                        .check(C::opened_exactly("https://example.com/documents")),
+                    s("click:@Select row", "The first row's checkbox selects without opening again")
+                        .check(C::selected("Documents")).check(C::opened_exactly("https://example.com/documents")),
+                ];
+                if keyboard {
+                    steps.extend([
+                        s("click:@Before files", "Reenter the tree after using its checkbox"),
+                        s("key:Tab", "Return to the first row"),
+                        s("key:Down", "Move to the second link").check(C::active("License")),
+                    ]);
+                }
+                steps.push(s(select, "Select the second row without following its link")
+                    .check(C::selected("License")).check(C::opened_exactly("https://example.com/documents")));
+                play(Story::Tree, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn replace_tree_links_select_then_open_on_enter_or_two_presses() {
+        for variant in ["click:Replace single link selection", "click:Replace multiple link selection"] {
+            for activate in ["click:@Documents", "key:Enter"] {
+                let keyboard = activate == "key:Enter";
+                let select = if keyboard { "key:Space" } else { "click:@Documents" };
+                let mut steps = vec![
+                    s(variant, "Enable replace selection for link rows")
+                        .check(C::aria("row \"Documents\"")).check(C::href("Documents", "https://example.com/documents")),
+                    s("click:@Before files", "Start before the tree"),
+                    s("key:Tab", "Tab in on its first row").check(C::active("Documents")),
+                    s(select, "Select the row alone").check(C::selected("Documents")).check(C::opened_exactly("")),
+                ];
+                if !keyboard {
+                    steps.extend([
+                        s("wait:600", "End the original pointer press sequence"),
+                        s("click:@Documents", "Start a new double press").settle_ms(70.0).check(C::opened_exactly("")),
+                    ]);
+                }
+                steps.push(s(activate, "Activation opens the selected link")
+                    .check(C::opened_exactly("https://example.com/documents")).check(C::selected("Documents")));
+                play(Story::Tree, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn folder_actions_do_not_toggle_expansion() {
+        for activate in ["click:@Documents", "key:Enter"] {
+            play(Story::Tree, vec![
+                s("click:Folder row actions", "The expanded folder has its own action"),
+                s("click:@Before files", "Start before the tree"),
+                s("key:Tab", "Enter on the folder").check(C::active("Documents")).check(C::expanded("Documents", true)),
+                s(activate, "Run the folder action without changing expansion")
+                    .check(C::text("#Ids::Value", "Opened Documents")).check(C::expanded("Documents", true)),
+                s("click:@Collapse Documents", "The chevron still collapses the folder")
+                    .check(C::expanded("Documents", false)).check(C::hides("@Manual")),
+            ]);
+        }
+    }
+
     /// RA useDrag and useDrop: fires onDropActivate when a drag is held
     /// over the target (a closed folder opens under a held drag).
     #[test]
@@ -1062,6 +1182,26 @@ mod tree {
             ],
             code_says(&[".navigation(|cx| cx[opened].clone())"]),
         ].concat());
+    }
+
+    #[test]
+    fn current_route_ancestors_follow_navigation_even_when_collapsed() {
+        play(Story::Tree, vec![
+            s("click:Current route path", "Show the current page in a nested, collapsed branch")
+                .check(C::expanded("src", false)).check(C::hides("@view.rs"))
+                .check(C::shows("src contains the current page")),
+            s("click:@Expand src", "The current route stays in the path as the outer folder opens")
+                .check(C::expanded("ui", false)).check(C::shows("src contains the current page"))
+                .check(C::shows("ui contains the current page")),
+            s("click:@Expand ui", "Open the route's immediate parent")
+                .check(C::shows("src contains the current page")).check(C::shows("ui contains the current page"))
+                .check(C::says("view.rs", "current page")).check(C::hides("view.rs contains the current page")),
+            s("click:@Collapse src", "Close the outer folder while the inner folder remains open")
+                .check(C::hides("ui contains the current page")).check(C::shows("src contains the current page")),
+            s("click:@src", "Navigate to the outer folder's own page")
+                .check(C::expanded("src", false)).check(C::says("src", "current page"))
+                .check(C::hides("src contains the current page")),
+        ]);
     }
 
     /// RA NavigationTree: initial focus moves to the selected route; falls

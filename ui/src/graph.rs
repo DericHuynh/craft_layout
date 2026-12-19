@@ -660,6 +660,8 @@ pub(crate) struct Pointer {
     /// A control disabled during the press. Capture remains for the release,
     /// but motion cannot reactivate it and the release cannot click.
     pub(crate) press_cancelled: bool,
+    /// An overlay handled the outside press before a backdrop could receive it.
+    pub(crate) overlay_handled_press: bool,
     pub(crate) at: Option<(f32, f32)>,
     /// A press on a drag source, and once it moves past the slop, the
     /// data it carries.

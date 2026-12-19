@@ -75,6 +75,26 @@ fn parts_of_an_unnamed_component_follow_the_nearest_named_ancestor() {
 }
 
 #[test]
+fn submenu_parts_are_named_under_their_own_triggers() {
+    let mut app = Harness::rx(650.0, 450.0, |_| {
+        column().id(Issues::Row(7))
+            .child(DropdownMenu::new().trigger(Button::new(Text::untranslated("Actions"))).menu(|menu| {
+                menu.submenu(Text::untranslated("Share"), |sub| sub
+                    .submenu(Text::untranslated("Export"), |nested| nested.item(Text::untranslated("Download"), |_| {})))
+            })).into()
+    });
+    app.click("Actions");
+    let menu = Id::new(Issues::Row(7)).child(Part::Content);
+    app.hover("@Share");
+    let share = menu.child(Part::Item(0)).child(Part::Content);
+    assert!(app.exists(menu) && app.exists(share));
+    app.hover("@Export");
+    let export = share.child(Part::Item(0)).child(Part::Content);
+    assert!(app.exists(menu) && app.exists(share) && app.exists(export));
+    assert!(!craft_ui::debug::take_warnings().iter().any(|w| w.contains("duplicate id")));
+}
+
+#[test]
 fn delegation_matches_on_typed_segments() {
     let id = Id::new(Page::Issues).child(Issues::Row(9)).child(Part::Close);
     let event = match (id.get::<Page>(), id.get::<Issues>(), id.last::<Part>()) {

@@ -32,7 +32,7 @@ impl Graph<'_> {
     /// The dismissals of the overlays that close on a scroll
     /// (`Declared::closes_on_scroll`) and are anchored inside `container`,
     /// which just scrolled: what they hang from moved.
-    pub(crate) fn scrolled_away(&self, container: El) -> Vec<Held<Box<dyn Fn()>>> {
+    pub(crate) fn scrolled_away(&self, container: El) -> Vec<Held<crate::events::DismissHandler>> {
         self.anchored_overlays().into_iter()
             .filter(|&(anchor, root)| {
                 let closes = self.data(root).and_then(|data| data.extra()).and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.declared.closes_on_scroll);
@@ -65,11 +65,18 @@ impl Graph<'_> {
         // In reading order (`reading_children`): an overlay is read under
         // what it is anchored to.
         let anchored = self.anchored_overlays();
-        // While a modal that traps focus is open, only it is exposed: what
-        // is behind it is out of reach, as `aria-modal` makes it.
+        // A modal hides the content behind it. Notifications in the top layer
+        // remain exposed, including ones mounted after the modal opens.
         let top = self.top_modal();
         // (element, nearest exposed ancestor, whether an ancestor names it)
-        let mut stack = alloc::vec![(top.unwrap_or(self.body), None::<u64>, false)];
+        let mut stack = Vec::new();
+        if let Some(modal) = top {
+            stack.extend(self.children(self.overlay).into_iter().rev().filter(|&el| {
+                !self.scope_contains(modal, el) && self.data(el).and_then(|d| d.extra())
+                    .and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.declared.top_layer)
+            }).map(|el| (el, None, false)));
+        }
+        stack.push((top.unwrap_or(self.body), None::<u64>, false));
         // Wrappers lending their popup and expanded state to the first
         // control inside them.
         let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();

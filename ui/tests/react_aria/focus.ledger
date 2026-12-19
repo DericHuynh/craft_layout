@@ -3,7 +3,7 @@ focus/FocusScope.test.js::FocusScope > focus containment > should work with nest
 focus/FocusScope.test.js::FocusScope > focus containment > should skip non-tabbable elements	ported	gallery/tests/cases/overlays.rs::modal_tab_skips_unavailable_controls_and_selects_the_field_it_reaches
 focus/FocusScope.test.js::FocusScope > focus containment > should only skip content editable which are false	n/a	DOM contenteditable attribute; craft_ui has no contenteditable
 focus/FocusScope.test.js::FocusScope > focus containment > should do nothing if a modifier key is pressed	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
-focus/FocusScope.test.js::FocusScope > focus containment > should work with multiple focus scopes	gap	missing: sibling containing scopes, the one focus enters becomes the active one (craft_ui only has a modal stack)
+focus/FocusScope.test.js::FocusScope > focus containment > should work with multiple focus scopes	ported	gallery/tests/cases/overlays.rs::focus_stays_in_the_entered_scope_with_another_containing_scope_beside_it
 focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope when re-entering the browser	ported	gallery/tests/cases/overlays.rs::the_modal_keeps_its_last_focus_on_window_reentry
 focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope on focus out	ported	gallery/tests/cases/overlays.rs::focus_scope_containment_with_removable_content
 focus/FocusScope.test.js::FocusScope > focus containment > focus properly moves into child iframe on click	n/a	iframes; craft_ui has no nested documents

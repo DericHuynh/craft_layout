@@ -41,6 +41,8 @@ pub(crate) enum FocusScope {
     Enter,
     /// It restores focus on removal but leaves its initial focus to its children.
     Restore,
+    /// After focus enters, Tab wraps and focus stays here until the scope goes.
+    Contain,
     /// Focus stays where it was (a combobox's field) and a press inside
     /// does not move it: a list that answers a field it belongs to.
     Stay,

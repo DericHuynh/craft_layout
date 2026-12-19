@@ -148,7 +148,7 @@ impl<'b> On<'b> for Drag {
 impl<'b> On<'b> for Dismiss {
     type Payload = ();
     fn attach(self, mut element: Element<'b>, f: impl Fn(&mut Ui<'b>, &()) + 'b) -> Element<'b> {
-        element.overlay_part().dismiss = Some(alloc::boxed::Box::new(move |cx| f(cx, &())));
+        element.overlay_part().dismiss = Some(alloc::boxed::Box::new(move |cx, _| f(cx, &())));
         element
     }
 }

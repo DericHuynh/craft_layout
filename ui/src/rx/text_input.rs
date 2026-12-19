@@ -391,6 +391,8 @@ struct Editor<'b> {
     /// Ranges that edit as one unit, and what makes new ones.
     atoms: Option<Input<'b, Vec<(usize, usize)>>>,
     tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>>,
+    /// The wrapping text container whose new tokens can leave its viewport.
+    reveal_tokens: Option<Input<'b, Option<crate::view::ElementRef>>>,
     accept: Option<&'b dyn Fn(&str) -> bool>,
 }
 
@@ -443,12 +445,15 @@ impl<'b> Editor<'b> {
         let start = text[..from].rfind(char::is_whitespace).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8)).max(floor);
         let found: Vec<(usize, usize)> = tokenize(&text[start..at]).into_iter().map(|(a, b)| (a + start, b + start))
             .filter(|&(a, b)| a < b && b <= at && text.is_char_boundary(a) && text.is_char_boundary(b)).collect();
-        if found.is_empty() { return; }
+        let Some(&(last_start, last_end)) = found.iter().max_by_key(|&&(_, end)| end) else { return; };
         let mut all = cx[atoms].clone();
         all.retain(|&(a, b)| !found.iter().any(|&(x, y)| a < y && x < b));
         all.extend(found);
         all.sort_unstable();
         cx[atoms] = all;
+        if let Some(container) = self.reveal_tokens.and_then(|node| cx[node]) {
+            crate::graph::with(|graph| graph.after_layout(crate::graph::AfterLayout::RevealText(container.0, last_start, last_end)));
+        }
     }
     /// Where the caret goes a step from `at`: a grapheme (or with `word`,
     /// a word) forward or back, an atom crossed whole and its edges
@@ -919,9 +924,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>> = match options.tokenize.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let accept: Option<&'b dyn Fn(&str) -> bool> = options.accept.take().map(|f| &**cx.alloc(f) as &'b dyn Fn(&str) -> bool);
     let marks = cx.input(Vec::new());
+    let text_ref = cx.node_ref();
+    let reveal_tokens = (rows.is_some() && tokenize.is_some()).then_some(text_ref);
     let ed: &'b Editor<'b> = cx.alloc(Editor {
         value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(), known,
-        prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, accept,
+        prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, reveal_tokens, accept,
     });
     // The app's writes to the value (and its refusals of the field's).
     cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, now));
@@ -934,7 +941,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         if let Some(f) = on_clear { f(cx); }
         true
     };
-    let text_ref = cx.node_ref();
     let field_ref = match options.node_ref { Some(slot) => slot, None => cx.node_ref() };
     let this = cx.this();
     let text_bounds = cx.bounds_cell();

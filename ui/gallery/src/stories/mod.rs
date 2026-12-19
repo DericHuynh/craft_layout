@@ -843,6 +843,7 @@ pub enum StoryMsg {
     #[text("Side by side")] SampleAdjacent,
     #[text("Hebrew")] SampleHebrew,
     #[text("Nothing yet")] SampleEmpty,
+    #[text("Wrapping tags")] SampleWrappingTags,
     #[text("Type @ and a name, then a space.")] MentionHint,
     #[text("Other field")] OtherField,
     #[text("Tag group")] TagGroupStory,
@@ -932,6 +933,22 @@ pub enum StoryMsg {
     #[text("Add dialog content")] AddDialogContent,
     #[text("Added inside dialog")] AddedInsideDialog,
     #[text("Added outside dialog")] AddedOutsideDialog,
+    #[text("Update from above the dialog")] DialogTopLayerUpdate,
+    #[text("Open lower dialog")] OpenLowerDialog,
+    #[text("Lower dialog")] LowerDialog,
+    #[text("Open upper dialog")] OpenUpperDialog,
+    #[text("Upper dialog")] UpperDialog,
+    #[text("Close lower dialog")] CloseLowerDialog,
+    #[text("Scroll position: {0}")] DialogScrollPosition(u64),
+    #[text("Focus the dialog title")] ArgFocusTitle,
+    #[text("Filter backdrop clicks")] ArgBackdropFilter,
+    #[text("Allow backdrop dismissal")] AllowBackdropClose,
+    #[text("Profile actions")] ProfileActions,
+    #[text("Change display name")] ChangeDisplayName,
+    #[text("Keep open when clicking Activity")] ArgOutsideFilter,
+    #[text("First action in second scope")] SecondScopeFirst,
+    #[text("Second action in second scope")] SecondScopeSecond,
+    #[text("Last action in second scope")] SecondScopeLast,
     #[text("Default restoration")] ScopeRestoreNormal,
     #[text("Return to the first control")] ScopeRestoreFirst,
     #[text("Return the default target")] ScopeRestoreDefault,
@@ -956,6 +973,14 @@ pub enum StoryMsg {
     #[text("Loading more files")] TreeRootLoading,
     #[text("Loading more examples")] TreeBranchLoading,
     #[text("Finish loading files")] TreeFinishLoading,
+    #[text("Links without selection")] TreeLinksOnly,
+    #[text("Toggle single link selection")] TreeToggleOneLink,
+    #[text("Toggle multiple link selection")] TreeToggleManyLinks,
+    #[text("Replace single link selection")] TreeReplaceOneLink,
+    #[text("Replace multiple link selection")] TreeReplaceManyLinks,
+    #[text("Folder row actions")] TreeFolderActions,
+    #[text("Current route path")] TreeCurrentRoutePath,
+    #[text("{0} contains the current page")] TreeRouteAncestor(String),
     #[text("No files")] TreeNoFiles,
     #[text("Before files")] TreeBefore,
     #[text("After files")] TreeAfter,
@@ -1073,7 +1098,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween, NewestFirst, DropVisibility }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, FocusTitle, OutsideFilter, BackdropFilter, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween, NewestFirst, DropVisibility }
 
 impl Names<kind::Id> for Arg {}
 
@@ -1098,6 +1123,8 @@ impl Arg {
             Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
             Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,
             Arg::DropVisibility => M::ArgDropVisibility,
+            Arg::FocusTitle => M::ArgFocusTitle, Arg::OutsideFilter => M::ArgOutsideFilter,
+            Arg::BackdropFilter => M::ArgBackdropFilter,
             Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto, Arg::Search => M::ArgSearch, Arg::Removable => M::ArgRemovable, Arg::OnRelease => M::ArgOnRelease, Arg::AllowsEmpty => M::ArgAllowsEmpty, Arg::Closing => M::ArgClosing,
             Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
             Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,

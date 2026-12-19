@@ -9,13 +9,13 @@ overlays/ariaHideOutside.test.js::ariaHideOutside > should not traverse into an 
 overlays/ariaHideOutside.test.js::ariaHideOutside > should not overwrite an existing aria-hidden prop	n/a	DOM aria-hidden attribute bookkeeping
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added outside while active	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added to an already hidden container	n/a	DOM aria-hidden bookkeeping inside already-hidden containers
-overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added along with a top layer element	gap	untested: a toast shown while a modal is open stays exposed to assistive technology
-overlays/ariaHideOutside.test.js::ariaHideOutside > should recognize dynamically added top layer element with data-react-aria-top-layer="" (attribute presence)	gap	untested: a toast shown while a modal is open stays exposed to assistive technology
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added along with a top layer element	ported	gallery/tests/cases/overlays.rs::notifications_created_during_a_modal_stay_exposed_alongside_it
+overlays/ariaHideOutside.test.js::ariaHideOutside > should recognize dynamically added top layer element with data-react-aria-top-layer="" (attribute presence)	ported	gallery/tests/cases/overlays.rs::notifications_created_during_a_modal_stay_exposed_alongside_it
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added inside a target element	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented	n/a	DOM reparenting under a MutationObserver
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented to a hidden container	n/a	DOM reparenting under a MutationObserver
 overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted
-overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times and restored out of order	gap	untested: closing the lower of two stacked modals first leaves the right content hidden and exposed
+overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times and restored out of order	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
 overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [row]	gap	untested: hiding everything but a row (the dragged row of a keyboard drag)
 overlays/ariaHideOutside.test.js::ariaHideOutside > should unhide after item reorder	n/a	DOM order of restored aria-hidden attributes
 overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > should hide everything except the provided element [button]	n/a	shadow DOM
@@ -35,15 +35,15 @@ overlays/useModal.test.js::useModal > should work with nested modals	ported	test
 overlays/useModal.test.js::useModal > can specify a different container from the default document.body	n/a	DOM container choice for the modal provider
 overlays/useModal.test.js::useModal > error state > if inside another container, throws an error	n/a	DOM container choice for the modal provider
 overlays/useModalOverlay.test.js::useModalOverlay > should hide the overlay when clicking outside if shouldCloseOnInteractOutside returns true	ported	tests/rx_components.rs::a_dialog_opens_centered_traps_focus_and_closes_three_ways
-overlays/useModalOverlay.test.js::useModalOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	gap	missing: a predicate deciding per pressed element whether an outside press closes the overlay
+overlays/useModalOverlay.test.js::useModalOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	ported	gallery/tests/cases/overlays.rs::a_modal_can_filter_backdrop_clicks
 overlays/useOverlay.shadow.test.js::useOverlay with shadow dom > should close the overlay when clicking outside if shouldCloseOnInteractOutside returns true	n/a	shadow DOM
 overlays/useOverlay.shadow.test.js::useOverlay with shadow dom > should not close the overlay when clicking outside if shouldCloseOnInteractOutside returns false	n/a	shadow DOM
 overlays/useOverlay.test.js::useOverlay > should not focus the overlay if a child is focused	ported	gallery/tests/cases/overlays.rs::opening_a_dialog_preserves_the_child_that_requested_focus
 overlays/useOverlay.test.js::useOverlay > should hide the overlay when clicking outside if isDismissble is true	ported	tests/a11y.rs::a_popover_menu_closes_on_outside_and_trigger_presses
 overlays/useOverlay.test.js::useOverlay > should hide the overlay when clicking outside if shouldCloseOnInteractOutside returns true	ported	tests/rx_components.rs::a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger
-overlays/useOverlay.test.js::useOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	gap	missing: a predicate deciding per pressed element whether an outside press closes the overlay
+overlays/useOverlay.test.js::useOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	ported	gallery/tests/cases/overlays.rs::an_outside_press_can_be_allowed_or_ignored_based_on_its_element
 overlays/useOverlay.test.js::useOverlay > should not hide the overlay when clicking outside if isDismissable is false	ported	tests/kit.rs::backdrop_is_not_closable_by_default
-overlays/useOverlay.test.js::useOverlay > should only hide the top-most overlay	gap	untested: an outside press closes only the topmost of stacked overlays
+overlays/useOverlay.test.js::useOverlay > should only hide the top-most overlay	ported	gallery/tests/cases/overlays.rs::an_outside_press_closes_only_the_upper_modal
 overlays/useOverlay.test.js::useOverlay > should hide the overlay when pressing the escape key	ported	tests/rx_components.rs::a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger
 overlays/useOverlay.test.js::useOverlay > should still hide the overlay when pressing the escape key if isDismissable is false	ported	tests/kit.rs::escape_cancels_an_alert_but_its_backdrop_does_not
 overlays/useOverlayPosition.browser.test.tsx::positions an overlay against a %s target without modifying its rectangle	n/a	positioning math
@@ -68,9 +68,9 @@ overlays/useOverlayTrigger.test.js::useOverlayTrigger > should close the overlay
 overlays/usePopover.shadow.test.tsx::usePopover with Shadow DOM and UNSAFE_PortalProvider > should handle popover interactions with UNSAFE_PortalProvider in shadow DOM	n/a	shadow DOM
 overlays/usePopover.shadow.test.tsx::empty test > should pass	n/a	shadow DOM
 overlays/usePopover.test.tsx::usePopover > should not close popover on scroll	ported	gallery/tests/cases/overlays.rs::other_scrolling_keeps_it_open
-overlays/usePreventScroll.test.js::usePreventScroll > should set overflow: hidden on the body on mount and remove on unmount	gap	untested: content behind a modal does not scroll while it is open
-overlays/usePreventScroll.test.js::usePreventScroll > should work with nested modals	gap	untested: scroll stays locked behind nested modals until the last closes, whatever the order
-overlays/usePreventScroll.test.js::usePreventScroll > should work with nested/multiple modals regardless of unmount order	gap	untested: scroll stays locked behind nested modals until the last closes, whatever the order
+overlays/usePreventScroll.test.js::usePreventScroll > should set overflow: hidden on the body on mount and remove on unmount	ported	gallery/tests/cases/overlays.rs::the_underlying_page_cannot_scroll_until_a_modal_closes
+overlays/usePreventScroll.test.js::usePreventScroll > should work with nested modals	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
+overlays/usePreventScroll.test.js::usePreventScroll > should work with nested/multiple modals regardless of unmount order	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
 overlays/usePreventScroll.test.js::usePreventScroll > should remove overflow: hidden when isDisabled option is true	n/a	React option to disable scroll locking
 rac/Modal.browser.test.tsx::does not scroll the modal into view when the backdrop is pressed	n/a	browser scroll-into-view on focus
 rac/Popover.test.js::Popover > works with a dialog	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
