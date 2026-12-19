@@ -332,6 +332,7 @@ export async function run(canvas, source, options = {}) {
   // canvases cost more in the browser's GPU raster than they save
   // (`ui/COMPOSITOR.md` §9).
   let root = null;
+  let rootOnCanvas = true;
   const tiles = new Map();
   if (!gpu && options.composite === true && k.craft_compositing) {
     root = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('2d');
@@ -342,6 +343,17 @@ export async function run(canvas, source, options = {}) {
     const env = { width: canvas.width, height: canvas.height, dpr, glyphPath, iconPath, imageSource };
     const layersLen = root ? k.craft_layers_len() : 0;
     if (layersLen === 0) {
+      // Disabling compositing repaints the whole canvas.
+      rootOnCanvas = true;
+      tiles.clear();
+      stats.drawnArea += drawFrame(u, ctx, env);
+      return;
+    }
+    const layers = new Uint32Array(k.memory.buffer, k.craft_layers_ptr(), layersLen).slice();
+    if (layers[0] === 0 && rootOnCanvas) {
+      // The root is already visible. Retired tile IDs still have to be
+      // retired even if this frame has no layers to draw.
+      for (let i = 0; i < layers[1]; i++) tiles.delete(layers[2 + i]);
       stats.drawnArea += drawFrame(u, ctx, env);
       return;
     }
@@ -349,9 +361,20 @@ export async function run(canvas, source, options = {}) {
       root.canvas.width = canvas.width;
       root.canvas.height = canvas.height;
     }
-    const layers = new Uint32Array(k.memory.buffer, k.craft_layers_ptr(), layersLen).slice();
+    if (rootOnCanvas && u[2] !== 1) {
+      // When the first layer enters, keep the existing root pixels under
+      // it. A full frame already supplies all of those pixels.
+      root.save();
+      root.setTransform(1, 0, 0, 1, 0, 0);
+      root.globalAlpha = 1;
+      root.globalCompositeOperation = 'copy';
+      root.drawImage(canvas, 0, 0);
+      root.restore();
+    }
     stats.drawnArea += drawFrame(u, root, env);
     drawLayers(layers, ctx, root.canvas, tiles, env);
+    // A retiring layer's former pixels have now been copied from the root.
+    rootOnCanvas = layers[0] === 0;
   }
 
   // Input.
