@@ -141,6 +141,21 @@ fn toasts_show_at_the_corner_asked() {
     }
 }
 
+#[test]
+fn bottom_toasts_stay_inside_a_narrow_window_after_resize() {
+    for position in [ToastPosition::BottomLeft, ToastPosition::BottomCenter, ToastPosition::BottomRight] {
+        let mut app = toasts(Log::default(), position, || Notification::info(Text::untranslated("Saved")).autohide(None));
+        app.click(Ids::Save);
+        app.advance(400.0);
+        for (width, height) in [(320.0, 568.0), (360.0, 430.0), (800.0, 600.0)] {
+            app.resize(width, height);
+            let toast = nodes(&app, Role::AlertDialog)[0].bounds;
+            assert!(toast.x >= 16.0 && toast.right() <= width - 16.0, "{position:?}: {toast:?}");
+            assert_eq!(toast.bottom(), height - 16.0, "{position:?}: {toast:?}");
+        }
+    }
+}
+
 // Calendar
 
 fn calendar(first: Option<Weekday>) -> Harness {

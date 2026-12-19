@@ -934,35 +934,48 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let search = cx.input(false);
     let second = cx.input(0u8);
     let only = cx.input(false);
+    let scope = cx.node_ref();
     let (first, plan, subscribe, open) = (cx.input(String::new()), cx.input(Some(0u8)), cx.input(false), cx.input(false));
     fn links<'c>() -> rx::Element<'c> {
-        rx::row().gap_2()
+        rx::row().gap_2().flex_wrap()
             .child(Button::new(M::Home).ghost())
             .child(Button::new(M::AboutPage).ghost())
             .child(Button::new(M::ContactPage).ghost())
     }
+    fn landmark<'c>(element: rx::Element<'c>, role: Role) -> rx::Element<'c> {
+        let ring = colors().ring;
+        element.role(role).when(State::FocusVisible, move |style| style.outline(2.0, ring))
+    }
     // The app's own commands first, before the landmarks in reading order.
-    let canvas = rx::column().gap_3().items_start().w_full()
+    let canvas = rx::column().gap_3().items_start().w_full().node_ref(scope)
         .child(rx::row().w_full().gap_2().flex_wrap()
             .child(Button::new(M::OpenDialog).outline().on_click(move |cx| cx[open] = true))
-            .child(Button::new(M::NextLandmark).outline().on_click(|_| { craft_ui::focus::landmark(true); }))
-            .child(Button::new(M::PreviousLandmark).outline().on_click(|_| { craft_ui::focus::landmark(false); }))
-            .child(Button::new(M::MainLandmark).outline().on_click(|_| { craft_ui::focus::main_landmark(); })))
+            .child(Button::new(M::NextLandmark).outline().keeps_focus().on_click(move |cx| {
+                if let Some(scope) = cx[scope] { craft_ui::focus::landmark_within(scope, true); }
+            }))
+            .child(Button::new(M::PreviousLandmark).outline().keeps_focus().on_click(move |cx| {
+                if let Some(scope) = cx[scope] { craft_ui::focus::landmark_within(scope, false); }
+            }))
+            .child(Button::new(M::MainLandmark).outline().on_click(move |cx| {
+                if let Some(scope) = cx[scope] { craft_ui::focus::main_landmark_within(scope); }
+            })))
         .child(dynamic(move |cx| (cx[main], cx[aside], cx[search], cx[second], cx[only]), move |_, (main, aside, search, second, only)| {
-            let nav = rx::div().role(Role::Navigation).aria_label_with(move |cx| Text::data(cx[name].clone())).child(links());
-            let nav = if search { rx::div().role(Role::Search).aria_label(M::FindLandmark).p_1().child(nav) } else { nav };
-            let mut content = rx::column().gap_2().role(if main { Role::Main } else { Role::Region }).aria_label(M::ContentLandmark)
+            let nav = landmark(rx::div(), Role::Navigation).aria_label_with(move |cx| Text::data(cx[name].clone())).child(links());
+            let nav = if search { landmark(rx::div(), Role::Search).aria_label(M::FindLandmark).p_1().child(nav) } else { nav };
+            let mut content = landmark(rx::column().gap_2(), if main { Role::Main } else { Role::Region }).aria_label(M::ContentLandmark)
                 .child(TextInput::new(first).label(M::FirstName))
                 .child(RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise))
-                .child(if only { rx::div() } else { rx::div().role(Role::Region).aria_label(M::DetailsLandmark) }.child(Checkbox::new(subscribe).label(M::Subscribe)));
-            if aside { content = content.child(rx::div().role(Role::Complementary).aria_label(M::RelatedLandmark).child(Button::new(M::ReadMore).ghost())); }
+                .child(if only { rx::div() } else { landmark(rx::div(), Role::Region).aria_label(M::DetailsLandmark) }.child(Checkbox::new(subscribe).label(M::Subscribe)));
+            if aside { content = content.child(landmark(rx::div(), Role::Complementary).aria_label(M::RelatedLandmark).child(Button::new(M::ReadMore).ghost())); }
             // Drawn only while it has focus: the first Tab stop of a page.
-            let skip = Button::new(M::SkipToContent).outline().visually_hidden_until_focus().on_click(|_| { craft_ui::focus::main_landmark(); });
+            let skip = Button::new(M::SkipToContent).outline().visually_hidden_until_focus().on_click(move |cx| {
+                if let Some(scope) = cx[scope] { craft_ui::focus::main_landmark_within(scope); }
+            });
             let mut page = rx::column().gap_3().child(skip);
             if !only { page = page.child(nav); }
             page = page.child(content);
             if second > 0 {
-                let footer = rx::div().role(Role::Navigation).child(Button::new(M::TermsPage).ghost());
+                let footer = landmark(rx::div(), Role::Navigation).child(Button::new(M::TermsPage).ghost());
                 page = page.child(match second { 1 => footer.aria_label(M::FooterLandmark), 2 => footer, _ => footer.aria_label_with(move |cx| Text::data(cx[name].clone())) });
             }
             page.into()

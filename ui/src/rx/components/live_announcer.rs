@@ -2,7 +2,7 @@
 
 use crate::a11y::Role;
 use crate::rx::{self, Ctx, Input, Text, Ui, View};
-use crate::style::{Styled, tailwind::Tailwind};
+use crate::style::{Styled, tailwind::{Tailwind, TailwindContainer}};
 use alloc::vec::Vec;
 
 /// When assistive technology should read a message.
@@ -53,8 +53,21 @@ impl<'b> LiveAnnouncer<'b> {
     /// Mount one named live log. Each message expires seven seconds after
     /// appearing. Clearing the queue removes its messages and their timers.
     pub fn region(self, priority: LivePriority, label: impl Into<Text>) -> View<'b> {
+        self.log(priority, label.into()).visually_hidden().pointer_events_none().into()
+    }
+
+    /// Show the same named live log on screen while its messages are active.
+    pub fn visible_region(self, priority: LivePriority, label: impl Into<Text>) -> View<'b> {
+        let label = label.into();
+        rx::column().gap_1().text_sm()
+            .child(rx::div().font_medium().child(label.clone().element()))
+            .child(self.log(priority, label))
+            .into()
+    }
+
+    fn log(self, priority: LivePriority, label: Text) -> rx::Element<'b> {
         let entries = self.entries(priority);
-        let log = rx::div().role(Role::Log).aria_label(label).visually_hidden().pointer_events_none();
+        let log = rx::div().role(Role::Log).aria_label(label);
         let log = match priority {
             LivePriority::Polite => log.live(),
             LivePriority::Assertive => log.live_assertive(),
@@ -65,6 +78,5 @@ impl<'b> LiveAnnouncer<'b> {
                 row.cx.task(crate::tasks::sleep(7_000.0), move |cx, ()| cx[entries].retain(|entry| entry.0 != key));
                 rx::text(move |cx| cx[row.item].1.clone()).into()
             }))
-            .into()
     }
 }

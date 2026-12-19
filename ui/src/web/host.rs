@@ -305,6 +305,11 @@ pub fn paste_requested() -> u32 {
     u32::from(crate::platform::take_paste_request())
 }
 
+/// Whether a touch long press was recognized since the previous poll.
+pub fn long_press_feedback() -> u32 {
+    u32::from(crate::platform::take_long_press_feedback())
+}
+
 /// The selection, for the platform's copy (0 bytes for none).
 pub fn copy() -> usize {
     let text = with_app(WebApp::copy_text);
@@ -744,6 +749,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_paste_requested() -> u32 {
                 h::paste_requested()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_long_press_feedback() -> u32 {
+                h::long_press_feedback()
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_copy() -> usize {

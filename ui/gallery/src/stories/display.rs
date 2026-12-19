@@ -315,8 +315,8 @@ fn live_announcer<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .child(Button::new(Announcement::ClearPolite).outline().on_click(move |cx| announcements.clear(cx, LivePriority::Polite)))
         .child(Button::new(Announcement::ClearAssertive).outline().on_click(move |cx| announcements.clear(cx, LivePriority::Assertive)))
-        .child(announcements.region(LivePriority::Polite, Announcement::Polite))
-        .child(announcements.region(LivePriority::Assertive, Announcement::Assertive))
+        .child(announcements.visible_region(LivePriority::Polite, Announcement::Polite))
+        .child(announcements.visible_region(LivePriority::Assertive, Announcement::Assertive))
         .into();
     let code = cx.derive(|_| String::from(concat!(
         "let announcements = LiveAnnouncer::new(cx);\n",
@@ -325,7 +325,7 @@ fn live_announcer<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         "        announcements.announce(cx, LivePriority::Polite, \"Draft saved\")))\n",
         "    .child(Button::new(\"Clear\").on_click(move |cx|\n",
         "        announcements.clear(cx, LivePriority::Polite)))\n",
-        "    .child(announcements.region(LivePriority::Polite, \"Polite announcements\"))",
+        "    .child(announcements.visible_region(LivePriority::Polite, \"Polite announcements\"))",
     )));
     Parts { canvas, code, controls: alloc::vec![] }
 }

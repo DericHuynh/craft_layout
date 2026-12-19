@@ -542,7 +542,11 @@ pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) {
     let mut root = div().part(crate::name::Part::Toaster).node_ref(toasts.region)
         .role(Role::Region).aria_label(toasts.label.clone()).focusable().tab_stop(|_| false)
         .aria_top_layer()
-        .z_order(100).w(crate::style::px(356.0)).gap_2()
+        .z_order(100).gap_2().style_with(|cx, style| {
+            crate::rx::env::track(cx, crate::rx::env::Env::Window);
+            let available = (crate::graph::window_size().x - 32.0).max(0.0);
+            style.w(crate::style::px(available.min(356.0)))
+        })
         .on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over)
         .on(crate::rx::FocusWithin, move |cx, &within| {
             cx[toasts.focused] = within;

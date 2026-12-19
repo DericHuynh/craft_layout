@@ -1811,6 +1811,9 @@ mod landmarks {
     fn landmarks_from_the_app() {
         play(Story::Landmarks, vec![
             s("click:Next landmark", "The app moves on from its button, before the landmarks: the first").check(C::focused("@Site")),
+            s("click:Next landmark", "The next press advances from the navigation").check(C::focused("@Content")),
+            s("click:Next landmark", "Advance into the nested details landmark").check(C::focused("@Details")),
+            s("click:Next landmark", "Wrap around within the example").check(C::focused("@Site")),
             s("click:Previous landmark", "Back from its button: round to the last").check(C::focused("@Details")),
             s("click:Main landmark", "To the main landmark").check(C::focused("@Content")),
         ]);

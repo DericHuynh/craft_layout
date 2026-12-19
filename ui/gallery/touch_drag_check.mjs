@@ -36,14 +36,21 @@ try {
       canvas.dispatchEvent(event);
       return { prevented: event.defaultPrevented, data: Array.from(transfer.types) };
     };
+    const browserHoldWasCanceled = () => {
+      const event = new Event('touchstart', { cancelable: true, bubbles: true });
+      canvas.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
 
     touch('pointerdown', 12);
     const regularDraggable = canvas.draggable;
+    const regularHoldCanceled = browserHoldWasCanceled();
     const regular = native();
     touch('pointerup', 12);
 
     touch('pointerdown', 0.33);
     const ready = canvas.draggable;
+    const assistiveHoldCanceled = browserHoldWasCanceled();
     const assistive = native();
     const repeat = native();
     touch('pointerup', 0.33);
@@ -52,7 +59,7 @@ try {
     touch('pointerdown', 0.33);
     touch('pointercancel', 0.33);
     const canceled = native();
-    return { input, regularDraggable, regular, ready, assistive, repeat, restored, canceled, afterCancel: canvas.draggable };
+    return { input, regularDraggable, regularHoldCanceled, regular, ready, assistiveHoldCanceled, assistive, repeat, restored, canceled, afterCancel: canvas.draggable };
   }, `data:text/javascript;base64,${source.toString('base64')}`);
   assert.deepEqual(result, {
     input: [
@@ -62,8 +69,10 @@ try {
       ['assistive', 0], ['touch', 3],
     ],
     regularDraggable: false,
+    regularHoldCanceled: true,
     regular: { prevented: true, data: [] },
     ready: true,
+    assistiveHoldCanceled: false,
     assistive: { prevented: true, data: [] },
     repeat: { prevented: true, data: [] },
     restored: true,

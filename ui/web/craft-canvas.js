@@ -381,6 +381,11 @@ export async function run(canvas, source, options = {}) {
   // takes the touch away (a pointercancel mid-pan, which would stop it
   // without its fling).
   canvas.style.touchAction = 'none';
+  // Cancel the browser's touch-and-hold gesture before its own deadline.
+  // Preserve the native gesture that confirms an assistive drag.
+  canvas.addEventListener('touchstart', (e) => {
+    if (!assistiveTouch) e.preventDefault();
+  }, { passive: false });
   // A native drag started during a touch would cancel the app's press or
   // long-press selection. Mouse and assistive-technology events retain
   // their normal browser behavior.
@@ -404,7 +409,8 @@ export async function run(canvas, source, options = {}) {
   });
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
-    canvas.focus();
+    if (!a11y?.contains(document.activeElement)) canvas.focus({ preventScroll: true });
+    a11yPending = true;
     if (touch(e)) {
       if (e.isPrimary) {
         primaryTouchDown = true;
@@ -424,6 +430,7 @@ export async function run(canvas, source, options = {}) {
     k.craft_pointer(1, ...point(e), button(e), modifiers(e));
   });
   canvas.addEventListener('pointerup', (e) => {
+    a11yPending = true;
     if (touch(e)) {
       if (e.isPrimary) {
         primaryTouchDown = false;
@@ -454,6 +461,7 @@ export async function run(canvas, source, options = {}) {
     k.craft_wheel(...point(e), e.deltaX * scale, e.deltaY * scale, modifiers(e));
   }, { passive: false });
   canvas.addEventListener('keydown', (e) => {
+    a11yPending = true;
     // A key the input method is handling (confirming a word with Enter,
     // moving within its candidates) is the input method's.
     if (e.isComposing || e.keyCode === 229) {
@@ -484,6 +492,7 @@ export async function run(canvas, source, options = {}) {
 
   // The accessibility mirror: an invisible layer over the canvas.
   let a11y = null;
+  let a11yPending = false;
   if (k.craft_a11y_update) {
     a11y = document.createElement('div');
     a11y.setAttribute('aria-label', options.label || 'Application');
@@ -525,7 +534,11 @@ export async function run(canvas, source, options = {}) {
       a11y.style.left = `${r.left - host.left}px`;
       a11y.style.top = `${r.top - host.top}px`;
     }
-    applyAccessibility(a11y, update, (id, action) => { k.craft_a11y_action(id, action); openRequested(); }, canvas, options.testIdAttribute ?? 'data-testid');
+    applyAccessibility(a11y, update, (id, action) => {
+      k.craft_a11y_action(id, action);
+      a11yPending = true;
+      openRequested();
+    }, canvas, options.testIdAttribute ?? 'data-testid');
     work({ t, a11y: performance.now() - t, app, nodes: update.nodes.length });
   };
   // What the host did besides drawing, for benchmarks: when, how long the
@@ -1127,11 +1140,13 @@ export async function run(canvas, source, options = {}) {
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
     collectFlashes(now);
     drawFlashes(now);
-    if (drew) {
-      syncEditing();
+    if (k.craft_long_press_feedback?.()) navigator.vibrate?.(10);
+    if (drew) syncEditing();
+    if (drew || a11yPending) {
+      a11yPending = false;
       syncA11y();
-      if (ime) ime.place();
     }
+    if (drew && ime) ime.place();
     return drew;
   };
   // Pixel capture, for checking the renderers against each other: the next
@@ -1307,7 +1322,10 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     else attr(el, 'aria-label', label || undefined);
     attr(el, 'aria-description', node.describedBy == null ? node.description : undefined);
     const tabIndex = node.focusable && !node.skipTab ? 0 : -1;
-    if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
+    // A div's tabIndex property defaults to -1 even when it cannot take
+    // programmatic focus. A landmark reached by a command needs the attribute.
+    attr(el, 'tabindex', node.focusable || node.focused || ['A', 'BUTTON', 'INPUT'].includes(el.tagName) ? String(tabIndex) : undefined);
+    el._craftEditsText = node.role === 'textbox' || node.role === 'searchbox' || editableCombo || node.editableText;
     if (el.style.width !== `${node.w}px`) el.style.width = `${node.w}px`;
     if (el.style.height !== `${node.h}px`) el.style.height = `${node.h}px`;
     el._craftRel = [node.x, node.y];
@@ -1354,12 +1372,11 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   }
   if (update.focus != null) {
     const el = byId.get(update.focus);
-    const node = update.nodes.find((n) => n.id === update.focus);
-    if (el && node && (node.role === 'textbox' || node.role === 'searchbox' || node.role === 'combobox' && node.autocomplete != null || node.editableText) && canvas) {
+    if (el && el._craftEditsText && canvas) {
       if (!el.id) el.id = prefix + update.focus;
       canvas.setAttribute('aria-activedescendant', el.id);
       if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });
-    } else if (el && node) {
+    } else if (el) {
       if (canvas) canvas.removeAttribute('aria-activedescendant');
       if (appHasFocus && document.activeElement !== el) {
         el._craftFocusing = true;

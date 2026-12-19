@@ -824,6 +824,7 @@ mod live_announcer {
                     .check(C::aria("log \"Polite announcements\"")),
                 s("click:@Announce both messages", "Add one message to each log")
                     .check(C::announced("Connection lost")).check(C::announced("Draft saved"))
+                    .check(C::shows("Connection lost")).check(C::shows("Draft saved"))
                     .check(C::aria_tree("- log \"Assertive announcements\":\n  - /children: equal\n  - text: Connection lost"))
                     .check(C::aria_tree("- log \"Polite announcements\":\n  - /children: equal\n  - text: Draft saved")),
                 s(clear, "Clear one priority")

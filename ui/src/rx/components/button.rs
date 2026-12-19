@@ -240,7 +240,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             // focus (React Aria's `isPending`).
             if loading.0.is_some() { root = root.state(State::Busy, move |cx| loading.holds(cx)); }
             if let Some((threshold, f)) = long_press {
-                root = root.on_long_press(threshold, move |cx| if !off(cx) { f(cx) });
+                root = root.on_long_press_when(threshold, move |cx, _| !off(cx), move |cx| f(cx));
                 if let Some(text) = long_press_description {
                     root = root.aria_description_with(move |cx| if off(cx) { crate::rx::Text::default() } else { text.clone() });
                 }

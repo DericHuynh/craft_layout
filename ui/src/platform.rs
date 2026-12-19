@@ -39,6 +39,8 @@ pub trait Platform: 'static {
     /// Read the system clipboard and paste its text into the focused field
     /// (`Input::Paste`), when the host can: a text field's touch bar asks.
     fn request_paste(&self) {}
+    /// Give tactile feedback when a touch long press is accepted.
+    fn long_press_feedback(&self) {}
     /// Do `op` to the window the app is handling an event for: its own
     /// title bar's buttons and dragging ([`TitleBar`](crate::rx::components::TitleBar)).
     fn window(&self, op: WindowOp) {
@@ -96,6 +98,7 @@ pub struct Requests {
     clipboard: RefCell<Vec<String>>,
     window: RefCell<Vec<WindowOp>>,
     paste: core::cell::Cell<bool>,
+    long_press: core::cell::Cell<bool>,
 }
 
 impl Platform for Requests {
@@ -111,6 +114,20 @@ impl Platform for Requests {
     fn request_paste(&self) {
         self.paste.set(true);
     }
+    fn long_press_feedback(&self) {
+        self.long_press.set(true);
+    }
+}
+
+pub(crate) fn long_press_feedback() {
+    platform().long_press_feedback();
+}
+
+pub(crate) fn take_long_press_feedback() -> bool {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => queue.long_press.replace(false),
+        _ => false,
+    })
 }
 
 /// Do `op` to the window, through the host.

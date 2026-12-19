@@ -13,6 +13,7 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::graph::{self, El, Graph};
+use crate::view::ElementRef;
 
 /// The interaction in use when a focus scope closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,10 +86,20 @@ impl Return {
 /// at the ends: what F6 and Shift+F6 do, for an app's own command.
 /// Whether there was one to move to.
 pub fn landmark(forward: bool) -> bool {
+    step_landmark(None, forward)
+}
+
+/// Moves between landmarks inside `scope` in reading order, wrapping
+/// at its ends. Focus outside the scope starts at the first or last one.
+pub fn landmark_within(scope: ElementRef, forward: bool) -> bool {
+    step_landmark(Some(scope.0), forward)
+}
+
+fn step_landmark(scope: Option<El>, forward: bool) -> bool {
     let to = graph::with(|graph| {
-        let landmarks = graph.landmarks();
+        let landmarks = scoped_landmarks(graph, scope);
         if landmarks.is_empty() { return None; }
-        let focused = graph.focus.focused;
+        let focused = graph.focus.focused.filter(|&el| scope.is_none_or(|scope| graph.scope_contains(scope, el)));
         let path = focused.map(|el| graph.path(el)).unwrap_or_default();
         // The innermost landmark focus is in.
         let here = path.iter().find_map(|el| landmarks.iter().position(|l| l == el));
@@ -119,8 +130,23 @@ pub fn landmark(forward: bool) -> bool {
 /// Moves focus to the main landmark (`Role::Main`): Alt+F6. Whether
 /// there is one.
 pub fn main_landmark() -> bool {
+    focus_main_landmark(None)
+}
+
+/// Moves to the first main landmark inside `scope`, if it has one.
+pub fn main_landmark_within(scope: ElementRef) -> bool {
+    focus_main_landmark(Some(scope.0))
+}
+
+fn scoped_landmarks(graph: &Graph<'_>, scope: Option<El>) -> alloc::vec::Vec<El> {
+    let mut landmarks = graph.landmarks();
+    if let Some(scope) = scope { landmarks.retain(|&el| graph.scope_contains(scope, el)); }
+    landmarks
+}
+
+fn focus_main_landmark(scope: Option<El>) -> bool {
     let to = graph::with(|graph| {
-        let main = graph.landmarks().into_iter().find(|&el| graph.data(el).and_then(|d| d.extra()).and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.role == Some(crate::a11y::Role::Main)))?;
+        let main = scoped_landmarks(graph, scope).into_iter().find(|&el| graph.data(el).and_then(|d| d.extra()).and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.role == Some(crate::a11y::Role::Main)))?;
         Some(entry(graph, main))
     }).flatten();
     focus_landmark(to)

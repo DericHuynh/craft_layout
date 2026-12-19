@@ -11,6 +11,7 @@ class El {
   removeAttribute(k) { writes++; delete this.attrs[k]; }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   hasAttribute(k) { return k in this.attrs; }
+  get tabIndex() { return this.hasAttribute('tabindex') ? Number(this.getAttribute('tabindex')) : ['A','BUTTON','INPUT'].includes(this.tagName) ? 0 : -1; }
   get firstChild() { return this.children[0] ?? null; }
   get nextSibling() { const s = this.parentElement?.children ?? []; return s[s.indexOf(this) + 1] ?? null; }
   insertBefore(c, ref) {
@@ -25,7 +26,11 @@ class El {
   appendChild(c) { writes++; if (c.parentElement) c.parentElement.children = c.parentElement.children.filter((x) => x !== c); c.parentElement = this; this.children.push(c); return c; }
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); this.parentElement = null; }
   contains(x) { for (let e = x; e; e = e.parentElement) if (e === this) return true; return false; }
-  focus() { globalThis.document.activeElement = this; for (const f of this.listeners.focus || []) f({}); }
+  focus() {
+    if (this.tabIndex < 0 && !this.hasAttribute('tabindex')) return;
+    globalThis.document.activeElement = this;
+    for (const f of this.listeners.focus || []) f({});
+  }
   fire(t, fields = {}) { for (const f of this.listeners[t] || []) f({ ...fields, preventDefault() {}, stopPropagation() {} }); }
 }
 // DOM writes, to check that a sync that changes nothing writes nothing.
@@ -118,6 +123,20 @@ const writesBefore = writes;
 applyAccessibility(layer, { nodes: [], removed: [], focus: saveId }, () => {});
 applyAccessibility(layer, { nodes: [{ ...entry(saveId), focused: true }], removed: [], focus: saveId }, () => {});
 if (writes !== writesBefore) fail(`an unchanged tree wrote to the DOM ${writes - writesBefore} times`);
+// The browser's default tabIndex for a div is -1, but it cannot take focus
+// without the attribute. Landmarks reached by F6 stay outside tab order.
+const landmarkLayer = new El('div');
+const main = { id: 999, role: 'main', name: 'Content', x: 0, y: 0, w: 100, h: 60, children: [] };
+document.activeElement = null;
+applyAccessibility(landmarkLayer, { nodes: [{ id: 0, children: [999] }, main], removed: [], focus: null }, () => {});
+const landmark = landmarkLayer._craft.get(999);
+if (landmark.hasAttribute('tabindex')) fail('an unfocused landmark joined the tab order');
+applyAccessibility(landmarkLayer, { nodes: [{ ...main, focused: true }], removed: [], focus: 999 }, () => {});
+if (landmark.getAttribute('tabindex') !== '-1' || document.activeElement !== landmark) fail('the landmark did not take programmatic focus');
+document.activeElement = null;
+applyAccessibility(landmarkLayer, { nodes: [], removed: [], focus: 999 }, () => {});
+if (document.activeElement !== landmark) fail('the retained landmark did not take browser focus');
+document.activeElement = save;
 // The tree order holds after a sync.
 const order = [];
 const walkOrder = (e) => { for (const c of e.children) { order.push(c); walkOrder(c); } };

@@ -1215,6 +1215,7 @@ impl<'b> Element<'b> {
                 held.set(None);
                 if !accepts(cx, touch) { return; }
                 crate::events::press_dragged();
+                if touch { crate::platform::long_press_feedback(); }
                 f(cx);
             });
         })
