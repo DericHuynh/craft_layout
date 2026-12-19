@@ -816,6 +816,64 @@ mod toggle_group {
     }
 }
 
+mod drop_zone {
+    use super::*;
+
+    #[test]
+    fn the_drop_zone_has_a_named_focus_target_and_preserves_child_focus() {
+        play(Story::DropZone, vec![
+            see("The visible label names a visually hidden control")
+                .check(C::aria("button \"Drop notes here\"")).check(C::drawn("@Drop notes here", false))
+                .check(C::labelled_by("Drop notes here", "text", "Drop notes here")),
+            s("click:@Drag this note", "Focus the preceding item").check(C::focused("@Drag this note")),
+            s("key:Tab", "The zone is a Tab stop with a keyboard focus ring").check(C::focused("@Drop notes here"))
+                .check(C::ring("@Drop notes here", true)),
+            s("key:Tab", "Focus can go to the control inside the zone").check(C::focused("@Use sample")).check(C::ring("@Drop notes here", false)),
+            s("click:Drop notes here", "Clicking the label focuses the zone's hidden control").check(C::focused("@Drop notes here"))
+                .check(C::ring("@Drop notes here", false)),
+            s("click:@Use sample", "Clicking an interactive child gives focus to that child").check(C::focused("@Use sample")),
+            s("click:#Arg::Label", "Supply a custom accessible name").check(C::aria("button \"Import notes\""))
+                .check(C::no_aria("button \"Drop notes here\"")).check(C::shows("Drop notes here")),
+        ]);
+    }
+
+    #[test]
+    fn a_drop_zone_accepts_a_keyboard_drag_and_is_skipped_when_disabled() {
+        play(Story::DropZone, vec![
+            s("click:@Drag this note", "Focus the draggable note"),
+            s("key:Enter", "Start dragging and focus the accepting drop zone").check(C::focused("@Drop notes here")),
+            s("key:Enter", "Commit the drop").check(C::text("#Ids::Value", "Drag this note"))
+                .check(C::text("#Ids::Count", "Moved")).check(C::text("#Ids::Inner", "Moved")),
+            s("click:#Arg::Disabled", "Disable the drop zone").check(C::aria("button \"Drop notes here\" [disabled]")),
+            s("click:@Drag this note", "Start again from the source"),
+            s("key:Enter", "The disabled zone does not receive the keyboard drag").check(C::focused("@Drag this note")),
+            s("key:Tab", "The disabled zone is skipped when finding a target").check(C::focused("@Drag this note")),
+            s("key:Escape", "Cancel the drag").check(C::text("#Ids::Inner", "Canceled")),
+        ]);
+    }
+
+    #[test]
+    fn a_drop_zone_accepts_files_and_focused_paste_until_disabled() {
+        play(Story::DropZone, vec![
+            s("drop-on:/tmp/note.txt -> #Ids::DropTarget", "A file drop delivers its path").check(C::text("#Ids::Value", "/tmp/note.txt")),
+            s("click:@Other control", "Focus elsewhere"),
+            s("paste:Outside", "Pasting outside the zone leaves its value alone").check(C::text("#Ids::Value", "/tmp/note.txt")),
+            s("click:Drop notes here", "Focus the zone by clicking its label").check(C::focused("@Drop notes here")),
+            s("paste:Pasted note", "The focused zone accepts paste as a copy").check(C::text("#Ids::Value", "Pasted note"))
+                .check(C::text("#Ids::Count", "Copied")),
+            s("click:#Arg::Disabled", "Disable the zone"),
+            s("drop-on:/tmp/ignored.txt -> #Ids::DropTarget", "A disabled zone declines a file drop").check(C::text("#Ids::Value", "Pasted note")),
+            s("drag:@Drag this note -> #Ids::DropTarget", "A pointer drag stays canceled while the target is disabled")
+                .check(C::text("#Ids::Value", "Pasted note")).check(C::text("#Ids::Inner", "Canceled")),
+            s("click:Drop notes here", "The disabled drop control cannot take focus").check(C::unfocused("@Drop notes here")),
+            s("paste:Unavailable", "A disabled zone does not accept paste").check(C::text("#Ids::Value", "Pasted note")),
+            s("click:#Arg::Disabled", "Enable the zone again"),
+            s("click:Drop notes here", "Restore focus to the zone"),
+            s("paste:Enabled again", "Pasting works after re-enabling the zone").check(C::text("#Ids::Value", "Enabled again")),
+        ]);
+    }
+}
+
 mod clipboard {
     use super::*;
 

@@ -421,6 +421,52 @@ fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), bool_arg(cut, Arg::Cut), bool_arg(paste, Arg::PasteText)] }
 }
 
+pub(super) const DROP_ZONE: Spec = Spec {
+    group: Group::Actions, title: M::DropZoneStory, name: "Drop zone", key: "drop zone keyboard drag paste file", icon: IconName::File, about: M::DropZoneAbout,
+    parts: drop_zone,
+};
+
+fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::rx::collection::{DropOperation, Mode};
+    let (disabled, named) = (cx.input(false), cx.input(false));
+    let received = cx.input(None::<String>);
+    let operation = cx.input(None::<DropOperation>);
+    let ended = cx.input(None::<DropOperation>);
+    let canvas = rx::column().items_start().gap_3()
+        .child(Listbox::labeled(|_, _: &u8| M::DropNote).label(M::DropSource).items([0]).mode(Mode::None)
+            .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true).on_drag_end(move |cx, event| cx[ended] = Some(event.operation))))
+        .child(dynamic(move |cx| cx[named], move |_, named| {
+            let zone = DropZone::new(M::DropNotesHere).id(Ids::DropTarget).disabled(move |cx| cx[disabled])
+                .child(Button::new(M::DropUseSample).outline().on_click(move |cx| cx[received] = Some(craft_ui::strings::text(&M::DropNote))))
+                .on_drop(move |cx, drop| {
+                    let data = if drop.items.texts.is_empty() { &drop.items.files } else { &drop.items.texts };
+                    cx[received] = Some(data.join(", "));
+                    cx[operation] = Some(drop.operation);
+                });
+            let zone = if named { zone.accessibility_label(M::DropImport) } else { zone };
+            zone.into()
+        }))
+        .child(Button::new(M::ClipboardOther).outline())
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].as_ref().map(|value| rx::Text::data(value.clone())).unwrap_or_else(|| M::DropNothing.into()))))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| match cx[operation] {
+            Some(DropOperation::Copy) => M::DropCopied,
+            Some(DropOperation::Move) => M::DropMoved,
+            _ => M::DropNothing,
+        })))
+        .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| match cx[ended] {
+            Some(DropOperation::Move) => M::DropMoved,
+            Some(DropOperation::Cancel) => M::DropCanceled,
+            _ => M::DropNothing,
+        })))
+        .into();
+    let code = cx.derive(move |cx| {
+        let named = if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" };
+        let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
+        format!("DropZone::new(\"Drop notes here\"){named}{disabled}\n    .on_drop(|cx, event| cx[received] = event.items.texts.join(\", \"))")
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), bool_arg(named, Arg::Label)] }
+}
+
 pub(super) const TOGGLE: Spec = Spec {
     group: Group::Actions, title: M::ToggleStory, name: "Toggle", key: "toggle pressed button", icon: IconName::Bold, about: M::ToggleAbout,
     parts: toggle,

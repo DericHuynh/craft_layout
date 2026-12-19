@@ -133,26 +133,26 @@ dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > sho
 dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should add descriptions to each item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should show insertion indicators	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should hide items that do not accept the drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/DropZone.test.js::DropZone > should render a dropzone	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
+rac/DropZone.test.js::DropZone > should render a dropzone	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
 rac/DropZone.test.js::DropZone > should render a dropzone with custom class	n/a	class names, DOM props, slots and render functions
 rac/DropZone.test.js::DropZone > should support DOM props	n/a	class names, DOM props, slots and render functions
 rac/DropZone.test.js::DropZone > should support slot	n/a	class names, DOM props, slots and render functions
 rac/DropZone.test.js::DropZone > should support custom render function	n/a	class names, DOM props, slots and render functions
 rac/DropZone.test.js::DropZone > should support hover	n/a	hover render-state data attribute
-rac/DropZone.test.js::DropZone > should support focus ring	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > should apply correct default aria-labelledby	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > should allow custom aria-label	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
+rac/DropZone.test.js::DropZone > should support focus ring	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > should apply correct default aria-labelledby	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > should allow custom aria-label	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
 rac/DropZone.test.js::DropZone > should support render props	n/a	render props, children, refs and data attributes
 rac/DropZone.test.js::DropZone > should render FileTrigger as a child	n/a	render props, children, refs and data attributes
 rac/DropZone.test.js::DropZone > should attach a ref to the dropzone if provided as a prop	n/a	render props, children, refs and data attributes
 rac/DropZone.test.js::DropZone > drag and drop > via mouse > should support data attribute drop-target	n/a	render props, children, refs and data attributes
-rac/DropZone.test.js::DropZone > drag and drop > via mouse > should not trigger drag events if disabled	gap	untested: a disabled drop zone takes no drop
-rac/DropZone.test.js::DropZone > drag and drop > via mouse > should focus the dropzone visually hidden button if click happens on a non-focusable element	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > drag and drop > via mouse > when a focusable element in the drop zone is clicked, it should receive focus	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > drag and drop > via keyboard > should allow drag and drop	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > drag and drop > via keyboard > should not allow drag and drop if disabled	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > useClipboard > should be able to paste items into the dropzone	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
-rac/DropZone.test.js::DropZone > useClipboard > should not allow paste into the dropzone if disabled	gap	missing: a drop zone reachable by keyboard and screen reader (a named, focusable target that accepts keyboard drops and paste)
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > should not trigger drag events if disabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > should focus the dropzone visually hidden button if click happens on a non-focusable element	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > when a focusable element in the drop zone is clicked, it should receive focus	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > drag and drop > via keyboard > should allow drag and drop	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_a_keyboard_drag_and_is_skipped_when_disabled
+rac/DropZone.test.js::DropZone > drag and drop > via keyboard > should not allow drag and drop if disabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_a_keyboard_drag_and_is_skipped_when_disabled
+rac/DropZone.test.js::DropZone > useClipboard > should be able to paste items into the dropzone	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
+rac/DropZone.test.js::DropZone > useClipboard > should not allow paste into the dropzone if disabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
 rac/FileTrigger.test.js::FileTrigger > should render a FileTrigger with Link	n/a	native file input (the platform file picker)
 rac/FileTrigger.test.js::FileTrigger > should render a FileTrigger with Button	n/a	native file input (the platform file picker)
 rac/FileTrigger.test.js::FileTrigger > should upload a file with Button	n/a	native file input (the platform file picker)

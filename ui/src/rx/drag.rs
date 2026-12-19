@@ -137,6 +137,8 @@ pub struct DragAndDrop<'b, K: 'static> {
     pub(crate) accepts_keys: bool,
     pub(crate) accepts_text: bool,
     pub(crate) accepts_files: bool,
+    pub(crate) root_droppable: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    pub(crate) root_name: Option<Text>,
     pub(crate) item_droppable: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     pub(crate) on_reorder: Handler<'b, Reorder<K>>,
     pub(crate) on_insert: Handler<'b, Insert<K>>,
@@ -162,6 +164,8 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
             accepts_keys: true,
             accepts_text: false,
             accepts_files: false,
+            root_droppable: None,
+            root_name: None,
             item_droppable: None,
             on_reorder: None,
             on_insert: None,
@@ -540,7 +544,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             false
         };
         match t {
-            DropTarget::Root => c.on_root_drop.is_some(),
+            DropTarget::Root => c.on_root_drop.is_some() && c.root_droppable.as_ref().is_none_or(|can_drop| can_drop(cx)),
             DropTarget::Item(k, DropPosition::On) => {
                 if dragged(k) || inside_dragged(k) || (self.w.disabled)(cx, k) { return false; }
                 if c.item_droppable.as_ref().is_some_and(|f| !f(cx, k)) { return false; }
@@ -579,7 +583,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     fn label(&self, cx: &Ctx<'b>, t: &DropTarget<K>) -> String {
         let text = |k: &K| (self.w.text)(cx, k);
         let message = match self.with_flow(cx, |flow| dnd::label(flow, t)) {
-            DropLabel::Root => KitMessage::DropOnCollection,
+            DropLabel::Root => self.cfg.root_name.as_ref().map_or(KitMessage::DropOnCollection, |name| KitMessage::DropOn(name.words())),
             DropLabel::On(k) => KitMessage::DropOn(text(&k)),
             DropLabel::Before(k) => KitMessage::InsertBefore(text(&k)),
             DropLabel::Between(a, b) => KitMessage::InsertBetween(text(&a), text(&b)),
@@ -612,6 +616,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             self.say(cx, KitMessage::DragStarted);
             SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); });
             self.arrive(cx, None);
+            if cx[self.target].is_none() { self.next_zone(true); }
         } else {
             cx[self.preview] = Some(shown);
         }
@@ -650,6 +655,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// Runs the drop on the current target; what it did.
     fn perform(&'b self, cx: &mut Ui<'b>, items: DropItems<K>, inc: &Incoming<K>, modifiers: Modifiers, ops: Operations) -> DropOperation {
         let Some(t) = cx[self.target].clone() else { return DropOperation::Cancel };
+        if !self.with_flow(cx, |flow| self.valid(cx, flow, inc, &t)) { return DropOperation::Cancel; }
         let preferred = self.cfg.preferred.or(inc.internal.then_some(DropOperation::Move).filter(|op| ops.allows(*op)));
         let operation = dnd::choose_operation(ops, modifiers, self.w.mac, preferred);
         if operation == DropOperation::Cancel { return operation; }
@@ -779,6 +785,23 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         send_all(Call::End);
     }
 
+    fn next_zone(&self, forward: bool) {
+        let order = zones_in_order();
+        let Some(i) = order.iter().position(|&id| id == self.id) else { return };
+        let n = order.len();
+        for step in 1..n {
+            let next = order[if forward { (i + step) % n } else { (i + n - step) % n }];
+            send(next, Call::Arrive { from: self.id, forward });
+        }
+    }
+
+    /// The single target's accessible control also activates a keyboard drop.
+    pub(crate) fn activate_root(&'b self, cx: &Ctx<'b>) {
+        if cx[self.keyboard] && cx[self.target] == Some(DropTarget::Root) { self.finish(true); }
+    }
+
+    pub(crate) fn root_targeted(&self, cx: &Ctx<'b>) -> bool { self.which.is(cx, &Some(DropTarget::Root)) }
+
     /// The pointer pressed a row.
     fn pointer_down(&'b self, cx: &mut Ui<'b>, key: K, at: (f32, f32)) {
         if !self.draggable(cx, &key) || dragging() { return; }
@@ -856,15 +879,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                         self.finish(true);
                     }
                     DropKey::Cancel => self.finish(false),
-                    DropKey::Leave { forward } => {
-                        let order = zones_in_order();
-                        let Some(i) = order.iter().position(|&id| id == self.id) else { return true };
-                        let n = order.len();
-                        for step in 1..n {
-                            let next = order[if forward { (i + step) % n } else { (i + n - step) % n }];
-                            send(next, Call::Arrive { from: self.id, forward });
-                        }
-                    }
+                    DropKey::Leave { forward } => self.next_zone(forward),
                     DropKey::Ignore => {}
                 }
                 true
@@ -885,6 +900,21 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// desktop, shows the root's drop indicator, the drag preview and the
     /// announcements.
     pub(crate) fn wrap(&'b self, el: Element<'b>) -> Element<'b> {
+        self.attach(el, None)
+    }
+
+    /// Uses a permanent accessible control for the root drop target.
+    pub(crate) fn wrap_focus(&'b self, cx: &mut Ui<'b>, el: Element<'b>, control: Input<'b, Option<ElementRef>>) -> Element<'b> {
+        cx.effect(move |cx| {
+            if cx[self.keyboard] && self.root_targeted(cx) { cx[control] } else { None }
+        }, move |_, target| if let Some(target) = target { target.focus(); });
+        if let Some(can_drop) = &self.cfg.root_droppable {
+            cx.effect(move |cx| !can_drop(cx) && self.root_targeted(cx), move |_, disabled| if disabled { self.finish(false); });
+        }
+        self.attach(el, Some(control))
+    }
+
+    fn attach(&'b self, el: Element<'b>, control: Option<Input<'b, Option<ElementRef>>>) -> Element<'b> {
         let zone = self;
         let mut el = el.node_ref(self.root);
         el = el.on(crate::rx::Dropped, move |cx, e| {
@@ -898,7 +928,6 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             zone.perform(cx, DropItems { keys: keys.unwrap_or_default(), texts, files }, &inc, Modifiers::default(), Operations::ALL);
             cx[zone.target] = None;
         });
-        let root_indicator = crate::rx::show(move |cx| zone.which.is(cx, &Some(DropTarget::Root))).then(move |row| zone.indicator(row.cx, DropTarget::Root));
         let live = {
             use crate::view::arrange::{ItemBuilder, OverlayItem};
             let mut d = div().live().w(crate::style::px(1.0)).h(crate::style::px(1.0)).overflow_hidden().pointer_events_none()
@@ -913,7 +942,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 .bg(crate::theme::colors().popover).text_color(crate::theme::colors().popover_foreground)
                 .child(crate::rx::text(move |cx| Text::data(cx[item].clone()))))
         });
-        el.child(root_indicator).child(live).child(preview)
+        if control.is_none() {
+            el = el.child(crate::rx::show(move |cx| zone.root_targeted(cx)).then(move |row| zone.indicator(row.cx, DropTarget::Root)));
+        }
+        el.child(live).child(preview)
     }
 
     /// The indicator of target `t`: a line between rows, or a ring around

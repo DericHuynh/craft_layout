@@ -37,6 +37,12 @@ craft_ui::rx::button().child(craft_ui::rx::label(t("Clipboard item")))
         .on_cut(move |cx| cx[value] = String::new())
         .on_paste(move |cx, text| cx[value] = String::from(text)))
 
+// DropZone
+let received = cx.input(String::new());
+column()
+    .child(DropZone::new(t("Drop notes here")).on_drop(move |cx, drop| cx[received] = drop.items.texts.join(", ")))
+    .child(text(move |cx| Text::data(cx[received].clone())))
+
 // Switch
 Switch::new(cx.input(true)).accessibility_label(t("Notifications"))
 

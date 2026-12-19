@@ -41,7 +41,7 @@ macro_rules! stories {
 }
 
 stories! {
-    Button => actions::BUTTON, Shortcuts => actions::SHORTCUTS, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE, Clipboard => actions::CLIPBOARD,
+    Button => actions::BUTTON, Shortcuts => actions::SHORTCUTS, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE, Clipboard => actions::CLIPBOARD, DropZone => actions::DROP_ZONE,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Form => inputs::FORM, Calendar => inputs::CALENDAR,
     SearchField => inputs::SEARCH_FIELD, TokenField => inputs::TOKEN_FIELD, Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, GridList => inputs::GRID_LIST, CodeEditor => inputs::CODE_EDITOR,
@@ -313,6 +313,17 @@ pub enum StoryMsg {
     #[text("Clipboard item")] ClipboardItem,
     #[text("Other control")] ClipboardOther,
     #[text("Cuts: {0}")] ClipboardCuts(usize),
+    #[text("Drop zone")] DropZoneStory,
+    #[text("Drop files or text by pointer or keyboard, or paste text into the focused target.")] DropZoneAbout,
+    #[text("Notes")] DropSource,
+    #[text("Drag this note")] DropNote,
+    #[text("Drop notes here")] DropNotesHere,
+    #[text("Import notes")] DropImport,
+    #[text("Use sample")] DropUseSample,
+    #[text("Nothing dropped")] DropNothing,
+    #[text("Copied")] DropCopied,
+    #[text("Moved")] DropMoved,
+    #[text("Canceled")] DropCanceled,
     #[text("copy enabled")] ArgCopyText,
     #[text("paste enabled")] ArgPasteText,
     #[text("Actions that open from a button: icons, and a destructive one set apart in red.")] MenuAbout,
@@ -915,7 +926,7 @@ struct Spec {
 /// `Value`, what it reports; `Count`, a second thing it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Arguments, Width, CodeBlock, Subject, ControlsTab, CodeTab, SourceTab, Value, Count, Control, Group, Scroller, Beside, Inner, Heading }
+pub enum Ids { Stage, Panel, Arguments, Width, CodeBlock, Subject, ControlsTab, CodeTab, SourceTab, Value, Count, Control, Group, Scroller, Beside, Inner, Heading, DropTarget }
 
 impl Names<kind::Id> for Ids {}
 
