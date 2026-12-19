@@ -325,6 +325,7 @@ pub struct Toasts<'b> {
     leaving: Input<'b, Vec<u64>>,
     /// How many show at once.
     limit: usize,
+    newest_first: bool,
 }
 
 impl<'b> Toasts<'b> {
@@ -335,6 +336,14 @@ impl<'b> Toasts<'b> {
     /// Create a notification queue with the given visible capacity and landmark name.
     /// Waiting toasts are FIFO; their timers start when they become visible.
     pub fn with_limit(cx: &mut Ui<'b>, limit: usize, label: impl Into<crate::rx::Text>) -> &'b Toasts<'b> {
+        Self::queue(cx, limit, label.into(), false)
+    }
+    /// Show newer notifications ahead of older ones. A toast that returns to
+    /// view gets a fresh timeout.
+    pub fn with_newest_first(cx: &mut Ui<'b>, limit: usize, label: impl Into<crate::rx::Text>) -> &'b Toasts<'b> {
+        Self::queue(cx, limit, label.into(), true)
+    }
+    fn queue(cx: &mut Ui<'b>, limit: usize, label: crate::rx::Text, newest_first: bool) -> &'b Toasts<'b> {
         assert!(limit > 0, "a toast queue must be able to show at least one item");
         let list = cx.input(Vec::new());
         let next = cx.input(0u64);
@@ -344,7 +353,7 @@ impl<'b> Toasts<'b> {
         let return_to = cx.node_ref();
         let pending_focus = cx.input(false);
         let leaving = cx.input(Vec::new());
-        cx.alloc(Toasts { list, next, paused, focused, region, return_to, pending_focus, label: label.into(), leaving, limit })
+        cx.alloc(Toasts { list, next, paused, focused, region, return_to, pending_focus, label, leaving, limit, newest_first })
     }
     /// Show `notification`, replacing one with the same id. Its key.
     pub fn push<'c>(&self, cx: &mut Ctx<'c>, notification: crate::components::Notification) -> u64 where 'b: 'c {
@@ -359,7 +368,20 @@ impl<'b> Toasts<'b> {
         }
         cx[self.next] += 1;
         let key = cx[self.next];
-        cx[self.list].push((key, notification));
+        if self.newest_first {
+            if cx[self.list].len() >= self.limit && let Some(region) = cx[self.region] {
+                let hidden_has_focus = crate::graph::with(|g| {
+                    let Some(focused) = g.focus.focused else { return false };
+                    g.exposed_in_order(region.0, |_, data| is_toast(data)).last()
+                        .is_some_and(|&last| g.contains(last, focused))
+                }).unwrap_or(false);
+                if hidden_has_focus {
+                    cx[self.pending_focus] = true;
+                    region.focus();
+                }
+            }
+            cx[self.list].insert(0, (key, notification));
+        } else { cx[self.list].push((key, notification)); }
         key
     }
     /// Closes the toast `key`: it fades out, then goes.
@@ -385,6 +407,10 @@ impl<'b> Toasts<'b> {
     pub fn len(&self, cx: &Ctx<'b>) -> usize { cx[self.list].len() }
     /// Whether no toast is mounted.
     pub fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.len(cx) == 0 }
+}
+
+fn is_toast(node: &crate::graph::Node) -> bool {
+    node.extra().and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.role == Some(Role::AlertDialog))
 }
 
 /// Which corner or edge of the window toasts show at.
@@ -459,7 +485,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         if cx[toasts.pending_focus] && cx[toasts.region].is_some_and(|r| r.is_focused())
             && let Some(el) = cx[row] {
             cx[toasts.pending_focus] = false;
-            el.focus_within();
+            el.focus();
         }
     });
     // Fades in, and out once dismissed; then it goes.
@@ -467,17 +493,22 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
     let shown = cx.animated_from(Some(0.0), move |cx| if cx[gone] { 0.0 } else { 1.0 }, |to| if to > 0.0 { Motion::ToastEnter.ms() } else { Motion::ToastExit.ms() });
     let on_dismiss = n.on_dismiss;
     cx.effect(move |cx| cx[gone], move |cx, gone| if gone {
-        if cx[row].is_some_and(|r| r.is_focused() || r.focused_inside().is_some()) {
-            let other = crate::graph::with(|g| {
-                let region = cx[toasts.region]?.0;
-                let row = cx[row]?.0;
-                g.exposed_in_order(region, |el, d| el != region && !g.contains(row, el) && crate::graph::Graph::takes_focus(d)).into_iter().next().map(crate::view::ElementRef)
-            }).flatten();
-            if let Some(other) = other { other.focus(); }
-            else if cx[toasts.list].iter().any(|(k, _)| *k != key && !cx[toasts.leaving].contains(k)) {
-                cx[toasts.pending_focus] = true;
-                if let Some(region) = cx[toasts.region] { region.focus(); }
-            } else if let Some(back) = cx[toasts.return_to] { back.focus(); }
+        let restoration = crate::graph::with(|g| {
+            let (row, focused) = (cx[row]?.0, g.focus.focused?);
+            if !g.contains(row, focused) { return None; }
+            let keyboard = g.data(focused).is_some_and(|data| data.state & crate::graph::FOCUS_VISIBLE != 0);
+            let other = cx[toasts.region].filter(|_| keyboard).and_then(|region| {
+                g.exposed_in_order(region.0, |el, data| el != row && is_toast(data)).into_iter().next()
+            });
+            Some((keyboard, other))
+        }).flatten();
+        if let Some((keyboard, other)) = restoration {
+            let waiting = keyboard && other.is_none() && cx[toasts.list].iter().any(|(k, _)| *k != key && !cx[toasts.leaving].contains(k));
+            let region = cx[toasts.region].filter(|_| waiting);
+            let back = cx[toasts.return_to].filter(|r| r.exposed_to_focus());
+            cx[toasts.pending_focus] = region.is_some();
+            let target = other.or(region.map(|r| r.0)).or(back.map(|r| r.0));
+            crate::events::focus_with(target, keyboard);
         }
         if let Some(name) = on_dismiss { crate::rx::queue_action_from(name, cx[home]); }
         cx.task(crate::tasks::sleep(Motion::ToastExit.ms()), move |cx, ()| {
@@ -517,6 +548,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
     // Named by its id if it has one, else by its key.
     let part = match n.id { Some(id) => crate::components::ToastId::Named(id), None => crate::components::ToastId::Auto(key) };
     crate::rx::row().part(part).items_start().gap_3().p_4().node_ref(row).role(Role::AlertDialog).live()
+        .focusable().tab_stop(|_| false)
         .aria_label_with(move |cx| cx[item].1.title.clone().unwrap_or_else(|| cx[item].1.message.clone()))
         .aria_description_with(move |cx| if cx[item].1.title.is_some() { cx[item].1.message.clone() } else { crate::rx::Text::default() })
         .inert(move |cx| cx[gone])

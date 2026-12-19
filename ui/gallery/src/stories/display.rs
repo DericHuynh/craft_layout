@@ -297,29 +297,46 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let icon = cx.input(true);
     let undone = cx.input(0u32);
     let multiple = cx.input(true);
+    let newest_first = cx.input(false);
     let (custom, titled) = (cx.input(false), cx.input(false));
     let canvas = rx::column().gap_3().items_start()
         // The toast's Undo runs from its toaster, here, up.
         .on(Trash::Undo, move |cx, _| cx[undone] += 1)
         // A toaster per corner: the button and its toasts, built again
         // as the corner changes.
-        .child(dynamic(move |cx| (cx[corner], cx[multiple], cx[custom]), move |cx, (corner, multiple, custom)| {
-            let toasts = Toasts::with_limit(cx, if multiple { 5 } else { 1 }, if custom { M::Activity } else { M::Notifications });
-            rx::column().gap_3().items_start()
+        .child(dynamic(move |cx| (cx[corner], cx[multiple], cx[custom], cx[newest_first]), move |cx, (corner, multiple, custom, newest_first)| {
+            let limit = if multiple { 5 } else { 1 };
+            let label = if custom { M::Activity } else { M::Notifications };
+            let toasts = if newest_first { Toasts::with_newest_first(cx, limit, label) } else { Toasts::with_limit(cx, limit, label) };
+            let mut controls = rx::column().gap_3().items_start()
                 .child(Button::new(M::ShowToast).on_click(move |cx| {
                     let mut n = Notification::success(M::MovedToTrash);
                     if cx[titled] { n = n.title(M::Notifications); }
                     if cx[action] { n = n.action(M::UndoIt, Trash::Undo); }
                     if !cx[icon] { n = n.no_icon(); }
                     toasts.push(cx, n);
-                }))
-                .child(toaster_at(toasts, CORNERS[corner as usize].0))
-                .into()
+                }));
+            if newest_first {
+                let archived = cx.input(None::<u64>);
+                controls = controls
+                    .child(Button::new(M::ToastShowArchived).outline().on_click(move |cx| {
+                        cx[archived] = Some(toasts.push(cx, Notification::info(M::ToastArchived)));
+                    }))
+                    .child(Button::new(M::ToastDismissArchived).outline().on_click(move |cx| {
+                        if let Some(key) = cx[archived] { toasts.dismiss(cx, key); }
+                    }))
+                    .child(Button::new(M::ToastShowPersistent).outline().on_click(move |cx| {
+                        toasts.push(cx, Notification::info(M::ToastPersistent).autohide(None));
+                    }));
+            }
+            controls.child(toaster_at(toasts, CORNERS[corner as usize].0)).into()
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::Undone(cx[undone]))))
         .into();
     let code = cx.derive(move |cx| format!(
-        "toasts.push(cx, Notification::success(\"Moved to trash\"){}{});\ntoaster_at(toasts, ToastPosition::{})",
+        "let toasts = Toasts::{}(cx, {}, \"Notifications\");\ntoasts.push(cx, Notification::success(\"Moved to trash\"){}{});\ntoaster_at(toasts, ToastPosition::{})",
+        if cx[newest_first] { "with_newest_first" } else { "with_limit" },
+        if cx[multiple] { 5 } else { 1 },
         if cx[action] { "\n    .action(\"Undo\", Trash::Undo)" } else { "" },
         if cx[icon] { "" } else { "\n    .no_icon()" },
         CORNERS[cx[corner] as usize].1,
@@ -329,6 +346,7 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(action, Arg::Action),
         bool_arg(icon, Arg::Icon),
         bool_arg(multiple, Arg::Multiple), bool_arg(custom, Arg::Label), bool_arg(titled, Arg::Title),
+        bool_arg(newest_first, Arg::NewestFirst),
     ] }
 }
 

@@ -556,6 +556,94 @@ mod typography {
 mod toast {
     use super::*;
 
+    const SECOND_TOAST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(2)";
+    const CLOSE_FIRST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(1) / Part::Close";
+    const CLOSE_SECOND: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(2) / Part::Close";
+
+    #[test]
+    fn closing_a_toast_by_pointer_restores_the_original_focus() {
+        play(Story::Toast, vec![
+            s("click:@Show toast", "Show the first toast"),
+            s("click:@Show toast", "Show a second toast").check(C::shows(SECOND_TOAST)),
+            s("click:#Ids::Stage / Part::Toaster / ToastId::Auto(1) / Part::Close", "Close one by pointer")
+                .check(C::hides(FIRST_TOAST)).check(C::shows(SECOND_TOAST))
+                .check(C::focused("@Show toast")).check(C::ring("@Show toast", false)),
+            s("click:#Ids::Stage / Part::Toaster / ToastId::Auto(2) / Part::Close", "Close the remaining toast by pointer")
+                .check(C::hides(SECOND_TOAST)).check(C::focused("@Show toast")),
+        ]);
+    }
+
+    #[test]
+    fn closing_the_focused_toast_moves_focus_to_the_other_visible_toast() {
+        for (first, closed, remaining) in [(true, FIRST_TOAST, SECOND_TOAST), (false, SECOND_TOAST, FIRST_TOAST)] {
+            let mut steps = vec![
+                s("click:@Show toast", "Show the first toast"),
+                s("key:Enter", "Show a second toast from the same control"),
+                s("key:shift-F6", "Focus the notifications region").check(C::focused("@Notifications")),
+                s("key:Tab", "Reach the first toast's action"),
+                s("key:Tab", "Reach its close button").check(C::focused(CLOSE_FIRST)),
+            ];
+            if !first { steps.extend([
+                s("key:Tab", "Reach the second toast's action"),
+                s("key:Tab", "Reach its close button").check(C::focused(CLOSE_SECOND)),
+            ]); }
+            steps.extend([
+                s("key:Enter", "Close the focused toast and focus the remaining alert dialog")
+                    .check(C::hides(closed)).check(C::focused(remaining)),
+                s("key:Tab", "Tab reaches its action"),
+                s("key:Tab", "Tab reaches its close button").check(C::focused(if first { CLOSE_SECOND } else { CLOSE_FIRST })),
+                s("key:Enter", "Closing the last toast returns focus").check(C::hides(remaining)).check(C::focused("@Show toast")),
+            ]);
+            play(Story::Toast, steps);
+        }
+    }
+
+    #[test]
+    fn a_queue_with_one_visible_toast_focuses_the_revealed_toast() {
+        play(Story::Toast, vec![
+            s("click:#Arg::Multiple", "Show one toast at a time"),
+            s("click:#Arg::NewestFirst", "Show the most recent toast first"),
+            s("click:@Show toast", "Show the older toast").check(C::shows(FIRST_TOAST)),
+            s("click:@Show archived notice", "Show the newer toast in its place")
+                .check(C::hides(FIRST_TOAST)).check(C::aria("alertdialog \"Archived\"")),
+            s("key:shift-F6", "Focus the notifications region"),
+            s("key:Tab", "The newer toast has one close button").check(C::focused(CLOSE_SECOND)),
+            s("key:Enter", "Close it and focus the toast that returns to view")
+                .check(C::hides(SECOND_TOAST)).check(C::focused(FIRST_TOAST)),
+            s("key:Tab", "Reach the revealed toast's action"),
+            s("key:Tab", "Reach its close button").check(C::focused(CLOSE_FIRST)),
+            s("key:Enter", "Close the last toast and restore focus")
+                .check(C::hides(FIRST_TOAST)).check(C::focused("@Show archived notice")),
+        ]);
+    }
+
+    #[test]
+    fn a_toast_that_returns_to_view_restarts_its_timer() {
+        play(Story::Toast, vec![
+            s("click:#Arg::Multiple", "Show one toast at a time"),
+            s("click:#Arg::NewestFirst", "Let a newer toast replace it in view"),
+            s("click:@Show toast", "Start the first toast's five-second timeout").check(C::shows(FIRST_TOAST)),
+            s("wait:3000", "Use part of the original timeout"),
+            s("click:@Show archived notice", "A new toast hides the original").check(C::hides(FIRST_TOAST)).check(C::shows(SECOND_TOAST)),
+            s("click:@Dismiss archived notice", "Remove the replacement without moving the pointer into the toast region").check(C::shows(FIRST_TOAST)),
+            s("wait:3000", "The original toast is still visible after its previous deadline").check(C::shows(FIRST_TOAST)),
+            s("wait:3000", "The new timeout now expires").check(C::hides(FIRST_TOAST)),
+        ]);
+    }
+
+    #[test]
+    fn closing_the_last_focused_toast_does_not_pause_the_next_timer() {
+        play(Story::Toast, vec![
+            s("click:#Arg::NewestFirst", "Show the persistent and timed notice controls"),
+            s("click:@Show persistent notice", "Show a toast that stays open until dismissed").check(C::shows(FIRST_TOAST)),
+            s("key:shift-F6", "Focus notifications"),
+            s("key:Tab", "Focus the persistent notice's close button").check(C::focused(CLOSE_FIRST)),
+            s("key:Enter", "Close the last focused toast").check(C::hides(FIRST_TOAST)),
+            s("click:@Show archived notice", "Show a new timed toast").check(C::shows(SECOND_TOAST)),
+            s("wait:6500", "The new toast times out normally").check(C::hides(SECOND_TOAST)),
+        ]);
+    }
+
     #[test]
     fn single_visible_toast_queue() {
         const SECOND: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(2)";
