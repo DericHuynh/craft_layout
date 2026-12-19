@@ -545,14 +545,20 @@ impl WebApp {
         let _ = crate::input::Host::send(self, input);
     }
 
+    fn advance_to(&mut self, now: f64) {
+        let now = self.time.map_or(now, |last| now.max(last));
+        let elapsed = self.time.map_or(0.0, |last| now - last);
+        self.time = Some(now);
+        let _s = crate::stages::span("advance");
+        self.harness.advance(elapsed);
+    }
+
     /// Advance to `now` (milliseconds on any monotonic clock) and return the
     /// frame commands when anything visible changed since the last frame:
     /// the damage and the operations that repaint it.
     pub fn frame(&mut self, now: f64) -> Option<&[u32]> {
         self.harness.enter_window();
-        let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
-        self.time = Some(now);
-        { let _s = crate::stages::span("advance"); self.harness.advance(elapsed); }
+        self.advance_to(now);
         if graph::with(|graph| graph.paint_dirty) != Some(true) {
             return None;
         }
@@ -604,9 +610,7 @@ impl WebApp {
     /// passes itself (the WebGPU one), or `None` when nothing changed.
     pub fn frame_passes(&mut self, now: f64) -> Option<(crate::graph::Frame, crate::style::Rgba)> {
         self.harness.enter_window();
-        let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
-        self.time = Some(now);
-        { let _s = crate::stages::span("advance"); self.harness.advance(elapsed); }
+        self.advance_to(now);
         if graph::with(|graph| graph.paint_dirty) != Some(true) {
             return None;
         }
@@ -886,6 +890,13 @@ impl crate::input::Host for WebApp {
         match &input {
             Input::PointerMove { x, y, .. } | Input::Touch { x, y, .. } => self.pointer = (*x, *y),
             _ => {}
+        }
+        // The next frame counts momentum from lift-off, using only the
+        // portion of the frame's interval after the gesture ended.
+        if let Input::Touch { phase: TouchPhase::End | TouchPhase::Cancel, t, .. } = &input
+            && t.is_finite() && self.time.is_some_and(|last| *t > last)
+        {
+            self.advance_to(*t);
         }
         let resized = matches!(input, Input::Resize(..));
         crate::input::Host::send(&mut self.harness, input)?;

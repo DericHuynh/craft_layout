@@ -75,6 +75,67 @@ fn a_swipe_flings_on() {
 }
 
 #[test]
+fn the_first_coasting_frame_uses_only_time_after_lift() {
+    let mut app = app(Rc::new(Cell::new(0)));
+    app.frame(0.0);
+    app.touch(1, 150.0, 350.0, 0.0);
+    for k in 1..=6 {
+        app.touch(0, 150.0, 350.0 - 30.0 * k as f32, 10.0 * k as f64);
+    }
+    app.frame(60.0);
+    app.touch(2, 150.0, 170.0, 74.0);
+    let lifted = offset(&mut app);
+    app.frame(73.0);
+    assert_eq!(offset(&mut app), lifted, "a frame timestamp from before lift cannot advance the fling");
+    app.frame(77.0);
+    let coasted = offset(&mut app) - lifted;
+    assert!((6.0..=9.0).contains(&coasted), "three milliseconds of coasting moved {coasted} pixels");
+}
+
+#[test]
+fn uneven_frame_intervals_follow_the_same_momentum_curve() {
+    let travel = |schedule: &[f64]| {
+        let mut app = app(Rc::new(Cell::new(0)));
+        app.frame(0.0);
+        app.touch(1, 150.0, 350.0, 0.0);
+        for k in 1..=6 {
+            app.touch(0, 150.0, 350.0 - 30.0 * k as f32, 10.0 * k as f64);
+        }
+        app.frame(60.0);
+        app.touch(2, 150.0, 170.0, 60.0);
+        let mut now = 60.0;
+        for &interval in schedule {
+            now += interval;
+            app.frame(now);
+        }
+        offset(&mut app)
+    };
+    let fast = travel(&[8.0; 50]);
+    let steady = travel(&[16.0; 25]);
+    let uneven = travel(&[33.0, 4.0, 9.0, 17.0, 17.0].repeat(5));
+    assert!((fast - steady).abs() <= 1.0 && (uneven - steady).abs() <= 1.0, "{fast}, {steady}, {uneven}");
+}
+
+#[test]
+fn a_delayed_frame_dispatches_one_momentum_step() {
+    let steps = Rc::new(Cell::new(0));
+    let observed = steps.clone();
+    let mut app = WebApp::rx(300.0, 400.0, move |_| {
+        column().size_full().overflow_y_scroll()
+            .on(craft_ui::rx::Wheel, move |_, _| observed.set(observed.get() + 1))
+            .child(column().h(px(3000.0)).min_h(px(3000.0))).into()
+    });
+    app.frame(0.0);
+    app.touch(1, 150.0, 300.0, 0.0);
+    app.touch(0, 150.0, 270.0, 16.0);
+    app.touch(0, 150.0, 240.0, 32.0);
+    app.touch(2, 150.0, 240.0, 32.0);
+    let before = steps.get();
+    app.frame(82.0);
+    assert_eq!(steps.get() - before, 1);
+}
+
+#[test]
 fn a_mouse_press_stops_a_touch_fling() {
     let mut app = app(Rc::new(Cell::new(0)));
     app.frame(0.0);
