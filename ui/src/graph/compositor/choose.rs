@@ -17,7 +17,7 @@ use super::*;
 pub(super) enum Choice {
     Layer(Layer),
     /// Only these elements, painted over its scrollport, keep it flat.
-    Covered(Vec<El>),
+    Covered(Overlap),
     Flat,
 }
 
@@ -27,8 +27,22 @@ pub(super) enum Backdrop {
     /// scrollport.
     Clean(Rgba),
     /// One opaque color, but these elements painted after them reach into it.
-    Covered(Vec<El>),
+    Covered(Overlap),
     None,
+}
+
+#[derive(Default)]
+pub(super) struct Overlap {
+    elements: Vec<El>,
+    groups: Vec<El>,
+}
+
+fn extend_unique(elements: &mut Vec<El>, more: Vec<El>) {
+    for el in more {
+        if !elements.contains(&el) {
+            elements.push(el);
+        }
+    }
 }
 
 pub(super) fn roots_of(layers: &[Layer]) -> Vec<El> {
@@ -62,21 +76,28 @@ impl Graph<'_> {
     /// while it meets a scroll layer's scrollport.
     pub(super) fn choose_layers(&self) -> (Vec<Layer>, Vec<Layer>) {
         let prior: Vec<El> = self.compositor.overlaps.clone();
-        let effects = self.effect_candidates(&prior);
+        let mut effects = self.effect_candidates(&prior);
         let (mut scrolls, late) = self.choose_scrolls(&roots_of(&effects));
-        let mut effects = effects;
-        if !late.is_empty() {
+        if !late.elements.is_empty() {
             let mut wanted = prior;
-            for el in late {
-                if !wanted.contains(&el) {
-                    wanted.push(el);
-                }
-            }
+            extend_unique(&mut wanted, late.elements);
             let more = self.effect_candidates(&wanted);
-            let (with, _) = self.choose_scrolls(&roots_of(&more));
+            let (with, remaining) = self.choose_scrolls(&roots_of(&more));
             if with.len() > scrolls.len() {
                 scrolls = with;
                 effects = more;
+            }
+            // An overlapping child can be unable to composite by itself
+            // when a sibling paints over its ink. Try their whole group
+            // when that subtree paints after the scroll content.
+            if !remaining.groups.is_empty() {
+                extend_unique(&mut wanted, remaining.groups);
+                let grouped = self.effect_candidates(&wanted);
+                let (with, _) = self.choose_scrolls(&roots_of(&grouped));
+                if with.len() > scrolls.len() {
+                    scrolls = with;
+                    effects = grouped;
+                }
             }
         }
         effects.retain(|layer| match layer.kind {
@@ -90,20 +111,17 @@ impl Graph<'_> {
     /// effect roots `effects`: a container's place depends on the scroll
     /// layers around it. Also the elements painted over top-level
     /// containers kept flat by them alone.
-    pub(super) fn choose_scrolls(&self, effects: &[El]) -> (Vec<Layer>, Vec<El>) {
+    pub(super) fn choose_scrolls(&self, effects: &[El]) -> (Vec<Layer>, Overlap) {
         let mut containers: Vec<(usize, El)> = self.scrolled.iter().map(|&el| (self.depth(el), el)).collect();
         containers.sort_by_key(|&(depth, _)| depth);
         let mut scrolls: Vec<Layer> = Vec::new();
-        let mut late: Vec<El> = Vec::new();
+        let mut late = Overlap::default();
         for (_, el) in containers {
             match self.eligible(el, &scrolls, effects) {
                 Choice::Layer(layer) => scrolls.push(layer),
                 Choice::Covered(over) => {
-                    for el in over {
-                        if !late.contains(&el) {
-                            late.push(el);
-                        }
-                    }
+                    extend_unique(&mut late.elements, over.elements);
+                    extend_unique(&mut late.groups, over.groups);
                 }
                 Choice::Flat => {}
             }
@@ -271,10 +289,10 @@ impl Graph<'_> {
         }
     }
 
-    /// `eligible`, with `Err(Some(elements))` when only those elements,
+    /// `eligible`, with `Err(Some(overlap))` when only those elements,
     /// painted after its children and reaching into its scrollport, keep a
     /// top-level container flat.
-    pub(super) fn scroll_layer(&self, el: El, chosen: &[Layer], effects: &[El]) -> Result<Layer, Option<Vec<El>>> {
+    pub(super) fn scroll_layer(&self, el: El, chosen: &[Layer], effects: &[El]) -> Result<Layer, Option<Overlap>> {
         let data = self.data(el).ok_or(None)?;
         let scroll = data.scroll().ok_or(None)?;
         if scroll.max.0 <= 0.0 && scroll.max.1 <= 0.0 {
@@ -378,7 +396,7 @@ impl Graph<'_> {
         let Some(color) = color.filter(|c| c & 0xff == 0xff) else { return Backdrop::None };
         if !clean {
             return match visit.late() {
-                (true, over) if !over.is_empty() => Backdrop::Covered(over.to_vec()),
+                (true, elements, groups) if !elements.is_empty() => Backdrop::Covered(Overlap { elements: elements.to_vec(), groups: groups.to_vec() }),
                 _ => Backdrop::None,
             };
         }

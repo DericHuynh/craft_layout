@@ -91,6 +91,31 @@ fn a_scrolling_page_sends_its_layers_to_the_canvas_host() {
     craft_ui::debug::set_clips_cut(false);
 }
 
+#[test]
+fn overlapping_header_contents_composite_as_one_group_above_a_scroller() {
+    craft_ui::debug::set_clips_cut(true);
+    craft_ui::debug::set_compositing(true);
+    let mut app = WebApp::rx(390.0, 844.0, |_| {
+        column().size_full().bg(rgb(0xf3f3f3))
+            .child(row().h_14().flex_shrink_0().items_center().z_order(1).bg(rgb(0xffffff))
+                .child(row().size(Axes::BOTH, px(32.0)).rounded_md().shadow_lg().bg(rgb(0x2255cc)))
+                .child(row().size(Axes::BOTH, px(32.0)).bg(rgb(0xeeeeee))))
+            .child(column().min_h_0().flex_1().scroll_y()
+                .child(column().p_4().gap_2().children((0..60).map(|i| row().h_10().child(Text::data(format!("Row {i}")))))))
+            .into()
+    });
+    app.set_pixel_scale(2.0);
+    app.check_frames();
+    app.frame(0.0);
+    app.wheel(175.0, 230.0, 0.0, 24.0, Default::default());
+    app.frame(16.0);
+    let (layers, _) = read(app.layers());
+    let kinds: Vec<_> = layers.into_iter().map(|(_, kind)| kind).collect();
+    assert_eq!(kinds, [0, 2], "the layer for the header keeps its internal paint order above the scroller");
+    craft_ui::debug::set_compositing(false);
+    craft_ui::debug::set_clips_cut(false);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Sheeted { Open, Pick }
 impl Names<kind::Id> for Sheeted {}

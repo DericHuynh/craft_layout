@@ -1424,13 +1424,62 @@ struct Touch {
     samples: Vec<(f64, f32, f32)>,
 }
 
-/// Scrolling that goes on after a pan ends: where, and how fast (pixels of
-/// content per millisecond).
+/// Scrolling that goes on after a pan ends. Sample cumulative distance at
+/// the frame timestamp so a late frame does not change the travel.
 struct Fling {
     at: (f32, f32),
     /// What it scrolls: its pan's (`Touch::path`).
     path: Vec<El>,
-    velocity: (f32, f32),
+    distance: (f64, f64),
+    duration: f64,
+    elapsed: f64,
+    progress: f64,
+}
+
+impl Fling {
+    fn new(touch: Touch, velocity: (f32, f32)) -> Option<Self> {
+        // Chromium's Android MobileScroller uses a 160 dpi reference,
+        // gravity, a tuning coefficient of .84 and scroll friction of .015.
+        // Velocity here is in logical pixels per millisecond (DIP/ms).
+        const RESISTANCE: f64 = 9.80665 * 39.37 * 160.0 * 0.84 * 0.015;
+        const DECELERATION_RATE: f64 = 2.3582018;
+        const INFLECTION: f64 = 0.35;
+        let speed = libm::hypot(velocity.0 as f64, velocity.1 as f64);
+        if !speed.is_finite() || speed < 0.05 { return None; }
+        let ratio = INFLECTION * speed * 1000.0 / RESISTANCE;
+        let duration = 1000.0 * libm::pow(ratio, 1.0 / (DECELERATION_RATE - 1.0));
+        let travel = INFLECTION * duration;
+        Some(Self {
+            at: touch.last,
+            path: touch.path,
+            distance: (velocity.0 as f64 * travel, velocity.1 as f64 * travel),
+            duration,
+            elapsed: 0.0,
+            progress: 0.0,
+        })
+    }
+
+    fn advance(&mut self, ms: f64) -> ((f32, f32), bool) {
+        self.elapsed = (self.elapsed + ms).min(self.duration);
+        let t = self.elapsed / self.duration;
+        // Invert the time axis of the cubic Bézier with control points
+        // (.175, .5) and (.35, 1). The matching ordinate is the fraction
+        // of the total distance traveled. The curve ends at zero speed.
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..20 {
+            let u = (lo + hi) * 0.5;
+            let v = 1.0 - u;
+            let time = 3.0 * u * v * (0.175 * v + 0.35 * u) + u * u * u;
+            if time < t { lo = u; } else { hi = u; }
+        }
+        let u = (lo + hi) * 0.5;
+        let progress = u * (1.5 - 0.5 * u * u);
+        let remaining = (1.0 - progress) * self.distance.0.abs().max(self.distance.1.abs());
+        let done = t == 1.0 || remaining <= 0.1;
+        let progress = if done { 1.0 } else { progress };
+        let step = progress - core::mem::replace(&mut self.progress, progress);
+        (((step * self.distance.0) as f32, (step * self.distance.1) as f32), done)
+    }
 }
 
 crate::local::window_local! {
@@ -1446,11 +1495,6 @@ crate::local::window_local! {
 
 /// How far (logical pixels) a finger moves before its press becomes a pan.
 pub const TOUCH_SLOP: f32 = 8.0;
-/// Exponential decay per millisecond: the fling retains 96.8% of its
-/// speed after 16 ms.
-const FLING_FRICTION: f32 = 0.002_032_698;
-/// Below this speed (pixels per millisecond) a fling stops.
-const FLING_STOP: f32 = 0.02;
 
 /// A finger went down at `(x, y)` at time `t` (milliseconds): a press, as
 /// a button's, until it moves past `TOUCH_SLOP`. It stops a fling.
@@ -1574,16 +1618,14 @@ fn finish_sheet_swipe(touch: &Touch, x: f32, y: f32) -> bool {
 /// A pan's content coasts on at the finger's speed over the last 100 ms
 /// before `t`.
 fn fling_on(touch: Touch, t: f64) {
+    if crate::motion::reduced_motion() { return; }
     let mut recent = touch.samples.iter().filter(|s| (0.0..=100.0).contains(&(t - s.0)));
     if let (Some(first), Some(last)) = (recent.next(), recent.next_back()) {
         let dt = (t - first.0) as f32;
-        if dt > 0.0 {
-            let velocity = ((first.1 - last.1) / dt, (first.2 - last.2) / dt);
-            // With reduced motion, content stops where the finger lifts:
-            // no coasting.
-            if libm::hypotf(velocity.0, velocity.1) > FLING_STOP && !crate::motion::reduced_motion() {
-                FLING.with(|f| *f.borrow_mut() = Some(Fling { at: touch.last, velocity, path: touch.path }));
-            }
+        if dt > 0.0 && t - last.0 <= 40.0 {
+            let axis = |from: f32, to: f32| ((from - to) / dt).clamp(-8.0, 8.0);
+            let velocity = (axis(first.1, last.1), axis(first.2, last.2));
+            FLING.with(|f| *f.borrow_mut() = Fling::new(touch, velocity));
         }
     }
 }
@@ -1626,31 +1668,22 @@ fn cancel_press() {
 /// Advance a fling by `ms`: scroll by its speed, which decays, until it
 /// stops or the content cannot move further.
 pub(crate) fn fling(ms: f64) {
-    if !ms.is_finite() || ms < 0.01 { return; }
-    let Some((at, velocity, path)) = FLING.with(|f| f.borrow().as_ref().map(|f| (f.at, f.velocity, f.path.clone()))) else { return };
-    // Integrate the decaying velocity across this frame. An uneven frame
-    // interval changes only the sample time, and the tree settles once.
-    let speed = libm::hypotf(velocity.0, velocity.1);
-    let until_stop = libm::logf(speed / FLING_STOP) / FLING_FRICTION;
-    let dt = (ms as f32).min(until_stop);
-    let lost = -libm::expm1f(-FLING_FRICTION * dt);
-    let distance = lost / FLING_FRICTION;
-    let delta = (velocity.0 * distance, velocity.1 * distance);
+    if !ms.is_finite() || ms <= 0.0 { return; }
+    let Some((at, path, delta)) = FLING.with(|state| {
+        let mut state = state.borrow_mut();
+        let fling = state.as_mut()?;
+        let (delta, done) = fling.advance(ms);
+        let step = (fling.at, fling.path.clone(), delta);
+        if done { *state = None; }
+        Some(step)
+    }) else { return };
+    if delta == (0.0, 0.0) { return; }
     let before = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0);
     scroll_path(&path, at, delta, Modifiers::default());
     let moved = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0) != before;
-    FLING.with(|f| {
-        let mut f = f.borrow_mut();
-        if let Some(fl) = f.as_mut() {
-            let stuck = !moved && libm::hypotf(delta.0, delta.1) >= 0.5;
-            if stuck || dt == until_stop {
-                *f = None;
-            } else {
-                let retained = 1.0 - lost;
-                fl.velocity = (velocity.0 * retained, velocity.1 * retained);
-            }
-        }
-    });
+    if !moved && libm::hypotf(delta.0, delta.1) >= 0.5 {
+        FLING.with(|f| *f.borrow_mut() = None);
+    }
 }
 
 /// Whether a fling is under way (frames must keep coming).

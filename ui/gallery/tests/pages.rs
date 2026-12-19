@@ -31,6 +31,29 @@ fn the_dashboard_reflows_and_shuffles() {
 }
 
 #[test]
+fn the_phone_app_bar_keeps_its_shadow_over_a_retained_scroll_layer() {
+    let mut app = WebApp::rx(390.0, 844.0, gallery);
+    app.set_pixel_scale(2.0);
+    craft_ui::debug::set_compositing(true);
+    craft_ui::debug::set_clips_cut(true);
+    app.frame(0.0);
+    app.harness().click("#Page::Controls");
+    app.frame(16.0);
+    let port = app.harness().bounds("#Ids::Content");
+    let mut id = None;
+    for (time, delta) in [(32.0, 24.0), (48.0, 4.0), (64.0, -12.0)] {
+        app.wheel(port.x + port.width / 2.0, port.y + 200.0, 0.0, delta, Default::default());
+        let (frame, _) = app.frame_passes(time).expect("scrolling draws a new frame");
+        let scroll = frame.layers.iter().find(|layer| layer.clear.a == 1.0 && layer.clip.y0 == (port.y * 2.0) as i32)
+            .expect("the main scrollport keeps its own layer");
+        assert_eq!(*id.get_or_insert(scroll.id), scroll.id, "the same scroll layer is reused");
+        assert!(frame.layers.iter().any(|layer| layer.clear.a == 0.0 && layer.clip.y0 == 0), "the fixed chrome has an overlap layer for its shadow");
+    }
+    craft_ui::debug::set_compositing(false);
+    craft_ui::debug::set_clips_cut(false);
+}
+
+#[test]
 fn tasks_are_added_toggled_filtered_and_cleared() {
     let mut app = app();
     app.harness().click("#Page::Tasks");

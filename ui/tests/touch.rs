@@ -117,6 +117,39 @@ fn uneven_frame_intervals_follow_the_same_momentum_curve() {
 }
 
 #[test]
+fn touch_coasts_at_the_chromium_mobile_curve() {
+    let mut app = app(Rc::new(Cell::new(0)));
+    app.frame(0.0);
+    app.touch(1, 150.0, 350.0, 0.0);
+    for k in 1..=8 {
+        app.touch(0, 150.0, 350.0 - 20.0 * k as f32, 16.0 * k as f64);
+    }
+    app.touch(2, 150.0, 190.0, 128.0);
+    let lifted = offset(&mut app);
+    // MobileScroller at 1250 DIP/s, sampled through the pixel-aligned bounds.
+    for (elapsed, distance) in [(100.0, 114.2), (400.0, 264.0), (656.0, 286.3)] {
+        app.frame(128.0 + elapsed);
+        let actual = offset(&mut app) - lifted;
+        assert!((actual - distance).abs() < 0.55, "at {elapsed} ms: {actual} vs {distance}");
+    }
+    assert!(!craft_ui::events::flinging());
+}
+
+#[test]
+fn lifting_after_a_pause_does_not_replay_an_old_swipe() {
+    let mut app = app(Rc::new(Cell::new(0)));
+    app.frame(0.0);
+    app.touch(1, 150.0, 350.0, 0.0);
+    app.touch(0, 150.0, 330.0, 16.0);
+    app.touch(0, 150.0, 310.0, 32.0);
+    app.touch(2, 150.0, 310.0, 82.0);
+    let lifted = offset(&mut app);
+    app.frame(200.0);
+    assert_eq!(lifted, offset(&mut app));
+    assert!(!craft_ui::events::flinging());
+}
+
+#[test]
 fn a_delayed_frame_dispatches_one_momentum_step() {
     let steps = Rc::new(Cell::new(0));
     let observed = steps.clone();

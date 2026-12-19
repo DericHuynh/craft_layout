@@ -339,6 +339,8 @@ impl<'b> Shell<'b> {
         let Self { nav, settings, .. } = self;
         let title = move |cx: &rx::Ctx<'b>| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
         rx::row().items_center().gap_3().pl_2().pr_4().h_14().flex_shrink_0()
+            // The fixed bar and its shadow paint over the scrolling content.
+            .z_order(1)
             .bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
             .child(nav.menu(Ids::BarMenu))
             .child(mark(32.0))

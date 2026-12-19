@@ -35,7 +35,10 @@
       let now = 0;
       const tick = (n = 1) => { for (let i = 0; i < n; i++) { now += 16; app.tick(now); } };
       tick(5);
-      k.craft_pointer(0, 100, 170, 0, 0); k.craft_pointer(1, 100, 170, 0, 0); k.craft_pointer(2, 100, 170, 0, 0);
+      // Controls is in the sidebar on desktop and in the icon rail on phones.
+      const controls = document.querySelector('[data-testid="Page::Controls"]');
+      if (!controls) throw new Error('Controls is missing from the gallery navigation');
+      controls.click();
       tick(60);
       const read = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       const compare = (a, b) => { let n = 0, max = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d) { n++; if (d > max) max = d; } } return [n, max]; };
@@ -46,7 +49,8 @@
       for (let s = 0; s < steps.length; s++) {
         k.craft_wheel(w * 0.6, h * 0.5, 0, steps[s], 0);
         tick(2);
-        composited += k.craft_layers_len() > 7 ? 1 : 0;
+        const len = k.craft_layers_len();
+        if (len > 0 && new Uint32Array(k.memory.buffer, k.craft_layers_ptr(), 1)[0] > 0) composited++;
         const a = read();
         k.craft_repaint_all();
         app.tick(now);

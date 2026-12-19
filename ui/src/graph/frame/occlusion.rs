@@ -65,11 +65,16 @@ pub(crate) struct BackdropWalk<'a> {
     /// The outermost elements painted after the children that reach into
     /// the port (their subtrees are not entered).
     pub(super) late: Vec<El>,
+    /// Outermost subtrees entered after the target. A layer can keep the
+    /// paint order within one of these groups when an individual late
+    /// element's ink overlaps a later sibling.
+    late_groups: Vec<El>,
+    late_group: Option<El>,
 }
 
 impl<'a> BackdropWalk<'a> {
     pub(crate) fn new(tree: &'a Elements, scale: f32, port: IRect, target: El, start: u32, scope: &'a WalkScope, canvas: IRect) -> Self {
-        Self { tree, scale, port: [port], target, color: Some(start), clean: true, reached: false, places: vec![scope.first_place(canvas)], scope, late: Vec::new() }
+        Self { tree, scale, port: [port], target, color: Some(start), clean: true, reached: false, places: vec![scope.first_place(canvas)], scope, late: Vec::new(), late_groups: Vec::new(), late_group: None }
     }
 
     /// The color, and whether nothing after the children meets the port.
@@ -77,10 +82,10 @@ impl<'a> BackdropWalk<'a> {
         (self.color, self.clean && self.reached)
     }
 
-    /// Whether the children were reached, and the outermost elements
-    /// painted after them that reach into the port.
-    pub(crate) fn late(&self) -> (bool, &[El]) {
-        (self.reached, &self.late)
+    /// Whether the children were reached, the elements that paint above
+    /// them, and the larger subtrees that can contain that paint.
+    pub(crate) fn late(&self) -> (bool, &[El], &[El]) {
+        (self.reached, &self.late, &self.late_groups)
     }
 }
 
@@ -92,6 +97,9 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
     }
 
     fn enter(&mut self, el: ElView<'a>) {
+        if self.reached && self.late_group.is_none() {
+            self.late_group = Some(el.id());
+        }
         if self.scope.opens(el.id()) {
             self.places.push(self.places.last().cloned().unwrap_or_else(|| Place::root(IRect::default())));
             return;
@@ -113,6 +121,11 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
                 if !self.late.contains(&el.id()) {
                     self.late.push(el.id());
                 }
+                if let Some(group) = self.late_group
+                    && group != el.id() && !self.late_groups.contains(&group)
+                {
+                    self.late_groups.push(group);
+                }
             } else {
                 let (opaque, color) = segment.opaque[i];
                 let cover = own.device_opaque(opaque);
@@ -130,7 +143,10 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
         kids_in(self.tree, &self.places, &self.port, el)
     }
 
-    fn leave(&mut self, _: ElView<'a>) {
+    fn leave(&mut self, el: ElView<'a>) {
+        if self.late_group == Some(el.id()) {
+            self.late_group = None;
+        }
         self.places.pop();
     }
 }
