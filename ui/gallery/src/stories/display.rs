@@ -1,5 +1,6 @@
 //! The display stories.
 
+use crate::icons::GalleryIcon;
 use craft_ui::rx::IntoView;
 use alloc::format;
 use alloc::string::String;
@@ -12,7 +13,7 @@ use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted}
 
 
 pub(super) const TAG: Spec = Spec {
-    group: Group::Display, title: M::Tag, name: "Tag", key: "tag", icon: IconName::Info, about: M::TagAbout,
+    group: Group::Display, title: M::Tag, name: "Tag", key: "tag", icon: GalleryIcon::Tag, about: M::TagAbout,
     parts: tag,
 };
 
@@ -32,7 +33,7 @@ fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TAG_GROUP: Spec = Spec {
-    group: Group::Display, title: M::TagGroupStory, name: "Tag group", key: "tag group chips remove", icon: IconName::Info, about: M::TagGroupAbout,
+    group: Group::Display, title: M::TagGroupStory, name: "Tag group", key: "tag group chips remove", icon: GalleryIcon::TagGroup, about: M::TagGroupAbout,
     parts: tag_group,
 };
 
@@ -115,7 +116,7 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const PROGRESS: Spec = Spec {
-    group: Group::Display, title: M::Progress, name: "Progress", key: "progress", icon: IconName::Loader, about: M::ProgressAbout,
+    group: Group::Display, title: M::Progress, name: "Progress", key: "progress", icon: GalleryIcon::Progress, about: M::ProgressAbout,
     parts: progress,
 };
 
@@ -160,7 +161,7 @@ fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SPINNER: Spec = Spec {
-    group: Group::Display, title: M::Spinner, name: "Spinner", key: "spinner loading busy", icon: IconName::Loader, about: M::SpinnerAbout,
+    group: Group::Display, title: M::Spinner, name: "Spinner", key: "spinner loading busy", icon: GalleryIcon::Spinner, about: M::SpinnerAbout,
     parts: spinner,
 };
 
@@ -181,7 +182,7 @@ fn spinner<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const ALERT: Spec = Spec {
-    group: Group::Display, title: M::Alert, name: "Alert", key: "alert", icon: IconName::TriangleAlert, about: M::AlertAbout,
+    group: Group::Display, title: M::Alert, name: "Alert", key: "alert", icon: GalleryIcon::Alert, about: M::AlertAbout,
     parts: alert,
 };
 
@@ -211,7 +212,7 @@ fn alert<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const AVATAR: Spec = Spec {
-    group: Group::Display, title: M::Avatar, name: "Avatar", key: "avatar", icon: IconName::User, about: M::AvatarAbout,
+    group: Group::Display, title: M::Avatar, name: "Avatar", key: "avatar", icon: GalleryIcon::Avatar, about: M::AvatarAbout,
     parts: avatar,
 };
 
@@ -225,7 +226,7 @@ fn avatar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const KBD: Spec = Spec {
-    group: Group::Display, title: M::Kbd, name: "Keyboard key", key: "keyboard key kbd", icon: IconName::Keyboard, about: M::KbdAbout,
+    group: Group::Display, title: M::Kbd, name: "Keyboard key", key: "keyboard key kbd", icon: GalleryIcon::Kbd, about: M::KbdAbout,
     parts: kbd,
 };
 
@@ -249,7 +250,7 @@ fn kbd<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TYPOGRAPHY: Spec = Spec {
-    group: Group::Display, title: M::Typography, name: "Typography", key: "typography heading text paragraph quote", icon: IconName::Bold, about: M::TypographyAbout,
+    group: Group::Display, title: M::Typography, name: "Typography", key: "typography heading text paragraph quote", icon: GalleryIcon::Typography, about: M::TypographyAbout,
     parts: typography,
 };
 
@@ -286,12 +287,12 @@ fn typography<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TOAST: Spec = Spec {
-    group: Group::Display, title: M::ToastStory, name: "Toast", key: "toast notification snackbar", icon: IconName::Bell, about: M::ToastAbout,
+    group: Group::Display, title: M::ToastStory, name: "Toast", key: "toast notification snackbar", icon: GalleryIcon::Toast, about: M::ToastAbout,
     parts: toast,
 };
 
 pub(super) const LIVE_ANNOUNCER: Spec = Spec {
-    group: Group::Display, title: M::LiveAnnouncerStory, name: "LiveAnnouncer", key: "live announcer polite assertive", icon: IconName::Bell,
+    group: Group::Display, title: M::LiveAnnouncerStory, name: "LiveAnnouncer", key: "live announcer polite assertive", icon: GalleryIcon::LiveAnnouncer,
     about: M::LiveAnnouncerAbout, parts: live_announcer,
 };
 
@@ -401,7 +402,7 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 /// The first toast shown since the corner was last picked.
 
 pub(super) const TABLE: Spec = Spec {
-    group: Group::Display, title: M::TableStory, name: "Table", key: "table data grid rows columns checkbox", icon: IconName::LayoutDashboard, about: M::TableAbout,
+    group: Group::Display, title: M::TableStory, name: "Table", key: "table data grid rows columns checkbox", icon: GalleryIcon::Table, about: M::TableAbout,
     parts: table,
 };
 
@@ -1178,7 +1179,7 @@ fn table_keyboard_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8, cell_focus: bool, 
 }
 
 pub(super) const BADGE: Spec = Spec {
-    group: Group::Display, title: M::BadgeStory, name: "Badge", key: "badge count notification dot", icon: IconName::Bell, about: M::BadgeAbout,
+    group: Group::Display, title: M::BadgeStory, name: "Badge", key: "badge count notification dot", icon: GalleryIcon::Badge, about: M::BadgeAbout,
     parts: badge,
 };
 
@@ -1197,7 +1198,7 @@ fn badge<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SEPARATOR: Spec = Spec {
-    group: Group::Display, title: M::SeparatorStory, name: "Separator", key: "separator divider rule line", icon: IconName::Minus, about: M::SeparatorAbout,
+    group: Group::Display, title: M::SeparatorStory, name: "Separator", key: "separator divider rule line", icon: GalleryIcon::Separator, about: M::SeparatorAbout,
     parts: separator,
 };
 
@@ -1215,7 +1216,7 @@ fn separator<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SKELETON: Spec = Spec {
-    group: Group::Display, title: M::SkeletonStory, name: "Skeleton", key: "skeleton loading placeholder shimmer", icon: IconName::Loader, about: M::SkeletonAbout,
+    group: Group::Display, title: M::SkeletonStory, name: "Skeleton", key: "skeleton loading placeholder shimmer", icon: GalleryIcon::Skeleton, about: M::SkeletonAbout,
     parts: skeleton_story,
 };
 
@@ -1233,7 +1234,7 @@ fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const EMPTY: Spec = Spec {
-    group: Group::Display, title: M::EmptyStory, name: "Empty", key: "empty state nothing placeholder", icon: IconName::Inbox, about: M::EmptyAbout,
+    group: Group::Display, title: M::EmptyStory, name: "Empty", key: "empty state nothing placeholder", icon: GalleryIcon::Empty, about: M::EmptyAbout,
     parts: empty,
 };
 
@@ -1249,7 +1250,7 @@ fn empty<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const DESCRIPTION_LIST: Spec = Spec {
-    group: Group::Display, title: M::DescriptionListStory, name: "Description list", key: "description list details key value", icon: IconName::BookOpen, about: M::DescriptionListAbout,
+    group: Group::Display, title: M::DescriptionListStory, name: "Description list", key: "description list details key value", icon: GalleryIcon::DescriptionList, about: M::DescriptionListAbout,
     parts: description_list,
 };
 
@@ -1266,7 +1267,7 @@ fn description_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const CAROUSEL: Spec = Spec {
-    group: Group::Display, title: M::CarouselStory, name: "Carousel", key: "carousel slides slideshow gallery swipe", icon: IconName::Image, about: M::CarouselAbout,
+    group: Group::Display, title: M::CarouselStory, name: "Carousel", key: "carousel slides slideshow gallery swipe", icon: GalleryIcon::Carousel, about: M::CarouselAbout,
     parts: carousel,
 };
 
@@ -1294,7 +1295,7 @@ fn slide<'b>(name: M, color: u32) -> rx::Element<'b> {
 }
 
 pub(super) const CHART: Spec = Spec {
-    group: Group::Display, title: M::ChartStory, name: "Chart", key: "chart graph bar line area pie radar sankey plot", icon: IconName::ChartBar, about: M::ChartAbout,
+    group: Group::Display, title: M::ChartStory, name: "Chart", key: "chart graph bar line area pie radar sankey plot", icon: GalleryIcon::Chart, about: M::ChartAbout,
     parts: chart,
 };
 
@@ -1320,7 +1321,7 @@ fn chart<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const MARKDOWN: Spec = Spec {
-    group: Group::Display, title: M::MarkdownStory, name: "Markdown", key: "markdown commonmark gfm rich text document prose readme", icon: IconName::File, about: M::MarkdownAbout,
+    group: Group::Display, title: M::MarkdownStory, name: "Markdown", key: "markdown commonmark gfm rich text document prose readme", icon: GalleryIcon::Markdown, about: M::MarkdownAbout,
     parts: markdown,
 };
 
@@ -1377,7 +1378,7 @@ fn gradient(w: u32, h: u32) -> craft_ui::image::ImageId {
 
 
 pub(super) const DIFF_VIEW: Spec = Spec {
-    group: Group::Display, title: M::DiffViewStory, name: "DiffView", key: "diff view changes compare unified side by side patch review moved", icon: IconName::File, about: M::DiffViewAbout,
+    group: Group::Display, title: M::DiffViewStory, name: "DiffView", key: "diff view changes compare unified side by side patch review moved", icon: GalleryIcon::DiffView, about: M::DiffViewAbout,
     parts: diff_view,
 };
 

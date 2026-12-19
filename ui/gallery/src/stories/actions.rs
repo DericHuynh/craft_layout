@@ -1,5 +1,6 @@
 //! The actions stories.
 
+use crate::icons::GalleryIcon;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -11,7 +12,7 @@ use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted}
 
 
 pub(super) const BUTTON: Spec = Spec {
-    group: Group::Actions, title: M::Button, name: "Button", key: "button", icon: IconName::Square, about: M::ButtonAbout,
+    group: Group::Actions, title: M::Button, name: "Button", key: "button", icon: GalleryIcon::Button, about: M::ButtonAbout,
     parts: button,
 };
 
@@ -81,7 +82,7 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SHORTCUTS: Spec = Spec {
-    group: Group::Actions, title: M::ShortcutsStory, name: "Keyboard shortcuts", key: "keyboard shortcut keys keymap mod command repeat compose", icon: IconName::Keyboard, about: M::ShortcutsAbout,
+    group: Group::Actions, title: M::ShortcutsStory, name: "Keyboard shortcuts", key: "keyboard shortcut keys keymap mod command repeat compose", icon: GalleryIcon::Shortcuts, about: M::ShortcutsAbout,
     parts: shortcuts,
 };
 
@@ -118,7 +119,7 @@ fn shortcuts<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TABS: Spec = Spec {
-    group: Group::Actions, title: M::Tabs, name: "Tabs", key: "tabs", icon: IconName::Folder, about: M::TabsAbout,
+    group: Group::Actions, title: M::Tabs, name: "Tabs", key: "tabs", icon: GalleryIcon::Tabs, about: M::TabsAbout,
     parts: tabs,
 };
 
@@ -198,7 +199,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TOGGLE_GROUP: Spec = Spec {
-    group: Group::Actions, title: M::ToggleGroup, name: "Toggle group", key: "toggle group button group segmented", icon: IconName::Bold, about: M::ToggleGroupAbout,
+    group: Group::Actions, title: M::ToggleGroup, name: "Toggle group", key: "toggle group button group segmented", icon: GalleryIcon::ToggleGroup, about: M::ToggleGroupAbout,
     parts: toggle_group,
 };
 
@@ -242,7 +243,7 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const MENU: Spec = Spec {
-    group: Group::Actions, title: M::MenuStory, name: "Menu", key: "menu dropdown actions destructive", icon: IconName::Menu, about: M::MenuAbout,
+    group: Group::Actions, title: M::MenuStory, name: "Menu", key: "menu dropdown actions destructive", icon: GalleryIcon::Menu, about: M::MenuAbout,
     parts: menu,
 };
 
@@ -615,7 +616,7 @@ fn sort_options<'b>(menu: PopupMenu<'b>, by_date: rx::Input<'b, bool>, nested: b
 }
 
 pub(super) const CLIPBOARD: Spec = Spec {
-    group: Group::Actions, title: M::ClipboardStory, name: "Clipboard", key: "clipboard copy cut paste", icon: IconName::Copy, about: M::ClipboardAbout,
+    group: Group::Actions, title: M::ClipboardStory, name: "Clipboard", key: "clipboard copy cut paste", icon: GalleryIcon::Clipboard, about: M::ClipboardAbout,
     parts: clipboard,
 };
 
@@ -647,7 +648,7 @@ fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const DROP_ZONE: Spec = Spec {
-    group: Group::Actions, title: M::DropZoneStory, name: "Drop zone", key: "drop zone keyboard drag paste file", icon: IconName::File, about: M::DropZoneAbout,
+    group: Group::Actions, title: M::DropZoneStory, name: "Drop zone", key: "drop zone keyboard drag paste file", icon: GalleryIcon::DropZone, about: M::DropZoneAbout,
     parts: drop_zone,
 };
 
@@ -803,7 +804,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TOGGLE: Spec = Spec {
-    group: Group::Actions, title: M::ToggleStory, name: "Toggle", key: "toggle pressed button", icon: IconName::Bold, about: M::ToggleAbout,
+    group: Group::Actions, title: M::ToggleStory, name: "Toggle", key: "toggle pressed button", icon: GalleryIcon::Toggle, about: M::ToggleAbout,
     parts: toggle,
 };
 

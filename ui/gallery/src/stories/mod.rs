@@ -7,6 +7,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use crate::icons::{self, GalleryIcon};
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
@@ -65,13 +66,6 @@ impl Group {
         match self { Group::Actions => StoryMsg::Actions, Group::Inputs => StoryMsg::Inputs, Group::Display => StoryMsg::Display, Group::Overlays => StoryMsg::Overlays, Group::Layout => StoryMsg::Layout, Group::Navigation => StoryMsg::Navigation }
     }
 
-    /// The gradient of its stories' icons in the explorer.
-    pub fn colors(self) -> (u32, u32) {
-        match self {
-            Group::Actions => (0x6366f1, 0x8b5cf6), Group::Inputs => (0x0ea5e9, 0x22d3ee), Group::Display => (0xec4899, 0xf97316),
-            Group::Overlays => (0x8b5cf6, 0xec4899), Group::Layout => (0xf59e0b, 0xef4444), Group::Navigation => (0x10b981, 0x84cc16),
-        }
-    }
 }
 
 /// What the stories say.
@@ -1119,7 +1113,8 @@ impl Story {
     pub fn named(name: &str) -> Option<Story> { Story::ALL.iter().copied().find(|s| s.name() == name) }
     /// What the explorer's search matches.
     pub fn key(self) -> &'static str { self.spec().key }
-    pub fn icon(self) -> IconName { self.spec().icon }
+    pub fn icon(self) -> IconName { self.gallery_icon().kit() }
+    pub(crate) fn gallery_icon(self) -> GalleryIcon { self.spec().icon }
     fn about(self) -> StoryMsg { self.spec().about.clone() }
 }
 
@@ -1131,7 +1126,7 @@ struct Spec {
     name: &'static str,
     /// What the explorer's search matches.
     key: &'static str,
-    icon: IconName,
+    icon: GalleryIcon,
     about: StoryMsg,
     /// The canvas, its controls and its code.
     parts: for<'b> fn(&mut rx::Ui<'b>) -> Parts<'b>,
@@ -1273,7 +1268,7 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
                 .child(rx::div().size_2p5().rounded_full().bg(rgb(0x34d399)))
                 .child(rx::div().pl_2().child(rx::label(M::Canvas))))
             .child(rx::div().style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s })
-                .child(TabBar::new(width).id(Ids::Width).segmented().icon_tab(0u8, IconName::Maximize, M::FullWidth).icon_tab(1, IconName::Minimize, M::Phone))))
+                .child(TabBar::new(width).id(Ids::Width).segmented().icon_tab(0u8, IconName::Maximize, M::FullWidth).icon_tab(1, IconName::Smartphone, M::Phone))))
         // The canvas is in the components' theme; the rest, the storybook's.
         .child(themes.components(move |_| rx::row().justify_center().px_6().py_12().min_h(px(240.0))
             .bg(colors().muted)
@@ -1310,8 +1305,7 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
                 .child(rx::icon(IconName::ChevronRight).size(Axes::BOTH, px(12.0)))
                 .child(rx::label(story.group().title())))
             .child(rx::row().items_center().gap_3()
-                .child(rx::row().size_10().rounded_xl().items_center().justify_center().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).shadow_md()
-                    .child(rx::icon(story.icon()).size(Axes::BOTH, px(20.0)).text_color(rgb(0xffffff))))
+                .child(icons::tile(story.gallery_icon(), 40.0))
                 .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(story.title()))))
             .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(story.about()))))
         .child(stage)

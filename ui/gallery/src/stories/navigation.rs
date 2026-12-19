@@ -1,5 +1,6 @@
 //! The navigation stories.
 
+use crate::icons::GalleryIcon;
 use alloc::format;
 use craft_ui::prelude::*;
 use craft_ui::rx;
@@ -11,7 +12,7 @@ use super::{Spec, Group, Parts, Ids, Arg, M, choice, bool_arg, text_arg};
 
 
 pub(super) const STEPPER: Spec = Spec {
-    group: Group::Navigation, title: M::Stepper, name: "Stepper", key: "stepper", icon: IconName::ChevronsRight, about: M::StepperAbout,
+    group: Group::Navigation, title: M::Stepper, name: "Stepper", key: "stepper", icon: GalleryIcon::Stepper, about: M::StepperAbout,
     parts: stepper,
 };
 
@@ -261,7 +262,7 @@ fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8) -> rx::View<'b> {
 }
 
 pub(super) const BREADCRUMB: Spec = Spec {
-    group: Group::Navigation, title: M::Breadcrumb, name: "Breadcrumb", key: "breadcrumb path trail", icon: IconName::ChevronRight, about: M::BreadcrumbAbout,
+    group: Group::Navigation, title: M::Breadcrumb, name: "Breadcrumb", key: "breadcrumb path trail", icon: GalleryIcon::Breadcrumb, about: M::BreadcrumbAbout,
     parts: breadcrumb,
 };
 
@@ -295,7 +296,7 @@ fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SIDEBAR: Spec = Spec {
-    group: Group::Navigation, title: M::SidebarStory, name: "Sidebar", key: "sidebar navigation drawer rail", icon: IconName::PanelLeft, about: M::SidebarAbout,
+    group: Group::Navigation, title: M::SidebarStory, name: "Sidebar", key: "sidebar navigation drawer rail", icon: GalleryIcon::Sidebar, about: M::SidebarAbout,
     parts: sidebar,
 };
 
@@ -337,7 +338,7 @@ fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const PAGINATION: Spec = Spec {
-    group: Group::Navigation, title: M::PaginationStory, name: "Pagination", key: "pagination pages pager", icon: IconName::ChevronsRight, about: M::PaginationAbout,
+    group: Group::Navigation, title: M::PaginationStory, name: "Pagination", key: "pagination pages pager", icon: GalleryIcon::Pagination, about: M::PaginationAbout,
     parts: pagination,
 };
 
@@ -356,7 +357,7 @@ fn pagination<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const LINK: Spec = Spec {
-    group: Group::Navigation, title: M::LinkStory, name: "Link", key: "link anchor href", icon: IconName::ExternalLink, about: M::LinkAbout,
+    group: Group::Navigation, title: M::LinkStory, name: "Link", key: "link anchor href", icon: GalleryIcon::Link, about: M::LinkAbout,
     parts: link,
 };
 
@@ -371,7 +372,7 @@ fn link<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const MENU_BAR: Spec = Spec {
-    group: Group::Navigation, title: M::MenuBarStory, name: "Menu bar", key: "menu bar menubar file edit", icon: IconName::Menu, about: M::MenuBarAbout,
+    group: Group::Navigation, title: M::MenuBarStory, name: "Menu bar", key: "menu bar menubar file edit", icon: GalleryIcon::MenuBar, about: M::MenuBarAbout,
     parts: menu_bar,
 };
 
@@ -389,7 +390,7 @@ fn menu_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TREE: Spec = Spec {
-    group: Group::Navigation, title: M::TreeStory, name: "Tree", key: "tree file explorer folders outline", icon: IconName::Folder, about: M::TreeAbout,
+    group: Group::Navigation, title: M::TreeStory, name: "Tree", key: "tree file explorer folders outline", icon: GalleryIcon::Tree, about: M::TreeAbout,
     parts: tree,
 };
 
@@ -898,7 +899,7 @@ fn tree_state_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8, disabled: rx::Input<'b, bo
 }
 
 pub(super) const SETTINGS: Spec = Spec {
-    group: Group::Navigation, title: M::SettingsStory, name: "Settings", key: "settings preferences pages search", icon: IconName::Settings, about: M::SettingsAbout,
+    group: Group::Navigation, title: M::SettingsStory, name: "Settings", key: "settings preferences pages search", icon: GalleryIcon::Settings, about: M::SettingsAbout,
     parts: settings,
 };
 
@@ -922,7 +923,7 @@ fn settings<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
 
 pub(super) const LANDMARKS: Spec = Spec {
-    group: Group::Navigation, title: M::LandmarksStory, name: "Landmarks", key: "landmark region main navigation f6 skip", icon: IconName::LayoutDashboard, about: M::LandmarksAbout,
+    group: Group::Navigation, title: M::LandmarksStory, name: "Landmarks", key: "landmark region main navigation f6 skip", icon: GalleryIcon::Landmarks, about: M::LandmarksAbout,
     parts: landmarks,
 };
 

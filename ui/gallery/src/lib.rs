@@ -27,6 +27,7 @@ extern crate alloc;
 pub(crate) fn round(v: f32) -> f32 { libm::roundf(v) }
 
 mod app;
+mod icons;
 mod pages;
 mod stories;
 pub mod explorer;

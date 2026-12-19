@@ -10,6 +10,7 @@
 //! The same pages and stories show either way, and keep their state when
 //! the window crosses the width.
 
+use crate::icons::{self, GalleryIcon};
 use crate::pages::{self, Density, Task};
 use crate::stories::{self, Group, Story};
 use crate::themes::{self, FlashScope, Scope, Themes};
@@ -75,10 +76,10 @@ struct Shared<'b, 'p> {
 }
 
 /// The pages, in the explorer's order, each once: its id, its title, its
-/// icon, its colors, its view, and the messages it says. Adding a page is
+/// icon, its view, and the messages it says. Adding a page is
 /// a module in `pages/` and a line here.
 macro_rules! pages {
-    ($( $page:ident => $title:literal, $icon:ident, $from:literal, $to:literal, |$cx:ident, $shared:ident| $view:expr, [$($msgs:ident($mty:ty)),*]; )*) => {
+    ($( $page:ident => $title:literal, $icon:ident, |$cx:ident, $shared:ident| $view:expr, [$($msgs:ident($mty:ty)),*]; )*) => {
         /// The gallery's pages, which are also the ids of their navigation
         /// links (`Page::Controls`).
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -106,11 +107,9 @@ macro_rules! pages {
         impl Page {
             pub const ALL: [Page; [$(Page::$page),*].len()] = [$(Page::$page),*];
             fn title(self) -> PageTitle { match self { $(Page::$page => PageTitle::$page),* } }
-            fn icon(self) -> IconName { match self { $(Page::$page => IconName::$icon),* } }
+            fn icon(self) -> GalleryIcon { match self { $(Page::$page => GalleryIcon::$icon),* } }
             /// What the explorer's search matches.
             fn key(self) -> &'static str { match self { $(Page::$page => $title),* } }
-            /// Its icon's two colors.
-            fn colors(self) -> (u32, u32) { match self { $(Page::$page => ($from, $to)),* } }
             #[view]
             fn view<'c, 'p: 'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c, 'p>) {
                 match self { $(Page::$page => (|$cx: &mut rx::Ui<'c>, $shared: &Shared<'c, 'p>| $view)(cx, shared)),* }
@@ -120,16 +119,16 @@ macro_rules! pages {
 }
 
 pages! {
-    Dashboard => "Dashboard", LayoutDashboard, 0x6366f1, 0x8b5cf6, |cx, _s| pages::dashboard::page(cx), [Dashboard(crate::pages::dashboard::DashboardMsg)];
-    Tasks => "Tasks", CircleCheck, 0x10b981, 0x14b8a6, |cx, s| pages::tasks::page(cx, s.tasks), [Tasks(crate::pages::tasks::TasksMsg)];
-    Notebook => "Notebook", BookOpen, 0xf59e0b, 0xf97316, |cx, _s| pages::notebook::page(cx), [Notebook(crate::pages::notebook::NotebookMsg)];
-    Design => "Design", Palette, 0xec4899, 0xf43f5e, |cx, _s| pages::design::page(cx), [Design(crate::pages::design::DesignMsg), DesignShape(crate::pages::design::DesignShape)];
-    Controls => "Controls", Settings, 0x0ea5e9, 0x6366f1, |cx, s| pages::controls::page(cx, s.toasts), [Controls(crate::pages::controls::ControlsMsg)];
-    Data => "Async data", Globe, 0x06b6d4, 0x3b82f6, |cx, _s| pages::data::page(cx), [Data(crate::pages::data::DataMsg)];
-    Reactive => "Reactivity", Clock, 0x8b5cf6, 0xd946ef, |cx, _s| pages::reactive::page(cx), [Reactive(crate::pages::reactive::ReactiveMsg)];
-    Overlays => "Overlays", PanelRight, 0x64748b, 0x334155, |cx, _s| pages::overlays::page(cx), [Overlays(crate::pages::overlays::OverlaysMsg), OverlaysChoice(crate::pages::overlays::OverlaysChoice)];
-    Lists => "Virtual list", ChartBar, 0xef4444, 0xf59e0b, |cx, _s| pages::lists::page(cx), [Lists(crate::pages::lists::ListsMsg), Team(crate::pages::lists::Team)];
-    Tests => "Tests", Terminal, 0x22c55e, 0x0ea5e9, |cx, _s| crate::explorer::page(cx), [];
+    Dashboard => "Dashboard", Dashboard, |cx, _s| pages::dashboard::page(cx), [Dashboard(crate::pages::dashboard::DashboardMsg)];
+    Tasks => "Tasks", Tasks, |cx, s| pages::tasks::page(cx, s.tasks), [Tasks(crate::pages::tasks::TasksMsg)];
+    Notebook => "Notebook", Notebook, |cx, _s| pages::notebook::page(cx), [Notebook(crate::pages::notebook::NotebookMsg)];
+    Design => "Design", Design, |cx, _s| pages::design::page(cx), [Design(crate::pages::design::DesignMsg), DesignShape(crate::pages::design::DesignShape)];
+    Controls => "Controls", Controls, |cx, s| pages::controls::page(cx, s.toasts), [Controls(crate::pages::controls::ControlsMsg)];
+    Data => "Async data", AsyncData, |cx, _s| pages::data::page(cx), [Data(crate::pages::data::DataMsg)];
+    Reactive => "Reactivity", Reactivity, |cx, _s| pages::reactive::page(cx), [Reactive(crate::pages::reactive::ReactiveMsg)];
+    Overlays => "Overlays", Overlays, |cx, _s| pages::overlays::page(cx), [Overlays(crate::pages::overlays::OverlaysMsg), OverlaysChoice(crate::pages::overlays::OverlaysChoice)];
+    Lists => "Virtual list", VirtualList, |cx, _s| pages::lists::page(cx), [Lists(crate::pages::lists::ListsMsg), Team(crate::pages::lists::Team)];
+    Tests => "Tests", Tests, |cx, _s| crate::explorer::page(cx), [];
 }
 
 /// The gallery app (`craft_ui::rx`), for a host that runs one
@@ -299,7 +298,7 @@ impl<'b> Shell<'b> {
         let head = rx::div().gap_4().px_4().pt_5().pb_3()
             .style_with(move |cx, s| if cx[rail] && cx[narrow] { s.hidden() } else if cx[rail] { s.px_0().items_center() } else { s })
             .child(rx::row().items_center().gap_3().px_1()
-                .child(mark(36.0).style_with(folded))
+                .child(icons::tile(GalleryIcon::Gallery, 36.0).style_with(folded))
                 .child(rx::div().min_w_0().flex_1().style_with(folded)
                     .child(rx::div().text_base().font_extrabold().tracking_tight().child(rx::label(ShellMsg::Product)))
                     .child(rx::div().text_xs().font_medium().text_color(colors().muted_foreground).child(rx::label(ShellMsg::PatternGallery))))
@@ -343,7 +342,7 @@ impl<'b> Shell<'b> {
             .z_order(1)
             .bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
             .child(nav.menu(Ids::BarMenu))
-            .child(mark(32.0))
+            .child(icons::tile(GalleryIcon::Gallery, 32.0))
             .child(rx::div().min_w_0()
                 .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(ShellMsg::Product)))
                 .child(rx::div().text_base().font_bold().truncate().child(rx::text(title))).flex_1())
@@ -368,27 +367,13 @@ struct Settings<'b> {
     shown: rx::Input<'b, bool>,
 }
 
-/// The product's mark: a gradient tile with the palette.
-fn mark<'b>(size: f32) -> rx::Element<'b> {
-    rx::row().size(Axes::BOTH, px(size)).rounded_xl().items_center().justify_center().shadow_md()
-        .bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899)))
-        .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(size * 0.5)).text_color(rgb(0xffffff)))
-}
-
-/// An item's icon on a tile of its colors.
-fn chip<'b>(icon: IconName, (from, to): (u32, u32), size: f32) -> rx::Element<'b> {
-    rx::row().size(Axes::BOTH, px(size)).flex_shrink_0().rounded_lg().items_center().justify_center()
-        .bg(linear_gradient(135.0, rgb(from), rgb(to)))
-        .child(rx::icon(icon).size(Axes::BOTH, px(size * 0.58)).text_color(rgb(0xffffff)))
-}
-
 /// A group's heading in the explorer (none in the rail).
 fn group_heading<'b>(nav: Nav<'b>, title: impl craft_ui::name::Message) -> rx::Element<'b> {
     rx::div().px_2().pt_4().pb_1().style_with(move |cx, s| if cx[nav.rail] { s.hidden() } else { s }).text_xs().font_bold().tracking_wider().text_color(colors().muted_foreground).child(rx::label(title))
 }
 
 /// One link in the explorer: its chip, its title, and what is beside it.
-fn link<'b>(nav: Nav<'b>, to: Open, icon: IconName, colors_of: (u32, u32), title: rx::Text, key: &'static str) -> rx::Element<'b> {
+fn link<'b>(nav: Nav<'b>, to: Open, icon: GalleryIcon, title: rx::Text, key: &'static str) -> rx::Element<'b> {
     let selected = move |cx: &rx::Ctx<'b>| cx[nav.open] == to;
     let mut link = rx::button()
         .role(craft_ui::a11y::Role::Button)
@@ -409,7 +394,7 @@ fn link<'b>(nav: Nav<'b>, to: Open, icon: IconName, colors_of: (u32, u32), title
             if cx[nav.rail] { s.justify_center().px_0() } else if matches(&cx[nav.query], key) { s } else { s.hidden() }
         })
         .on(Click, move |cx, _| go(cx, nav, to))
-        .child(chip(icon, colors_of, 26.0))
+        .child(icons::tile(icon, 26.0))
         .child(beside(nav, rx::div().min_w_0().truncate().child(rx::label(title)).flex_1()));
     match to {
         Open::Page(page) => {
@@ -441,7 +426,7 @@ fn text_input_entry<'b>(nav: Nav<'b>) -> rx::Element<'b> {
         })
         .child(beside(nav, rx::div().px_2().pt_1().text_xs().font_semibold()
             .text_color(colors().muted_foreground).child(rx::label(TextInputStory))))
-        .children(presets.map(|story| link(nav, Open::Story(story), story.icon(), story.group().colors(), story.title().into(), story.key())))
+        .children(presets.map(|story| link(nav, Open::Story(story), story.gallery_icon(), story.title().into(), story.key())))
 }
 
 /// The explorer: the example pages, then the stories by group, each
@@ -449,10 +434,10 @@ fn text_input_entry<'b>(nav: Nav<'b>) -> rx::Element<'b> {
 fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
     let mut list = rx::div().gap_0p5().child(group_heading(nav, ShellMsg::Examples));
     for page in Page::ALL {
-        list = list.child(link(nav, Open::Page(page), page.icon(), page.colors(), page.title().into(), page.key()));
+        list = list.child(link(nav, Open::Page(page), page.icon(), page.title().into(), page.key()));
     }
     list = list.child(group_heading(nav, themes::ThemeMsg::ThemeLabel))
-        .child(link(nav, Open::Designer, IconName::Palette, (0x8b5cf6, 0xec4899), themes::ThemeMsg::Designer.into(), "theme designer colors palette"));
+        .child(link(nav, Open::Designer, GalleryIcon::ThemeDesigner, themes::ThemeMsg::Designer.into(), "theme designer colors palette"));
     list = list.child(group_heading(nav, stories::StoryMsg::Components));
     for group in Group::ALL {
         let any = move |cx: &rx::Ctx<'b>| Story::ALL.iter().any(|s| s.group() == group && matches(&cx[nav.query], s.key()));
@@ -463,7 +448,7 @@ fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
             match story {
                 Story::TextField => list = list.child(text_input_entry(nav)),
                 Story::SearchField => (),
-                _ => list = list.child(link(nav, Open::Story(story), story.icon(), group.colors(), story.title().into(), story.key())),
+                _ => list = list.child(link(nav, Open::Story(story), story.gallery_icon(), story.title().into(), story.key())),
             }
         }
     }

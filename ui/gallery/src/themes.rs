@@ -18,6 +18,7 @@ use craft_ui::rx::components::Toggle;
 use craft_ui::style::Rgba;
 use craft_ui::theme::ColorToken;
 use crate::round;
+use crate::icons::{self, GalleryIcon, IconStyle};
 
 /// A theme to pick: a preset, or the one made in the designer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -46,11 +47,11 @@ impl Preset {
             Preset::Dark => Theme::dark(),
             Preset::Light => Theme::light(),
             Preset::Midnight => Theme::dark().with_accent(rgb(0x818cf8).into()),
-            Preset::Ocean => Theme::light().with_accent(rgb(0x0369a1).into()),
+            Preset::Ocean => Theme::light().with_accent(rgb(0x0369a1).into()).with_extension(IconStyle::Detailed),
             Preset::Forest => Theme::dark().with_accent(rgb(0x10b981).into()),
             Preset::Rose => Theme::light().with_accent(rgb(0xe11d48).into()),
             Preset::Sunset => Theme::dark().with_accent(rgb(0xf97316).into()),
-            Preset::Wireframe => Theme::wireframe(),
+            Preset::Wireframe => Theme::wireframe().with_extension(IconStyle::Diagram),
             Preset::Custom => custom.theme(),
         }
     }
@@ -265,7 +266,7 @@ impl<'b> Themes<'b> {
             .child(rx::button().id(ThemeIds::DesignerLink).role(craft_ui::a11y::Role::MenuItem).focusable().cursor_pointer()
                 .flex_row().items_center().gap_3().px_2().py_1p5().rounded_md().text_sm()
                 .when(State::Hover, |s| s.bg(colors().accent))
-                .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(16.0)))
+                .child(icons::glyph(GalleryIcon::ThemeDesigner, 16.0))
                 .child(rx::label(ThemeMsg::DesignATheme))
                 .on(Click, move |cx, _| { cx[open] = false; cx[self.design] = true; }))
     }
@@ -341,8 +342,7 @@ impl<'b> Themes<'b> {
         rx::div().gap_6()
             .child(rx::div().gap_2()
                 .child(rx::row().items_center().gap_3()
-                    .child(rx::row().size_10().rounded_xl().items_center().justify_center().bg(linear_gradient(135.0, rgb(0x6366f1), rgb(0xec4899))).shadow_md()
-                        .child(rx::icon(IconName::Palette).size(Axes::BOTH, px(20.0)).text_color(rgb(0xffffff))))
+                    .child(icons::tile(GalleryIcon::ThemeDesigner, 40.0))
                     .child(rx::div().text_3xl().font_extrabold().tracking_tight().child(rx::label(ThemeMsg::Designer))))
                 .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(ThemeMsg::DesignerAbout))))
             .child(rx::grid().gap_6().bounds(size)

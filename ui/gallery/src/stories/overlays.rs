@@ -1,5 +1,6 @@
 //! The overlay stories: what opens over the page.
 
+use crate::icons::GalleryIcon;
 use alloc::format;
 use alloc::string::String;
 use craft_ui::prelude::*;
@@ -23,7 +24,7 @@ fn said<'b>(text: impl Fn(&rx::Ctx<'b>) -> M + 'b) -> rx::Element<'b> {
 }
 
 pub(super) const DIALOG: Spec = Spec {
-    group: Group::Overlays, title: M::DialogStory, name: "Dialog", key: "dialog modal window", icon: IconName::Square, about: M::DialogAbout,
+    group: Group::Overlays, title: M::DialogStory, name: "Dialog", key: "dialog modal window", icon: GalleryIcon::Dialog, about: M::DialogAbout,
     parts: dialog,
 };
 
@@ -297,7 +298,7 @@ fn removable_overlay_row<'b>(cx: &mut rx::Ui<'b>, menu: bool, fallback: bool) ->
 }
 
 pub(super) const ALERT_DIALOG: Spec = Spec {
-    group: Group::Overlays, title: M::AlertDialogStory, name: "Alert dialog", key: "alert dialog confirm destructive", icon: IconName::TriangleAlert, about: M::AlertDialogAbout,
+    group: Group::Overlays, title: M::AlertDialogStory, name: "Alert dialog", key: "alert dialog confirm destructive", icon: GalleryIcon::AlertDialog, about: M::AlertDialogAbout,
     parts: alert_dialog,
 };
 
@@ -332,7 +333,7 @@ fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const POPOVER: Spec = Spec {
-    group: Group::Overlays, title: M::PopoverStory, name: "Popover", key: "popover popup panel", icon: IconName::Filter, about: M::PopoverAbout,
+    group: Group::Overlays, title: M::PopoverStory, name: "Popover", key: "popover popup panel", icon: GalleryIcon::Popover, about: M::PopoverAbout,
     parts: popover,
 };
 
@@ -654,7 +655,7 @@ fn replacement_dialog_focus<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 }
 
 pub(super) const TOOLTIP: Spec = Spec {
-    group: Group::Overlays, title: M::TooltipStory, name: "Tooltip", key: "tooltip hint", icon: IconName::Info, about: M::TooltipAbout,
+    group: Group::Overlays, title: M::TooltipStory, name: "Tooltip", key: "tooltip hint", icon: GalleryIcon::Tooltip, about: M::TooltipAbout,
     parts: tooltip,
 };
 
@@ -681,7 +682,7 @@ fn tooltip<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const HOVER_CARD: Spec = Spec {
-    group: Group::Overlays, title: M::HoverCardStory, name: "Hover card", key: "hover card preview profile", icon: IconName::User, about: M::HoverCardAbout,
+    group: Group::Overlays, title: M::HoverCardStory, name: "Hover card", key: "hover card preview profile", icon: GalleryIcon::HoverCard, about: M::HoverCardAbout,
     parts: hover_card,
 };
 
@@ -708,7 +709,7 @@ fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SHEET: Spec = Spec {
-    group: Group::Overlays, title: M::SheetStory, name: "Sheet", key: "sheet drawer panel slide", icon: IconName::PanelRight, about: M::SheetAbout,
+    group: Group::Overlays, title: M::SheetStory, name: "Sheet", key: "sheet drawer panel slide", icon: GalleryIcon::Sheet, about: M::SheetAbout,
     parts: sheet,
 };
 
@@ -783,7 +784,7 @@ fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const CONTEXT_MENU: Spec = Spec {
-    group: Group::Overlays, title: M::ContextMenuStory, name: "Context menu", key: "context menu right click", icon: IconName::EllipsisVertical, about: M::ContextMenuAbout,
+    group: Group::Overlays, title: M::ContextMenuStory, name: "Context menu", key: "context menu right click", icon: GalleryIcon::ContextMenu, about: M::ContextMenuAbout,
     parts: context_menu,
 };
 
@@ -803,7 +804,7 @@ fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const COMMAND: Spec = Spec {
-    group: Group::Overlays, title: M::CommandStory, name: "Command palette", key: "command palette search actions", icon: IconName::Terminal, about: M::CommandAbout,
+    group: Group::Overlays, title: M::CommandStory, name: "Command palette", key: "command palette search actions", icon: GalleryIcon::CommandPalette, about: M::CommandAbout,
     parts: command,
 };
 

@@ -1,5 +1,6 @@
 //! The inputs stories.
 
+use crate::icons::GalleryIcon;
 use alloc::format;
 use alloc::string::String;
 use craft_ui::prelude::*;
@@ -11,7 +12,7 @@ use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted}
 
 
 pub(super) const SWITCH: Spec = Spec {
-    group: Group::Inputs, title: M::Switch, name: "Switch", key: "switch", icon: IconName::Settings, about: M::SwitchAbout,
+    group: Group::Inputs, title: M::Switch, name: "Switch", key: "switch", icon: GalleryIcon::Switch, about: M::SwitchAbout,
     parts: switch,
 };
 
@@ -83,7 +84,7 @@ impl<'b> States<'b> {
 }
 
 pub(super) const CHECKBOX: Spec = Spec {
-    group: Group::Inputs, title: M::Checkbox, name: "Checkbox", key: "checkbox", icon: IconName::CircleCheck, about: M::CheckboxAbout,
+    group: Group::Inputs, title: M::Checkbox, name: "Checkbox", key: "checkbox", icon: GalleryIcon::Checkbox, about: M::CheckboxAbout,
     parts: checkbox,
 };
 
@@ -101,7 +102,7 @@ fn checkbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SLIDER: Spec = Spec {
-    group: Group::Inputs, title: M::Slider, name: "Slider", key: "slider", icon: IconName::Filter, about: M::SliderAbout,
+    group: Group::Inputs, title: M::Slider, name: "Slider", key: "slider", icon: GalleryIcon::Slider, about: M::SliderAbout,
     parts: slider,
 };
 
@@ -279,7 +280,7 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const RATING: Spec = Spec {
-    group: Group::Inputs, title: M::Rating, name: "Rating", key: "rating", icon: IconName::Star, about: M::RatingAbout,
+    group: Group::Inputs, title: M::Rating, name: "Rating", key: "rating", icon: GalleryIcon::Rating, about: M::RatingAbout,
     parts: rating,
 };
 
@@ -294,7 +295,7 @@ fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TEXT_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field text input textarea multiline", icon: IconName::Pencil, about: M::TextFieldAbout,
+    group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field text input textarea multiline", icon: GalleryIcon::TextField, about: M::TextFieldAbout,
     parts: text_field,
 };
 
@@ -332,7 +333,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const COMBOBOX: Spec = Spec {
-    group: Group::Inputs, title: M::Combobox, name: "Combobox", key: "combobox autocomplete search filter", icon: IconName::Search, about: M::ComboboxAbout,
+    group: Group::Inputs, title: M::Combobox, name: "Combobox", key: "combobox autocomplete search filter", icon: GalleryIcon::Combobox, about: M::ComboboxAbout,
     parts: combobox,
 };
 
@@ -544,7 +545,7 @@ fn combobox_multiple<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
 }
 
 pub(super) const LABEL: Spec = Spec {
-    group: Group::Inputs, title: M::LabelStory, name: "Label", key: "label caption required", icon: IconName::Pencil, about: M::LabelAbout,
+    group: Group::Inputs, title: M::LabelStory, name: "Label", key: "label caption required", icon: GalleryIcon::Label, about: M::LabelAbout,
     parts: label,
 };
 
@@ -571,7 +572,7 @@ fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::FieldStory, name: "Field", key: "field form label error required", icon: IconName::Pencil, about: M::FieldAbout,
+    group: Group::Inputs, title: M::FieldStory, name: "Field", key: "field form label error required", icon: GalleryIcon::Field, about: M::FieldAbout,
     parts: field,
 };
 
@@ -598,7 +599,7 @@ fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const RADIO_GROUP: Spec = Spec {
-    group: Group::Inputs, title: M::RadioGroupStory, name: "Radio group", key: "radio group choice option", icon: IconName::Circle, about: M::RadioGroupAbout,
+    group: Group::Inputs, title: M::RadioGroupStory, name: "Radio group", key: "radio group choice option", icon: GalleryIcon::RadioGroup, about: M::RadioGroupAbout,
     parts: radio_group,
 };
 
@@ -624,7 +625,7 @@ fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const FIELDSET: Spec = Spec {
-    group: Group::Inputs, title: M::FieldsetStory, name: "Fieldset", key: "fieldset group legend form", icon: IconName::Inbox, about: M::FieldsetAbout,
+    group: Group::Inputs, title: M::FieldsetStory, name: "Fieldset", key: "fieldset group legend form", icon: GalleryIcon::Fieldset, about: M::FieldsetAbout,
     parts: fieldset,
 };
 
@@ -646,7 +647,7 @@ fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const FORM: Spec = Spec {
-    group: Group::Inputs, title: M::FormStory, name: "Form", key: "form submit validation error native aria server", icon: IconName::Check, about: M::FormAbout,
+    group: Group::Inputs, title: M::FormStory, name: "Form", key: "form submit validation error native aria server", icon: GalleryIcon::Form, about: M::FormAbout,
     parts: form,
 };
 
@@ -700,7 +701,7 @@ fn form<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const CALENDAR: Spec = Spec {
-    group: Group::Inputs, title: M::CalendarStory, name: "Calendar", key: "calendar date picker month day", icon: IconName::Calendar, about: M::CalendarAbout,
+    group: Group::Inputs, title: M::CalendarStory, name: "Calendar", key: "calendar date picker month day", icon: GalleryIcon::Calendar, about: M::CalendarAbout,
     parts: calendar,
 };
 
@@ -995,7 +996,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TOKEN_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::TokenFieldStory, name: "Token field", key: "token field mention tag chip text", icon: IconName::Pencil, about: M::TokenFieldAbout,
+    group: Group::Inputs, title: M::TokenFieldStory, name: "Token field", key: "token field mention tag chip text", icon: GalleryIcon::TokenField, about: M::TokenFieldAbout,
     parts: token_field,
 };
 
@@ -1090,7 +1091,7 @@ fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SEARCH_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::SearchFieldStory, name: "Search field", key: "search field searchbox query clear text input", icon: IconName::Search, about: M::SearchFieldAbout,
+    group: Group::Inputs, title: M::SearchFieldStory, name: "Search field", key: "search field searchbox query clear text input", icon: GalleryIcon::SearchField, about: M::SearchFieldAbout,
     parts: search_field,
 };
 
@@ -1133,7 +1134,7 @@ fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SELECT: Spec = Spec {
-    group: Group::Inputs, title: M::SelectStory, name: "Select", key: "select dropdown picker options", icon: IconName::ChevronsUpDown, about: M::SelectAbout,
+    group: Group::Inputs, title: M::SelectStory, name: "Select", key: "select dropdown picker options", icon: GalleryIcon::Select, about: M::SelectAbout,
     parts: select,
 };
 
@@ -1205,7 +1206,7 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const NUMBER_INPUT: Spec = Spec {
-    group: Group::Inputs, title: M::NumberInputStory, name: "Number input", key: "number numeric amount decimal", icon: IconName::Keyboard, about: M::NumberInputAbout,
+    group: Group::Inputs, title: M::NumberInputStory, name: "Number input", key: "number numeric amount decimal", icon: GalleryIcon::NumberInput, about: M::NumberInputAbout,
     parts: number_input,
 };
 
@@ -1318,7 +1319,7 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const OTP_INPUT: Spec = Spec {
-    group: Group::Inputs, title: M::OtpStory, name: "One-time code", key: "otp one-time code verification pin", icon: IconName::Mail, about: M::OtpAbout,
+    group: Group::Inputs, title: M::OtpStory, name: "One-time code", key: "otp one-time code verification pin", icon: GalleryIcon::OtpInput, about: M::OtpAbout,
     parts: otp_input,
 };
 
@@ -1337,7 +1338,7 @@ fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TIME_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::TimeFieldStory, name: "Time field", key: "time clock hour minute", icon: IconName::Clock, about: M::TimeFieldAbout,
+    group: Group::Inputs, title: M::TimeFieldStory, name: "Time field", key: "time clock hour minute", icon: GalleryIcon::TimeField, about: M::TimeFieldAbout,
     parts: time_field,
 };
 
@@ -1417,7 +1418,7 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const DATE_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::DateFieldStory, name: "Date field", key: "date field day month year typed", icon: IconName::Calendar, about: M::DateFieldAbout,
+    group: Group::Inputs, title: M::DateFieldStory, name: "Date field", key: "date field day month year typed", icon: GalleryIcon::DateField, about: M::DateFieldAbout,
     parts: date_field,
 };
 
@@ -1489,7 +1490,7 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const DATE_PICKER: Spec = Spec {
-    group: Group::Inputs, title: M::DatePickerStory, name: "Date picker", key: "date picker calendar range", icon: IconName::Calendar, about: M::DatePickerAbout,
+    group: Group::Inputs, title: M::DatePickerStory, name: "Date picker", key: "date picker calendar range", icon: GalleryIcon::DatePicker, about: M::DatePickerAbout,
     parts: date_picker,
 };
 
@@ -1559,7 +1560,7 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const COLOR_PICKER: Spec = Spec {
-    group: Group::Inputs, title: M::ColorPickerStory, name: "Color picker", key: "color colour picker hex palette", icon: IconName::Palette, about: M::ColorPickerAbout,
+    group: Group::Inputs, title: M::ColorPickerStory, name: "Color picker", key: "color colour picker hex palette", icon: GalleryIcon::ColorPicker, about: M::ColorPickerAbout,
     parts: color_picker,
 };
 
@@ -1697,7 +1698,7 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const LIST: Spec = Spec {
-    group: Group::Inputs, title: M::ListStory, name: "List", key: "list listbox sections search choose", icon: IconName::Menu, about: M::ListAbout,
+    group: Group::Inputs, title: M::ListStory, name: "List", key: "list listbox sections search choose", icon: GalleryIcon::List, about: M::ListAbout,
     parts: list,
 };
 
@@ -1740,7 +1741,7 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const LISTBOX: Spec = Spec {
-    group: Group::Inputs, title: M::ListboxStory, name: "Listbox", key: "listbox options select multiple typeahead", icon: IconName::Menu, about: M::ListboxAbout,
+    group: Group::Inputs, title: M::ListboxStory, name: "Listbox", key: "listbox options select multiple typeahead", icon: GalleryIcon::Listbox, about: M::ListboxAbout,
     parts: listbox,
 };
 
@@ -2199,7 +2200,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const GRID_LIST: Spec = Spec {
-    group: Group::Inputs, title: M::GridListStory, name: "GridList", key: "grid list rows controls select checkboxes", icon: IconName::Menu, about: M::GridListAbout,
+    group: Group::Inputs, title: M::GridListStory, name: "GridList", key: "grid list rows controls select checkboxes", icon: GalleryIcon::GridList, about: M::GridListAbout,
     parts: grid_list,
 };
 
@@ -2635,7 +2636,7 @@ fn grid_list_drag<'b>(cx: &mut rx::Ui<'b>, drag: u8, horizontal: bool, sections:
 }
 
 pub(super) const CODE_EDITOR: Spec = Spec {
-    group: Group::Inputs, title: M::CodeEditorStory, name: "CodeEditor", key: "code editor source syntax highlight gutter line numbers textarea", icon: IconName::File, about: M::CodeEditorAbout,
+    group: Group::Inputs, title: M::CodeEditorStory, name: "CodeEditor", key: "code editor source syntax highlight gutter line numbers textarea", icon: GalleryIcon::CodeEditor, about: M::CodeEditorAbout,
     parts: code_editor,
 };
 

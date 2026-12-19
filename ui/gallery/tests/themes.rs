@@ -187,3 +187,48 @@ fn a_storys_canvas_takes_the_components_theme() {
     pick(&mut app, &mut now, Scope::Ui, Preset::Light);
     assert!(!dark(canvas(&mut app)), "and follows the storybook's");
 }
+
+#[test]
+fn the_catalog_redraws_its_icons_in_the_storybook_theme() {
+    use craft_ui::render::PaintOp;
+    use craft_ui::style::Background;
+    use craft_ui_gallery::Story;
+
+    let mut app = WebApp::rx(1280.0, 1100.0, gallery);
+    app.check_frames();
+    let mut now = 0.0;
+    app.frame(now);
+    let story = Story::Checkbox;
+    app.harness().click(story);
+    step(&mut app, &mut now, 300.0);
+
+    let mark = |app: &mut WebApp| {
+        let scene = app.harness().paint_of(story);
+        let at = scene.ops.iter().position(|op| matches!(op, PaintOp::Icon { .. })).expect("catalog icon");
+        let PaintOp::Icon { data, color, .. } = scene.ops[at] else { unreachable!() };
+        let (background, radius) = scene.ops[..at].iter().rev().find_map(|op| match op {
+            PaintOp::Quad { background: Some(Background::Solid(background)), radius, .. } => Some((*background, *radius)),
+            _ => None,
+        }).expect("icon tile");
+        assert!(color.contrast_ratio(background) >= 3.0);
+        assert!(app.harness().paint().ops.iter().any(|op| matches!(op, PaintOp::Icon { data: heading, bounds, .. }
+            if *heading == data && bounds.width > 24.0)), "the story heading uses the same glyph as the catalog");
+        (data, color, background, radius)
+    };
+
+    let dark = mark(&mut app);
+    pick(&mut app, &mut now, Scope::Components, Preset::Light);
+    assert_eq!(dark, mark(&mut app));
+    let mut drawings = std::collections::BTreeSet::new();
+    drawings.insert(dark.0);
+    for preset in Preset::ALL {
+        pick(&mut app, &mut now, Scope::Ui, preset);
+        let (drawing, ink, background, radius) = mark(&mut app);
+        drawings.insert(drawing);
+        if preset == Preset::Wireframe {
+            assert_eq!(radius, [0.0; 4]);
+            assert_eq!((ink, background), (craft_ui::style::Rgba::BLACK, craft_ui::style::Rgba::WHITE));
+        }
+    }
+    assert_eq!(drawings.len(), 3, "outline, detailed, and diagram icons each use different paths");
+}

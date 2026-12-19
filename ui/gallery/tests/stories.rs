@@ -23,9 +23,12 @@ fn overlaps(app: &mut WebApp, at: &str, problems: &mut Vec<String>) {
 
 #[test]
 fn every_story_opens_on_a_phone_and_a_desktop() {
+    use craft_ui::render::PaintOp;
+
     let mut problems = Vec::new();
     for width in [390.0, 1280.0] {
         let mut app = WebApp::rx(width, 900.0, gallery);
+        let mut icons = std::collections::BTreeSet::new();
         app.check_frames();
         app.frame(0.0);
         let mut now = 0.0;
@@ -37,6 +40,11 @@ fn every_story_opens_on_a_phone_and_a_desktop() {
             assert!(app.harness().exists("#Ids::Stage"), "{story:?} at {width} px shows its stage");
             let stage = app.harness().bounds("#Ids::Stage");
             assert!(stage.width > 0.0 && stage.x >= 0.0 && stage.x + stage.width <= width + 0.5, "{story:?} at {width} px: the stage fits, {stage:?}");
+            let chip = app.harness().paint_of(story).ops.into_iter().find_map(|op| match op {
+                PaintOp::Icon { data, .. } => Some(data),
+                _ => None,
+            }).unwrap_or_else(|| panic!("{story:?} at {width} px has no catalog icon"));
+            assert!(icons.insert(chip), "{story:?} at {width} px shares its icon with another story");
             overlaps(&mut app, &format!("{width} px, {story:?}"), &mut problems);
         }
     }

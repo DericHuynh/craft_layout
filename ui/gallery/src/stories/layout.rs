@@ -1,5 +1,6 @@
 //! The layout stories.
 
+use crate::icons::GalleryIcon;
 use alloc::format;
 use alloc::string::String;
 use craft_ui::prelude::*;
@@ -10,7 +11,7 @@ use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted}
 
 
 pub(super) const CARD: Spec = Spec {
-    group: Group::Layout, title: M::Card, name: "Card", key: "card panel", icon: IconName::LayoutDashboard, about: M::CardAbout,
+    group: Group::Layout, title: M::Card, name: "Card", key: "card panel", icon: GalleryIcon::Card, about: M::CardAbout,
     parts: card,
 };
 
@@ -43,7 +44,7 @@ fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const ASPECT_RATIO: Spec = Spec {
-    group: Group::Layout, title: M::AspectRatio, name: "Aspect ratio", key: "aspect ratio video image", icon: IconName::Image, about: M::AspectRatioAbout,
+    group: Group::Layout, title: M::AspectRatio, name: "Aspect ratio", key: "aspect ratio video image", icon: GalleryIcon::AspectRatio, about: M::AspectRatioAbout,
     parts: aspect_ratio,
 };
 
@@ -71,7 +72,7 @@ fn aspect_ratio<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const COLLAPSIBLE: Spec = Spec {
-    group: Group::Layout, title: M::CollapsibleStory, name: "Collapsible", key: "collapsible disclosure expand", icon: IconName::ChevronDown, about: M::CollapsibleAbout,
+    group: Group::Layout, title: M::CollapsibleStory, name: "Collapsible", key: "collapsible disclosure expand", icon: GalleryIcon::Collapsible, about: M::CollapsibleAbout,
     parts: collapsible,
 };
 
@@ -99,7 +100,7 @@ fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const CONTROL_SIZES: Spec = Spec {
-    group: Group::Layout, title: M::ControlSizesStory, name: "Control sizes", key: "control size toolbar small large density", icon: IconName::Maximize, about: M::ControlSizesAbout,
+    group: Group::Layout, title: M::ControlSizesStory, name: "Control sizes", key: "control size toolbar small large density", icon: GalleryIcon::ControlSizes, about: M::ControlSizesAbout,
     parts: control_sizes,
 };
 
@@ -148,7 +149,7 @@ fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const ACCORDION: Spec = Spec {
-    group: Group::Layout, title: M::AccordionStory, name: "Accordion", key: "accordion disclosure faq sections", icon: IconName::ChevronDown, about: M::AccordionAbout,
+    group: Group::Layout, title: M::AccordionStory, name: "Accordion", key: "accordion disclosure faq sections", icon: GalleryIcon::Accordion, about: M::AccordionAbout,
     parts: accordion,
 };
 
@@ -173,7 +174,7 @@ fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const GROUP_BOX: Spec = Spec {
-    group: Group::Layout, title: M::GroupBoxStory, name: "Group box", key: "group box frame settings section", icon: IconName::Square, about: M::GroupBoxAbout,
+    group: Group::Layout, title: M::GroupBoxStory, name: "Group box", key: "group box frame settings section", icon: GalleryIcon::GroupBox, about: M::GroupBoxAbout,
     parts: group_box,
 };
 
@@ -189,7 +190,7 @@ fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TOOLBAR: Spec = Spec {
-    group: Group::Layout, title: M::ToolbarStory, name: "Toolbar", key: "toolbar tools roving arrows", icon: IconName::Pencil, about: M::ToolbarAbout,
+    group: Group::Layout, title: M::ToolbarStory, name: "Toolbar", key: "toolbar tools roving arrows", icon: GalleryIcon::Toolbar, about: M::ToolbarAbout,
     parts: toolbar,
 };
 
@@ -302,7 +303,7 @@ fn toolbar_mixed<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 }
 
 pub(super) const RESIZABLE: Spec = Spec {
-    group: Group::Layout, title: M::ResizableStory, name: "Resizable", key: "resizable split panes panels splitter", icon: IconName::PanelLeft, about: M::ResizableAbout,
+    group: Group::Layout, title: M::ResizableStory, name: "Resizable", key: "resizable split panes panels splitter", icon: GalleryIcon::Resizable, about: M::ResizableAbout,
     parts: resizable,
 };
 
@@ -349,7 +350,7 @@ fn pane<'b>(name: M) -> rx::Element<'b> {
 }
 
 pub(super) const SCROLL_AREA: Spec = Spec {
-    group: Group::Layout, title: M::ScrollAreaStory, name: "Scroll area", key: "scroll area scrollbar overflow", icon: IconName::ChevronsUpDown, about: M::ScrollAreaAbout,
+    group: Group::Layout, title: M::ScrollAreaStory, name: "Scroll area", key: "scroll area scrollbar overflow", icon: GalleryIcon::ScrollArea, about: M::ScrollAreaAbout,
     parts: scroll_area,
 };
 
@@ -371,7 +372,7 @@ fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TITLE_BAR: Spec = Spec {
-    group: Group::Layout, title: M::TitleBarStory, name: "Title bar", key: "title bar window chrome frame", icon: IconName::Maximize, about: M::TitleBarAbout,
+    group: Group::Layout, title: M::TitleBarStory, name: "Title bar", key: "title bar window chrome frame", icon: GalleryIcon::TitleBar, about: M::TitleBarAbout,
     parts: title_bar,
 };
 
@@ -386,7 +387,7 @@ fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const STATUS_BAR: Spec = Spec {
-    group: Group::Layout, title: M::StatusBarStory, name: "Status bar", key: "status bar footer editor", icon: IconName::PanelBottom, about: M::StatusBarAbout,
+    group: Group::Layout, title: M::StatusBarStory, name: "Status bar", key: "status bar footer editor", icon: GalleryIcon::StatusBar, about: M::StatusBarAbout,
     parts: status_bar,
 };
 
@@ -406,7 +407,7 @@ fn status_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const HEADER: Spec = Spec {
-    group: Group::Layout, title: M::HeaderStory, name: "Header", key: "header app bar top bar navigation", icon: IconName::PanelRight, about: M::HeaderAbout,
+    group: Group::Layout, title: M::HeaderStory, name: "Header", key: "header app bar top bar navigation", icon: GalleryIcon::Header, about: M::HeaderAbout,
     parts: header,
 };
 
@@ -428,7 +429,7 @@ fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
 
 pub(super) const FOCUS_GROUP: Spec = Spec {
-    group: Group::Layout, title: M::FocusGroupStory, name: "Focus group", key: "focus group scope manager arrow keys", icon: IconName::Keyboard, about: M::FocusGroupAbout,
+    group: Group::Layout, title: M::FocusGroupStory, name: "Focus group", key: "focus group scope manager arrow keys", icon: GalleryIcon::FocusGroup, about: M::FocusGroupAbout,
     parts: focus_group,
 };
 
