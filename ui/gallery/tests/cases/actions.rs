@@ -864,6 +864,19 @@ mod drop_zone {
     }
 
     #[test]
+    fn a_file_drag_offers_mime_types_before_any_files_are_delivered() {
+        play(Story::DropZone, vec![
+            s("click:@Move plain-text files", "Accept a move only when the file offer contains plain text alone"),
+            s("file-drag-preview:move:text/plain -> #Ids::DropTarget", "Enter the drop target with a plain-text file")
+                .check(C::painted("#Ids::DropTarget", ColorToken::Ring)).check(C::text("#Ids::Value", "Nothing dropped")).check(C::text("#Ids::Inner", "Nothing dropped")),
+            s("file-drag-preview:cancel:text/html -> #Ids::DropTarget", "Decline an HTML file before delivery")
+                .check(C::unpainted("#Ids::DropTarget", ColorToken::Ring)).check(C::text("#Ids::Value", "Nothing dropped")),
+            s("file-drag-preview:cancel:text/plain|text/html -> #Ids::DropTarget", "The policy receives both types in a mixed offer")
+                .check(C::text("#Ids::Value", "Nothing dropped")),
+        ]);
+    }
+
+    #[test]
     fn a_drop_target_can_override_the_operation_or_decline_a_pointer_drag() {
         play(Story::DropZone, vec![
             s("click:Request copy", "The destination requests a copy"),

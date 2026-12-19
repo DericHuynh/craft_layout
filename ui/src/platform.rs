@@ -49,6 +49,8 @@ pub trait Platform: 'static {
     fn today(&self) -> Option<crate::intl::Date> {
         None
     }
+    /// The current instant in the user's local zone, if the host supplies a clock.
+    fn now(&self) -> Option<crate::intl::ZonedDateTime> { None }
     /// Who draws the window's buttons. By default it follows the OS the
     /// app was built for: the system's on macOS (at the title bar's
     /// start), none on the web, the app's elsewhere.
@@ -118,7 +120,27 @@ pub fn window(op: WindowOp) {
 
 /// Today's date, if the host says.
 pub fn today() -> Option<crate::intl::Date> {
-    platform().today()
+    platform().today().or_else(|| now().map(|now| now.date()))
+}
+
+/// The current instant in the user's local zone, if the host supplies it.
+pub fn now() -> Option<crate::intl::ZonedDateTime> {
+    platform().now().or_else(|| {
+        let millis = BROWSER_TIME.with(core::cell::Cell::get)?;
+        BROWSER_ZONE.with(|zone| {
+            let zone = zone.borrow();
+            crate::intl::ZonedDateTime::from_unix_milliseconds(millis, &zone)
+        })
+    })
+}
+
+pub(crate) fn set_browser_time(millis: i64) {
+    BROWSER_TIME.with(|time| time.set(Some(millis)));
+}
+
+pub(crate) fn set_browser_zone(name: &str) {
+    let Some(zone) = crate::intl::TimeZone::parse(name) else { return; };
+    BROWSER_ZONE.with(|current| *current.borrow_mut() = zone);
 }
 
 /// Who draws the window's buttons here.
@@ -172,6 +194,8 @@ enum Installed {
 crate::local::ui_local! {
     static PLATFORM: RefCell<Option<Installed>> = RefCell::new(None);
     static PRIMARY_IS_COMMAND: core::cell::Cell<Option<bool>> = core::cell::Cell::new(None);
+    static BROWSER_TIME: core::cell::Cell<Option<i64>> = core::cell::Cell::new(None);
+    static BROWSER_ZONE: RefCell<crate::intl::TimeZone> = RefCell::new(crate::intl::TimeZone::utc());
 }
 
 /// Whether the primary shortcut modifier (`Shortcut::primary`, `mod-`) is

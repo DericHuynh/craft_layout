@@ -711,6 +711,13 @@ enum CalendarSample {
     #[text("Retail year 2023")] RetailYear,
     #[text("Retail quarter")] RetailQuarter,
     #[text("Retail appointment")] RetailAppointment,
+    #[text("Berlin calendar")] Berlin,
+    #[text("New York calendar")] NewYork,
+    #[text("Zoned appointment")] ZonedAppointment,
+    #[text("Date-only appointment")] DateOnlyAppointment,
+    #[text("Use Berlin time")] UseBerlin,
+    #[text("Use New York time")] UseNewYork,
+    #[text("Use default time zone")] UseDefaultZone,
     #[text("Booking schedule")] Booking,
     #[text("Choose a day for your visit.")] Description,
     #[text("Use the calendar to pick an appointment.")] DefaultDescription,
@@ -779,6 +786,45 @@ impl craft_ui::rx::components::CalendarSystem for RetailCalendar {
     }
 }
 
+fn zoned_calendar<'b>(cx: &mut rx::Ui<'b>, sample: u8, range: bool) -> rx::View<'b> {
+    use craft_ui::intl::{Date, TimeZone, ZonedDateTime};
+    use craft_ui::rx::components::DateValue;
+    let berlin = TimeZone::parse("Europe/Berlin").expect("Berlin time zone");
+    let new_york = TimeZone::parse("America/New_York").expect("New York time zone");
+    // 23:30 UTC on December 10, 2026 is December 11 in Berlin and Tokyo.
+    // It is still December 10 in New York and Los Angeles.
+    let local = if sample == 16 { "America/Los_Angeles" } else { "Asia/Tokyo" };
+    let local = TimeZone::parse(local).expect("mock host time zone");
+    let instant = ZonedDateTime::from_unix_seconds(1796945400, &local).expect("a December instant");
+    let zone = cx.input(match sample {
+        13 => Some(berlin.clone()),
+        14 => Some(new_york.clone()),
+        _ => None,
+    });
+    let date = Date::new(2026, 12, 25).expect("December 25, 2026");
+    let display_zone = move |cx: &rx::Ctx<'b>| cx[zone].clone();
+    let clock = move |_: &rx::Ctx<'b>| instant.clone();
+    let (calendar, picked): (rx::View<'b>, rx::View<'b>) = if sample == 15 {
+        let value = cx.input(ZonedDateTime::at(date, 9, 0, 0, &new_york));
+        (Calendar::new(value).now_with(clock).time_zone_with(display_zone).id(Ids::Control).into(),
+            rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
+    } else if range {
+        let value = cx.input(None::<DateRange>);
+        (Calendar::new(value).now_with(clock).time_zone_with(display_zone).id(Ids::Control).into(),
+            rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
+    } else {
+        let value = cx.input((sample == 16).then_some(date));
+        (Calendar::new(value).now_with(clock).time_zone_with(display_zone).id(Ids::Control).into(),
+            rx::text(move |cx| cx[value].written().map_or(M::NothingPicked, M::Picked)).into())
+    };
+    rx::column().w_full().gap_2().items_start()
+        .child(rx::row().w_full().flex_wrap().gap_1()
+            .child(Button::new(CalendarSample::UseDefaultZone).outline().on_click(move |cx| cx[zone] = None))
+            .child(Button::new(CalendarSample::UseBerlin).outline().on_click(move |cx| cx[zone] = Some(berlin.clone())))
+            .child(Button::new(CalendarSample::UseNewYork).outline().on_click(move |cx| cx[zone] = Some(new_york.clone()))))
+        .child(calendar).child(picked).into()
+}
+
 fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::{Date, DatePart, DateStyle, Weekday};
     // A fixed today, so its tests hold on any day.
@@ -806,6 +852,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().items_start()
         .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
+            if example >= 13 { return zoned_calendar(cx, example, range); }
             if example >= 9 {
                 let (year, period, offset, count) = match example {
                     9 => (2022, 0, 0, 1),
@@ -893,7 +940,9 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 calendar.into()
             }
         }))
-        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| {
+        .child(rx::div().id(Ids::Subject).text_sm()
+            .style_with(move |cx, s| if cx[example] >= 13 { s.hidden() } else { s })
+            .child(rx::text(move |cx| {
             use craft_ui::rx::components::DateValue;
             let picked = if cx[example] >= 4 { cx[bounded].written() }
                 else if cx[many] { cx[separate].written() }
@@ -921,6 +970,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             8 => return String::from("Calendar::new(day).label(\"Appointment date\")\n    .labelled_by_ref(heading).described_by_ref(help).details_ref(guidelines)"),
             9 | 10 | 12 => return String::from("Calendar::new(day).calendar_system(RetailCalendar)"),
             11 => return String::from("Calendar::new(day).calendar_system(RetailCalendar).visible_months(3)"),
+            13..=16 => return String::from("Calendar::new(day).time_zone_with(move |cx| cx[zone].clone())"),
             _ => {}
         }
         format!(
@@ -934,7 +984,8 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             M::CalendarLimitedRange.into(), CalendarSample::Maximum.into(), CalendarSample::Minimum.into(),
             CalendarSample::Both.into(), CalendarSample::CrossYear.into(), CalendarSample::References.into(),
             CalendarSample::Retail.into(), CalendarSample::RetailYear.into(), CalendarSample::RetailQuarter.into(),
-            CalendarSample::RetailAppointment.into()] as &[Text]),
+            CalendarSample::RetailAppointment.into(), CalendarSample::Berlin.into(), CalendarSample::NewYork.into(),
+            CalendarSample::ZonedAppointment.into(), CalendarSample::DateOnlyAppointment.into()] as &[Text]),
         choice(layout, Arg::GridLayout, &[M::CalendarSingleMonth, M::CalendarNamedMonths, M::CalendarSelectedFirst, M::CalendarSelectedCenter, M::CalendarSelectedLast]),
         bool_arg(range, Arg::Range), bool_arg(many, Arg::PickMany), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
 }
@@ -1366,9 +1417,19 @@ pub(super) const DATE_FIELD: Spec = Spec {
     parts: date_field,
 };
 
+#[messages]
+enum ZonedDateCopy {
+    #[text("Date only")] Date,
+    #[text("Month across a clock change")] Month,
+    #[text("Day across a clock change")] Day,
+    #[text("Departure")] Departure,
+    #[text("Keep departure")] Keep,
+}
+
 fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::{Date, DateStyle, Language};
     let date = cx.input(None::<Date>);
+    let zoned = cx.input(0u8);
     let (required, readonly, disabled, controlled) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (locale, submissions) = (cx.input(0u8), cx.input(0usize));
     let languages = ["en-US", "fr-FR", "de-DE", "ja-JP", "ar-EG", "th-TH"];
@@ -1383,7 +1444,7 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             field
         })
     });
-    let canvas = rx::column().gap_3().items_start()
+    let ordinary = rx::column().gap_3().items_start()
         .child(Button::new(M::SetExampleDate).outline().on_click(move |cx| cx[date] = sample))
         .child(Form::new().on_submit(move |cx| cx[submissions] += 1).child(field)
             .child(Button::new(M::SubmitForm).submit()))
@@ -1391,13 +1452,32 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             cx[date].map_or(M::NothingPicked, |date| M::Picked(craft_ui::intl::date(date, DateStyle::Medium)))
         })))
         .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::DateSubmissions(cx[submissions]))))
-        .into();
-    let code = cx.derive(move |cx| format!("DateField::new(date)\n    .label(\"Birth date\"){}{}{}",
+        .style_with(move |cx, style| if cx[zoned] == 0 { style } else { style.hidden() });
+    let canvas = rx::column().child(ordinary)
+        .child(dynamic(move |cx| cx[zoned], move |cx, sample| {
+            if sample == 0 { return ().into(); }
+            let zone = craft_ui::intl::TimeZone::parse("Europe/Lisbon").expect("the story uses a known zone");
+            let (day, minute) = if sample == 1 { (14, 44) } else { (24, 33) };
+            let date = Date::new(2026, 10, day).unwrap();
+            let reference = craft_ui::intl::ZonedDateTime::at(date, 9, minute, 0, &zone).unwrap();
+            let picked = cx.input(Some(reference.clone()));
+            rx::column().gap_3().items_start()
+                .child(DateField::zoned(picked, reference).label(ZonedDateCopy::Departure).id(Ids::Subject))
+                .child(rx::div().id(Ids::Value).child(rx::text(move |cx| {
+                    Text::data(cx[picked].as_ref().map_or_else(String::new, |value| format!("{value}")))
+                })))
+                .child(Button::new(ZonedDateCopy::Keep).outline()).into()
+        })).into();
+    let code = cx.derive(move |cx| {
+        if cx[zoned] != 0 { return String::from("DateField::zoned(departure, reference)\n    .label(\"Departure\")"); }
+        format!("DateField::new(date)\n    .label(\"Birth date\"){}{}{}",
         if cx[required] { "\n    .required()" } else { "" },
         if cx[readonly] { "\n    .read_only_with(|_| true)" } else { "" },
         if cx[disabled] { "\n    .disabled(|_| true)" } else { "" },
-    ));
+        )
+    });
     Parts { canvas, code, controls: alloc::vec![
+        choice(zoned, Arg::Sample, &[ZonedDateCopy::Date, ZonedDateCopy::Month, ZonedDateCopy::Day]),
         bool_arg(required, Arg::Required), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
         bool_arg(controlled, Arg::Invalid),
         choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateJapanese, M::DateArabic, M::DateThai]),
@@ -1697,6 +1777,14 @@ pub enum ListboxMsg {
     #[text("Move focus on selection")] MoveFocusOnSelection,
     #[text("Selection trigger")] SelectionTrigger,
     #[text("Trigger presses: {0}")] TriggerPresses(usize),
+    #[text("Assistive touch drag")] AssistiveTouch,
+    #[text("Assistive touch drag with row actions")] AssistiveTouchActions,
+    #[text("Drop touch selection")] TouchDropSelection,
+    #[text("Drag starts: {0}. Items: {1}")] TouchDragSelection(usize, usize),
+    #[text("Drops: {0}. Items: {1}")] TouchDropped(usize, String),
+    #[text("Moves: {0}. Items: {1}")] TouchMoved(usize, String),
+    #[text("Nothing dropped")] TouchNothingDropped,
+    #[text("Actions: {0}. Last: {1}")] TouchActions(usize, String),
 }
 
 /// The listbox's animals, by key; a long list numbers the rest.
@@ -1860,6 +1948,50 @@ fn listbox_data<'b>(cx: &mut rx::Ui<'b>, pages: bool, search: bool) -> rx::View<
     sample.into()
 }
 
+fn listbox_assistive_touch<'b>(cx: &mut rx::Ui<'b>, actions: bool) -> rx::View<'b> {
+    use craft_ui::rx::collection::{Behavior, DropOperation, Mode, Picked};
+    let picked = cx.input(Picked::<u16>::none());
+    let action = cx.input(None::<(usize, u16)>);
+    let starts = cx.input((0usize, 0usize));
+    let received = cx.input(None::<(usize, String)>);
+    let moved = cx.input(None::<(usize, String)>);
+    let drag = rx::drag::DragAndDrop::new().draggable(|_, _| true)
+        .on_drag_start(move |cx, keys| cx[starts] = (cx[starts].0 + 1, keys.len()))
+        .on_drag_end(move |cx, event| {
+            if event.operation == DropOperation::Move && !event.internal {
+                let names = event.keys.iter().map(|key| Text::from(animal(*key)).words()).collect::<alloc::vec::Vec<_>>().join(", ");
+                cx[moved] = Some((cx[moved].as_ref().map_or(1, |(n, _)| n + 1), names));
+            }
+        });
+    let mut source = Listbox::labeled(|_, key: &u16| animal(*key)).label(L::FavoriteAnimal)
+        .items(0..3).mode(Mode::Multiple).selection(picked).drag_and_drop(drag);
+    if actions {
+        source = source.behavior(Behavior::Replace).on_action(move |cx, key| {
+            cx[action] = Some((cx[action].map_or(1, |(n, _)| n + 1), *key));
+        });
+    }
+    let sample = rx::column().gap_2().items_start().child(source)
+        .child(DropZone::new(L::TouchDropSelection).on_drop(move |cx, event| {
+            cx[received] = Some((cx[received].as_ref().map_or(1, |(n, _)| n + 1), event.items.texts.join(", ")));
+        }))
+        .child(rx::text(move |cx| L::TouchDragSelection(cx[starts].0, cx[starts].1)).id(Ids::Count))
+        .child(rx::text(move |cx| match &cx[received] {
+            Some((n, names)) => L::TouchDropped(*n, names.clone()),
+            None => L::TouchNothingDropped,
+        }).id(Ids::Value))
+        .child(rx::text(move |cx| match &cx[moved] {
+            Some((n, names)) => L::TouchMoved(*n, names.clone()),
+            None => L::TouchNothingDropped,
+        }).id(Ids::Inner))
+        .child(rx::text(move |cx| match cx[action] {
+            Some((count, key)) => L::TouchActions(count, Text::from(animal(key)).words()),
+            None => L::NoAction,
+        }).id(Ids::Beside));
+    rx::View::from(sample)
+        .provide_rule(craft_ui::env::Pref(craft_ui::condition::Pref::CoarsePointer), |_| true)
+        .provide_rule(craft_ui::env::AssistiveTouchDrag, |_| true)
+}
+
 fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
@@ -1874,6 +2006,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
         .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links, separator, focus_on_select, removable))| {
             if removable { return listbox_data(cx, pages, search != 0); }
+            if drag >= 13 { return listbox_assistive_touch(cx, drag == 14); }
             if drag == 12 { return positioned_drops(cx, None, horizontal, rtl, empty, long); }
             if drag >= 3 { return listbox_drop_targets(cx, drag); }
             if focus_on_select {
@@ -2038,9 +2171,9 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(empty, Arg::Empty),
         bool_arg(long, Arg::Long),
         bool_arg(preselected, Arg::Preselected),
-        choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists, M::DropOnOptions, M::DropOnList,
-            M::DropOnLoadingList, M::DropPageTargets, M::DropPageUnavailable, M::DropPageUnavailableEnds, M::DropScrollLongList,
-            M::DropAfterSelection, M::DropOnSelection, M::DropByPosition]),
+        choice(drag, Arg::Drag, &[Text::from(M::DragOff), M::DragReorder.into(), M::DragTwoLists.into(), M::DropOnOptions.into(), M::DropOnList.into(),
+            M::DropOnLoadingList.into(), M::DropPageTargets.into(), M::DropPageUnavailable.into(), M::DropPageUnavailableEnds.into(), M::DropScrollLongList.into(),
+            M::DropAfterSelection.into(), M::DropOnSelection.into(), M::DropByPosition.into(), L::AssistiveTouch.into(), L::AssistiveTouchActions.into()]),
         bool_arg(refuses_drop, Arg::Disabled),
         bool_arg(removable, Arg::Removable),
         bool_arg(pages, Arg::InPages),
@@ -2114,6 +2247,16 @@ pub enum GridListMsg {
     #[text("Nothing dropped yet")] NoDrop,
     #[text("Reordered within a section")] ReorderedSection,
     #[text("Moved between sections")] MovedSection,
+    #[text("Drag grid items with a screen reader")] AssistiveDrag,
+    #[text("Drop between grid rows with a screen reader")] AssistiveInsertion,
+    #[text("Note to drag")] AssistiveNote,
+    #[text("Grid drop source")] AssistiveSource,
+    #[text("Destination grid")] AssistiveGrid,
+    #[text("Drop calls: {0}. {1}")] AssistiveDropReport(usize, String),
+    #[text("Collect dragged animals")] AssistiveDestination,
+    #[text("Started dragging: {0}")] DragStartedItems(String),
+    #[text("Moved out of the grid: {0}")] DragEndedItems(String),
+    #[text("Collected {0} in both formats: {1}")] DragCollectedFormats(String, String),
 }
 use GridListMsg as G;
 
@@ -2147,6 +2290,8 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(dynamic(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release),
             (autofocus, all, required, links, dialog, tags, composites, drag, drag_disabled))| {
             if drag == 7 { return positioned_drops(cx, Some(if layout { 2 } else { 1 }), horizontal, rtl, empty != 0, long); }
+            if drag == 8 { return grid_assistive_drag(cx); }
+            if drag == 9 { return grid_assistive_insertion(cx); }
             if drag != 0 { return grid_list_drag(cx, drag, horizontal, sections, all, long, drag_disabled, actions); }
             if dialog {
                 return rx::column().child(Button::new(G::OpenDialog).on_click(move |cx| cx[opened] = true))
@@ -2315,10 +2460,79 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(drag_disabled, Arg::Disabled),
         (Arg::Drag, TabBar::new(drag).pill().wrap().id(Arg::Drag).tab(0, M::DragOff)
             .tab(1, G::DragRow).tab(2, G::DragHandle).tab(3, G::DragToRow).tab(4, G::DragToGrid)
-            .tab(5, G::CustomIndicators).tab(6, G::CustomPreview).tab(7, M::DropByPosition).into()),
+            .tab(5, G::CustomIndicators).tab(6, G::CustomPreview).tab(7, M::DropByPosition)
+            .tab(8, G::AssistiveDrag).tab(9, G::AssistiveInsertion).into()),
         (Arg::AutoFocus, TabBar::new(autofocus).pill().wrap().id(Arg::AutoFocus)
             .tab(0, G::KeepFocus).tab(1, G::FocusGrid).tab(2, G::FocusFirstRow).tab(3, G::FocusLastRow).into()),
     ] }
+}
+
+fn grid_assistive_insertion<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use rx::collection::{DropPosition, Mode, Operations, Picked};
+    let rows = cx.input(["One", "Two", "Three"].map(String::from).to_vec());
+    let selected = cx.input(Picked::<String>::none());
+    let drops = cx.input(0usize);
+    let reported = cx.input(String::new());
+    let source = Listbox::labeled(|_, _: &u8| G::AssistiveNote).label(G::AssistiveSource).mode(Mode::None).items([0])
+        .drag_and_drop(rx::drag::DragAndDrop::new().allowed_operations(Operations::MOVE)
+            .drag_items(|_, _| alloc::vec![rx::drag::DragItem::text("text/plain", "hello world")]));
+    let destination = GridList::labeled(|_, key: &String| Text::data(key.clone())).label(G::AssistiveGrid)
+        .mode(Mode::Multiple).selection(selected).sections(move |cx| alloc::vec![ListSection::new(cx[rows].clone())])
+        .drag_and_drop(rx::drag::DragAndDrop::new().accept_text().item_droppable(|_, key: &String| key != "Two")
+            .on_root_drop(move |cx, drop| {
+                cx[drops] += 1;
+                cx[rows].extend(drop.items.texts.iter().cloned());
+            })
+            .on_insert(move |cx, drop| {
+                let Some(key) = drop.target.key() else { return; };
+                let Some(place) = cx[rows].iter().position(|row| row == key) else { return; };
+                let Some(position) = drop.target.position() else { return; };
+                let at = place + usize::from(position == DropPosition::After);
+                let formats = drop.items.data.iter().flat_map(rx::drag::DragItem::formats)
+                    .map(|(media_type, text)| format!("{media_type}: {text}")).collect::<alloc::vec::Vec<_>>().join(", ");
+                cx[drops] += 1;
+                cx[reported] = format!("{:?} {position:?} {key} ({formats})", drop.operation);
+                cx[rows].splice(at..at, drop.items.texts.iter().cloned());
+            }));
+    rx::column().gap_2().w_full().child(source).child(destination)
+        .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| {
+            if cx[drops] == 0 { G::NoDrop } else { G::AssistiveDropReport(cx[drops], cx[reported].clone()) }
+        }))).into()
+}
+
+fn grid_assistive_drag<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use rx::collection::{DropOperation, Mode, Operations, Picked};
+    let items = cx.input(alloc::vec![0u16, 1, 2]);
+    let selection = cx.input(Picked::<u16>::none());
+    let started = cx.input(String::new());
+    let ended = cx.input(String::new());
+    let received = cx.input(None::<(String, String)>);
+    let join = |keys: &[u16]| keys.iter().copied().map(animal_name).collect::<alloc::vec::Vec<_>>().join(", ");
+    let source = GridList::labeled(|_, key: &u16| animal(*key)).label(G::Animals)
+        .mode(Mode::Multiple).selection(selection).sections(move |cx| alloc::vec![ListSection::new(cx[items].clone())])
+        .row(|row| rx::row().items_center().gap_1()
+            .child(row.states().drag_handle(G::DragAnimal(animal_name(row.key))).expect("drag handle configured"))
+            .child(rx::label(animal(row.key))).into())
+        .drag_and_drop(rx::drag::DragAndDrop::new().allowed_operations(Operations::MOVE)
+            .drag_items(|_, keys| keys.iter().map(|key| rx::drag::DragItem::text("text/plain", animal_name(*key))
+                .with_text("folder", animal_name(*key))).collect())
+            .on_drag_start(move |cx, keys| cx[started] = join(keys))
+            .on_drag_end(move |cx, drag| if drag.operation == DropOperation::Move && !drag.internal {
+                cx[ended] = join(&drag.keys);
+                cx[items].retain(|key| !drag.keys.contains(key));
+            }));
+    rx::column().w_full().gap_2().child(source)
+        .child(DropZone::new(G::AssistiveDestination).on_drop(move |cx, drop| {
+            let folders = drop.items.data.iter().filter_map(|item| item.get_text("folder")).collect::<alloc::vec::Vec<_>>().join(", ");
+            cx[received] = Some((drop.items.texts.join(", "), folders));
+        }))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| G::DragStartedItems(cx[started].clone()))))
+        .child(rx::div().id(Ids::Group).child(rx::text(move |cx| G::DragEndedItems(cx[ended].clone()))))
+        .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| match &cx[received] {
+            Some((text, folders)) => G::DragCollectedFormats(text.clone(), folders.clone()),
+            None => G::NoDrop,
+        })))
+        .into()
 }
 
 fn grid_list_drag<'b>(cx: &mut rx::Ui<'b>, drag: u8, horizontal: bool, sections: bool, all: bool, long: bool, disabled: bool, actions: bool) -> rx::View<'b> {

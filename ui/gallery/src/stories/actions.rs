@@ -658,6 +658,7 @@ pub enum DropZoneMsg {
     #[text("Add an unrelated control during the drag")] AddOther,
     #[text("New unrelated control")] NewOther,
     #[text("Use touch instructions")] TouchInstructions,
+    #[text("Move plain-text files")] MovePlainFiles,
 }
 
 fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -731,6 +732,8 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     3 => DropOperation::Cancel,
                     4 if offer.has_text && offer.operations == Operations::COPY => DropOperation::Copy,
                     4 => DropOperation::Cancel,
+                    5 if offer.has_files && offer.file_types.iter().map(String::as_str).eq(["text/plain"]) => DropOperation::Move,
+                    5 => DropOperation::Cancel,
                     _ => offer.operations.first(),
                 })
                 .child(Button::new(M::DropUseSample).outline().on_click(move |cx| cx[received] = Some(craft_ui::strings::text(&M::DropNote))))
@@ -781,11 +784,15 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let named = if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" };
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
-        format!("DropZone::new(\"Drop notes here\"){named}{disabled}\n    .on_drop(|cx, event| cx[received] = event.items.texts.join(\", \"))")
+        let policy = if cx[preferred] == 5 {
+            "\n    .drop_operation(|_, offer| if offer.has_files && offer.file_types.iter().map(String::as_str).eq([\"text/plain\"]) { DropOperation::Move } else { DropOperation::Cancel })"
+        } else { "" };
+        format!("DropZone::new(\"Drop notes here\"){named}{disabled}{policy}\n    .on_drop(|cx, event| cx[received] = event.items.texts.join(\", \"))")
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(disabled, Arg::Disabled), bool_arg(named, Arg::Label), bool_arg(drag_enabled, Arg::Drag),
-        bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[M::DropDefaultOperation, M::DropCopyOperation, M::DropMoveOperation, M::DropRefuseOperation, M::DropCopyOnlyOffer]),
+        bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
+            M::DropRefuseOperation.into(), M::DropCopyOnlyOffer.into(), DropZoneMsg::MovePlainFiles.into()]),
         choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]),
         bool_arg(remove_target, Arg::Removable),
         (Arg::DropVisibility, TabBar::new(visibility).pill().wrap().id(Arg::DropVisibility)

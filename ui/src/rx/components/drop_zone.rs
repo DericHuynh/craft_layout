@@ -36,7 +36,7 @@ impl<'b> DropZone<'b> {
         self
     }
     /// Chooses which operation the drop target accepts from a drag offer.
-    pub fn drop_operation(mut self, f: impl Fn(&Ctx<'b>, crate::rx::drag::DropOffer) -> DropOperation + 'b) -> Self {
+    pub fn drop_operation(mut self, f: impl Fn(&Ctx<'b>, crate::rx::drag::DropOffer<'_>) -> DropOperation + 'b) -> Self {
         self.drop_operation = Some(Box::new(f));
         self
     }

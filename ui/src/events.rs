@@ -182,6 +182,7 @@ pub struct PointerEvent {
     /// Whether a finger made it (a touch), not a mouse or a pen: a text
     /// field shows its touch handles for a finger's selection.
     pub touch: bool,
+    pub(crate) accessibility_target: Option<El>,
     stopped: Cell<bool>,
 }
 
@@ -197,6 +198,7 @@ impl PointerEvent {
             modifiers: Modifiers::default(),
             pressed: false,
             touch: false,
+            accessibility_target: None,
             stopped: Cell::new(false),
         }
     }
@@ -483,6 +485,7 @@ fn pointer_event(position: (f32, f32), bounds: Bounds, button: MouseButton, modi
         modifiers,
         pressed,
         touch: TOUCHING.with(Cell::get),
+        accessibility_target: None,
         stopped: Cell::new(false),
     }
 }
@@ -770,6 +773,14 @@ pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     press(x, y, button, modifiers);
 }
 
+crate::local::window_local! {
+    static ASSISTIVE_TOUCH: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn assistive_touch_pressed() -> bool {
+    pressed_by_touch() && ASSISTIVE_TOUCH.with(Cell::get)
+}
+
 /// Whether the latest press was a finger's ([`PointerEvent::touch`]).
 pub fn pressed_by_touch() -> bool { TOUCHING.with(Cell::get) }
 
@@ -962,6 +973,10 @@ fn menu_release_item(pressed: &[El], path: &[El]) -> Option<El> {
 /// A click without a pointer, from `target` up through its ancestors:
 /// keyboard and assistive-technology activation.
 pub(crate) fn click_from(target: El, modifiers: Modifiers) {
+    dispatch_click(target, modifiers, false);
+}
+
+fn dispatch_click(target: El, modifiers: Modifiers, accessibility: bool) {
     let path = graph::with(|graph| graph.path(target)).unwrap_or_default();
     let stopped = Cell::new(false);
     dispatch(&path, |el| {
@@ -969,6 +984,7 @@ pub(crate) fn click_from(target: El, modifiers: Modifiers) {
             for handler in &handlers.click {
                 let mut event = PointerEvent::synthetic(bounds);
                 event.modifiers = modifiers;
+                event.accessibility_target = accessibility.then_some(target);
                 deliver(&**handler, event, &stopped);
             }
         }
@@ -983,7 +999,7 @@ pub(crate) fn a11y_click(target: El) {
         if current_press().is_some() { cancel_press(); }
         settle();
     } else {
-        click_from(target, Modifiers::default());
+        dispatch_click(target, Modifiers::default(), true);
     }
 }
 
@@ -1444,7 +1460,16 @@ const FLING_STOP: f32 = 0.02;
 /// A finger went down at `(x, y)` at time `t` (milliseconds): a press, as
 /// a button's, until it moves past `TOUCH_SLOP`. It stops a fling.
 pub fn touch_down(x: f32, y: f32, t: f64) {
+    touch_down_with(x, y, t, false);
+}
+
+pub(crate) fn assistive_touch_down(x: f32, y: f32, t: f64) {
+    touch_down_with(x, y, t, true);
+}
+
+fn touch_down_with(x: f32, y: f32, t: f64, assistive: bool) {
     if crate::rx::drag::accessible_dragging() { return; }
+    ASSISTIVE_TOUCH.with(|touch| touch.set(assistive));
     FLING.with(|f| f.borrow_mut().take());
     TOUCHING.with(|t| t.set(true));
     set_focus_modality(crate::focus::Modality::Pointer);
@@ -1457,6 +1482,17 @@ pub fn touch_down(x: f32, y: f32, t: f64) {
         pressed.into_iter().find(|&el| handlers_unplaced(el).is_some_and(|h| h.sheet_swipe.as_ref().is_some_and(|s| s.ready.get())))
     };
     TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, sheet, samples: vec![(t, x, y)], path: Vec::new() }));
+}
+
+/// The browser confirmed a native drag from an assistive touch. A
+/// selection hold or a pan has no pending drag to start.
+pub(crate) fn assistive_touch_drag() {
+    settle();
+    let Some(press) = current_press().filter(|_| assistive_touch_pressed()) else { return; };
+    if crate::rx::drag::start_assistive_touch(press) {
+        set_focus_modality(crate::focus::Modality::Virtual);
+        cancel_press();
+    }
 }
 
 /// The finger moved to `(x, y)` at time `t`. Past the slop it pans: the
@@ -1588,6 +1624,7 @@ fn cancel_press() {
         graph.pointer.pressed.clear();
     });
     HELD.with(|held| held.set(false));
+    crate::rx::drag::cancel_pointer_drag();
     settle();
 }
 

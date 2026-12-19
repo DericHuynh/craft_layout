@@ -185,6 +185,17 @@ impl<K: Ord + Clone> TreeOutline<K> {
     /// The items under `key`, in order.
     pub fn children(&self, key: &K) -> &[K] { self.nodes.get(key).map_or(&[], |n| &n.children) }
 
+    /// All items in depth-first order, even those under closed folders.
+    pub(crate) fn all_keys(&self) -> Vec<K> {
+        let mut keys = Vec::with_capacity(self.nodes.len());
+        let mut stack: Vec<_> = self.roots.iter().rev().collect();
+        while let Some(key) = stack.pop() {
+            keys.push(key.clone());
+            stack.extend(self.children(key).iter().rev());
+        }
+        keys
+    }
+
     /// Whether `key` has items under it.
     pub fn is_folder(&self, key: &K) -> bool { !self.children(key).is_empty() }
 

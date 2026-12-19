@@ -4,7 +4,7 @@ use super::calendar_system::Gregorian;
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Nested;
 use crate::a11y::{Role, State};
-use crate::intl::{Date, DatePart};
+use crate::intl::{Date, DatePart, TimeZone, ZonedDateTime};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
@@ -41,6 +41,14 @@ pub trait DateValue: Clone + PartialEq + 'static {
     const HAS_TIME: bool = false;
     /// `day` picked.
     fn pick(&mut self, day: Date);
+    /// The timezone of this value, when it includes one.
+    fn time_zone(&self) -> Option<TimeZone> { None }
+    /// Pick a day, using the display zone if an empty value needs a time zone.
+    /// Returns whether the pick could be stored.
+    fn pick_with_zone(&mut self, day: Date, _zone: Option<&TimeZone>) -> bool {
+        self.pick(day);
+        true
+    }
     /// Whether `day` is picked (a range's ends).
     fn picked(&self, day: Date) -> bool;
     /// Whether `day` lies within a picked range, between its ends.
@@ -67,6 +75,27 @@ impl DateValue for Option<Date> {
     fn complete(&self) -> bool { self.is_some() }
     fn anchor(&self) -> Option<Date> { *self }
     fn written(&self) -> Option<alloc::string::String> { self.map(|d| crate::intl::date(d, crate::intl::DateStyle::Medium)) }
+}
+
+impl DateValue for Option<ZonedDateTime> {
+    fn pick(&mut self, day: Date) { self.pick_with_zone(day, None); }
+    fn time_zone(&self) -> Option<TimeZone> { self.as_ref().map(ZonedDateTime::time_zone) }
+    fn pick_with_zone(&mut self, day: Date, zone: Option<&TimeZone>) -> bool {
+        let next = match self {
+            Some(value) => value.with_date(day),
+            None => ZonedDateTime::at(day, 0, 0, 0, zone.unwrap_or(&TimeZone::utc())),
+        };
+        let Some(next) = next.filter(|next| next.date() == day) else { return false; };
+        *self = Some(next);
+        true
+    }
+    fn picked(&self, day: Date) -> bool { self.as_ref().is_some_and(|value| value.date() == day) }
+    fn between(&self, _: Date) -> bool { false }
+    fn complete(&self) -> bool { self.is_some() }
+    fn anchor(&self) -> Option<Date> { self.as_ref().map(ZonedDateTime::date) }
+    fn written(&self) -> Option<alloc::string::String> {
+        self.anchor().map(|day| crate::intl::date(day, crate::intl::DateStyle::Medium))
+    }
 }
 
 impl DateValue for Option<DateRange> {
@@ -315,7 +344,8 @@ fn day_range(page: DayPage, spoken: bool) -> crate::rx::Text {
 /// It picks into an `Option<Date>`, or a range into an `Option<DateRange>`:
 /// a first pick starts the range, a second ends it (before the start, it
 /// starts again there), and a pick after a whole range starts a new one.
-/// It also picks into a `Vec<Date>` by toggling separate dates.
+/// It also picks into a `Vec<Date>` by toggling separate dates, or into an
+/// `Option<ZonedDateTime>` by retaining the value's time and time zone.
 pub struct Calendar<'b, V: DateValue> {
     value: Binding<'b, V>,
     system: Option<Box<dyn CalendarSystem + 'b>>,
@@ -336,6 +366,8 @@ pub struct Calendar<'b, V: DateValue> {
     months: u8,
     alignment: CalendarSelectionAlignment,
     today: Option<Date>,
+    time_zone: super::Prop<'b, Option<TimeZone>>,
+    clock: Option<super::Rule<'b, ZonedDateTime>>,
     name: Option<crate::rx::Text>,
     description: Option<crate::rx::Text>,
     label_source: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
@@ -353,7 +385,8 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges, or a `Vec<Date>` to toggle dates independently.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), system: None, disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), min_date: None, max_date: None, on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), months: 1, alignment: CalendarSelectionAlignment::Start, today: None, name: None, description: None,
+        Calendar { value: value.into_binding(), system: None, disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), min_date: None, max_date: None, on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), months: 1, alignment: CalendarSelectionAlignment::Start, today: None,
+            time_zone: super::Prop::Const(None), clock: None, name: None, description: None,
             label_source: None, description_source: None, details_source: None, id: None, style: StyleRefinement::default() }
     }
     /// Use a different calendar for month boundaries, navigation, and names.
@@ -383,9 +416,25 @@ impl<'b, V: DateValue> Calendar<'b, V> {
         self.alignment = alignment;
         self
     }
-    /// The day marked as today, and opened on with nothing picked (else
-    /// the host's today).
+    /// The day marked as today, and opened on with nothing picked.
     pub fn today(mut self, day: Date) -> Self { self.today = Some(day); self }
+    /// The zone in which today is marked. The default is the selected value's
+    /// zone, then the host's local zone. An explicit [`Self::today`] wins.
+    pub fn time_zone(mut self, zone: TimeZone) -> Self {
+        self.time_zone = super::Prop::Const(Some(zone));
+        self
+    }
+    /// Follow the given zone when it changes. `None` restores the default.
+    pub fn time_zone_with(mut self, zone: impl Fn(&Ctx<'b>) -> Option<TimeZone> + 'b) -> Self {
+        self.time_zone = super::Prop::Rule(Box::new(zone));
+        self
+    }
+    /// Read the current instant and local zone from this rule. By default
+    /// the calendar uses the host's clock.
+    pub fn now_with(mut self, clock: impl Fn(&Ctx<'b>) -> ZonedDateTime + 'b) -> Self {
+        self.clock = Some(Box::new(clock));
+        self
+    }
     /// Days `f` rules out: shown, but not picked.
     pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     /// Disable a proposed end while a range is in progress. The rule takes
@@ -453,9 +502,8 @@ fn today() -> Date {
 #[crate::view]
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let Calendar { value, system, disabled, unavailable_end, disabled_with, error, years, min_date, max_date, on_select, on_month_change,
-        view, month: opens, visible, first_weekday, duration, months: month_count, alignment, today: today_is,
+        view, month: opens, visible, first_weekday, duration, months: month_count, alignment, today: today_is, time_zone, clock,
         name, description, label_source, description_source, details_source, id, style: _ } = calendar;
-    let today = today_is.unwrap_or_else(today);
     let first_year = max_date.map_or(years.0, |last| years.0.min(last.year()));
     let last_year = min_date.map_or(years.1, |first| years.1.max(first.year()));
     let first_date = min_date.or_else(|| Date::new(first_year, 1, 1)).expect("calendar minimum year is representable");
@@ -472,6 +520,18 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let bounded_day = move |date: Date| date.clamp(first_date, last_date);
     let bounded_month = move |date: Date| system.first_of_month(date).clamp(first_month, last_month);
     let value: Bound<'b, V> = cx.place(value);
+    let clock = &*cx.alloc(clock);
+    let now = move |cx: &Ctx<'b>| match clock {
+        Some(clock) => Some(clock(cx)),
+        None => crate::platform::now(),
+    };
+    let explicit_zone = cx.val(time_zone);
+    let zone = cx.derive(move |cx| explicit_zone.get(cx).clone().or_else(|| cx[value].time_zone()));
+    let today = cx.derive(move |cx| today_is.unwrap_or_else(|| {
+        let zone = cx[zone].as_ref();
+        let Some(instant) = now(cx) else { return today(); };
+        zone.map_or_else(|| instant.date(), |zone| instant.with_time_zone(zone).date())
+    }));
     let unavailable_end = &*cx.alloc(unavailable_end);
     let blocked_end = move |cx: &Ctx<'b>, day| {
         cx[value].pending_start().zip(unavailable_end.as_ref()).is_some_and(|(start, off)| off(start, day))
@@ -481,7 +541,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let disabled = cx.disabled_flag(disabled_with);
     let error = error.map(|error| &*cx.alloc(error));
     let on_select: Option<&'b dyn Fn(&mut Ui<'b>, &V)> = match on_select { Some(f) => Some(&**cx.alloc(f)), None => None };
-    let initial = bounded_day(cx[value].anchor().or(opens).unwrap_or(today));
+    let initial = bounded_day(cx[value].anchor().or(opens).unwrap_or(cx[today]));
     let duration = cx.val(duration);
     let initial_duration = *duration.get(cx);
     let month_count = i32::from(month_count);
@@ -564,7 +624,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
             if disabled.holds(cx) || !contains(day) || blocked_end(cx, day) { return; }
             move_day(cx, day);
             if off(day) { return; }
-            cx[value].pick(day);
+            let zone = cx[zone].clone().or_else(|| now(cx).map(|instant| instant.time_zone()));
+            if !cx[value].pick_with_zone(day, zone.as_ref()) { return; }
             if cx[value].complete() && let Some(f) = on_select {
                 let now = cx[value].clone();
                 f(cx, &now);
@@ -746,9 +807,9 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                     .tab_stop(move |cx| at(cx) == Some(cx[active_day]))
                     .aria_label_with(move |cx| {
                         let date = at(cx).map(|x| system.format_date(x, crate::intl::DateStyle::Full)).unwrap_or_default();
-                        if at(cx) == Some(today) { crate::strings::KitMessage::TodayDate(date) } else { crate::strings::KitMessage::Formatted(date) }
+                        if at(cx) == Some(cx[today]) { crate::strings::KitMessage::TodayDate(date) } else { crate::strings::KitMessage::Formatted(date) }
                     })
-                    .aria_current(crate::a11y::CurrentKind::Date, move |cx| at(cx) == Some(today))
+                    .aria_current(crate::a11y::CurrentKind::Date, move |cx| at(cx) == Some(cx[today]))
                     .aria_description_with(move |cx| error.filter(|_| invalid(cx)).cloned().unwrap_or_else(|| crate::rx::Text::data("")))
                     .state(State::Invalid, invalid)
                     .state(State::Disabled, blocked)
@@ -757,7 +818,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                         let s = if blocked(cx) || unavailable(cx) { s.opacity(0.4) } else { s.cursor_pointer() };
                         let s = if outside(cx) { s.text_color(colors.muted_foreground) } else { s };
                         // Today is bold and ringed: a fill would read as picked.
-                        let s = if at(cx) == Some(today) && !picked(cx) { s.font_bold().border_1().border_color(crate::style::Sides::ALL, colors.border) } else { s };
+                        let s = if at(cx) == Some(cx[today]) && !picked(cx) { s.font_bold().border_1().border_color(crate::style::Sides::ALL, colors.border) } else { s };
                         if picked(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) }
                         else if between(cx) { s.bg(colors.accent) }
                         else { s }

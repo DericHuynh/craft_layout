@@ -90,7 +90,8 @@ impl Operations {
 
     /// The operations in `ops`.
     pub fn of(ops: &[DropOperation]) -> Self { Operations(ops.iter().fold(0, |m, op| m | Self::bit(*op))) }
-    fn bit(op: DropOperation) -> u8 { match op { DropOperation::Move => 1, DropOperation::Copy => 2, DropOperation::Link => 4, DropOperation::Cancel => 0 } }
+    pub(crate) fn from_bits(bits: u32) -> Self { Operations(bits as u8 & Self::ALL.0) }
+    pub(crate) fn bit(op: DropOperation) -> u8 { match op { DropOperation::Move => 1, DropOperation::Copy => 2, DropOperation::Link => 4, DropOperation::Cancel => 0 } }
     /// Whether it allows `op` (never `Cancel`).
     pub fn allows(self, op: DropOperation) -> bool { op != DropOperation::Cancel && self.0 & Self::bit(op) != 0 }
     /// Those in both.
@@ -141,6 +142,20 @@ pub trait Flow<K> {
     fn next(&self, key: &K) -> Option<K>;
     /// The item shown before `key`.
     fn prev(&self, key: &K) -> Option<K>;
+    /// Every item in collection order. Collections can include items that
+    /// are unavailable as keyboard drop targets.
+    fn all_keys(&self) -> Vec<K> {
+        let mut keys = Vec::new();
+        let mut next = self.first();
+        while let Some(key) = next {
+            next = self.next(&key);
+            keys.push(key);
+        }
+        keys
+    }
+    /// The item to focus after an insertion. A closed branch can
+    /// keep focus on the visible folder that received the item.
+    fn focus_after_insert(&self, key: &K) -> K where K: Clone { key.clone() }
     /// How deep `key` is, from 0.
     fn depth(&self, key: &K) -> usize { let _ = key; 0 }
     /// The folder `key` is in.
@@ -176,6 +191,7 @@ impl<K: PartialEq + Clone> Flow<K> for Flat<'_, K> {
     fn last(&self) -> Option<K> { self.0.last().cloned() }
     fn next(&self, key: &K) -> Option<K> { let i = self.0.iter().position(|k| k == key)?; self.0.get(i + 1).cloned() }
     fn prev(&self, key: &K) -> Option<K> { let i = self.0.iter().position(|k| k == key)?; self.0.get(i.checked_sub(1)?).cloned() }
+    fn all_keys(&self) -> Vec<K> { self.0.to_vec() }
 }
 
 /// A flow paged by `paging` (rows, or rows' extents), as Page Up and Down
@@ -187,6 +203,8 @@ impl<K: Clone> Flow<K> for Paged<'_, K> {
     fn last(&self) -> Option<K> { self.0.last() }
     fn next(&self, key: &K) -> Option<K> { self.0.next(key) }
     fn prev(&self, key: &K) -> Option<K> { self.0.prev(key) }
+    fn all_keys(&self) -> Vec<K> { self.0.all_keys() }
+    fn focus_after_insert(&self, key: &K) -> K { self.0.focus_after_insert(key) }
     fn depth(&self, key: &K) -> usize { self.0.depth(key) }
     fn parent(&self, key: &K) -> Option<K> { self.0.parent(key) }
     fn same_section(&self, a: &K, b: &K) -> Option<bool> { self.0.same_section(a, b) }

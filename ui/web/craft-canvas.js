@@ -9,6 +9,7 @@
 //   craft_pointer(kind, x, y, button, modifiers)   kind 0 move, 1 down, 2 up, 3 leave, 4 move with no button, 5 cancel, 6 contact area (x wide, y high)
 //   craft_wheel(x, y, dx, dy, modifiers)  craft_key(code, modifiers)
 //   craft_touch(kind, x, y, time_ms)      kind 0 move, 1 down, 2 up, 3 cancel
+//   craft_assistive_touch(kind, x, y, time_ms) kind 0 tentative down, 1 native dragstart
 //   craft_frame(now) -> words (0 when nothing changed), craft_frame_ptr()
 //   craft_glyph(font, glyph) -> floats, craft_glyph_ptr()
 //   craft_icon(id) -> bytes, craft_icon_ptr(id)
@@ -33,6 +34,8 @@
 //                                         in window coordinates, for tools)
 //   craft_a11y_action(id, action)         0 activate, 1 focus
 //   craft_text_buffer(len) -> ptr, craft_text_ptr()   (optional: text editing)
+//   craft_file_drag(kind, x, y, allowed, modifiers) -> operation (optional:
+//   native file drag metadata in the text buffer: 0 preview, 1 drop, 2 leave)
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
 //   craft_ime() -> 1 when a field has focus, craft_ime_ptr() -> [x, y, w, h]
 //   craft_text_input() -> bytes or -1, craft_char_bounds(start, end) -> count,
@@ -363,6 +366,17 @@ export async function run(canvas, source, options = {}) {
   // finger counts.
   const touch = (e) => e.pointerType === 'touch' && k.craft_touch;
   let primaryTouchDown = false;
+  // WebKit's VoiceOver drag passthrough reports a subpixel touch
+  // contact, followed by native dragstart on the same element.
+  const appleTouch = /iPhone|iPad|iPod/.test(navigator.platform)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const assistiveTouchDrag = k.craft_assistive_touch && appleTouch && /AppleWebKit/.test(navigator.userAgent);
+  let assistiveTouch = false;
+  const normallyDraggable = canvas.draggable;
+  const resetAssistiveTouch = () => {
+    if (assistiveTouch) canvas.draggable = normallyDraggable;
+    assistiveTouch = false;
+  };
   // Every touch gesture is the app's: the browser neither pans, zooms nor
   // takes the touch away (a pointercancel mid-pan, which would stop it
   // without its fling).
@@ -371,7 +385,12 @@ export async function run(canvas, source, options = {}) {
   // long-press selection. Mouse and assistive-technology events retain
   // their normal browser behavior.
   canvas.addEventListener('dragstart', (e) => {
-    if (primaryTouchDown) e.preventDefault();
+    if (!primaryTouchDown) return;
+    e.preventDefault();
+    if (assistiveTouch) {
+      resetAssistiveTouch();
+      k.craft_assistive_touch(1, ...point(e), e.timeStamp);
+    }
   });
   canvas.addEventListener('pointermove', (e) => {
     if (touch(e)) { if (e.isPrimary) k.craft_touch(0, ...point(e), e.timeStamp); return; }
@@ -389,7 +408,13 @@ export async function run(canvas, source, options = {}) {
     if (touch(e)) {
       if (e.isPrimary) {
         primaryTouchDown = true;
-        k.craft_touch(1, ...point(e), e.timeStamp);
+        if (assistiveTouchDrag && e.width < 1 && e.height < 1) {
+          assistiveTouch = true;
+          canvas.draggable = true;
+          k.craft_assistive_touch(0, ...point(e), e.timeStamp);
+        } else {
+          k.craft_touch(1, ...point(e), e.timeStamp);
+        }
       }
       return;
     }
@@ -402,6 +427,7 @@ export async function run(canvas, source, options = {}) {
     if (touch(e)) {
       if (e.isPrimary) {
         primaryTouchDown = false;
+        resetAssistiveTouch();
         k.craft_touch(2, ...point(e), e.timeStamp);
       }
     } else {
@@ -414,6 +440,7 @@ export async function run(canvas, source, options = {}) {
     if (touch(e)) {
       if (e.isPrimary) {
         primaryTouchDown = false;
+        resetAssistiveTouch();
         k.craft_touch(3, ...point(e), e.timeStamp);
       }
     } else {
@@ -559,6 +586,37 @@ export async function run(canvas, source, options = {}) {
       sendText(e.clipboardData.getData('text/plain'), k.craft_paste);
       e.preventDefault();
     });
+  }
+  if (k.craft_file_drag && k.craft_text_buffer) {
+    const allowed = { none: 0, move: 1, copy: 2, copyMove: 3, link: 4, linkMove: 5, copyLink: 6, all: 7, uninitialized: 7 };
+    const effects = { 1: 'move', 2: 'copy', 4: 'link' };
+    const sendFileDrag = (kind, e) => {
+      const transfer = e.dataTransfer;
+      if (!transfer) return;
+      const items = Array.from(transfer.items || []).filter((item) => item.kind === 'file');
+      if (!items.length && !Array.from(transfer.types).includes('Files')) return;
+
+      // Protected drag data exposes types during negotiation. Read the
+      // file list only on drop, and send names without reading any bytes.
+      const types = [...new Set(items.map((item) => item.type).filter(Boolean))];
+      const data = { types };
+      if (kind === 1) {
+        const files = Array.from(transfer.files);
+        data.names = files.map((file) => file.name);
+        data.types = [...new Set([...types, ...files.map((file) => file.type).filter(Boolean)])];
+      }
+      let operation = 0;
+      sendText(JSON.stringify(data), () => {
+        operation = k.craft_file_drag(kind, ...point(e), allowed[transfer.effectAllowed] ?? 7, modifiers(e));
+      });
+      transfer.dropEffect = effects[operation] || 'none';
+      // An unhandled native file drop may navigate away from the app.
+      e.preventDefault();
+    };
+    canvas.addEventListener('dragenter', (e) => sendFileDrag(0, e));
+    canvas.addEventListener('dragover', (e) => sendFileDrag(0, e));
+    canvas.addEventListener('dragleave', () => k.craft_file_drag(2, 0, 0, 0, 0));
+    canvas.addEventListener('drop', (e) => sendFileDrag(1, e));
   }
   // Scripts (craft_ui_script over CDP or BiDi): one JSON-RPC 2.0 message
   // in, one out (craft_ui::remote). `craftCall(method, params)` is the
@@ -879,10 +937,21 @@ export async function run(canvas, source, options = {}) {
   // `?flash`: update flashes on from the start (before the app starts, so
   // a toggle for them starts on too).
   if (new URLSearchParams(location.search).has('flash') && k.craft_flash_updates) k.craft_flash_updates(true);
+  const updateWallTime = () => k.craft_wall_time?.(Date.now());
+  const updateTimeZone = () => {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (zone) k.craft_time_zone(zone);
+  };
+  if (k.craft_time_zone) {
+    updateTimeZone();
+    window.addEventListener('focus', updateTimeZone);
+  }
+  updateWallTime();
   k.craft_start(width, height);
   // The browser draws its own selection handles and menu over an edit
   // context: the app then draws none of its own for a finger's selection.
   if (editContext && k.craft_pref) k.craft_pref(7, 1);
+  if (assistiveTouchDrag && k.craft_pref) k.craft_pref(8, 1);
   snap();
   // The user's reduced-motion setting, now and when it changes.
   if (k.craft_set_reduced_motion && typeof matchMedia === 'function') {
@@ -1037,6 +1106,7 @@ export async function run(canvas, source, options = {}) {
   // `force`. Returns whether a frame was drawn.
   let frames = 0;
   const render = (now, force) => {
+    updateWallTime();
     let drew;
     if (gpu) {
       drew = gpu.frame(now, canvas.width, canvas.height, dpr, force);

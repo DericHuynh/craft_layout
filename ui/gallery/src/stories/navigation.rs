@@ -402,6 +402,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (moves, lazy) = (cx.input(false), cx.input(false));
     let demo = cx.input(0u8);
+    let drag_selection = cx.input(false);
     // Controls in each row: none, or a field and a button the keys reach.
     let controls = cx.input(0u8);
     // The whole tree disabled; names and descriptions; checkboxes; rows
@@ -409,13 +410,15 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
     let replace = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release], cx[demo], cx[replace]));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release], cx[demo], cx[replace], cx[drag_selection]));
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
-        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace))| {
+        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace, drag_selection))| {
+            if drag_selection { return tree_drag_selection_demo(cx); }
             if matches!(demo, 6 | 7) { return tree_loading_demo(cx, demo == 7); }
             if demo == 14 { return tree_route_demo(cx); }
             if demo == 15 { return tree_sections_demo(cx); }
             if demo == 16 { return tree_section_drops_demo(cx); }
+            if demo >= 20 { return tree_transfers_demo(cx, demo == 20, many); }
             if demo >= 17 { return tree_drag_handles_demo(cx, demo); }
             if demo >= 8 { return tree_link_demo(cx, demo); }
             if demo > 0 { return tree_state_demo(cx, demo, off); }
@@ -516,6 +519,9 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[drag_selection] {
+            return String::from("let drag = DragAndDrop::new()\n    .disabled_when(move |cx| cx[drag_disabled])\n    .drag_items(file_payloads);\nTree::new(focused, |_| files())\n    .selection(selected).checkboxes()\n    .drag_handles(name_drag_handle)\n    .drag_and_drop(drag)");
+        }
         match cx[demo] {
             1 | 3 => return String::from("Tree::new(selected, |cx| cx[files].clone())\n    .empty(\"No files\")"),
             2 => return String::from("Tree::new(selected, |_| Vec::new())\n    .empty_view(|_| column().child(docs_link).child(examples_link).into())"),
@@ -528,6 +534,8 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             15 => return String::from("Tree::sectioned(focused, |_| vec![\n    TreeSection::named(\"Media\", photos()),\n    TreeSection::titled(\"Work files\", projects()),\n])"),
             16 => return String::from("Tree::sectioned(focused, |_| sections())\n    .on_reorder(|cx, drop| reorder(cx, drop))\n    .on_move(|cx, drop| move_item(cx, drop))"),
             17..=19 => return String::from("Tree::new(focused, |_| files())\n    .drag_handles(|key| name_drag_handle(key))\n    .drag_and_drop(config)"),
+            20 => return String::from("Tree::new(focused, |_| files())\n    .on_root_drop(|cx, drop| receive_files(cx, drop))"),
+            21 => return String::from("Tree::new(focused, |cx| cx[files].clone())\n    .drag_and_drop(config.on_root_drop(receive_files).on_insert(insert_files).on_item_drop(receive_into_folder))"),
             _ => {}
         }
         let mut code = String::from(if cx[long] {
@@ -556,7 +564,8 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
-        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath, M::TreeNamedSections, M::TreeSectionDrops, M::TreeDragIndicators, M::TreeHandleOnly, M::TreeDropNextToDisabled]),
+        bool_arg(drag_selection, Arg::TreeDragSelection),
+        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath, M::TreeNamedSections, M::TreeSectionDrops, M::TreeDragIndicators, M::TreeHandleOnly, M::TreeDropNextToDisabled, M::TreeRootDrops, M::TreeTransfers]),
         bool_arg(moves, Arg::MoveInto),
         bool_arg(lazy, Arg::Lazy),
         bool_arg(many, Arg::PickMany),
@@ -572,6 +581,50 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
     ] }
+}
+
+fn tree_drag_selection_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let disabled = cx.input(false);
+    let focused = cx.input(None::<&'static str>);
+    let selected = cx.input(alloc::vec::Vec::<&'static str>::new());
+    let starts = cx.input(0usize);
+    let payload = cx.input(String::new());
+    let item_requests = alloc::rc::Rc::new(core::cell::RefCell::new((0usize, String::new())));
+    let record = item_requests.clone();
+    let drag = rx::drag::DragAndDrop::new().disabled_when(move |cx| cx[disabled])
+        .drag_items(move |_, keys: &[&str]| {
+            let mut record = record.borrow_mut();
+            record.0 += 1;
+            record.1 = keys.join(", ");
+            keys.iter().map(|key| rx::drag::DragItem::text("text/plain", *key)).collect()
+        })
+        .on_drag_start(move |cx, _| {
+            let record = item_requests.borrow();
+            cx[starts] = record.0;
+            cx[payload] = record.1.clone();
+        });
+    let tree = Tree::new(focused, |_| {
+        let row = |name| TreeItem::new(name, Text::untranslated(name));
+        alloc::vec![
+            row("Projects").expanded(true).child(row("Project 1")),
+            row("Reports").expanded(true).children([
+                row("Report 1").expanded(true).child(row("Report appendix")),
+                row("Report 2"),
+            ]),
+            row("Downloads"),
+        ]
+    }).label(M::Files).id(Ids::Subject).selection(selected).checkboxes()
+        .drag_handles(|key| M::TreeDragItem((*key).into()).into()).drag_and_drop(drag);
+    rx::column().gap_2().w_full().items_start()
+        .child(Checkbox::new(disabled).label(M::TreeDragDisabled))
+        .child(Button::new(M::TreeSelectDragBranches).outline().on_click(move |cx| {
+            cx[selected] = alloc::vec!["Projects", "Project 1", "Reports", "Report appendix", "Report 2"];
+        }))
+        .child(Button::new(M::TreeBefore).outline())
+        .child(rx::div().w_full().child(tree))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| M::TreeDragItemRequests(cx[starts]))))
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| M::TreeDragPayload(cx[payload].clone()))))
+        .into()
 }
 
 fn tree_drag_handles_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
@@ -615,6 +668,98 @@ fn tree_section_drops_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         });
     rx::column().gap_2().w_full().child(tree)
         .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[status].clone().unwrap_or(M::TreeNoDrop))))
+        .into()
+}
+
+fn tree_transfer_items() -> [TreeItem<u32>; 2] {
+    let item = |key, name| TreeItem::new(key, name);
+    [
+        item(0, M::TreeProjects).children([
+            item(1, M::TreeProjectOne),
+            item(2, M::TreeProjectTwo).children([
+                item(6, M::TreePlanning), item(7, M::TreeMilestones), item(8, M::TreeDesigns),
+            ]),
+            item(3, M::TreeProjectBrief), item(4, M::TreeProjectTimeline), item(5, M::TreeProjectNotes),
+        ]),
+        item(9, M::TreeReports),
+    ]
+}
+
+fn tree_transfer_find(items: &[TreeItem<u32>], key: u32) -> Option<&TreeItem<u32>> {
+    for item in items {
+        if item.key == key { return Some(item); }
+        if let Some(found) = tree_transfer_find(&item.children, key) { return Some(found); }
+    }
+    None
+}
+
+fn tree_transfer_copy(item: &TreeItem<u32>, offset: u32) -> TreeItem<u32> {
+    TreeItem::new(offset + item.key, item.label.clone())
+        .children(item.children.iter().map(|child| tree_transfer_copy(child, offset)))
+}
+
+fn tree_transfer_insert(
+    items: &mut Vec<TreeItem<u32>>,
+    target: &rx::collection::DropTarget<u32>,
+    copied: &mut Vec<TreeItem<u32>>,
+) {
+    use rx::collection::{DropPosition, DropTarget};
+    let DropTarget::Item(key, position) = target else {
+        items.splice(..0, copied.drain(..));
+        return;
+    };
+    if let Some(index) = items.iter().position(|item| item.key == *key) {
+        match position {
+            DropPosition::On => { items[index].children.splice(..0, copied.drain(..)); }
+            DropPosition::Before => { items.splice(index..index, copied.drain(..)); }
+            DropPosition::After => { items.splice(index + 1..index + 1, copied.drain(..)); }
+        }
+    } else {
+        for item in items {
+            tree_transfer_insert(&mut item.children, target, copied);
+            if copied.is_empty() { break; }
+        }
+    }
+}
+
+fn tree_transfers_demo<'b>(cx: &mut rx::Ui<'b>, root_only: bool, many: bool) -> rx::View<'b> {
+    use rx::collection::{DropTarget, Mode, Operations, Picked};
+    use rx::drag::DragAndDrop;
+    let source_focus = cx.input(None::<u32>);
+    let destination_focus = cx.input(None::<u32>);
+    let destination_items = cx.input(if root_only { alloc::vec![TreeItem::new(99, M::TreeTransferArchive)] } else { Vec::new() });
+    let selected = cx.input(Picked::<u32>::none());
+    let drops = cx.input(0usize);
+    let copies = cx.input(0u32);
+    let source_items: &'b [TreeItem<u32>] = cx.alloc(tree_transfer_items());
+    let source = Tree::new(source_focus, move |_| source_items.to_vec())
+        .label(M::TreeTransferSource).mode(Mode::None)
+        .drag_handles(move |key| M::TreeDragItem(tree_transfer_find(source_items, *key)
+            .map(|item| item.label.words()).unwrap_or_default()).into())
+        .drag_and_drop(DragAndDrop::new().draggable(|_, _| true).allowed_operations(Operations::COPY));
+    let receive = move |cx: &mut rx::Ui<'b>, keys: &[u32], target: DropTarget<u32>| {
+        cx[copies] += 1;
+        let offset = cx[copies] * 100;
+        let mut copied = keys.iter().filter_map(|key| tree_transfer_find(source_items, *key))
+            .map(|item| tree_transfer_copy(item, offset))
+            .collect::<Vec<_>>();
+        cx.task(craft_ui::tasks::sleep(20.0), move |cx, _| tree_transfer_insert(&mut cx[destination_items], &target, &mut copied));
+    };
+    let mut drops_config = DragAndDrop::new().on_root_drop(move |cx, drop| {
+        cx[drops] += 1;
+        if !root_only { receive(cx, &drop.items.keys, DropTarget::Root); }
+    });
+    if !root_only {
+        drops_config = drops_config
+            .on_insert(move |cx, drop| receive(cx, &drop.items.keys, drop.target.clone()))
+            .on_item_drop(move |cx, drop| receive(cx, &drop.items.keys, DropTarget::on(drop.key)));
+    }
+    let mut destination = Tree::new(destination_focus, move |cx| cx[destination_items].clone())
+        .label(M::TreeTransferDestination).empty(M::TreeNoFiles).checkboxes().drag_and_drop(drops_config);
+    destination = if many { destination.selection(selected) } else { destination.mode(Mode::None) };
+    rx::column().gap_2().w_full().child(Button::new(M::TreeBefore).outline())
+        .child(source).child(destination)
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| M::TreeRootDropCount(cx[drops]))))
         .into()
 }
 

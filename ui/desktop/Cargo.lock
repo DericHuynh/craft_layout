@@ -623,6 +623,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft_diff"
+version = "0.1.0"
+dependencies = [
+ "craft_planes",
+ "craft_syntax",
+ "hashbrown 0.16.1",
+]
+
+[[package]]
 name = "craft_flat"
 version = "0.1.0"
 dependencies = [
@@ -661,15 +670,24 @@ name = "craft_space"
 version = "0.1.0"
 
 [[package]]
+name = "craft_syntax"
+version = "0.1.0"
+dependencies = [
+ "craft_planes",
+]
+
+[[package]]
 name = "craft_ui"
 version = "0.1.0"
 dependencies = [
  "accesskit",
+ "craft_diff",
  "craft_flat",
  "craft_macros",
  "craft_planes",
  "craft_scene",
  "craft_space",
+ "craft_syntax",
  "fixed_decimal",
  "harfrust",
  "hashbrown 0.16.1",
@@ -679,6 +697,7 @@ dependencies = [
  "icu_list",
  "icu_locale_core",
  "icu_plurals",
+ "jiff",
  "libm",
  "skrifa",
  "slotmap",
@@ -1401,6 +1420,49 @@ name = "ixdtf"
 version = "0.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4754a1731458af0443709c9667302793d3f63cc90ec4ba4c8259f2b9515478e5"
+
+[[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
 name = "jni"

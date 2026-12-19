@@ -51,7 +51,7 @@ rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHead
 rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	ported	gallery/tests/cases/inputs.rs::the_retail_month_picker_starts_in_february_and_ends_in_january
 rac/Calendar.test.js::Calendar > supports minValue and maxValue	ported	gallery/tests/cases/inputs.rs::calendar_day_bounds_limit_day_navigation_and_year_options
 rac/Calendar.test.js::Calendar > should render the final supported year once	n/a	year dropdown option-list duplication; craft_ui's year pages end at the last year (tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back)
-rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone
+rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	ported	gallery/tests/cases/inputs.rs::today_follows_the_zone_in_single_and_range_calendars
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by clicking two dates	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by dragging	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should not commit the selection when pressing the month navigation buttons	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
@@ -85,4 +85,4 @@ rac/RangeCalendar.test.tsx::RangeCalendar > should keep the anchor date when sel
 rac/RangeCalendar.test.tsx::RangeCalendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
 rac/RangeCalendar.test.tsx::RangeCalendar > should support week view	ported	gallery/tests/cases/inputs.rs::range_calendar_shows_one_week
 rac/RangeCalendar.test.tsx::RangeCalendar > should support day view	ported	gallery/tests/cases/inputs.rs::range_calendar_shows_two_days
-rac/RangeCalendar.test.tsx::RangeCalendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone
+rac/RangeCalendar.test.tsx::RangeCalendar > timeZone > should mark the current date in %s as today	ported	gallery/tests/cases/inputs.rs::today_follows_the_zone_in_single_and_range_calendars

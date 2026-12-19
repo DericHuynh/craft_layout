@@ -541,6 +541,13 @@ impl EnvKey for SystemTextHandles {
     fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
 }
 
+/// Whether this host provides assistive touch drag through a long press.
+pub struct AssistiveTouchDrag;
+impl EnvKey for AssistiveTouchDrag {
+    type Value = bool;
+    fn default() -> bool { false }
+}
+
 /// Whether frames record their updates for the host to flash
 /// ([`debug::set_flash_updates`](crate::debug::set_flash_updates)), read in
 /// a rule: an app's own control for the flashes follows the host's switch

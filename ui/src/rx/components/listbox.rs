@@ -680,12 +680,19 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let press_up = grid.map_or_else(|| press_up.unwrap_or(outside_field || autocomplete), |g| g.press_up);
     let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
     let disabled_behavior = logic.disabled_behavior;
+    let explicit_focus_selection = select_on_focus == Some(true);
     let select_on_focus = select_on_focus.unwrap_or(logic.behavior == Behavior::Replace);
+    let has_drag_zone = dnd.is_some();
+    let draggable = dnd.as_ref().is_some_and(|drag| drag.drags);
     let toggle_links = logic.behavior == Behavior::Toggle;
     let can_select = move |cx: &Ctx<'b>, k: &K| !off(cx, k) && !(grid.is_none() && toggle_links && is_link(k));
     let can_act = move |cx: &Ctx<'b>, k: &K| (is_link(k) || action.is_some()) && !(disabled_behavior == DisabledBehavior::All && off(cx, k));
     let checks = marks == Marks::Checks;
     let mode = logic.mode;
+    let touch_actions = move |cx: &Ctx<'b>| {
+        grid.is_none() && draggable && !checks && mode == Mode::Multiple && action.is_some()
+            && crate::env::get(cx, crate::env::AssistiveTouchDrag)
+    };
     let logic: &'b RefCell<SelectionLogic<K>> = cx.alloc(RefCell::new(logic));
     let search: &'b RefCell<Typeahead<K>> = cx.alloc(RefCell::new(Typeahead::new()));
     // Keep the source separate for select-all. Only the shown items take
@@ -888,6 +895,13 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         let now = crate::tasks::now();
         let again = !down && last_press.replace(Some((k.clone(), now))).is_some_and(|(was, at)| was == k && now - at < 500.0);
         let mut picked = read(cx);
+        if by == Pointer::Touch && picked.is_empty() && touch_actions(cx) && can_act(cx, &k) {
+            if !down {
+                activate(cx, &k);
+                if let Some(f) = pressed { f(cx, &k); }
+            }
+            return;
+        }
         if checks && down { return; }
         if checks {
             if modifiers.shift && mode == Mode::Multiple {
@@ -927,8 +941,11 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
     // A touch hold enters selection mode in a toggle list that normally
     // takes an action on its first tap.
-    let long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = if !checks && mode == Mode::Multiple && toggle_links && action.is_some() {
-        Some(cx.alloc(move |cx: &Ctx<'b>, key: &K| selectable(cx, key) && read(cx).is_empty()))
+    let long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = if !checks && mode == Mode::Multiple && action.is_some() {
+        Some(cx.alloc(move |cx: &Ctx<'b>, key: &K| {
+            (touch_actions(cx) || (toggle_links && (grid.is_some() || !has_drag_zone)))
+                && selectable(cx, key) && read(cx).is_empty()
+        }))
     } else {
         None
     };
@@ -966,7 +983,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         // mouse presses and touch. Focus arriving first cannot replace it.
         let pointer_selects = (grid.is_some() || press_up) && crate::events::current_press().is_some();
         if select_on_focus && mode != Mode::None && !picked.has(&k, |_| true)
-            && !pointer_selects {
+            && !pointer_selects && (explicit_focus_selection || !touch_actions(cx)) {
             logic.borrow_mut().replace(&mut picked, &k, |k| selectable(cx, k));
             write(cx, &picked);
             if crate::events::current_press().is_some() { focus_picked.replace(Some(k)); }
@@ -1446,7 +1463,9 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         // A click on a control in a grid's row is the control's.
         if grid.is_some() && cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
         let (k, m) = (k.clone(), event.modifiers);
-        let pointer = if grid.is_some() && event.touch { Pointer::Touch } else { Pointer::Mouse };
+        let pointer = if event.touch && (grid.is_some() || crate::env::get(cx, crate::env::AssistiveTouchDrag)) {
+            Pointer::Touch
+        } else { Pointer::Mouse };
         crate::rx::enter(cx, this, move |cx| press(cx, k, m, pointer, false));
     });
     // A row that drags selects as the press ends (React Aria's draggable
@@ -1459,7 +1478,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
             crate::rx::enter(cx, this, move |cx| press(cx, k, m, Pointer::Mouse, true));
         });
     }
-    let touch_selects = long_press.filter(|_| grid.is_some() || zone.is_none());
+    let touch_selects = long_press;
     if let Some(can_hold) = touch_selects {
         let eligibility_key = key.clone();
         let toggle_key = key.clone();
@@ -1494,7 +1513,12 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         el = z.row_with_touch_selection(cx, el, key.clone(), me, touch_selects);
         if description.is_none() {
             let k = key.clone();
-            el = el.aria_description_with(move |cx| z.hint(crate::rx::outer(cx), &k).unwrap_or_default());
+            el = el.aria_description_with(move |cx| {
+                let cx = crate::rx::outer(cx);
+                if grid.is_none() && crate::env::get(cx, crate::env::AssistiveTouchDrag) {
+                    z.assistive_touch_hint(cx, &k, touch_selects.is_some_and(|selects| selects(cx, &k)))
+                } else { z.hint(cx, &k) }.unwrap_or_default()
+            });
         }
     }
     if let Some(line) = description.and_then(|f| f(crate::rx::outer(cx), &key)) { el = el.aria_description(line); }

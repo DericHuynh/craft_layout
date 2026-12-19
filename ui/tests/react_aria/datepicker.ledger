@@ -26,7 +26,7 @@ rac/DateField.test.js::DateField > does not crash for locales whose 12-hour time
 rac/DateField.test.js::DateField > renders a date field in %s	ported	gallery/tests/cases/inputs.rs::localized_date_fields_keep_editable_segments_in_order
 rac/DateField.test.js::DateField > should support autofill	n/a	browser autofill through a hidden input
 rac/DateField.test.js::DateField > should reset to placeholders when deleting a partially filled DateField	ported	gallery/tests/cases/inputs.rs::deleting_the_only_date_segment_restores_all_placeholders
-rac/DateField.test.js::DateField > keeps the wall-clock time when arrow keys move the month or day across a DST change	gap	missing: time zones: today and values follow a given time zone
+rac/DateField.test.js::DateField > keeps the wall-clock time when arrow keys move the month or day across a DST change	ported	gallery/tests/cases/inputs.rs::date_segments_keep_local_time_across_an_offset_change
 rac/DateField.test.js::DateField > does not collapse the selection onto a segment while another element is focused	n/a	DOM text selection while another element has focus
 rac/DatePicker.test.js::DatePicker > provides slots	n/a	class names, DOM props, render functions and slots
 rac/DatePicker.test.js::DatePicker > should support the slot prop	n/a	class names, DOM props, render functions and slots

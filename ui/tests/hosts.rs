@@ -30,6 +30,7 @@ fn every_input_reads_back_from_its_text() {
         "drop:10,10:/tmp/a.txt|/tmp/b.png",
         "drag:@Source -> @Target @left", "drag-hold:@Source -> @Target @right",
         "drop-on:/tmp/a.txt -> @Target @left", "drop-on:/tmp/a.txt -> @Target @right",
+        "file-drag-preview:move:text/plain|text/html -> @Target",
     ] {
         let input = Input::parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
         assert_eq!(input.to_string(), line);
@@ -62,4 +63,62 @@ fn an_input_naming_no_element_says_so() {
     assert!(error.contains("no element matches"), "{error}");
     let error = replay(&mut app, &["type:a", "click:Nowhere"]).unwrap_err();
     assert!(error.starts_with("line 2:"), "{error}");
+}
+
+
+#[cfg(unix)]
+#[test]
+fn the_web_file_drag_negotiates_from_mime_types_before_delivering_names() {
+    use craft_ui::rx::collection::DropOperation;
+    use craft_ui::rx::components::DropZone;
+    use craft_ui::web::host;
+    use std::{cell::RefCell, rc::Rc};
+
+    // The browser host keeps its app installed for the module's lifetime.
+    // The child exits after the assertions while the host is still installed.
+    const CHILD: &str = "CRAFT_FILE_DRAG_HOST_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "the_web_file_drag_negotiates_from_mime_types_before_delivering_names", "--nocapture"])
+            .env(CHILD, "1").status().unwrap();
+        assert!(status.success(), "browser host test exited with {status}");
+        return;
+    }
+
+    fn send(kind: u32, at: (f32, f32), payload: &str) -> u32 {
+        let buffer = host::text_buffer(payload.len());
+        // The host's bridge exposes a writable buffer to its browser caller.
+        unsafe { std::ptr::copy_nonoverlapping(payload.as_ptr(), buffer, payload.len()); }
+        host::file_drag(kind, at.0, at.1, 7, 0)
+    }
+
+    let offers = Rc::new(RefCell::new(Vec::new()));
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let seen = (offers.clone(), delivered.clone());
+    host::start(480.0, 320.0, move |_| {
+        let (offers, delivered) = seen;
+        DropZone::new(Text::untranslated("Drop here")).id(Ids::Add)
+            .drop_operation(move |_, offer| {
+                offers.borrow_mut().push((offer.has_files, offer.has_text, offer.file_types.to_vec()));
+                if offer.file_types.iter().map(String::as_str).eq(["text/plain"]) { DropOperation::Move }
+                else { DropOperation::Cancel }
+            })
+            .on_drop(move |_, drop| delivered.borrow_mut().push((drop.items.files.clone(), drop.operation)))
+            .into()
+    });
+    let at = host::app(|app| app.harness().bounds(Ids::Add).center()).unwrap();
+
+    assert_eq!(send(0, at, r#"{"types":["text/plain"]}"#), 1);
+    assert_eq!(*offers.borrow(), vec![(true, false, vec![String::from("text/plain")])]);
+    assert!(delivered.borrow().is_empty());
+
+    assert_eq!(send(0, at, r#"{"types":["text/html"]}"#), 0);
+    assert!(delivered.borrow().is_empty());
+    assert_eq!(send(1, at, r#"{"types":["text/plain"],"names":["note|sample.txt"]}"#), 1);
+    assert_eq!(*delivered.borrow(), vec![(vec![String::from("note|sample.txt")], DropOperation::Move)]);
+    assert_eq!(send(2, at, ""), 0);
+    println!("The web host negotiated from MIME types and delivered the file name only at drop.");
+    unsafe extern "C" { fn _exit(status: i32) -> !; }
+    // This is the dedicated subprocess. Skip teardown of its browser singleton.
+    unsafe { _exit(0) };
 }

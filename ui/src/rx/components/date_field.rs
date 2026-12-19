@@ -124,11 +124,31 @@ fn changed_field(sample: &str, changed: &str) -> core::ops::Range<usize> {
     start..sample.len() - tail
 }
 
+/// The value written and edited by a DateField.
+pub trait DateFieldValue: Clone + PartialEq + 'static {
+    /// The value's civil date.
+    fn civil_date(&self) -> Date;
+
+    /// Replace the civil date, preserving any time and zone in the reference.
+    fn with_civil_date(date: Date, reference: Option<&Self>) -> Option<Self>;
+}
+
+impl DateFieldValue for Date {
+    fn civil_date(&self) -> Date { *self }
+    fn with_civil_date(date: Date, _: Option<&Self>) -> Option<Self> { Some(date) }
+}
+
+impl DateFieldValue for crate::intl::ZonedDateTime {
+    fn civil_date(&self) -> Date { self.date() }
+    fn with_civil_date(date: Date, reference: Option<&Self>) -> Option<Self> { reference?.with_date(date) }
+}
+
 /// An editable calendar date with separately focusable month, day and year.
 /// Incomplete entries keep their text locally and publish no date until all
 /// three parts describe a valid date.
-pub struct DateField<'b> {
-    value: Binding<'b, Option<Date>>,
+pub struct DateField<'b, V: DateFieldValue = Date> {
+    value: Binding<'b, Option<V>>,
+    reference: Option<V>,
     name: Option<Text>,
     required: bool,
     disabled: Option<super::Prop<'b, bool>>,
@@ -139,14 +159,31 @@ pub struct DateField<'b> {
     style: StyleRefinement,
 }
 
-impl Styled for DateField<'_> {
+impl<V: DateFieldValue> Styled for DateField<'_, V> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> DateField<'b> {
-    /// An editable date. `None` displays placeholders.
+    /// An editable date. An empty value displays placeholders.
     pub fn new(value: impl IntoBinding<'b, Option<Date>>) -> Self {
-        Self { value: value.into_binding(), name: None, required: false, disabled: None, read_only: None,
+        Self::field(value.into_binding(), None)
+    }
+}
+
+impl<'b> DateField<'b, crate::intl::ZonedDateTime> {
+    /// Edit the date of a zoned value while keeping its wall-clock time.
+    /// An initially empty field uses the reference's time and zone.
+    pub fn zoned(
+        value: impl IntoBinding<'b, Option<crate::intl::ZonedDateTime>>,
+        reference: crate::intl::ZonedDateTime,
+    ) -> Self {
+        Self::field(value.into_binding(), Some(reference))
+    }
+}
+
+impl<'b, V: DateFieldValue> DateField<'b, V> {
+    fn field(value: Binding<'b, Option<V>>, reference: Option<V>) -> Self {
+        Self { value, reference, name: None, required: false, disabled: None, read_only: None,
             invalid: None, error: None, id: None, style: StyleRefinement::default() }
     }
 
@@ -172,16 +209,26 @@ impl<'b> DateField<'b> {
     }
 }
 
-impl<'b> From<DateField<'b>> for View<'b> {
-    fn from(mut field: DateField<'b>) -> View<'b> {
+impl<'b, V: DateFieldValue> From<DateField<'b, V>> for View<'b> {
+    fn from(mut field: DateField<'b, V>) -> View<'b> {
         let style = core::mem::take(&mut field.style);
         super::restyle(crate::rx::view(move |cx| date_field(cx, field)), style)
     }
 }
 
-fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'b> {
-    let DateField { value, name, required, disabled, read_only, invalid, error, id, style: _ } = field;
-    let value: Bound<'b, Option<Date>> = cx.place(value);
+fn date_field<'b, V: DateFieldValue>(cx: &mut Ui<'b>, field: DateField<'b, V>) -> crate::rx::Element<'b> {
+    let DateField { value, reference, name, required, disabled, read_only, invalid, error, id, style: _ } = field;
+    let model = cx.place(value);
+    let reference = cx.input(reference);
+    let value = cx.place(Binding::split(
+        move |cx| cx[model].as_ref().map(DateFieldValue::civil_date),
+        move |cx, date| {
+            // Retain the latest complete time and zone while the user edits
+            // a partial date. External replacements take priority.
+            if let Some(current) = cx[model].clone() { cx[reference] = Some(current); }
+            cx[model] = date.and_then(|date| V::with_civil_date(date, cx[reference].as_ref()));
+        },
+    ));
     let disabled = cx.disabled_flag(disabled);
     let read_only = cx.read_only_flag(read_only);
     let controlled = invalid.map(|rule| cx.val(rule));
@@ -362,7 +409,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
 }
 
 controls! {
-    { ['b] DateField<'b> => value(Option<Date>): value; id: id; disabled: disabled; label: name }
+    { ['b, V: DateFieldValue] DateField<'b, V> => value(Option<V>): value; id: id; disabled: disabled; label: name }
 }
 
 #[cfg(test)]

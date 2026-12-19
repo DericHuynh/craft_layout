@@ -27,6 +27,8 @@ pub enum Input<'a> {
     A11yActivate(Target<'a>),
     /// Moves focus through the accessibility API.
     A11yFocus(Target<'a>),
+    /// A touch screen reader's long press followed by a browser dragstart.
+    AssistiveLongPress(Target<'a>),
     /// A right click on the element at a target.
     RightClick(Target<'a>),
     /// A click with Shift held, on the element at a target.
@@ -141,6 +143,8 @@ pub enum Input<'a> {
         /// Its moving end, in UTF-16 code units.
         caret: usize,
     },
+    /// Preview an external file drag and assert the operation it offers.
+    FileDragPreview(Target<'a>, Vec<String>, crate::rx::collection::dnd::DropOperation),
     /// Files dropped at a point, by path.
     DropFiles {
         /// Window x, in pixels.
@@ -330,10 +334,12 @@ impl<'a> Input<'a> {
 ///   `deactivate` and `activate`,
 ///   the window; `blur`, focus leaving the app;
 /// - `a11y-activate:TARGET` and `a11y-focus:TARGET`, activation and focus
-///   through the accessibility API;
+///   through the accessibility API; `a11y-long-press:TARGET` for a
+///   touch screen reader's drag gesture;
 /// - a drag between targets: `drag:FROM -> TO`, `TO @top` or `TO @bottom`
 ///   for its edge, `long-press-drag:FROM -> TO` by a finger, `drag-hold:FROM -> TO`
 ///   held until `release`; files dropped on one: `drop-on:PATH|PATH -> TO`;
+///   preview an external file drag: `file-drag-preview:copy:TYPE|TYPE -> TO`;
 /// - the platform's text input: `replace:START,END:ANCHOR,CARET|-:TEXT`,
 ///   `select:ANCHOR,CARET`, `marks:START,END,STYLE[,thick];...`.
     pub fn parse(text: &'a str) -> Result<Self, String> {
@@ -350,6 +356,7 @@ impl<'a> Input<'a> {
             "click" => Input::Click(target(rest)),
             "a11y-activate" => Input::A11yActivate(target(rest)),
             "a11y-focus" => Input::A11yFocus(target(rest)),
+            "a11y-long-press" => Input::AssistiveLongPress(target(rest)),
             "right-click" => Input::RightClick(target(rest)),
             "shift-click" => Input::ShiftClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
@@ -430,6 +437,20 @@ impl<'a> Input<'a> {
                 let (from, to) = rest.split_once(" -> ").ok_or("drag:FROM -> TO[ @top|@bottom|@left|@right]")?;
                 let (to, edge) = edged(to);
                 Input::DragTo { from: target(from.trim()), to, edge, touch: verb == "long-press-drag", hold: verb == "drag-hold" }
+            }
+            "file-drag-preview" => {
+                use crate::rx::collection::dnd::DropOperation;
+                let usage = "file-drag-preview:move|copy|link|cancel:TYPE|TYPE -> TARGET";
+                let (offer, target_text) = rest.split_once(" -> ").ok_or(usage)?;
+                let (operation, types) = offer.split_once(':').ok_or(usage)?;
+                let operation = match operation {
+                    "move" => DropOperation::Move,
+                    "copy" => DropOperation::Copy,
+                    "link" => DropOperation::Link,
+                    "cancel" => DropOperation::Cancel,
+                    _ => return Err(usage.into()),
+                };
+                Input::FileDragPreview(target(target_text), types.split('|').filter(|mime| !mime.is_empty()).map(String::from).collect(), operation)
             }
             "drop-on" => {
                 let (paths, to) = rest.split_once(" -> ").ok_or("drop-on:PATH|PATH -> TARGET[ @top|@bottom|@left|@right]")?;
@@ -547,6 +568,7 @@ impl fmt::Display for Input<'_> {
             }
             Input::A11yActivate(at) => { f.write_str("a11y-activate:")?; target(f, at) }
             Input::A11yFocus(at) => { f.write_str("a11y-focus:")?; target(f, at) }
+            Input::AssistiveLongPress(at) => { f.write_str("a11y-long-press:")?; target(f, at) }
             Input::RightClick(at) => {
                 f.write_str("right-click:")?;
                 target(f, at)
@@ -615,6 +637,17 @@ impl fmt::Display for Input<'_> {
                     write!(f, "{}{},{},{style}{}", if i > 0 { ";" } else { "" }, m.start, m.end, if m.thick { ",thick" } else { "" })?;
                 }
                 Ok(())
+            }
+            Input::FileDragPreview(to, types, operation) => {
+                use crate::rx::collection::dnd::DropOperation;
+                let operation = match operation {
+                    DropOperation::Move => "move",
+                    DropOperation::Copy => "copy",
+                    DropOperation::Link => "link",
+                    DropOperation::Cancel => "cancel",
+                };
+                write!(f, "file-drag-preview:{operation}:{} -> ", types.join("|"))?;
+                target(f, to)
             }
             Input::DropFiles { x, y, paths } => write!(f, "drop:{x},{y}:{}", paths.join("|")),
             Input::DragTo { from, to, edge, touch, hold } => {

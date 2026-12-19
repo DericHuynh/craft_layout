@@ -18,7 +18,7 @@ default = ["std", "font-inter"]
 # (`WebApp::check_frames`) and layout split over threads.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std", "craft_syntax?/std"]
+std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std", "craft_syntax?/std", "jiff/std", "jiff/tz-system", "jiff/tzdb-zoneinfo"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
@@ -90,6 +90,7 @@ icu_decimal = "2.4"
 icu_datetime = "2.4"
 icu_list = "2.4"
 icu_calendar = "2.4"
+jiff = { version = "0.2.18", default-features = false, features = ["tzdb-bundle-always"] }
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 
 [dev-dependencies]

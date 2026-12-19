@@ -427,6 +427,29 @@ fn a_drag_between_two_lists_inserts_and_ends_in_a_move() {
     assert!(log.borrow().iter().any(|l| l == "end Move false"), "{:?}", log.borrow());
 }
 
+#[test]
+fn canceling_a_pointer_drag_finishes_without_dropping() {
+    for touch in [false, true] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut app = two_lists(log.clone());
+        if touch {
+            send(&mut app, "touch-hold:Cat");
+            app.advance(craft_ui::events::LONG_PRESS_MS + 50.0);
+            send(&mut app, "touch-move:Panda");
+        } else {
+            send(&mut app, "drag-hold:Cat -> Panda @bottom");
+        }
+        assert!(rx::drag::dragging());
+        send(&mut app, "cancel");
+        assert!(!rx::drag::dragging());
+        assert_eq!(&*log.borrow(), &["end Cancel false"]);
+        assert_eq!(order(&app), "Cat, Dog, Kangaroo | Panda, Snake");
+
+        send(&mut app, "drag:Cat -> Panda @bottom");
+        assert_eq!(order(&app), "Dog, Kangaroo | Panda, Cat, Snake");
+    }
+}
+
 /// RA DropTarget keyboard navigation between collections: during a
 /// keyboard drag Tab goes to the next collection's targets.
 #[test]

@@ -93,14 +93,14 @@ rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should support key
 rac/Tree.test.tsx::Tree > drag and drop > should render drop indicators	ported	gallery/tests/cases/navigation.rs::a_tree_exposes_custom_drop_indicators_and_draws_the_active_one
 rac/Tree.test.tsx::Tree > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/navigation.rs::a_tree_drag_visits_both_edges_of_a_disabled_row
 rac/Tree.test.tsx::Tree > drag and drop > should support dropping on items	ported	gallery/tests/cases/navigation.rs::files_move_into_folders
-rac/Tree.test.tsx::Tree > drag and drop > should support dropping on the root	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should automatically focus the newly added dropped item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should support disabled drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should allow selection even when drag and drop is disabled	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should filter out selected child keys in getItems if a parent is also selected	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should select the parent and all its children when dropped	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should focus the parent row when dropped on if it isnt expanded	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Tree.test.tsx::Tree > drag and drop > should focus the dropped row when dropped on a parent that is expanded	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Tree.test.tsx::Tree > drag and drop > should support dropping on the root	ported	gallery/tests/cases/navigation.rs::a_tree_root_drop_exposes_only_the_focused_drop_control
+rac/Tree.test.tsx::Tree > drag and drop > should automatically focus the newly added dropped item	ported	gallery/tests/cases/navigation.rs::a_tree_focuses_new_rows_after_pointer_and_keyboard_drops
+rac/Tree.test.tsx::Tree > drag and drop > should support disabled drag and drop	ported	gallery/tests/cases/navigation.rs::disabling_tree_drag_and_drop_disables_handles_and_row_dragging
+rac/Tree.test.tsx::Tree > drag and drop > should allow selection even when drag and drop is disabled	ported	gallery/tests/cases/navigation.rs::disabling_tree_drag_and_drop_leaves_row_selection_enabled
+rac/Tree.test.tsx::Tree > drag and drop > should filter out selected child keys in getItems if a parent is also selected	ported	gallery/tests/cases/navigation.rs::tree_drag_payload_carries_selected_ancestors_once
+rac/Tree.test.tsx::Tree > drag and drop > should select the parent and all its children when dropped	ported	gallery/tests/cases/navigation.rs::a_tree_selects_a_dropped_branch_and_all_its_children
+rac/Tree.test.tsx::Tree > drag and drop > should focus the parent row when dropped on if it isnt expanded	ported	gallery/tests/cases/navigation.rs::a_tree_focuses_the_closed_parent_after_dropping_inside_it
+rac/Tree.test.tsx::Tree > drag and drop > should focus the dropped row when dropped on a parent that is expanded	ported	gallery/tests/cases/navigation.rs::a_tree_focuses_the_new_child_when_dropped_into_an_open_parent
 rac/Tree.test.tsx::Tree > drag and drop > should support drag and drop with sections	ported	gallery/tests/cases/navigation.rs::tree_drag_reorders_siblings_and_moves_between_sections_onto_a_leaf
 rac/Tree.test.tsx::Tree > item focus events > should report item focus transitions using %s	n/a	React item focus callbacks
 rac/Tree.test.tsx::Tree > item focus events > should not report focus changes when expanding, collapsing, or rerendering a focused item	n/a	React item focus callbacks

@@ -1212,6 +1212,130 @@ mod tree {
     }
 
     #[test]
+    fn a_tree_root_drop_exposes_only_the_focused_drop_control() {
+        play(Story::Tree, vec![
+            s("click:Drop on a tree root", "Use a populated receiving tree that accepts root drops only")
+                .check(C::aria("row \"Archive\"")).check(C::text("#Ids::Value", "Root drops: 0")),
+            s("click:@Before files", "Start before the source"),
+            s("key:Tab", "Enter the source tree").check(C::active("Projects")),
+            s("key:Right", "Open Projects"),
+            s("key:Right", "Reach the drag handle").check(C::focused("@Drag Projects")),
+            s("key:Enter", "The receiving tree exposes only its active root drop row")
+                .check(C::focused("@Drop on")).check(C::drawn("@Drop on", true))
+                .check(C::no_aria("row \"Archive\""))
+                .check(C::aria_tree("- treegrid \"Destination files\":\n  - /children: equal\n  - row \"Drop on\":\n    - gridcell \"Drop on\":\n      - button \"Drop on\"\n  - status")),
+            s("key:Enter", "Commit the root drop once and restore the destination rows")
+                .check(C::text("#Ids::Value", "Root drops: 1")).check(C::aria("row \"Archive\""))
+                .check(C::no_aria("button \"Drop on\"")).check(C::announced("Drop complete.")),
+        ]);
+    }
+
+    #[test]
+    fn a_tree_focuses_new_rows_after_pointer_and_keyboard_drops() {
+        play(Story::Tree, vec![
+            s("click:Copy branches between trees", "Start with an empty destination")
+                .check(C::aria_tree("- treegrid \"Destination files\":\n  - /children: equal\n  - status\n  - row \"No files\":\n    - gridcell \"No files\"")),
+            s("drag-hold:Reports -> @Destination files", "Drag Reports over the destination root")
+                .check(C::drawn("@Drop on", true)),
+            s("release", "Drop Reports and focus its asynchronously inserted row")
+                .check(C::focused("@Destination files")).check(C::active_descendant("Destination files", "Reports"))
+                .check(C::aria_tree("- treegrid \"Destination files\":\n  - /children: equal\n  - status\n  - row \"Reports\"")),
+            s("key:shift-Tab", "Return to the source").check(C::focused("@Source files")),
+            s("key:Home", "Go to Projects").check(C::active("Projects")),
+            s("key:alt-Enter", "Drag Projects to the last destination insertion point")
+                .check(C::focused("@Insert after Reports")),
+            s("key:Up", "Move onto Reports").check(C::focused("@Drop on Reports")),
+            s("key:Enter", "Drop into the collapsed row and focus that row")
+                .check(C::focused("@Destination files")).check(C::active_descendant("Destination files", "Reports"))
+                .check(C::aria_tree("- treegrid \"Destination files\":\n  - /children: equal\n  - status\n  - row \"Reports\"")),
+            s("key:Right", "Open Reports to confirm the keyboard drop inserted Projects inside it")
+                .check(C::aria_tree("- treegrid \"Destination files\":\n  - row \"Reports\"\n  - row \"Projects\" [level=2]")),
+        ]);
+    }
+
+    #[test]
+    fn a_tree_selects_a_dropped_branch_and_all_its_children() {
+        play(Story::Tree, vec![
+            s("click:Copy branches between trees", "Start with an empty destination"),
+            s("click:#Arg::PickMany", "Enable multiple selection in the destination"),
+            s("click:@Before files", "Start before the source"),
+            s("key:Tab", "Focus the Projects branch").check(C::active("Projects")),
+            s("key:alt-Enter", "Drag the whole branch").check(C::focused("@Drop on")),
+            s("key:Enter", "Drop Projects as a closed branch, selecting its root")
+                .check(C::selected("Projects")).check(C::active_descendant("Destination files", "Projects"))
+                .check(C::no_aria("row \"Project 2\"")),
+            s("key:Right", "Open Projects"),
+            s("key:Down", "Move to Project 1"),
+            s("key:Down", "Move to Project 2"),
+            s("key:Right", "Open Project 2 and verify all nine inserted rows are selected")
+                .check(C::aria_tree(r#"- treegrid "Destination files":
+  - /children: equal
+  - status
+  - row "Projects" [selected]
+  - row "Project 1" [selected]
+  - row "Project 2" [selected]
+  - row "Planning" [selected]
+  - row "Milestones" [selected]
+  - row "Designs" [selected]
+  - row "Brief" [selected]
+  - row "Timeline" [selected]
+  - row "Notes" [selected]"#)),
+        ]);
+    }
+
+    fn drop_into_project_two(expanded: bool) -> Vec<Step> {
+        let mut steps = vec![
+            s("click:Copy branches between trees", "Start with an empty receiving tree"),
+            s("click:@Before files", "Start before the source"),
+            s("key:Tab", "Focus Projects").check(C::active("Projects")),
+            s("key:alt-Enter", "Drag Projects to the empty destination").check(C::focused("@Drop on")),
+            s("key:Enter", "Copy the Projects branch into the destination").check(C::active_descendant("Destination files", "Projects")),
+            s("key:Right", "Expand Projects in the destination"),
+            s("key:Down", "Move to Project 1"),
+            s("key:Down", "Move to Project 2").check(C::active("Project 2")),
+        ];
+        if expanded {
+            steps.push(s("key:Right", "Expand Project 2 before dropping onto it").check(C::expanded("Project 2", true)));
+        }
+        steps.extend([
+            s("key:shift-Tab", "Return to the source").check(C::focused("@Source files")),
+            s("key:End", "Go to Reports").check(C::active("Reports")),
+            s("key:Right", "Reach the Reports handle").check(C::focused("@Drag Reports")),
+            s("key:Enter", "Drag Reports to the destination"),
+            s("key:Home", "Start at the root drop target").check(C::focused("@Drop on")),
+            s("key:Down", "Move before Projects").check(C::focused("@Insert before Projects")),
+            s("key:Down", "Move onto Projects").check(C::focused("@Drop on Projects")),
+            s("key:Down", "Move before Project 1").check(C::focused("@Insert before Project 1")),
+            s("key:Down", "Move onto Project 1").check(C::focused("@Drop on Project 1")),
+            s("key:Down", "Move between the two projects"),
+            s("key:Down", "Target Project 2").check(C::focused("@Drop on Project 2")),
+        ]);
+        steps
+    }
+
+    #[test]
+    fn a_tree_focuses_the_closed_parent_after_dropping_inside_it() {
+        let mut steps = drop_into_project_two(false);
+        steps.extend([
+            s("key:Enter", "Focus the receiving parent while its new child stays hidden")
+                .check(C::focused("@Destination files")).check(C::active_descendant("Destination files", "Project 2"))
+                .check(C::expanded("Project 2", false)),
+            s("key:Right", "Opening the parent reveals that Reports was dropped into it")
+                .check(C::aria_tree("- treegrid \"Destination files\":\n  - row \"Project 2\" [expanded]\n  - row \"Reports\" [level=3]")),
+        ]);
+        play(Story::Tree, steps);
+    }
+
+    #[test]
+    fn a_tree_focuses_the_new_child_when_dropped_into_an_open_parent() {
+        let mut steps = drop_into_project_two(true);
+        steps.push(s("key:Enter", "Focus the visible child inserted in the expanded parent")
+            .check(C::focused("@Destination files")).check(C::active_descendant("Destination files", "Reports"))
+            .check(C::aria_tree("- treegrid \"Destination files\":\n  - row \"Project 2\" [expanded]\n  - row \"Reports\" [level=3]")));
+        play(Story::Tree, steps);
+    }
+
+    #[test]
     fn tree_drag_handles_have_names_and_belong_to_their_rows() {
         play(Story::Tree, vec![
             s("click:Tree drop indicators", "Show a tree with named drag controls")
@@ -1287,6 +1411,63 @@ mod tree {
             s("key:Down", "The second target is after the disabled row").check(C::focused("@Insert between Dog and Kangaroo")),
             s("key:Down", "The next target is at the end").check(C::focused("@Insert after Kangaroo")),
             s("key:Escape", "Cancel the reorder").check(C::text("#Ids::Value", "Tree order: Cat, Dog, Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn disabling_tree_drag_and_drop_disables_handles_and_row_dragging() {
+        play(Story::Tree, vec![
+            s("click:#Arg::TreeDragSelection", "Open the tree with separately configurable dragging")
+                .check(C::never_says("Drag Projects", "disabled")),
+            s("click:@Disable drag and drop", "Disable the drag handles while keeping the files available")
+                .check(C::says("Drag Projects", "disabled")).check(C::says("Drag Reports", "disabled"))
+                .check(C::says("Drag Project 1", "disabled")).check(C::says("Drag Report appendix", "disabled"))
+                .check(C::never_says("Projects", "disabled")).check(C::never_says("Files", "disabled")),
+            s("drag:@Projects -> @Downloads", "A pointer gesture on the row makes no payload request")
+                .check(C::text("#Ids::Count", "Payload requests: 0")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Focus the Projects row").check(C::active("Projects")),
+            s("key:alt-Enter", "The keyboard shortcut cannot start a disabled drag")
+                .check(C::text("#Ids::Count", "Payload requests: 0")),
+            s("click:@Disable drag and drop", "Re-enable drag and drop")
+                .check(C::never_says("Drag Projects", "disabled")),
+            s("drag:@Projects -> @Downloads", "The same row can start dragging again")
+                .check(C::text("#Ids::Count", "Payload requests: 1")).check(C::text("#Ids::Value", "Drag payload: Projects")),
+        ]);
+    }
+
+    #[test]
+    fn disabling_tree_drag_and_drop_leaves_row_selection_enabled() {
+        play(Story::Tree, vec![
+            s("click:#Arg::TreeDragSelection", "Open the tree with selection and dragging"),
+            s("click:@Disable drag and drop", "Disable dragging alone")
+                .check(C::no_aria("checkbox \"Select row\" [checked]")).check(C::says("Drag Projects", "disabled")),
+            s("click:@Select row", "Select Projects with the first row checkbox")
+                .check(C::checked("Select row", true)).check(C::selected("Projects")),
+            s("press:@Downloads", "Ordinary pointer selection still occurs on mouse down")
+                .check(C::selected("Downloads")).check(C::selected("Projects")),
+            s("release", "Releasing the row leaves both selections intact")
+                .check(C::selected("Downloads")).check(C::selected("Projects"))
+                .check(C::text("#Ids::Count", "Payload requests: 0")),
+        ]);
+    }
+
+    #[test]
+    fn tree_drag_payload_carries_selected_ancestors_once() {
+        play(Story::Tree, vec![
+            s("click:#Arg::TreeDragSelection", "Open the tree with both branches expanded"),
+            s("click:@Select folders and children", "Select the two folders and three of their descendants")
+                .check(C::selected("Projects")).check(C::selected("Project 1")).check(C::selected("Reports"))
+                .check(C::selected("Report appendix")).check(C::selected("Report 2")),
+            s("drag-hold:@Projects -> @Downloads", "Request a payload once for the two selected roots")
+                .check(C::text("#Ids::Count", "Payload requests: 1"))
+                .check(C::text("#Ids::Value", "Drag payload: Projects, Reports")),
+            s("release", "Ending the drag leaves descendant selection intact")
+                .check(C::selected("Project 1")).check(C::selected("Report appendix")).check(C::selected("Report 2")),
+            s("drag-hold:@Report appendix -> @Downloads", "Grabbing an already selected descendant still drags the selected branches")
+                .check(C::text("#Ids::Count", "Payload requests: 2"))
+                .check(C::text("#Ids::Value", "Drag payload: Projects, Reports")),
+            s("release", "Finish the second drag").check(C::selected("Report appendix")),
         ]);
     }
 

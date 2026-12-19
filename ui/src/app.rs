@@ -1160,6 +1160,14 @@ impl crate::input::Host for Harness {
                 self.window.enter();
                 events::touch_up(x, y, crate::tasks::now());
             }
+            Input::AssistiveLongPress(target) => {
+                let (x, y) = at(self, &target)?;
+                events::assistive_touch_down(x, y, crate::tasks::now());
+                self.advance(events::LONG_PRESS_MS + 50.0);
+                self.window.enter();
+                events::assistive_touch_drag();
+                events::touch_up(x, y, crate::tasks::now());
+            }
             Input::TouchDrag(target, dx, dy) => {
                 let (x, y) = at(self, &target)?;
                 let t = crate::tasks::now();
@@ -1184,27 +1192,31 @@ impl crate::input::Host for Harness {
                     Ok(edge.point(b, point))
                 };
                 let (x0, y0) = at(self, &from)?;
-                let (x1, y1) = edged(self, &to, edge)?;
-                if touch {
+                if self.locate(&to).is_none() { return Err(Self::miss(&to)); }
+                // Revealing the destination can scroll the source away
+                // from the point where we want to press it.
+                let long_press = if touch {
                     events::touch_down(x0, y0, crate::tasks::now());
                     self.advance(events::LONG_PRESS_MS + 50.0);
                     self.window.enter();
-                    let t = crate::tasks::now();
-                    for step in 1..=4 {
-                        let k = step as f32 / 4.0;
-                        events::touch_move(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, t + 16.0 * step as f64);
-                    }
-                    if !hold { events::touch_up(x1, y1, t + 80.0); }
+                    Some(crate::tasks::now())
                 } else {
                     events::pointer_move(x0, y0, none);
                     events::pointer_down(x0, y0, MouseButton::Left, none);
                     // Past the slop first, then on in steps.
                     events::pointer_move(x0 + 6.0, y0 + 6.0, none);
-                    for step in 1..=4 {
-                        let k = step as f32 / 4.0;
-                        events::pointer_move(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, none);
-                    }
-                    if !hold { events::pointer_up(x1, y1, MouseButton::Left, none); }
+                    None
+                };
+                let (x1, y1) = edged(self, &to, edge).inspect_err(|_| events::pointer_cancel())?;
+                for step in 1..=4 {
+                    let k = step as f32 / 4.0;
+                    let (x, y) = (x0 + (x1 - x0) * k, y0 + (y1 - y0) * k);
+                    if let Some(start) = long_press { events::touch_move(x, y, start + 16.0 * step as f64); }
+                    else { events::pointer_move(x, y, none); }
+                }
+                if !hold {
+                    if let Some(start) = long_press { events::touch_up(x1, y1, start + 80.0); }
+                    else { events::pointer_up(x1, y1, MouseButton::Left, none); }
                 }
             }
             Input::Hold(target) => {
@@ -1240,6 +1252,16 @@ impl crate::input::Host for Harness {
             Input::ReleaseWithModifiers(keys) => {
                 let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
                 events::pointer_up(at.0, at.1, MouseButton::Left, keys);
+            }
+            Input::FileDragPreview(to, types, expected) => {
+                use crate::rx::drag::{self, ExternalFiles};
+                let point = at(self, &to)?;
+                let operation = drag::external_files(Some(ExternalFiles {
+                    point, types, names: None, operations: crate::rx::collection::dnd::Operations::ALL, modifiers: none,
+                }));
+                if operation != expected {
+                    return Err(alloc::format!("file drag over {to:?} offered {operation:?}, expected {expected:?}"));
+                }
             }
             Input::DropOn(to, edge, paths) => {
                 let point = at(self, &to)?;

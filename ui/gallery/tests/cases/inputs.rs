@@ -1509,6 +1509,79 @@ mod form {
 mod calendar {
     use super::*;
 
+    fn today_in(berlin: bool) -> (C, C) {
+        if berlin {
+            (C::says("Today, Friday, December 11, 2026", "current date"),
+                C::no_aria(r#"button "Today, Thursday, December 10, 2026""#))
+        } else {
+            (C::says("Today, Thursday, December 10, 2026", "current date"),
+                C::no_aria(r#"button "Today, Friday, December 11, 2026""#))
+        }
+    }
+
+    #[test]
+    fn today_follows_the_zone_in_single_and_range_calendars() {
+        for range in [false, true] {
+            let (berlin, not_new_york) = today_in(true);
+            let (new_york, not_berlin) = today_in(false);
+            let mut steps = vec![s("click:Berlin calendar", "Show the calendar in Berlin at 23:30 UTC")];
+            if range { steps.push(s("click:#Arg::Range", "Switch to a date range")); }
+            steps.extend([
+                see("Berlin is already on December 11").check(berlin).check(not_new_york),
+                s("click:@Use New York time", "Change the same calendar to New York time")
+                    .check(new_york.clone()).check(not_berlin.clone()),
+                s("click:New York calendar", "Mount a new calendar in New York at the same instant")
+                    .check(new_york).check(not_berlin),
+            ]);
+            play(Story::Calendar, steps);
+        }
+    }
+
+    #[test]
+    fn date_only_values_use_the_local_zone_until_it_is_overridden() {
+        let (december_10, not_december_11) = today_in(false);
+        let (berlin, not_december_10) = today_in(true);
+        play(Story::Calendar, vec![
+            s("click:Date-only appointment", "With a December 25 date, use local time in Los Angeles")
+                .check(december_10.clone()),
+            s("click:@Use Berlin time", "Rerender with Berlin time")
+                .check(berlin.clone()).check(not_december_10.clone()),
+            s("click:@Use New York time", "Rerender with New York time")
+                .check(december_10.clone()).check(not_december_11.clone()),
+            s("click:@Use Berlin time", "Change back to Berlin time").check(berlin).check(not_december_10),
+            s("click:@Use default time zone", "Clear the override and restore local time in Los Angeles")
+                .check(december_10).check(not_december_11).check(C::aria("Picked: Dec 25, 2026")),
+        ]);
+    }
+
+    #[test]
+    fn an_explicit_zone_temporarily_overrides_the_zoned_date_value() {
+        let (berlin, not_new_york) = today_in(true);
+        let (new_york, not_berlin) = today_in(false);
+        play(Story::Calendar, vec![
+            s("click:Zoned appointment", "A 9 a.m. New York appointment supplies the time zone")
+                .check(new_york.clone()).check(not_berlin.clone()),
+            s("click:@Use Berlin time", "Rerender with Berlin explicitly selected")
+                .check(berlin).check(not_new_york).check(C::aria("Picked: Dec 25, 2026")),
+            s("click:@Use default time zone", "Clear the override to use the appointment's New York zone")
+                .check(new_york).check(not_berlin),
+        ]);
+    }
+
+    #[test]
+    fn tab_enters_the_empty_calendar_on_today_in_its_time_zone() {
+        play(Story::Calendar, vec![
+            s("click:Berlin calendar", "Open without a selected day in Berlin"),
+            s("a11y-focus:@Next", "Focus the final calendar navigation button"),
+            s("key:Tab", "Enter on December 11 in Berlin")
+                .check(C::focused("@Today, Friday, December 11, 2026")),
+            s("click:New York calendar", "Open without a selected day in New York"),
+            s("a11y-focus:@Next", "Focus the final calendar navigation button"),
+            s("key:Tab", "Enter on December 10 in New York")
+                .check(C::focused("@Today, Thursday, December 10, 2026")),
+        ]);
+    }
+
     #[test]
     fn a_retail_calendar_announces_all_twelve_single_periods() {
         let mut steps = vec![s("click:Retail year 2023", "Open the 2023 retail year")
@@ -3076,6 +3149,25 @@ mod date_field {
     use super::*;
 
     #[test]
+    fn date_segments_keep_local_time_across_an_offset_change() {
+        play(Story::DateField, vec![
+            s("click:Month across a clock change", "Set a Lisbon appointment before the autumn change")
+                .check(C::text("#Ids::Value", "2026-10-14T09:44:00+01:00[Europe/Lisbon]")),
+            s("click:@Month", "Select the month segment").check(C::focused("@Month")),
+            s("key:Up", "Move from October into November"),
+            s("click:@Keep departure", "Keep the resulting month and wall-clock time")
+                .check(C::text("#Ids::Value", "2026-11-14T09:44:00+00:00[Europe/Lisbon]")),
+            s("click:Day across a clock change", "Set another Lisbon appointment the day before the change")
+                .check(C::text("#Ids::Value", "2026-10-24T09:33:00+01:00[Europe/Lisbon]")),
+            s("click:@Day", "Select the day segment").check(C::focused("@Day")),
+            s("key:Up", "Move the appointment to the following day"),
+            s("click:@Keep departure", "Keep the resulting day and wall-clock time")
+                .check(C::text("#Ids::Value", "2026-10-25T09:33:00+00:00[Europe/Lisbon]")),
+        ]);
+    }
+
+
+    #[test]
     fn a_date_field_shows_keyboard_focus_on_its_group_and_segment() {
         play(Story::DateField, vec![
             see("The untouched field draws no focus outlines").check(C::outline("#Ids::Subject", false)).check(C::outline("@Month", false)),
@@ -3983,6 +4075,52 @@ mod listbox {
             s(setup, "Set up the receiving list"),
             s(drag, "Drop Cat on the chosen part of the list").check(C::text("#Ids::DropTarget", expected)),
         ]);
+    }
+
+    fn drop_assistive_touch_selection() -> Vec<Step> {
+        vec![
+            s("a11y-long-press:@Dog", "The screen reader's long press picks up both selected rows")
+                .check(C::focused("@Dog")).check(C::text("#Ids::Count", "Drag starts: 1. Items: 2"))
+                .check(C::announced("Started dragging. Navigate to a drop target, then double tap to drop.")),
+            s("a11y-focus:@Drop touch selection", "Navigate to the destination")
+                .check(C::focused("@Drop touch selection")).check(C::described("Drop touch selection", "Double tap to drop.")),
+            s("a11y-activate:@Drop touch selection", "Activate the destination")
+                .check(C::text("#Ids::Value", "Drops: 1. Items: Cat, Dog")).check(C::text("#Ids::Inner", "Moves: 1. Items: Cat, Dog")),
+        ]
+    }
+
+    #[test]
+    fn assistive_touch_drags_selected_listbox_rows_without_a_grip() {
+        let mut steps = vec![
+            s("click:@Assistive touch drag", "Open a Listbox without a separate drag button"),
+            s("a11y-focus:@Cat", "Focus the first option"),
+            s("tap:@Cat", "Tap to select the first option").check(C::selected("Cat"))
+                .check(C::described("Cat", "Long press to start dragging.")).check(C::text("#Ids::Count", "Drag starts: 0. Items: 0")),
+            s("tap:@Dog", "Tap to add the second option").check(C::selected("Cat")).check(C::selected("Dog"))
+                .check(C::described("Dog", "Long press to drag 2 selected items.")),
+        ];
+        steps.extend(drop_assistive_touch_selection());
+        play(Story::Listbox, steps);
+    }
+
+    #[test]
+    fn assistive_touch_preserves_row_actions_and_selects_before_dragging() {
+        let mut steps = vec![
+            s("click:@Assistive touch drag with row actions", "Open a Listbox with actions and replacement selection"),
+            s("a11y-focus:@Cat", "Focus the first option without selecting it")
+                .check(C::never_says("Cat", "selection state selected")).check(C::never_says("Cat", "described")),
+            s("tap:@Cat", "The first tap runs Cat’s action")
+                .check(C::text("#Ids::Beside", "Actions: 1. Last: Cat")).check(C::never_says("Cat", "selection state selected"))
+                .check(C::never_says("Cat", "described")).check(C::text("#Ids::Count", "Drag starts: 0. Items: 0")),
+            s("a11y-long-press:@Cat", "The first long press selects Cat without starting a drag")
+                .check(C::selected("Cat")).check(C::described("Cat", "Long press to start dragging."))
+                .check(C::text("#Ids::Count", "Drag starts: 0. Items: 0")).check(C::text("#Ids::Beside", "Actions: 1. Last: Cat")),
+            s("tap:@Dog", "Tap to add Dog to the selection")
+                .check(C::selected("Cat")).check(C::selected("Dog"))
+                .check(C::described("Dog", "Long press to drag 2 selected items.")).check(C::text("#Ids::Beside", "Actions: 1. Last: Cat")),
+        ];
+        steps.extend(drop_assistive_touch_selection());
+        play(Story::Listbox, steps);
     }
 
     #[test]
@@ -5916,11 +6054,153 @@ mod grid_list {
     }
 
     #[test]
+    fn assistive_activation_drags_one_grid_item_by_its_handle() {
+        play(Story::GridList, vec![
+            s("click:Drag grid items with a screen reader", "Show named handles in the grid"),
+            s("a11y-focus:@Drag Dog", "Focus Dog's drag handle"),
+            s("a11y-activate:@Drag Dog", "Start an assistive drag on Dog's handle")
+                .check(C::focused("@Drag Dog")).check(C::no_aria("row \"Cat\""))
+                .check(C::says("Collect dragged animals", "described \"Click to drop.")),
+            s("a11y-activate:@Collect dragged animals", "Drop Dog on the accepting destination")
+                .check(C::text("#Ids::Count", "Started dragging: Dog")).check(C::text("#Ids::Group", "Moved out of the grid: Dog"))
+                .check(C::text("#Ids::DropTarget", "Collected Dog in both formats: Dog"))
+                .check(C::aria("row \"Cat\"")).check(C::aria("row \"Kangaroo\"")).check(C::no_aria("row \"Dog\"")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_activation_drags_the_selected_grid_items_together() {
+        play(Story::GridList, vec![
+            s("click:Drag grid items with a screen reader", "Show draggable grid items"),
+            s("click:Cat", "Select Cat").check(C::selected("Cat")),
+            s("click:Dog", "Add Dog to the selection").check(C::selected("Dog")),
+            s("a11y-focus:@Drag 2 selected items", "The grip names the size of the selection"),
+            s("a11y-activate:@Drag 2 selected items", "Start a drag of the two selected items")
+                .check(C::focused("@Drag 2 selected items")),
+            s("a11y-activate:@Collect dragged animals", "Drop both items and their multiple text formats")
+                .check(C::text("#Ids::Count", "Started dragging: Cat, Dog"))
+                .check(C::text("#Ids::Group", "Moved out of the grid: Cat, Dog"))
+                .check(C::text("#Ids::DropTarget", "Collected Cat, Dog in both formats: Cat, Dog"))
+                .check(C::no_aria("row \"Cat\"")).check(C::no_aria("row \"Dog\"")).check(C::aria("row \"Kangaroo\"")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_activation_of_an_unselected_grid_item_drags_it_alone() {
+        play(Story::GridList, vec![
+            s("click:Drag grid items with a screen reader", "Show draggable grid items"),
+            s("click:Cat", "Select a different item").check(C::selected("Cat")),
+            s("a11y-focus:@Drag Dog", "Find the grip of the unselected item"),
+            s("a11y-activate:@Drag Dog", "Start the drag using Dog's handle").check(C::focused("@Drag Dog")),
+            s("a11y-activate:@Collect dragged animals", "Drop Dog alone and retain Cat's selection")
+                .check(C::text("#Ids::Count", "Started dragging: Dog")).check(C::text("#Ids::Group", "Moved out of the grid: Dog"))
+                .check(C::text("#Ids::DropTarget", "Collected Dog in both formats: Dog"))
+                .check(C::selected("Cat")).check(C::no_aria("row \"Dog\"")),
+        ]);
+    }
+
+    #[test]
+    fn an_assistive_drop_inserts_and_focuses_a_grid_item() {
+        play(Story::GridList, vec![
+            s("click:Drop between grid rows with a screen reader", "Mount a source and a grid of three items")
+                .check(C::aria_tree(r#"- grid "Destination grid":
+  - row "One"
+  - row "Two"
+  - row "Three""#)),
+            s("a11y-focus:@Note to drag", "Focus the drag source through the accessibility tree"),
+            s("a11y-activate:@Note to drag", "Expose the insertion points through assistive technology"),
+            s("a11y-focus:@Insert between One and Two", "Focus the insertion point before Two")
+                .check(C::focused("@Insert between One and Two")),
+            s("a11y-activate:@Insert between One and Two", "Move the text before Two, select it, and focus the new row")
+                .check(C::text("#Ids::DropTarget", "Drop calls: 1. Move Before Two (text/plain: hello world)"))
+                .check(C::aria_tree(r#"- grid "Destination grid":
+  - row "One"
+  - row "hello world" [selected]
+  - row "Two"
+  - row "Three""#))
+                .check(C::focused("@hello world"))
+                .check(C::no_aria(r#"button "Insert between One and Two""#)),
+        ]);
+    }
+
+    const ASSISTIVE_DROP_INDICATORS: [&str; 5] = [
+        "Drop on Destination grid", "Insert before One", "Insert between One and Two", "Insert between Two and Three", "Insert after Three",
+    ];
+
+    #[test]
+    fn assistive_grid_drop_controls_announce_how_to_drop() {
+        let mut start = s("a11y-activate:@Note to drag", "Expose the activation instructions on each drop control");
+        for target in ASSISTIVE_DROP_INDICATORS {
+            start = start.check(C::described_by(target, "text", "Click to drop."));
+        }
+        play(Story::GridList, vec![
+            s("click:Drop between grid rows with a screen reader", "The idle grid has no drop hint")
+                .check(C::never_says("Destination grid", "described")),
+            start,
+            s("a11y-activate:@Note to drag", "Cancel the drag and clear its instructions")
+                .check(C::no_aria(r#"button "Insert before One""#))
+                .check(C::no_aria(r#"button "Drop on Destination grid""#))
+                .check(C::never_says("Destination grid", "described")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_grid_insertion_controls_are_exposed_in_order() {
+        let mut start = s("a11y-activate:@Note to drag", "Expose the before, between, after, and root controls")
+            .check(C::aria_tree(r#"- grid "Destination grid":
+  - row:
+    - gridcell:
+      - button "Drop on Destination grid"
+  - row:
+    - gridcell:
+      - button "Insert before One"
+  - row "One"
+  - row:
+    - gridcell:
+      - button "Insert between One and Two"
+  - row:
+    - gridcell:
+      - button "Insert between Two and Three"
+  - row "Three"
+  - row:
+    - gridcell:
+      - button "Insert after Three""#))
+            .check(C::labelled_by("Drop on Destination grid", "grid", "Destination grid"));
+        for target in ASSISTIVE_DROP_INDICATORS {
+            start = start.check(C::says(target, "role description drop indicator"))
+                .check(C::never_says(target, "tab stop")).check(C::described(target, "Click to drop."));
+        }
+        play(Story::GridList, vec![
+            s("click:Drop between grid rows with a screen reader", "The insertion controls are absent while idle")
+                .check(C::no_aria(r#"button "Insert before One""#)),
+            start,
+            s("a11y-activate:@Note to drag", "Cancel and remove the insertion controls")
+                .check(C::no_aria(r#"button "Insert before One""#))
+                .check(C::no_aria(r#"button "Insert after Three""#)),
+        ]);
+    }
+
+    #[test]
+    fn assistive_grid_drops_hide_a_row_that_refuses_the_offer() {
+        play(Story::GridList, vec![
+            s("click:Drop between grid rows with a screen reader", "The refusing row is visible and exposed before dragging")
+                .check(C::shows("Two")).check(C::aria(r#"row "Two""#)),
+            s("a11y-activate:@Note to drag", "Keep the row drawn and hide it from the accessibility tree")
+                .check(C::shows("Two")).check(C::aria(r#"row "One""#))
+                .check(C::no_aria(r#"row "Two""#)).check(C::aria(r#"row "Three""#))
+                .check(C::aria(r#"button "Insert between One and Two""#))
+                .check(C::aria(r#"button "Insert between Two and Three""#)),
+            s("a11y-activate:@Note to drag", "Restore the row to the accessibility tree when the drag ends")
+                .check(C::aria(r#"row "Two""#)),
+        ]);
+    }
+
+    #[test]
     fn a_grid_drop_indicator_can_be_activated_by_assistive_technology() {
         play(Story::GridList, vec![
             s("click:Customize drop indicators", "Use a reorderable grid with custom insertion markers"),
             s("a11y-activate:@Drag Cat", "Activate the drag handle through the accessibility tree")
-                .check(C::focused("@Insert before Cat")),
+                .check(C::focused("@Drag Cat")).check(C::aria("button \"Insert before Cat\"")),
             s("a11y-activate:@Insert after Kangaroo", "Activate another exposed drop indicator")
                 .check(C::text("#Ids::Value", "Order: Dog, Kangaroo, Cat"))
                 .check(C::no_aria("button \"Insert after Kangaroo\"")),

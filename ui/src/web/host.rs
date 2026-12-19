@@ -106,6 +106,19 @@ pub fn touch(kind: u32, x: f32, y: f32, t: f64) {
     with_app(|app| app.touch(kind, x, y, t));
 }
 
+/// A native assistive touch drag: 0 is its tentative touch down; 1 is
+/// confirmation by the browser's dragstart.
+pub fn assistive_touch(kind: u32, x: f32, y: f32, t: f64) {
+    with_app(|app| {
+        app.harness();
+        match kind {
+            0 => crate::events::assistive_touch_down(x, y, t),
+            1 => crate::events::assistive_touch_drag(),
+            _ => {}
+        }
+    });
+}
+
 /// The wheel turned at `(x, y)` by `dx`, `dy` pixels (down and right positive).
 pub fn wheel(x: f32, y: f32, dx: f32, dy: f32, modifier_bits: u32) {
     with_app(|app| app.wheel(x, y, dx, dy, modifiers(modifier_bits)));
@@ -466,6 +479,33 @@ pub fn script() -> usize {
     text_out(response)
 }
 
+/// A browser file drag: 0 previews, 1 drops, 2 leaves. The text buffer
+/// carries MIME types and, on drop, names. Returns the selected operation
+/// (0 none, 1 move, 2 copy, 4 link).
+pub fn file_drag(kind: u32, x: f32, y: f32, allowed: u32, modifier_bits: u32) -> u32 {
+    use crate::json::Value;
+    use crate::rx::collection::dnd::Operations;
+    use crate::rx::drag::{self, ExternalFiles};
+
+    let offer = if matches!(kind, 0 | 1) {
+        let Ok(data) = crate::json::parse(&text_in()) else { return 0; };
+        let strings = |name| match data.get(name) {
+            Some(Value::Array(values)) => values.iter().map(|value| value.as_str().map(String::from)).collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        let Some(types) = strings("types") else { return 0; };
+        let names = if kind == 1 {
+            let Some(names) = strings("names").filter(|names| !names.is_empty()) else { return 0; };
+            Some(names)
+        } else { None };
+        Some(ExternalFiles { point: (x, y), types, names, operations: Operations::from_bits(allowed), modifiers: modifiers(modifier_bits) })
+    } else { None };
+    with_app(move |app| {
+        app.harness();
+        u32::from(Operations::bit(drag::external_files(offer)))
+    })
+}
+
 /// The platform's preferences (`crate::condition::Pref`), from media
 /// queries: 0 dark, 1 reduced motion, 2 high contrast, 3 coarse pointer,
 /// 4 print; 5, the browser runs on an Apple OS; 6, the page is shown and
@@ -485,9 +525,18 @@ pub fn pref(code: u32, on: bool) {
         // The platform draws its own selection handles over text fields
         // (`env::SystemTextHandles`).
         7 => crate::env::set(crate::env::SystemTextHandles, on),
+        8 => crate::env::set(crate::env::AssistiveTouchDrag, on),
         _ => {}
     }
 }
+
+/// Read the browser's wall clock independently of the animation clock.
+pub fn wall_time(millis: f64) {
+    if millis.is_finite() { crate::platform::set_browser_time(millis as i64); }
+}
+
+/// Update the host's local IANA time zone.
+pub fn time_zone(zone: &str) { crate::platform::set_browser_zone(zone); }
 
 /// Update from the browser's language, before startup or on `languagechange`.
 pub fn language(tag: &str) {
@@ -555,6 +604,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_touch(kind: u32, x: f32, y: f32, t: f64) {
                 h::touch(kind, x, y, t)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_assistive_touch(kind: u32, x: f32, y: f32, t: f64) {
+                h::assistive_touch(kind, x, y, t);
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_wheel(x: f32, y: f32, dx: f32, dy: f32, modifiers: u32) {
@@ -633,6 +686,14 @@ macro_rules! export_app {
                 h::language(tag)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_wall_time(millis: f64) {
+                h::wall_time(millis)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_time_zone(zone: &str) {
+                h::time_zone(zone)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_pref(code: u32, on: u32) {
                 h::pref(code, on != 0)
             }
@@ -659,6 +720,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_a11y_action(id: u32, action: u32) {
                 h::a11y_action(id, action)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_file_drag(kind: u32, x: f32, y: f32, allowed: u32, modifiers: u32) -> u32 {
+                h::file_drag(kind, x, y, allowed, modifiers)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_text_buffer(len: usize) -> *mut u8 {

@@ -1726,6 +1726,8 @@ pub enum KitMessage {
     #[text("Press Enter to drop.")] DropHint,
     /// A gesture hint on a draggable item when the host uses touch.
     #[text("Double tap to start dragging.")] DragTouchHint,
+    #[text("Long press to start dragging.")] DragLongPress,
+    #[text("Long press to drag {0} selected items.")] DragLongPressMany(usize),
     /// The action to cancel a drag started by assistive technology.
     #[text("Dragging. Click to cancel drag.")] DragCancelHint,
     /// The gesture to cancel a drag started by assistive technology.
@@ -1740,6 +1742,8 @@ pub enum KitMessage {
     #[text("Started dragging. Navigate to a drop target, then double tap to drop.")] DragStartedTouch,
     /// A drag's preview carrying several items.
     #[text("{0} items")] DraggedItems(usize),
+    /// The drag grip of a row in a group of selected items.
+    #[text("Drag {0} selected items")] DragSelectedItems(usize),
     /// A collection's row while its next page loads.
     #[text("Loading more…")] LoadingMore,
     /// A search field's clear button.

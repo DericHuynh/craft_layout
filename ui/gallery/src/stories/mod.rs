@@ -1001,10 +1001,17 @@ pub enum StoryMsg {
     #[text("Tree drop indicators")] TreeDragIndicators,
     #[text("Drag a tree by its handle")] TreeHandleOnly,
     #[text("Tree drops beside a disabled row")] TreeDropNextToDisabled,
+    #[text("Drop on a tree root")] TreeRootDrops,
+    #[text("Copy branches between trees")] TreeTransfers,
     #[text("Drag {0}")] TreeDragItem(String),
     #[text("Tree insertion marker")] TreeInsertionMarker,
     #[text("Tree order: {0}")] TreeDropOrder(String),
     #[text("Tree drag starts: {0}")] TreeDragStarts(usize),
+    #[text("Drag selected folders")] ArgTreeDragSelection,
+    #[text("Disable drag and drop")] TreeDragDisabled,
+    #[text("Select folders and children")] TreeSelectDragBranches,
+    #[text("Payload requests: {0}")] TreeDragItemRequests(usize),
+    #[text("Drag payload: {0}")] TreeDragPayload(String),
     #[text("Tree drag ends: {0}")] TreeDragEnds(usize),
     #[text("Media")] TreeMedia,
     #[text("Photos")] TreePhotos,
@@ -1017,6 +1024,15 @@ pub enum StoryMsg {
     #[text("No files")] TreeNoFiles,
     #[text("Before files")] TreeBefore,
     #[text("After files")] TreeAfter,
+    #[text("Source files")] TreeTransferSource,
+    #[text("Destination files")] TreeTransferDestination,
+    #[text("Archive")] TreeTransferArchive,
+    #[text("Project 1")] TreeProjectOne,
+    #[text("Project 2")] TreeProjectTwo,
+    #[text("Brief")] TreeProjectBrief,
+    #[text("Timeline")] TreeProjectTimeline,
+    #[text("Notes")] TreeProjectNotes,
+    #[text("Root drops: {0}")] TreeRootDropCount(usize),
     #[text("only the main landmark")] ArgOnlyMain,
     #[text("decorative")] ArgDecorative,
     #[text("invalid")] ArgInvalid,
@@ -1131,7 +1147,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, FocusTitle, OutsideFilter, BackdropFilter, OnlyMain, IsolateAccessibility, Decorative, Invalid, LabelledBy, CellControls, TagTooltips, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween, NewestFirst, DropVisibility, DateAndTime }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, FocusTitle, OutsideFilter, BackdropFilter, OnlyMain, IsolateAccessibility, Decorative, Invalid, LabelledBy, CellControls, TagTooltips, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween, NewestFirst, DropVisibility, DateAndTime, TreeDragSelection }
 
 impl Names<kind::Id> for Arg {}
 
@@ -1155,7 +1171,7 @@ impl Arg {
             Arg::SelectionMode => M::ArgSelectionMode, Arg::Replace => M::ArgReplace, Arg::Horizontal => M::ArgHorizontal, Arg::KeysOf => M::ArgKeysOf, Arg::EscapeKeeps => M::ArgEscapeKeeps, Arg::Actions => M::ArgActions, Arg::Long => M::ArgLong,
             Arg::Manual => M::ArgManual, Arg::Rtl => M::ArgRtl, Arg::FocusWrap => M::ArgFocusWrap, Arg::Submenu => M::ArgSubmenu, Arg::PickMany => M::ArgPickMany, Arg::Preselected => M::ArgPreselected, Arg::CellFocus => M::ArgCellFocus,
             Arg::DiffLayout => M::ArgDiffLayout, Arg::Structural => M::ArgStructural, Arg::Sample => M::ArgSample, Arg::LiveEdit => M::ArgLiveEdit,
-            Arg::DropVisibility => M::ArgDropVisibility, Arg::DateAndTime => M::ArgDateAndTime,
+            Arg::DropVisibility => M::ArgDropVisibility, Arg::TreeDragSelection => M::ArgTreeDragSelection, Arg::DateAndTime => M::ArgDateAndTime,
             Arg::FocusTitle => M::ArgFocusTitle, Arg::OutsideFilter => M::ArgOutsideFilter,
             Arg::BackdropFilter => M::ArgBackdropFilter,
             Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto, Arg::Search => M::ArgSearch, Arg::Removable => M::ArgRemovable, Arg::OnRelease => M::ArgOnRelease, Arg::AllowsEmpty => M::ArgAllowsEmpty, Arg::Closing => M::ArgClosing,

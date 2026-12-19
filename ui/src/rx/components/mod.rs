@@ -435,7 +435,7 @@ pub use bars::*;
 pub use button::*;
 pub use calendar_system::{CalendarSystem, IcuCalendarSystem};
 pub use calendar::{Calendar, CalendarDuration, CalendarSelectionAlignment, CalendarView, DatePicker, DateRange, DateTimeRange, DateValue};
-pub use date_field::DateField;
+pub use date_field::{DateField, DateFieldValue};
 pub use carousel::Carousel;
 pub use chart::{Chart, Sankey};
 pub use code_editor::{CodeEditor, highlighted, line_column};

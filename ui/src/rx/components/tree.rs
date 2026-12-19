@@ -650,8 +650,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| {
                 let _ = cx[shown];
                 let tree = outline.borrow();
-                if let Some(roots) = section_roots { f(&SectionDropFlow { tree: &tree, roots: &cx[roots] }); }
-                else { f(&*tree); }
+                f(&TreeDropFlow { tree: &tree, roots: section_roots.map(|roots| &cx[roots]) });
             }),
             text: cx.alloc(move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).map(|i| i.label.words()).unwrap_or_default()),
             focused: cx.alloc(move |cx: &Ctx<'b>| cx[focused].clone()),
@@ -689,7 +688,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
         write(cx, &picked);
     }) as &'b dyn Fn(&mut Ui<'b>, K));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, drag_handles, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, drag_handles, loading, on_down: !press_up, controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
 
     let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref).group(FocusGroup::Tree)
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -941,6 +940,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             };
             if grid {
                 crate::rx::div().role(Role::Row).aria_structure(Structure { level: Some(1), ..Structure::default() })
+                    .inert(move |cx| zone.is_some_and(|z| z.keyboard_targets_root(crate::rx::outer(cx))))
                     .child(crate::rx::div().role(Role::GridCell).child(content)).into()
             } else { content }
         }));
@@ -995,7 +995,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     let me = cx.node_ref();
     item = item.node_ref(me);
     if let Some(z) = zone {
-        item = z.row(cx, item, key.clone(), me);
+        item = z.row(cx, item.inert(move |cx| z.keyboard_targets_root(crate::rx::outer(cx))), key.clone(), me);
         if let Some(hint) = z.hint(crate::rx::outer(cx), &key) { item = item.aria_description(hint); }
     }
     let (s, o, l, f) = (is_selected.clone(), is_off.clone(), level.clone(), is_focused.clone());
@@ -1017,6 +1017,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     if on_down {
         let k = key.clone();
         item = item.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+            if zone.is_some_and(|zone| zone.draggable(crate::rx::outer(cx), &k)) { return; }
             // A finger's press selects as it lifts; one on a control is the
             // control's.
             if !super::DownPress::<K>::selects_down() || cx[me].and_then(|r| r.focused_inside()).is_some() { return; }
@@ -1153,21 +1154,27 @@ struct SectionPosition {
     sibling_position: (usize, usize),
 }
 
-struct SectionDropFlow<'a, K> {
+struct TreeDropFlow<'a, K> {
     tree: &'a TreeOutline<K>,
-    roots: &'a BTreeMap<K, SectionPosition>,
+    roots: Option<&'a BTreeMap<K, SectionPosition>>,
 }
 
-impl<K: Ord + Clone> collection::Flow<K> for SectionDropFlow<'_, K> {
+impl<K: Ord + Clone> collection::Flow<K> for TreeDropFlow<'_, K> {
     fn first(&self) -> Option<K> { self.tree.first().cloned() }
     fn last(&self) -> Option<K> { self.tree.last().cloned() }
     fn next(&self, key: &K) -> Option<K> { self.tree.next(key).cloned() }
+    fn all_keys(&self) -> Vec<K> { self.tree.all_keys() }
+    fn focus_after_insert(&self, key: &K) -> K {
+        core::iter::successors(Some(key), |key| self.tree.parent(key))
+            .find(|key| self.tree.is_shown(key)).unwrap_or(key).clone()
+    }
     fn prev(&self, key: &K) -> Option<K> { self.tree.prev(key).cloned() }
     fn depth(&self, key: &K) -> usize { self.tree.level(key).unwrap_or(1).saturating_sub(1) }
     fn parent(&self, key: &K) -> Option<K> { self.tree.parent(key).cloned() }
     fn same_section(&self, a: &K, b: &K) -> Option<bool> {
-        let a = self.roots.get(self.tree.branch_root(a)?)?;
-        let b = self.roots.get(self.tree.branch_root(b)?)?;
+        let roots = self.roots?;
+        let a = roots.get(self.tree.branch_root(a)?)?;
+        let b = roots.get(self.tree.branch_root(b)?)?;
         Some(a.section == b.section)
     }
 }
