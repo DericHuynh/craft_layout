@@ -5,7 +5,7 @@
 //! selected through `which` and `members`, so a move or a change runs
 //! the rules of the rows it changes and no others.
 
-use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div, kit};
+use super::{Binding, Bound, Ctx, IntoBinding, PlaceSelection, ReadSelection, Ui, View, WriteSelection, div, kit};
 use crate::a11y::{Orientation, Role, State};
 use crate::events::{Key, Modifiers};
 #[allow(unused_imports)]
@@ -19,6 +19,23 @@ use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+
+/// The anchored surface used by option pickers. The picker owns focus and dismissal policy.
+pub(super) fn popup_surface<'b>(
+    anchor: Input<'b, Option<crate::view::ElementRef>>,
+    width: f32,
+    dismissed_by: Input<'b, Option<u64>>,
+    close: impl Fn(&mut Ui<'b>) + 'b,
+) -> crate::rx::Element<'b> {
+    div().part(crate::name::Part::List)
+        .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox))
+        .min_w(crate::style::px(width))
+        .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
+        .on(crate::rx::Dismiss, move |cx, _| {
+            cx[dismissed_by] = crate::events::current_press();
+            close(cx);
+        })
+}
 
 /// A titled group of items.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +95,7 @@ pub enum Marks {
     Checks,
 }
 
-/// What a listbox's selection can be kept as, in the app: one key
+/// How the app keeps a collection's selection: one key
 /// (`Option<K>`, one selection), or several (`Vec<K>` in the items'
 /// order, `BTreeSet<K>`, or [`Picked<K>`], which keeps "all" as itself).
 pub trait SelectionValue<K>: Clone + PartialEq + 'static {
@@ -156,11 +173,6 @@ impl<'b, K: Ord + Clone + 'static> OptionRow<'_, '_, '_, 'b, K> {
     pub fn states(&self) -> crate::rx::drag::RowStates<'b, K> { self.states.clone() }
 }
 
-/// The selection as the listbox reads and writes it, whatever the app
-/// keeps it as.
-type Reads<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
-type Writes<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
-type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (Reads<'b, K>, Writes<'b, K>) + 'b>;
 type OptionFn<'b, K> = Box<dyn for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b>;
 
 /// A visible line of a windowed listbox.
@@ -205,7 +217,7 @@ pub struct Listbox<'b, K: 'static> {
     description: Option<Box<dyn Fn(&Ctx<'b>, &K) -> Option<Text> + 'b>>,
     checked: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     focused: Binding<'b, Option<K>>,
-    selection: Option<Placing<'b, K>>,
+    selection: Option<PlaceSelection<'b, K>>,
     logic: SelectionLogic<K>,
     focus: Focus,
     marks: Marks,
@@ -348,6 +360,12 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
             style: StyleRefinement::default(),
         }
     }
+    /// Options in a popup track the hovered row and expose their list to the trigger.
+    pub(super) fn popup<T: Into<Text>>(list: Input<'b, Option<crate::view::ElementRef>>, text: impl Fn(&Ctx<'b>, &K) -> T + 'b) -> Self {
+        let mut options = Self::labeled(text).focus_on_hover();
+        options.list_ref = Some(list);
+        options
+    }
     crate::rx::drag::dnd_builders!(dnd);
     /// Loading while `f` holds: a row says so after the options, the
     /// listbox is busy (`aria-busy`), and no empty state shows.
@@ -409,17 +427,8 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     /// The selection, kept where the app says: `Option<K>` selects one,
     /// `Vec<K>`, `BTreeSet<K>` or `Picked<K>` several.
     pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
-        let value = value.into_binding();
         self.logic.mode = S::MODE;
-        self.selection = Some(Box::new(move |cx: &mut Ui<'b>, all: &'b dyn Fn(&Ctx<'b>) -> Vec<K>| {
-            let place: Bound<'b, S> = cx.place(value);
-            let read: Reads<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
-            let write: Writes<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
-                let value = { let c: &Ctx<'b> = cx; S::from_picked(picked, &|| all(c)) };
-                if cx[place] != value { cx[place] = value; }
-            });
-            (read, write)
-        }));
+        self.selection = Some(super::place_selection(value.into_binding()));
         self
     }
     /// How many can be selected: by default as the selection's type says.
@@ -723,7 +732,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let all: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = cx.alloc(move |cx: &Ctx<'b>| {
         cx[source].iter().flat_map(|section| section.items.iter()).filter(|k| can_select(cx, k)).cloned().collect()
     });
-    let (read, write): (Reads<'b, K>, Writes<'b, K>) = match selection {
+    let (read, write): (ReadSelection<'b, K>, WriteSelection<'b, K>) = match selection {
         Some(place) => place(cx, all),
         None => {
             let own = cx.input(Picked::<K>::none());

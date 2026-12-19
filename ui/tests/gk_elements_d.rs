@@ -747,6 +747,16 @@ mod calendar {
 
     fn focused(app: &Harness) -> String { app.accessibility().into_iter().find(|n| n.focused).map(|n| n.name).unwrap_or_default() }
 
+    fn day_button(app: &Harness, name: &str) -> A11yNode {
+        nodes(app, Role::Button).into_iter().find(|button| button.name == name)
+            .unwrap_or_else(|| panic!("no day button named {name}"))
+    }
+
+    fn day_cell(app: &Harness, button: &A11yNode) -> A11yNode {
+        nodes(app, Role::GridCell).into_iter().find(|cell| Some(cell.id) == button.parent)
+            .unwrap_or_else(|| panic!("no grid cell for {}", button.name))
+    }
+
     /// The grid takes focus on the day it opened on.
     fn focus(app: &mut Harness, name: &str) {
         app.focus(Role::Button.labeled(name));
@@ -759,7 +769,7 @@ mod calendar {
     #[test]
     fn paging_from_the_thirty_first_clamps_and_changes_the_month_once() {
         let mut app = calendar(day(2026, 1, 31), false);
-        focus(&mut app, "Saturday, January 31, 2026");
+        focus(&mut app, "Today, Saturday, January 31, 2026");
         app.press(Key::PageDown);
         assert_eq!(focused(&app), "Saturday, February 28, 2026");
         assert!(app.exists("February 2026") && !app.exists("January 2026"));
@@ -772,12 +782,12 @@ mod calendar {
         let mut app = calendar(day(2026, 8, 20), false);
         app.click(Role::Button.labeled("Wednesday, August 12, 2026"));
         app.press(Key::Down);
-        let chosen = named(&app, "Wednesday, August 12, 2026");
-        assert_eq!(chosen.selected, Some(true));
+        let chosen = day_button(&app, "Wednesday, August 12, 2026");
+        assert_eq!(day_cell(&app, &chosen).selected, Some(true));
         assert!(!chosen.focused);
-        let cursor = named(&app, "Wednesday, August 19, 2026");
+        let cursor = day_button(&app, "Wednesday, August 19, 2026");
         assert!(cursor.focused);
-        assert_eq!(cursor.selected, Some(false));
+        assert_eq!(day_cell(&app, &cursor).selected, Some(false));
         let claims = app.accessibility().into_iter().filter(|n| n.focused).count();
         assert_eq!(claims, 1);
         let tab_stops = app.accessibility().into_iter().filter(|n| n.name.ends_with(", 2026") && n.name.contains("August") && n.focusable && !n.skip_tab).count();
@@ -788,7 +798,7 @@ mod calendar {
     fn the_bound_actions_move_the_focused_day_and_select_it() {
         // Thursday 2026-08-20, in a Sunday-first grid.
         let mut app = calendar(day(2026, 8, 20), false);
-        focus(&mut app, "Thursday, August 20, 2026");
+        focus(&mut app, "Today, Thursday, August 20, 2026");
         app.press(Key::Right);
         assert_eq!(focused(&app), "Friday, August 21, 2026");
         app.press(Key::Left);
@@ -816,7 +826,7 @@ mod calendar {
     #[test]
     fn pagedown_from_the_thirty_first_clamps_and_brings_the_month_into_view() {
         let mut app = calendar(day(2026, 1, 31), false);
-        focus(&mut app, "Saturday, January 31, 2026");
+        focus(&mut app, "Today, Saturday, January 31, 2026");
         app.press(Key::PageDown);
         assert_eq!(focused(&app), "Saturday, February 28, 2026", "February clamps");
         assert!(app.exists("February 2026"));
@@ -832,7 +842,7 @@ mod calendar {
     #[test]
     fn a_disabled_day_cannot_be_chosen() {
         let mut app = calendar(day(2026, 8, 20), true);
-        assert!(named(&app, "Sunday, August 16, 2026").disabled);
+        assert!(day_cell(&app, &day_button(&app, "Sunday, August 16, 2026")).disabled);
         app.click(Role::Button.labeled("Sunday, August 16, 2026"));
         assert_eq!(app.text(Ids::Value), "None");
         app.click(Role::Button.labeled("Monday, August 17, 2026"));

@@ -190,14 +190,16 @@ impl Styleable for Tag {
     type Options = TagOptions;
 }
 
+fn text_mark(look: Look) -> Look { look.w_fit().text_xs().font_medium() }
+
 impl Recipe<Tag> for Kit {
     fn look(&self, o: &TagOptions, look: Look) -> Look {
         let (bg, fg, _, _) = o.variant.colors();
         let bg = bg.unwrap_or(colors().secondary);
-        let look = look.w_fit().h_fit().gap_1().px_2().border_1().font_medium();
+        let look = text_mark(look).h_fit().gap_1().px_2().border_1();
         let look = match o.size {
-            Size::XSmall | Size::Small => look.py_0().text_xs(),
-            _ => look.py_0p5().text_xs(),
+            Size::XSmall | Size::Small => look.py_0(),
+            _ => look.py_0p5(),
         };
         let look = if o.outline { look.border_color(crate::style::Sides::ALL, bg).text_color(bg) } else { look.bg(bg).border_color(crate::style::Sides::ALL, bg).text_color(fg) };
         if o.rounded_full { look.rounded_full() } else { look.rounded_md() }
@@ -284,10 +286,11 @@ impl Styleable for Badge {
 impl Recipe<Badge> for Kit {
     fn look(&self, o: &BadgeOptions, look: Look) -> Look {
         let c = colors();
+        let mark = look.rounded_full().bg(o.color);
         match o.mark {
-            BadgeMark::Dot => look.size_2().rounded_full().bg(o.color),
-            BadgeMark::Icon => look.size_4().rounded_full().bg(o.color).text_color(c.danger_foreground).flex_row().items_center().justify_center(),
-            BadgeMark::Count => look.w_fit().h_4().min_w_4().px_1().text_no_wrap().rounded_full().bg(o.color).text_color(c.danger_foreground).text_xs().line_height(px(16.0)).font_medium(),
+            BadgeMark::Dot => mark.size_2(),
+            BadgeMark::Icon => mark.size_4().text_color(c.danger_foreground).flex_row().items_center().justify_center(),
+            BadgeMark::Count => text_mark(mark).h_4().min_w_4().px_1().text_no_wrap().text_color(c.danger_foreground).line_height(px(16.0)),
         }
     }
 }
@@ -515,6 +518,10 @@ impl Styleable for GroupBox {
     type Options = GroupBoxOptions;
 }
 
+fn panel_frame(look: Look) -> Look {
+    look.rounded_lg().border_1().border_color(crate::style::Sides::ALL, colors().border)
+}
+
 impl Recipe<GroupBox> for Kit {
     fn look(&self, o: &GroupBoxOptions, look: Look) -> Look {
         use crate::components::GroupBoxVariant;
@@ -525,7 +532,7 @@ impl Recipe<GroupBox> for Kit {
             GroupBoxPart::Body => match o.variant {
                 GroupBoxVariant::Normal => look.gap_3(),
                 GroupBoxVariant::Fill => look.gap_3().p_4().rounded_lg().bg(c.group_box),
-                GroupBoxVariant::Outline => look.gap_3().p_4().rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border),
+                GroupBoxVariant::Outline => panel_frame(look).gap_3().p_4(),
             },
         }
     }
@@ -564,7 +571,7 @@ impl Recipe<Card> for Kit {
     fn look(&self, part: &CardPart, look: Look) -> Look {
         let c = colors();
         match part {
-            CardPart::Root => look.rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border).bg(c.background).text_color(c.foreground).overflow_hidden().shadow_xs(),
+            CardPart::Root => panel_frame(look).bg(c.background).text_color(c.foreground).overflow_hidden().shadow_xs(),
             CardPart::Header => look.p_3().border_b_1().border_color(crate::style::Sides::ALL, c.border),
             CardPart::Content => look.p_3().gap_3(),
             CardPart::Heading => look.gap_1(),

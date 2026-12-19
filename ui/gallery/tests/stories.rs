@@ -102,6 +102,33 @@ fn the_search_narrows_the_explorer() {
     assert!(!shown(&mut app, "Tasks") && !shown(&mut app, "Dashboard") && !shown(&mut app, "Checkbox"), "the rest go");
 }
 
+#[test]
+fn text_input_presets_share_one_catalog_entry_and_keep_their_targets() {
+    use craft_ui::a11y::Role;
+
+    let mut app = WebApp::rx(1280.0, 1400.0, gallery);
+    app.frame(0.0);
+    app.harness().click("#Ids::Search");
+    app.harness().type_text("text input");
+    app.harness().advance(100.0);
+    app.frame(100.0);
+    let nodes = app.harness().accessibility();
+    let entry = nodes.iter().find(|node| node.role == Role::Group && node.name == "Text input").unwrap();
+    for label in ["Text field", "Search field"] {
+        assert!(nodes.iter().any(|node| node.parent == Some(entry.id) && node.role == Role::Button && node.name == label));
+    }
+
+    app.harness().click(Story::TextField);
+    app.harness().advance(600.0);
+    app.frame(700.0);
+    assert!(app.harness().accessibility().iter().any(|node| node.role == Role::TextInput && node.name == "Text field"));
+
+    app.harness().click(Story::SearchField);
+    app.harness().advance(600.0);
+    app.frame(1300.0);
+    assert!(app.harness().accessibility().iter().any(|node| node.role == Role::Searchbox && node.name == "Find a contact"));
+}
+
 /// The protocol lists every test the page has (the stories' cases and
 /// craft_ui's component tests, the `#[test]` functions themselves), runs a
 /// suite of them, and reports how they went as CTRF, each step a section.

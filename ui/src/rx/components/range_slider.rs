@@ -1,7 +1,7 @@
 use super::{Binding, Control, Disable, IntoBinding, Labeled, NumberInput, Prop, Ui, View, div, kit};
 use super::forms::SliderFieldFocus;
 use crate::a11y::{Orientation, Role, State};
-use crate::components::slider::snap;
+use crate::components::slider::{decimals, key_value, page_step, snap};
 use crate::events::{Key, MouseButton, PointerEvent};
 use crate::looks::SliderPart;
 use crate::paint::Bounds;
@@ -157,8 +157,8 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                     if vertical { s.w(crate::style::px(6.0)).h(width) } else { s.w(width).h(crate::style::px(6.0)) }
                 });
             root = root.child(fill);
-            let page = (crate::math::round(span / 10.0 / step) * step).max(step);
-            let digits = super::forms::slider_decimals(step) as u8;
+            let page = page_step(span, step);
+            let digits = decimals(step) as u8;
             let format = move |value| crate::intl::Quantity::decimal(value as f64, digits).map(crate::intl::number).unwrap_or_default();
             for (index, name) in names.into_iter().enumerate() {
                 let mut thumb = div().role(Role::Slider).aria_label(name.clone()).focusable().node_ref(thumbs[index])
@@ -177,19 +177,20 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                     })
                     .on(crate::rx::KeyDown, move |cx, event| {
                         let current = cx[values][index];
-                        let (low, high) = limits(&cx[values], index);
-                        let forward = if rtl { -step } else { step };
-                        let value = match event.key {
-                            Key::Right => current + forward,
-                            Key::Left => current - forward,
-                            Key::Up => current + step,
-                            Key::Down => current - step,
-                            Key::Home => low,
-                            Key::End => high,
-                            Key::PageUp => current + page,
-                            Key::PageDown => current - page,
-                            _ => return,
+                        use crate::keymap::KitAction;
+                        let action = match event.key {
+                            Key::Left if rtl => Some(KitAction::Right),
+                            Key::Right if rtl => Some(KitAction::Left),
+                            Key::Left => Some(KitAction::Left),
+                            Key::Right => Some(KitAction::Right),
+                            Key::Up => Some(KitAction::Up),
+                            Key::Down => Some(KitAction::Down),
+                            Key::Home => Some(KitAction::First),
+                            Key::End => Some(KitAction::Last),
+                            _ => None,
                         };
+                        let bounds = limits(&cx[values], index);
+                        let Some(value) = key_value(event.key, action, current, bounds, step, page) else { return; };
                         put(cx, index, value);
                         event.stop_propagation();
                     })

@@ -7,7 +7,7 @@
 //! selection or a folder opening runs the rules of the rows whose answer
 //! changed.
 
-use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div, kit};
+use super::{Binding, Bound, Ctx, IntoBinding, PlaceSelection, ReadSelection, Ui, View, WriteSelection, div, kit};
 use crate::a11y::{Role, State, Structure};
 use crate::events::{Key, Modifiers};
 use crate::looks::ListPart;
@@ -136,10 +136,6 @@ fn initially_open<K: Ord + Clone>(items: &[TreeItem<K>], out: &mut BTreeSet<K>) 
     }
 }
 
-type Reads<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
-type Writes<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
-type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (Reads<'b, K>, Writes<'b, K>) + 'b>;
-
 /// A tree to choose from.
 ///
 /// A tree of items to choose from, after the kit's `Tree` and React
@@ -173,7 +169,7 @@ pub struct Tree<'b, K: 'static> {
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     action: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     row_href: Option<Box<RowHref<'b, K>>>,
-    selection: Option<Placing<'b, K>>,
+    selection: Option<PlaceSelection<'b, K>>,
     logic: SelectionLogic<K>,
     select_on_focus: Option<bool>,
     escape: Option<Escape>,
@@ -297,17 +293,8 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// `BTreeSet<K>` or [`Picked<K>`]); `new`'s binding is then the
     /// focused item. Presses toggle by default ([`behavior`](Self::behavior)).
     pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
-        let value = value.into_binding();
         self.logic.mode = S::MODE;
-        self.selection = Some(Box::new(move |cx: &mut Ui<'b>, all: &'b dyn Fn(&Ctx<'b>) -> Vec<K>| {
-            let place: Bound<'b, S> = cx.place(value);
-            let read: Reads<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
-            let write: Writes<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
-                let value = { let c: &Ctx<'b> = cx; S::from_picked(picked, &|| all(c)) };
-                if cx[place] != value { cx[place] = value; }
-            });
-            (read, write)
-        }));
+        self.selection = Some(super::place_selection(value.into_binding()));
         self
     }
     /// How many rows can be selected. By default the selection's type
@@ -443,7 +430,7 @@ struct Rows<'b, K: 'static> {
     row_href: Option<&'b RowHref<'b, K>>,
     selectable_rows: bool,
     check: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
-    read: Reads<'b, K>,
+    read: ReadSelection<'b, K>,
 }
 
 /// The tree, in its scope.
@@ -557,7 +544,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         let _ = cx[shown];
         outline.borrow().keys().into_iter().filter(|k| !off(cx, k)).collect()
     });
-    let (read, write): (Reads<'b, K>, Writes<'b, K>) = match selection {
+    let (read, write): (ReadSelection<'b, K>, WriteSelection<'b, K>) = match selection {
         Some(place) => place(cx, all),
         None => (
             cx.alloc(move |cx: &Ctx<'b>| if coupled { cx[focused].iter().cloned().collect() } else { Picked::none() }),

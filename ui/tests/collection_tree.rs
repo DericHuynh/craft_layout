@@ -580,6 +580,98 @@ fn clicking_a_tag_groups_inner_cell_does_not_select_the_table_row() {
     assert!(app.accessibility().iter().any(|n| n.role == Role::Row && n.name == "Games" && n.selected == Some(false)));
 }
 
+#[derive(Clone, Copy)]
+enum LinkSelection { None, ToggleSingle, ToggleMultiple, ReplaceSingle, ReplaceMultiple }
+
+fn table_with_row_links(mode: LinkSelection) -> craft_ui::app::Harness {
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::Table};
+    use craft_ui::url::Url;
+    Harness::rx(440.0, 250.0, move |cx| {
+        let files = cx.keyed::<u32, &'static str>();
+        cx.insert(files, 1, "Project files");
+        cx.insert(files, 2, "Reference files");
+        let table = Table::new(files).label(Text::untranslated("Files"))
+            .row_label(|_, name| Text::data(*name)).mac_keys(false)
+            .row_href(|key| match key {
+                1 => Some(Url::from_static("https://example.com/project")),
+                2 => Some(Url::from_static("https://example.com/reference")),
+                _ => None,
+            })
+            .column(|c| c.text(Text::untranslated("Name"), |_, label| Text::data(*label)).width(px(260.0)).row_header());
+        let table = match mode {
+            LinkSelection::None => table.actions_only(),
+            LinkSelection::ToggleSingle => table.checked_one(cx.input(None::<u32>)),
+            LinkSelection::ToggleMultiple => table.checked(cx.input(Vec::<u32>::new())),
+            LinkSelection::ReplaceSingle => table.selection(cx.input(None::<u32>)).behavior(Behavior::Replace),
+            LinkSelection::ReplaceMultiple => table.selection(cx.input(Vec::<u32>::new())).behavior(Behavior::Replace),
+        };
+        let panel = rx::div().h(px(200.0)).child(table);
+        panel.into()
+    })
+}
+
+#[test]
+fn table_links_with_selection_disabled_open_by_click_and_enter() {
+    use craft_ui::a11y::Role;
+    use craft_ui::platform::take_open_requests;
+    for keyboard in [false, true] {
+        let mut app = table_with_row_links(LinkSelection::None);
+        let rows: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Row && n.href.is_some()).collect();
+        assert_eq!(rows.iter().map(|n| n.href.as_deref()).collect::<Vec<_>>(), [Some("https://example.com/project"), Some("https://example.com/reference")]);
+        assert!(rows.iter().all(|row| row.selected.is_none()));
+        if keyboard { app.press(Key::Tab).press(Key::Enter); }
+        else { app.click(Role::Row.labeled("Project files")); }
+        assert_eq!(take_open_requests(), ["https://example.com/project"]);
+        assert!(selected_table_rows(&app).is_empty());
+    }
+}
+
+#[test]
+fn toggle_tables_distinguish_opening_a_row_link_from_selecting_it() {
+    use craft_ui::a11y::Role;
+    use craft_ui::platform::take_open_requests;
+    for (mode, both) in [(LinkSelection::ToggleSingle, false), (LinkSelection::ToggleMultiple, true)] {
+        for keyboard in [false, true] {
+            let mut app = table_with_row_links(mode);
+            if keyboard { app.press(Key::Tab).press(Key::Enter); }
+            else { app.click(Role::Row.labeled("Project files")); }
+            assert_eq!(take_open_requests(), ["https://example.com/project"]);
+            assert!(selected_table_rows(&app).is_empty());
+            app.click(Role::Checkbox.labeled("Project files"));
+            assert_eq!(selected_table_rows(&app), ["Project files"]);
+            if keyboard { app.focus(Role::Table.labeled("Files")).press(Key::Down).press(Key::Space); }
+            else { app.click(Role::Row.labeled("Reference files")); }
+            assert!(take_open_requests().is_empty());
+            let picked = selected_table_rows(&app);
+            if both { assert_eq!(picked, ["Project files", "Reference files"]); }
+            else { assert_eq!(picked, ["Reference files"]); }
+        }
+    }
+}
+
+#[test]
+fn replace_tables_select_on_click_or_space_and_open_row_links_on_double_click_or_enter() {
+    use craft_ui::a11y::Role;
+    use craft_ui::platform::take_open_requests;
+    for mode in [LinkSelection::ReplaceSingle, LinkSelection::ReplaceMultiple] {
+        let row = Role::Row.labeled("Reference files");
+        for keyboard in [false, true] {
+            let mut app = table_with_row_links(mode);
+            if keyboard {
+                app.press(Key::Tab);
+                app.press_with(Key::Down, Modifiers { control: true, ..Modifiers::default() }).press(Key::Space);
+            }
+            else { app.click(row); }
+            assert!(take_open_requests().is_empty());
+            assert_eq!(selected_table_rows(&app), ["Reference files"]);
+            if keyboard { app.press(Key::Enter); }
+            else { app.advance(600.0).click(row).click(row); }
+            assert_eq!(take_open_requests(), ["https://example.com/reference"]);
+        }
+    }
+}
+
 /// Over a grid, the keys select rows from cells: Space in a cell selects
 /// its row, Shift+Down from a cell extends over rows, Ctrl+Shift+End
 /// extends to the last row, and Ctrl+A selects all.

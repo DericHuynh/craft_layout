@@ -92,6 +92,7 @@ pub enum StoryMsg {
     #[text("Slider")] Slider,
     #[text("Rating")] Rating,
     #[text("Text field")] TextField,
+    #[text("Text input")] TextInputStory,
     #[text("Tag")] Tag,
     #[text("Progress")] Progress,
     #[text("Alert")] Alert,

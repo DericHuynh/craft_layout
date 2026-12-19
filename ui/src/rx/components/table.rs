@@ -10,8 +10,7 @@
 //! the rows whose answer flips, and the rows follow their source's order
 //! per changed entry while no column sorts them.
 
-use super::{Binding, Bound, Ctx, Disable, IntoBinding, Ui, View, div};
-use super::SelectionValue;
+use super::{Binding, Bound, Ctx, Disable, IntoBinding, PlaceSelection, ReadSelection, SelectionValue, Ui, View, WriteSelection, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Order, Shown, Splice};
 use crate::a11y::{Role, State, Structure};
@@ -237,10 +236,6 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     pub fn arrows_from_controls(mut self) -> Self { self.arrows = true; self }
 }
 
-type Reads<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
-type Writes<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
-type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (Reads<'b, K>, Writes<'b, K>) + 'b>;
-
 /// A table.
 ///
 /// Rows of data in columns, after the kit's `Table` and `DataTable` and
@@ -290,7 +285,7 @@ pub struct Table<'b, K: 'static, V: 'static> {
     on_row_click: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     checked: Option<Binding<'b, Vec<K>>>,
     checked_one: bool,
-    selection: Option<Placing<'b, K>>,
+    selection: Option<PlaceSelection<'b, K>>,
     logic: SelectionLogic<K>,
     disabled: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     focus_mode: FocusMode,
@@ -398,17 +393,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// `BTreeSet<K>`, [`Picked<K>`], or `Option<K>` for one), with no
     /// checkboxes: [`selected`](Self::selected) is then the focused row.
     pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
-        let value = value.into_binding();
         self.logic.mode = S::MODE;
-        self.selection = Some(Box::new(move |cx: &mut Ui<'b>, all: &'b dyn Fn(&Ctx<'b>) -> Vec<K>| {
-            let place: Bound<'b, S> = cx.place(value);
-            let read: Reads<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
-            let write: Writes<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
-                let value = { let c: &Ctx<'b> = cx; S::from_picked(picked, &|| all(c)) };
-                if cx[place] != value { cx[place] = value; }
-            });
-            (read, write)
-        }));
+        self.selection = Some(super::place_selection(value.into_binding()));
         self
     }
     /// What a press does when several rows can be selected: toggle (the
@@ -901,7 +887,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         rows.follow(cx);
         rows.keys_at(cx, 0, rows.len(cx)).into_iter().filter(|k| !off(cx, k) && !is_footer(cx, k)).collect()
     });
-    let (read, write): (Reads<'b, K>, Writes<'b, K>) = match (checked, selection) {
+    let (read, write): (ReadSelection<'b, K>, WriteSelection<'b, K>) = match (checked, selection) {
         (Some(checked), _) => {
             let place: Bound<'b, Vec<K>> = cx.place(checked);
             (cx.alloc(move |cx: &Ctx<'b>| cx[place].iter().cloned().collect::<Picked<K>>()),

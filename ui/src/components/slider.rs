@@ -1,17 +1,8 @@
 //! A slider's arithmetic: the value under the pointer and snapping to the
-//! step grid, for `rx::components::Slider`.
+//! step grid, for the single-thumb and range controls.
 
-#[allow(unused_imports)]
-use crate::alloc_prelude::*;
-
-
-
-
-
-
-
-
-
+use crate::events::Key;
+use crate::keymap::KitAction;
 
 /// `value` within `[min, max]`, on the step grid from `min`.
 pub(crate) fn snap(value: f32, min: f32, max: f32, step: f32) -> f32 {
@@ -32,6 +23,33 @@ pub(crate) fn snap(value: f32, min: f32, max: f32, step: f32) -> f32 {
 pub(crate) fn value_at(t: f32, min: f32, max: f32, step: f32) -> f32 {
     let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
     snap(min + (max - min) * t, min, max, step)
+}
+
+pub(crate) fn page_step(span: f32, step: f32) -> f32 {
+    if step > 0.0 { (crate::math::round(span / 10.0 / step) * step).max(step) } else { 0.0 }
+}
+
+/// Computes the proposed value. The caller snaps it and applies its bounds.
+pub(crate) fn key_value(key: Key, action: Option<KitAction>, current: f32, bounds: (f32, f32), step: f32, page: f32) -> Option<f32> {
+    Some(match key {
+        Key::PageUp => current + page,
+        Key::PageDown => current - page,
+        _ => match action? {
+            KitAction::Left | KitAction::Down => current - step,
+            KitAction::Right | KitAction::Up => current + step,
+            KitAction::First => bounds.0,
+            KitAction::Last => bounds.1,
+            _ => return None,
+        },
+    })
+}
+
+/// As many decimals as `step` has, up to three: a step of 0.25 shows two.
+pub(crate) fn decimals(step: f32) -> usize {
+    (0..3).find(|&digits| {
+        let scaled = step * libm::powf(10.0, digits as f32);
+        (scaled - libm::roundf(scaled)).abs() < 1e-4
+    }).unwrap_or(3)
 }
 
 #[cfg(test)]

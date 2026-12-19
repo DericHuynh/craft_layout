@@ -303,44 +303,69 @@ impl<'b> Checkbox<'b> {
     pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.accessibility_label = Some(super::Prop::Rule(Box::new(move |cx| name(cx).into()))); self }
 }
 
-impl<'b> From<Checkbox<'b>> for View<'b> {
-    fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { value, shift_toggle, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, validation, size, id, style } = c;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckKind { Checkbox, Switch }
+
+impl<'b> Checkbox<'b> {
+    fn view(self, kind: CheckKind) -> View<'b> {
+        let Checkbox { value, shift_toggle, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, validation, size, id, style } = self;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
-            let checked = move |cx: &Ctx<'b>| cx[value].clone();
-            let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
-            
             use crate::looks::ChoicePart;
-            // One cell each, read from every place that shows it.
-            let (on, mixed, disabled) = (cx.derive(checked), cx.flag(indeterminate), cx.disabled_flag(disabled));
+            let (on, mixed, disabled) = (cx.derive(move |cx| cx[value]), cx.flag(indeterminate), cx.disabled_flag(disabled));
             let fixed = cx.read_only_flag(read_only);
             let (wrong, native) = choice_validity(cx, invalid, validation, move |cx| required && !cx[on]);
-            let (row_look, box_look) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Box));
-            let (row_disabled, box_checked) = (row_look.disabled.clone(), box_look.selected.clone());
+            let row_look = kit::<crate::looks::Choice>(&ChoicePart::Row);
+            let row_disabled = row_look.disabled.clone();
+            let (role, indicator) = match kind {
+                CheckKind::Checkbox => {
+                    let look = kit::<crate::looks::Choice>(&ChoicePart::Box);
+                    let checked = look.selected.clone();
+                    (Role::Checkbox, sized::maybe(div().look(&look), size, sized::indicator)
+                        .style_with(move |cx, mut s| { if cx[on] || mixed.holds(cx) { s.refine(&checked); } s })
+                        .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
+                        .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())))
+                }
+                CheckKind::Switch => {
+                    let (track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
+                    let (track_on, thumb_on) = (track.selected.clone(), thumb.selected.clone());
+                    (Role::Switch, sized::maybe(div().look(&track), size, |t, size| {
+                        let i = size.indicator();
+                        t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0))
+                    })
+                        .style_with(move |cx, mut s| { if cx[on] { s.refine(&track_on); } s })
+                        .child(sized::maybe(div().look(&thumb), size, sized::indicator)
+                            .style_with(move |cx, mut s| { if cx[on] { s.refine(&thumb_on); } s })))
+                }
+            };
             let mut root = div()
-                .role(Role::Checkbox)
+                .role(role)
                 .focusable()
                 .cursor_pointer()
                 .look(&row_look)
-                .style_with(move |cx, s| { let mut s = s; if disabled.holds(cx) { s.refine(&row_disabled) } s })
-                .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx))
-                .state(State::Indeterminate, move |cx| mixed.holds(cx))
+                .style_with(move |cx, mut s| { if disabled.holds(cx) { s.refine(&row_disabled); } s })
+                .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx));
+            if kind == CheckKind::Checkbox {
+                root = root.state(State::Indeterminate, move |cx| mixed.holds(cx));
+            }
+            root = root
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .on(crate::rx::Click, move |cx, event| {
-                    if disabled.holds(cx) || fixed.holds(cx) { return; }
+                    if disabled.holds(cx) {
+                        // Disabled switches block their clickable parent.
+                        if kind == CheckKind::Switch { event.stop_propagation(); }
+                        return;
+                    }
+                    if fixed.holds(cx) { return; }
                     if event.modifiers.shift && let Some(extend) = &shift_toggle {
                         extend(cx);
                     } else {
                         let next = !cx[on];
-                        toggle(cx, next);
+                        cx[value] = next;
                     }
                 })
-                .child(sized::maybe(div().look(&box_look), size, sized::indicator)
-                    .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
-                    .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
-                    .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
+                .child(indicator);
             let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
                 else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
@@ -351,6 +376,10 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
             with_description(root, under)
         })
     }
+}
+
+impl<'b> From<Checkbox<'b>> for View<'b> {
+    fn from(c: Checkbox<'b>) -> View<'b> { c.view(CheckKind::Checkbox) }
 }
 
 /// A choice control's invalid rule: its own or its group's, or, natively
@@ -411,44 +440,7 @@ impl<'b> Switch<'b> {
 }
 
 impl<'b> From<Switch<'b>> for View<'b> {
-    fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, disabled, read_only, required, invalid, description, validation, size, id, style, indeterminate: _, shift_toggle: _ } = s.inner;
-        crate::rx::view(move |cx| {
-            let size = crate::env::control_size(cx, size);
-            let value = cx.place(value);
-            let checked = move |cx: &Ctx<'b>| cx[value].clone();
-            let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
-            
-            use crate::looks::ChoicePart;
-            let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
-            let fixed = cx.read_only_flag(read_only);
-            let (wrong, native) = choice_validity(cx, invalid, validation, move |cx| required && !cx[on]);
-            let (row_look, track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
-            let (row_disabled, track_on, thumb_on) = (row_look.disabled.clone(), track.selected.clone(), thumb.selected.clone());
-            let mut root = div()
-                .role(Role::Switch)
-                .focusable()
-                .cursor_pointer()
-                .look(&row_look)
-                .style_with(move |cx, s| { let mut s = s; if disabled.holds(cx) { s.refine(&row_disabled) } s })
-                .state(State::Checked, move |cx| cx[on])
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                // Disabled, it swallows the press (GPUI-Kit's switch blocks its
-                // parent; its checkbox lets the press through).
-                .on(crate::rx::Click, move |cx, event| if disabled.holds(cx) { event.stop_propagation() } else if !fixed.holds(cx) { let next = !cx[on]; toggle(cx, next) })
-                .child(sized::maybe(div().look(&track), size, |t, size| { let i = size.indicator(); t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0)) })
-                    .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
-                    .child(sized::maybe(div().look(&thumb), size, sized::indicator).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
-            let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
-                else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
-            if let Some(name) = accessibility_label { root = root.aria_name(name); }
-            let (root, under) = choice_states(root, caption, fixed, required, wrong, native, description);
-            let mut root = sized::maybe(root, size, sized::row);
-            root.take_app_style(&style);
-            root.id = id;
-            with_description(root, under)
-        })
-    }
+    fn from(s: Switch<'b>) -> View<'b> { s.inner.view(CheckKind::Switch) }
 }
 
 /// Radios of which one is chosen, after the kit's `RadioGroup` and React
@@ -795,7 +787,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let bound = cx.place(value);
             let get = move |cx: &Ctx<'b>| snap(cx[bound], min, max, step);
 
-            use crate::components::slider::{snap, value_at};
+            use crate::components::slider::{decimals, key_value, page_step, snap, value_at};
             use crate::looks::SliderPart;
             let (value, disabled) = (cx.derive(get), cx.disabled_flag(disabled));
             let thumb_disabled = cx.flag(thumb_disabled);
@@ -836,6 +828,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 }
             };
             let increment = if step > 0.0 { step } else { (max - min) / 100.0 };
+            let page = page_step(max - min, increment);
             let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
                 .aria_orientation(orientation).aria_value_step(step)
                 .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
@@ -854,20 +847,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                     else { end_drag(cx); }
                 })
                 .on(crate::rx::KeyDown, move |cx, event| {
-                    let now = get(cx);
-                    let by = increment;
-                    let page = if by > 0.0 { (crate::math::round((max - min) / 10.0 / by) * by).max(by) } else { 0.0 };
-                    let next = match event.key {
-                        crate::events::Key::PageUp => now + page,
-                        crate::events::Key::PageDown => now - page,
-                        _ => match event.kit_action() {
-                        Some(crate::keymap::KitAction::Left | crate::keymap::KitAction::Down) => now - by,
-                        Some(crate::keymap::KitAction::Right | crate::keymap::KitAction::Up) => now + by,
-                        Some(crate::keymap::KitAction::First) => min,
-                        Some(crate::keymap::KitAction::Last) => max,
-                        _ => return,
-                        },
-                    };
+                    let Some(next) = key_value(event.key, event.kit_action(), get(cx), (min, max), increment, page) else { return; };
                     commit(cx, next);
                     event.stop_propagation();
                 })
@@ -908,7 +888,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 thumb.style_with(move |cx, s| s.bg(crate::style::Rgba::from(cx[color])))
             } else { thumb };
             let percentage = value_input == Some(SliderInputFormat::Percentage);
-            let decimals = slider_decimals(if percentage { step * 100.0 } else { step });
+            let decimals = decimals(if percentage { step * 100.0 } else { step });
             let default_format = move |v: f32| crate::rx::Text::data(if percentage {
                 number_display(Some(f64::from(v)), decimals as u8, true, true)
             } else { alloc::format!("{:.*}", decimals, v) });
@@ -950,11 +930,6 @@ impl<'b> From<Slider<'b>> for View<'b> {
             root
         })
     }
-}
-
-/// As many decimals as `step` has, up to three: a step of 0.25 shows two.
-pub(super) fn slider_decimals(step: f32) -> usize {
-    (0..3).find(|&d| { let scaled = step * libm::powf(10.0, d as f32); (scaled - libm::roundf(scaled)).abs() < 1e-4 }).unwrap_or(3)
 }
 
 /// What a [`Select`] chooses into: one item (`Option<T>`, which a choice
@@ -1299,7 +1274,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         // The listbox's selection is the places of the chosen items; a
         // change to it changes the app's value (one item replaced, or
         // several added and removed in the order chosen).
-        let mut listbox = super::Listbox::labeled(move |cx, &i: &usize| name(crate::rx::outer(cx), &all[i]))
+        let mut listbox = super::Listbox::popup(list_ref.within(), move |cx, &i: &usize| name(crate::rx::outer(cx), &all[i]))
             .items(0..all.len())
             .selection::<Picked<usize>>(super::Binding::split(
                 move |cx| -> Picked<usize> { (0..all.len()).filter(|&i| cx[chosen].has(&all[i])).collect() },
@@ -1316,7 +1291,6 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             .disabled(move |_, &i| !usable(&all[i]))
             .escape(Escape::Keep)
             .auto_focus(at)
-            .focus_on_hover()
             .wrap();
         if !V::MANY { listbox = listbox.disallow_empty(); }
         if searchable {
@@ -1324,7 +1298,6 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             listbox = listbox.search(query).follow_search()
                 .matching(move |cx, &i, _| crate::intl::fold(&name(crate::rx::outer(cx), &all[i]).words()).contains(&crate::intl::fold(&cx[query])));
         }
-        listbox.list_ref = Some(list_ref.within());
         listbox.option_look = Some(option_look);
         listbox.inset = true;
         // One item chosen closes the list (the one chosen already too).
@@ -1334,10 +1307,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             super::Prop::Const(text) => text.clone(),
             super::Prop::Rule(rule) => rule(crate::rx::outer(cx)),
         });
-        let list = div().part(crate::name::Part::List).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox))
-            .min_w(crate::style::px(width))
-            .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
-            .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
+        let list = super::listbox::popup_surface(anchor.within(), width, dismissed_by.within(), move |cx| cx[open] = false).focus_scope()
             // Tab leaves the list, closing it.
             .on(crate::rx::KeyDown, move |cx, event| if matches!(event.kit_action(), Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious)) {
                 cx[open] = false;

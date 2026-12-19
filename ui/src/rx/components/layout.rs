@@ -343,6 +343,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             let open = cx.place(open);
             let content = cx.alloc(content);
             let off = cx.disabled_flag(disabled);
+            let expanded = move |cx: &Ctx<'b>| cx[open];
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
             let (panel, labelled) = (cx.node_ref(), panel_label.is_none() && label.is_some());
@@ -350,17 +351,16 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             if let Some(label) = label {
                 // A press, Enter or Space activates it as a button: once,
                 // however long a key is held.
-                let mut button = crate::rx::row().items_center().gap_1().role(Role::Button).focusable().cursor_pointer()
+                let mut button = disclosure_activation(disclosure_trigger(expanded), off, move |cx| cx[open] = !cx[open])
+                    .gap_1()
                     .text_sm().font_medium().rounded_sm()
-                    .state(State::Expanded, move |cx| cx[open]).aria_controls(panel)
-                    .state(State::Disabled, move |cx| off.holds(cx))
-                    .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s })
-                    .on(crate::rx::Click, move |cx, _| if !off.holds(cx) { let next = !cx[open]; cx[open] = next; });
+                    .aria_controls(panel)
+                    .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s });
                 if indicator {
                     // Right while closed, down while open.
-                    button = button.child(div().role(Role::Presentation).text_color(crate::theme::colors().muted_foreground)
-                        .child(crate::rx::show(move |cx| !cx[open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronRight).into()))
-                        .child(crate::rx::show(move |cx| cx[open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
+                    use crate::components::IconName;
+                    button = button.child(disclosure_indicator(div().role(Role::Presentation).text_color(crate::theme::colors().muted_foreground),
+                        expanded, IconName::ChevronRight, IconName::ChevronDown));
                 }
                 // In a heading, named by its button's words.
                 let heading = div().role(Role::Heading(3)).child(button.child(label.element()));
@@ -370,8 +370,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
                 });
             }
             let name: &'b Option<crate::rx::Text> = cx.alloc(name);
-            root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let inner = match content { Some(f) => f(cx), None => View::empty() };
+            root = root.child(disclosure_panel(expanded, content, move |_, inner| {
                 match name { Some(n) => {
                     let mut group = div().role(Role::Group).node_ref(panel.within()).aria_label(n.clone()).child(inner);
                     if labelled { group = group.named_by_controller(); }
@@ -382,6 +381,29 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             root
         })
     }
+}
+
+fn disclosure_trigger<'b>(expanded: impl Fn(&Ctx<'b>) -> bool + 'b) -> Element<'b> {
+    crate::rx::row().items_center().role(Role::Button).state(State::Expanded, expanded)
+}
+
+fn disclosure_activation<'b>(trigger: Element<'b>, disabled: Flag<'b>, toggle: impl Fn(&mut Ui<'b>) + 'b) -> Element<'b> {
+    trigger.focusable().cursor_pointer().state(State::Disabled, move |cx| disabled.holds(cx))
+        .on(crate::rx::Click, move |cx, _| { if !disabled.holds(cx) { toggle(cx); } })
+}
+
+fn disclosure_indicator<'b>(indicator: Element<'b>, expanded: impl Fn(&Ctx<'b>) -> bool + Copy + 'b,
+    closed: crate::components::IconName, open: crate::components::IconName) -> Element<'b> {
+    indicator.child(crate::rx::show(move |cx| !expanded(cx)).then(move |_| crate::rx::icon(closed).into()))
+        .child(crate::rx::show(expanded).then(move |_| crate::rx::icon(open).into()))
+}
+
+fn disclosure_panel<'b>(expanded: impl Fn(&Ctx<'b>) -> bool + 'b, content: &'b Option<Part<'b>>,
+    wrap: impl for<'c> Fn(&mut Sub<'c, 'b>, View<'c>) -> View<'c> + 'b) -> View<'b> {
+    crate::rx::show(expanded).then(move |crate::rx::Row { cx, .. }| {
+        let content = content.as_ref().map_or_else(View::empty, |build| build(cx));
+        wrap(cx, content)
+    }).into()
 }
 
 /// Where the user is, as steps they can go back to, after the kit's
@@ -530,30 +552,24 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                 let value: &'b V = cx.alloc(value);
                 let content: &'b Option<Part<'b>> = cx.alloc(content);
                 let is_open = cx.derive(move |cx| cx[open].contains(value));
-                let mut header = crate::rx::row().items_center().role(Role::Button).look(&header_look)
-                    .state(State::Expanded, move |cx| cx[is_open]);
+                let expanded = move |cx: &Ctx<'b>| cx[is_open];
+                let mut header = disclosure_trigger(expanded).look(&header_look);
                 if disabled {
                     header = header.state(State::Disabled, |_| true);
                     header.style.refine(&header_look.disabled);
                 } else {
                     let when_off = header_look.disabled.clone();
-                    header = header.focusable().cursor_pointer()
-                        .state(State::Disabled, move |cx| all_off.holds(cx))
-                        .style_with(move |cx, s| if all_off.holds(cx) { let mut s = s; s.refine(&when_off); s } else { s })
-                        .on(crate::rx::Click, move |cx, _| {
-                        if all_off.holds(cx) { return; }
+                    header = disclosure_activation(header, all_off, move |cx| {
                         let mut now = cx[open].clone();
                         if now.contains(value) { now.retain(|v| v != value); } else { if !multiple { now.clear(); } now.push(value.clone()); }
                         set(cx, now);
-                    });
+                    }).style_with(move |cx, mut s| { if all_off.holds(cx) { s.refine(&when_off); } s });
                 }
+                use crate::components::IconName;
                 header = header.child(div().child(title.element()).flex_1())
-                    .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| cx[is_open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !cx[is_open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
+                    .child(disclosure_indicator(div().look(&look(AccordionPart::Chevron)), expanded, IconName::ChevronDown, IconName::ChevronUp));
                 let body_look = cx.alloc(look(AccordionPart::Body));
-                let mut section = div().child(header).child(crate::rx::show(move |cx| cx[is_open]).then(move |crate::rx::Row { cx, .. }| {
-                    let inner = match content { Some(f) => f(cx), None => View::empty() };
-                    div().look(body_look).child(inner).into()
-                }));
+                let mut section = div().child(header).child(disclosure_panel(expanded, content, move |_, inner| div().look(body_look).child(inner).into()));
                 if index + 1 < count { section = section.look(&look(AccordionPart::Divider)); }
                 root = root.child(section);
             }

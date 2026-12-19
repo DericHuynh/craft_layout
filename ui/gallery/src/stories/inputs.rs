@@ -294,9 +294,13 @@ fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const TEXT_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field input textarea multiline", icon: IconName::Pencil, about: M::TextFieldAbout,
+    group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field text input textarea multiline", icon: IconName::Pencil, about: M::TextFieldAbout,
     parts: text_field,
 };
+
+fn text_input_preset<'b>(value: rx::Input<'b, String>, read_only: rx::Input<'b, bool>, label: M) -> TextInput<'b> {
+    TextInput::new(value).label(label).id(Ids::Subject).read_only_with(move |cx| cx[read_only])
+}
 
 fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(String::new());
@@ -311,7 +315,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let labelled = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[affixes], cx[multiline], cx[tab_types], cx[labelled]);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_2().child(dynamic(args, move |_, (p, affixes, multiline, tab_types, labelled)| {
-        let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).read_only_with(move |cx| cx[read_only]);
+        let mut field = text_input_preset(value.within(), read_only.within(), M::TextField).placeholder(Text::data(p));
         if labelled { field = field.labelled_by(Ids::Value); }
         if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
         if multiline { field = field.multiline(4); }
@@ -1086,7 +1090,7 @@ fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 pub(super) const SEARCH_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::SearchFieldStory, name: "Search field", key: "search field searchbox query clear", icon: IconName::Search, about: M::SearchFieldAbout,
+    group: Group::Inputs, title: M::SearchFieldStory, name: "Search field", key: "search field searchbox query clear text input", icon: IconName::Search, about: M::SearchFieldAbout,
     parts: search_field,
 };
 
@@ -1099,8 +1103,8 @@ fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let submitted = cx.input(0u64);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
         .child(dynamic(move |cx| cx[required], move |_, required| {
-            let input = TextInput::new(query).search().label(M::FindContact).id(Ids::Subject)
-                .on_clear(move |cx| cx[cleared] += 1).read_only_with(move |cx| cx[read_only]);
+            let input = text_input_preset(query.within(), read_only.within(), M::FindContact).search()
+                .on_clear(move |cx| cx[cleared] += 1);
             if required {
                 Form::new().child(input.required())
                     .child(Button::new(M::SubmitForm).submit())

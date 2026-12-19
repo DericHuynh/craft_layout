@@ -1,9 +1,9 @@
 use super::{Binding, Bound, Ctx, IntoBinding, View, div};
 use crate::style::{StyleRefinement, Styled};
-use crate::a11y::{Role, State};
+use crate::a11y::State;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use alloc::vec::Vec;
+use super::segmented_field::{SegmentTyper, SegmentedField};
 
 /// A time of day.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -218,27 +218,15 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             ], |(markers, _)| markers.map(|text| crate::strings::KitMessage::Formatted(text).into()));
             let markers = &*cx.alloc(markers);
             let parts: &'b [Part] = cx.alloc(parts);
-            let refs: Vec<_> = parts.iter().map(|_| cx.node_ref()).collect();
-            let refs: &'b [crate::rx::Input<'b, Option<crate::view::ElementRef>>] = cx.alloc(refs);
-            // The digit typed into the focused part so far, waiting for a
-            // second.
+            let segments = SegmentedField::new(cx, parts.len(), disabled, read_only, required);
+            // The digit typed into the focused part, waiting for a second.
             let held = cx.input(None::<u8>);
-            let focus = move |cx: &Ctx<'b>, i: usize| if let Some(el) = refs.get(i).and_then(|r| cx[*r]) { el.focus(); };
             let colors = crate::theme::colors();
-            let look = super::kit::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field);
-            let mut root = crate::rx::row().items_center().gap_0p5().look(&look).role(Role::Group)
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                .state(State::ReadOnly, move |cx| read_only.holds(cx))
-                .state(State::Required, move |_| required)
-                .state(State::Invalid, invalid)
-                .aria_description_with(description)
-                .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
-                // A press outside the parts focuses the first.
-                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if !disabled.holds(cx) { focus(cx, 0) });
+            let mut root = segments.group().state(State::Invalid, invalid).aria_description_with(description);
             if let Some(name) = name { root = root.aria_label(name); }
             if let Some((_, error)) = picker_error { root = root.aria_described_by_ref(error); }
             // What each part does with a character typed into it.
-            let mut typers: Vec<&'b dyn Fn(&mut Ctx<'b>, char) -> bool> = Vec::new();
+            let mut typers: Vec<SegmentTyper<'b>> = Vec::new();
             for (i, &part) in parts.iter().enumerate() {
                 if i > 0 && part != Part::Period && parts[i - 1] != Part::Period {
                     root = root.child(div().text_color(colors.muted_foreground).child(crate::rx::label(crate::rx::Text::data(":"))));
@@ -252,7 +240,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 };
                 // A character typed into it: a digit, or a day period's initial.
                 let typed_char = move |cx: &mut Ctx<'b>, c: char| -> bool {
-                    if read_only.holds(cx) || disabled.holds(cx) { return false; }
+                    if !segments.can_edit(cx) { return false; }
                     if part == Part::Period {
                         let period = markers.iter().position(|name| name.chars().find(|c| c.is_alphabetic())
                             .is_some_and(|initial| initial.to_lowercase().eq(c.to_lowercase())));
@@ -262,10 +250,10 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                     if !c.is_ascii_digit() { return false; }
                     let (v, full) = typed(cx[held], c as u8 - b'0', range);
                     set(cx, v);
-                    if full { cx[held] = None; if i + 1 < parts.len() { focus(cx, i + 1); } } else { cx[held] = Some(v); }
+                    segments.finish_digit(cx, i, held, (!full).then_some(v));
                     true
                 };
-                typers.push(cx.alloc(typed_char) as &'b dyn Fn(&mut Ctx<'b>, char) -> bool);
+                typers.push(cx.alloc(typed_char));
                 let name = match part {
                     Part::Hour => crate::strings::KitMessage::Hour,
                     Part::Minute => crate::strings::KitMessage::Minute,
@@ -279,28 +267,18 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 };
                 // Watching the value, not focus, prevents an unnecessary
                 // live announcement when merely entering the segment.
-                cx.effect(current, move |cx, _| if cx[refs[i]].is_some_and(|el| el.is_focused()) {
+                cx.effect(current, move |cx, _| if cx[segments.node(i)].is_some_and(|el| el.is_focused()) {
                     cx[announcement] = spoken(cx).into_words();
                 });
-                let mut segment = div().px_1().rounded_sm().role(Role::SpinButton).aria_label(name).node_ref(refs[i])
-                    .focusable().tab_stop(move |cx| !disabled.holds(cx))
-                    .state(State::Disabled, move |cx| disabled.holds(cx))
-                    .state(State::ReadOnly, move |cx| read_only.holds(cx))
-                    .state(State::Required, move |_| required)
+                let mut segment = segments.segment(i, name, held)
                     .state(State::Invalid, invalid).aria_description_with(description)
                     .aria_value_text(spoken)
                     .aria_value(move |cx| current(cx).map(|v| [v as f32, range.0 as f32, range.1 as f32]))
-                    .when(State::Focus, move |s| s.bg(colors.accent))
-                    .on(crate::rx::Focus, move |cx, _| cx[held] = None)
-                    .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
-                        if !disabled.holds(cx) { focus(cx, i); }
-                        event.stop_propagation();
-                    })
                     .on(crate::rx::KeyDown, move |cx, event| {
                         use crate::events::Key;
-                        if disabled.holds(cx) { return; }
+                        if segments.disabled(cx) { return; }
                         match event.key {
-                            Key::Up | Key::Down | Key::PageUp | Key::PageDown if !read_only.holds(cx) => {
+                            Key::Up | Key::Down | Key::PageUp | Key::PageDown if segments.can_edit(cx) => {
                                 let up = matches!(event.key, Key::Up | Key::PageUp);
                                 let span = range.1 - range.0 + 1;
                                 let next = match current(cx) {
@@ -310,13 +288,12 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                                 set(cx, next);
                                 cx[held] = None;
                             }
-                            Key::Home | Key::End if !read_only.holds(cx) => {
+                            Key::Home | Key::End if segments.can_edit(cx) => {
                                 set(cx, if event.key == Key::Home { range.0 } else { range.1 });
                                 cx[held] = None;
                             }
-                            Key::Left => { if i > 0 { focus(cx, i - 1); } }
-                            Key::Right => { if i + 1 < parts.len() { focus(cx, i + 1); } }
-                            Key::Backspace | Key::Delete if !read_only.holds(cx) => { cx[value] = None; cx[held] = None; }
+                            Key::Left | Key::Right => segments.move_horizontal(cx, i, event.key, false),
+                            Key::Backspace | Key::Delete if segments.can_edit(cx) => { cx[value] = None; cx[held] = None; }
                             Key::Char(c) if typed_char(cx, c) => {}
                             _ => return,
                         }
@@ -330,16 +307,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 if let Some((_, error)) = picker_error { segment = segment.aria_described_by_ref(error); }
                 root = root.child(segment);
             }
-            // Typed text goes a character at a time to the part with focus,
-            // which may move on as it fills.
-            let typers: &'b [&'b dyn Fn(&mut Ctx<'b>, char) -> bool] = cx.alloc(typers);
-            root = root.on(crate::rx::Typed, move |cx, text| {
-                if disabled.holds(cx) || read_only.holds(cx) { return; }
-                for c in text.chars() {
-                    let Some(at) = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())) else { break };
-                    typers[at](cx, c);
-                }
-            });
+            root = segments.typed(root, cx.alloc(typers));
             root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| crate::rx::Text::data(cx[announcement].clone()))));
             root.id = id;
             div().gap_1().child(root).child(crate::rx::show(own_invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))

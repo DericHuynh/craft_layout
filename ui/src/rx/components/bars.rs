@@ -54,7 +54,7 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
             let mut bar = roving_with_wrap(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled, focus_wrap);
             bar.semantics_part().declared.toolbar_tab_stop = single_tab_stop;
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
-            for child in children { bar = bar.child(child); }
+            bar = bar.children(children);
             bar.take_app_style(&style);
             bar.id = id;
             bar
@@ -115,8 +115,7 @@ impl<'b> ToolbarGroup<'b> {
 
 impl<'b> From<ToolbarGroup<'b>> for View<'b> {
     fn from(g: ToolbarGroup<'b>) -> View<'b> {
-        let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(g.label.clone());
-        for child in g.children { group = group.child(child); }
+        let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(g.label).children(g.children);
         group.style.refine(&g.style);
         group.into()
     }
@@ -151,11 +150,7 @@ impl<'b> Default for StatusBar<'b> {
 impl<'b> From<StatusBar<'b>> for View<'b> {
     fn from(b: StatusBar<'b>) -> View<'b> {
         let StatusBar { left, right, children, id, style } = b;
-        let region = |items: Vec<View<'b>>| {
-            let mut row = crate::rx::row().items_center().gap_2().min_w_0().overflow_hidden();
-            for item in items { row = row.child(item); }
-            row
-        };
+        let region = |items: Vec<View<'b>>| crate::rx::row().items_center().gap_2().min_w_0().overflow_hidden().children(items);
         let (has_left, has_right) = (!left.is_empty(), !right.is_empty());
         let center = region(children);
         let center = if has_left && has_right { center.justify_center() } else if has_left { center.justify_end() } else { center };

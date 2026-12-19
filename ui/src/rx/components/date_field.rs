@@ -1,4 +1,5 @@
 use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
+use super::segmented_field::{SegmentTyper, SegmentedField};
 use crate::a11y::{Role, State};
 use crate::intl::{Date, Language};
 use crate::rx::Text;
@@ -298,24 +299,17 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
     };
     let region = crate::intl::region();
     let pattern = pieces(&region);
-    let refs: Vec<_> = pattern.iter().filter(|piece| matches!(piece, Piece::Part(_))).map(|_| cx.node_ref()).collect();
-    let refs: &'b [_] = cx.alloc(refs);
-    let focus = move |cx: &Ctx<'b>, at: usize| if let Some(el) = refs.get(at).and_then(|r| cx[*r]) { el.focus(); };
+    let count = pattern.iter().filter(|piece| matches!(piece, Piece::Part(_))).count();
+    let field = SegmentedField::new(cx, count, disabled, read_only, required);
     let held = cx.input(None::<(u32, u8)>);
     let colors = crate::theme::colors();
     let rtl = super::rtl_here();
-    let look = super::kit::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field);
-    let mut group = crate::rx::row().items_center().gap_0p5().look(&look).role(Role::Group)
-        .state(State::Disabled, move |cx| disabled.holds(cx))
-        .state(State::ReadOnly, move |cx| read_only.holds(cx))
-        .state(State::Required, move |_| required)
+    let mut group = field.group()
         .state(State::Invalid, invalid)
         .aria_described_by_ref(error_ref)
-        .when(State::has(State::FocusVisible), move |s| s.outline(2.0, colors.ring))
-        .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
-        .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if !disabled.holds(cx) { focus(cx, 0) });
+        .when(State::has(State::FocusVisible), move |s| s.outline(2.0, colors.ring));
     if let Some(name) = name { group = group.aria_label(name); }
-    let mut typers: Vec<&'b dyn Fn(&mut Ctx<'b>, char) -> bool> = Vec::new();
+    let mut typers: Vec<SegmentTyper<'b>> = Vec::new();
     for piece in pattern {
         let part = match piece {
             Piece::Literal(text) => {
@@ -330,42 +324,29 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
             let next = cx[parts].with(part, v);
             update(cx, next);
         };
-        let can_edit = move |cx: &Ctx<'b>| !disabled.holds(cx) && !read_only.holds(cx);
         let typed = move |cx: &mut Ctx<'b>, ch: char| {
-            let Some(digit) = ch.to_digit(10).filter(|_| can_edit(cx)) else { return false; };
+            let Some(digit) = ch.to_digit(10).filter(|_| field.can_edit(cx)) else { return false; };
             let max = part.max(cx[parts]);
             let next = cx[held].map(|(value, length)| (value * 10 + digit, length + 1));
             let (value, length) = next.filter(|(v, _)| *v <= max).unwrap_or((digit, 1));
             set(cx, Some(value));
-            if length == part.digits() || value * 10 > max {
-                cx[held] = None;
-                focus(cx, i + 1);
-            } else { cx[held] = Some((value, length)); }
+            let pending = (length < part.digits() && value * 10 <= max).then_some((value, length));
+            field.finish_digit(cx, i, held, pending);
             true
         };
         typers.push(cx.alloc(typed));
         let number = move |cx: &Ctx<'b>| current(cx).map(|v| Text::data(crate::intl::number(v))).unwrap_or_else(|| part.placeholder().into());
-        let segment = div().px_1().rounded_sm().role(Role::SpinButton).aria_label(part.name()).node_ref(refs[i])
-            .focusable().tab_stop(move |cx| !disabled.holds(cx))
-            .state(State::Disabled, move |cx| disabled.holds(cx))
-            .state(State::ReadOnly, move |cx| read_only.holds(cx))
-            .state(State::Required, move |_| required)
+        let segment = field.segment(i, part.name(), held)
             .state(State::Invalid, invalid)
             .aria_described_by_ref(error_ref)
             .aria_value_text(number)
             .aria_value(move |cx| current(cx).map(|v| [v as f32, 1.0, part.max(cx[parts]) as f32]))
-            .when(State::Focus, move |s| s.bg(colors.accent))
             .when(State::FocusVisible, move |s| s.outline(2.0, colors.ring))
-            .on(crate::rx::Focus, move |cx, _| cx[held] = None)
-            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
-                if !disabled.holds(cx) { focus(cx, i); }
-                event.stop_propagation();
-            })
             .on(crate::rx::KeyDown, move |cx, event| {
                 use crate::events::Key;
-                if disabled.holds(cx) { return; }
+                if field.disabled(cx) { return; }
                 match event.key {
-                    Key::Up | Key::Down if can_edit(cx) => {
+                    Key::Up | Key::Down if field.can_edit(cx) => {
                         let max = part.max(cx[parts]);
                         let up = event.key == Key::Up;
                         let next = match (current(cx), up) {
@@ -377,17 +358,13 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
                         set(cx, Some(next));
                         cx[held] = None;
                     }
-                    Key::Left | Key::Right => {
-                        let forward = (event.key == Key::Right) != rtl;
-                        if forward { focus(cx, i + 1); }
-                        else if i > 0 { focus(cx, i - 1); }
-                    }
-                    Key::Backspace if can_edit(cx) => {
+                    Key::Left | Key::Right => field.move_horizontal(cx, i, event.key, rtl),
+                    Key::Backspace if field.can_edit(cx) => {
                         if let Some(v) = current(cx) { set(cx, (v >= 10).then_some(v / 10)); }
-                        else if i > 0 { focus(cx, i - 1); }
+                        else if i > 0 { field.focus(cx, i - 1); }
                         cx[held] = None;
                     }
-                    Key::Delete if can_edit(cx) => { set(cx, None); cx[held] = None; }
+                    Key::Delete if field.can_edit(cx) => { set(cx, None); cx[held] = None; }
                     Key::Enter => {}
                     Key::Char(c) if typed(cx, c) => {}
                     _ => return,
@@ -397,15 +374,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
             .child(crate::rx::text(number));
         group = group.child(segment);
     }
-    let typers: &'b [_] = cx.alloc(typers);
-    group = group.on(crate::rx::Typed, move |cx, text| {
-        if disabled.holds(cx) || read_only.holds(cx) { return; }
-        for c in text.chars() {
-            let Some(at) = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())) else { break; };
-            typers[at](cx, c);
-        }
-    });
-    group
+    field.typed(group, cx.alloc(typers))
 }
 
 controls! {

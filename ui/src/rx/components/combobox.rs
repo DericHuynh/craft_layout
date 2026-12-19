@@ -474,7 +474,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         // The options shown, in a listbox whose focus is virtual: the field
         // keeps focus and points at the highlighted option; the chosen one
         // has a check.
-        let mut listbox = super::Listbox::labeled(move |cx, &at: &usize| name(crate::rx::outer(cx), &cx[items][at]))
+        let mut listbox = super::Listbox::popup(list_ref.within(), move |cx, &at: &usize| name(crate::rx::outer(cx), &cx[items][at]))
             .sections(move |cx| cx[visible_sections].clone())
             .focused(super::Binding::split(move |cx| cx[active], move |cx, to: Option<usize>| crate::rx::enter(cx, this, move |cx| if cx[active] != to { cx[active] = to }).unwrap_or(())))
             .focus(super::Focus::Virtual)
@@ -482,7 +482,6 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             .checked(move |cx, &at| cx[items].get(at).is_some_and(|item| cx[value].has(item)))
             .disabled(move |cx, &at| !usable(&cx[items][at]))
             .no_typeahead()
-            .focus_on_hover()
             .empty(crate::strings::KitMessage::NoMatches);
         if V::MANY {
             listbox = listbox.selection(Binding::split(move |cx| {
@@ -494,14 +493,11 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         }
         if let Some(f) = loading { listbox = listbox.loading(move |cx| f(crate::rx::outer(cx))); }
         if let Some((height, estimate)) = estimate { listbox = listbox.virtualized(estimate).h(crate::style::px(height)); }
-        listbox.list_ref = Some(list_ref.within());
         if let Some(caption_ref) = caption_ref { listbox = listbox.labelled_by_ref(caption_ref.within()); }
         listbox.outside_field = true;
         listbox.name = Some(name_text.clone());
-        let list = div().part(crate::name::Part::List).keeps_focus_outside().closes_on_scroll().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()
-            .min_w(crate::style::px(width))
-            .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
-            .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
+        let list = super::listbox::popup_surface(anchor.within(), width, dismissed_by.within(), move |cx| cx[open] = false)
+            .keeps_focus_outside().closes_on_scroll().p_1()
             .child(listbox);
         crate::rx::portal(list)
     }));

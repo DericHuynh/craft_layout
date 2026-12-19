@@ -13,7 +13,8 @@ use crate::recipe::{Kit, Look, Recipe};
 use crate::style::{StyleRefinement, Styled};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
-use crate::rx::{Derived};
+use crate::rx::Derived;
+use crate::rx::collection::Picked;
 
 /// A reactive prop a component keeps until it mounts. When the view reads
 /// it in more than one place, the component makes it a cell once
@@ -391,9 +392,28 @@ impl<'b> Ui<'b> {
     }
 }
 
+pub(super) type ReadSelection<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
+pub(super) type WriteSelection<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
+pub(super) type PlaceSelection<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (ReadSelection<'b, K>, WriteSelection<'b, K>) + 'b>;
+
+/// Connects a collection's selection to the app's value in the collection's
+/// own scope. `all` supplies the order and selectable keys for that widget.
+fn place_selection<'b, K: 'static, S: SelectionValue<K>>(value: Binding<'b, S>) -> PlaceSelection<'b, K> {
+    Box::new(move |cx, all| {
+        let place = cx.place(value);
+        let read: ReadSelection<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
+        let write: WriteSelection<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
+            let value = S::from_picked(picked, &|| all(cx));
+            if cx[place] != value { cx[place] = value; }
+        });
+        (read, write)
+    })
+}
+
 mod bars;
 mod button;
 mod date_field;
+mod segmented_field;
 mod calendar;
 mod calendar_system;
 mod carousel;

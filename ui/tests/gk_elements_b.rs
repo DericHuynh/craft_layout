@@ -285,7 +285,7 @@ mod combobox {
 
     /// Focuses the field and replaces its text with `text`.
     fn type_into(app: &mut Harness, text: &str) {
-        if !nodes(app, Role::TextInput).iter().any(|n| n.focused) {
+        if !node(app, Role::Combobox).focused {
             app.press(Key::Tab);
         }
         app.press_with(Key::Char('a'), ctrl());
@@ -422,8 +422,9 @@ mod combobox {
     fn the_default_filter_is_a_case_insensitive_substring() {
         let mut app = combobox(None, |c| c);
         type_into(&mut app, "AP");
-        assert_eq!(options(&app).len(), 2);
+        assert_eq!(options(&app), ["Apple", "Apricot"]);
         type_into(&mut app, "rr");
+        assert_eq!(field(&app), "rr", "the new query replaces the old one");
         assert_eq!(options(&app), ["Cherry"]);
         app.press(Key::Backspace);
         app.press(Key::Backspace);
@@ -432,17 +433,19 @@ mod combobox {
         assert_eq!(options(&app).len(), 4, "an empty query keeps every option");
     }
 
-    /// GPUI-Kit's rows decline `active_descendant` because the popup is a
-    /// sibling of the focused field. craft_ui's equivalent: a row is
-    /// highlighted (marked selected) while focus stays in the field, and no
-    /// row takes focus.
+    /// The field keeps keyboard focus and owns the active descendant. The
+    /// highlighted row is its target.
     #[test]
     fn no_row_claims_active_descendant() {
         let mut app = combobox(None, |c| c);
         type_into(&mut app, "a");
         assert!(!selected(&app).is_empty(), "a row is highlighted");
-        assert!(nodes(&app, Role::Option).iter().all(|o| !o.focused), "no row takes the focus from the field");
-        assert!(nodes(&app, Role::TextInput).iter().any(|n| n.focused), "the field keeps the keyboard");
+        let options = nodes(&app, Role::Option);
+        assert!(options.iter().all(|o| !o.focused && o.active_descendant.is_none()), "the rows leave keyboard focus and active-descendant ownership to the field");
+        let field = node(&app, Role::Combobox);
+        assert!(field.focused, "the field keeps the keyboard");
+        let highlighted = options.iter().find(|o| o.selected == Some(true)).expect("a highlighted option");
+        assert_eq!(field.active_descendant, Some(highlighted.id));
     }
 }
 

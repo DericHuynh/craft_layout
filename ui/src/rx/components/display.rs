@@ -579,9 +579,7 @@ impl<'b> From<GroupBox<'b>> for View<'b> {
         let look = |part| kit::<crate::looks::GroupBox>(&crate::looks::GroupBoxOptions { variant: g.variant, part });
         let mut root = div().role(Role::Group).look(&look(GroupBoxPart::Root));
         if let Some(t) = &g.title { root = root.child(div().look(&look(GroupBoxPart::Title)).child(t.element())); }
-        let mut body = div().look(&look(GroupBoxPart::Body));
-        for c in g.children { body = body.child(c); }
-        root = root.child(body);
+        root = root.child(div().look(&look(GroupBoxPart::Body)).children(g.children));
         root.style.refine(&g.style);
         root.into()
     }
@@ -641,9 +639,7 @@ impl<'b> From<Card<'b>> for View<'b> {
                 content = content.child(heading);
             }
             if !c.body.is_empty() {
-                let mut body = div().look(&look(CardPart::Body));
-                for v in c.body { body = body.child(v); }
-                content = content.child(body);
+                content = content.child(div().look(&look(CardPart::Body)).children(c.body));
             }
             root = root.child(content);
         }
@@ -1011,12 +1007,16 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
 
 /// A turning arc, after the kit's `Spinner`, painted from the clock.
 pub fn spinner<'b>() -> Element<'b> {
-    div().size_4().paint(|cx, canvas, bounds| {
+    spinner_arc(crate::rx::loop_time)
+}
+
+fn spinner_arc<'b>(now: impl Fn(&Ctx<'b>) -> f64 + 'b) -> Element<'b> {
+    div().size_4().paint(move |cx, canvas, bounds| {
         let theme = crate::theme::theme();
         let color = crate::theme::colors().muted_foreground.resolve(&theme);
         let r = (bounds.width.min(bounds.height) / 2.0 - 1.5).max(1.0);
         let (x, y) = (bounds.width / 2.0, bounds.height / 2.0);
-        let start = (crate::rx::loop_time(cx) / 1000.0 * core::f64::consts::TAU) as f32;
+        let start = (now(cx) / 1000.0 * core::f64::consts::TAU) as f32;
         let end = start + 1.5 * core::f32::consts::PI;
         canvas.circle(x, y, r).stroke(color.with_alpha(0.2), 2.0);
         canvas.move_to(x + r * crate::math::cos(start), y + r * crate::math::sin(start))
@@ -1180,20 +1180,7 @@ impl<'b> From<Spinner<'b>> for View<'b> {
             // The clock, or a still frame while paused.
             let now = move |cx: &Ctx<'b>| if paused.holds(cx) { 0.0 } else { crate::rx::loop_time(cx) };
             let mut root = match (variant, variant.frame_period()) {
-                (SpinnerVariant::Arc, _) => {
-                    div().size_4().paint(move |cx, canvas, bounds| {
-                        let theme = crate::theme::theme();
-                        let color = crate::theme::colors().muted_foreground.resolve(&theme);
-                        let r = (bounds.width.min(bounds.height) / 2.0 - 1.5).max(1.0);
-                        let (x, y) = (bounds.width / 2.0, bounds.height / 2.0);
-                        let start = (now(cx) / 1000.0 * core::f64::consts::TAU) as f32;
-                        let end = start + 1.5 * core::f32::consts::PI;
-                        canvas.circle(x, y, r).stroke(color.with_alpha(0.2), 2.0);
-                        canvas.move_to(x + r * crate::math::cos(start), y + r * crate::math::sin(start))
-                            .arc_to(r, r, true, true, x + r * crate::math::cos(end), y + r * crate::math::sin(end))
-                            .stroke(color, 2.0);
-                    })
-                }
+                (SpinnerVariant::Arc, _) => spinner_arc(now),
                 (_, None) => {
                     let dot = move |i: u32| div().size_1p5().rounded_full().bg(crate::theme::colors().muted_foreground).style_with(move |cx, s| {
                         // Each dot brightens a third of a cycle after the one before.

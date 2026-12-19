@@ -430,6 +430,20 @@ fn beside<'b>(nav: Nav<'b>, element: rx::Element<'b>) -> rx::Element<'b> {
     element.style_with(move |cx, s| if cx[nav.rail] { s.hidden() } else { s })
 }
 
+/// Text and Search share a catalog entry, with each preset still directly addressable.
+fn text_input_entry<'b>(nav: Nav<'b>) -> rx::Element<'b> {
+    use stories::StoryMsg::TextInputStory;
+    let presets = [Story::TextField, Story::SearchField];
+    rx::div().role(craft_ui::a11y::Role::Group).aria_label(TextInputStory)
+        .gap_0p5().rounded_lg().border_1().border_color(Sides::ALL, colors().border)
+        .style_with(move |cx, s| {
+            if cx[nav.rail] || presets.iter().any(|story| matches(&cx[nav.query], story.key())) { s } else { s.hidden() }
+        })
+        .child(beside(nav, rx::div().px_2().pt_1().text_xs().font_semibold()
+            .text_color(colors().muted_foreground).child(rx::label(TextInputStory))))
+        .children(presets.map(|story| link(nav, Open::Story(story), story.icon(), story.group().colors(), story.title().into(), story.key())))
+}
+
 /// The explorer: the example pages, then the stories by group, each
 /// hidden while the search does not match it.
 fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
@@ -446,7 +460,11 @@ fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
             .style_with(move |cx, s| if any(cx) && !cx[nav.rail] { s } else { s.hidden() })
             .child(rx::label(group.title())));
         for story in Story::ALL.iter().copied().filter(|s| s.group() == group) {
-            list = list.child(link(nav, Open::Story(story), story.icon(), group.colors(), story.title().into(), story.key()));
+            match story {
+                Story::TextField => list = list.child(text_input_entry(nav)),
+                Story::SearchField => (),
+                _ => list = list.child(link(nav, Open::Story(story), story.icon(), group.colors(), story.title().into(), story.key())),
+            }
         }
     }
     let none = move |cx: &rx::Ctx<'b>| !Page::ALL.iter().any(|p| matches(&cx[nav.query], p.key())) && !matches(&cx[nav.query], "theme designer colors palette") && !Story::ALL.iter().any(|s| matches(&cx[nav.query], s.key()));
