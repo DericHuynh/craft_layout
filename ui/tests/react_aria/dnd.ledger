@@ -86,16 +86,16 @@ dnd/dnd.test.js::useDrag and useDrop > screen reader > should ignore clicks not 
 dnd/dnd.test.js::useDrag and useDrop > screen reader > should ignore clicks not from screen readers during dragging	gap	missing: screen-reader drag and drop (drag started and dropped by virtual clicks, everything but drop targets hidden while dragging, focus kept on targets, announcements)
 dnd/dnd.test.js::useDrag and useDrop > screen reader > should use touch specific aria descriptions when available	gap	missing: screen-reader drag and drop (drag started and dropped by virtual clicks, everything but drop targets hidden while dragging, focus kept on targets, announcements)
 dnd/dnd.test.js::useDrag and useDrop > description > should not re-render draggables that mount after the description already exists	n/a	React re-render of drag descriptions
-dnd/useClipboard.test.js::useClipboard > should copy items to the clipboard	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should only enable copying when focused	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should not enable copying when there is no getItems option	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should cut items to the clipboard	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should only enable cutting when focused	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should not enable cutting when there is no getItems option	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should not enable cutting when there is no onCut option	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should paste items from the clipboard	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should only enable pasting when focused	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
-dnd/useClipboard.test.js::useClipboard > should not enable pasting when there is no onPaste option	gap	untested: Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste the focused element's items, only while it has focus
+dnd/useClipboard.test.js::useClipboard > should copy items to the clipboard	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should only enable copying when focused	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should not enable copying when there is no getItems option	ported	gallery/tests/cases/actions.rs::copying_requires_a_source_and_cutting_also_requires_a_cut_handler
+dnd/useClipboard.test.js::useClipboard > should cut items to the clipboard	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should only enable cutting when focused	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should not enable cutting when there is no getItems option	ported	gallery/tests/cases/actions.rs::copying_requires_a_source_and_cutting_also_requires_a_cut_handler
+dnd/useClipboard.test.js::useClipboard > should not enable cutting when there is no onCut option	ported	gallery/tests/cases/actions.rs::copying_requires_a_source_and_cutting_also_requires_a_cut_handler
+dnd/useClipboard.test.js::useClipboard > should paste items from the clipboard	ported	gallery/tests/cases/actions.rs::pasting_only_reaches_a_focused_item_with_a_paste_handler
+dnd/useClipboard.test.js::useClipboard > should only enable pasting when focused	ported	gallery/tests/cases/actions.rs::pasting_only_reaches_a_focused_item_with_a_paste_handler
+dnd/useClipboard.test.js::useClipboard > should not enable pasting when there is no onPaste option	ported	gallery/tests/cases/actions.rs::pasting_only_reaches_a_focused_item_with_a_paste_handler
 dnd/useClipboard.test.js::useClipboard > data > should work with custom data types	n/a	clipboard data types
 dnd/useClipboard.test.js::useClipboard > data > should work with multiple items of the same custom type	n/a	clipboard data types
 dnd/useClipboard.test.js::useClipboard > data > should work with items of multiple types	n/a	clipboard data types

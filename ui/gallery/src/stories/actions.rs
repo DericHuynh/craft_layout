@@ -389,6 +389,38 @@ fn sort_options<'b>(menu: PopupMenu<'b>, by_date: rx::Input<'b, bool>, nested: b
     }
 }
 
+pub(super) const CLIPBOARD: Spec = Spec {
+    group: Group::Actions, title: M::ClipboardStory, name: "Clipboard", key: "clipboard copy cut paste", icon: IconName::Copy, about: M::ClipboardAbout,
+    parts: clipboard,
+};
+
+fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let (copy, cut, paste) = (cx.input(true), cx.input(true), cx.input(true));
+    let value = cx.input(String::from("Sample item"));
+    let cuts = cx.input(0usize);
+    let canvas = rx::column().items_start().gap_3()
+        .child(Button::new(M::ClipboardOther).outline())
+        .child(dynamic(move |cx| (cx[copy], cx[cut], cx[paste]), move |_, (copy, cut, paste)| {
+            let mut clipboard = rx::Clipboard::new();
+            if copy { clipboard = clipboard.text(move |cx| Some(cx[value].clone())); }
+            if cut { clipboard = clipboard.on_cut(move |cx| { cx[value] = String::new(); cx[cuts] += 1; }); }
+            if paste { clipboard = clipboard.on_paste(move |cx, text| cx[value] = String::from(text)); }
+            rx::button().px_3().py_2().border_1().rounded_md().text_sm()
+                .when(craft_ui::a11y::State::FocusVisible, |style| style.outline(2.0, craft_ui::theme::colors().ring))
+                .clipboard(clipboard).child(rx::label(M::ClipboardItem)).into()
+        }))
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| rx::Text::data(cx[value].clone()))))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| M::ClipboardCuts(cx[cuts]))))
+        .into();
+    let code = cx.derive(move |cx| {
+        let copy = if cx[copy] { "\n    .text(|cx| Some(cx[value].clone()))" } else { "" };
+        let cut = if cx[cut] { "\n    .on_cut(|cx| cx[value] = String::new())" } else { "" };
+        let paste = if cx[paste] { "\n    .on_paste(|cx, text| cx[value] = text.into())" } else { "" };
+        format!("button().clipboard(Clipboard::new(){copy}{cut}{paste})")
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), bool_arg(cut, Arg::Cut), bool_arg(paste, Arg::PasteText)] }
+}
+
 pub(super) const TOGGLE: Spec = Spec {
     group: Group::Actions, title: M::ToggleStory, name: "Toggle", key: "toggle pressed button", icon: IconName::Bold, about: M::ToggleAbout,
     parts: toggle,

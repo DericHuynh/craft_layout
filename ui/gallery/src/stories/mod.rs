@@ -41,7 +41,7 @@ macro_rules! stories {
 }
 
 stories! {
-    Button => actions::BUTTON, Shortcuts => actions::SHORTCUTS, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
+    Button => actions::BUTTON, Shortcuts => actions::SHORTCUTS, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE, Clipboard => actions::CLIPBOARD,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Form => inputs::FORM, Calendar => inputs::CALENDAR,
     SearchField => inputs::SEARCH_FIELD, TokenField => inputs::TOKEN_FIELD, Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST, Listbox => inputs::LISTBOX, GridList => inputs::GRID_LIST, CodeEditor => inputs::CODE_EDITOR,
@@ -308,6 +308,13 @@ pub enum StoryMsg {
     #[text("on")] On,
     #[text("off")] Off,
     #[text("Menu")] MenuStory,
+    #[text("Clipboard")] ClipboardStory,
+    #[text("Copy, cut, and paste text through a focused control.")] ClipboardAbout,
+    #[text("Clipboard item")] ClipboardItem,
+    #[text("Other control")] ClipboardOther,
+    #[text("Cuts: {0}")] ClipboardCuts(usize),
+    #[text("copy enabled")] ArgCopyText,
+    #[text("paste enabled")] ArgPasteText,
     #[text("Actions that open from a button: icons, and a destructive one set apart in red.")] MenuAbout,
     #[text("File")] FileMenu,
     #[text("Before the menu")] BeforeMenu,
@@ -915,13 +922,14 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText }
 
 impl Names<kind::Id> for Arg {}
 
 impl Arg {
     fn label(self) -> StoryMsg {
         match self {
+            Arg::CopyText => M::ArgCopyText, Arg::PasteText => M::ArgPasteText,
             Arg::Label => M::ArgLabel, Arg::Variant => M::ArgVariant, Arg::Size => M::ArgSize, Arg::Icon => M::ArgIcon, Arg::Loading => M::ArgLoading,
             Arg::Style => M::ArgStyle, Arg::Checked => M::ArgChecked, Arg::Mixed => M::ArgMixed, Arg::Value => M::ArgValue, Arg::Step => M::ArgStep,
             Arg::Stars => M::ArgStars, Arg::Placeholder => M::ArgPlaceholder, Arg::Title => M::ArgTitle, Arg::Name => M::ArgName, Arg::Keys => M::ArgKeys,

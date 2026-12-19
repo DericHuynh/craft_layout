@@ -270,6 +270,7 @@ pub struct Handlers<'a> {
     pub(crate) key_down: Vec<Handler<'a, KeyEvent>>,
     /// Text typed while the element has focus.
     pub(crate) text: Vec<Box<dyn Fn(&str) + 'a>>,
+    pub(crate) clipboard: Option<Handler<'a, ClipboardRequest>>,
     pub(crate) focus: Vec<Box<dyn Fn(bool) + 'a>>,
     /// Focus came inside it, or left it (it or a descendant has focus).
     pub(crate) focus_within: Vec<Box<dyn Fn(bool) + 'a>>,
@@ -426,6 +427,28 @@ fn handlers_unplaced(el: El) -> Option<HandlersRef> {
     let handlers = graph::with(|graph| graph.data(el)?.handlers()).flatten()?;
     TARGET.with(|t| t.set(Some(el)));
     Some(HandlersRef { handlers, _row: row_of(el) })
+}
+
+#[derive(Clone)]
+pub(crate) enum ClipboardRequest {
+    Read { cut: bool, out: alloc::rc::Rc<core::cell::RefCell<Option<String>>> },
+    Paste(String),
+}
+
+/// Sends a host clipboard operation to the focused element, if it
+/// registered for clipboard events.
+pub(crate) fn clipboard(request: &ClipboardRequest) -> bool {
+    settle();
+    let focus = graph::with(|g| g.focus.focused.filter(|&el| {
+        g.focus_exposed(el) && g.data(el).is_some_and(graph::Graph::takes_focus)
+    })).flatten();
+    {
+        let Some(handlers) = focus.and_then(handlers_unplaced) else { return false };
+        let Some(clipboard) = &handlers.clipboard else { return false };
+        clipboard(request);
+    }
+    settle();
+    true
 }
 
 /// Call the overlay dismiss handler `find` takes from the graph, if any.

@@ -167,11 +167,14 @@ pub struct Harness {
     rx_app: Option<crate::rx::Child<'static>>,
     /// Its number in a recorded trace (`trace::record`).
     traced: usize,
+    clipboard_text: Option<String>,
 }
 
 impl Harness {
     /// Make this harness's window current (a host driving it directly).
     pub(crate) fn enter_window(&self) { self.window.enter(); }
+
+    pub(crate) fn clipboard_text(&self) -> Option<&str> { self.clipboard_text.as_deref() }
 
     /// What the platform's text input sees of the focused field now, as a
     /// host mirrors it (`crate::editing::TextInputState`); `None` when no
@@ -245,7 +248,7 @@ impl Harness {
             app(cx)
         });
         settle();
-        let harness = Self { window, width, height, rx_app, traced: crate::trace::opened() };
+        let harness = Self { window, width, height, rx_app, traced: crate::trace::opened(), clipboard_text: None };
         harness.traced(alloc::format!("open {width}x{height}"), None, (began, Default::default()));
         harness
     }
@@ -1220,8 +1223,8 @@ impl crate::input::Host for Harness {
             }
             Input::Window(active) => { crate::rx::set_window_active(active); settle(); }
             Input::Blur => { events::focus_with(None, false); settle(); }
-            Input::Copy => { crate::editing::copy_text(); }
-            Input::Cut => { crate::editing::cut_text(); }
+            Input::Copy => { self.clipboard_text = crate::editing::copy_text(); }
+            Input::Cut => { self.clipboard_text = crate::editing::cut_text(); }
             Input::Release => {
                 let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
                 if events::pressed_by_touch() { events::touch_up(at.0, at.1, crate::tasks::now()); } else { events::pointer_up(at.0, at.1, MouseButton::Left, none); }

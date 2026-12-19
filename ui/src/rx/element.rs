@@ -649,7 +649,57 @@ tuple_children!(A B C D E F G H I J K L);
 #[track_caller]
 pub fn button<'b>() -> Element<'b> { div().role(crate::a11y::Role::Button).focusable().cursor_pointer() }
 
+/// Text clipboard behavior for an element that can take focus.
+#[derive(Default)]
+pub struct Clipboard<'b> {
+    text: Option<Box<dyn Fn(&Ctx<'b>) -> Option<String> + 'b>>,
+    cut: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    paste: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
+}
+
+impl<'b> Clipboard<'b> {
+    /// An element with no clipboard actions enabled.
+    pub fn new() -> Self { Self::default() }
+    /// The text to copy from the focused element. Returns `None` when
+    /// there is nothing to put on the clipboard.
+    pub fn text(mut self, text: impl Fn(&Ctx<'b>) -> Option<String> + 'b) -> Self {
+        self.text = Some(Box::new(text));
+        self
+    }
+    /// Removes the text that a cut puts on the clipboard. Called only
+    /// after the text provider has returned nonempty text.
+    pub fn on_cut(mut self, cut: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        self.cut = Some(Box::new(cut));
+        self
+    }
+    /// Receives pasted text while the element has focus.
+    pub fn on_paste(mut self, paste: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self {
+        self.paste = Some(Box::new(paste));
+        self
+    }
+}
+
 impl<'b> Element<'b> {
+    /// Responds to the host's clipboard events while this element has focus.
+    pub fn clipboard(mut self, clipboard: Clipboard<'b>) -> Self {
+        use crate::events::ClipboardRequest;
+        self.handlers.push(Box::new(move |handlers, cx| {
+            let id = cx.handler(move |cx, request: &ClipboardRequest| match request {
+                ClipboardRequest::Read { cut, out } => {
+                    if *cut && clipboard.cut.is_none() { return; }
+                    let text = clipboard.text.as_ref().and_then(|text| text(cx)).filter(|text| !text.is_empty());
+                    if text.is_some() && *cut && let Some(cut) = &clipboard.cut { cut(cx); }
+                    *out.borrow_mut() = text;
+                }
+                ClipboardRequest::Paste(text) => {
+                    if let Some(paste) = &clipboard.paste { paste(cx, text); }
+                }
+            });
+            handlers.clipboard = Some(Box::new(move |request| call(id, request)));
+        }));
+        self
+    }
+
     /// Records `site` as where it was built (a component's caller, not
     /// the line inside the component that makes its element).
     pub(crate) fn made_at(mut self, site: &'static core::panic::Location<'static>) -> Self { self.made_at = site; self }

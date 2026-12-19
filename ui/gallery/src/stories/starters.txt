@@ -29,6 +29,14 @@ DropdownMenu::new().trigger(Button::new(t("File")))
 // Toggle
 Toggle::new(cx.input(false)).label(t("Bold"))
 
+// Clipboard
+let value = cx.input(String::from("Sample item"));
+craft_ui::rx::button().child(craft_ui::rx::label(t("Clipboard item")))
+    .clipboard(craft_ui::rx::Clipboard::new()
+        .text(move |cx| Some(cx[value].clone()))
+        .on_cut(move |cx| cx[value] = String::new())
+        .on_paste(move |cx, text| cx[value] = String::from(text)))
+
 // Switch
 Switch::new(cx.input(true)).accessibility_label(t("Notifications"))
 

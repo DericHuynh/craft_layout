@@ -816,6 +816,57 @@ mod toggle_group {
     }
 }
 
+mod clipboard {
+    use super::*;
+
+    #[test]
+    fn copy_and_cut_only_read_the_focused_item() {
+        play(Story::Clipboard, vec![
+            s("click:@Other control", "Focus a different control"),
+            s("copy", "The unfocused item cannot copy").check(C::clipboard(None)),
+            s("cut", "Nor can it cut").check(C::clipboard(None))
+                .check(C::text("#Ids::Value", "Sample item")).check(C::text("#Ids::Count", "Cuts: 0")),
+            s("key:Tab", "Reach the item with the keyboard").check(C::focused("@Clipboard item")),
+            s("copy", "The focused item supplies its text to the host").check(C::clipboard(Some("Sample item")))
+                .check(C::text("#Ids::Value", "Sample item")).check(C::text("#Ids::Count", "Cuts: 0")),
+            s("cut", "Cut returns the text and removes it once").check(C::clipboard(Some("Sample item")))
+                .check(C::text("#Ids::Value", "")).check(C::text("#Ids::Count", "Cuts: 1")),
+            s("cut", "An empty item has nothing further to cut").check(C::clipboard(None)).check(C::text("#Ids::Count", "Cuts: 1")),
+        ]);
+    }
+
+    #[test]
+    fn copying_requires_a_source_and_cutting_also_requires_a_cut_handler() {
+        play(Story::Clipboard, vec![
+            s("click:#Arg::CopyText", "Remove the item's text provider"),
+            s("click:@Clipboard item", "Focus the item"),
+            s("copy", "Copy has no text to return").check(C::clipboard(None)),
+            s("cut", "A cut handler alone cannot delete any text").check(C::clipboard(None))
+                .check(C::text("#Ids::Value", "Sample item")).check(C::text("#Ids::Count", "Cuts: 0")),
+            s("click:#Arg::CopyText", "Restore the text provider"),
+            s("click:#Arg::Cut", "Remove the cut handler"),
+            s("click:@Clipboard item", "Focus the copy-only item"),
+            s("cut", "Text stays in place when cut is unavailable").check(C::clipboard(None))
+                .check(C::text("#Ids::Value", "Sample item")).check(C::text("#Ids::Count", "Cuts: 0")),
+            s("copy", "Copy still works").check(C::clipboard(Some("Sample item"))),
+        ]);
+    }
+
+    #[test]
+    fn pasting_only_reaches_a_focused_item_with_a_paste_handler() {
+        play(Story::Clipboard, vec![
+            s("click:@Other control", "Focus elsewhere"),
+            s("paste:Wrong target", "Paste does not reach the unfocused item").check(C::text("#Ids::Value", "Sample item")),
+            s("key:Tab", "Reach the paste target").check(C::focused("@Clipboard item")),
+            s("paste:Replacement", "The focused item receives the exact text").check(C::text("#Ids::Value", "Replacement")),
+            s("commit:Keyboard composition", "Committing composed text leaves the clipboard item alone").check(C::text("#Ids::Value", "Replacement")),
+            s("click:#Arg::PasteText", "Remove the paste handler"),
+            s("click:@Clipboard item", "Focus the item with paste disabled"),
+            s("paste:Unavailable", "Without a paste handler the value stays the same").check(C::text("#Ids::Value", "Replacement")),
+        ]);
+    }
+}
+
 mod menu {
     use super::*;
 

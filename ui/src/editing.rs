@@ -110,9 +110,10 @@ fn within(text: &str, at: usize) -> usize {
     at
 }
 
-/// The focused field's selection, for the clipboard.
+/// The text supplied by the focused clipboard target or current selection.
 pub fn copy_text() -> Option<String> {
     use crate::rx::text_input::{HostOp, HostOut, host};
+    if let Some(text) = read_focused_clipboard(false) { return text; }
     match host(HostOp::Copy) { Some(HostOut::Text(text)) => text.filter(|t| !t.is_empty()), _ => None }
 }
 
@@ -121,11 +122,20 @@ pub fn copy_text() -> Option<String> {
 /// line with its line break, as code editors cut.
 pub fn cut_text() -> Option<String> {
     use crate::rx::text_input::{HostOp, HostOut, host};
+    if let Some(text) = read_focused_clipboard(true) { return text; }
     match host(HostOp::Cut) { Some(HostOut::Text(text)) => text, _ => None }
 }
 
-/// Paste `text` at the caret of the focused field.
+// Outer None means the focused element has no custom clipboard handler.
+fn read_focused_clipboard(cut: bool) -> Option<Option<String>> {
+    let out = alloc::rc::Rc::new(core::cell::RefCell::new(None));
+    let handled = crate::events::clipboard(&crate::events::ClipboardRequest::Read { cut, out: out.clone() });
+    handled.then(|| out.borrow_mut().take())
+}
+
+/// Paste `text` into the focused clipboard target or field.
 pub fn paste(text: &str) {
+    if crate::events::clipboard(&crate::events::ClipboardRequest::Paste(String::from(text))) { return; }
     crate::rx::text_input::host(crate::rx::text_input::HostOp::Paste(text));
 }
 
@@ -136,7 +146,7 @@ pub fn compose(text: &str) {
 
 /// An input method committed `text`.
 pub fn commit(text: &str) {
-    paste(text);
+    crate::rx::text_input::host(crate::rx::text_input::HostOp::Paste(text));
 }
 
 /// Where the caret of the focused field is, for the input method's window.

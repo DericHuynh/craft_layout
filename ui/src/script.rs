@@ -125,6 +125,8 @@ pub enum Check {
     Caret(&'static str),
     /// The addresses last opened, joined by spaces.
     Opened(&'static str),
+    /// The text returned by the last host copy or cut operation.
+    Clipboard(Option<&'static str>),
     /// The control named the first is marked as the second says:
     /// `readonly`, `invalid` or `required` (`!invalid`: not marked).
     Marked(&'static str, &'static str),
@@ -237,6 +239,8 @@ impl Check {
     /// The addresses last asked to be opened, oldest first, joined by
     /// spaces.
     pub const fn opened(urls: &'static str) -> Check { Check::Opened(urls) }
+    /// Checks the last copy or cut response, including an unhandled request.
+    pub const fn clipboard(text: Option<&'static str>) -> Check { Check::Clipboard(text) }
     /// The control named `name` is marked `mark` (`readonly`, `invalid`,
     /// `required`), or with `!` before it, is not.
     pub const fn marked(name: &'static str, mark: &'static str) -> Check { Check::Marked(name, mark) }
@@ -409,6 +413,10 @@ impl Check {
                 let got = all[all.len().saturating_sub(n)..].join(" ");
                 if got == want { Ok(()) } else { Err(alloc::format!("last opened {got:?}, not {want:?}")) }
             }
+            Check::Clipboard(want) => {
+                let got = harness.clipboard_text();
+                if got == want { Ok(()) } else { Err(alloc::format!("clipboard response was {got:?}")) }
+            }
             Check::Announced(text) => {
                 let said = harness.announced();
                 if said.iter().any(|s| s.contains(text)) { Ok(()) } else { Err(alloc::format!("nothing announced {text:?}; announced {said:?}")) }
@@ -460,6 +468,7 @@ impl core::fmt::Display for Check {
             Check::Described(name, part) => write!(f, "{name} is described as {part:?}"),
             Check::Caret(marked) => write!(f, "the field reads {marked:?}"),
             Check::Opened(urls) => write!(f, "opened {urls:?}"),
+            Check::Clipboard(want) => write!(f, "clipboard response is {want:?}"),
             Check::Marked(name, mark) => write!(f, "{name} is marked {mark}"),
         }
     }
