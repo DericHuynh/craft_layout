@@ -689,6 +689,7 @@ pub struct Slider<'b> {
     disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
     name: Option<crate::rx::Text>,
+    caption: Option<crate::rx::Text>,
     node_ref: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
@@ -702,7 +703,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, disabled: None, name: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, disabled: None, name: None, caption: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -719,6 +720,9 @@ impl<'b> Slider<'b> {
     /// What assistive technology calls it: a slider shows no words of its
     /// own, so one without a name is read as just "slider".
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
+    /// Shows a label above the track. It names the slider unless an
+    /// explicit accessible name is supplied, and pressing it focuses the slider.
+    pub fn visible_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.caption = Some(text.into()); self }
     /// References the focusable slider, for example from a visible [`Label`].
     pub fn node_ref<'a: 'b>(mut self, slot: crate::rx::Input<'a, Option<crate::view::ElementRef>>) -> Self {
         self.node_ref = Some(slot.within());
@@ -728,9 +732,11 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, orientation, show_value, disabled, name, node_ref, size, id, style } = s;
+        let Slider { value, min, max, step, orientation, show_value, disabled, name, caption, node_ref, size, id, style } = s;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
+            let caption_ref = caption.as_ref().map(|_| cx.node_ref());
+            let node_ref = node_ref.or_else(|| caption_ref.map(|_| cx.node_ref()));
             let value = cx.place(value);
             let get = move |cx: &Ctx<'b>| cx[value].clone();
             let set = move |cx: &mut Ui<'b>, v: f32| cx[value] = v;
@@ -812,20 +818,24 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y())));
             if let Some(name) = name { root = root.aria_label(name); }
+            else if let Some(caption) = caption_ref { root = root.aria_labelled_by_ref(caption); }
             if let Some(slot) = node_ref { root = root.node_ref(slot); }
             root.id = id;
-            if !show_value {
-                root.take_app_style(&style);
-                return root;
+            if show_value {
+                // The value beside it: shown, not read (the slider reads it).
+                let decimals = slider_decimals(step);
+                root = crate::rx::row().items_center().gap_3()
+                    .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
+                    .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
+                        .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])))));
             }
-            // The value beside it: shown, not read (the slider reads it).
-            let decimals = slider_decimals(step);
-            let mut row = crate::rx::row().items_center().gap_3()
-                .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
-                .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
-                    .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])))));
-            row.take_app_style(&style);
-            row
+            if let (Some(caption), Some(caption_ref), Some(slot)) = (caption, caption_ref, node_ref) {
+                let label = super::Label::new(caption).for_control(slot);
+                root = crate::rx::column().gap_1p5().role(Role::Group).aria_labelled_by_ref(caption_ref)
+                    .child(div().role(Role::Text).node_ref(caption_ref).child(label)).child(root);
+            }
+            root.take_app_style(&style);
+            root
         })
     }
 }

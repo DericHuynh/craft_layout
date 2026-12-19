@@ -410,7 +410,12 @@ impl Check {
             }
             Check::LabelledBy(name, role, target) => {
                 let nodes = harness.accessibility();
-                if nodes.iter().any(|n| n.name == name && n.labelled_by.is_some_and(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))) {
+                let is_source = |n: &crate::a11y::A11yNode| match name.strip_prefix('#') {
+                    Some(id) => n.element_id.is_some_and(|e| alloc::format!("{e}") == id),
+                    None => n.name == name,
+                };
+                if nodes.iter().filter(|n| is_source(n)).any(|n| n.labelled_by.is_some_and(|id|
+                    nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))) {
                     Ok(())
                 } else { Err(alloc::format!("{name:?} is not labelled by {role} {target:?}")) }
             }

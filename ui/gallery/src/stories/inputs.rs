@@ -115,7 +115,7 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let pair = cx.input([25.0, 75.0]);
     let triple = cx.input([25.0, 50.0, 75.0]);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs]), move |cx, (step, shown, vertical, labelled, thumbs)| {
+        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs]), move |_, (step, shown, vertical, labelled, thumbs)| {
             let step = [1.0, 10.0, 25.0][step as usize];
             let orientation = if vertical { craft_ui::a11y::Orientation::Vertical } else { craft_ui::a11y::Orientation::Horizontal };
             if thumbs != 0 {
@@ -132,12 +132,9 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                         .child(Button::new(M::StackHigh).outline().on_click(move |cx| { cx[pair] = [75.0; 2]; cx[triple] = [75.0; 3]; })))
                     .into();
             }
-            let slot = cx.node_ref();
-            let slider = Slider::new(value).range(0.0, 100.0).step(step).orientation(orientation).label(M::Volume).id(Ids::Subject).node_ref(slot);
+            let slider = Slider::new(value).range(0.0, 100.0).step(step).orientation(orientation).id(Ids::Subject);
             let slider = if shown { slider.show_value() } else { slider };
-            if labelled {
-                rx::column().gap_1p5().child(rx::div().id(Ids::Control).child(Label::new(M::Volume).for_control(slot))).child(slider).into()
-            } else { slider.into() }
+            if labelled { slider.visible_label(M::Volume).into() } else { slider.label(M::Volume).into() }
         }))
         .child(rx::show(move |cx| cx[thumbs] == 0).then(move |_| rx::div().text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))).into()))
@@ -146,10 +143,11 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let step = [1, 10, 25][cx[step] as usize];
         let orientation = if cx[vertical] { ".orientation(Orientation::Vertical)" } else { "" };
         let output = if cx[shown] { ".show_value()" } else { "" };
+        let label = if cx[labelled] { ".visible_label(\"Volume\")" } else { "" };
         match cx[thumbs] {
             1 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Maximum volume\"])\n    .step({step}.0){orientation}{output}"),
             2 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Middle volume\", \"Maximum volume\"])\n    .step({step}.0){orientation}{output}"),
-            _ => format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({step}.0){output}{orientation}", cx[value]),
+            _ => format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({step}.0){output}{orientation}{label}", cx[value]),
         }
     });
     Parts { canvas, code, controls: alloc::vec![

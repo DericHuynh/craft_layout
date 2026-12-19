@@ -1,4 +1,4 @@
-slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting label	gap	untested: a slider is named by its visible label
+slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting label	ported	gallery/tests/cases/inputs.rs::pressing_the_visible_label_focuses_the_named_slider
 slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting aria-label	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
 slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
 slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
@@ -11,7 +11,7 @@ slider/useSlider.test.js::useSlider > interactions on track using pointerEvents 
 slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when many thumbs and stacked	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
 slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when many thumbs and stacked	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
 slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
-slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider-level label	gap	untested: a slider's thumb is named by the slider's label
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider-level label	ported	gallery/tests/cases/inputs.rs::pressing_the_visible_label_focuses_the_named_slider
 slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb label	gap	missing: combining a visible thumb label with the group name in the thumb’s accessible name
 slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb aria-label	gap	missing: combining an explicit thumb label with the group name in the thumb’s accessible name
 slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state

@@ -165,8 +165,10 @@ mod slider {
     #[test]
     fn pressing_the_visible_label_focuses_the_named_slider() {
         play(Story::Slider, vec![
-            s("click:#Arg::Label", "Show the label").check(C::aria("slider \"Volume\"")),
-            s("click:#Ids::Control", "Press the visible label").check(C::focused("#Ids::Subject"))
+            s("click:#Arg::Label", "Show a label for both the group and the thumb")
+                .check(C::aria_tree("- group \"Volume\":\n  - slider \"Volume\""))
+                .check(C::labelled_by("#Ids::Subject", "text", "Volume")),
+            s("click:Volume", "Press the visible label").check(C::focused("#Ids::Subject"))
                 .check(C::ring("#Ids::Subject", true)).check(C::value("Volume", 40.0)),
         ]);
     }
