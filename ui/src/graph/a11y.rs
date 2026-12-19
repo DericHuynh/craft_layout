@@ -214,7 +214,6 @@ impl Graph<'_> {
                 out[el].name = name;
                 out[el].label_message = message;
             }
-            for (lender, popup, expanded) in lenders {
             for (el, description) in descriptions {
                 let (Some(&el), Some(&source)) = (index.get(&el), index.get(&description)) else { continue };
                 if source == el { continue; }
@@ -224,6 +223,7 @@ impl Graph<'_> {
                     out[el].description = words;
                 }
             }
+            for (lender, popup, expanded) in lenders {
                 // Disabled controls have no focus but still own the disclosure.
                 let Some(i) = out.iter().position(|n| (n.focusable || n.disabled && n.role == Role::Button) && n.element != lender && self.path(n.element).contains(&lender)) else { continue };
                 let node = &mut out[i];
