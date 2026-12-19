@@ -95,6 +95,110 @@ pub enum CalendarView {
     Year,
 }
 
+/// The dates shown in the calendar's day grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalendarDuration {
+    /// A complete month.
+    #[default]
+    Month,
+    /// This many consecutive days. Zero is treated as one day.
+    Days(u8),
+    /// This many consecutive weeks. Zero is treated as one week.
+    Weeks(u8),
+}
+
+impl CalendarDuration {
+    fn days(self) -> i32 {
+        match self {
+            Self::Month => 0,
+            Self::Days(days) => i32::from(days.max(1)),
+            Self::Weeks(weeks) => 7 * i32::from(weeks.max(1)),
+        }
+    }
+
+    fn columns(self) -> i32 {
+        match self {
+            Self::Days(_) => self.days().min(7),
+            _ => 7,
+        }
+    }
+
+    fn starts_on_weekday(self) -> bool {
+        matches!(self, Self::Weeks(_)) || matches!(self, Self::Days(days) if days > 7)
+    }
+
+    fn align_start(self, at: Date, weekday: u8) -> Date {
+        if self.starts_on_weekday() { start_of_week(at, weekday) } else { at }
+    }
+}
+
+fn start_of_week(date: Date, weekday: u8) -> Date {
+    date.add_days(-i32::from((date.weekday() + 7 - weekday) % 7))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DayPage {
+    first: Date,
+    duration: CalendarDuration,
+}
+
+impl DayPage {
+    fn around(date: Date, duration: CalendarDuration, weekday: u8) -> Self {
+        let middle = match duration {
+            CalendarDuration::Month => 0,
+            CalendarDuration::Days(_) => (duration.days() - 1) / 2,
+            CalendarDuration::Weeks(_) => 7 * ((duration.days() / 7 - 1) / 2),
+        };
+        let first = duration.align_start(date, weekday).add_days(-middle);
+        Self { first: duration.align_start(first, weekday), duration }
+    }
+
+    fn last(self) -> Date { self.first.add_days(self.duration.days() - 1) }
+
+    fn reaches(self, date: Date, weekday: u8) -> Self {
+        if date >= self.first && date <= self.last() { return self; }
+        let first = if date < self.first {
+            let span = if self.duration.starts_on_weekday() { self.duration.days() - 7 } else { self.duration.days() - 1 };
+            date.add_days(-span)
+        } else { date };
+        let mut first = self.duration.align_start(first, weekday);
+        if date >= first.add_days(self.duration.days()) {
+            first = first.add_days(7);
+        }
+        Self { first, ..self }
+    }
+
+    fn shift(self, pages: i32) -> Self {
+        Self { first: self.first.add_days(self.duration.days() * pages), ..self }
+    }
+
+    fn grid(self) -> Vec<Vec<Date>> {
+        let columns = self.duration.columns();
+        (0..self.duration.days()).step_by(columns as usize).map(|offset| {
+            (offset..(offset + columns).min(self.duration.days())).map(|day| self.first.add_days(day)).collect()
+        }).collect()
+    }
+}
+
+fn day_range(page: DayPage, spoken: bool) -> crate::rx::Text {
+    use crate::intl::{DateStyle, date, date_part, number, region};
+    let (first, last) = (page.first, page.last());
+    let date_label = if first == last { date(first, DateStyle::Long) } else {
+        let region = region();
+        let tag = region.tag();
+        let compact_english = tag == "en" || tag == "en-US";
+        let separator = if spoken && compact_english { " to " } else { " – " };
+        if compact_english && first.year() == last.year() {
+            let month = |day| date_part(day, DatePart::Month { short: false });
+            let first = alloc::format!("{} {}", month(first), number(i64::from(first.day())));
+            if page.first.month() == last.month() {
+                alloc::format!("{first}{separator}{}, {}", number(i64::from(last.day())), date_part(last, DatePart::Year))
+            } else { alloc::format!("{first}{separator}{}", date(last, DateStyle::Long)) }
+        } else { alloc::format!("{}{separator}{}", date(first, DateStyle::Long), date(last, DateStyle::Long)) }
+    };
+    crate::strings::KitMessage::Formatted(date_label).into()
+}
+
 /// A month to pick days from.
 ///
 /// A month to pick days from, after the kit's `Calendar`, and a field that
@@ -129,6 +233,7 @@ pub struct Calendar<'b, V: DateValue> {
     month: Option<Date>,
     visible: Option<Binding<'b, Date>>,
     first_weekday: Option<u8>,
+    duration: super::Prop<'b, CalendarDuration>,
     today: Option<Date>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
@@ -143,10 +248,20 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), disabled: None, disabled_with: None, error: None, years: (1900, 2100), on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, today: None, name: None, id: None, style: StyleRefinement::default() }
+        Calendar { value: value.into_binding(), disabled: None, disabled_with: None, error: None, years: (1900, 2100), on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), today: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The day weeks start on (else the region's).
     pub fn first_day_of_week(mut self, day: crate::intl::Weekday) -> Self { self.first_weekday = Some(day as u8); self }
+    /// Show a month, a run of days, or a run of weeks.
+    pub fn visible_duration(mut self, duration: CalendarDuration) -> Self {
+        self.duration = super::Prop::Const(duration);
+        self
+    }
+    /// Change the duration while the calendar is mounted, keeping its focused date.
+    pub fn visible_duration_with(mut self, duration: impl Fn(&Ctx<'b>) -> CalendarDuration + 'b) -> Self {
+        self.duration = super::Prop::Rule(Box::new(duration));
+        self
+    }
     /// The day marked as today, and opened on with nothing picked (else
     /// the host's today).
     pub fn today(mut self, day: Date) -> Self { self.today = Some(day); self }
@@ -190,7 +305,7 @@ fn today() -> Date {
 
 #[crate::view]
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
-    let Calendar { value, disabled, disabled_with, error, years, on_select, on_month_change, view, month: opens, visible, first_weekday, today: today_is, name, id, style: _ } = calendar;
+    let Calendar { value, disabled, disabled_with, error, years, on_select, on_month_change, view, month: opens, visible, first_weekday, duration, today: today_is, name, id, style: _ } = calendar;
     let today = today_is.unwrap_or_else(today);
     let value: Bound<'b, V> = cx.place(value);
     let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
@@ -204,6 +319,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let showing: Bound<'b, Date> = cx.place(visible.unwrap_or_else(|| Binding::own(start.first_of_month())));
     let start = if cx[showing].first_of_month() == start.first_of_month() { start } else { cx[showing] };
     let month = cx.derive(move |cx| cx[showing].first_of_month());
+    let duration = cx.val(duration);
+    let first_weekday = first_weekday.unwrap_or_else(crate::intl::first_weekday);
     // Each change of it heard once, not the month it opens on.
     if let Some(f) = on_month_change {
         let mut was: Option<Date> = None;
@@ -214,39 +331,85 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     }
     // The day the keys move, the years' page.
     let cursor = cx.input(start);
+    let initial_duration = *duration.get(cx);
+    let short_page = cx.input(DayPage::around(start, initial_duration, first_weekday));
+    let monthly_day = move |cx: &Ctx<'b>| {
+        let month = cx[month];
+        month.add_days(i32::from(cx[cursor].day().min(Date::days_in_month(month.year(), month.month()))) - 1)
+    };
     let active_day = cx.derive(move |cx| {
-        let (at, month) = (cx[cursor], cx[month]);
-        month.add_days(i32::from(at.day().min(Date::days_in_month(month.year(), month.month()))) - 1)
+        if *duration.get(cx) == CalendarDuration::Month { monthly_day(cx) } else { cx[cursor] }
+    });
+    // A change in duration keeps the date, and realigns the new visible span.
+    let mut previous_duration = initial_duration;
+    cx.effect(move |cx| *duration.get(cx), move |cx, now| {
+        if now == previous_duration { return; }
+        let day = if previous_duration == CalendarDuration::Month { monthly_day(cx) } else { cx[cursor] };
+        previous_duration = now;
+        cx[cursor] = day;
+        cx[short_page] = DayPage::around(day, now, first_weekday);
+    });
+    // A month written by an external controller also moves a short view.
+    cx.effect(move |cx| cx[month], move |cx, now| {
+        let duration = *duration.get(cx);
+        if duration == CalendarDuration::Month || cx[cursor].first_of_month() == now { return; }
+        let day = monthly_day(cx);
+        cx[cursor] = day;
+        cx[short_page] = DayPage::around(day, duration, first_weekday);
     });
     let page = cx.input(year_page(start.year(), years));
-    let first_weekday = first_weekday.unwrap_or_else(crate::intl::first_weekday);
     let in_years = move |d: Date| d.year() >= years.0 && d.year() <= years.1;
+    let move_day = move |cx: &mut Ctx<'b>, day: Date| {
+        cx[cursor] = day;
+        if *duration.get(cx) != CalendarDuration::Month {
+            let next = cx[short_page].reaches(day, first_weekday);
+            if next != cx[short_page] { cx[short_page] = next; }
+        }
+        if day.first_of_month() != cx[month] { cx[showing] = day.first_of_month(); }
+    };
     let this = cx.this();
     let pick = crate::rx::callback_with(move |cx, day: Date| {
-        if disabled.holds(cx) || !in_years(day) { return; }
-        cx[cursor] = day;
-        if day.first_of_month() != cx[month] { cx[showing] = day.first_of_month(); }
-        if off(day) { return; }
-        cx[value].pick(day);
-        if cx[value].complete() && let Some(f) = on_select {
-            let now = cx[value].clone();
-            crate::rx::enter(cx, this, move |cx| f(cx, &now));
-        }
+        crate::rx::enter(cx, this, move |cx| {
+            if disabled.holds(cx) || !in_years(day) { return; }
+            move_day(cx, day);
+            if off(day) { return; }
+            cx[value].pick(day);
+            if cx[value].complete() && let Some(f) = on_select {
+                let now = cx[value].clone();
+                f(cx, &now);
+            }
+        });
     });
     let colors = crate::theme::colors();
-    let shown_weeks = cx.derive(move |cx| weeks(cx[month], first_weekday));
+    let shown_weeks = cx.derive(move |cx| {
+        if *duration.get(cx) == CalendarDuration::Month {
+            weeks(cx[month], first_weekday).into_iter().map(|week| week.to_vec()).collect()
+        } else { cx[short_page].grid() }
+    });
     // Focus follows the cursor in the grid, once it has focus.
     let grid_focused = cx.input(false);
     // Back and on: a month, a year, a page of years, within the years.
     let step = move |cx: &mut Ctx<'b>, forward: bool| {
         let sign = if forward { 1 } else { -1 };
         match cx[view] {
+            CalendarView::Day if *duration.get(cx) != CalendarDuration::Month => {
+                let window = cx[short_page].shift(sign);
+                let day = cx[cursor].add_days(window.duration.days() * sign);
+                cx[short_page] = window;
+                if in_years(day) { move_day(cx, day); }
+                else if in_years(window.first) { move_day(cx, window.first); }
+                else if in_years(window.last()) { move_day(cx, window.last()); }
+            }
             CalendarView::Day => { let to = cx[month].add_months(sign); if in_years(to) { cx[showing] = to; } }
             CalendarView::Month => { let to = cx[month].add_months(12 * sign); if in_years(to) { cx[showing] = to; } }
             CalendarView::Year => { let to = cx[page] + YEARS * sign; if to <= years.1 && to + YEARS - 1 >= years.0 { cx[page] = to; } }
         }
     };
     let can_step = move |cx: &Ctx<'b>, forward: bool| !disabled.holds(cx) && match cx[view] {
+        CalendarView::Day if *duration.get(cx) != CalendarDuration::Month => {
+            let page = cx[short_page].shift(if forward { 1 } else { -1 });
+            page.first.year() <= years.1 && page.last().year() >= years.0
+        }
         CalendarView::Day => in_years(cx[month].add_months(if forward { 1 } else { -1 })),
         CalendarView::Month => in_years(cx[month].add_months(if forward { 12 } else { -12 })),
         CalendarView::Year => if forward { cx[page] + YEARS <= years.1 } else { cx[page] > years.0 },
@@ -269,11 +432,14 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
             if next == CalendarView::Year { cx[page] = year_page(cx[month].year(), years); }
             cx[view] = next;
         })
-        .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(match cx[view] {
+        .child(crate::rx::text(move |cx| {
+            if cx[view] == CalendarView::Day && *duration.get(cx) != CalendarDuration::Month { return day_range(cx[short_page], false); }
+            crate::rx::Text::from(crate::strings::KitMessage::Formatted(match cx[view] {
             CalendarView::Day => crate::intl::date_part(cx[month], DatePart::MonthYear),
             CalendarView::Month => crate::intl::date_part(cx[month], DatePart::Year),
             CalendarView::Year => alloc::format!("{} – {}", cx[page], (cx[page] + YEARS - 1).min(years.1)),
-        }))));
+            }))
+        }));
     let header = crate::rx::row().items_center().justify_between().child(arrow(false)).child(heading).child(arrow(true));
     // The day view: weekday names over the weeks.
     let mut names = crate::rx::row().role(Role::Row);
@@ -287,12 +453,12 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     }
     // A row per week by position: its cells stay as the month turns, each
     // following the day it shows, so a focused cell keeps focus.
-    let days = crate::rx::for_each(move |cx| 0..cx[shown_weeks].len()).row(move |w| {
-        let week = w.cx[w.item];
+    let days = crate::rx::for_each(move |cx| cx[shown_weeks].iter().enumerate().map(|(i, row)| (i, row.len())).collect::<Vec<_>>()).row(move |w| {
+        let (week, columns) = w.cx[w.item];
         let mut row = crate::rx::row().role(Role::Row);
-        for d in 0..7 {
-            let at = w.cx.reader(move |cx| cx[shown_weeks].get(week).map(|w| w[d]));
-            let outside = w.cx.reader(move |cx| at(cx).is_none_or(|x| x.first_of_month() != cx[month]));
+        for d in 0..columns {
+            let at = w.cx.reader(move |cx| cx[shown_weeks].get(week).and_then(|w| w.get(d)).copied());
+            let outside = w.cx.reader(move |cx| *duration.get(cx) == CalendarDuration::Month && at(cx).is_none_or(|x| x.first_of_month() != cx[month]));
             let blocked = w.cx.reader(move |cx| disabled.holds(cx) || at(cx).is_none_or(|x| !in_years(x)));
             let unavailable = w.cx.reader(move |cx| at(cx).is_some_and(off));
             let picked = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].picked(x)));
@@ -335,31 +501,59 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         row.into()
     });
     let day_grid = crate::rx::column().role(Role::Grid)
-        .aria_label_with(move |cx| crate::strings::KitMessage::Formatted(crate::intl::date_part(cx[month], DatePart::MonthYear)))
+        .aria_label_with(move |cx| {
+            if *duration.get(cx) == CalendarDuration::Month {
+                crate::strings::KitMessage::Formatted(crate::intl::date_part(cx[month], DatePart::MonthYear)).into()
+            } else { day_range(cx[short_page], true) }
+        })
+        .aria_structure_with(move |cx| {
+            let duration = *duration.get(cx);
+            if duration == CalendarDuration::Month { return crate::a11y::Structure::default(); }
+            crate::a11y::Structure {
+                row_count: Some(cx[shown_weeks].len()),
+                col_count: Some(duration.columns() as usize),
+                ..Default::default()
+            }
+        })
         .on(crate::rx::Focus, move |cx, &on| cx[grid_focused] = on)
         .on(crate::rx::FocusWithin, move |cx, &on| cx[grid_focused] = on)
         .on(crate::rx::KeyDown, move |cx, event| {
             use crate::events::Key;
             if disabled.holds(cx) { return; }
             let at = cx[active_day];
+            let duration = *duration.get(cx);
+            let day_view = matches!(duration, CalendarDuration::Days(_));
+            let row = if day_view { duration.days() } else { 7 };
+            let week = start_of_week(at, first_weekday);
+            let first = if day_view { cx[short_page].first } else { week };
+            let last = if day_view { cx[short_page].last() } else { week.add_days(6) };
+            let page_key = |dir: i32| match duration {
+                CalendarDuration::Month => at.add_months(if event.modifiers.shift { dir * 12 } else { dir }),
+                CalendarDuration::Days(_) => at.add_days(dir * row),
+                CalendarDuration::Weeks(_) if event.modifiers.shift => at.add_months(dir),
+                CalendarDuration::Weeks(_) => at.add_days(dir * row),
+            };
             let to = match event.key {
                 Key::Left => at.add_days(-1),
                 Key::Right => at.add_days(1),
-                Key::Up => at.add_days(-7),
-                Key::Down => at.add_days(7),
-                Key::PageUp => at.add_months(if event.modifiers.shift { -12 } else { -1 }),
-                Key::PageDown => at.add_months(if event.modifiers.shift { 12 } else { 1 }),
-                Key::Home => at.add_days(-(((at.weekday() + 7 - first_weekday) % 7) as i32)),
-                Key::End => at.add_days(6 - ((at.weekday() + 7 - first_weekday) % 7) as i32),
+                Key::Up => at.add_days(-row),
+                Key::Down => at.add_days(row),
+                Key::PageUp => page_key(-1),
+                Key::PageDown => page_key(1),
+                Key::Home => first,
+                Key::End => last,
                 Key::Enter | Key::Space => { pick(cx.nested(), at); event.stop_propagation(); return; }
                 _ => return,
             };
             if !in_years(to) { return; }
-            cx[cursor] = to;
-            if to.first_of_month() != cx[month] { cx[showing] = to.first_of_month(); }
+            if day_view && matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown) {
+                cx[short_page] = cx[short_page].shift(if to < at { -1 } else { 1 });
+            }
+            move_day(cx, to);
             event.stop_propagation();
         })
-        .child(names).child(days);
+        .child(names.style_with(move |cx, s| if *duration.get(cx) == CalendarDuration::Month { s } else { s.hidden() }))
+        .child(days);
     // The month view: the year's months, three across.
     let mut months = crate::rx::column().gap_1();
     for r in 0..4u8 {

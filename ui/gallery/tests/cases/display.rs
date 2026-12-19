@@ -735,6 +735,114 @@ mod toast {
 mod table {
     use super::*;
 
+    fn enter_fruit_table(sample: &'static str) -> Vec<Step> {
+        vec![s(sample, "Show the fruit inventory"),
+            s("click:@Before the inventory", "Start before the table"),
+            s("key:Tab", "Tab to the inventory").check(C::focused("#Ids::Group"))]
+    }
+
+    #[test]
+    fn keyboard_focus_draws_a_ring_on_the_current_table_part() {
+        play(Story::Table, [
+            enter_fruit_table("click:Fruit inventory"),
+            vec![
+                see("Keyboard entry focuses the first row").check(C::active("Apple row"))
+                    .check(C::outline("@Apple row", true)).check(C::outline("@Apple", false)),
+                s("key:Right", "Enter the first cell").check(C::active("Apple"))
+                    .check(C::outline("@Apple", true)).check(C::outline("@Apple row", false)),
+                s("key:Up", "Move to its column heading").check(C::active("Fruit"))
+                    .check(C::outline("@Fruit", true)).check(C::outline("@Apple", false)),
+                s("click:@Apple", "Focus the body cell with the pointer").check(C::active("Apple"))
+                    .check(C::outline("@Apple", false)).check(C::outline("@Fruit", false)),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn removing_the_focused_row_keeps_the_column_at_the_same_position() {
+        play(Story::Table, vec![
+            s("click:Remove the focused row", "Show a table where Apricot can be removed"),
+            s("click:@Remove Apricot after a delay", "Schedule removal without clicking a cell"),
+            s("key:Tab", "Focus the first row").check(C::active("Apple row")),
+            s("key:Down", "Move to Apricot").check(C::active("Apricot row")),
+            s("key:Right", "Enter its first cell").check(C::active("Apricot")),
+            s("key:Right", "Move to the inventory cell").check(C::active("Two boxes")),
+            s("wait:2800", "Avocado replaces Apricot in its position").check(C::hides("@Apricot row"))
+                .check(C::focused("#Ids::Group")).check(C::active("Three boxes"))
+                .check(C::structure("Avocado row", "row 3")),
+        ]);
+    }
+
+    #[test]
+    fn table_typeahead_wraps_between_matching_rows() {
+        play(Story::Table, [
+            enter_fruit_table("click:Fruit inventory"),
+            vec![
+                see("Start on Apple").check(C::active("Apple row")),
+                s("key:a", "First repeated letter finds Apricot").check(C::active("Apricot row")),
+                s("key:a", "The same letter finds Avocado").check(C::active("Avocado row")),
+                s("key:a", "Wrap to Apple").check(C::active("Apple row")),
+                s("wait:1100", "Let the typeahead reset"),
+                s("key:a", "The next search still starts after Apple").check(C::active("Apricot row")),
+                s("key:v", "Extend the search to find Avocado").check(C::active("Avocado row")),
+                s("wait:1100", "Start a new search"),
+                s("key:a", "Wrap past the last matching row").check(C::active("Apple row")),
+                s("key:p", "The longer prefix still finds a row above the old focus").check(C::active("Apple row")),
+                s("key:p", "Only Apple matches app").check(C::active("Apple row")),
+                s("wait:1100", "Clear the search"),
+                s("key:z", "A missing match leaves focus alone").check(C::active("Apple row")),
+                s("wait:1100", "Clear the failed search"),
+                s("key:b", "A single match finds Banana").check(C::active("Banana row")),
+                s("key:b", "Find the same row when it is the only match").check(C::active("Banana row")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn table_typeahead_keeps_the_current_column_when_it_wraps() {
+        play(Story::Table, [
+            enter_fruit_table("click:Fruit inventory"),
+            vec![
+                s("key:Right", "Enter Apple's name cell").check(C::active("Apple")),
+                s("key:a", "Another matching name cell").check(C::active("Apricot")),
+                s("key:a", "Another matching name cell").check(C::active("Avocado")),
+                s("key:a", "Wrap to Apple's name cell").check(C::active("Apple")),
+                s("click:#Arg::CellFocus", "Use cell-only keyboard focus"),
+                s("click:@Before the inventory", "Start outside the table"),
+                s("key:Tab", "The first cell takes focus").check(C::active("Apple")),
+                s("key:Right", "Move to the inventory column").check(C::active("One box")),
+                s("key:a", "Search moves to Apricot without leaving the column").check(C::active("Two boxes")),
+                s("key:a", "Keep the inventory column on Avocado").check(C::active("Three boxes")),
+                s("key:a", "Wrap without leaving the inventory column").check(C::active("One box")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn a_tables_search_text_overrides_its_visible_cell_prefix() {
+        play(Story::Table, [
+            enter_fruit_table("click:Search by fruit name"),
+            vec![
+                see("Cells have a prefix absent from their search text")
+                    .check(C::shows("Fruit: Apricot")).check(C::active("Apple row")),
+                s("key:a", "Find Apricot even though its visible text starts with Fruit").check(C::active("Apricot row")),
+                s("key:v", "Continue the same search to find Avocado").check(C::active("Avocado row")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn escape_can_close_a_dialog_when_its_table_selection_cannot_be_cleared() {
+        play(Story::Table, vec![
+            s("click:Required selection in a dialog", "Show the dialog example"),
+            s("click:@Open the fruit chooser", "Open a dialog containing a required table selection")
+                .check(C::selected("Apple row")),
+            s("key:Tab", "Enter the table").check(C::focused("#Ids::Group")).check(C::active("Apple row")),
+            s("key:Escape", "Escape reaches and closes the dialog").check(C::hides("@Choose a fruit"))
+                .check(C::focused("@Open the fruit chooser")),
+        ]);
+    }
+
     /// Check every row
     #[test]
     fn check_every_row() {

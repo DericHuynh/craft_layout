@@ -7,7 +7,7 @@ rac/ListBox.test.js::ListBox > should render with custom classes	n/a	class names
 rac/ListBox.test.js::ListBox > should support DOM props	n/a	class names, DOM props and render functions
 rac/ListBox.test.js::ListBox > should support custom render function	n/a	class names, DOM props and render functions
 rac/ListBox.test.js::ListBox > should support custom render function as a link	n/a	class names, DOM props and render functions
-rac/ListBox.test.js::ListBox > should support aria-label on the listbox items	gap	untested: an option named by an explicit label rather than its text
+rac/ListBox.test.js::ListBox > should support aria-label on the listbox items	ported	gallery/tests/cases/inputs.rs::options_can_have_names_distinct_from_their_visible_text
 rac/ListBox.test.js::ListBox > should support the slot prop	n/a	slots and refs
 rac/ListBox.test.js::ListBox > should support refs	n/a	slots and refs
 rac/ListBox.test.js::ListBox > should support slots	n/a	slots and refs
@@ -18,7 +18,7 @@ rac/ListBox.test.js::ListBox > should update collection when descendants update	
 rac/ListBox.test.js::ListBox > should update collection when moving item to a different section	n/a	React collection rebuilding on data and render-function changes
 rac/ListBox.test.js::ListBox > should support dynamic collection with non-object entries	n/a	React collection rebuilding on data and render-function changes
 rac/ListBox.test.js::ListBox > should update collection if render function changes	n/a	React collection rebuilding on data and render-function changes
-rac/ListBox.test.js::ListBox > should support autoFocus	gap	untested: a listbox focused on mount (autoFocus) focuses its first or selected option
+rac/ListBox.test.js::ListBox > should support autoFocus	ported	gallery/tests/cases/inputs.rs::a_virtual_focus_listbox_takes_focus_on_mount_when_requested
 rac/ListBox.test.js::ListBox > should support hover	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
 rac/ListBox.test.js::ListBox > should show hover state on draggable options even when not selectable/actionable	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
 rac/ListBox.test.js::ListBox > should not show hover state when item is not interactive	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
@@ -63,11 +63,11 @@ rac/ListBox.test.js::ListBox > selection with falsy keys > keyboard > should des
 rac/ListBox.test.js::ListBox > selection with falsy keys > keyboard > should correctly handle starting selection at item 0 and extending to item 2	n/a	JS falsy-key (0) regression
 rac/ListBox.test.js::ListBox > selection with falsy keys > mouse > should deselect item 0 when clicking another item in replace selection mode	n/a	JS falsy-key (0) regression
 rac/ListBox.test.js::ListBox > selection with falsy keys > mouse > should correctly handle mouse selection starting at item 0 and extending to item 2	n/a	JS falsy-key (0) regression
-rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	untested: an option is selected on pointer down
-rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	untested: an option is selected on pointer down
-rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: an option to select on pointer up
+rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/inputs.rs::pointer_selection_respects_press_timing
+rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/inputs.rs::pointer_selection_respects_press_timing
+rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/inputs.rs::pointer_selection_respects_press_timing
 rac/ListBox.test.js::ListBox > shouldFocusOnHover > should focus options on hovering with shouldFocusOnHover	ported	tests/gkfix_menus.rs::hovering_a_row_moves_the_highlight
-rac/ListBox.test.js::ListBox > shouldFocusOnHover > should not focus options on hovering when shouldFocusOnHover is not true	gap	untested: hovering an option of a plain listbox does not move focus
+rac/ListBox.test.js::ListBox > shouldFocusOnHover > should not focus options on hovering when shouldFocusOnHover is not true	ported	gallery/tests/cases/inputs.rs::a_plain_listbox_does_not_move_focus_on_hover
 rac/ListBox.test.js::ListBox > async loading > should render the loading element when loading	ported	gallery/tests/cases/inputs.rs::pages_load_as_the_list_scrolls
 rac/ListBox.test.js::ListBox > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/ListBox.test.js::ListBox > async loading > should properly render the renderEmptyState if listbox is empty	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so

@@ -506,6 +506,19 @@ mod tree {
         ]);
     }
 
+    #[test]
+    fn leaving_a_folder_before_its_drag_timer_expires_keeps_it_closed() {
+        play(Story::Tree, vec![
+            s("click:#Arg::MoveInto", "Allow moving files into folders"),
+            s("drag-hold:README.md -> src", "Hold README.md over the closed folder briefly")
+                .check(C::expanded("src", false)),
+            s("hover:#Ids::Value", "Leave the folder while the button is still down"),
+            s("wait:900", "The pending activation does not open it")
+                .check(C::expanded("src", false)).check(C::hides("main.rs")),
+            s("release", "Release outside the tree").check(C::structure("README.md", "level 1")),
+        ]);
+    }
+
     /// RA Tree: should expand a row with hasChildItems even if it has no
     /// child rows; loading sentinels: should render the loading elements
     /// when loading.

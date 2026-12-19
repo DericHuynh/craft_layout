@@ -117,6 +117,11 @@ impl<'a, K: Ord + Clone> GridDelegate<'a, K> {
     pub fn first_row(&self) -> Option<K> { self.scan(0, true) }
     /// The last row that is a stop.
     pub fn last_row(&self) -> Option<K> { self.scan(self.rows.len().checked_sub(1)?, false) }
+    /// The row at or after a removed row's place, or the nearest row before it.
+    pub(crate) fn row_near(&self, place: usize) -> Option<K> {
+        let place = place.min(self.rows.len());
+        self.scan(place, true).or_else(|| self.scan(place.checked_sub(1)?, false))
+    }
 
     /// Focus on row `r`, in a cell of column `c` when there is one.
     fn at(&self, r: K, c: Option<usize>) -> GridKey<K> {
@@ -206,12 +211,25 @@ impl<K: Ord + Clone> Delegate<GridKey<K>> for GridDelegate<'_, K> {
     fn for_search(&self, search: &str, from: Option<&GridKey<K>>) -> Option<GridKey<K>> {
         let text = self.text?;
         let search = crate::intl::fold(search);
-        let mut at = match from.and_then(|k| k.row()) { Some(k) => self.next_row(k), None => self.first_row() };
+        let column = match from {
+            Some(GridKey::Cell(_, column)) => Some(*column),
+            _ if self.mode == FocusMode::Cell => Some(0),
+            _ => None,
+        };
+        let matches = |key: &K| crate::intl::fold(&text(key)).starts_with(&search);
+        let after = from.and_then(GridKey::row).and_then(|key| self.rows.place(key));
+        let mut at = if let Some(place) = after { self.scan(place + 1, true) } else { self.first_row() };
         while let Some(k) = at {
-            if crate::intl::fold(&text(&k)).starts_with(&search) {
-                return Some(if self.mode == FocusMode::Cell { GridKey::Cell(k, 0) } else { GridKey::Row(k) });
-            }
+            if matches(&k) { return Some(self.at(k, column)); }
             at = self.next_row(&k);
+        }
+        if let Some(place) = after {
+            let mut at = self.first_row();
+            while let Some(k) = at {
+                if self.rows.place(&k).is_none_or(|i| i > place) { break; }
+                if matches(&k) { return Some(self.at(k, column)); }
+                at = self.next_row(&k);
+            }
         }
         None
     }

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::rx::collection::dnd::{DropOperation, Flat};
-use crate::rx::drag::{DragAndDrop, DropItems, RootDrop, Wiring};
+use crate::rx::drag::{DragAndDrop, DragItem, DropItems, RootDrop, Wiring};
 use crate::rx::{At, Clipboard, Text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,6 +16,7 @@ pub struct DropZone<'b> {
     children: Vec<View<'b>>,
     disabled: Option<super::Prop<'b, bool>>,
     on_drop: Option<Box<dyn Fn(&mut Ui<'b>, &RootDrop<()>) + 'b>>,
+    drop_operation: Option<crate::rx::drag::DropOperationRule<'b>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -23,7 +24,7 @@ pub struct DropZone<'b> {
 impl<'b> DropZone<'b> {
     /// A drop zone named by its visible label.
     pub fn new(label: impl Into<Text>) -> Self {
-        Self { label: label.into(), name: None, children: Vec::new(), disabled: None, on_drop: None, id: None, style: StyleRefinement::default() }
+        Self { label: label.into(), name: None, children: Vec::new(), disabled: None, on_drop: None, drop_operation: None, id: None, style: StyleRefinement::default() }
     }
     /// Overrides the name announced by assistive technology.
     pub fn accessibility_label(mut self, name: impl Into<Text>) -> Self { self.name = Some(name.into()); self }
@@ -32,6 +33,11 @@ impl<'b> DropZone<'b> {
     /// Receives text or files. Pasting text supplies a copy operation.
     pub fn on_drop(mut self, f: impl Fn(&mut Ui<'b>, &RootDrop<()>) + 'b) -> Self {
         self.on_drop = Some(Box::new(f));
+        self
+    }
+    /// Chooses which operation the drop target accepts from a drag offer.
+    pub fn drop_operation(mut self, f: impl Fn(&Ctx<'b>, crate::rx::drag::DropOffer) -> DropOperation + 'b) -> Self {
+        self.drop_operation = Some(Box::new(f));
         self
     }
 }
@@ -43,7 +49,7 @@ impl Styled for DropZone<'_> {
 impl<'b> From<DropZone<'b>> for View<'b> {
     fn from(zone: DropZone<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let DropZone { label, name, children, disabled, on_drop, id, style } = zone;
+            let DropZone { label, name, children, disabled, on_drop, drop_operation, id, style } = zone;
             let disabled = cx.disabled_flag(disabled);
             let label_ref = cx.node_ref();
             let control = cx.node_ref();
@@ -52,6 +58,7 @@ impl<'b> From<DropZone<'b>> for View<'b> {
             let mut config = DragAndDrop::new().refuse_items().accept_text().accept_files();
             config.root_droppable = Some(Box::new(move |cx| !disabled.holds(cx)));
             config.root_name = Some(name.clone().unwrap_or_else(|| label.clone()));
+            config.drop_operation = drop_operation;
             if let Some(f) = handler { config = config.on_root_drop(move |cx, drop| f(cx, drop)); }
             let rtl = cx.flag(None);
             let zone = crate::rx::drag::zone(cx, config, Wiring {
@@ -87,16 +94,20 @@ impl<'b> From<DropZone<'b>> for View<'b> {
             if let Some(f) = handler {
                 button = button.clipboard(Clipboard::new().on_paste(move |cx, text| {
                     if text.is_empty() || disabled.holds(cx) { return; }
-                    let items = DropItems { texts: alloc::vec![String::from(text)], ..DropItems::default() };
+                    let items = DropItems {
+                        texts: alloc::vec![String::from(text)],
+                        data: alloc::vec![DragItem::text("text/plain", text)],
+                        ..DropItems::default()
+                    };
                     f(cx, &RootDrop { items, internal: false, operation: DropOperation::Copy });
                 }));
             }
             let mut panel = div().gap_2().p_4().border_1().border_dashed().rounded_md()
                 .when(State::peer(Peer::DropControl, State::FocusVisible), |style| style.outline(2.0, crate::theme::colors().ring))
-                .when(crate::condition::rule(move |cx| zone.root_targeted(cx)), |style| style.outline(2.0, crate::theme::colors().ring))
                 .child(div().role(Role::Text).node_ref(label_ref).child(label.element()));
             for child in children { panel = panel.child(child); }
-            let mut root = div()
+            let mut root = div().rounded_md()
+                .when(crate::condition::rule(move |cx| zone.root_targeted(cx)), |style| style.outline(2.0, crate::theme::colors().ring))
                 .on(crate::rx::FocusWithin, move |cx, &within| cx[focused] = within)
                 .on(crate::rx::Click, move |cx, _| {
                     if !cx[focused] && !disabled.holds(cx) && let Some(button) = cx[control] {

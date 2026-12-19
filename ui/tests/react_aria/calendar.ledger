@@ -1,18 +1,18 @@
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one day with the left/right arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the up/down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the page up/page down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the shift + page up/page down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date to the start/end of the visible range with the home/end keys	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one day with the left/right arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one week with the up/down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one week with the page up/page down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one month with the shift + page up/page down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date to the start/end of the week with the home/end keys	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one day with the left/right arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the up/down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the page up/page down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one month with the shift + page up/page down arrows	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date to the start/end of the visible range with the home/end keys	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one day with the left/right arrows	ported	gallery/tests/cases/inputs.rs::three_days_left_and_right
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the up/down arrows	ported	gallery/tests/cases/inputs.rs::three_days_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::three_days_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::three_days_shift_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date to the start/end of the visible range with the home/end keys	ported	gallery/tests/cases/inputs.rs::three_days_home_and_end
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one day with the left/right arrows	ported	gallery/tests/cases/inputs.rs::one_week_left_and_right
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one week with the up/down arrows	ported	gallery/tests/cases/inputs.rs::one_week_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one week with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::one_week_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one month with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::one_week_shift_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date to the start/end of the week with the home/end keys	ported	gallery/tests/cases/inputs.rs::one_week_home_and_end
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one day with the left/right arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_left_and_right
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the up/down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one month with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_shift_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date to the start/end of the visible range with the home/end keys	ported	gallery/tests/cases/inputs.rs::two_weeks_home_and_end
 calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > the $name should be formatted as $expected when there is only one month visible	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
 calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > should format the visible range for $name	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
 rac/Calendar.test.js::Calendar > should render with default classes	n/a	class names, DOM props, render functions and slots
@@ -44,9 +44,9 @@ rac/Calendar.test.js::Calendar > should not become focused just by setting the f
 rac/Calendar.test.js::Calendar > should support multiple selection	gap	missing: a calendar that picks several separate days
 rac/Calendar.test.js::Calendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
 rac/Calendar.test.js::Calendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
-rac/Calendar.test.js::Calendar > should support week view	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-rac/Calendar.test.js::Calendar > should support day view	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-rac/Calendar.test.js::Calendar > should handle changing the visible duration	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
+rac/Calendar.test.js::Calendar > should support week view	ported	gallery/tests/cases/inputs.rs::calendar_shows_one_week
+rac/Calendar.test.js::Calendar > should support day view	ported	gallery/tests/cases/inputs.rs::calendar_shows_two_days
+rac/Calendar.test.js::Calendar > should handle changing the visible duration	ported	gallery/tests/cases/inputs.rs::changing_duration_keeps_the_current_date
 rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHeading with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
 rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
 rac/Calendar.test.js::Calendar > supports minValue and maxValue	gap	missing: day-granular minimum and maximum dates (craft_ui bounds by whole years); untested: the previous/next buttons disabled at the bounds
@@ -83,6 +83,6 @@ rac/RangeCalendar.test.tsx::RangeCalendar > should support invalid state	ported	
 rac/RangeCalendar.test.tsx::RangeCalendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
 rac/RangeCalendar.test.tsx::RangeCalendar > should keep the anchor date when selecting a month from a popover picker	ported	gallery/tests/cases/inputs.rs::changing_months_while_selecting_keeps_the_range_start
 rac/RangeCalendar.test.tsx::RangeCalendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
-rac/RangeCalendar.test.tsx::RangeCalendar > should support week view	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
-rac/RangeCalendar.test.tsx::RangeCalendar > should support day view	gap	missing: calendars that show a visible duration other than one month (days or weeks), keys bounded to it
+rac/RangeCalendar.test.tsx::RangeCalendar > should support week view	ported	gallery/tests/cases/inputs.rs::range_calendar_shows_one_week
+rac/RangeCalendar.test.tsx::RangeCalendar > should support day view	ported	gallery/tests/cases/inputs.rs::range_calendar_shows_two_days
 rac/RangeCalendar.test.tsx::RangeCalendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone

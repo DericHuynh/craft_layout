@@ -241,6 +241,8 @@ pub struct Table<'b, K: 'static, V: 'static> {
     escape: Option<Escape>,
     rtl: bool,
     typeahead: bool,
+    search_text: Option<CellText<'b, K, V>>,
+    row_label: Option<CellText<'b, K, V>>,
     page: Option<usize>,
     mac: Option<bool>,
     empty: Option<Text>,
@@ -267,7 +269,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
         Table {
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
             on_activate: None, on_row_click: None, checked: None, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
-            focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, page: None, mac: None,
+            focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, search_text: None, row_label: None, page: None, mac: None,
             empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, style: StyleRefinement::default(),
         }
     }
@@ -344,6 +346,16 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// A mouse press selects as the button comes up, not as it goes down
     /// (React Aria's `shouldSelectOnPressUp`).
     pub fn select_on_press_up(mut self) -> Self { self.press_up = true; self }
+    /// Supplies typeahead text for each row independently of its visible cells.
+    pub fn search_text<L: Into<Text>>(mut self, text: impl Fn(&Ctx<'b>, &V) -> L + 'b) -> Self {
+        self.search_text = Some(Box::new(move |cx, rows, key| cx.get(rows, key).map_or_else(Text::default, |v| text(cx, v).into())));
+        self
+    }
+    /// Gives each row an accessible name, independent of the names of its cells.
+    pub fn row_label<L: Into<Text>>(mut self, label: impl Fn(&Ctx<'b>, &V) -> L + 'b) -> Self {
+        self.row_label = Some(Box::new(move |cx, rows, key| cx.get(rows, key).map_or_else(Text::default, |v| label(cx, v).into())));
+        self
+    }
     /// Typing letters does not search.
     pub fn no_typeahead(mut self) -> Self { self.typeahead = false; self }
     /// Page Up and Down move `rows` rows; by default a page of the view.
@@ -416,6 +428,7 @@ struct Shared<'b, K: 'static, V: 'static> {
     collection: Keyed<'b, K, V>,
     rows: RowsOf<'b, K>,
     texts: &'b [Option<CellText<'b, K, V>>],
+    row_label: Option<&'b CellText<'b, K, V>>,
     views: &'b [Option<CellView<'b, K, V>>],
     widths: crate::rx::Input<'b, Vec<f32>>,
     aligns: &'b [Align],
@@ -458,9 +471,20 @@ fn check_box<'c>() -> crate::rx::Element<'c> {
         .on(crate::rx::Click, |_, event| event.stop_propagation())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FocusGroup { Table }
+impl crate::name::Names<crate::name::kind::Group> for FocusGroup {}
+
+fn active_outline(el: crate::rx::Element<'_>) -> crate::rx::Element<'_> {
+    let ring = crate::theme::colors().ring;
+    el.when(State::group(FocusGroup::Table, State::FocusVisible) & State::ActiveDescendant, move |s| {
+        s.outline(2.0, ring).outline_offset(-2.0)
+    })
+}
+
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, style: _ } = table;
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, on_row_click, checked, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, style: _ } = table;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -502,6 +526,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     };
     let sorters: &'b [Option<Sorter<'b, K, V>>] = cx.alloc(sorters);
     let texts: &'b [Option<CellText<'b, K, V>>] = cx.alloc(texts);
+    let row_label = row_label.map(|f| &*cx.alloc(f));
     let views: &'b [Option<CellView<'b, K, V>>] = cx.alloc(views);
     let aligns: &'b [Align] = cx.alloc(aligns);
     let grows: &'b [f32] = cx.alloc(grows);
@@ -652,7 +677,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         crate::rx::drag::zone(cx, cfg, w)
     });
     let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
@@ -673,7 +698,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         let can_sort = sorters[i].is_some();
         let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
         let me = GridKey::Column(i);
-        let mut cell = cell_box(i, widths, aligns, grows).role(Role::ColumnHeader).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
+        let mut cell = active_outline(cell_box(i, widths, aligns, grows).role(Role::ColumnHeader)).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
             .aria_active_descendant(move |cx| focus.is(cx, &Some(me.clone())))
             .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
         if can_sort {
@@ -736,15 +761,59 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             (handle.visible(cx).end + 10 >= handle.len(cx) && !loading.is_some_and(|f| f(cx)), len)
         }, move |cx, (go, _)| if go { more(cx); });
     }
-    // The text typing finds a row by: its first text column's.
-    let first_text = texts.iter().position(Option::is_some);
+    // Track the focused row's old place without retaining the whole order.
+    let old_place = cx.alloc(RefCell::new(None::<(K, usize)>));
+    cx.effect(move |cx| {
+        rows.follow(cx);
+        cx[cursor_key].clone().map(|key| {
+            let place = rows.place(cx, &key);
+            (key, place)
+        })
+    }, move |cx, cursor| {
+        let Some((key, place)) = cursor else { old_place.replace(None); return };
+        if let Some(place) = place { old_place.replace(Some((key, place))); return; }
+        let Some((was, place)) = old_place.take() else { return };
+        if was != key { return; }
+        let near = {
+            let current = RowsNow { rows, cx };
+            GridDelegate::new(&current, columns_n).disabled(&|k| off(cx, k), disabled_behavior).row_near(place)
+        };
+        if let Some(k) = near {
+            if cx[header].is_none() { handle.scroll_to(cx, &k, crate::rx::Align::Nearest); }
+            cx[cursor_key] = Some(k);
+        } else {
+            cx[cursor_key] = None;
+            cx[column] = None;
+        }
+    });
+    let search_text = search_text.map(|f| &*cx.alloc(f)).or_else(|| texts.iter().find_map(Option::as_ref));
     let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 && !loading.is_some_and(|f| f(cx)) };
 
-    let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden().node_ref(root_ref)
+    let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden().node_ref(root_ref).group(FocusGroup::Table)
         // The cells' controls are reached by the keys below, not by Tab's
         // own order: Tab leaves the table.
         .state(State::ArrowsOnly, |_| true)
         .aria_structure_with(move |cx| { rows.follow(cx); Structure { row_count: Some(rows.len(cx) + 1), col_count: Some(columns_n + lead), ..Structure::default() } })
+        .on(crate::rx::Focus, move |cx, &on| {
+            if !on || !crate::events::focus_is_visible() || focus_of(cx).is_some() { return; }
+            let target = {
+                let current = RowsNow { rows, cx };
+                let off_now = |k: &K| off(cx, k);
+                let delegate = GridDelegate::new(&current, columns_n).mode(focus_mode).disabled(&off_now, disabled_behavior);
+                let chosen = match read(cx) {
+                    Picked::Keys(keys) => keys.into_iter().filter(|key| !off(cx, key))
+                        .filter_map(|key| current.place(&key).map(|place| (key, place)))
+                        .min_by_key(|(_, place)| *place).map(|(key, _)| key),
+                    Picked::All => None,
+                };
+                chosen.map(|k| if focus_mode == FocusMode::Cell && columns_n > 0 { GridKey::Cell(k, 0) } else { GridKey::Row(k) })
+                    .or_else(|| collection::Delegate::first(&delegate))
+            };
+            if let Some(target) = target {
+                if let Some(k) = target.row() { handle.scroll_to(cx, k, crate::rx::Align::Nearest); }
+                set_focus(cx, target);
+            }
+        })
         .on(crate::rx::KeyDown, move |cx, event| {
             // A drag's keys first, and Enter starting one.
             if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
@@ -808,7 +877,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 rows.follow(c);
                 let now_rows = RowsNow { rows, cx: c };
                 let off_now = |k: &K| off(c, k);
-                let words = |k: &K| match first_text { Some(i) => texts[i].as_ref().map(|f| f(c, collection, k).words()).unwrap_or_default(), None => alloc::string::String::new() };
+                let words = |k: &K| search_text.map(|f| f(c, collection, k).words()).unwrap_or_default();
                 let extents;
                 let paging = match page {
                     Some(n) => Paging::Rows(n),
@@ -863,7 +932,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 /// A body row, for its key.
 #[crate::view]
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) {
-    let Shared { collection, rows, texts, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
+    let Shared { collection, rows, texts, row_label, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off };
@@ -878,7 +947,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     let row_focused = move |cx: &Ctx<'c>| focus.is(cx, &Some(me.clone()));
     let kk = k.clone();
     let (sel, cur, o) = (is_selected.clone(), is_cursor.clone(), is_off.clone());
-    let mut line = crate::rx::row().role(Role::Row).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border)
+    let mut line = active_outline(crate::rx::row().role(Role::Row)).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border)
         .state(State::Selected, is_selected.clone())
         .state(State::Disabled, is_off.clone())
         // Focus stays on the table; the focused row (or cell) is announced.
@@ -891,6 +960,10 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             if sel(cx) || cur(cx) { s.bg(colors.accent) } else { s }
         })
         .on(crate::rx::Click, { let k = k.clone(); move |cx, event| { let (g, m) = (GridKey::Row(k.clone()), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, g, m, false)); } });
+    if let Some(label) = row_label {
+        let key = k.clone();
+        line = line.aria_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
+    }
     let me = cx.node_ref();
     line = line.node_ref(me);
     if on_down {
@@ -917,7 +990,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     for i in 0..texts.len() {
         let me = GridKey::Cell(k.clone(), i);
         let cell_ref = cx.node_ref();
-        let mut cell = cell_box(i, widths, aligns, grows).role(Role::Cell).text_sm().node_ref(cell_ref)
+        let mut cell = active_outline(cell_box(i, widths, aligns, grows).role(Role::Cell)).text_sm().node_ref(cell_ref)
             .aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() })
             .aria_active_descendant({ let me = me.clone(); move |cx| focus.is(cx, &Some(me.clone())) })
             .on(crate::rx::Click, { let me = me.clone(); move |cx, event| {

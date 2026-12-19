@@ -31,6 +31,8 @@ pub enum Input<'a> {
     ShiftClick(Target<'a>),
     /// The pointer resting on the element at a target.
     Hover(Target<'a>),
+    /// The pointer moves to a target with the given modifiers held.
+    HoverWithModifiers(Target<'a>, Modifiers),
     /// A key, with modifiers held.
     Press(Key, Modifiers),
     /// Text typed into the focused element.
@@ -164,6 +166,8 @@ pub enum Input<'a> {
     },
     /// The press held lifts where the pointer is.
     Release,
+    /// The pointer press lifts with the given modifiers held.
+    ReleaseWithModifiers(Modifiers),
     /// The mouse's main button going down on the element at a target, and
     /// held until a [`Release`](Input::Release) (moves meanwhile with
     /// `hover:`).
@@ -327,6 +331,11 @@ impl<'a> Input<'a> {
             "right-click" => Input::RightClick(target(rest)),
             "shift-click" => Input::ShiftClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
+            "hover-with" => {
+                let (at, keys) = rest.rsplit_once(':').ok_or("hover-with:TARGET:MODIFIERS")?;
+                Input::HoverWithModifiers(target(at), modifiers(Some(keys))?)
+            }
+            "release-with" => Input::ReleaseWithModifiers(modifiers(Some(rest))?),
             "type" => Input::Type(Cow::Borrowed(rest)),
             "key" | "key-repeat" | "key-composing" => {
                 let (key, modifiers) = key(rest).ok_or_else(|| format!("unknown key {rest:?}"))?;
@@ -527,6 +536,11 @@ impl fmt::Display for Input<'_> {
                 f.write_str("hover:")?;
                 target(f, at)
             }
+            Input::HoverWithModifiers(at, keys) => {
+                f.write_str("hover-with:")?;
+                target(f, at)?;
+                write_modifiers(f, keys)
+            }
             Input::Contact(w, h) => write!(f, "contact:{w},{h}"),
             Input::TouchMove(at) => { f.write_str("touch-move:")?; target(f, at) }
             Input::Press(key, modifiers) | Input::Repeat(key, modifiers) | Input::Composing(key, modifiers) => {
@@ -588,6 +602,7 @@ impl fmt::Display for Input<'_> {
                 edge_name(f, *edge)
             }
             Input::Release => f.write_str("release"),
+            Input::ReleaseWithModifiers(keys) => { f.write_str("release-with")?; write_modifiers(f, keys) }
             Input::Hold(at) => { f.write_str("press:")?; target(f, at) }
             Input::TouchHold(at) => { f.write_str("touch-hold:")?; target(f, at) }
             Input::LiftNear(at) => { f.write_str("lift-near:")?; target(f, at) }

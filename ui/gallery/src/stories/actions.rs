@@ -440,44 +440,99 @@ pub(super) const DROP_ZONE: Spec = Spec {
 };
 
 fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    use craft_ui::rx::collection::{DropOperation, Mode};
+    use craft_ui::rx::collection::{DropOperation, Mode, Operations};
     let (disabled, named) = (cx.input(false), cx.input(false));
+    let drag_enabled = cx.input(true);
+    let copy_only = cx.input(false);
+    let preferred = cx.input(0u8);
+    let formats = cx.input(0u8);
+    let remove_target = cx.input(false);
+    let removed = cx.input(false);
     let received = cx.input(None::<String>);
     let operation = cx.input(None::<DropOperation>);
     let ended = cx.input(None::<DropOperation>);
+    let starts = cx.input(0u32);
     let canvas = rx::column().items_start().gap_3()
-        .child(Listbox::labeled(|_, _: &u8| M::DropNote).label(M::DropSource).items([0]).mode(Mode::None)
-            .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true).on_drag_end(move |cx, event| cx[ended] = Some(event.operation))))
-        .child(dynamic(move |cx| cx[named], move |_, named| {
+        .child(dynamic(move |cx| (cx[copy_only], cx[formats]), move |_, (copy, format)| {
+            let mut drag = rx::drag::DragAndDrop::new().draggable(move |cx, _| cx[drag_enabled])
+                .allowed_operations(if copy { Operations::COPY } else { Operations::ALL })
+                .on_drag_start(move |cx, _| {
+                    cx[starts] += 1;
+                    if cx[remove_target] && !cx[removed] {
+                        cx.task(craft_ui::tasks::sleep(1400.0), move |cx, ()| cx[removed] = true);
+                    }
+                })
+                .on_drag_end(move |cx, event| cx[ended] = Some(event.operation));
+            if format != 0 {
+                drag = drag.drag_items(move |_, _| {
+                    let item = |custom, plain| {
+                        let item = rx::drag::DragItem::text("test", custom);
+                        if format >= 3 { item.with_text("text/plain", plain) } else { item }
+                    };
+                    if format % 2 == 0 { alloc::vec![item("first custom", "first text"), item("second custom", "second text")] }
+                    else { alloc::vec![item("only custom", "only text")] }
+                });
+            }
+            Listbox::labeled(|_, _: &u8| M::DropNote).label(M::DropSource).items([0]).mode(Mode::None)
+                .drag_and_drop(drag).into()
+        }))
+        .child(rx::show(move |cx| !cx[removed]).then(move |_| dynamic(move |cx| cx[named], move |_, named| {
             let zone = DropZone::new(M::DropNotesHere).id(Ids::DropTarget).disabled(move |cx| cx[disabled])
+                .drop_operation(move |cx, offer| match cx[preferred] {
+                    1 => DropOperation::Copy,
+                    2 => DropOperation::Move,
+                    3 => DropOperation::Cancel,
+                    4 if offer.has_text && offer.operations == Operations::COPY => DropOperation::Copy,
+                    4 => DropOperation::Cancel,
+                    _ => offer.operations.first(),
+                })
                 .child(Button::new(M::DropUseSample).outline().on_click(move |cx| cx[received] = Some(craft_ui::strings::text(&M::DropNote))))
                 .on_drop(move |cx, drop| {
-                    let data = if drop.items.texts.is_empty() { &drop.items.files } else { &drop.items.texts };
-                    cx[received] = Some(data.join(", "));
+                    let received_text = if cx[formats] != 0 && !drop.items.data.is_empty() {
+                        drop.items.data.iter().map(|item| item.formats()
+                            .map(|(format, value)| format!("{format}={value}")).collect::<Vec<_>>().join(", "))
+                            .collect::<Vec<_>>().join("; ")
+                    } else if drop.items.texts.is_empty() { drop.items.files.join(", ") }
+                    else { drop.items.texts.join(", ") };
+                    cx[received] = Some(received_text);
                     cx[operation] = Some(drop.operation);
                 });
             let zone = if named { zone.accessibility_label(M::DropImport) } else { zone };
             zone.into()
-        }))
+        })))
+        .child(rx::show(move |cx| cx[remove_target]).then(move |_| DropZone::new(M::DropBackupTarget)
+            .on_drop(move |cx, drop| {
+                cx[received] = Some(drop.items.texts.join(", "));
+                cx[operation] = Some(drop.operation);
+            }).into()))
         .child(Button::new(M::ClipboardOther).outline())
         .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].as_ref().map(|value| rx::Text::data(value.clone())).unwrap_or_else(|| M::DropNothing.into()))))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| match cx[operation] {
             Some(DropOperation::Copy) => M::DropCopied,
             Some(DropOperation::Move) => M::DropMoved,
+            Some(DropOperation::Link) => M::DropLinked,
             _ => M::DropNothing,
         })))
         .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| match cx[ended] {
             Some(DropOperation::Move) => M::DropMoved,
+            Some(DropOperation::Copy) => M::DropCopied,
+            Some(DropOperation::Link) => M::DropLinked,
             Some(DropOperation::Cancel) => M::DropCanceled,
             _ => M::DropNothing,
         })))
+        .child(rx::div().id(Ids::Group).child(rx::text(move |cx| rx::Text::data(format!("{}", cx[starts])))))
         .into();
     let code = cx.derive(move |cx| {
         let named = if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" };
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
         format!("DropZone::new(\"Drop notes here\"){named}{disabled}\n    .on_drop(|cx, event| cx[received] = event.items.texts.join(\", \"))")
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), bool_arg(named, Arg::Label)] }
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(disabled, Arg::Disabled), bool_arg(named, Arg::Label), bool_arg(drag_enabled, Arg::Drag),
+        bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[M::DropDefaultOperation, M::DropCopyOperation, M::DropMoveOperation, M::DropRefuseOperation, M::DropCopyOnlyOffer]),
+        choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]),
+        bool_arg(remove_target, Arg::Removable),
+    ] }
 }
 
 pub(super) const TOGGLE: Spec = Spec {

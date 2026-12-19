@@ -47,7 +47,7 @@ rac/Table.test.js::Table > should prevent Esc from clearing selection if escapeK
 rac/Table.test.js::Table > should support range selection with shift+click on row checkboxes	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
 rac/Table.test.js::Table > should support range selection with shift+space on row checkboxes	ported	gallery/tests/cases/display.rs::shift_space_checks_a_run
 rac/Table.test.js::Table > should extend checkbox selection when selectedKeys is controlled	n/a	React controlled selection
-rac/Table.test.js::Table > should let Escape close a parent dialog when the selection cannot be emptied	gap	untested: Escape in a table whose selection cannot be emptied closes the dialog around it
+rac/Table.test.js::Table > should let Escape close a parent dialog when the selection cannot be emptied	ported	gallery/tests/cases/display.rs::escape_can_close_a_dialog_when_its_table_selection_cannot_be_cleared
 rac/Table.test.js::Table > should not render checkboxes for selection with selectionBehavior=replace	gap	untested in a story: Table's multiple selection runs on the core's SelectionLogic (Table::behavior, tests/collection_core.rs)
 rac/Table.test.js::Table > should support dynamic collections	n/a	React dynamic collections and falsy keys
 rac/Table.test.js::Table > should support rows with a falsy key	n/a	React dynamic collections and falsy keys
@@ -60,7 +60,7 @@ rac/Table.test.js::Table > should support hover	n/a	hover render-state data attr
 rac/Table.test.js::Table > should show hover state on draggable rows even when not selectable/actionable	n/a	hover render-state data attributes
 rac/Table.test.js::Table > should not show hover state when item is not interactive	n/a	hover render-state data attributes
 rac/Table.test.js::Table > should support hover events on the TableHeader	n/a	hover render-state data attributes
-rac/Table.test.js::Table > should support focus ring	gap	untested: the keyboard-focused row shows a focus ring, a pointer-focused one does not
+rac/Table.test.js::Table > should support focus ring	ported	gallery/tests/cases/display.rs::keyboard_focus_draws_a_ring_on_the_current_table_part
 rac/Table.test.js::Table > should support press state	n/a	press render-state data attributes
 rac/Table.test.js::Table > should not show press state when not interactive	n/a	press render-state data attributes
 rac/Table.test.js::Table > should support row actions	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
@@ -69,7 +69,7 @@ rac/Table.test.js::Table > should support isDisabled prop on rows	ported	gallery
 rac/Table.test.js::Table > should support onAction on items	ported	tests/kit.rs::a_click_selects_a_row_arrows_move_it_and_enter_activates
 rac/Table.test.js::Table > should support sorting	ported	gallery/tests/cases/display.rs::a_heading_says_how_it_sorts
 rac/Table.test.js::Table > should support empty state	ported	gallery/tests/cases/display.rs::an_empty_table_says_so
-rac/Table.test.js::Table > supports removing rows	gap	untested: removing the focused row moves focus to a neighbouring row
+rac/Table.test.js::Table > supports removing rows	ported	gallery/tests/cases/display.rs::removing_the_focused_row_keeps_the_column_at_the_same_position
 rac/Table.test.js::Table > does not hang restoring focus when no focusable row remains	n/a	hang regression
 rac/Table.test.js::Table > should support refs	n/a	refs and render props
 rac/Table.test.js::Table > should support row render function and not call it with state	n/a	refs and render props
@@ -77,9 +77,9 @@ rac/Table.test.js::Table > should support cell render props	n/a	refs and render 
 rac/Table.test.js::Table > should support column index in render props	n/a	refs and render props
 rac/Table.test.js::Table > should support colspan with cell index	gap	missing: cells that span columns expose aria-colspan and aria-colindex
 rac/Table.test.js::Table > should support columnHeader typeahead	ported	gallery/tests/cases/display.rs::typing_finds_a_row
-rac/Table.test.js::Table > should support textValue overriding typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
-rac/Table.test.js::Table > should cycle through matching rows on repeated character typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
-rac/Table.test.js::Table > should preserve cell focus when cycling and wrapping via repeated character typeahead	gap	missing: typeahead in a table (by the first column or a text value; repeated letters cycle; cell focus kept)
+rac/Table.test.js::Table > should support textValue overriding typeahead	ported	gallery/tests/cases/display.rs::a_tables_search_text_overrides_its_visible_cell_prefix
+rac/Table.test.js::Table > should cycle through matching rows on repeated character typeahead	ported	gallery/tests/cases/display.rs::table_typeahead_wraps_between_matching_rows
+rac/Table.test.js::Table > should preserve cell focus when cycling and wrapping via repeated character typeahead	ported	gallery/tests/cases/display.rs::table_typeahead_keeps_the_current_column_when_it_wraps
 rac/Table.test.js::Table > should support updating columns	n/a	React column and row updates, DOM scroll event
 rac/Table.test.js::Table > should support updating and reordering a row at the same time	n/a	React column and row updates, DOM scroll event
 rac/Table.test.js::Table > should support onScroll	n/a	React column and row updates, DOM scroll event

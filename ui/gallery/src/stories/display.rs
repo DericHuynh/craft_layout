@@ -394,9 +394,11 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let controls = cx.input(0u8);
     let keep = cx.input(false);
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release]);
+    let sample = cx.input(0u8);
+    let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release], cx[sample]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(dynamic(args, move |_, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release)| {
+        .child(dynamic(args, move |cx, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release, sample)| {
+            if sample != 0 { return table_keyboard_sample(cx, sample, cells); }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
             table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
                 .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
@@ -430,14 +432,21 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             }
             rx::div().h(px(if wrap { 320.0 } else { 220.0 })).w_full().child(table).into()
         }))
-        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
-        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[focused].and_then(|k| PLANS.iter().find(|p| p.id == k)) {
+        .child(rx::div().id(Ids::Subject).text_sm().style_with(move |cx, s| if cx[sample] == 0 { s } else { s.hidden() }).child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
+        .child(rx::div().id(Ids::Value).text_sm().style_with(move |cx, s| if cx[sample] == 0 { s } else { s.hidden() }).child(rx::text(move |cx| match cx[focused].and_then(|k| PLANS.iter().find(|p| p.id == k)) {
             Some(p) => M::OnRow(String::from(p.name)),
             None => M::OnNoRow,
         })))
 
         .into();
     let code = cx.derive(move |cx| {
+        if cx[sample] != 0 {
+            let mut code = String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| format!(\"{} row\", fruit.name))\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))");
+            if cx[sample] == 2 { code += "\n    .search_text(|_, fruit| fruit.name)"; }
+            if cx[sample] == 4 { code += "\n    .selection(chosen).disallow_empty()"; }
+            if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
+            return code;
+        }
         let mut code = format!(
             "Table::new({}).empty(\"No plans yet\").sort(sort)\n    .column(|c| c.text(\"Plan\", |_, p| p.name).sort_by_key(|p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End).sort_by_key(|p| p.price))",
             if cx[empty] { "none" } else if cx[search].is_empty() { "plans" } else { "searched" },
@@ -460,10 +469,79 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
+        (Arg::Sample, TabBar::new(sample).pill().wrap().id(Arg::Sample)
+            .tab(0, TableSample::Plans).tab(1, TableSample::Fruit).tab(2, TableSample::SearchNames)
+            .tab(3, TableSample::RemoveRow).tab(4, TableSample::RequiredSelection).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
     ] }
+}
+
+#[messages]
+enum TableSample {
+    #[text("Plans")] Plans,
+    #[text("Fruit inventory")] Fruit,
+    #[text("Search by fruit name")] SearchNames,
+    #[text("Remove the focused row")] RemoveRow,
+    #[text("Required selection in a dialog")] RequiredSelection,
+    #[text("Before the inventory")] Before,
+    #[text("Fruit")] FruitColumn,
+    #[text("Inventory")] InventoryColumn,
+    #[text("Choose a fruit")] ChooseFruit,
+    #[text("Open the fruit chooser")] OpenChooser,
+    #[text("Remove Apricot after a delay")] ScheduleRemoval,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Fruit {
+    name: &'static str,
+    inventory: &'static str,
+}
+
+const FRUIT: [Fruit; 4] = [
+    Fruit { name: "Apple", inventory: "One box" }, Fruit { name: "Apricot", inventory: "Two boxes" },
+    Fruit { name: "Avocado", inventory: "Three boxes" }, Fruit { name: "Banana", inventory: "Four boxes" },
+];
+
+fn stock_fruit<'b>(cx: &mut rx::Ui<'b>, fruit: rx::Keyed<'b, u32, Fruit>) {
+    for (idx, item) in FRUIT.into_iter().enumerate() { cx.insert(fruit, idx as u32 + 1, item); }
+}
+
+fn fruit_table<'b>(inventory: impl rx::Shown<'b, u32, Fruit> + 'b, numbered: bool, cell_focus: bool) -> Table<'b, u32, Fruit> {
+    use craft_ui::rx::collection::FocusMode;
+    let table = Table::new(inventory).label(TableSample::Fruit).id(Ids::Group)
+        .row_label(|_, item| Text::data(format!("{} row", item.name)))
+        .column(move |c| c.text(TableSample::FruitColumn, move |_, item: &Fruit| {
+            if numbered { Text::data(format!("Fruit: {}", item.name)) } else { Text::data(item.name) }
+        }).width(px(140.0)).sort_by_key(|item| item.name))
+        .column(|c| c.text(TableSample::InventoryColumn, |_, item: &Fruit| Text::data(item.inventory)).width(px(120.0)));
+    let table = if cell_focus { table.focus_mode(FocusMode::Cell) } else { table };
+    if numbered { table.search_text(|_, item| Text::data(item.name)) } else { table }
+}
+
+fn table_keyboard_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8, cell_focus: bool) -> rx::View<'b> {
+    if sample == 4 {
+        let opened = cx.input(false);
+        return rx::column().items_start()
+            .child(Button::new(TableSample::OpenChooser).on_click(move |cx| cx[opened] = true))
+            .child(Dialog::new(opened).title(TableSample::ChooseFruit).content(move |cx| {
+                let fruit = cx.keyed::<u32, Fruit>();
+                stock_fruit(cx, fruit);
+                let chosen = cx.input(Some(1u32));
+                rx::column().gap_2().child(Button::new(TableSample::Before))
+                    .child(rx::div().w_full().h(px(220.0)).child(fruit_table(fruit, false, cell_focus).selection(chosen).disallow_empty())).into()
+            })).into();
+    }
+    let fruit = cx.keyed::<u32, Fruit>();
+    stock_fruit(cx, fruit);
+    let before = if sample == 3 {
+        Button::new(TableSample::ScheduleRemoval).on_click(move |cx| {
+            cx.task(craft_ui::tasks::sleep(2600.0), move |cx, ()| { cx.remove(fruit, &2); });
+        })
+    } else { Button::new(TableSample::Before) };
+    rx::column().gap_2().items_start().w_full().child(before.outline())
+        .child(rx::div().w_full().h(px(220.0)).child(fruit_table(fruit, sample == 2, cell_focus))).into()
 }
 
 pub(super) const BADGE: Spec = Spec {

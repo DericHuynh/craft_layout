@@ -400,6 +400,7 @@ mod code_editor;
 #[cfg(feature = "diff")]
 mod diff_view;
 mod color_picker;
+mod color_wheel;
 mod combobox;
 mod command;
 mod display;
@@ -424,13 +425,14 @@ mod title_bar;
 mod tree;
 pub use bars::*;
 pub use button::*;
-pub use calendar::{Calendar, CalendarView, DatePicker, DateRange, DateValue};
+pub use calendar::{Calendar, CalendarDuration, CalendarView, DatePicker, DateRange, DateValue};
 pub use carousel::Carousel;
 pub use chart::{Chart, Sankey};
 pub use code_editor::{CodeEditor, highlighted, line_column};
 #[cfg(feature = "diff")]
 pub use diff_view::{DiffMode, DiffView};
 pub use color_picker::{ColorPicker, hex_code};
+pub use color_wheel::ColorWheel;
 pub use combobox::{Combobox, Unmatched};
 pub use command::{Command, CommandPalette};
 pub use display::*;

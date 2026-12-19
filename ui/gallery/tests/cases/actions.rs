@@ -850,6 +850,84 @@ mod drop_zone {
     use super::*;
 
     #[test]
+    fn a_drop_target_can_override_the_operation_or_decline_a_pointer_drag() {
+        play(Story::DropZone, vec![
+            s("click:Request copy", "The destination requests a copy"),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "Hold over the target")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("release", "Both sides receive the chosen copy operation")
+                .check(C::text("#Ids::Count", "Copied")).check(C::text("#Ids::Inner", "Copied")),
+            s("click:Refuse the drop", "The same destination now declines the drop"),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "It remains inactive while hovered")
+                .check(C::outline("#Ids::DropTarget", false)),
+            s("release", "No second drop occurs and the source records cancellation")
+                .check(C::text("#Ids::Count", "Copied")).check(C::text("#Ids::Inner", "Canceled")),
+        ]);
+    }
+
+    #[test]
+    fn a_keyboard_drop_uses_the_operation_selected_by_the_target() {
+        play(Story::DropZone, vec![
+            s("click:Request copy", "Request a copy instead of the usual move"),
+            s("click:@Drag this note", "Focus the source"),
+            s("key:Enter", "Start the drag").check(C::focused("@Drop notes here")),
+            s("key:Enter", "Drop the note using the target's requested operation")
+                .check(C::text("#Ids::Value", "Drag this note")).check(C::text("#Ids::Count", "Copied"))
+                .check(C::text("#Ids::Inner", "Copied")),
+        ]);
+    }
+
+    #[test]
+    fn the_target_receives_the_sources_restricted_offer_for_pointer_and_keyboard_drags() {
+        play(Story::DropZone, vec![
+            s("click:Require a copy-only offer", "Accept only text from a source that offers copy alone"),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "A source offering every operation is refused")
+                .check(C::outline("#Ids::DropTarget", false)),
+            s("release", "The unrestricted drag is canceled").check(C::text("#Ids::Inner", "Canceled")),
+            s("click:#Arg::CopyText", "Restrict the source to copy"),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "The target accepts the restricted offer")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("release", "The pointer drop reports copy to source and destination")
+                .check(C::text("#Ids::Count", "Copied")).check(C::text("#Ids::Inner", "Copied")),
+            s("click:@Use sample", "Focus the button inside the target"),
+            s("click:@Drag this note", "Return focus to the source"),
+            s("key:Enter", "Keyboard dragging presents the same restricted offer")
+                .check(C::focused("@Drop notes here")).check(C::outline("#Ids::DropTarget", true)),
+            s("key:Enter", "Complete the keyboard copy").check(C::text("#Ids::Count", "Copied"))
+                .check(C::text("#Ids::Inner", "Copied")).check(C::announced("Drop complete.")),
+        ]);
+    }
+
+    #[test]
+    fn pointer_modifiers_change_the_operation_while_a_drag_is_held() {
+        play(Story::DropZone, vec![
+            s("click:Request move", "Accept a move but decline a copy"),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "The default move activates the target")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("hover-with:#Ids::DropTarget:ctrl+alt", "Request copy over the same target")
+                .check(C::outline("#Ids::DropTarget", false)),
+            s("hover:#Ids::DropTarget", "Release the modifiers without moving away")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("hover-with:#Ids::DropTarget:ctrl+alt", "Request copy again")
+                .check(C::outline("#Ids::DropTarget", false)),
+            s("release-with:ctrl+alt", "The incompatible drop is canceled")
+                .check(C::text("#Ids::Value", "Nothing dropped")).check(C::text("#Ids::Inner", "Canceled")),
+            s("click:Choose from the offer", "Let the target accept the user's request"),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "Start another drag with the default operation")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("hover-with:#Ids::DropTarget:ctrl+alt", "Request copy by holding a modifier")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("release-with:ctrl+alt", "The available modifier operation reaches both handlers")
+                .check(C::text("#Ids::Count", "Copied")).check(C::text("#Ids::Inner", "Copied")),
+            s("drag-hold:@Drag this note -> #Ids::DropTarget", "Start a third drag"),
+            s("hover-with:#Ids::DropTarget:shift+ctrl+alt+cmd", "Request a link while hovering")
+                .check(C::outline("#Ids::DropTarget", true)),
+            s("release-with:shift+ctrl+alt+cmd", "Drop a link using the current modifiers")
+                .check(C::text("#Ids::Count", "Linked")).check(C::text("#Ids::Inner", "Linked")),
+        ]);
+    }
+
+    #[test]
     fn the_drop_zone_has_a_named_focus_target_and_preserves_child_focus() {
         play(Story::DropZone, vec![
             see("The visible label names a visually hidden control")
@@ -880,6 +958,54 @@ mod drop_zone {
             s("key:Tab", "The disabled zone is skipped when finding a target").check(C::focused("@Drag this note")),
             s("key:Escape", "Cancel the drag").check(C::text("#Ids::Inner", "Canceled")),
         ]);
+    }
+
+    #[test]
+    fn tab_returns_to_the_source_and_enter_cancels_the_drag() {
+        play(Story::DropZone, vec![
+            s("click:@Drag this note", "Focus the draggable note"),
+            s("key:Enter", "Pick up the note and go to the drop target")
+                .check(C::focused("@Drop notes here")).check(C::text("#Ids::Group", "1")),
+            s("key:Tab", "Cycle back to the source while dragging")
+                .check(C::focused("@Drag this note")).check(C::outline("#Ids::DropTarget", false)),
+            s("key:Enter", "Activate the source again to cancel")
+                .check(C::focused("@Drag this note")).check(C::announced("Drop canceled."))
+                .check(C::text("#Ids::Group", "1")).check(C::text("#Ids::Inner", "Canceled"))
+                .check(C::text("#Ids::Value", "Nothing dropped")),
+        ]);
+    }
+
+    #[test]
+    fn removing_the_current_drop_target_advances_focus_to_the_next_target() {
+        play(Story::DropZone, vec![
+            s("click:#Arg::Removable", "The first target will disappear during the drag"),
+            s("click:@Drag this note", "Focus the draggable note"),
+            s("key:Enter", "Start the drag and focus the first target").check(C::focused("@Drop notes here")),
+            s("wait:1700", "The first target unmounts and focus moves to its successor without a key")
+                .check(C::no_aria("button \"Drop notes here\"")).check(C::focused("@Backup target")),
+            s("key:Enter", "Complete the drag at the surviving target")
+                .check(C::text("#Ids::Value", "Drag this note")).check(C::text("#Ids::Inner", "Moved")),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_drops_preserve_custom_formats_and_item_boundaries() {
+        let mut steps = Vec::new();
+        for (configure, expected) in [
+            ("click:One custom item", "test=only custom"),
+            ("click:Two custom items", "test=first custom; test=second custom"),
+            ("click:One multi-format item", "test=only custom, text/plain=only text"),
+            ("click:Two multi-format items", "test=first custom, text/plain=first text; test=second custom, text/plain=second text"),
+        ] {
+            steps.extend([
+                s(configure, "Choose which items and formats the source will offer"),
+                s("click:@Drag this note", "Focus the source"),
+                s("key:Enter", "Start the drag and focus the drop target").check(C::focused("@Drop notes here")),
+                s("key:Enter", "The drop preserves each item's formats and data")
+                    .check(C::text("#Ids::Value", expected)).check(C::text("#Ids::Inner", "Moved")),
+            ]);
+        }
+        play(Story::DropZone, steps);
     }
 
     #[test]

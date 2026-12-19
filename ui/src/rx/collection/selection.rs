@@ -150,6 +150,9 @@ pub trait OrderOf<K> {
     fn keys_at(&self, a: usize, b: usize) -> Vec<K>;
     /// How many items there are.
     fn len(&self) -> usize;
+    /// The keys meant by [`Picked::All`]. A filtered collection can include
+    /// hidden items here while keeping Shift selection in the visible order.
+    fn keys_for_all(&self) -> Vec<K> { self.keys_at(0, self.len()) }
 }
 
 /// Items in a slice, in order: a short list that needs no index (a tab
@@ -176,7 +179,7 @@ fn run<K>(order: &(impl OrderOf<K> + ?Sized), from: &K, to: &K) -> Vec<K> {
 /// `getSelectAllKeys`): what `All` comes to when a key is taken out of
 /// it.
 fn every<K>(order: &(impl OrderOf<K> + ?Sized), can: impl Fn(&K) -> bool) -> Vec<K> {
-    let mut keys = order.keys_at(0, order.len());
+    let mut keys = order.keys_for_all();
     keys.retain(|k| can(k));
     keys
 }

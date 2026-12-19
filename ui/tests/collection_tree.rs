@@ -339,7 +339,8 @@ fn typing_finds_a_row() {
     let text = |k: &u32| names[*k as usize].to_string();
     let d = GridDelegate::new(&r, 2).text(&text);
     assert_eq!(d.for_search("b", None), Some(GridKey::Row(1)));
-    assert_eq!(d.for_search("b", Some(&GridKey::Cell(1, 1))), Some(GridKey::Row(2)));
+    assert_eq!(d.for_search("b", Some(&GridKey::Cell(1, 1))), Some(GridKey::Cell(2, 1)));
+    assert_eq!(d.for_search("b", Some(&GridKey::Cell(2, 1))), Some(GridKey::Cell(1, 1)));
     let d = GridDelegate::new(&r, 2).text(&text).mode(FocusMode::Cell);
     assert_eq!(d.for_search("ch", None), Some(GridKey::Cell(3, 0)));
 }

@@ -1541,7 +1541,7 @@ fn submitted_in<'b>(form: Option<FormHere>) -> impl Fn(&Ctx<'b>) -> bool + Copy 
 
 /// Whether what is wrong shows: at once, unless `native` (in `form`),
 /// then once the form was submitted.
-fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
+pub(super) fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
     let submitted = submitted_in(form);
     move |cx| !native || submitted(cx)
 }

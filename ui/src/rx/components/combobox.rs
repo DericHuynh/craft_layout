@@ -49,14 +49,20 @@ pub enum Unmatched {
 /// The match a combobox runs: the query, an item, and its name.
 type Filter<'b, T> = Box<dyn Fn(&str, &T, &str) -> bool + 'b>;
 
-/// A text field that filters a list of choices into an `Option<T>`.
+struct ItemAction<'b, T> {
+    matches: Box<dyn Fn(&T) -> bool + 'b>,
+    run: Box<dyn Fn(&mut Ui<'b>, &T) + 'b>,
+}
+
+/// A text field that filters a list of choices. An `Option<T>` binds a single
+/// choice, while a `Vec<T>` lets the user toggle options without closing the list.
 ///
 /// ```ignore
 /// Combobox::new(fruit).items(["Apple", "Banana", "Cherry"]).placeholder("Pick a fruit")
 /// ```
-pub struct Combobox<'b, T: 'static> {
-    value: Binding<'b, Option<T>>,
-    items: Rule<'b, Vec<T>>,
+pub struct Combobox<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
+    value: Binding<'b, V>,
+    sections: Rule<'b, Vec<ListSection<T>>>,
     label: Box<dyn Fn(&Ctx<'b>, &T) -> crate::rx::Text + 'b>,
     filter: Option<Filter<'b, T>>,
     disabled_items: Option<Box<dyn Fn(&T) -> bool + 'b>>,
@@ -64,6 +70,7 @@ pub struct Combobox<'b, T: 'static> {
     accessibility_label: Option<crate::rx::Text>,
     unmatched: Unmatched,
     on_create: Option<Box<dyn Fn(&mut Ui<'b>, String) + 'b>>,
+    action: Option<ItemAction<'b, T>>,
     text: Option<Binding<'b, String>>,
     open: Option<Binding<'b, bool>>,
     disabled: Option<Prop<'b, bool>>,
@@ -72,27 +79,29 @@ pub struct Combobox<'b, T: 'static> {
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     allows_empty: bool,
     read_only: bool,
+    required: bool,
+    estimate: Option<(f32, f32)>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<T: 'static> Styled for Combobox<'_, T> {
+impl<T: 'static, V: Choice<Item = T>> Styled for Combobox<'_, T, V> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b, T: Clone + PartialEq + crate::rx::ItemText + 'static> Combobox<'b, T> {
-    /// A combobox over `value` (a place of `Option<T>`, or a
-    /// [`Binding`]), its items named by their
+impl<'b, T: Clone + PartialEq + crate::rx::ItemText + 'static, V: Choice<Item = T>> Combobox<'b, T, V> {
+    /// A combobox over `value` (a place of `Option<T>` or `Vec<T>`, or a
+    /// [`Binding`] of either), its items named by their
     /// [`ItemText`](crate::rx::ItemText).
-    pub fn new(value: impl IntoBinding<'b, Option<T>>) -> Self { Combobox::labeled(value, |_, item: &T| item.item_text()) }
+    pub fn new(value: impl IntoBinding<'b, V>) -> Self { Combobox::labeled(value, |_, item: &T| item.item_text()) }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
+impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V> {
     /// A combobox over `value` whose items `label` names.
-    pub fn labeled<L: Into<crate::rx::Text>>(value: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
+    pub fn labeled<L: Into<crate::rx::Text>>(value: impl IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
         Combobox {
             value: value.into_binding(),
-            items: Box::new(|_: &Ctx<'b>| Vec::new()),
+            sections: Box::new(|_: &Ctx<'b>| Vec::new()),
             label: Box::new(move |cx, item| label(cx, item).into()),
             filter: None,
             disabled_items: None,
@@ -101,21 +110,29 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
             size: None,
             unmatched: Unmatched::Revert,
             on_create: None,
+            action: None,
             text: None,
             open: None,
             disabled: None,
             loading: None,
             allows_empty: false,
             read_only: false,
+            required: false,
+            estimate: None,
             id: None,
             style: StyleRefinement::default(),
         }
     }
     /// The items to choose from, fixed.
-    pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Box::new(move |_: &Ctx<'b>| items.clone()); self }
+    pub fn items(self, items: impl IntoIterator<Item = T>) -> Self {
+        let items: Vec<T> = items.into_iter().collect();
+        self.items_with(move |_| items.clone())
+    }
     /// Items that follow cells; a chosen value no longer among them is
     /// cleared.
-    pub fn items_with(mut self, f: impl Fn(&Ctx<'b>) -> Vec<T> + 'b) -> Self { self.items = Box::new(f); self }
+    pub fn items_with(self, f: impl Fn(&Ctx<'b>) -> Vec<T> + 'b) -> Self { self.sections(move |cx| alloc::vec![ListSection::new(f(cx))]) }
+    /// The named groups of choices. Filtering hides groups with no matches.
+    pub fn sections(mut self, groups: impl Fn(&Ctx<'b>) -> Vec<ListSection<T>> + 'b) -> Self { self.sections = Box::new(groups); self }
     /// Names items with `label` instead of their [`ItemText`](crate::rx::ItemText).
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
     /// Replaces the match (by default the name contains the query, ignoring
@@ -137,6 +154,12 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
     /// setting the handler chooses the rule, so it cannot be asked for and
     /// left unanswered. `f` decides whether to add an option and choose it.
     pub fn on_create(mut self, f: impl Fn(&mut Ui<'b>, String) + 'b) -> Self { self.on_create = Some(Box::new(f)); self.unmatched = Unmatched::Create; self }
+    /// Matching options run an action on keyboard or pointer activation.
+    /// An action option restores the previous choice before running `run`.
+    pub fn on_item_action(mut self, matches: impl Fn(&T) -> bool + 'b, run: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self {
+        self.action = Some(ItemAction { matches: Box::new(matches), run: Box::new(run) });
+        self
+    }
     /// The field's text, kept where the app says: the app reads the query,
     /// or writes it.
     pub fn text(mut self, text: impl IntoBinding<'b, String>) -> Self { self.text = Some(text.into_binding()); self }
@@ -152,21 +175,30 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
     /// Its text can be selected, not changed, and its list never opens
     /// (exposed read-only).
     pub fn read_only(mut self) -> Self { self.read_only = true; self }
+    /// A choice is required. A native-validation form blocks submission
+    /// and focuses an empty, enabled combobox when the user tries to submit.
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// Limits the list to `height` pixels and mounts only the rows near
+    /// its viewport, using `row_height` as the initial height estimate.
+    pub fn virtualized(mut self, height: crate::style::Px, row_height: crate::style::Px) -> Self {
+        self.estimate = Some((height.0, row_height.0));
+        self
+    }
     /// Its items from `items`, loaded for what is typed (React Aria's
     /// async filtering): the field's text is the query a load is for
     /// (give the same place to [`text`](Self::text) and to the items'
     /// query), every item loaded shows, and a new query cancels the load
     /// in flight.
     pub fn load<C: Clone + PartialEq + 'static>(mut self, items: &'b crate::rx::AsyncItems<'b, T, C>) -> Self {
-        self.items = Box::new(move |cx| items.get(cx).clone());
+        self.sections = Box::new(move |cx| alloc::vec![ListSection::new(items.get(cx).clone())]);
         self.filter = Some(Box::new(|_, _, _| true));
         self.loading = Some(Box::new(move |cx| items.is_loading(cx)));
         self
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> From<Combobox<'b, T>> for View<'b> {
-    fn from(c: Combobox<'b, T>) -> View<'b> { crate::rx::view(move |cx| combobox(cx, c)) }
+impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Combobox<'b, T, V>> for View<'b> {
+    fn from(c: Combobox<'b, T, V>) -> View<'b> { crate::rx::view(move |cx| combobox(cx, c)) }
 }
 
 
@@ -174,21 +206,25 @@ impl<'b, T: Clone + PartialEq + 'static> From<Combobox<'b, T>> for View<'b> {
 fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contains(&query.to_lowercase()) }
 
 #[crate::view]
-fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) {
+fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, c: Combobox<'b, T, V>) {
     use crate::events::Key;
     use crate::looks::SelectPart;
-    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, allows_empty, read_only, id, style } = c;
+    let Combobox { value, sections, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, action, text, open, disabled, size, loading, allows_empty, read_only, required, estimate, id, style } = c;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let value = cx.place(value);
-    let items = cx.derive(items);
+    let chosen = cx.derive(move |cx| cx[value].chosen());
+    let sections = cx.derive(sections);
+    let items = cx.derive(move |cx| cx[sections].iter().flat_map(|section| section.items.iter().cloned()).collect::<Vec<_>>());
     let disabled = cx.disabled_flag(disabled);
     let name: &'b dyn Fn(&Ctx<'b>, &T) -> crate::rx::Text = cx.alloc(name);
     let words = move |cx: &Ctx<'b>, item: &T| name(cx, item).words();
     let filter: &'b dyn Fn(&str, &T, &str) -> bool = match filter { Some(f) => cx.alloc(f), None => &|query: &str, _: &T, name: &str| contains_folded(name, query) };
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
     let on_create: Option<&'b dyn Fn(&mut Ui<'b>, String)> = match on_create { Some(f) => { let f: &'b Box<dyn Fn(&mut Ui<'b>, String) + 'b> = cx.alloc(f); Some(&**f) } None => None };
+    let action: Option<&'b ItemAction<'b, T>> = action.map(|action| &*cx.alloc(action));
+    let is_action = move |item: &T| action.is_some_and(|action| (action.matches)(item));
     let open = cx.bound_or(open, false);
-    let start = cx[value].as_ref().map(|v| words(cx, v)).unwrap_or_default();
+    let start = if V::MANY { String::new() } else { cx[chosen].first().map(|v| words(cx, v)).unwrap_or_default() };
     let text = cx.bound_or(text, start);
     // The caret and the selection's other end: a choice puts the caret
     // after its name, so typing goes on from there.
@@ -196,6 +232,10 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     let anchor_at = cx.input(0usize);
     // Whether the text is a query the user typed, not the value's name.
     let typed = cx.input(false);
+    let previous = if !V::MANY && action.is_some() {
+        let initial = cx[value].clone();
+        Some(cx.input(initial))
+    } else { None };
     // The highlighted option: an index into the items.
     let active = cx.input(None::<usize>);
     let dismissed_by = cx.input(None::<u64>);
@@ -206,19 +246,31 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
 
     // The field shows the value: a new choice writes its name; a choice
     // cleared from outside (not by typing) empties the field.
-    cx.effect(move |cx| cx[value].clone(), move |cx, chosen| match chosen {
-        Some(v) => { let shown = words(cx, &v); if cx[text] != shown { cx[text] = shown; } cx[typed] = false; }
-        None if !cx[typed] => { if !cx[text].is_empty() { cx[text].clear(); } }
-        None => {}
-    });
-    // A choice no longer among the items is cleared.
-    cx.effect(move |cx| cx[value].as_ref().is_some_and(|v| !cx[items].contains(v)), move |cx, gone| if gone { cx[value] = None; });
+    if !V::MANY {
+        cx.effect(move |cx| cx[chosen].clone(), move |cx, chosen| match chosen.first() {
+            Some(v) => { let shown = words(cx, v); if cx[text] != shown { cx[text] = shown; } cx[typed] = false; }
+            None if !cx[typed] => { if !cx[text].is_empty() { cx[text].clear(); } }
+            None => {}
+        });
+        // A single choice no longer among the items is cleared. Multiple
+        // choices remain intact when a remote search omits them.
+        cx.effect(move |cx| cx[chosen].first().is_some_and(|v| !cx[items].contains(v)), move |cx, gone| if gone { cx[value].clear(); });
+    }
     // The items shown: all of them until the user types, then the matches.
     let shown = cx.derive(move |cx| -> Vec<usize> {
         let all = &cx[items];
         if !cx[typed] || cx[text].is_empty() { return (0..all.len()).collect(); }
         let query = cx[text].clone();
         (0..all.len()).filter(|&i| filter(&query, &all[i], &words(cx, &all[i]))).collect()
+    });
+    let visible_sections = cx.derive(move |cx| {
+        let mut shown = cx[shown].iter().copied().peekable();
+        let mut end = 0;
+        cx[sections].iter().filter_map(|section| {
+            end += section.items.len();
+            let items: Vec<_> = core::iter::from_fn(|| shown.next_if(|index| *index < end)).collect();
+            (!items.is_empty()).then(|| ListSection { title: section.title.clone(), items })
+        }).collect::<Vec<_>>()
     });
     // Typing highlights the first match.
     cx.effect(move |cx| cx[typed].then(|| cx[shown].clone()), move |cx, matches| if let Some(matches) = matches {
@@ -229,40 +281,69 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     // load under way, or (allowed) its empty state.
     let showing = cx.derive(move |cx| cx[open] && !read_only && (allows_empty || !cx[shown].is_empty() || loading.is_some_and(|f| f(cx))));
     let close = move |cx: &mut Ui<'b>| { if cx[open] { cx[open] = false; } cx[active] = None; };
-    let commit = move |cx: &mut Ui<'b>, at: usize| {
-        let item = cx[items][at].clone();
-        close(cx);
-        let shown_name = words(cx, &item);
-        cx[typed] = false;
-        let end = shown_name.len();
-        cx[text] = shown_name;
+    let show_text = move |cx: &mut Ui<'b>, name: String| {
+        let end = name.len();
+        cx[text] = name;
         cx[caret] = end;
         cx[anchor_at] = end;
-        if cx[value].as_ref() != Some(&item) { cx[value] = Some(item); }
+    };
+    let commit = move |cx: &mut Ui<'b>, at: usize| {
+        let Some(item) = cx[items].get(at).cloned() else { return; };
+        if let Some(action) = action.filter(|_| is_action(&item)) {
+            close(cx);
+            if !V::MANY {
+                let before = previous.filter(|_| cx[typed]).map_or_else(|| cx[value].clone(), |slot| cx[slot].clone());
+                let displayed = before.chosen().first().map(|choice| words(cx, choice)).unwrap_or_default();
+                cx[typed] = false;
+                if cx[value] != before { cx[value] = before; }
+                show_text(cx, displayed);
+            }
+            (action.run)(cx, &item);
+            return;
+        }
+        if V::MANY { cx[value].pick(item); return; }
+        close(cx);
+        let name = words(cx, &item);
+        cx[typed] = false;
+        show_text(cx, name);
+        if !cx[value].has(&item) { cx[value].pick(item); }
     };
     // Focus leaving with a query: an exact name takes its option, else
     // the rule says.
     let settle = move |cx: &mut Ui<'b>| {
         if !cx[typed] { return; }
         let query = cx[text].clone();
-        let exact = (0..cx[items].len()).find(|&i| usable(&cx[items][i]) && words(cx, &cx[items][i]).eq_ignore_ascii_case(query.trim()));
-        if let Some(at) = exact { return commit(cx, at); }
+        let exact = cx[items].iter().position(|item| usable(item) && !is_action(item) && words(cx, item).eq_ignore_ascii_case(query.trim()));
+        if !V::MANY && let Some(at) = exact { return commit(cx, at); }
         if query.is_empty() { cx[typed] = false; return; }
         match unmatched {
-            Unmatched::Revert => { cx[typed] = false; let back = cx[value].as_ref().map(|v| words(cx, v)).unwrap_or_default(); cx[text] = back; }
+            Unmatched::Revert => {
+                cx[typed] = false;
+                let back = if V::MANY { String::new() } else { cx[chosen].first().map(|v| words(cx, v)).unwrap_or_default() };
+                show_text(cx, back);
+            }
             Unmatched::Keep => {}
             Unmatched::Create => { cx[typed] = false; if let Some(f) = on_create { f(cx, query) } }
         }
     };
 
     let name_text = accessibility_label.unwrap_or_else(|| placeholder.clone());
+    let form = super::forms::form_here();
+    let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+    let shows_error = super::forms::shows_now(form, native);
+    let invalid = move |cx: &Ctx<'b>| required && !disabled.holds(cx) && shows_error(cx) && cx[chosen].is_empty();
     let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at).leave_up_down()
         .label(name_text.clone()).editable_combobox(showing, list_ref);
     let input = match size { Some(size) => super::Sizes::with_size(input, size), None => input };
+    let input = if required {
+        let input = input.required().invalid(invalid).error_text(move |cx| invalid(cx).then(|| crate::strings::KitMessage::ChooseAnOption.into()));
+        if native { input.blocking_submit() } else { input }
+    } else { input };
     let input = input
         .on_change(move |cx, now| {
+            if let Some(previous) = previous && !cx[typed] { cx[previous] = cx[value].clone(); }
             cx[typed] = true;
-            if cx[value].is_some() { cx[value] = None; }
+            if !V::MANY && !cx[chosen].is_empty() { cx[value].clear(); }
             if !cx[open] && !now.is_empty() { cx[open] = true; }
         })
         .read_only_with(move |_| read_only)
@@ -280,6 +361,11 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         if press.is_some() && cx[dismissed_by] == press { return; }
         let now = !cx[open];
         cx[open] = now;
+        if V::MANY && now {
+            let next = cx[shown].iter().copied().find(|&i| usable(&cx[items][i]) && cx[value].has(&cx[items][i]))
+                .or_else(|| cx[shown].iter().copied().find(|&i| usable(&cx[items][i])));
+            cx[active] = next;
+        }
         if let Some(el) = cx[field] { el.focus(); }
     };
     // The editable field itself owns the combobox role and popup.
@@ -292,14 +378,14 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             let is_open = cx[showing];
             let highlighted = cx[active];
             if is_open && event.key == Key::Enter {
-                match highlighted { Some(at) if usable(&cx[items][at]) => commit(cx, at), _ => close(cx) }
+                match highlighted { Some(at) if cx[items].get(at).is_some_and(usable) => commit(cx, at), _ => close(cx) }
                 event.stop_propagation();
                 return;
             }
             // Tab with the list shown takes the highlighted option, and
             // goes on (React Aria's commit on Tab).
-            if is_open && event.key == Key::Tab {
-                if let Some(at) = highlighted.filter(|&at| usable(&cx[items][at])) { commit(cx, at); }
+            if is_open && !V::MANY && event.key == Key::Tab {
+                if let Some(at) = highlighted.filter(|&at| cx[items].get(at).is_some_and(|item| usable(item) && !is_action(item))) { commit(cx, at); }
                 return;
             }
             // Escape closes a list that is open, shown or not; with it
@@ -346,35 +432,48 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             .child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     root.id = id;
     root.take_app_style(&style);
-    crate::rx::row().child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
+    let mut shell = crate::rx::column().child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
         let width = cx[anchor].map_or(200.0, |el| el.bounds().width);
         // The options shown, in a listbox whose focus is virtual: the field
         // keeps focus and points at the highlighted option; the chosen one
         // has a check.
         let mut listbox = super::Listbox::labeled(move |cx, &at: &usize| name(crate::rx::outer(cx), &cx[items][at]))
-            .sections(move |cx| alloc::vec![super::ListSection::new(cx[shown].clone())])
+            .sections(move |cx| cx[visible_sections].clone())
             .focused(super::Binding::split(move |cx| cx[active], move |cx, to: Option<usize>| crate::rx::enter(cx, this, move |cx| if cx[active] != to { cx[active] = to }).unwrap_or(())))
             .focus(super::Focus::Virtual)
-            .marks(super::Marks::Checks)
-            .checked(move |cx, &at| cx[value].as_ref() == cx[items].get(at))
+            .marks(if V::MANY { super::Marks::Selection } else { super::Marks::Checks })
+            .checked(move |cx, &at| cx[items].get(at).is_some_and(|item| cx[value].has(item)))
             .disabled(move |cx, &at| !usable(&cx[items][at]))
-            .on_action(move |cx, &at| { crate::rx::enter(cx, this, move |cx| commit(cx, at)); })
             .no_typeahead()
             .focus_on_hover()
             .empty(crate::strings::KitMessage::NoMatches);
+        if V::MANY {
+            listbox = listbox.selection(Binding::split(move |cx| {
+                cx[items].iter().enumerate().filter_map(|(i, item)| cx[value].has(item).then_some(i)).collect::<Vec<_>>()
+            }, |_, _| {}));
+            listbox.pressed = Some(Box::new(move |cx, &at| { crate::rx::enter(cx, this, move |cx| commit(cx, at)); }));
+        } else {
+            listbox = listbox.on_action(move |cx, &at| { crate::rx::enter(cx, this, move |cx| commit(cx, at)); });
+        }
         if let Some(f) = loading { listbox = listbox.loading(move |cx| f(crate::rx::outer(cx))); }
+        if let Some((height, estimate)) = estimate { listbox = listbox.virtualized(estimate).h(crate::style::px(height)); }
         listbox.list_ref = Some(list_ref.within());
         listbox.outside_field = true;
         listbox.name = Some(name_text.clone());
-        let list = div().part(crate::name::Part::List).keeps_focus_outside().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()
+        let list = div().part(crate::name::Part::List).keeps_focus_outside().closes_on_scroll().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()
             .min_w(crate::style::px(width))
             .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
             .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
             .child(listbox);
         crate::rx::portal(list)
-    }))
+    }));
+    if required {
+        shell = shell.child(crate::rx::show(invalid).then(|_| div().role(Role::Text).live().text_sm()
+            .text_color(crate::theme::colors().danger).child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()).into()));
+    }
+    shell
 }
 
 controls! {
-    { ['b, T: Clone + PartialEq + 'static] Combobox<'b, T> => value(Option<T>): value; id: id; disabled: disabled; size: size }
+    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Combobox<'b, T, V> => value(V): value; id: id; disabled: disabled; size: size }
 }

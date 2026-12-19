@@ -478,6 +478,160 @@ mod combobox {
     use super::*;
 
     #[test]
+    fn filtering_keeps_only_the_group_and_option_that_match() {
+        play(Story::Combobox, vec![
+            s("click:Grouped options", "Show grouped choices"),
+            s("click:@Language", "Focus the combobox"),
+            s("type:p", "Search for a letter in only one choice")
+                .check(C::expanded("Language", true)).check(C::active("Apple"))
+                .check(C::aria("group \"Fruit\"")).check(C::labelled_by("Fruit", "text", "Fruit"))
+                .check(C::aria("option \"Apple\"")).check(C::no_aria("option \"Banana\""))
+                .check(C::no_aria("group \"Vegetables\"")).check(C::no_aria("option \"Broccoli\"")),
+        ]);
+    }
+
+    #[test]
+    fn pressing_a_section_heading_keeps_the_list_open_and_the_field_focused() {
+        play(Story::Combobox, vec![
+            s("click:Grouped options", "Show two groups"),
+            s("click:@Show options", "Open both groups").check(C::expanded("Language", true)).check(C::aria("group \"Vegetables\"")),
+            s("click:Fruit", "Press the visible section heading")
+                .check(C::expanded("Language", true)).check(C::focused("@Language")).check(C::aria("option \"Apple\"")),
+        ]);
+    }
+
+    #[test]
+    fn escape_closes_the_list_before_the_containing_dialog() {
+        play(Story::Combobox, vec![
+            s("click:In a dialog", "Put the combobox inside a dialog"),
+            s("click:Choose a language", "Open the dialog").check(C::aria("dialog \"Choose a language\"")),
+            s("click:@Language", "Focus the combobox"),
+            s("key:Down", "Open suggestions").check(C::expanded("Language", true)),
+            s("key:Escape", "Close only the suggestions").check(C::expanded("Language", false))
+                .check(C::focused("@Language")).check(C::aria("dialog \"Choose a language\"")),
+            s("key:Escape", "The next Escape reaches the dialog").check(C::no_aria("dialog \"Choose a language\""))
+                .check(C::focused("@Choose a language")),
+        ]);
+    }
+
+    #[test]
+    fn scrolling_the_container_that_holds_the_field_closes_the_list() {
+        play(Story::Combobox, vec![
+            s("click:In scrolling content", "Show a combobox in a fixed-height scroll area"),
+            s("click:@Language", "Focus the combobox"),
+            s("key:Down", "Open suggestions").check(C::expanded("Language", true)),
+            s("scroll:#Ids::Subject:36", "Scroll the inner container over the field")
+                .check(C::expanded("Language", false)).check(C::focused("@Language")),
+        ]);
+    }
+
+    #[test]
+    fn scrolling_the_outer_page_closes_the_list() {
+        play(Story::Combobox, vec![
+            s("click:In scrolling content", "Show a combobox inside nested scroll areas"),
+            s("click:@Language", "Focus the combobox"),
+            s("key:Down", "Open suggestions").check(C::expanded("Language", true)),
+            s("scroll:#Ids::Beside:36", "Scroll the outer area outside the inner scroller")
+                .check(C::expanded("Language", false)).check(C::focused("@Language")),
+        ]);
+    }
+
+    #[test]
+    fn scrolling_the_inputs_text_to_follow_the_caret_keeps_the_list_open() {
+        play(Story::Combobox, vec![
+            s("click:In scrolling content", "Use a field with a long suggestion"),
+            s("click:@Language", "Focus the combobox"),
+            s("type:Rust with tools for building reliable software on a wide variety of devices", "Enter text longer than the field")
+                .check(C::expanded("Language", true)),
+            s("key:Home", "Move the caret to the hidden beginning")
+                .check(C::caret("|Rust with tools for building reliable software on a wide variety of devices"))
+                .check(C::expanded("Language", true)),
+            s("key:End", "Scroll the text back to the end")
+                .check(C::caret("Rust with tools for building reliable software on a wide variety of devices|"))
+                .check(C::expanded("Language", true)),
+        ]);
+    }
+
+    #[test]
+    fn opening_by_keyboard_reveals_the_first_enabled_windowed_option() {
+        play(Story::Combobox, vec![
+            s("click:Windowed options", "The first twenty options are disabled"),
+            s("click:@Language", "Focus the combobox"),
+            s("key:Down", "Open and scroll to the first enabled option")
+                .check(C::active("Item 20")).check(C::position("Item 20", 21, 50))
+                .check(C::no_aria("option \"Item 0\"")).check(C::no_aria("option \"Item 49\"")),
+            s("key:Down", "Move from the first enabled option to its neighbor").check(C::active("Item 21")),
+        ]);
+    }
+
+    #[test]
+    fn a_windowed_combobox_exposes_only_nearby_items_and_their_global_positions() {
+        play(Story::Combobox, vec![
+            s("click:Windowed options", "Use fifty options"),
+            s("click:@Show options", "Open without moving the active option")
+                .check(C::position("Item 0", 1, 50)).check(C::position("Item 1", 2, 50))
+                .check(C::no_aria("option \"Item 20\"")).check(C::no_aria("option \"Item 49\"")),
+        ]);
+    }
+
+    #[test]
+    fn escape_while_waiting_for_initial_results_does_not_open_the_list_later() {
+        play(Story::Combobox, vec![
+            s("click:Awaiting initial results", "Start with no results"),
+            s("click:@Language", "Focus the combobox"),
+            s("type:r", "Start a load with no current results").check(C::expanded("Language", false)).check(C::text("#Ids::Count", "Loaded: 0")),
+            s("key:Escape", "Dismiss while still waiting").check(C::text("#Ids::Count", "Loaded: 0")),
+            s("wait:1600", "Results arrive without opening the list")
+                .check(C::text("#Ids::Count", "Loaded: 1")).check(C::expanded("Language", false)).check(C::no_aria("option \"Rust\"")),
+        ]);
+    }
+
+    #[test]
+    fn escape_after_controlled_results_disappear_prevents_delayed_reopening() {
+        play(Story::Combobox, vec![
+            s("click:Replacing results", "Start with a controlled result"),
+            s("click:@Language", "Focus the combobox"),
+            s("key:Down", "Open the initial list").check(C::active("Rust")),
+            s("type:r", "The current items disappear as the new query starts").check(C::expanded("Language", false)).check(C::text("#Ids::Count", "Loaded: 0")),
+            s("key:Escape", "Explicitly dismiss the pending list").check(C::expanded("Language", false)),
+            s("wait:1600", "Returning controlled items do not reopen the list")
+                .check(C::text("#Ids::Count", "Loaded: 1")).check(C::expanded("Language", false)).check(C::no_aria("option \"Rust\"")),
+        ]);
+    }
+
+    #[test]
+    fn blurring_before_results_load_keeps_the_list_closed_even_on_refocus() {
+        play(Story::Combobox, vec![
+            s("click:Awaiting initial results", "Start with no results"),
+            s("click:@Language", "Focus the combobox"),
+            s("type:r", "Start loading while the list is closed").check(C::expanded("Language", false)),
+            s("key:Tab", "Move focus away before the load finishes").check(C::focused("#Ids::Control")).check(C::text("#Ids::Count", "Loaded: 0")),
+            s("wait:1600", "Results arrive while the field is blurred")
+                .check(C::expanded("Language", false)).check(C::text("#Ids::Count", "Loaded: 1")),
+            s("key:shift-Tab", "Return to the field without opening suggestions")
+                .check(C::focused("@Language")).check(C::expanded("Language", false)),
+        ]);
+    }
+
+    #[test]
+    fn action_options_work_by_keyboard_and_pointer_without_replacing_the_choice() {
+        play(Story::Combobox, vec![
+            s("click:Action options", "Show a combobox with action options"),
+            s("click:@Language", "Focus the field"),
+            s("type:L", "Filter to a single action option").check(C::active("Create L")),
+            s("key:Enter", "Run it by keyboard and restore the empty value")
+                .check(C::text("#Ids::Count", "Ran action: Create L")).check(C::caret("|"))
+                .check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("click:@Show options", "Show regular options"),
+            s("click:@Cat", "Choose Cat").check(C::text("#Ids::Value", "Chosen: Cat")),
+            s("type:s", "Filter to the Cats action").check(C::active("Create Cats")),
+            s("click:@Create Cats", "Run it by pointer and restore Cat")
+                .check(C::text("#Ids::Count", "Ran action: Create Cats")).check(C::caret("Cat|"))
+                .check(C::text("#Ids::Value", "Chosen: Cat")),
+        ]);
+    }
+
+    #[test]
     fn editable_field_and_button_control_the_listbox() {
         play(Story::Combobox, vec![
             see("A text-completing combobox and its popup button").check(C::aria("combobox \"Language\"")).check(C::says("Language", "autocomplete list")).check(C::popup("Language", "listbox")).check(C::popup("Show options", "listbox")).check(C::expanded("Show options", false)),
@@ -1038,6 +1192,227 @@ mod form {
 
 mod calendar {
     use super::*;
+
+    fn short_calendar(duration: &'static str, range: &'static str, keys: &[(&'static str, &'static str, &'static str)]) {
+        let mut steps = vec![
+            s("click:June 2019 calendar", "Show the June example"),
+            s("click:Week from Sunday", "Align weeks to Sunday"),
+            s(duration, "Choose the visible duration").check(C::aria(range)),
+            s("click:@Wednesday, June 5, 2019", "Start on June 5")
+                .check(C::focused("@Wednesday, June 5, 2019")).check(C::aria(range)),
+        ];
+        steps.extend(keys.iter().map(|&(key, focus, grid)| {
+            s(key, "Navigate within the visible duration").check(C::focused(focus)).check(C::aria(grid))
+        }));
+        play(Story::Calendar, steps);
+    }
+
+    const THREE_DAYS: &str = "grid \"June 4 to 6, 2019\"";
+    const PREVIOUS_DAYS: &str = "grid \"June 1 to 3, 2019\"";
+    const NEXT_DAYS: &str = "grid \"June 7 to 9, 2019\"";
+    const ONE_WEEK: &str = "grid \"June 2 to 8, 2019\"";
+    const PREVIOUS_WEEK: &str = "grid \"May 26 to June 1, 2019\"";
+    const NEXT_WEEK: &str = "grid \"June 9 to 15, 2019\"";
+    const TWO_WEEKS: &str = "grid \"June 2 to 15, 2019\"";
+    const PREVIOUS_WEEKS: &str = "grid \"May 19 to June 1, 2019\"";
+    const NEXT_WEEKS: &str = "grid \"June 16 to 29, 2019\"";
+
+    #[test]
+    fn three_days_left_and_right() {
+        short_calendar("click:Three days", THREE_DAYS, &[
+            ("key:Left", "@Tuesday, June 4, 2019", THREE_DAYS),
+            ("key:Left", "@Monday, June 3, 2019", PREVIOUS_DAYS),
+            ("key:Right", "@Tuesday, June 4, 2019", THREE_DAYS),
+            ("key:Right", "@Wednesday, June 5, 2019", THREE_DAYS),
+            ("key:Right", "@Thursday, June 6, 2019", THREE_DAYS),
+            ("key:Right", "@Friday, June 7, 2019", NEXT_DAYS),
+        ]);
+    }
+
+    #[test]
+    fn three_days_up_and_down() {
+        short_calendar("click:Three days", THREE_DAYS, &[
+            ("key:Up", "@Sunday, June 2, 2019", PREVIOUS_DAYS),
+            ("key:Down", "@Wednesday, June 5, 2019", THREE_DAYS),
+            ("key:Down", "@Saturday, June 8, 2019", NEXT_DAYS),
+        ]);
+    }
+
+    #[test]
+    fn three_days_page_up_and_down() {
+        short_calendar("click:Three days", THREE_DAYS, &[
+            ("key:PageUp", "@Sunday, June 2, 2019", PREVIOUS_DAYS),
+            ("key:PageDown", "@Wednesday, June 5, 2019", THREE_DAYS),
+            ("key:PageDown", "@Saturday, June 8, 2019", NEXT_DAYS),
+        ]);
+    }
+
+    #[test]
+    fn three_days_shift_page_up_and_down() {
+        short_calendar("click:Three days", THREE_DAYS, &[
+            ("key:shift-PageUp", "@Sunday, June 2, 2019", PREVIOUS_DAYS),
+            ("key:shift-PageDown", "@Wednesday, June 5, 2019", THREE_DAYS),
+            ("key:shift-PageDown", "@Saturday, June 8, 2019", NEXT_DAYS),
+        ]);
+    }
+
+    #[test]
+    fn three_days_home_and_end() {
+        short_calendar("click:Three days", THREE_DAYS, &[
+            ("key:Home", "@Tuesday, June 4, 2019", THREE_DAYS),
+            ("key:End", "@Thursday, June 6, 2019", THREE_DAYS),
+        ]);
+    }
+
+    #[test]
+    fn one_week_left_and_right() {
+        short_calendar("click:One week", ONE_WEEK, &[
+            ("key:Left", "@Tuesday, June 4, 2019", ONE_WEEK),
+            ("key:Left", "@Monday, June 3, 2019", ONE_WEEK),
+            ("key:Left", "@Sunday, June 2, 2019", ONE_WEEK),
+            ("key:Left", "@Saturday, June 1, 2019", PREVIOUS_WEEK),
+            ("key:Right", "@Sunday, June 2, 2019", ONE_WEEK),
+            ("key:End", "@Saturday, June 8, 2019", ONE_WEEK),
+            ("key:Right", "@Sunday, June 9, 2019", NEXT_WEEK),
+        ]);
+    }
+
+    #[test]
+    fn one_week_up_and_down() {
+        short_calendar("click:One week", ONE_WEEK, &[
+            ("key:Up", "@Wednesday, May 29, 2019", PREVIOUS_WEEK),
+            ("key:Down", "@Wednesday, June 5, 2019", ONE_WEEK),
+            ("key:Down", "@Wednesday, June 12, 2019", NEXT_WEEK),
+        ]);
+    }
+
+    #[test]
+    fn one_week_page_up_and_down() {
+        short_calendar("click:One week", ONE_WEEK, &[
+            ("key:PageUp", "@Wednesday, May 29, 2019", PREVIOUS_WEEK),
+            ("key:PageDown", "@Wednesday, June 5, 2019", ONE_WEEK),
+            ("key:PageDown", "@Wednesday, June 12, 2019", NEXT_WEEK),
+        ]);
+    }
+
+    #[test]
+    fn one_week_shift_page_up_and_down() {
+        short_calendar("click:One week", ONE_WEEK, &[
+            ("key:shift-PageUp", "@Sunday, May 5, 2019", "grid \"May 5 to 11, 2019\""),
+            ("key:shift-PageDown", "@Wednesday, June 5, 2019", ONE_WEEK),
+            ("key:shift-PageDown", "@Friday, July 5, 2019", "grid \"June 30 to July 6, 2019\""),
+        ]);
+    }
+
+    #[test]
+    fn one_week_home_and_end() {
+        short_calendar("click:One week", ONE_WEEK, &[
+            ("key:Home", "@Sunday, June 2, 2019", ONE_WEEK),
+            ("key:End", "@Saturday, June 8, 2019", ONE_WEEK),
+        ]);
+    }
+
+    #[test]
+    fn two_weeks_left_and_right() {
+        short_calendar("click:Two weeks", TWO_WEEKS, &[
+            ("key:Left", "@Tuesday, June 4, 2019", TWO_WEEKS),
+            ("key:Left", "@Monday, June 3, 2019", TWO_WEEKS),
+            ("key:Left", "@Sunday, June 2, 2019", TWO_WEEKS),
+            ("key:Left", "@Saturday, June 1, 2019", PREVIOUS_WEEKS),
+            ("key:Right", "@Sunday, June 2, 2019", TWO_WEEKS),
+            ("key:Down", "@Sunday, June 9, 2019", TWO_WEEKS),
+            ("key:End", "@Saturday, June 15, 2019", TWO_WEEKS),
+            ("key:Right", "@Sunday, June 16, 2019", NEXT_WEEKS),
+        ]);
+    }
+
+    #[test]
+    fn two_weeks_up_and_down() {
+        short_calendar("click:Two weeks", TWO_WEEKS, &[
+            ("key:Up", "@Wednesday, May 29, 2019", PREVIOUS_WEEKS),
+            ("key:Down", "@Wednesday, June 5, 2019", TWO_WEEKS),
+            ("key:Down", "@Wednesday, June 12, 2019", TWO_WEEKS),
+            ("key:Down", "@Wednesday, June 19, 2019", NEXT_WEEKS),
+        ]);
+    }
+
+    #[test]
+    fn two_weeks_page_up_and_down() {
+        short_calendar("click:Two weeks", TWO_WEEKS, &[
+            ("key:PageUp", "@Wednesday, May 29, 2019", PREVIOUS_WEEKS),
+            ("key:PageDown", "@Wednesday, June 5, 2019", TWO_WEEKS),
+            ("key:PageDown", "@Wednesday, June 12, 2019", TWO_WEEKS),
+        ]);
+    }
+
+    #[test]
+    fn two_weeks_shift_page_up_and_down() {
+        short_calendar("click:Two weeks", TWO_WEEKS, &[
+            ("key:shift-PageUp", "@Sunday, May 5, 2019", "grid \"April 28 to May 11, 2019\""),
+            ("key:shift-PageDown", "@Wednesday, June 5, 2019", TWO_WEEKS),
+            ("key:shift-PageDown", "@Friday, July 5, 2019", "grid \"June 30 to July 13, 2019\""),
+        ]);
+    }
+
+    #[test]
+    fn two_weeks_home_and_end() {
+        short_calendar("click:Two weeks", TWO_WEEKS, &[
+            ("key:Home", "@Sunday, June 2, 2019", TWO_WEEKS),
+            ("key:End", "@Saturday, June 8, 2019", TWO_WEEKS),
+            ("key:Down", "@Saturday, June 15, 2019", TWO_WEEKS),
+            ("key:Home", "@Sunday, June 9, 2019", TWO_WEEKS),
+        ]);
+    }
+
+    fn short_calendar_layout(as_range: bool, one_week: bool) {
+        let mut steps = vec![
+            s("click:April 2026 calendar", "Show April 1"),
+            s("click:Week from Sunday", "Begin weeks on Sunday"),
+        ];
+        if as_range { steps.push(s("click:#Arg::Range", "Select date ranges")); }
+        let (mode, heading, range, columns, outside) = if one_week {
+            ("click:One week", "March 29 – April 4, 2026", "March 29 to April 4, 2026", "7 columns", "@Saturday, March 28, 2026")
+        } else {
+            ("click:Two days", "April 1 – 2, 2026", "April 1 to 2, 2026", "2 columns", "@Friday, April 3, 2026")
+        };
+        steps.push(s(mode, "Show a shorter date grid")
+            .check(C::shows(heading)).check(C::structure(range, "1 rows")).check(C::structure(range, columns))
+            .check(C::hides(outside)));
+        if as_range {
+            steps.extend([
+                s("click:@Wednesday, April 1, 2026", "Pick the beginning of the range"),
+                s("click:@Thursday, April 2, 2026", "Pick the end of the range")
+                    .check(C::text("#Ids::Subject", "Picked: Apr 1, 2026 – Apr 2, 2026")),
+            ]);
+        }
+        play(Story::Calendar, steps);
+    }
+
+    #[test]
+    fn calendar_shows_one_week() { short_calendar_layout(false, true); }
+
+    #[test]
+    fn calendar_shows_two_days() { short_calendar_layout(false, false); }
+
+    #[test]
+    fn range_calendar_shows_one_week() { short_calendar_layout(true, true); }
+
+    #[test]
+    fn range_calendar_shows_two_days() { short_calendar_layout(true, false); }
+
+    #[test]
+    fn changing_duration_keeps_the_current_date() {
+        play(Story::Calendar, vec![
+            s("click:April 2026 calendar", "Show April"),
+            s("click:Week from Sunday", "Begin weeks on Sunday"),
+            s("click:@Tuesday, April 7, 2026", "Choose April 7"),
+            s("click:One week", "Show the week containing the date")
+                .check(C::shows("April 5 – 11, 2026")).check(C::aria("grid \"April 5 to 11, 2026\"")),
+            s("click:Full month", "Change the duration without losing the chosen date")
+                .check(C::aria("grid \"April 2026\"")).check(C::aria("gridcell \"7\" [selected]"))
+                .check(C::text("#Ids::Subject", "Picked: Apr 7, 2026")),
+        ]);
+    }
 
     #[test]
     fn day_focus_follows_the_input_method() {
@@ -1768,6 +2143,134 @@ mod color_picker {
             s("key:Enter", "Commit it").check(C::text("#Ids::Value", "Chosen: #00FF00")),
         ]);
     }
+
+    #[test]
+    fn hue_wheel_exposes_a_degree_slider() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hue wheel", "Show the hue wheel")
+                .check(C::aria("slider \"Hue\"")).check(C::says("Hue", "range 0..360"))
+                .check(C::says("Hue", "value text \"0°\"")).check(C::value("Hue", 0.0)),
+            s("click:@Reset wheel", "Begin before the wheel"),
+            s("key:Tab", "Focus the slider"),
+            s("key:Right", "The slider steps one degree").check(C::value("Hue", 1.0)),
+        ]);
+    }
+
+    #[test]
+    fn hue_wheel_is_a_single_tab_stop_with_a_focus_ring() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hue wheel", "Show the hue wheel").check(C::ring("@Hue", false)),
+            s("click:@Reset wheel", "Begin before the wheel").check(C::focused("@Reset wheel")),
+            s("key:Tab", "Tab reaches the thumb").check(C::focused("@Hue")).check(C::ring("@Hue", true))
+                .check(C::outline("@Hue", true)),
+            s("key:Tab", "The next Tab leaves the wheel").check(C::focused("@Rotate hue by 90°"))
+                .check(C::ring("@Hue", false)).check(C::outline("@Hue", false)),
+            s("key:shift-Tab", "Shift+Tab reaches the same thumb").check(C::focused("@Hue")).check(C::ring("@Hue", true)),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_hue_wheel_cannot_take_keyboard_focus_or_change() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hue wheel", "Show the hue wheel"),
+            s("click:#Arg::Disabled", "Disable the wheel").check(C::says("Hue", "disabled")),
+            s("click:@Reset wheel", "Begin before the wheel"),
+            s("key:Tab", "Tab skips the thumb").check(C::focused("@Rotate hue by 90°")),
+            s("key:shift-Tab", "Shift+Tab also skips the thumb").check(C::focused("@Reset wheel")),
+            s("click:@Hue", "A click cannot put focus on the disabled thumb").check(C::unfocused("@Hue")),
+            s("key:Right", "Right cannot adjust the disabled wheel").check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 0")),
+            s("key:Left", "Left cannot adjust it either").check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn hue_wheel_steps_with_both_arrow_axes_and_wraps() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hue wheel", "Show the hue wheel"),
+            s("click:@Reset wheel", "Start at red"),
+            s("key:Tab", "Focus the thumb").check(C::focused("@Hue")),
+            s("key:Right", "Right adds one degree and leaves the other channels at full red's levels")
+                .check(C::value("Hue", 1.0)).check(C::text("#Ids::Value", "Chosen: #FF0400")).check(C::text("#Ids::Count", "Color changes: 1")),
+            s("key:Left", "Left goes back to red").check(C::value("Hue", 0.0)).check(C::text("#Ids::Value", "Chosen: #FF0000"))
+                .check(C::text("#Ids::Count", "Color changes: 2")),
+            s("key:Up", "Up adds one degree").check(C::value("Hue", 1.0)).check(C::text("#Ids::Value", "Chosen: #FF0400"))
+                .check(C::text("#Ids::Count", "Color changes: 3")),
+            s("key:Down", "Down goes back to red").check(C::value("Hue", 0.0)).check(C::text("#Ids::Value", "Chosen: #FF0000"))
+                .check(C::text("#Ids::Count", "Color changes: 4")),
+            s("key:Left", "Moving back from zero wraps to 359 degrees").check(C::value("Hue", 359.0))
+                .check(C::text("#Ids::Value", "Chosen: #FF0004")).check(C::text("#Ids::Count", "Color changes: 5")),
+            s("key:Right", "Moving forward from 359 returns to zero").check(C::value("Hue", 0.0)),
+        ]);
+    }
+
+    #[test]
+    fn hue_wheel_steps_fifteen_degrees_per_page_and_repeats() {
+        play(Story::ColorPicker, vec![
+            s("click:@Hue wheel", "Show the hue wheel"),
+            s("click:@Reset wheel", "Start at zero degrees"),
+            s("key:Tab", "Focus the thumb").check(C::focused("@Hue")),
+            s("key:PageUp", "Page Up adds 15 degrees").check(C::value("Hue", 15.0)).check(C::text("#Ids::Value", "Chosen: #FF4000")),
+            s("key:PageDown", "Page Down subtracts 15 degrees").check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 2")),
+            s("key:PageUp", "Hold Page Up").check(C::value("Hue", 15.0)),
+            s("key-repeat:PageUp", "The first repeat adds 15").check(C::value("Hue", 30.0)),
+            s("key-repeat:PageUp", "The second repeat adds 15").check(C::value("Hue", 45.0)),
+            s("key:PageDown", "Hold Page Down").check(C::value("Hue", 30.0)),
+            s("key-repeat:PageDown", "The first repeat subtracts 15").check(C::value("Hue", 15.0)),
+            s("key-repeat:PageDown", "The second repeat returns to red").check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 8")),
+        ]);
+    }
+
+    #[test]
+    fn hue_wheel_thumb_follows_mouse_and_touch_drags() {
+        let mut steps = vec![s("click:@Hue wheel", "Show the hue wheel")];
+        for (press, follow) in [("press:@Hue", "hover:#Ids::Control"), ("touch-hold:@Hue", "touch-move:#Ids::Control")] {
+            steps.extend([
+                s("click:@Reset wheel", "Start at zero degrees with focus outside the wheel"),
+                s(press, "Holding the thumb focuses it without changing the hue").check(C::focused("@Hue"))
+                    .check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 0")),
+                s(follow, "Dragging to the bottom sets a quarter turn").check(C::focused("@Hue"))
+                    .check(C::value("Hue", 90.0)).check(C::text("#Ids::Value", "Chosen: #80FF00")).check(C::text("#Ids::Count", "Color changes: 1")),
+                s("release", "Release keeps focus and does not report another color").check(C::focused("@Hue")).check(C::text("#Ids::Count", "Color changes: 1")),
+            ]);
+        }
+        play(Story::ColorPicker, steps);
+    }
+
+    #[test]
+    fn hue_wheel_track_accepts_mouse_and_touch_drags() {
+        let mut steps = vec![s("click:@Hue wheel", "Show the hue wheel")];
+        for (press, follow) in [("press:#Ids::Control", "hover:#Ids::Beside"), ("touch-hold:#Ids::Control", "touch-move:#Ids::Beside")] {
+            steps.extend([
+                s("click:@Reset wheel", "Start at zero degrees"),
+                s(press, "Pressing the bottom of the track immediately sets 90 degrees").check(C::focused("@Hue"))
+                    .check(C::value("Hue", 90.0)).check(C::text("#Ids::Count", "Color changes: 1")),
+                s(follow, "Dragging left sets 180 degrees").check(C::focused("@Hue"))
+                    .check(C::value("Hue", 180.0)).check(C::text("#Ids::Value", "Chosen: #00FFFF")).check(C::text("#Ids::Count", "Color changes: 2")),
+                s("release", "Release leaves 180 degrees and focus on the thumb").check(C::focused("@Hue")).check(C::text("#Ids::Count", "Color changes: 2")),
+            ]);
+        }
+        play(Story::ColorPicker, steps);
+    }
+
+    #[test]
+    fn a_disabled_hue_wheel_ignores_mouse_and_touch_drags() {
+        let mut steps = vec![s("click:@Hue wheel", "Show the hue wheel"), s("click:#Arg::Disabled", "Disable the wheel")];
+        for (press, follow) in [
+            ("press:@Hue", "hover:#Ids::Control"), ("touch-hold:@Hue", "touch-move:#Ids::Control"),
+            ("press:#Ids::Control", "hover:#Ids::Beside"), ("touch-hold:#Ids::Control", "touch-move:#Ids::Beside"),
+        ] {
+            steps.extend([
+                s("click:@Reset wheel", "Start at zero degrees with focus outside the wheel"),
+                s(press, "A press cannot focus the disabled thumb or change its value").check(C::unfocused("@Hue"))
+                    .check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 0")),
+                s(follow, "Dragging cannot change it").check(C::unfocused("@Hue")).check(C::value("Hue", 0.0))
+                    .check(C::text("#Ids::Count", "Color changes: 0")),
+                s("release", "Release still reports no change or focus").check(C::unfocused("@Hue"))
+                    .check(C::value("Hue", 0.0)).check(C::text("#Ids::Count", "Color changes: 0")),
+            ]);
+        }
+        play(Story::ColorPicker, steps);
+    }
 }
 
 mod list {
@@ -1842,6 +2345,68 @@ mod list {
 mod listbox {
     use super::*;
 
+    #[test]
+    fn options_can_have_names_distinct_from_their_visible_text() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::Label", "Give each option an explicit accessible name")
+                .check(C::shows("Cat")).check(C::shows("Dog")).check(C::shows("Kangaroo"))
+                .check(C::aria("option \"Animal option: Cat\""))
+                .check(C::aria("option \"Animal option: Dog\""))
+                .check(C::aria("option \"Animal option: Kangaroo\""))
+                .check(C::no_aria("option \"Cat\"")),
+            s("click:@Animal option: Dog", "Select the option using its accessible name")
+                .check(C::selected("Animal option: Dog")),
+            s("key:k", "Typeahead still uses the visible option text")
+                .check(C::focused("@Animal option: Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_virtual_focus_listbox_takes_focus_on_mount_when_requested() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::AutoFocus", "Mount a listbox that asks for focus")
+                .check(C::focused("@Favorite animal")).check(C::active("Cat")).check(C::unfocused("@Cat")),
+            s("click:#Arg::Preselected", "Mount it again with Dog and Kangaroo preselected")
+                .check(C::focused("@Favorite animal")).check(C::active("Dog")).check(C::unfocused("@Dog")),
+            s("key:Down", "The active option changes while the listbox keeps focus")
+                .check(C::focused("@Favorite animal")).check(C::active("Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn pointer_selection_respects_press_timing() {
+        play(Story::Listbox, vec![
+            s("click:single", "Use a single selection"),
+            s("press:@Dog", "The default selects on pointer down").check(C::selected("Dog"))
+                .check(C::text("#Ids::Value", "Selected: 1")),
+            s("release", "Releasing does not toggle the option back")
+                .check(C::selected("Dog")).check(C::text("#Ids::Value", "Selected: 1")),
+            s("click:On pointer down", "Explicitly select on pointer down")
+                .check(C::text("#Ids::Value", "Selected: 0")),
+            s("press:@Cat", "The explicit setting selects while pressed").check(C::selected("Cat")),
+            s("release", "The option stays selected after release").check(C::selected("Cat")),
+            s("click:On pointer up", "Explicitly select on pointer up")
+                .check(C::text("#Ids::Value", "Selected: 0")),
+            s("press:@Dog", "Holding the button does not select yet")
+                .check(C::text("#Ids::Value", "Selected: 0")),
+            s("release", "Releasing over the option selects it")
+                .check(C::selected("Dog")).check(C::text("#Ids::Value", "Selected: 1")),
+        ]);
+    }
+
+    #[test]
+    fn a_plain_listbox_does_not_move_focus_on_hover() {
+        play(Story::Listbox, vec![
+            s("click:Clear selection", "Focus the control preceding the listbox"),
+            s("hover:@Cat", "Hover over the first option")
+                .check(C::hovered("@Cat", true)).check(C::unfocused("@Cat"))
+                .check(C::focused("@Clear selection")),
+            s("key:Tab", "Move focus into the listbox").check(C::focused("@Cat")),
+            s("hover:@Dog", "Hover over a different option")
+                .check(C::hovered("@Dog", true)).check(C::unfocused("@Dog")).check(C::focused("@Cat")),
+        ]);
+    }
+
     /// What is active with no option highlighted: the search field.
     const FIELD: &str = "Find an animal";
 
@@ -1852,6 +2417,91 @@ mod listbox {
             s("click:Clear selection", "Start at the button before the list"),
             s("key:Tab", "Tab into the search field").check(C::focused("@Find an animal")),
         ]
+    }
+
+    fn searching_with_every_animal_selected() -> Vec<Step> {
+        vec![
+            s("click:a search field", "Add a search field"),
+            s("click:#Arg::Checked", "Start with select-all active"),
+            s("click:Select all animals", "Focus the preceding button")
+                .check(C::selected("Cat")).check(C::selected("Dog")).check(C::selected("Kangaroo")).check(C::selected("Snake"))
+                .check(C::says("Panda", "disabled")).check(C::never_says("Panda", "selected")),
+            s("key:Tab", "Focus the search field").check(C::focused("@Find an animal")),
+        ]
+    }
+
+    #[test]
+    fn toggling_in_a_filtered_list_preserves_hidden_selections() {
+        play(Story::Listbox, [searching_with_every_animal_selected(), vec![
+            s("type:a", "Hide Dog while leaving the matching options selected")
+                .check(C::hides("@Dog")).check(C::active("Cat")).check(C::selected("Cat")).check(C::selected("Kangaroo")),
+            s("key:Down", "Move to Kangaroo").check(C::active("Kangaroo")),
+            s("key:Enter", "Deselect the focused option").check(C::never_says("Kangaroo", "selected"))
+                .check(C::text("#Ids::Value", "Selected: 3")),
+            s("key:Backspace", "Clear the filter and check the full selection")
+                .check(C::selected("Cat")).check(C::selected("Dog")).check(C::selected("Snake"))
+                .check(C::never_says("Kangaroo", "selected")).check(C::never_says("Panda", "selected")),
+        ]].concat());
+    }
+
+    #[test]
+    fn filtering_without_toggling_keeps_select_all_active() {
+        play(Story::Listbox, [searching_with_every_animal_selected(), vec![
+            s("type:dog", "Show only Dog").check(C::selected("Dog")).check(C::hides("@Cat"))
+                .check(C::hides("@Kangaroo")).check(C::hides("@Snake")).check(C::text("#Ids::Value", "Selected: all")),
+            s("key:ctrl-a", "Select the search text"),
+            s("key:Backspace", "Clear the filter without changing the selection")
+                .check(C::selected("Cat")).check(C::selected("Dog")).check(C::selected("Kangaroo")).check(C::selected("Snake"))
+                .check(C::never_says("Panda", "selected")).check(C::text("#Ids::Value", "Selected: all")),
+        ]].concat());
+    }
+
+    #[test]
+    fn filtered_section_toggles_keep_the_other_sections_selected() {
+        play(Story::Listbox, [vec![s("click:#Arg::Sections", "Divide the options into two named sections")],
+            searching_with_every_animal_selected(), vec![
+                s("type:a", "Filter the named sections while retaining their matches")
+                    .check(C::aria("group \"Mammals\"")).check(C::aria("group \"Other animals\"")).check(C::hides("@Dog")),
+                s("key:Down", "Move to Kangaroo").check(C::active("Kangaroo")),
+                s("key:Enter", "Deselect Kangaroo"),
+                s("type:t", "Filter away the second section")
+                    .check(C::no_aria("group \"Other animals\"")).check(C::selected("Cat")),
+                s("key:ctrl-a", "Select the search text"),
+                s("key:Backspace", "Both sections return with their other selections")
+                    .check(C::aria("group \"Other animals\"")).check(C::selected("Cat")).check(C::selected("Dog"))
+                    .check(C::selected("Snake")).check(C::never_says("Kangaroo", "selected")),
+            ]].concat());
+    }
+
+    #[test]
+    fn multiple_filter_toggle_and_clear_cycles_preserve_selection() {
+        play(Story::Listbox, [searching_with_every_animal_selected(), vec![
+            s("type:a", "Apply the first filter"),
+            s("key:Down", "Move to Kangaroo").check(C::active("Kangaroo")),
+            s("key:Enter", "Deselect Kangaroo"),
+            s("key:Backspace", "Clear the first filter").check(C::selected("Dog")).check(C::never_says("Kangaroo", "selected")),
+            s("type:dog", "Apply a different filter").check(C::active("Dog")).check(C::selected("Dog")),
+            s("key:Enter", "Deselect Dog").check(C::text("#Ids::Value", "Selected: 2")),
+            s("key:ctrl-a", "Select the search text"),
+            s("key:Backspace", "Clear the second filter")
+                .check(C::selected("Cat")).check(C::selected("Snake")).check(C::never_says("Dog", "selected"))
+                .check(C::never_says("Kangaroo", "selected")),
+        ]].concat());
+    }
+
+    #[test]
+    fn filtered_select_all_omits_disabled_options_when_materialized() {
+        play(Story::Listbox, [searching_with_every_animal_selected(), vec![
+            s("type:an", "Show Kangaroo and disabled Panda")
+                .check(C::selected("Kangaroo")).check(C::says("Panda", "disabled"))
+                .check(C::never_says("Panda", "selected")).check(C::hides("@Dog")),
+            s("key:Enter", "Deselect Kangaroo and turn select-all into explicit keys")
+                .check(C::active("Kangaroo")).check(C::text("#Ids::Value", "Selected: 3")),
+            s("key:ctrl-a", "Select the search text"),
+            s("key:Backspace", "Reveal the other options")
+                .check(C::selected("Cat")).check(C::selected("Dog")).check(C::selected("Snake"))
+                .check(C::never_says("Panda", "selected")).check(C::never_says("Kangaroo", "selected")),
+        ]].concat());
     }
 
     /// RA Autocomplete: should support keyboard navigation
@@ -2417,6 +3067,33 @@ mod listbox {
                 s("key:Enter", "Drop").check(C::position("Cat", 1, 5)).check(C::position("Dog", 2, 5)),
             ],
         ].concat());
+    }
+
+    #[test]
+    fn a_pointer_drag_on_an_unselected_option_leaves_the_selection_in_place() {
+        play(Story::Listbox, vec![
+            s("click:reorder", "Enable reordering"),
+            s("click:Dog", "Select Dog"),
+            s("click:Kangaroo", "Also select Kangaroo").check(C::text("#Ids::Value", "Selected: 2")),
+            s("drag:Cat -> Snake @bottom", "Move the unselected Cat below Snake")
+                .check(C::position("Cat", 5, 5)).check(C::position("Dog", 1, 5)).check(C::position("Kangaroo", 2, 5))
+                .check(C::selected("Dog")).check(C::selected("Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_keyboard_drag_on_an_unselected_option_leaves_the_selection_in_place() {
+        play(Story::Listbox, vec![
+            s("click:reorder", "Enable reordering"),
+            s("click:Dog", "Select Dog"),
+            s("click:Kangaroo", "Also select Kangaroo").check(C::text("#Ids::Value", "Selected: 2")),
+            s("key:Home", "Focus Cat without selecting it").check(C::focused("@Cat"))
+                .check(C::text("#Ids::Value", "Selected: 2")),
+            s("key:Enter", "Begin dragging Cat").check(C::announced("Started dragging.")),
+            s("key:End", "Move the target below Snake").check(C::active("Insert after Snake")),
+            s("key:Enter", "Drop Cat alone").check(C::position("Cat", 5, 5)).check(C::position("Dog", 1, 5))
+                .check(C::position("Kangaroo", 2, 5)).check(C::selected("Dog")).check(C::selected("Kangaroo")),
+        ]);
     }
 
     /// RA ListBox drag and drop: dropping in another list (RA

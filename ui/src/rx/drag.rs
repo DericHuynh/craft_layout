@@ -31,14 +31,43 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::cell::{Cell, RefCell};
 
-/// What a drop brings: the dragged items' keys (from a collection of the
-/// same key type), their text, and paths of files from the desktop.
+/// One dragged item with text in one or more named formats.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DragItem {
+    formats: BTreeMap<String, String>,
+}
+
+impl DragItem {
+    /// An item with data in one format, such as `text/plain`.
+    pub fn text(format: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::default().with_text(format, value)
+    }
+
+    /// Adds another representation of the same item.
+    pub fn with_text(mut self, format: impl Into<String>, value: impl Into<String>) -> Self {
+        self.formats.insert(format.into(), value.into());
+        self
+    }
+
+    /// This item's formats and the text offered in each.
+    pub fn formats(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.formats.iter().map(|(format, value)| (format.as_str(), value.as_str()))
+    }
+
+    /// Its text in `format`, if offered.
+    pub fn get_text(&self, format: &str) -> Option<&str> { self.formats.get(format).map(String::as_str) }
+}
+
+/// What a drop brings: typed data per item, any keys from a collection
+/// of the same key type, and paths of files from the desktop.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DropItems<K> {
     /// The keys, when they came from a collection keyed as this one.
     pub keys: Vec<K>,
-    /// Each item's text, as its collection names it, or text dropped.
+    /// Each item's `text/plain` representation, when provided.
     pub texts: Vec<String>,
+    /// All representations of each text item, in the order dragged.
+    pub data: Vec<DragItem>,
     /// Paths of files dropped.
     pub files: Vec<String>,
 }
@@ -124,6 +153,19 @@ pub struct DragEnd<K> {
 
 type Handler<'b, E> = Option<Box<dyn Fn(&mut Ui<'b>, &E) + 'b>>;
 
+/// The operations and payload kinds available to a drop target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DropOffer {
+    /// The source's allowed operations, narrowed by the user's modifiers.
+    pub operations: Operations,
+    /// Whether it carries text.
+    pub has_text: bool,
+    /// Whether it carries files.
+    pub has_files: bool,
+}
+
+pub(crate) type DropOperationRule<'b> = Box<dyn Fn(&Ctx<'b>, DropOffer) -> DropOperation + 'b>;
+
 /// How a collection takes part in drag and drop: which of its items drag,
 /// what drops it takes, and what it does with them (React Aria's
 /// `useDragAndDrop` options). Give it to a collection with its
@@ -131,9 +173,11 @@ type Handler<'b, E> = Option<Box<dyn Fn(&mut Ui<'b>, &E) + 'b>>;
 /// and the rest.
 pub struct DragAndDrop<'b, K: 'static> {
     pub(crate) draggable: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
+    pub(crate) drag_items: Option<Box<dyn Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b>>,
     pub(crate) drags: bool,
     pub(crate) operations: Operations,
     pub(crate) preferred: Option<DropOperation>,
+    pub(crate) drop_operation: Option<DropOperationRule<'b>>,
     pub(crate) accepts_keys: bool,
     pub(crate) accepts_text: bool,
     pub(crate) accepts_files: bool,
@@ -158,9 +202,11 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
     pub fn new() -> Self {
         DragAndDrop {
             draggable: None,
+            drag_items: None,
             drags: false,
             operations: Operations::ALL,
             preferred: None,
+            drop_operation: None,
             accepts_keys: true,
             accepts_text: false,
             accepts_files: false,
@@ -178,10 +224,23 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
     }
     /// Its items drag (every one, or those `f` holds draggable).
     pub fn draggable(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.drags = true; self.draggable = Some(Box::new(f)); self }
+    /// Builds the dragged data from the carried keys. By default each item
+    /// offers its collection label as `text/plain`.
+    pub fn drag_items(mut self, f: impl Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b) -> Self {
+        self.drags = true;
+        self.drag_items = Some(Box::new(f));
+        self
+    }
     /// What a drag from it may do where it drops (all by default).
     pub fn allowed_operations(mut self, ops: Operations) -> Self { self.operations = ops; self }
     /// What a drop does when the modifiers held say nothing.
     pub fn preferred_operation(mut self, op: DropOperation) -> Self { self.preferred = Some(op); self }
+    /// Chooses an operation from the source's offer. An unavailable operation
+    /// or [`Cancel`](DropOperation::Cancel) declines the drop.
+    pub fn drop_operation(mut self, f: impl Fn(&Ctx<'b>, DropOffer) -> DropOperation + 'b) -> Self {
+        self.drop_operation = Some(Box::new(f));
+        self
+    }
     /// Takes text dropped (from another collection keyed otherwise, or
     /// another widget).
     pub fn accept_text(mut self) -> Self { self.accepts_text = true; self }
@@ -302,8 +361,8 @@ struct Session {
     keys: Rc<dyn Any>,
     /// The item that started the drag, even when the selection starts elsewhere.
     origin: Box<dyn Any>,
-    /// Their names.
-    texts: Vec<String>,
+    /// The items as supplied by the source.
+    data: Vec<DragItem>,
     /// What it may do where it drops.
     ops: Operations,
     /// From the keyboard.
@@ -372,6 +431,8 @@ struct Incoming<K> {
     keys: Option<Vec<K>>,
     text: bool,
     files: bool,
+    operations: Operations,
+    modifiers: Modifiers,
 }
 
 /// A press on a row that may become a drag.
@@ -490,8 +551,24 @@ pub(crate) fn zone<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, cfg: DragAndDr
         }
     });
     cx.on_cleanup(move |_| {
+        let drag = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.over, s.keyboard)));
+        let order = if drag.is_some_and(|(source, target, keyboard)| source != id && target == Some(id) && keyboard) {
+            zones_in_order()
+        } else { Vec::new() };
         ZONES.with(|z| z.borrow_mut().retain(|e| e.id != id));
-        SESSION.with(|s| { let mut s = s.borrow_mut(); if s.as_ref().is_some_and(|s| s.source == id) { *s = None; } });
+        let Some((source, target, keyboard)) = drag else { return; };
+        if source == id {
+            SESSION.with(|s| { s.borrow_mut().take(); });
+            send_all(Call::End);
+        } else if target == Some(id) && keyboard {
+            let after = order.iter().position(|&entry| entry == id).map_or(0, |i| i + 1);
+            for &candidate in order[after..].iter().chain(&order[..after]) {
+                if candidate != id && candidate != source { send(candidate, Call::Arrive { from: id, forward: true }); }
+            }
+            if order.contains(&source) { send(source, Call::Arrive { from: id, forward: true }); }
+        } else if target == Some(id) {
+            SESSION.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.over = None; } });
+        }
     });
     zone
 }
@@ -526,8 +603,27 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         SESSION.with(|s| {
             let s = s.borrow();
             let s = s.as_ref()?;
-            Some(Incoming { internal: s.source == self.id, keys: s.keys.downcast_ref::<Vec<K>>().cloned(), text: !s.texts.is_empty(), files: false })
+            Some(Incoming {
+                internal: s.source == self.id,
+                keys: s.keys.downcast_ref::<Vec<K>>().cloned(),
+                text: s.data.iter().any(|item| !item.formats.is_empty()), files: false,
+                operations: s.ops, modifiers: s.modifiers,
+            })
         })
+    }
+
+    fn operation(&self, cx: &Ctx<'b>, inc: &Incoming<K>) -> DropOperation {
+        let available = dnd::modifier_operation(inc.modifiers, self.w.mac)
+            .map_or(inc.operations, |op| inc.operations.and(Operations::of(&[op])));
+        if available == Operations::NONE { return DropOperation::Cancel; }
+        let preferred = self.cfg.drop_operation.as_ref().map(|f| f(cx, DropOffer {
+            operations: available, has_text: inc.text, has_files: inc.files,
+        })).or(self.cfg.preferred);
+        match preferred {
+            Some(op) if available.allows(op) => op,
+            Some(_) => DropOperation::Cancel,
+            None => available.first(),
+        }
     }
 
     /// Whether `t` takes what comes.
@@ -562,6 +658,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
 
     /// The target under a window point.
     fn target_at(&self, cx: &Ctx<'b>, inc: &Incoming<K>, x: f32, y: f32) -> Option<DropTarget<K>> {
+        if self.operation(cx, inc) == DropOperation::Cancel { return None; }
         let horizontal = self.w.orientation == Orientation::Horizontal;
         let rtl = horizontal && self.w.rtl.holds(cx);
         let mut rows: Vec<(K, f32, f32)> = self.rows.borrow().iter().map(|(k, r)| {
@@ -606,9 +703,12 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         if SESSION.with(|s| s.borrow().is_some()) || !self.draggable(cx, key) { return false; }
         let selected = (self.w.selected)(cx);
         let keys: Vec<K> = if selected.contains(key) { selected.into_iter().filter(|k| self.draggable(cx, k)).collect() } else { alloc::vec![key.clone()] };
-        let texts: Vec<String> = keys.iter().map(|k| (self.w.text)(cx, k)).collect();
-        let shown = if keys.len() == 1 { texts[0].clone() } else { Text::from(KitMessage::DraggedItems(keys.len())).into_words() };
-        SESSION.with(|s| *s.borrow_mut() = Some(Session { source: self.id, keys: Rc::new(keys.clone()), origin: Box::new(key.clone()), texts, ops: self.cfg.operations, keyboard, over: None, modifiers, result: DropOperation::Cancel }));
+        let shown = if keys.len() == 1 { (self.w.text)(cx, key) } else { Text::from(KitMessage::DraggedItems(keys.len())).into_words() };
+        let data = self.cfg.drag_items.as_ref().map_or_else(
+            || keys.iter().map(|k| DragItem::text("text/plain", (self.w.text)(cx, k))).collect(),
+            |f| f(cx, &keys),
+        );
+        SESSION.with(|s| *s.borrow_mut() = Some(Session { source: self.id, keys: Rc::new(keys.clone()), origin: Box::new(key.clone()), data, ops: self.cfg.operations, keyboard, over: None, modifiers, result: DropOperation::Cancel }));
         cx[self.dragged] = keys.iter().cloned().collect();
         if cx[self.waiting] { cx[self.waiting] = false; }
         if let Some(f) = &self.cfg.on_drag_start { f(cx, &keys); }
@@ -627,23 +727,30 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// here, else to the first (or, by Shift+Tab, the last) that takes it.
     fn arrive(&'b self, cx: &mut Ui<'b>, forward: Option<bool>) -> bool {
         let Some(inc) = self.incoming() else { return false };
-        if forward.is_some() {
-            let ops = SESSION.with(|s| s.borrow().as_ref().map_or(Operations::NONE, |s| s.ops));
-            if dnd::choose_operation(ops, Modifiers::default(), self.w.mac, self.cfg.preferred) == DropOperation::Cancel { return false; }
-        }
+        let takes = self.operation(cx, &inc) != DropOperation::Cancel;
         let focused = (self.w.focused)(cx);
         let selected = (self.w.selected)(cx);
-        let t = self.with_flow(cx, |flow| {
+        let t = takes.then(|| self.with_flow(cx, |flow| {
             let valid = |t: &DropTarget<K>| self.valid(cx, flow, &inc, t);
             match forward {
                 None => dnd::default_target(flow, focused.as_ref(), &selected, &valid),
                 Some(f) => dnd::next_valid(flow, None, f, &valid, false),
             }
-        });
-        if t.is_none() && forward.is_some() { return false; }
+        })).flatten();
+        if t.is_none() && forward.is_some() {
+            if !inc.internal || !cx[self.root].is_some_and(|root| root.exposed_to_focus()) { return false; }
+            let Some(origin) = SESSION.with(|s| s.borrow().as_ref().and_then(|s| s.origin.downcast_ref::<K>().cloned())) else { return false; };
+            if self.rows.borrow().get(&origin).is_some_and(|row| !row.exposed_to_focus()) { return false; }
+            self.focus_after_settle(origin);
+        }
         cx[self.keyboard] = true;
         self.aim(cx, t);
         true
+    }
+
+    fn focus_after_settle(&self, key: K) {
+        self.refocus.replace(Some(key));
+        if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
     }
 
     /// The target is now `t`: its row scrolled into view.
@@ -653,11 +760,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     }
 
     /// Runs the drop on the current target; what it did.
-    fn perform(&'b self, cx: &mut Ui<'b>, items: DropItems<K>, inc: &Incoming<K>, modifiers: Modifiers, ops: Operations) -> DropOperation {
+    fn perform(&'b self, cx: &mut Ui<'b>, items: DropItems<K>, inc: &Incoming<K>) -> DropOperation {
         let Some(t) = cx[self.target].clone() else { return DropOperation::Cancel };
         if !self.with_flow(cx, |flow| self.valid(cx, flow, inc, &t)) { return DropOperation::Cancel; }
-        let preferred = self.cfg.preferred.or(inc.internal.then_some(DropOperation::Move).filter(|op| ops.allows(*op)));
-        let operation = dnd::choose_operation(ops, modifiers, self.w.mac, preferred);
+        let operation = self.operation(cx, inc);
         if operation == DropOperation::Cancel { return operation; }
         let c = &self.cfg;
         let internal = inc.internal;
@@ -685,10 +791,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         // Focus follows what was dropped: the first item moved here, or
         // the items new from elsewhere once they show.
         if internal {
-            if let Some(first) = keys.first() {
-                self.refocus.replace(Some(first.clone()));
-                if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
-            }
+            if let Some(first) = keys.first() { self.focus_after_settle(first.clone()); }
         } else {
             self.before.replace(before);
             cx[self.waiting] = true;
@@ -702,9 +805,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let Some(inc) = self.incoming() else { return };
                 let t = self.target_at(cx, &inc, *x, *y);
                 self.rest(cx, t.as_ref());
+                let accepts = t.is_some();
                 if cx[self.target] != t { cx[self.target] = t; }
                 // Near an edge, the viewport scrolls on.
-                if let (Some(scroll), Some(root)) = (self.w.scroll_by, cx[self.root]) {
+                if accepts && let (Some(scroll), Some(root)) = (self.w.scroll_by, cx[self.root]) {
                     let b = root.bounds();
                     let dy = if self.w.orientation == Orientation::Horizontal { dnd::auto_scroll(*x, b.x, b.x + b.width) } else { dnd::auto_scroll(*y, b.y, b.y + b.height) };
                     if dy != 0.0 { scroll(cx, dy); }
@@ -717,10 +821,11 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             }
             Call::Drop => {
                 let Some(inc) = self.incoming() else { return };
-                let Some((texts, modifiers, ops)) = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.texts.clone(), s.modifiers, s.ops))) else { return };
-                let items = DropItems { keys: inc.keys.clone().unwrap_or_default(), texts, files: Vec::new() };
+                let Some(data) = SESSION.with(|s| s.borrow().as_ref().map(|s| s.data.clone())) else { return };
+                let texts = data.iter().filter_map(|item| item.get_text("text/plain").map(String::from)).collect();
+                let items = DropItems { keys: inc.keys.clone().unwrap_or_default(), texts, data, files: Vec::new() };
                 let keyboard = cx[self.keyboard];
-                let op = self.perform(cx, items, &inc, modifiers, ops);
+                let op = self.perform(cx, items, &inc);
                 SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.result = op; });
                 if keyboard { self.say(cx, if op == DropOperation::Cancel { KitMessage::DropCanceled } else { KitMessage::DropComplete }); }
             }
@@ -749,9 +854,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 if session.result == DropOperation::Cancel && session.keyboard {
                     // Back where it started.
                     self.say(cx, KitMessage::DropCanceled);
-                    if let Some(k) = session.origin.downcast_ref::<K>() {
-                        self.refocus.replace(Some(k.clone()));
-                        if let Some(id) = self.settled.get() { crate::rx::after_settle(id); }
+                    if cx[self.root].is_some_and(|root| root.exposed_to_focus())
+                        && let Some(k) = session.origin.downcast_ref::<K>()
+                        && self.rows.borrow().get(k).is_none_or(|row| row.exposed_to_focus()) {
+                        self.focus_after_settle(k.clone());
                     }
                 }
             }
@@ -868,6 +974,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             Some((true, _)) if cx[self.keyboard] => {
                 let Some(inc) = self.incoming() else { return false };
                 let current = cx[self.target].clone();
+                if current.is_none() && inc.internal && matches!(event.key, Key::Enter | Key::Space) {
+                    self.finish(false);
+                    return true;
+                }
                 let step = self.with_flow(cx, |flow| {
                     let valid = |t: &DropTarget<K>| self.valid(cx, flow, &inc, t);
                     dnd::drop_key(flow, current.as_ref(), event.key, event.modifiers, self.w.orientation, self.w.rtl.holds(cx), &valid)
@@ -920,12 +1030,16 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         el = el.on(crate::rx::Dropped, move |cx, e| {
             let files = match &e.data { crate::events::DragData::Files(f) => f.clone(), _ => Vec::new() };
             let texts = match &e.data { crate::events::DragData::Text(t) => alloc::vec![t.clone()], _ => Vec::new() };
+            let data = texts.iter().map(|text| DragItem::text("text/plain", text.as_str())).collect();
             let keys = match &e.data { crate::events::DragData::App(a) => a.downcast_ref::<Vec<K>>().cloned(), _ => None };
-            let inc = Incoming { internal: false, keys: keys.clone(), text: !texts.is_empty(), files: !files.is_empty() };
+            let inc = Incoming {
+                internal: false, keys: keys.clone(), text: !texts.is_empty(), files: !files.is_empty(),
+                operations: Operations::ALL, modifiers: Modifiers::default(),
+            };
             let t = zone.target_at(cx, &inc, e.position.0, e.position.1);
             if t.is_none() { return; }
             cx[zone.target] = t;
-            zone.perform(cx, DropItems { keys: keys.unwrap_or_default(), texts, files }, &inc, Modifiers::default(), Operations::ALL);
+            zone.perform(cx, DropItems { keys: keys.unwrap_or_default(), texts, data, files }, &inc);
             cx[zone.target] = None;
         });
         let live = {

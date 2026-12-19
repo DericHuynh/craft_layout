@@ -735,7 +735,7 @@ impl Harness {
         let mark = if traced { self.mark() } else { Default::default() };
         let did = input.as_ref().map_or_else(|| String::from("look"), |i| alloc::format!("{i}"));
         let target = match (&input, traced) {
-            (Some(crate::input::Input::Click(t) | crate::input::Input::RightClick(t) | crate::input::Input::ShiftClick(t) | crate::input::Input::Hover(t) | crate::input::Input::Scroll(t, _)), true) => self.locate(t),
+            (Some(crate::input::Input::Click(t) | crate::input::Input::RightClick(t) | crate::input::Input::ShiftClick(t) | crate::input::Input::Hover(t) | crate::input::Input::HoverWithModifiers(t, _) | crate::input::Input::Scroll(t, _)), true) => self.locate(t),
             _ => None,
         };
         crate::trace::quietly(|| -> Result<(), String> {
@@ -757,7 +757,7 @@ impl Harness {
         let mark = if traced { self.mark() } else { Default::default() };
         let (did, target) = if traced {
             let target = match &input {
-                Input::Click(t) | Input::RightClick(t) | Input::ShiftClick(t) | Input::Hover(t) | Input::Scroll(t, _) => self.locate(t),
+                Input::Click(t) | Input::RightClick(t) | Input::ShiftClick(t) | Input::Hover(t) | Input::HoverWithModifiers(t, _) | Input::Scroll(t, _) => self.locate(t),
                 Input::PointerMove { x, y, .. } | Input::PointerDown { x, y, .. } | Input::PointerUp { x, y, .. } => Some(Bounds::new(*x, *y, 0.0, 0.0)),
                 _ => None,
             };
@@ -1113,6 +1113,7 @@ impl crate::input::Host for Harness {
                 events::pointer_up(x, y, button, held);
             }
             Input::Hover(target) => { let (x, y) = at(self, &target)?; events::pointer_move(x, y, none); }
+            Input::HoverWithModifiers(target, keys) => { let (x, y) = at(self, &target)?; events::pointer_move(x, y, keys); }
             Input::Scroll(target, dy) => { let (x, y) = at(self, &target)?; events::wheel(x, y, (0.0, dy), none); }
             Input::Press(key, modifiers) => events::key_down(key, modifiers),
             Input::Type(text) => events::type_text(&text),
@@ -1233,6 +1234,10 @@ impl crate::input::Host for Harness {
             Input::Release => {
                 let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
                 if events::pressed_by_touch() { events::touch_up(at.0, at.1, crate::tasks::now()); } else { events::pointer_up(at.0, at.1, MouseButton::Left, none); }
+            }
+            Input::ReleaseWithModifiers(keys) => {
+                let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
+                events::pointer_up(at.0, at.1, MouseButton::Left, keys);
             }
             Input::DropOn(to, edge, paths) => {
                 let (x, y) = at(self, &to)?;
