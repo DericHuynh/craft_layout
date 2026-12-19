@@ -639,13 +639,13 @@ pub struct A11yNode {
     pub controls: Option<u64>,
     /// The exposed node supplying this popup's name (aria-labelledby).
     pub labelled_by: Option<u64>,
+    /// The exposed node supplying this element's description (aria-describedby).
+    pub described_by: Option<u64>,
     /// How an editable combobox completes text.
     pub autocomplete: Option<Autocomplete>,
     /// An editable numeric text field, rather than a segmented spin button.
     pub editable_text: bool,
     /// Whether it lays out right to left: its reading order runs from
-    /// The exposed node supplying this element's description (aria-describedby).
-    pub described_by: Option<u64>,
     /// the right (the focus-order audit's).
     pub rtl: bool,
     /// A link's target.
@@ -949,6 +949,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some(id) = node.controls { out.push_str(&alloc::format!(",\"controls\":{id}")); }
     if let Some(id) = node.labelled_by { out.push_str(&alloc::format!(",\"labelledBy\":{id}")); }
+    if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     if node.editable_text { out.push_str(",\"editableText\":true"); }
     if let Some(a) = node.autocomplete {
         out.push_str(",\"autocomplete\":");
@@ -956,7 +957,6 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some([now, min, max]) = node.value {
         out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));
-    if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     }
     if let Some(step) = node.value_step {
         out.push_str(&alloc::format!(",\"valueStep\":{step}"));
