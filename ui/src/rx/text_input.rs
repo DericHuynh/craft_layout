@@ -834,21 +834,28 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         options.invalid = Some(crate::rx::components::Prop::Rule(Box::new(invalid)));
         options.blocks_submit |= native;
         if options.description_source.is_none() && options.error.is_none() {
-            let retained = native.then(|| cx.input(false));
-            if let Some(retained) = retained {
+            let retained = native.then(|| (cx.input(false), cx.input(false)));
+            if let Some((retained, layout)) = retained {
+                let press_end = cx.handler(move |cx, _: &()| cx[layout] = false);
                 cx.effect(move |cx| (cx[focused], invalid(cx)), move |cx, (focused, invalid)| {
                     let visible = focused && (invalid || cx[retained]);
+                    if cx[retained] && !visible && !invalid && crate::events::after_pointer_press(press_end) {
+                        cx[layout] = true;
+                    }
                     if cx[retained] != visible { cx[retained] = visible; }
                 });
             }
             let error_ref = cx.node_ref();
             options.description_source = Some(error_ref);
-            let reported = move |cx: &Ctx<'b>| invalid(cx) || retained.is_some_and(|value| cx[value]);
-            Some(div().role(Role::Text).live().text_sm().node_ref(error_ref)
-                .text_color(crate::theme::colors().danger)
-                .inert(move |cx| !reported(cx))
-                .style_with(move |cx, s| if reported(cx) { s } else { s.invisible() })
-                .child(Text::from(crate::strings::KitMessage::SearchRequired).element()))
+            let reported = cx.derive(move |cx| invalid(cx) || retained.is_some_and(|(value, _)| cx[value]));
+            Some(crate::rx::show(move |cx| cx[reported] || retained.is_some_and(|(_, layout)| cx[layout]))
+                .then_element(move |_| {
+                    let reported = reported.within();
+                    div().role(Role::Text).live().text_sm().node_ref(error_ref.within())
+                        .text_color(crate::theme::colors().danger)
+                        .inert(move |cx| !cx[reported]).style_with(move |cx, s| if cx[reported] { s } else { s.invisible() })
+                        .child(Text::from(crate::strings::KitMessage::SearchRequired).element())
+                }))
         } else {
             None
         }

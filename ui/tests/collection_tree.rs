@@ -464,6 +464,37 @@ fn selected_table_rows(app: &craft_ui::app::Harness) -> Vec<String> {
 }
 
 #[test]
+fn table_checkboxes_extend_selection_by_pointer_and_keyboard() {
+    use craft_ui::input::{Host, Input};
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::Table};
+    let mut app = Harness::rx(420.0, 300.0, |cx| {
+        let fruit = cx.keyed::<u32, &'static str>();
+        for (key, label) in [(1, "Apple"), (2, "Pear"), (3, "Plum"), (4, "Quince")] {
+            cx.insert(fruit, key, label);
+        }
+        let picked = cx.input(Vec::<u32>::new());
+        let table = Table::new(fruit).label(Text::untranslated("Fruit")).checked(picked)
+            .row_label(|_, label| Text::data(*label))
+            .column(|c| c.text(Text::untranslated("Name"), |_, label| Text::data(*label)));
+        rx::div().h(px(240.0)).child(table).into()
+    });
+    let check = |label| Role::Checkbox.labeled(label);
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    app.click(check("Apple"));
+    assert_eq!(selected_table_rows(&app), ["Apple"]);
+
+    app.send(Input::ShiftClick(check("Plum").into())).unwrap();
+    assert_eq!(selected_table_rows(&app), ["Apple", "Pear", "Plum"]);
+
+    app.focus(check("Pear")).press_with(Key::Space, shift);
+    assert_eq!(selected_table_rows(&app), ["Apple", "Pear"]);
+
+    app.click(check("Quince"));
+    assert_eq!(selected_table_rows(&app), ["Apple", "Pear", "Quince"]);
+}
+
+#[test]
 fn replace_tables_select_rows_without_rendering_checkboxes() {
     use craft_ui::a11y::Role;
     let mut app = table_in_replace_mode();

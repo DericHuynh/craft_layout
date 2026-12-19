@@ -578,6 +578,32 @@ pub fn held_button() -> Option<MouseButton> {
     HELD.with(Cell::get).then(|| PRESS_BUTTON.with(Cell::get))
 }
 
+crate::local::window_local! {
+    // Work to settle once the press no longer needs its original layout.
+    static AFTER_PRESS: core::cell::RefCell<Vec<(u64, crate::rx::HandlerId<()>)>> = const { core::cell::RefCell::new(Vec::new()) };
+}
+
+/// Schedule a scoped handler after the held press releases or cancels.
+/// Returns false when there is no pointer press to wait for.
+pub(crate) fn after_pointer_press(handler: crate::rx::HandlerId<()>) -> bool {
+    let Some(press) = current_press() else { return false };
+    AFTER_PRESS.with(|pending| pending.borrow_mut().push((press, handler)));
+    true
+}
+
+pub(crate) fn settle_finished_presses() {
+    AFTER_PRESS.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        if pending.is_empty() { return; }
+        let active = current_press();
+        pending.retain(|&(press, handler)| {
+            if active == Some(press) { return true; }
+            crate::rx::after_settle(handler);
+            false
+        });
+    });
+}
+
 /// The pointer moved to `(x, y)` with a button `held` or not, as a real
 /// device reports a move. A move with no button held while a press is
 /// still held is the release the window never saw (the button let go
@@ -801,6 +827,11 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
 /// A button went up at `(x, y)`. A press and release on the same element is
 /// a click on it.
 pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+    release(x, y, button, modifiers);
+    if AFTER_PRESS.with(|pending| !pending.borrow().is_empty()) { settle(); }
+}
+
+fn release(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     // The press ends with this release, after its click is delivered.
     struct Release;
     impl Drop for Release {

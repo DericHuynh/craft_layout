@@ -296,7 +296,10 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     let shows_error = super::forms::shows_now(form, native);
     let invalid = move |cx: &Ctx<'b>| required && !disabled.holds(cx) && !read_only && shows_error(cx) && cx[chosen].is_empty();
     let retain_error = (required && native).then(|| cx.input(false));
-    let reported_error = move |cx: &Ctx<'b>| invalid(cx) || retain_error.is_some_and(|slot| cx[slot]);
+    let press_layout = retain_error.map(|_| {
+        let layout = cx.input(false);
+        (layout, cx.handler(move |cx, _: &()| cx[layout] = false))
+    });
     let show_text = move |cx: &mut Ui<'b>, name: String| {
         let end = name.len();
         cx[text] = name;
@@ -442,7 +445,14 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         .on(crate::rx::FocusWithin, move |cx, &on| if !on {
             close(cx);
             settle(cx);
-            if let Some(retain_error) = retain_error { cx[retain_error] = false; }
+            if let Some(retain_error) = retain_error {
+                if cx[retain_error] && !invalid(cx) && let Some((layout, press_end)) = press_layout
+                    && crate::events::after_pointer_press(press_end)
+                {
+                    cx[layout] = true;
+                }
+                cx[retain_error] = false;
+            }
         })
         .child(input)
         .child(div().place(crate::rx::At::overlay(|at| at.right(crate::style::px(4.0)).top(crate::style::relative(0.5)).translate_center_y())).look(&kit::<crate::looks::Select>(&SelectPart::Chevron)).role(Role::Button).cursor_pointer()
@@ -496,13 +506,17 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         crate::rx::portal(list)
     }));
     if let Some(error_ref) = error_ref {
-        // Blur can clear the message on pointer-down. Keep the submit button
-        // in the same place until the pointer is released.
-        shell = shell.child(div().role(Role::Text).live().text_sm().node_ref(error_ref)
-            .text_color(crate::theme::colors().danger)
-            .inert(move |cx| !reported_error(cx))
-            .style_with(move |cx, s| if reported_error(cx) { s } else { s.invisible() })
-            .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()));
+        // A press leaving the field clears its error immediately, but its
+        // target must keep its position until that press finishes.
+        let reported = cx.derive(move |cx| invalid(cx) || retain_error.is_some_and(|slot| cx[slot]));
+        shell = shell.child(crate::rx::show(move |cx| cx[reported] || press_layout.is_some_and(|(layout, _)| cx[layout]))
+            .then_element(move |_| {
+                let reported = reported.within();
+                div().role(Role::Text).live().text_sm().node_ref(error_ref.within())
+                    .text_color(crate::theme::colors().danger)
+                    .inert(move |cx| !cx[reported]).style_with(move |cx, s| if cx[reported] { s } else { s.invisible() })
+                    .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element())
+            }));
     }
     shell
 }

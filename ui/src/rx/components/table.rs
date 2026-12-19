@@ -1099,21 +1099,20 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         if let Some(hint) = z.hint(crate::rx::outer(cx), &k) { line = line.aria_description(hint); }
     }
     if checks {
-        let (get, set, off) = (state.clone(), k.clone(), is_off.clone());
-        // The wrapper receives click modifiers, including keyboard activation.
-        // It applies the selection once, after the checkbox's read-only binding.
-        let mut mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), |_, _| {}))
-            .disabled(off).accessibility_label(crate::strings::KitMessage::SelectRow);
+        let (get, set, extend) = (state.clone(), k.clone(), k.clone());
+        let mut mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), move |cx, _| {
+            let key = set.clone();
+            crate::rx::enter(cx, this, move |cx| toggle(cx, key, false));
+        })).on_shift_toggle(move |cx| {
+            let key = extend.clone();
+            crate::rx::enter(cx, this, move |cx| toggle(cx, key, true));
+        }).disabled(is_off.clone()).accessibility_label(crate::strings::KitMessage::SelectRow);
         if let Some(label) = row_label {
             let key = k.clone();
             mine = mine.accessibility_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
         }
-        let button = div().child(mine).on(crate::rx::Click, move |cx, event| {
-            let (key, shift) = (set.clone(), event.modifiers.shift);
-            crate::rx::enter(cx, this, move |cx| toggle(cx, key, shift));
-        });
         line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
-            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(button));
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine));
     }
     for columns in cell_ranges(spans, &k) {
         let i = columns.start;

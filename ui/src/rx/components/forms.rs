@@ -235,6 +235,7 @@ impl<'b> From<Fieldset<'b>> for View<'b> {
 /// the kit's `Checkbox`: it shows and toggles the cell.
 pub struct Checkbox<'b> {
     value: super::Binding<'b, bool>,
+    shift_toggle: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// Neither on nor off while it holds (some of a group).
     indeterminate: Option<super::Prop<'b, bool>>,
     label: Option<crate::rx::Text>,
@@ -268,9 +269,14 @@ impl<'b> Checkbox<'b> {
     /// "select all" over its group).
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self {
         Checkbox {
-            value: checked.into_binding(), indeterminate: None, label: None, label_with: None, accessibility_label: None,
+            value: checked.into_binding(), shift_toggle: None, indeterminate: None, label: None, label_with: None, accessibility_label: None,
             disabled: None, read_only: None, required: false, invalid: None, description: None, validation: None, size: None, id: None, style: StyleRefinement::default(),
         }
+    }
+    /// Let a collection use Shift activation to extend its selection.
+    pub(super) fn on_shift_toggle(mut self, toggle: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        self.shift_toggle = Some(Box::new(toggle));
+        self
     }
     /// How it shows what is wrong, over its group's and form's (React
     /// Aria's `validationBehavior`): natively, in a form, a required box
@@ -299,7 +305,7 @@ impl<'b> Checkbox<'b> {
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
     fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, validation, size, id, style } = c;
+        let Checkbox { value, shift_toggle, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, validation, size, id, style } = c;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -322,7 +328,15 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                 .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx))
                 .state(State::Indeterminate, move |cx| mixed.holds(cx))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
-                .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !fixed.holds(cx) { let next = !cx[on]; toggle(cx, next) })
+                .on(crate::rx::Click, move |cx, event| {
+                    if disabled.holds(cx) || fixed.holds(cx) { return; }
+                    if event.modifiers.shift && let Some(extend) = &shift_toggle {
+                        extend(cx);
+                    } else {
+                        let next = !cx[on];
+                        toggle(cx, next);
+                    }
+                })
                 .child(sized::maybe(div().look(&box_look), size, sized::indicator)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
@@ -398,7 +412,7 @@ impl<'b> Switch<'b> {
 
 impl<'b> From<Switch<'b>> for View<'b> {
     fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { value, label: text, label_with, accessibility_label, disabled, read_only, required, invalid, description, validation, size, id, style, indeterminate: _ } = s.inner;
+        let Checkbox { value, label: text, label_with, accessibility_label, disabled, read_only, required, invalid, description, validation, size, id, style, indeterminate: _, shift_toggle: _ } = s.inner;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -1250,11 +1264,11 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         crate::rx::portal(list)
     }));
     if let Some(error_ref) = error_ref {
-        crate::rx::column().child(select).child(div().role(Role::Text).live().text_sm().node_ref(error_ref)
-            .text_color(crate::theme::colors().danger)
-            .inert(move |cx| !invalid(cx))
-            .style_with(move |cx, s| if invalid(cx) { s } else { s.invisible() })
-            .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()))
+        crate::rx::column().child(select).child(crate::rx::show(invalid).then_element(move |_| {
+            div().role(Role::Text).live().text_sm().node_ref(error_ref.within())
+                .text_color(crate::theme::colors().danger)
+                .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element())
+        }))
     } else {
         select
     }
