@@ -58,6 +58,7 @@ pub(crate) enum Attr {
     /// The node operated by this control.
     Controls(Option<crate::view::ElementRef>),
     LabelSource(Option<crate::view::ElementRef>),
+    DescriptionSource(Option<crate::view::ElementRef>),
     /// Its description (`aria-description`); empty: none.
     Description(ElementText),
     /// A range's value, minimum and maximum, for assistive technology.
@@ -174,6 +175,9 @@ impl Graph<'_> {
             }
             Attr::LabelSource(target) => {
                 if let Some(data) = self.data_mut(el) { data.extra_mut().semantics.get_or_insert_with(Default::default).label_source = target; }
+            }
+            Attr::DescriptionSource(target) => {
+                if let Some(data) = self.data_mut(el) { data.extra_mut().semantics.get_or_insert_with(Default::default).description_source = target; }
             }
             Attr::ValueText(text) => {
                 if let Some(data) = self.data_mut(el) {

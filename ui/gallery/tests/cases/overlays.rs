@@ -223,6 +223,23 @@ mod dialog {
 mod alert_dialog {
     use super::*;
 
+    #[test]
+    fn an_alert_dialog_can_reference_an_alternate_description() {
+        const TITLE: &str = "Delete this project?";
+        const STANDARD: &str = "The project will move to the trash.";
+        const ALTERNATE: &str = "The project and its shared links will be removed.";
+        play(Story::AlertDialog, vec![
+            s("click:Standard detail", "Use the alert dialog's standard description"),
+            s("click:Delete project", "The dialog refers to its visible header description")
+                .check(C::described_by(TITLE, "text", STANDARD)).check(C::described(TITLE, STANDARD)),
+            s("key:Escape", "Close the dialog"),
+            s("click:Alternate detail", "Supply a different description element"),
+            s("click:Delete project", "The explicit source supplies the description while both notes are visible")
+                .check(C::shows(STANDARD)).check(C::shows(ALTERNATE))
+                .check(C::described_by(TITLE, "text", ALTERNATE)).check(C::described(TITLE, ALTERNATE)),
+        ]);
+    }
+
     /// Cancel
     #[test]
     fn cancel() {

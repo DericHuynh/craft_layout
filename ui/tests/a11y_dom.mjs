@@ -47,6 +47,10 @@ const fail = (m) => { console.error(m); process.exit(1); };
 const find = (pred, what) => all.find(pred) || fail(`no ${what} among ${all.map((e) => e.tagName + ':' + (e.textContent || e.attrs['aria-label'])).join(', ')}`);
 find((e) => e.tagName === 'H1' && e.textContent === 'Settings', 'h1 Settings');
 const save = find((e) => e.tagName === 'BUTTON' && e.textContent === 'Save', 'button Save');
+const help = find((e) => e.textContent === 'Plain words', 'visible description');
+if (!help.id || save.attrs['aria-describedby'] !== help.id || save.attrs['aria-description'] !== undefined) {
+  fail('the Save button did not reference its visible description');
+}
 find((e) => e.tagName === 'BUTTON' && e.textContent === 'Close', 'button named by its label');
 const docs = find((e) => e.tagName === 'A' && e.href === 'https://example.com', 'link');
 if (save.tabIndex !== 0) fail('a button is not focusable');

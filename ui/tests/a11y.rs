@@ -29,10 +29,12 @@ impl Names<kind::Id> for Ids {}
 fn the_tree_names_roles_and_follows_focus() {
     let mut web = WebApp::rx(400.0, 300.0, |cx| {
         let count = cx.input(0);
+        let help = cx.node_ref();
         column()
             .child(column().role(Role::Heading(1)).child(Text::untranslated("Settings")))
-            .child(column().child(Text::untranslated("Plain words")))
-            .child(rx::button().id(Ids::Save).w_16().h_8().on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
+            .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(help).child(Text::untranslated("Plain words"))))
+            .child(rx::button().id(Ids::Save).w_16().h_8().aria_description(Text::untranslated("Save changes")).aria_described_by_ref(help)
+                .on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::untranslated("Close")).child(Text::untranslated("×")))
             .child(column().id(Ids::Docs).child(Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
@@ -45,8 +47,10 @@ fn the_tree_names_roles_and_follows_focus() {
     let tree = web.harness().accessibility();
     let find = |role: Role, name: &str| tree.iter().find(|n| n.role == role && n.name == name).unwrap_or_else(|| panic!("no {role:?} {name:?} in {tree:#?}")).clone();
     find(Role::Heading(1), "Settings");
-    find(Role::Text, "Plain words");
+    let help = find(Role::Text, "Plain words");
     let save = find(Role::Button, "Save");
+    assert_eq!(save.described_by, Some(help.id));
+    assert_eq!(save.description, "Plain words");
     find(Role::Button, "Close");
     let docs = find(Role::Link, "Docs");
     assert_eq!(docs.href.as_deref(), Some("https://example.com"));
@@ -67,6 +71,9 @@ fn the_tree_names_roles_and_follows_focus() {
     // Assistive technology activates and focuses through the tree.
     web.a11y_action(save.id, 0);
     assert!(web.harness().accessibility().iter().any(|n| n.role == Role::Text && n.name == "saved 1"));
+    let save_without_help = web.harness().accessibility().into_iter().find(|n| n.id == save.id).unwrap();
+    assert_eq!(save_without_help.described_by, None);
+    assert_eq!(save_without_help.description, "Save changes");
     web.a11y_action(save.id, 1);
     assert!(web.harness().accessibility().iter().any(|n| n.id == save.id && n.focused));
 }

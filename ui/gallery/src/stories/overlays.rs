@@ -117,18 +117,30 @@ fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let open = cx.input(false);
     let answer = cx.input(None::<bool>);
     let danger = cx.input(true);
+    let detail = cx.input(0u8);
+    let description = cx.node_ref();
     let canvas = rx::column().gap_3().items_start()
         .child(Button::new(M::DeleteProject).danger().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(dynamic(move |cx| cx[danger], move |_, danger| {
-            let a = AlertDialog::new(open).title(M::DeleteProjectQ).ok_text(M::DeleteIt).cancel_text(M::CancelIt)
+        .child(dynamic(move |cx| (cx[danger], cx[detail]), move |_, (danger, detail)| {
+            let mut a = AlertDialog::new(open).title(M::DeleteProjectQ).ok_text(M::DeleteIt).cancel_text(M::CancelIt)
                 .on_ok(move |cx| cx[answer] = Some(true))
                 .on_cancel(move |cx| cx[answer] = Some(false));
+            if detail > 0 { a = a.description(M::AlertStandardText); }
+            if detail == 2 {
+                a = a.described_by(description).content_element(move |_| {
+                    rx::div().role(Role::Text).node_ref(description).child(rx::label(M::AlertAlternateText))
+                });
+            }
             if danger { a.danger().into() } else { a.into() }
         }))
         .child(said(move |cx| match cx[answer] { Some(true) => M::Deleted, Some(false) => M::NotDeleted, None => M::NothingChosen }))
         .into();
-    let code = cx.derive(move |cx| format!("AlertDialog::new(open).title(\"Delete this project?\")\n    .ok_text(\"Delete\"){}\n    .on_ok(|cx| delete(cx))", if cx[danger] { ".danger()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(danger, Arg::Danger)] }
+    let code = cx.derive(move |cx| format!("AlertDialog::new(open).title(\"Delete this project?\")\n    .ok_text(\"Delete\"){}\n    .on_ok(|cx| delete(cx)){}", if cx[danger] { ".danger()" } else { "" }, match cx[detail] {
+        1 => "\n    .description(\"The project will move to the trash.\")",
+        2 => "\n    .description(\"The project will move to the trash.\")\n    .described_by(description)\n    .content_element(|_| text.node_ref(description))",
+        _ => "",
+    }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(danger, Arg::Danger), choice(detail, Arg::Description, &[M::AlertNoDetail, M::AlertStandardDetail, M::AlertAlternateDetail])] }
 }
 
 pub(super) const POPOVER: Spec = Spec {

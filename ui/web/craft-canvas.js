@@ -1196,11 +1196,12 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftLabelledBy = node.labelledBy;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     // An anchor without a target is no link to the browser: say it is one.
+    el._craftDescribedBy = node.describedBy;
     if (tag === 'a') attr(el, 'role', node.role === 'link' && node.href ? undefined : node.role);
     const named = node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button';
     if (named) { if (el.textContent !== node.name) el.textContent = node.name; }
     else attr(el, 'aria-label', node.name || undefined);
-    attr(el, 'aria-description', node.description);
+    attr(el, 'aria-description', node.describedBy == null ? node.description : undefined);
     const tabIndex = node.focusable && !node.skipTab ? 0 : -1;
     if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
     if (el.style.width !== `${node.w}px`) el.style.width = `${node.w}px`;
@@ -1233,7 +1234,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   // An active descendant names an element by id, once every node of the
   // update has its element.
   for (const el of touched) {
-    for (const [name, id] of [['aria-activedescendant', el._craftActive], ['aria-controls', el._craftControls], ['aria-labelledby', el._craftLabelledBy]]) {
+    for (const [name, id] of [['aria-activedescendant', el._craftActive], ['aria-controls', el._craftControls], ['aria-labelledby', el._craftLabelledBy], ['aria-describedby', el._craftDescribedBy]]) {
       const target = id == null ? null : byId.get(id);
       if (target && !target.id) target.id = prefix + id;
       attr(el, name, target ? target.id : undefined);

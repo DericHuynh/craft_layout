@@ -131,6 +131,7 @@ pub struct Dialog<'b> {
     /// The name assistive technology reads; else the title.
     name: Option<crate::rx::Text>,
     description: Option<crate::rx::Text>,
+    description_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     content: Option<Part<'b>>,
     footer: Option<Part<'b>>,
     width: f32,
@@ -163,10 +164,12 @@ impl Styled for Dialog<'_> {
 impl<'b> Dialog<'b> {
     /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, restore_focus: None, id: None, style: StyleRefinement::default() }
+        Dialog { open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, restore_focus: None, id: None, style: StyleRefinement::default() }
     }
     /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    /// Uses the mounted element as the dialog's accessible description.
+    pub fn described_by(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.description_ref = Some(target); self }
     /// Its body, built in its own scope while open.
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
     /// Like [`content`](Self::content), returning an element directly.
@@ -209,7 +212,7 @@ impl<'b> Dialog<'b> {
 impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Dialog { open, title, name, description, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, restore_focus, id, style } = d;
+            let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, restore_focus, id, style } = d;
             let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
@@ -228,9 +231,14 @@ impl<'b> From<Dialog<'b>> for View<'b> {
             let surface = cx.alloc(kit::<crate::looks::Surface>(&if sheet.is_some() { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Dialog }));
             crate::rx::show(move |cx| cx[open]).presence(motion).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let mut header = div().gap_1p5();
+                let default_description = if description.is_some() && description_ref.is_none() { Some(cx.node_ref()) } else { None };
                 if close_button { header = header.pr_6(); }
                 if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(t.element())); }
-                if let Some(d) = description { header = header.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element())); }
+                if let Some(d) = description {
+                    let mut text = div().role(Role::Text).text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element());
+                    if let Some(source) = default_description { text = text.node_ref(source); }
+                    header = header.child(text);
+                }
                 use crate::components::Edge;
                 let mut panel = div().role(role).gap_4().p_6().look(surface);
                 if let Some(submit) = submit { panel = panel.on(crate::rx::Submit, move |cx, _| { crate::rx::enter(cx, this, move |cx| submit(cx)); }); }
@@ -245,6 +253,9 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 // Its description is what assistive technology reads after
                 // the name (`aria-describedby`): an alert dialog's detail.
                 if let Some(d) = description { panel = panel.aria_description(d.clone()); }
+                if let Some(source) = description_ref.map(|source| source.within()).or(default_description) {
+                    panel = panel.aria_described_by_ref(source);
+                }
                 if let Some(content) = content {
                     // A sheet's body takes the height between header and
                     // footer, and scrolls what does not fit (a long menu
@@ -785,6 +796,16 @@ impl<'b> AlertDialog<'b> {
     }
     /// The question it asks, as its heading.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.title(text); self }
+    /// Uses the mounted element as the alert dialog's accessible description.
+    pub fn described_by(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.dialog = self.dialog.described_by(target);
+        self
+    }
+    /// Adds content before the confirmation controls.
+    pub fn content_element(mut self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
+        self.dialog = self.dialog.content_element(build);
+        self
+    }
     /// The OK button's text, in place of the kit's "OK".
     pub fn ok_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.ok = Some(text.into()); self }
     /// How it comes in and goes out (see [`Dialog::entrance`]).

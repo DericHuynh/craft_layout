@@ -550,6 +550,7 @@ pub struct Semantics {
     /// The current item of its set (`aria-current="page"`,
     /// `State::Current`).
     pub current: bool,
+    pub(crate) description_source: Option<crate::view::ElementRef>,
     /// What kind of thing it is, in words, over its role's
     /// (`aria-roledescription`): "drop indicator".
     pub(crate) role_description: Option<crate::graph::ElementText>,
@@ -643,6 +644,8 @@ pub struct A11yNode {
     /// An editable numeric text field, rather than a segmented spin button.
     pub editable_text: bool,
     /// Whether it lays out right to left: its reading order runs from
+    /// The exposed node supplying this element's description (aria-describedby).
+    pub described_by: Option<u64>,
     /// the right (the focus-order audit's).
     pub rtl: bool,
     /// A link's target.
@@ -953,6 +956,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some([now, min, max]) = node.value {
         out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));
+    if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     }
     if let Some(step) = node.value_step {
         out.push_str(&alloc::format!(",\"valueStep\":{step}"));

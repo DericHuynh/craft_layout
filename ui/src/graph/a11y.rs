@@ -75,6 +75,7 @@ impl Graph<'_> {
         let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();
         let mut links = Vec::new();
         let mut labels = Vec::new();
+        let mut descriptions = Vec::new();
         let mut named_by_controller = hashbrown::HashSet::new();
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
@@ -84,6 +85,7 @@ impl Graph<'_> {
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
             if let Some(target) = semantics.and_then(|s| s.controls) { links.push((el, target.0)); }
             if let Some(source) = semantics.and_then(|s| s.label_source) { labels.push((el, source.0)); }
+            if let Some(source) = semantics.and_then(|s| s.description_source) { descriptions.push((el, source.0)); }
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
                 lenders.push((el, s.declared.has_popup, s.expanded));
             }
@@ -169,6 +171,7 @@ impl Graph<'_> {
                     has_popup: declared.has_popup,
                     controls: None,
                     labelled_by: None,
+                    described_by: None,
                     autocomplete: declared.autocomplete,
                     editable_text: declared.editable_text,
                     rtl: data.rtl(),
@@ -199,7 +202,7 @@ impl Graph<'_> {
         }
         // Resolve node refs against this exposed tree. An old reference,
         // a hidden target, or an overlay fading out must never dangle.
-        if !links.is_empty() || !lenders.is_empty() || !labels.is_empty() {
+        if !links.is_empty() || !lenders.is_empty() || !labels.is_empty() || !descriptions.is_empty() {
             let mut index: hashbrown::HashMap<El, usize> = out.iter().enumerate().map(|(i, n)| (n.element, i)).collect();
             let labels: Vec<_> = labels.into_iter().filter_map(|(el, label)| {
                 let (&el, &label) = (index.get(&el)?, index.get(&label)?);
@@ -212,6 +215,15 @@ impl Graph<'_> {
                 out[el].label_message = message;
             }
             for (lender, popup, expanded) in lenders {
+            for (el, description) in descriptions {
+                let (Some(&el), Some(&source)) = (index.get(&el), index.get(&description)) else { continue };
+                if source == el { continue; }
+                let words = if out[source].name.is_empty() { self.text_content(description) } else { out[source].name.clone() };
+                if !words.is_empty() {
+                    out[el].described_by = Some(out[source].id);
+                    out[el].description = words;
+                }
+            }
                 // Disabled controls have no focus but still own the disclosure.
                 let Some(i) = out.iter().position(|n| (n.focusable || n.disabled && n.role == Role::Button) && n.element != lender && self.path(n.element).contains(&lender)) else { continue };
                 let node = &mut out[i];

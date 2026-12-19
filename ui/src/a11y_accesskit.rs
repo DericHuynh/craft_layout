@@ -60,7 +60,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if !n.name.is_empty() {
             if n.role == Role::Text { node.set_value(n.name.as_str()) } else { node.set_label(n.name.as_str()) }
         }
-        if !n.description.is_empty() {
+        if let Some(id) = n.described_by {
+            node.set_described_by(alloc::vec![NodeId(id)]);
+        } else if !n.description.is_empty() {
             node.set_description(n.description.as_str());
         }
         if let Some(level) = n.level {

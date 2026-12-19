@@ -4,7 +4,7 @@ dialog/useDialog.test.js::useDialog > should focus the overlay on mount	gap	miss
 dialog/useDialog.test.js::useDialog > should not focus the overlay if something inside is auto focused	gap	untested: a dialog whose content auto-focuses an element keeps focus there
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should set aria-describedby on alertdialog when content is rendered	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should not auto-wire aria-describedby on regular dialog, but contentProps.id is still provided	n/a	hook return value (content id)
-dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should allow aria-describedby override on alertdialog	gap	missing: an explicit description reference overriding an alert dialog's own (aria-describedby)
+dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should allow aria-describedby override on alertdialog	ported	gallery/tests/cases/overlays.rs::an_alert_dialog_can_reference_an_alternate_description
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should not generate contentProps.id when aria-describedby is provided	n/a	hook return value (content id)
 dialog/useDialog.test.js::useDialog > dev warnings > should warn when dialog has no accessible title	ported	tests/gkfix_a11y.rs::the_name_rule_covers_the_roles_that_are_nothing_without_one
 dialog/useDialog.test.js::useDialog > dev warnings > should not warn when aria-label is provided	n/a	absence of a React dev warning

@@ -101,6 +101,8 @@ pub enum Check {
     Controls(&'static str, &'static str, &'static str),
     /// A node has an accessible naming relationship to the given node.
     LabelledBy(&'static str, &'static str, &'static str),
+    /// A node's accessible description comes from the given node.
+    DescribedBy(&'static str, &'static str, &'static str),
     /// A node exposes this link destination.
     Href(&'static str, &'static str),
     /// Where the control named the first stands in a tree or a grid says
@@ -219,6 +221,8 @@ impl Check {
     /// The accessible node named `name` exposes the link destination `url`.
     pub const fn href(name: &'static str, url: &'static str) -> Check { Check::Href(name, url) }
     /// Where the control named `name` stands in a tree or a grid says
+    /// Checks an accessible description's source element.
+    pub const fn described_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::DescribedBy(name, role, target) }
     /// `part` (`row 2 of 5`, `column 3`, `sorted ascending`).
     pub const fn structure(name: &'static str, part: &'static str) -> Check { Check::Structure(name, part) }
     /// The target is hovered (`true`) or not, as its styles see it.
@@ -423,16 +427,17 @@ impl Check {
                     None => Err(alloc::format!("no mark {mark:?}: readonly, invalid or required")),
                 }
             }
-            Check::LabelledBy(name, role, target) => {
+            Check::LabelledBy(name, role, target) | Check::DescribedBy(name, role, target) => {
                 let nodes = harness.accessibility();
                 let is_source = |n: &crate::a11y::A11yNode| match name.strip_prefix('#') {
                     Some(id) => n.element_id.is_some_and(|e| alloc::format!("{e}") == id),
                     None => n.name == name,
                 };
-                if nodes.iter().filter(|n| is_source(n)).any(|n| n.labelled_by.is_some_and(|id|
-                    nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))) {
-                    Ok(())
-                } else { Err(alloc::format!("{name:?} is not labelled by {role} {target:?}")) }
+                let found = nodes.iter().filter(|n| is_source(n)).any(|n| {
+                    let reference = if matches!(self, Check::DescribedBy(..)) { n.described_by } else { n.labelled_by };
+                    reference.is_some_and(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))
+                });
+                if found { Ok(()) } else { Err(alloc::format!("{self} does not hold")) }
             }
             Check::Href(name, url) => {
                 let n = named(name, |n| n.href.is_some())?;
@@ -509,6 +514,7 @@ impl core::fmt::Display for Check {
             Check::Opened(urls) => write!(f, "opened {urls:?}"),
             Check::OpenedExactly(urls) => write!(f, "opened exactly {urls:?}"),
             Check::Clipboard(want) => write!(f, "clipboard response is {want:?}"),
+            Check::DescribedBy(name, role, target) => write!(f, "{name} is described by {role} {target}"),
             Check::Marked(name, mark) => write!(f, "{name} is marked {mark}"),
         }
     }
