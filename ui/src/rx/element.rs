@@ -830,6 +830,9 @@ impl<'b> Element<'b> {
     /// A focus scope that does not keep Tab inside (a menu): focus enters
     /// it when it opens and returns when it goes.
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Enter); self }
+    /// A scope that restores focus on removal. Its children can ask for
+    /// initial focus with [`auto_focus`](Self::auto_focus).
+    pub fn restoring_focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Restore); self }
     /// Where a focus scope returns focus on closing, if this node is still
     /// mounted and visible. Otherwise it uses its opener.
     pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.overlay_part().restore_target = Some(target); self }

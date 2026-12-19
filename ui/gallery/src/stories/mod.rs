@@ -266,6 +266,7 @@ pub enum StoryMsg {
     #[text("First tab disabled")] FirstTabDisabled,
     #[text("All tabs disabled")] AllTabsDisabled,
     #[text("tab availability")] ArgTabAvailability,
+    #[text("tabs are links")] ArgLinkedTabs,
     #[text("panels")] ArgPanels,
     #[text("Activity")] Activity,
     #[text("Settings")] SettingsTab,
@@ -834,6 +835,18 @@ pub enum StoryMsg {
     #[text("while composing")] ArgComposing,
     #[text("disable once pressed")] ArgDisableOnPress,
     #[text("auto focus")] ArgAutoFocus,
+    #[text("restoring focus scope")] ArgRestoringScope,
+    #[text("scope before the next control")] ArgScopeBetween,
+    #[text("Before scope")] ScopeBefore,
+    #[text("Open scope")] ScopeTrigger,
+    #[text("After scope")] ScopeAfter,
+    #[text("First scope action")] ScopeFirst,
+    #[text("Middle scope action")] ScopeMiddle,
+    #[text("Last scope action")] ScopeLast,
+    #[text("Scope default")] ScopeDefaultFocus,
+    #[text("First child")] ScopeFocusFirst,
+    #[text("Last child")] ScopeFocusLast,
+    #[text("Stay on trigger")] ScopeFocusOutside,
     #[text("only the main landmark")] ArgOnlyMain,
     #[text("decorative")] ArgDecorative,
     #[text("invalid")] ArgInvalid,
@@ -948,7 +961,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween }
 
 impl Names<kind::Id> for Arg {}
 
@@ -975,11 +988,11 @@ impl Arg {
             Arg::Drag => M::ArgDrag, Arg::InPages => M::ArgInPages, Arg::Lazy => M::ArgLazy, Arg::Async => M::ArgAsync, Arg::Reorder => M::ArgReorder, Arg::MoveInto => M::ArgMoveInto, Arg::Search => M::ArgSearch, Arg::Removable => M::ArgRemovable, Arg::OnRelease => M::ArgOnRelease, Arg::AllowsEmpty => M::ArgAllowsEmpty, Arg::Closing => M::ArgClosing,
             Arg::Current => M::ArgCurrent, Arg::LongPress => M::ArgLongPress, Arg::KeepsFocus => M::ArgKeepsFocus, Arg::CancelOnExit => M::ArgCancelOnExit, Arg::Main => M::ArgMain, Arg::Aside => M::ArgAside, Arg::SecondNav => M::ArgSecondNav, Arg::Tabbable => M::ArgTabbable, Arg::Skip => M::ArgSkip,
             Arg::TabKeys => M::ArgTabKeys, Arg::ChildFocus => M::ArgChildFocus, Arg::GridLayout => M::ArgGridLayout, Arg::Sections => M::ArgSections,
-            Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
+            Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::RestoringScope => M::ArgRestoringScope, Arg::ScopeBetween => M::ArgScopeBetween, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
             Arg::CellControls => M::ArgCellControls,
             Arg::TipDelay => M::ArgTipDelay, Arg::CloseDelay => M::ArgCloseDelay, Arg::NamedBy => M::ArgNamedBy, Arg::DismissName => M::ArgDismissName,
             Arg::Validation => M::ArgValidation, Arg::GroupValidation => M::ArgGroupValidation, Arg::BoxValidation => M::ArgBoxValidation,
-            Arg::RowControls => M::ArgRowControls, Arg::Links => M::ArgLinks,
+            Arg::RowControls => M::ArgRowControls, Arg::Links => M::ArgLinks, Arg::LinkedTabs => M::ArgLinkedTabs,
         }
     }
 }

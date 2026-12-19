@@ -27,8 +27,8 @@ rac/Tabs.test.js::Tabs > does not move focus with PageUp or PageDown	ported	gall
 rac/Tabs.test.js::Tabs > should support refs	n/a	refs and force-mounting hidden panels
 rac/Tabs.test.js::Tabs > should support shouldForceMount	n/a	refs and force-mounting hidden panels
 rac/Tabs.test.js::Tabs > should support keyboardActivation=manual	ported	gallery/tests/cases/actions.rs::manual_activation
-rac/Tabs.test.js::Tabs > should support tabs as links	gap	missing: tabs that are links
-rac/Tabs.test.js::Tabs > should navigate linked tabs on click rather than mouse down	gap	missing: linked tabs navigate on click, not on press down
+rac/Tabs.test.js::Tabs > should support tabs as links	ported	gallery/tests/cases/actions.rs::linked_tabs_keep_their_role_address_and_selection
+rac/Tabs.test.js::Tabs > should navigate linked tabs on click rather than mouse down	ported	gallery/tests/cases/actions.rs::a_linked_tab_opens_once_when_the_click_finishes
 rac/Tabs.test.js::Tabs > should render tab with aria-label	ported	tests/kit.rs::explicit_a11y_label_overrides_visible_label
 rac/Tabs.test.js::Tabs > supports nested tabs	ported	gallery/tests/cases/actions.rs::nested_tabs_keep_their_own_arrow_keys
 rac/Tabs.test.js::Tabs > can add tabs and keep the current selected key	n/a	React collection update

@@ -674,9 +674,8 @@ pub(crate) struct Focus {
     pub(crate) focus_return: Option<(El, bool)>,
     /// Explicit restoration targets, updated as reactive node refs mount.
     pub(crate) restore_targets: hashbrown::HashMap<El, El>,
-    /// Open modal overlays, oldest first, each with what had focus when it
-    /// opened. Tab stays inside the newest; closing it gives focus back.
-    pub(crate) modals: Vec<(El, Option<El>, bool, bool)>,
+    /// Open focus scopes, oldest first, with the previous focus and its visibility.
+    pub(crate) modals: Vec<(El, Option<El>, bool, FocusScope)>,
     /// A modal that just opened: focus moves into it once it is built.
     pub(crate) modal_focus: Option<(El, bool)>,
     /// Each landmark focus was in, with the element it was last on there:

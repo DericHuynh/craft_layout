@@ -57,12 +57,13 @@ impl<'b> From<Header<'b>> for View<'b> {
 /// What a tab shows.
 enum TabContent { Text(crate::rx::Text), Icon(crate::components::IconName, crate::rx::Text) }
 
-struct TabSpec<V> {
+struct TabSpec<'b, V> {
     value: V,
     content: TabContent,
     disabled: bool,
     id: Option<crate::name::NameId>,
     tooltip: Option<crate::rx::Text>,
+    href: Option<crate::url::Url<'b>>,
 }
 
 /// How a tab bar's arrow keys choose (React Aria's `keyboardActivation`).
@@ -84,7 +85,7 @@ pub enum Activation {
 /// [`Activation::Manual`], waits for Enter or Space. The chosen tab is the
 /// bar's one Tab stop.
 pub struct TabBar<'b, V: 'static> {
-    tabs: Vec<TabSpec<V>>,
+    tabs: Vec<TabSpec<'b, V>>,
     panels: Vec<(V, Option<crate::rx::Text>, View<'b>)>,
     value: super::Binding<'b, V>,
     variant: crate::components::TabVariant,
@@ -113,6 +114,11 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     }
     /// Adds a tab with `value` and a text label.
     pub fn tab(self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.add_tab(value, TabContent::Text(label.into()), false) }
+    /// Adds a tab that opens `href` through the application's platform when selected.
+    pub fn link_tab(mut self, value: V, label: impl Into<crate::rx::Text>, href: crate::url::Url<'b>) -> Self {
+        self.tabs.push(TabSpec { value, content: TabContent::Text(label.into()), disabled: false, id: None, tooltip: None, href: Some(href) });
+        self
+    }
     /// The content shown when this tab is selected. The panel takes its name from the tab.
     pub fn panel(mut self, value: V, content: impl crate::rx::IntoView<'b>) -> Self {
         self.panels.push((value, None, content.into_view()));
@@ -144,7 +150,7 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     pub fn icon_tab(self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.add_tab(value, TabContent::Icon(icon, name.into()), false) }
 
     fn add_tab(mut self, value: V, content: TabContent, disabled: bool) -> Self {
-        self.tabs.push(TabSpec { value, content, disabled, id: None, tooltip: None });
+        self.tabs.push(TabSpec { value, content, disabled, id: None, tooltip: None, href: None });
         self
     }
     /// Tabs as pills.
@@ -187,17 +193,20 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     let tab_height = move |size: Size| crate::style::px(size.height() - inset);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
-    let set = move |cx: &mut Ui<'b>, v: V| if cx[value] != v { cx[value] = v };
 
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
     let tab_look = sized::maybe(look(TabPart::Tab), size, |l, size| sized::text(l.h(tab_height(size)), size).selected(|s| s.h(tab_height(size))));
     let values: &'b [V] = cx.alloc(tabs.iter().map(|tab| tab.value.clone()).collect::<Vec<V>>());
+    let hrefs: &'b [_] = cx.alloc(tabs.iter().map(|tab| tab.href.clone()).collect::<Vec<_>>());
     let usable: &'b [bool] = cx.alloc(tabs.iter().map(|tab| !tab.disabled).collect::<Vec<bool>>());
     let refs: Vec<_> = tabs.iter().map(|_| cx.node_ref()).collect();
     let refs: &'b [_] = cx.alloc(refs);
     let mut panel_refs = alloc::vec![None; tabs.len()];
     let mut panel_views = Vec::new();
-    let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(set);
+    let activate = move |cx: &mut Ui<'b>, index: usize| {
+        if cx[value] != values[index] { cx[value] = values[index].clone(); }
+        if let Some(href) = &hrefs[index] { crate::platform::platform().open_url(href); }
+    };
     let typeahead: &'b core::cell::RefCell<Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(Typeahead::new()));
     // The chosen tab: what every tab reads. With nothing chosen that is
     // there, the first tab that can be (React Aria's first enabled tab).
@@ -226,7 +235,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             let Some((key, modifiers)) = super::stop_key(event) else { return };
             let outcome = collection::on_stop_key(key, modifiers, &delegate, Some(here), &mut typeahead.borrow_mut(), crate::tasks::now(), &options);
             if let Some(next) = outcome.focus {
-                if activation == Activation::Automatic { set(cx, values[next].clone()); }
+                if activation == Activation::Automatic { activate(cx, next); }
                 if let Some(el) = cx[refs[next]] { el.focus(); }
             }
             if outcome.handled { event.stop_propagation(); }
@@ -241,6 +250,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             .state(State::Disabled, move |cx| off || disabled.holds(cx))
             .style_with(move |cx, mut s| { if cx[chosen] == index { s.refine(&selected_style) } s });
         if let Some(target) = panel_refs[index] { tab = tab.aria_controls(target); }
+        if let Some(href) = &hrefs[index] { tab = tab.href(href.as_str()); }
         tab = match content {
             TabContent::Text(text) => tab.child(text.element()),
             TabContent::Icon(icon, name) => tab.aria_label(name.clone()).child(crate::rx::icon(icon)),
@@ -251,7 +261,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             // A press, Enter or Space chooses it (with manual activation,
             // the arrows only bring focus here).
             tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| {
-                if !disabled.holds(cx) { set(cx, values[index].clone()); }
+                if !disabled.holds(cx) { activate(cx, index); }
             });
         }
         tab.id = tab_id;

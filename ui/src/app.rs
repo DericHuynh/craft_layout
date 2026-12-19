@@ -168,6 +168,7 @@ pub struct Harness {
     /// Its number in a recorded trace (`trace::record`).
     traced: usize,
     clipboard_text: Option<String>,
+    opened_in_steps: Vec<String>,
 }
 
 impl Harness {
@@ -175,6 +176,8 @@ impl Harness {
     pub(crate) fn enter_window(&self) { self.window.enter(); }
 
     pub(crate) fn clipboard_text(&self) -> Option<&str> { self.clipboard_text.as_deref() }
+
+    pub(crate) fn opened_in_steps(&self) -> &[String] { &self.opened_in_steps }
 
     /// What the platform's text input sees of the focused field now, as a
     /// host mirrors it (`crate::editing::TextInputState`); `None` when no
@@ -248,7 +251,7 @@ impl Harness {
             app(cx)
         });
         settle();
-        let harness = Self { window, width, height, rx_app, traced: crate::trace::opened(), clipboard_text: None };
+        let harness = Self { window, width, height, rx_app, traced: crate::trace::opened(), clipboard_text: None, opened_in_steps: Vec::new() };
         harness.traced(alloc::format!("open {width}x{height}"), None, (began, Default::default()));
         harness
     }
@@ -727,6 +730,7 @@ impl Harness {
     /// take effect; recorded as one action, named by the input (`look`
     /// without one), its frame the window settled.
     pub(crate) fn settled_step(&mut self, input: Option<crate::input::Input<'_>>, settle_ms: f64) -> Result<(), String> {
+        let opened = crate::platform::open_request_count();
         let traced = crate::trace::recording();
         let mark = if traced { self.mark() } else { Default::default() };
         let did = input.as_ref().map_or_else(|| String::from("look"), |i| alloc::format!("{i}"));
@@ -740,6 +744,7 @@ impl Harness {
             Ok(())
         })?;
         if traced { self.traced(did, target, mark); }
+        self.opened_in_steps.extend(crate::platform::open_requests_from(opened));
         Ok(())
     }
 

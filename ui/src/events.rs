@@ -1239,20 +1239,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     let (next, previous) = (kit(crate::keymap::KitAction::FocusNext), kit(crate::keymap::KitAction::FocusPrevious));
     if next || previous {
         let back = previous && !next;
-        let next = graph::with(|graph| {
-            let (order, before) = graph.tab_order_from(graph.focus.focused, back);
-            if order.is_empty() {
-                return None;
-            }
-            // From an element Tab does not stop at, on from where it is.
-            if let Some(before) = before {
-                return order.get(if back { (before + order.len() - 1) % order.len() } else { before % order.len() }).copied();
-            }
-            let index = graph.focus.focused.and_then(|el| order.iter().position(|&o| o == el));
-            // `routing::tab_visits_all`, `routing::tab_back_undoes`.
-            order.get(crate::routing::tab_next(index, order.len(), previous && !next)).copied()
-        })
-        .flatten();
+        let next = graph::with(|graph| graph.next_tab_focus(back)).flatten();
         TAB_DIRECTION.with(|b| b.set(Some(back)));
         focus(next);
         settle();

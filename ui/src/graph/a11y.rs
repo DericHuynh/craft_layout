@@ -67,7 +67,7 @@ impl Graph<'_> {
         let anchored = self.anchored_overlays();
         // While a modal that traps focus is open, only it is exposed: what
         // is behind it is out of reach, as `aria-modal` makes it.
-        let top = self.focus.modals.iter().rev().find(|(el, _, _, trap)| *trap && self.data(*el).is_some()).map(|(el, ..)| *el);
+        let top = self.top_modal();
         // (element, nearest exposed ancestor, whether an ancestor names it)
         let mut stack = alloc::vec![(top.unwrap_or(self.body), None::<u64>, false)];
         // Wrappers lending their popup and expanded state to the first

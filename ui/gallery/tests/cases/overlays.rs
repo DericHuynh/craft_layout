@@ -271,6 +271,79 @@ mod alert_dialog {
 mod popover {
     use super::*;
 
+    #[test]
+    fn tab_leaves_a_restoring_scope_after_its_opener() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show controls on either side of the opener"),
+            s("click:@Open scope", "Open a scope that focuses its first control").check(C::focused("@First scope action")),
+            s("key:Tab", "Tab stays inside while there is another control").check(C::focused("@Middle scope action")),
+            s("key:Tab", "Focus the last control").check(C::focused("@Last scope action")),
+            s("key:Tab", "Leave the scope after the opener even when the scope is rendered last")
+                .check(C::focused("@After scope")).check(C::shows("Last scope action")),
+        ]);
+    }
+
+    #[test]
+    fn tab_leaves_a_scope_even_when_its_controls_follow_the_opener() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:#Arg::ScopeBetween", "Render the scope between the opener and the next control"),
+            s("click:@Open scope", "Open it").check(C::focused("@First scope action")),
+            s("click:@Last scope action", "Focus the last control"),
+            s("key:Tab", "The next stop outside the scope is after the opener").check(C::focused("@After scope")),
+        ]);
+    }
+
+    #[test]
+    fn shift_tab_leaves_a_restoring_scope_before_its_opener() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show controls on either side of the opener"),
+            s("click:@Open scope", "Open a scope that focuses its first control").check(C::focused("@First scope action")),
+            s("key:shift-Tab", "Leave the scope before the opener").check(C::focused("@Before scope"))
+                .check(C::shows("First scope action")),
+        ]);
+    }
+
+    #[test]
+    fn a_scope_resumes_tabbing_from_its_opener_after_a_child_autofocuses() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:Last child", "Let the last child request focus on mount"),
+            s("click:@Open scope", "Open it and let that child take focus").check(C::focused("@Last scope action")),
+            s("key:Tab", "Tab leaves to the control immediately after the opener").check(C::focused("@After scope")),
+            s("key:Escape", "Close while the focus is outside the scope"),
+            s("click:First child", "Let the first child request focus on mount"),
+            s("click:@Open scope", "Open it with the first child focused").check(C::focused("@First scope action")),
+            s("key:shift-Tab", "Shift+Tab leaves to the control immediately before the opener").check(C::focused("@Before scope")),
+        ]);
+    }
+
+    #[test]
+    fn closing_a_scope_restores_its_opener_after_a_child_autofocuses() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:Last child", "Let a later child request focus on mount"),
+            s("click:@Open scope", "The last child takes focus instead of the first").check(C::focused("@Last scope action")),
+            s("key:Escape", "Unmount the scope and the focused child").check(C::hides("Last scope action")).check(C::focused("@Open scope")),
+        ]);
+    }
+
+    #[test]
+    fn closing_a_scope_does_not_move_focus_from_an_outside_control() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:Stay on trigger", "Open without automatically moving focus"),
+            s("click:@Open scope", "The scope appears and focus stays on the trigger")
+                .check(C::shows("First scope action")).check(C::focused("@Open scope")),
+            s("click:@After scope", "Close it with a separate button and keep focus there")
+                .check(C::hides("First scope action")).check(C::focused("@After scope")),
+            s("click:@Open scope", "Open it again"),
+            s("key:Tab", "Tab to the following control outside the scope").check(C::focused("@After scope")),
+            s("key:Escape", "Closing it from that control leaves focus where it is")
+                .check(C::hides("First scope action")).check(C::focused("@After scope")),
+        ]);
+    }
+
     /// RAC Popover: works with a dialog; labels a standalone popover by
     /// its trigger when no aria-label is provided; prefers aria-label over
     /// the trigger label

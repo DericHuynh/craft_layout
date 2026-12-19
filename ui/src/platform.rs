@@ -210,8 +210,22 @@ pub(crate) fn platform() -> Rc<dyn Platform> {
 /// The URLs asked to be opened and not yet taken, oldest first, while no
 /// host platform is installed (a test's look).
 pub(crate) fn open_requests() -> Vec<String> {
+    open_requests_from(0)
+}
+
+pub(crate) fn open_request_count() -> usize {
     PLATFORM.with(|slot| match &*slot.borrow() {
-        Some(Installed::Queue(queue)) => queue.urls.borrow().clone(),
+        Some(Installed::Queue(queue)) => queue.urls.borrow().len(),
+        _ => 0,
+    })
+}
+
+pub(crate) fn open_requests_from(index: usize) -> Vec<String> {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => {
+            let urls = queue.urls.borrow();
+            urls[index.min(urls.len())..].to_vec()
+        }
         _ => Vec::new(),
     })
 }

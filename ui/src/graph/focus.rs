@@ -116,6 +116,41 @@ impl Graph<'_> {
         (order, before)
     }
 
+    /// Within a restoring scope, Tab follows its controls. On leaving it,
+    /// Tab resumes outside the scope on the same side of its opener.
+    pub(crate) fn next_tab_focus(&self, backwards: bool) -> Option<El> {
+        let from = self.focus.focused;
+        let next_index = |order: &[El], before: Option<usize>, from: Option<El>| {
+            if let Some(before) = before {
+                if backwards { (before + order.len() - 1) % order.len() } else { before % order.len() }
+            } else {
+                let index = from.and_then(|el| order.iter().position(|&stop| stop == el));
+                crate::routing::tab_next(index, order.len(), backwards)
+            }
+        };
+        let (order, before) = self.tab_order_from(from, backwards);
+        if order.is_empty() { return None; }
+        let mut target = order[next_index(&order, before, from)];
+        let Some(from) = from else { return Some(target) };
+        for &(scope, opener, _, kind) in self.focus.modals.iter().rev() {
+            if !matches!(kind, FocusScope::Enter | FocusScope::Restore)
+                || !self.scope_contains(scope, from) || self.scope_contains(scope, target)
+            { continue; }
+            let Some(opener) = opener.filter(|&el| self.focus_exposed(el) && !self.scope_contains(scope, el)) else { continue; };
+            let (outside, before) = self.tab_order_from(Some(opener), backwards);
+            if before.is_none() && !outside.contains(&opener) { continue; }
+            let first = next_index(&outside, before, Some(opener));
+            let stops = (0..outside.len()).map(|offset| {
+                let i = if backwards { first + outside.len() - offset } else { first + offset };
+                outside[i % outside.len()]
+            });
+            if let Some(next) = stops.filter(|&el| el != opener).find(|&el| !self.scope_contains(scope, el)) {
+                target = next;
+            }
+        }
+        Some(target)
+    }
+
     /// The elements under `root` it exposes, in reading order, that pass
     /// `keep`.
     pub(crate) fn exposed_in_order(&self, root: El, keep: impl Fn(El, &Node) -> bool) -> Vec<El> {
@@ -242,7 +277,7 @@ impl Graph<'_> {
 
     /// The newest open modal overlay.
     pub(crate) fn top_modal(&self) -> Option<El> {
-        self.focus.modals.iter().rev().filter(|&&(.., trap)| trap).map(|&(el, ..)| el).find(|&el| self.data(el).is_some())
+        self.focus.modals.iter().rev().find(|&&(el, _, _, kind)| kind == FocusScope::Modal && self.data(el).is_some()).map(|&(el, ..)| el)
     }
 
     /// Whether `path` passes through an open focus scope.

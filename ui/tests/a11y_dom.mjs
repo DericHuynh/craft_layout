@@ -98,8 +98,10 @@ const notes = { id: 904, parent: null, role: 'textbox', name: 'Notes', x: 0, y: 
 const row = { id: 905, parent: null, role: 'row', name: 'src', x: 0, y: 150, w: 100, h: 20, children: [], level: 2 };
 const menu = { id: 906, parent: null, role: 'menu', name: 'File', x: 110, y: 0, w: 100, h: 40, children: [907] };
 const menuLink = { id: 907, parent: 906, role: 'menuitemradio', name: 'Examples', x: 0, y: 0, w: 100, h: 20, children: [], href: 'https://example.com/examples', checked: false, focusable: true, skipTab: true };
-const root = { ...update.nodes[0], children: [...update.nodes[0].children, 900, 903, 904, 905, 906] };
-applyAccessibility(layer, { nodes: [root, box, opt(901, 'Apple', 1), opt(902, 'Pear', 2), mixed, notes, row, menu, menuLink], removed: [], focus: saveId }, (id, a) => actions.push([id, a]));
+const tabs = { id: 908, parent: null, role: 'tablist', name: 'Workspace', x: 110, y: 50, w: 100, h: 40, children: [909] };
+const tab = { id: 909, parent: 908, role: 'tab', name: 'Overview', x: 0, y: 0, w: 100, h: 20, children: [], href: 'https://example.com/overview', selected: true, focusable: true };
+const root = { ...update.nodes[0], children: [...update.nodes[0].children, 900, 903, 904, 905, 906, 908] };
+applyAccessibility(layer, { nodes: [root, box, opt(901, 'Apple', 1), opt(902, 'Pear', 2), mixed, notes, row, menu, menuLink, tabs, tab], removed: [], focus: saveId }, (id, a) => actions.push([id, a]));
 const byLabel = (n) => { const out = []; const w = (e) => { for (const c of e.children) { out.push(c); w(c); } }; w(layer); return out.find((e) => e.attrs['aria-label'] === n || e.textContent === n) || fail(`no ${n}`); };
 const list = byLabel('Fruit'), pear = byLabel('Pear');
 if (pear.attrs['aria-posinset'] !== '2' || pear.attrs['aria-setsize'] !== '2') fail('an option did not say its place in the set');
@@ -115,4 +117,10 @@ if (examples.tagName !== 'A' || examples.href !== menuLink.href || examples.attr
 }
 examples.fire('click');
 if (!actions.some(([id, a]) => id === menuLink.id && a === 0)) fail('a menu link click did not reach the app');
+const overview = byLabel('Overview');
+if (overview.tagName !== 'A' || overview.href !== tab.href || overview.attrs.role !== 'tab' || overview.attrs['aria-selected'] !== 'true') {
+  fail('a linked tab did not keep its destination, tab role and selection state');
+}
+overview.fire('click');
+if (actions.filter(([id, a]) => id === tab.id && a === 0).length !== 1) fail('a linked tab click did not reach the app once');
 console.log('a11y mirror ok');

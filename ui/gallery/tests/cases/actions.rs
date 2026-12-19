@@ -507,6 +507,36 @@ mod tabs {
     use super::*;
 
     #[test]
+    fn linked_tabs_keep_their_role_address_and_selection() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::LinkedTabs", "Show linked tabs").check(C::selected("Overview"))
+                .check(C::aria_tree("- tablist:\n  - tab \"Overview\" [selected]\n  - tab \"Activity\"\n  - tab \"Settings\""))
+                .check(C::href("Overview", "https://example.com/overview"))
+                .check(C::href("Activity", "https://example.com/activity"))
+                .check(C::href("Settings", "https://example.com/settings")),
+            s("click:@Activity", "Pick the linked tab by pointer").check(C::selected("Activity"))
+                .check(C::opened_exactly("https://example.com/activity")),
+            s("key:Right", "Automatic activation follows the arrow to its destination")
+                .check(C::focused("@Settings")).check(C::selected("Settings"))
+                .check(C::opened_exactly("https://example.com/activity https://example.com/settings")),
+        ]);
+    }
+
+    #[test]
+    fn a_linked_tab_opens_once_when_the_click_finishes() {
+        play(Story::Tabs, vec![
+            s("click:#Arg::LinkedTabs", "Show linked tabs"),
+            s("press:@Activity", "Hold the pointer on Activity").check(C::selected("Overview")).check(C::opened_exactly("")),
+            s("hover:@Overview", "Move outside Activity with the pointer held").check(C::selected("Overview")).check(C::opened_exactly("")),
+            s("hover:@Activity", "Return to Activity while still held").check(C::selected("Overview")).check(C::opened_exactly("")),
+            s("release", "Finish the click on Activity").check(C::selected("Activity")).check(C::opened_exactly("https://example.com/activity")),
+            s("press:@Overview", "Start another press"),
+            s("hover:@Settings", "Move away before releasing"),
+            s("release", "An abandoned press stays on Activity").check(C::selected("Activity")).check(C::opened_exactly("https://example.com/activity")),
+        ]);
+    }
+
+    #[test]
     fn tabs_show_keyboard_focus() {
         play(Story::Tabs, vec![
             s("click:@Overview", "Pointer focus").check(C::focused("@Overview")).check(C::ring("@Overview", false)),

@@ -139,8 +139,9 @@ pub(super) const POPOVER: Spec = Spec {
 fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let unread = cx.input(false);
     let (named, dismiss) = (cx.input(false), cx.input(0u8));
+    let (scope, scope_open, scope_focus, between) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
     // Lines under the trigger and beside it, to scroll.
-    let canvas = rx::column().gap_3().items_start()
+    let filters = rx::column().gap_3().items_start()
         .child(rx::row().gap_4().items_start()
             // The trigger in a scroll area of its own: scrolling it closes the popover.
             .child(rx::column().id(Ids::Scroller).h(px(140.0)).w(px(180.0)).scroll_y().gap_2().p_1()
@@ -158,12 +159,49 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .child(lines(M::FolderN)))
             // A scroll area beside it: scrolling it keeps the popover open.
             .child(rx::column().id(Ids::Beside).h(px(140.0)).w(px(160.0)).scroll_y().p_1().child(lines(M::ActivityN))))
-        .child(said(move |cx| if cx[unread] { M::On } else { M::Off }))
-        .into();
-    let code = cx.derive(move |cx| format!("Popover::new().dialog(){}{}\n    .trigger(Button::new(\"Filters\").outline())\n    .content(|_| Checkbox::new(unread).label(\"Only unread\").into())",
-        if cx[named] { "\n    .label(\"Filter options\")" } else { "" },
-        match cx[dismiss] { 1 => "\n    .dismiss_label(\"Close filters\")", 2 => "\n    .dismiss_labelled_by(Ids::Heading)", _ => "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(named, Arg::Label), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading])] }
+        .child(said(move |cx| if cx[unread] { M::On } else { M::Off }));
+    let scope_demo = dynamic(move |cx| (cx[scope_focus], cx[between]), move |_, (focus, between)| {
+        let panel = rx::show(move |cx| cx[scope_open]).then(move |_| {
+            let mut root = rx::column().items_start().gap_2().p_2();
+            root = if focus == 0 { root.focus_scope() } else { root.restoring_focus_scope() };
+            for (index, label) in [M::ScopeFirst, M::ScopeMiddle, M::ScopeLast].into_iter().enumerate() {
+                let mut button = Button::new(label).outline();
+                if (focus, index) == (1, 0) || (focus, index) == (2, 2) { button = button.auto_focus(); }
+                root = root.child(button);
+            }
+            root.into()
+        });
+        let mut root = rx::column().gap_2().items_start().on(rx::KeyDown, move |cx, event| {
+            if cx[scope_open] && event.is(craft_ui::events::Key::Escape) {
+                cx[scope_open] = false;
+                event.stop_propagation();
+            }
+        }).child(Button::new(M::ScopeBefore).outline())
+            .child(Button::new(M::ScopeTrigger).on_click(move |cx| { cx[scope_open] = !cx[scope_open]; }));
+        let after = Button::new(M::ScopeAfter).outline().on_click(move |cx| cx[scope_open] = false);
+        root = if between { root.child(panel).child(after) } else { root.child(after).child(panel) };
+        root.into()
+    });
+    let canvas = rx::column().child(filters.style_with(move |cx, s| if cx[scope] { s.hidden() } else { s }))
+        .child(rx::div().style_with(move |cx, s| if cx[scope] { s } else { s.hidden() }).child(scope_demo)).into();
+    let code = cx.derive(move |cx| {
+        if cx[scope] {
+            return match cx[scope_focus] {
+                0 => "column().focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
+                1 => "column().restoring_focus_scope()\n    .child(first.auto_focus())\n    .child(middle)\n    .child(last)",
+                2 => "column().restoring_focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last.auto_focus())",
+                _ => "column().restoring_focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
+            }.into();
+        }
+        format!("Popover::new().dialog(){}{}\n    .trigger(Button::new(\"Filters\").outline())\n    .content(|_| Checkbox::new(unread).label(\"Only unread\").into())",
+            if cx[named] { "\n    .label(\"Filter options\")" } else { "" },
+            match cx[dismiss] { 1 => "\n    .dismiss_label(\"Close filters\")", 2 => "\n    .dismiss_labelled_by(Ids::Heading)", _ => "" })
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(named, Arg::Label), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading]),
+        bool_arg(scope, Arg::RestoringScope), choice(scope_focus, Arg::AutoFocus, &[M::ScopeDefaultFocus, M::ScopeFocusFirst, M::ScopeFocusLast, M::ScopeFocusOutside]),
+        bool_arg(between, Arg::ScopeBetween),
+    ] }
 }
 
 pub(super) const TOOLTIP: Spec = Spec {

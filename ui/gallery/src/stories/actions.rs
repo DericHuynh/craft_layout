@@ -131,14 +131,22 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let rtl = cx.input(false);
     let disabled = cx.input(false);
     let (availability, panels) = (cx.input(0u8), cx.input(false));
+    let links = cx.input(false);
     let nested = cx.input(0u8);
     let (selection, suggestion) = (cx.input(None::<usize>), cx.input(None::<usize>));
-    let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled], cx[availability], cx[panels]);
-    let canvas = dynamic(args, move |_, (style, vertical, manual, wrap, rtl, disabled, availability, panels)| {
-        let t = TabBar::new(tab).disabled(move |_| availability == 2);
-        let t = if availability == 1 { t.disabled_tab(0u8, M::Overview) } else { t.tab(0u8, M::Overview) };
-        let t = if disabled { t.disabled_tab(1, M::Activity) } else { t.tab(1, M::Activity) };
-        let mut t = t.tab(2, M::SettingsTab);
+    let args = move |cx: &rx::Ctx<'b>| (cx[style], cx[vertical], cx[manual], cx[wrap], cx[rtl], cx[disabled], cx[availability], cx[panels], cx[links]);
+    let canvas = dynamic(args, move |_, (style, vertical, manual, wrap, rtl, disabled, availability, panels, links)| {
+        use craft_ui::url::Url;
+        let mut t = TabBar::new(tab).disabled(move |_| availability == 2);
+        for (value, label, off, href) in [
+            (0, M::Overview, availability == 1, Url::from_static("https://example.com/overview")),
+            (1, M::Activity, disabled, Url::from_static("https://example.com/activity")),
+            (2, M::SettingsTab, false, Url::from_static("https://example.com/settings")),
+        ] {
+            t = if off { t.disabled_tab(value, label) }
+                else if links { t.link_tab(value, label, href) }
+                else { t.tab(value, label) };
+        }
         if panels {
             let filters = rx::column().gap_2()
                 .child(DropdownMenu::new().trigger(Button::new(M::FileMenu).outline())
@@ -161,15 +169,19 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         super::directed(rtl, t.into())
     });
     let code = cx.derive(move |cx| {
-        let (style, vertical, manual, wrap, rtl, disabled, availability, panels) = args(cx);
-        super::directed_code(rtl, format!("TabBar::new(tab){}{}{}{}{}\n    .{}(0, \"Overview\")\n    .{}(1, \"Activity\")\n    .tab(2, \"Settings\"){}",
+        let (style, vertical, manual, wrap, rtl, disabled, availability, panels, links) = args(cx);
+        let tabs = [("Overview", "overview", availability == 1), ("Activity", "activity", disabled), ("Settings", "settings", false)]
+            .into_iter().enumerate().map(|(i, (label, path, off))| {
+                if off { format!("\n    .disabled_tab({i}, {label:?})") }
+                else if links { format!("\n    .link_tab({i}, {label:?}, Url::from_static(\"https://example.com/{path}\"))") }
+                else { format!("\n    .tab({i}, {label:?})") }
+            }).collect::<String>();
+        super::directed_code(rtl, format!("TabBar::new(tab){}{}{}{}{}{tabs}{}",
             ["", ".pill()", ".segmented()"][style as usize],
             if vertical { ".vertical()" } else { "" },
             if manual { ".activation(Activation::Manual)" } else { "" },
             if wrap { "" } else { ".no_wrap()" },
             if availability == 2 { ".disabled(|_| true)" } else { "" },
-            if availability == 1 { "disabled_tab" } else { "tab" },
-            if disabled { "disabled_tab" } else { "tab" },
             if panels { "\n    .panel(0, overview)\n    .named_panel(1, \"Activity log\", activity)\n    .panel(2, settings)" } else { "" }))
     });
     Parts { canvas, code, controls: alloc::vec![
@@ -181,6 +193,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(disabled, Arg::Disabled),
         choice(availability, Arg::TabAvailability, &[M::AllTabsEnabled, M::FirstTabDisabled, M::AllTabsDisabled]),
         bool_arg(panels, Arg::Panels),
+        bool_arg(links, Arg::LinkedTabs),
     ] }
 }
 

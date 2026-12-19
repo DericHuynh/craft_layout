@@ -38,6 +38,8 @@ pub(crate) enum FocusScope {
     Modal,
     /// Focus enters it and goes back when it goes; Tab may leave (a menu).
     Enter,
+    /// It restores focus on removal but leaves its initial focus to its children.
+    Restore,
     /// Focus stays where it was (a combobox's field) and a press inside
     /// does not move it: a list that answers a field it belongs to.
     Stay,
@@ -122,8 +124,8 @@ impl Graph<'_> {
                 }
                 Command::FocusScope(el, kind) => {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
-                    self.win.focus.modals.push((el, self.win.focus.focused, visible, kind == FocusScope::Modal));
-                    if kind != FocusScope::Stay { self.focus.modal_focus = Some((el, visible)); }
+                    self.win.focus.modals.push((el, self.win.focus.focused, visible, kind));
+                    if matches!(kind, FocusScope::Modal | FocusScope::Enter) { self.focus.modal_focus = Some((el, visible)); }
                 }
                 Command::Layers(el, layers) => {
                     if self.data(el).is_some() {
