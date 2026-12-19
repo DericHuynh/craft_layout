@@ -496,7 +496,7 @@ impl<'b> Ui<'b> {
         self.animated_with(target, move || duration_ms)
     }
     /// As [`animated`](Self::animated), its duration read when the target
-    /// changes (a motion token: the theme's, zero under reduced motion).
+    /// changes. Switching to reduced motion settles any motion in progress.
     pub fn animated_with(&mut self, target: impl Fn(&Ctx<'b>) -> f32 + 'b, duration_ms: impl Fn() -> f64 + 'b) -> Derived<'b, f32> {
         self.animated_from(None, target, move |_| duration_ms())
     }
@@ -512,12 +512,13 @@ impl<'b> Ui<'b> {
         // the rule.
         let tween: Input<'b, Option<Tween>> = self.input(None);
         let target = &*self.alloc(target);
-        self.effect(move |cx| target(cx).to_bits(), move |cx, _| {
-            let to = target(cx);
+        self.effect(move |cx| (target(cx).to_bits(), crate::env::get(cx, crate::env::ReducedMotion)), move |cx, (target_bits, reduced)| {
+            let to = f32::from_bits(target_bits);
             // The time now: a timer landing mid-advance has moved it, though
             // the animation clock is only set when the advance ends.
             let now = crate::tasks::now().max(cx[clock]);
             let next = match cx[tween] {
+                _ if reduced => Tween { from: to, to, start: now, duration: 0.0 },
                 None => match start {
                     Some(from) if from != to => Tween { from, to, start: now, duration: duration_ms(to) },
                     _ => Tween { from: to, to, start: now, duration: 0.0 },

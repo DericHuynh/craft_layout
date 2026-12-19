@@ -68,7 +68,9 @@ fn page(dialog: impl for<'b> FnOnce(Input<'b, bool>) -> View<'b> + 'static) -> P
         let cell = cx.input(false);
         cx.effect(move |cx| host.get(cx), move |cx, (_, on)| cx[cell] = on);
         column()
-            .child(column().id(Ids::Beneath).w(px(800.0)).h(px(80.0)).on(Click, move |_, _| count.set(count.get() + 1)))
+            .child(column().id(Ids::Beneath).w(px(800.0)).h(px(80.0)).role(Role::Button)
+                .aria_label(Text::untranslated("Underlay")).focusable()
+                .on(Click, move |_, _| count.set(count.get() + 1)))
             .child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::State))
             .child(dialog(cell))
             .into()
@@ -186,19 +188,111 @@ fn reopening_during_the_exit_keeps_the_dialog() {
     let duration = Motion::Dialog.ms();
     {
         let mut p = page(|open| dialog(open, DialogEntrance::SlideDown));
+        p.app.focus(Ids::Beneath);
         p.set(true);
         p.app.advance(duration);
         p.set(false);
         p.app.advance(duration / 2.0);
         let leaving = top(&p.app);
+        assert!(p.app.is_focused(Ids::Beneath), "the exit returns focus immediately");
         p.set(true);
         p.app.advance(0.0);
         assert!((top(&p.app) - leaving).abs() < 0.5, "no jump on reopening");
+        let close = Role::Button.labeled("Close");
+        assert!(p.app.is_focused(close), "the reopened modal takes focus again");
+        assert!(!p.app.exists(Role::Button.labeled("Underlay")), "the body is hidden again");
+        p.app.press(Key::Tab);
+        assert!(p.app.is_focused(close), "Tab stays inside the reopened modal");
         p.app.advance(duration + 1.0);
         assert!(p.app.exists(Ids::Dialog));
         assert_eq!(top(&p.app), REST);
         assert!(p.app.exists(Role::Dialog.labeled("Entrance")), "exposed again: no longer inert");
+        p.app.press(Key::Escape);
+        assert!(p.app.is_focused(Ids::Beneath), "the reopened modal restores focus again");
     }
+}
+
+#[test]
+fn a_reopened_dialog_retains_its_configured_restoration() {
+    use craft_ui::focus::Restore;
+    motion_on();
+    let duration = Motion::Dialog.ms();
+    let open = HostCell::new(false);
+    let calls = Rc::new(Cell::new(0));
+    let heard = calls.clone();
+    let host = open.clone();
+    let mut app = Harness::rx(1000.0, 800.0, move |cx| {
+        let target = cx.node_ref();
+        let showing = cx.input(false);
+        cx.effect(move |cx| host.get(cx), move |cx, on| cx[showing] = on);
+        column()
+            .child(Button::new(Text::untranslated("Trigger")).id(Ids::Beneath))
+            .child(Button::new(Text::untranslated("Alternate")).id(Ids::Custom).node_ref(target))
+            .child(Dialog::new(showing).id(Ids::Dialog).title(Text::untranslated("Entrance"))
+                .restore_focus_to(target).restore_focus_with(move |context| {
+                    assert!(context.default_target.is_some(), "the configured destination still resolves");
+                    heard.set(heard.get() + 1);
+                    Restore::Default
+                }))
+            .into()
+    });
+    app.focus(Ids::Beneath);
+    open.set(true);
+    app.advance(duration);
+    for close in 1..=2 {
+        open.set(false);
+        app.advance(duration / 2.0);
+        assert!(app.is_focused(Ids::Custom));
+        assert_eq!(calls.get(), close, "the callback runs once for each close");
+        if close == 1 {
+            app.focus(Ids::Beneath);
+            open.set(true);
+            app.advance(duration);
+            assert!(app.is_focused(Role::Button.labeled("Close")));
+        }
+    }
+    app.advance(duration);
+    assert_eq!(calls.get(), 2, "physical removal does not restore a third time");
+}
+
+#[test]
+fn switching_to_reduced_motion_finishes_a_dialog_in_flight() {
+    motion_on();
+    let duration = Motion::Dialog.ms();
+    let mut p = page(|open| dialog(open, DialogEntrance::SlideDown));
+    p.set(true);
+    p.app.advance(duration / 3.0);
+    assert!(top(&p.app) < REST, "the entrance is still moving");
+    reduced();
+    p.app.advance(0.0);
+    assert_eq!(top(&p.app), REST);
+    assert_eq!(opacity(&p.app), 1.0);
+
+    motion_on();
+    p.set(false);
+    p.app.advance(duration / 3.0);
+    assert!(p.app.exists(Ids::Dialog), "the exit is still moving");
+    reduced();
+    p.app.advance(0.0);
+    assert!(!p.app.exists(Ids::Dialog), "the exit should be removed without more frames");
+    motion_on();
+}
+
+#[test]
+fn a_dialog_entrance_keeps_the_app_opacity_and_translation() {
+    motion_on();
+    let duration = Motion::Dialog.ms();
+    let mut p = page(|open| Dialog::new(open).id(Ids::Dialog).title(Text::untranslated("Entrance"))
+        .opacity(0.6).translate_y(18.0).into());
+    p.set(true);
+    p.app.advance(0.0);
+    assert_eq!(top(&p.app), 18.0, "the slide is added to the app's translation");
+    p.app.advance(duration / 2.0);
+    assert!(top(&p.app) > 18.0 && top(&p.app) < REST + 18.0);
+    assert!(opacity(&p.app) > 0.0 && opacity(&p.app) < 0.6, "fade is relative to the app's opacity");
+    p.app.advance(duration);
+    assert_eq!(top(&p.app), REST + 18.0, "only the animation's offset clears");
+    assert_eq!(opacity(&p.app), 0.6, "only the animation's opacity clears");
 }
 
 /// Closing the top of two dialogs leaves the lower one mounted and active.
@@ -387,25 +481,30 @@ impl Message for NoMessages {
     }
 }
 
-/// A sheet slides in from its edge and back out.
+/// Sheets slide in from each edge and back out.
 #[test]
 fn a_sheet_slides_from_its_edge() {
+    use craft_ui::components::Edge;
     motion_on();
     let duration = Motion::Dialog.ms();
-    {
-        let mut p = page(|open| craft_ui::rx::components::Sheet::new(open).id(Ids::Dialog).title(Text::untranslated("Filters")).into());
+    for (edge, resting, outward) in [(Edge::Left, 0.0, -1.0), (Edge::Right, 620.0, 1.0), (Edge::Top, 0.0, -1.0), (Edge::Bottom, 420.0, 1.0)] {
+        let mut p = page(move |open| craft_ui::rx::components::Sheet::new(open).edge(edge).id(Ids::Dialog).title(Text::untranslated("Filters")).into());
+        let along = |p: &Page| {
+            let bounds = p.app.bounds(Ids::Dialog);
+            if matches!(edge, Edge::Left | Edge::Right) { bounds.x } else { bounds.y }
+        };
         p.set(true);
         p.app.advance(0.0);
-        let start = p.app.bounds(Ids::Dialog).x;
+        let start = along(&p);
         p.app.advance(duration / 2.0);
-        let middle = p.app.bounds(Ids::Dialog).x;
+        let middle = along(&p);
         p.app.advance(duration);
-        let rest = p.app.bounds(Ids::Dialog).x;
-        assert!(start > middle && middle > rest, "it moves in from the right: {start} {middle} {rest}");
-        assert_eq!(rest, 1000.0 - 380.0, "and rests against the edge");
+        let rest = along(&p);
+        assert!((start - middle) * outward > 0.0 && (middle - rest) * outward > 0.0, "{edge:?} enters towards the resting edge: {start} {middle} {rest}");
+        assert_eq!(rest, resting, "{edge:?} rests against the named edge");
         p.set(false);
         p.app.advance(duration / 2.0);
-        assert!(p.app.bounds(Ids::Dialog).x > rest, "and moves back out");
+        assert!((along(&p) - rest) * outward > 0.0, "{edge:?} leaves towards the outside");
         p.app.advance(duration);
         assert!(!p.app.exists(Ids::Dialog));
     }
@@ -476,4 +575,52 @@ fn toasts_fade_in_and_out() {
         app.advance(Motion::ToastExit.ms());
         assert!(!app.exists("Saved"));
     }
+}
+
+#[test]
+fn reduced_motion_removes_a_toast_that_is_mid_exit() {
+    use craft_ui::components::Notification;
+    use craft_ui::rx::components::{Toasts, toaster};
+    motion_on();
+    let mut app = Harness::rx(600.0, 400.0, |cx| {
+        let list = Toasts::new(cx);
+        let key = cx.input(None);
+        column()
+            .child(Button::new(Text::untranslated("Show notice")).on_click(move |cx| {
+                cx[key] = Some(list.push(cx, Notification::info(Text::untranslated("Saved")).autohide(None)));
+            }))
+            .child(Button::new(Text::untranslated("Dismiss notice")).on_click(move |cx| {
+                if let Some(key) = cx[key] { list.dismiss(cx, key); }
+            }))
+            .child(toaster(list))
+            .into()
+    });
+    app.click("Show notice").advance(Motion::ToastEnter.ms());
+    app.click("Dismiss notice").advance(Motion::ToastExit.ms() / 2.0);
+    assert!(app.exists("Saved"), "the exiting notice still paints");
+    reduced();
+    app.advance(0.0);
+    assert!(!app.exists("Saved"), "completing the fade releases the row immediately");
+    motion_on();
+}
+
+#[test]
+fn tooltip_waits_and_clears_its_description_under_reduced_motion() {
+    reduced();
+    let delay = Motion::TooltipDelay.ms();
+    let mut app = Harness::rx(500.0, 400.0, |_| column().p(px(60.0)).items_start()
+        .child(Button::new(Text::untranslated("Save")).id(Ids::Custom).tooltip(Text::untranslated("Save changes")))
+        .child(column().w(px(80.0)).h(px(32.0)).id(Ids::Beneath))
+        .into());
+    let has_tooltip = |app: &Harness| app.accessibility().iter().any(|n| n.role == Role::Tooltip);
+    app.hover(Ids::Custom).advance(delay - 1.0);
+    assert!(!has_tooltip(&app), "the intentional hover delay remains");
+    app.advance(1.0);
+    assert!(has_tooltip(&app));
+    let description = |app: &Harness| app.accessibility().into_iter().find(|n| n.name == "Save").unwrap().description;
+    assert_eq!(description(&app), "Save changes");
+    app.hover(Ids::Beneath);
+    assert!(!has_tooltip(&app));
+    assert_eq!(description(&app), "", "leaving clears the tooltip's description");
+    motion_on();
 }

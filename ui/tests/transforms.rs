@@ -125,6 +125,84 @@ fn declared_transitions_ease_and_land() {
 }
 
 #[test]
+fn an_active_style_transition_finishes_when_reduced_motion_is_enabled() {
+    env::set(env::ReducedMotion, false);
+    let shifted = HostCell::new(false);
+    let shift = shifted.clone();
+    let mut app = Harness::rx(300.0, 100.0, move |_| {
+        column().id(Ids::Box).size_8().bg(rgb(0xe00000))
+            .transition(Props::OPACITY | Props::COLORS | Props::TRANSFORM, Motion::Normal)
+            .style_with(move |cx, style| if shift.get(cx) {
+                style.opacity(0.4).bg(rgb(0x100000)).translate_x(80.0)
+            } else { style })
+            .into()
+    });
+
+    let at_shifted_target = |app: &Harness| {
+        let rest = app.bounds(Ids::Box);
+        assert_eq!(rest.x, 80.0);
+        assert_eq!(opacity_of(app, Ids::Box), 0.4);
+        assert!(app.paint().ops.iter().any(|op| matches!(op,
+            craft_ui::render::PaintOp::Quad { bounds, background: Some(craft_ui::style::Background::Solid(fill)), .. }
+                if *bounds == rest && *fill == Rgba::from(rgb(0x100000))
+        )), "the final fill is exact");
+    };
+    shifted.set(true);
+    app.advance(0.0);
+    app.advance(40.0);
+    let halfway = app.bounds(Ids::Box).x;
+    assert!(halfway > 0.0 && halfway < 80.0, "{halfway}");
+    env::set(env::ReducedMotion, true);
+    app.advance(0.0);
+    at_shifted_target(&app);
+    env::set(env::ReducedMotion, false);
+
+    shifted.set(false);
+    app.advance(0.0);
+    assert_eq!(app.bounds(Ids::Box).x, 80.0, "a new transition starts from the previous target");
+    app.advance(Motion::Normal.ms() + 1.0);
+    assert_eq!(app.bounds(Ids::Box).x, 0.0, "the new transition removes the transform");
+    assert_eq!(opacity_of(&app, Ids::Box), 1.0);
+
+    shifted.set(true);
+    app.advance(0.0);
+    app.advance(Motion::Normal.ms() + 1.0);
+    at_shifted_target(&app);
+}
+
+#[test]
+fn a_transition_uses_the_motion_duration_in_its_theme_scope() {
+    env::set(env::ReducedMotion, false);
+    let instant = HostCell::new(true);
+    let shifted = HostCell::new(false);
+    let (scope, shift) = (instant.clone(), shifted.clone());
+    let mut app = Harness::rx(300.0, 100.0, move |_| {
+        env::provide_rule(env::Theme, move |cx| {
+            let mut theme = Theme::light();
+            theme.motion.normal = if scope.get(cx) { 0.0 } else { 250.0 };
+            std::rc::Rc::new(theme)
+        }, move |_| {
+            column().id(Ids::Box).size_8().bg(rgb(0x100000))
+                .transition(Props::TRANSFORM, Motion::Normal)
+                .style_with(move |cx, style| if shift.get(cx) { style.translate_x(80.0) } else { style })
+        })
+    });
+
+    shifted.set(true);
+    app.advance(0.0);
+    assert_eq!(app.bounds(Ids::Box).x, 80.0, "zero duration in the scope applies on the first frame");
+    instant.set(false);
+    shifted.set(false);
+    app.advance(0.0);
+    app.advance(40.0);
+    let halfway = app.bounds(Ids::Box).x;
+    assert!(halfway > 0.0 && halfway < 80.0, "{halfway}");
+    instant.set(true);
+    app.advance(0.0);
+    assert_eq!(app.bounds(Ids::Box).x, 0.0, "switching to an instant theme finishes the active transition");
+}
+
+#[test]
 fn a_rotated_bar_is_hit_where_it_shows_not_across_its_bounds() {
     let clicked = std::rc::Rc::new(std::cell::Cell::new(0));
     let seen = clicked.clone();

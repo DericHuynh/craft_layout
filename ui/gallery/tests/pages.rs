@@ -571,3 +571,38 @@ fn the_sidebar_folds_to_a_rail_and_opens_over_a_phone() {
     app.frame(300.0);
     assert_eq!(width(&mut app), 272.0, "and the button opens it again");
 }
+
+#[test]
+fn sidebar_effects_clear_when_the_drawer_closes_or_becomes_a_desktop_sidebar() {
+    use craft_ui::render::PaintOp;
+    use craft_ui::style::Background;
+
+    let mut app = WebApp::rx(390.0, 800.0, gallery);
+    app.check_frames();
+    app.frame(0.0);
+    let effects = |app: &mut WebApp| {
+        let harness = app.harness();
+        let shadow = harness.paint_of("#Ids::Sidebar").ops.iter().any(|op| matches!(op,
+            PaintOp::Quad { bounds, shadows, .. } if bounds.height > 700.0 && !shadows.is_empty()
+        ));
+        let scrim = harness.exists("#Ids::Scrim") && harness.paint_of("#Ids::Scrim").ops.iter().any(|op| matches!(op,
+            PaintOp::Quad { background: Some(Background::Solid(fill)), .. } if *fill == rgb(0x000000).with_alpha(0.3)
+        ));
+        (shadow, scrim)
+    };
+
+    assert_eq!(effects(&mut app), (false, false));
+    app.harness().click("#Ids::BarMenu");
+    app.frame(50.0);
+    assert_eq!(effects(&mut app), (true, true), "the open phone drawer paints its shadow and scrim");
+    app.harness().click((340.0, 500.0));
+    app.frame(100.0);
+    assert_eq!(effects(&mut app), (false, false), "taking down the drawer clears both effects");
+
+    app.harness().click("#Ids::BarMenu");
+    app.frame(150.0);
+    app.resize(1280.0, 800.0);
+    app.frame(200.0);
+    assert_eq!(effects(&mut app), (false, false), "the desktop sidebar has neither phone effect");
+    assert_eq!(app.harness().bounds("#Ids::Content").x, 272.0, "the sidebar now sits beside the content");
+}

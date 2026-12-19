@@ -112,9 +112,6 @@ impl core::ops::Not for State {
 pub(crate) enum Kind {
     /// The element is in a state (its bit).
     Own(u32),
-    /// The element is in a state and not disabled: pointer feedback
-    /// (hover, pressed), which a disabled control does not give.
-    OwnEnabled(u32),
     /// The nearest ancestor in group `NameId` is.
     Group(NameId, u32),
     /// The nearest earlier sibling (of it or an ancestor) named as peer
@@ -134,8 +131,7 @@ pub(crate) enum Kind {
 impl<K: Names<kind::State>> From<K> for Condition {
     /// The element in state `key`; hovered and pressed only while enabled.
     fn from(key: K) -> Self {
-        let bit = state_bit(&key);
-        if bit == crate::graph::HOVER || bit == crate::graph::ACTIVE { Condition::term(Kind::OwnEnabled(bit)) } else { Condition::term(Kind::Own(bit)) }
+        Condition::term(Kind::Own(state_bit(&key)))
     }
 }
 
@@ -200,13 +196,13 @@ impl Condition {
     /// Whether it reads only its own element's state: it can change only
     /// when that element's state does.
     pub(crate) fn own_only(&self) -> bool {
-        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::OwnEnabled(_)))
+        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_)))
     }
 
     /// Whether it reads only its own element's state word (its states and
     /// its `has` bits): it can change only when that word does.
     pub(crate) fn local(&self) -> bool {
-        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::OwnEnabled(_) | Kind::Has(_)))
+        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::Has(_)))
     }
 
     /// A preference is on (`env::set(env::Pref(key), on)`).
@@ -255,7 +251,6 @@ impl Kind {
         };
         match *self {
             Kind::Own(bit) => own as u32 & bit != 0,
-            Kind::OwnEnabled(bit) => own as u32 & bit != 0 && own as u32 & crate::graph::DISABLED == 0,
             Kind::Has(bit) => (own >> 32) as u32 & bit != 0,
             Kind::Group(name, bit) => { note(Read::Chain(slot(el))); state_of(graph::with(|graph| graph.group_of(el, name)).flatten()) as u32 & bit != 0 }
             Kind::Peer(name, bit) => { note(Read::Peers(slot(el))); state_of(graph::with(|graph| graph.peer_of(el, name)).flatten()) as u32 & bit != 0 }
@@ -290,7 +285,6 @@ impl Kind {
     fn describe(&self) -> String {
         match *self {
             Kind::Own(bit) => state_name(bit),
-            Kind::OwnEnabled(bit) => state_name(bit),
             Kind::Has(bit) => alloc::format!("has {}", state_name(bit)),
             Kind::Group(name, bit) => alloc::format!("group {} {}", crate::name::name_text(name), state_name(bit)),
             Kind::Peer(name, bit) => alloc::format!("peer {} {}", crate::name::name_text(name), state_name(bit)),

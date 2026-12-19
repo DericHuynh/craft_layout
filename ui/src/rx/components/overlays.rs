@@ -133,8 +133,8 @@ pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Vi
 /// A modal dialog over a backdrop, after the kit's `Dialog`: open while its
 /// cell is; a title, description, content and footer built in the panel's
 /// scope while open; it closes by its close button, the backdrop, or Escape,
-/// and keeps focus inside while open. (Its entrance animation is not ported
-/// yet.)
+/// and keeps focus inside while open. Its entrance runs in reverse at close,
+/// while reduced motion shows and removes the panel immediately.
 pub struct Dialog<'b> {
     open: super::Binding<'b, bool>,
     title: Option<crate::rx::Text>,
@@ -294,9 +294,10 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 // The entrance, played backwards on the way out: a fade, and
                 // a slide as a translation (paint only, not laid out again).
                 let distance = crate::theme::theme().motion.distance_short;
-                panel = panel.style_with(move |cx, s| {
-                    if entrance == DialogEntrance::None { return s; }
-                    let away = 1.0 - shown.progress(cx);
+                panel = panel.style_with(move |cx, mut s| {
+                    let progress = shown.progress(cx);
+                    if entrance == DialogEntrance::None || progress == 1.0 { return s; }
+                    let away = 1.0 - progress;
                     let (x, y) = match (sheet, top) {
                         (None, Some(top)) => (0.0, match entrance { DialogEntrance::SlideDown => -top * away, DialogEntrance::FadeSlide => -distance.min(top) * away, _ => 0.0 }),
                         (None, None) => (0.0, 0.0),
@@ -305,9 +306,13 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         (Some((Edge::Top, size)), _) => (0.0, -size * away),
                         (Some((Edge::Bottom, size)), _) => (0.0, size * away),
                     };
-                    let s = s.opacity(1.0 - away);
-                    let s = if x != 0.0 { s.translate_x(x) } else { s };
-                    if y != 0.0 { s.translate_y(y) } else { s }
+                    s.opacity = Some(s.opacity.unwrap_or(1.0) * progress);
+                    if x != 0.0 || y != 0.0 {
+                        let translation = &mut s.rare.get_or_insert_with(Default::default).translate;
+                        if x != 0.0 { translation[0] = Some(translation[0].unwrap_or(0.0) + x); }
+                        if y != 0.0 { translation[1] = Some(translation[1].unwrap_or(0.0) + y); }
+                    }
+                    s
                 });
                 let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx.nested(), CloseReason::Backdrop) });
                 let mut layer = div().modal().size_full()
@@ -542,10 +547,10 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
             crate::events::focus_with(target, keyboard);
         }
         if let Some(name) = on_dismiss { crate::rx::queue_action_from(name, cx[home]); }
-        cx.task(crate::tasks::sleep(Motion::ToastExit.ms()), move |cx, ()| {
-            cx[toasts.list].retain(|(k, _)| *k != key);
-            cx[toasts.leaving].retain(|k| *k != key);
-        });
+    });
+    cx.effect(move |cx| cx[gone] && cx[shown] == 0.0, move |cx, landed| if landed {
+        cx[toasts.list].retain(|(k, _)| *k != key);
+        cx[toasts.leaving].retain(|k| *k != key);
     });
     // Count only time while the toast is visible and neither hovered nor
     // focused. Invalidation of the generation cancels an older deadline.

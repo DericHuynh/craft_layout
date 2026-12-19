@@ -190,6 +190,45 @@ fn row10_a_hover_rule_stays_with_its_component() {
     assert_eq!(quad(&app, Ids::Hover(1)).0, Some(rgb(0xe5e7eb).into()));
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum HoverSource { Control }
+impl Names<kind::Group> for HoverSource {}
+impl Names<kind::Peer> for HoverSource {}
+
+#[test]
+fn disabling_a_source_clears_group_peer_and_subtree_hover_paint() {
+    let disabled = HostCell::new(false);
+    let (source, nested) = (disabled.clone(), disabled.clone());
+    let mut app = Harness::rx(400.0, 200.0, move |_| {
+        let marker = |id| column().id(id).w(px(40.0)).h(px(16.0)).bg(rgb(0xe5e7eb));
+        row().gap_4().p(px(20.0))
+            .child(column().gap_2()
+                .child(button().id(Ids::Hover(0)).group(HoverSource::Control).peer(HoverSource::Control).w(px(100.0)).h(px(48.0))
+                    .state(State::Disabled, move |cx| source.get(cx))
+                    .child(marker(Ids::Tool(0)).when(State::group(HoverSource::Control, State::Hover), |s| s.bg(rgb(0x2563eb)))))
+                .child(marker(Ids::Tool(1)).when(State::peer(HoverSource::Control, State::Hover), |s| s.bg(rgb(0x2563eb)))))
+            .child(marker(Ids::Hover(1)).when(State::has(State::Hover), |s| s.bg(rgb(0x2563eb)))
+                .child(column().size_2().state(State::Hover, |_| true).state(State::Disabled, move |cx| nested.get(cx))))
+            .into()
+    });
+    let b = app.bounds(Ids::Hover(0));
+    app.hover((b.right() - 5.0, b.bottom() - 5.0));
+    app.frame();
+    for marker in [Ids::Tool(0), Ids::Tool(1), Ids::Hover(1)] {
+        assert_eq!(quad(&app, marker).0, Some(rgb(0x2563eb).into()), "{marker:?} follows an enabled source");
+    }
+    disabled.set(true);
+    app.frame();
+    for marker in [Ids::Tool(0), Ids::Tool(1), Ids::Hover(1)] {
+        assert_eq!(quad(&app, marker).0, Some(rgb(0xe5e7eb).into()), "{marker:?} clears when its source is disabled");
+    }
+    disabled.set(false);
+    app.frame();
+    for marker in [Ids::Tool(0), Ids::Tool(1), Ids::Hover(1)] {
+        assert_eq!(quad(&app, marker).0, Some(rgb(0x2563eb).into()), "{marker:?} can respond again when enabled");
+    }
+}
+
 /// Sheet row 11, "Make interaction states declarative": press, disable
 /// mid-press, enable; the look follows the states, the press does not
 /// click, and nothing stays stuck pressed.
@@ -224,6 +263,91 @@ fn row11_disabling_mid_press_then_enabling_leaves_a_plain_button() {
     let _ = Ids::Value;
 }
 
+#[test]
+fn re_enabling_a_button_during_a_press_does_not_restore_its_pressed_style_or_click() {
+    let disabled = HostCell::new(false);
+    let clicks = Rc::new(Cell::new(0u32));
+    let (d, c) = (disabled.clone(), clicks.clone());
+    let mut web = WebApp::rx(400.0, 200.0, move |_| column().p(px(20.0))
+        .child(Button::new(Text::untranslated("Send")).primary().id(Ids::Press).disabled(move |cx| d.get(cx)).on_click(move |_| c.set(c.get() + 1)))
+        .into());
+    web.frame(0.0);
+    let b = web.harness().bounds(Ids::Press);
+    let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+    let none = Modifiers::default();
+    web.pointer_move(x, y, none);
+    let hovered = quad_opacity(web.harness(), Ids::Press);
+    web.pointer_down(x, y, MouseButton::Left, none);
+    assert_ne!(quad_opacity(web.harness(), Ids::Press), hovered);
+
+    disabled.set(true);
+    web.frame(16.0);
+    assert!(quad_opacity(web.harness(), Ids::Press).3 < 1.0);
+    disabled.set(false);
+    web.frame(32.0);
+    web.pointer_move(x + 1.0, y, none);
+    assert_eq!(quad_opacity(web.harness(), Ids::Press), hovered, "the disabled press stays over");
+    web.pointer_up(x + 1.0, y, MouseButton::Left, none);
+    assert_eq!(clicks.get(), 0, "releasing the old press does not activate");
+
+    web.pointer_down(x, y, MouseButton::Left, none);
+    web.pointer_up(x, y, MouseButton::Left, none);
+    assert_eq!(clicks.get(), 1, "a fresh press still activates");
+}
+
+#[test]
+fn leaving_the_window_clears_a_captured_buttons_hover_and_pressed_paint() {
+    for cancels_on_exit in [false, true] {
+        let mut web = WebApp::rx(400.0, 200.0, move |_| {
+            let button = Button::new(Text::untranslated("Send")).primary().id(Ids::Press);
+            let button = if cancels_on_exit { button.cancel_press_on_exit() } else { button };
+            column().p(px(20.0)).child(button).into()
+        });
+        web.frame(0.0);
+        let idle = quad_opacity(web.harness(), Ids::Press);
+        let b = web.harness().bounds(Ids::Press);
+        let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+        let none = Modifiers::default();
+        web.pointer_move(x, y, none);
+        let hovered = quad_opacity(web.harness(), Ids::Press);
+        assert_ne!(hovered, idle);
+        web.pointer_down(x, y, MouseButton::Left, none);
+        let pressed = quad_opacity(web.harness(), Ids::Press);
+        assert_ne!(pressed, hovered);
+
+        web.pointer_leave();
+        assert_eq!(quad_opacity(web.harness(), Ids::Press), idle, "paint clears while the pointer is outside");
+        web.pointer_move_held(x, y, true, none);
+        let returned = if cancels_on_exit { hovered } else { pressed };
+        assert_eq!(quad_opacity(web.harness(), Ids::Press), returned, "re-entry resumes only a press that stayed captured");
+        web.pointer_cancel();
+        assert_eq!(quad_opacity(web.harness(), Ids::Press), hovered, "cancelling leaves only the hover");
+        web.pointer_leave();
+        assert_eq!(quad_opacity(web.harness(), Ids::Press), idle);
+    }
+}
+
+#[test]
+fn a_release_outside_the_window_does_not_click_when_the_pointer_returns() {
+    let clicks = Rc::new(Cell::new(0u32));
+    let releases = Rc::new(Cell::new(0u32));
+    let (c, r) = (clicks.clone(), releases.clone());
+    let mut web = WebApp::rx(400.0, 200.0, move |_| column().p(px(20.0))
+        .on(MouseUp(MouseButton::Left), move |_, _| r.set(r.get() + 1))
+        .child(Button::new(Text::untranslated("Send")).primary().id(Ids::Press).on_click(move |_| c.set(c.get() + 1)))
+        .into());
+    web.frame(0.0);
+    let b = web.harness().bounds(Ids::Press);
+    let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+    let none = Modifiers::default();
+    web.pointer_move(x, y, none);
+    web.pointer_down(x, y, MouseButton::Left, none);
+    web.pointer_leave();
+    web.pointer_move_held(x, y, false, none);
+    assert_eq!(releases.get(), 1, "the synthetic release ends the capture");
+    assert_eq!(clicks.get(), 0, "the pointer did not release on the button");
+}
+
 /// A swatch: a genuinely new control built from the same primitives as the
 /// kit's, so it focuses, shows the ring and takes Space like them.
 #[view]
@@ -250,6 +374,41 @@ fn rings(app: &Harness) -> Vec<craft_ui::view::Bounds> {
         PaintOp::Quad { bounds, background: None, border_color, border, .. } if border_color[0] == ring && border[0] > 0.0 => Some(*bounds),
         _ => None,
     }).collect()
+}
+
+#[test]
+fn a_selection_remains_visible_when_its_keyboard_ring_moves_or_clears() {
+    let selected = HostCell::new(false);
+    let s = selected.clone();
+    let mut app = Harness::rx(400.0, 200.0, move |_| row().gap_4().p(px(20.0))
+        .child(Button::new(Text::untranslated("Pinned")).ghost().id(Ids::Accent).selected(move |cx| s.get(cx)))
+        .child(Button::new(Text::untranslated("Done")).ghost().id(Ids::Close))
+        .into());
+    let plain = quad(&app, Ids::Accent).0;
+    selected.set(true);
+    app.frame();
+    let chosen = quad(&app, Ids::Accent).0;
+    assert_ne!(chosen, plain, "the selected control is visually distinct");
+
+    app.press(Key::Tab);
+    assert_eq!(rings(&app).len(), 1);
+    app.press(Key::Tab);
+    let done = app.bounds(Ids::Close);
+    let after_tab = rings(&app);
+    assert_eq!(after_tab.len(), 1, "the old ring is removed");
+    assert!(after_tab[0].x <= done.x && after_tab[0].right() >= done.right(), "the ring follows keyboard focus");
+    assert_eq!(quad(&app, Ids::Accent).0, chosen, "selection outlives focus");
+
+    app.click(Ids::Close);
+    assert!(app.is_focused(Ids::Close));
+    assert!(rings(&app).is_empty(), "a pointer press on the focused control clears its ring");
+    app.press(Key::Char('x'));
+    assert_eq!(rings(&app).len(), 1, "keyboard input restores the focus indicator");
+    craft_ui::input::Host::send(&mut app, craft_ui::input::Input::Blur).unwrap();
+    assert!(rings(&app).is_empty(), "blur clears the indicator");
+    selected.set(false);
+    app.frame();
+    assert_eq!(quad(&app, Ids::Accent).0, plain, "clearing selection restores its base appearance");
 }
 
 /// Sheet row 14, "Let teams restyle behavior and author new widgets": skin

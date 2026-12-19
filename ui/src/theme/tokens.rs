@@ -494,7 +494,7 @@ pub(crate) const LIGHT: &[(u32, f32)] = &[
     (0xfafafa, 1.000), // primary-foreground
     (0x262626, 1.000), // primary-hover
     (0x171717, 1.000), // progress-bar
-    (0xa3a3a3, 1.000), // ring
+    (0x8a8a8a, 1.000), // ring
     (0xfafafa, 0.000), // scrollbar
     (0xa3a3a3, 0.902), // scrollbar-thumb
     (0xa3a3a3, 1.000), // scrollbar-thumb-hover

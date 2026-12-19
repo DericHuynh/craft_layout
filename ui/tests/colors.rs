@@ -97,3 +97,33 @@ fn token_pairs_meet_aa_in_both_themes() {
         }
     }
 }
+
+#[test]
+fn a_translucent_accent_uses_the_color_seen_on_the_theme_background() {
+    use ColorToken::*;
+    let accent = rgb(0xffff00).with_alpha(0.05);
+    for base in [Theme::light(), Theme::dark(), Theme::wireframe()] {
+        let theme = base.with_accent(accent);
+        let background = theme.color(Background);
+        assert_eq!(theme.color(Primary), accent.over(background));
+        assert_eq!(theme.color(SidebarPrimary), theme.color(Primary));
+        for fill in [Primary, PrimaryHover, PrimaryActive] {
+            assert!(theme.color(PrimaryForeground).contrast_ratio(theme.color(fill)) >= 4.5);
+        }
+        assert!(theme.color(Ring).contrast_ratio(background) >= 3.0);
+    }
+}
+
+#[test]
+fn keyboard_focus_rings_contrast_with_the_theme_surfaces() {
+    use ColorToken::*;
+    for base in [Theme::light(), Theme::dark(), Theme::wireframe()] {
+        for theme in [base.clone(), base.with_accent(base.color(Background)), base.with_accent(rgb(0xeab308))] {
+            for token in [Background, Muted, Popover, Sidebar] {
+                let surface = theme.color(token).over(theme.color(Background));
+                let ratio = theme.color(Ring).contrast_ratio(surface);
+                assert!(ratio >= 3.0, "{}: focus ring on {token:?} is {ratio:.2}:1", theme.name);
+            }
+        }
+    }
+}

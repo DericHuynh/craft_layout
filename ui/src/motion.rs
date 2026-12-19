@@ -168,15 +168,15 @@ pub(crate) struct Transition {
 }
 
 
-/// As [`transitioned`], at time `now`; also whether it has landed (a
-/// caller tracks the clock until it has).
-pub(crate) fn transitioned_at(state: &core::cell::RefCell<Option<Transition>>, target: crate::style::Style, props: Props, motion: Motion, now: f64) -> (crate::style::Style, bool) {
+/// The displayed style at `now` and whether it has reached its target.
+/// A zero duration ends any motion already in progress.
+pub(crate) fn transitioned_at(state: &core::cell::RefCell<Option<Transition>>, target: crate::style::Style, props: Props, duration: f64, now: f64) -> (crate::style::Style, bool) {
     let mut state = state.borrow_mut();
-    let transition = match state.take() {
+    let transition = match state.take().filter(|_| duration > 0.0) {
         None => Transition { from: target.clone(), to: target, start: now, duration: 0.0 },
         Some(current) if !same(&current.to, &target, props) => {
             let shown = blend(&current, fraction(&current, now).0, props);
-            Transition { from: shown, to: target, start: now, duration: motion.ms() }
+            Transition { from: shown, to: target, start: now, duration }
         }
         Some(current) => Transition { to: target, ..current },
     };
@@ -206,6 +206,7 @@ fn mix(a: crate::style::Rgba, b: crate::style::Rgba, p: f32) -> crate::style::Rg
 /// The target with its eased properties `p` of the way from `from`.
 fn blend(t: &Transition, p: f32, props: Props) -> crate::style::Style {
     use crate::style::Background;
+    if p == 1.0 { return t.to.clone(); }
     let (from, mut out) = (&t.from, t.to.clone());
     let at = |x: f32, y: f32| x + (y - x) * p;
     if props.contains(Props::OPACITY) {

@@ -657,6 +657,9 @@ pub(crate) struct Drag {
 pub(crate) struct Pointer {
     pub(crate) hovered: Vec<El>,
     pub(crate) pressed: Vec<El>,
+    /// A control disabled during the press. Capture remains for the release,
+    /// but motion cannot reactivate it and the release cannot click.
+    pub(crate) press_cancelled: bool,
     pub(crate) at: Option<(f32, f32)>,
     /// A press on a drag source, and once it moves past the slop, the
     /// data it carries.
@@ -672,9 +675,8 @@ pub(crate) struct Focus {
     /// overlay: the element the overlay is anchored to, and whether focus
     /// was visible. `app::settle` applies it.
     pub(crate) focus_return: Option<crate::focus::Return>,
-    /// Explicit restoration targets, updated as reactive node refs mount.
-    pub(crate) restore_targets: hashbrown::HashMap<El, El>,
-    pub(crate) restore_callbacks: hashbrown::HashMap<El, crate::focus::RestoreCallback>,
+    /// The configuration of mounted scopes, including ones animating out.
+    pub(crate) scope_setup: hashbrown::HashMap<El, FocusScopeSetup>,
     pub(crate) modality: crate::focus::Modality,
     /// Open focus scopes, oldest first, with the previous focus and its visibility.
     pub(crate) modals: Vec<(El, Option<El>, bool, FocusScope)>,
@@ -685,6 +687,13 @@ pub(crate) struct Focus {
     pub(crate) landmark_last: Vec<(El, El)>,
     /// An element that mounted asking for focus (`Element::auto_focus`).
     pub(crate) auto_focus: Option<El>,
+}
+
+#[derive(Default)]
+pub(crate) struct FocusScopeSetup {
+    pub(crate) kind: Option<FocusScope>,
+    pub(crate) restore_to: Option<El>,
+    pub(crate) restore_with: Option<crate::focus::RestoreCallback>,
 }
 
 /// Overlays: anchored elements, what a press outside or Escape dismisses, elements sized to the window.

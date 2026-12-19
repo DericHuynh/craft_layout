@@ -122,15 +122,17 @@ impl Graph<'_> {
                 Command::Anchor(el, anchor) => self.set_anchor(el, anchor),
                 Command::Remove(el) => self.remove(el),
                 Command::RestoreTarget(el, target) => {
-                    if let Some(target) = target { if self.data(el).is_some() { self.focus.restore_targets.insert(el, target); } } else { self.focus.restore_targets.remove(&el); }
+                    if self.data(el).is_some() { self.focus.scope_setup.entry(el).or_default().restore_to = target; }
                 }
                 Command::RestoreCallback(el, callback) => {
-                    if self.data(el).is_some() { self.focus.restore_callbacks.insert(el, callback); }
+                    if self.data(el).is_some() { self.focus.scope_setup.entry(el).or_default().restore_with = Some(callback); }
                 }
                 Command::FocusScope(el, kind) => {
-                    let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
-                    self.win.focus.modals.push((el, self.win.focus.focused, visible, kind));
-                    if matches!(kind, FocusScope::Modal | FocusScope::Enter) { self.focus.modal_focus = Some((el, visible)); }
+                    if let Some(data) = self.data(el) {
+                        let inert = data.inert;
+                        self.focus.scope_setup.entry(el).or_default().kind = Some(kind);
+                        if !inert { self.enter_focus_scope(el, kind); }
+                    }
                 }
                 Command::Layers(el, layers) => {
                     if self.data(el).is_some() {
@@ -196,13 +198,14 @@ impl Graph<'_> {
                 }
             }
             Attr::Inert(inert) => {
-                let was = self.data(el).is_some_and(|data| data.inert);
-                if let Some(data) = self.data_mut(el) {
-                    data.inert = inert;
-                }
-                // Leaving: focus goes back now, not when it is removed.
-                if inert && !was {
+                let Some(data) = self.data_mut(el) else { return };
+                if data.inert == inert { return; }
+                data.inert = inert;
+                if inert {
                     self.release_focus(el);
+                } else if let Some(kind) = self.focus.scope_setup.get(&el).and_then(|scope| scope.kind) {
+                    // A retained scope can reopen before its exit has landed.
+                    self.enter_focus_scope(el, kind);
                 }
             }
             Attr::TabStop(stop) => {
@@ -222,7 +225,11 @@ impl Graph<'_> {
                 // show, and it does not come back when the control is
                 // enabled again before the release.
                 if state == crate::a11y::State::Disabled && on {
-                    self.set_state_bit(el, ACTIVE, false);
+                    if self.pointer.pressed.contains(&el) {
+                        self.cancel_pointer_interaction();
+                    } else {
+                        self.set_state_bit(el, ACTIVE, false);
+                    }
                 }
             }
             Attr::StateBit(bit, on) => self.set_state_bit(el, bit, on),

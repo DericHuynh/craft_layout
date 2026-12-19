@@ -643,7 +643,9 @@ mod theme_mod {
         let accent = rgb(0x0066cc);
         let theme = Theme::dark().with_accent(accent);
         assert_eq!(theme.color(ColorToken::Primary), accent);
-        assert_eq!(theme.color(ColorToken::Ring), accent, "the focused border follows the accent");
+        assert!(theme.color(ColorToken::Ring).contrast_ratio(theme.color(ColorToken::Muted)) >= 3.0);
+        let visible_accent = rgb(0x0077dd);
+        assert_eq!(Theme::dark().with_accent(visible_accent).color(ColorToken::Ring), visible_accent);
         assert!(theme.color(ColorToken::PrimaryForeground).contrast_ratio(accent) >= 4.5);
     }
 

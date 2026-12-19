@@ -152,6 +152,6 @@ impl ElementRef {
 
     /// Whether the pointer is over the element. Reactive.
     pub fn is_hovered(&self) -> bool {
-        graph::with(|graph| graph.state_word(self.0)).is_some_and(|state| state & u64::from(graph::HOVER) != 0)
+        graph::with(|graph| graph.data(self.0).is_some_and(|node| node.state & graph::HOVER != 0)).unwrap_or(false)
     }
 }

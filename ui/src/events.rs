@@ -570,7 +570,7 @@ pub(crate) fn press_dragged() { DRAGGED.with(|d| d.set(true)); }
 /// an outside press records it, so the click that ends the same press on
 /// its trigger does not open it again.
 pub fn current_press() -> Option<u64> {
-    HELD.with(Cell::get).then(|| PRESS.with(Cell::get))
+    (HELD.with(Cell::get) && !graph::peek(|g| g.pointer.press_cancelled).unwrap_or(false)).then(|| PRESS.with(Cell::get))
 }
 
 /// The button of the press being held; `None` between presses.
@@ -642,7 +642,8 @@ fn move_to(x: f32, y: f32, modifiers: Modifiers, hover: bool) {
     }
     let Some((hit, pressed)) = graph::with(|graph| {
         graph.pointer.at = Some((x, y));
-        (graph.hit(x, y), graph.pointer.pressed.clone())
+        let pressed = if graph.pointer.press_cancelled { Vec::new() } else { graph.pointer.pressed.clone() };
+        (graph.hit(x, y), pressed)
     }) else {
         return;
     };
@@ -686,7 +687,7 @@ fn move_to(x: f32, y: f32, modifiers: Modifiers, hover: bool) {
     // then bubble (`routing::moves_follow_the_press`).
     let targets = crate::routing::move_targets(&pressed, &path);
     let stopped = Cell::new(false);
-    let is_pressed = graph::with(|graph| !graph.pointer.pressed.is_empty()).unwrap_or(false);
+    let is_pressed = !pressed.is_empty();
     dispatch(targets, |el| {
         if let Some((handlers, bounds)) = handlers(el) {
             for handler in &handlers.mouse_move {
@@ -698,30 +699,19 @@ fn move_to(x: f32, y: f32, modifiers: Modifiers, hover: bool) {
     settle();
 }
 
-/// The pointer left the window: what was hovered no longer is, and hears
-/// so (a hover background, a tooltip's trigger). A press held keeps its
-/// elements as they are until it ends.
+/// The pointer left the window. Hover and pressed paint clear. A captured
+/// press can resume on re-entry unless its control cancels on exit.
 pub fn pointer_leave() {
     settle();
-    let Some(left) = graph::with(|graph| {
-        if !graph.pointer.pressed.is_empty() { return Vec::new(); }
+    let pressed = graph::with(|graph| {
         graph.pointer.at = None;
-        let (_, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.pointer.hovered, &[]);
-        for &el in &left {
-            graph.set_state_bit(el, HOVER, false);
-        }
-        graph.pointer.hovered = Vec::new();
-        left
-    }) else {
-        return;
-    };
-    for el in left {
-        if let Some((handlers, _)) = handlers(el) {
-            for handler in &handlers.hover {
-                handler(false);
-            }
-        }
+        graph.clear_pointer_press_paint();
+        graph.pointer.pressed.clone()
+    }).unwrap_or_default();
+    if pressed.iter().any(|&el| handlers_unplaced(el).is_some_and(|h| h.cancel_on_exit)) {
+        cancel_press();
     }
+    unhover();
     settle();
 }
 
@@ -757,6 +747,10 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     PRESS_BUTTON.with(|b| b.set(button));
     PRESS_AT.with(|at| at.set((x, y)));
     DRAGGED.with(|d| d.set(false));
+    graph::with(|graph| {
+        graph.pointer.at = Some((x, y));
+        graph.pointer.press_cancelled = false;
+    });
     settle();
     let Some(hit) = graph::with(|graph| graph.hit(x, y)) else { return };
     // An overlay with a dismiss handler closes when a primary press is
@@ -816,12 +810,10 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     }
     let _release = Release;
     settle();
-    let Some(pressed) = graph::with(|graph| {
+    let Some((pressed, outside, cancelled)) = graph::with(|graph| {
+        graph.clear_pointer_press_paint();
         let pressed = core::mem::take(&mut graph.pointer.pressed);
-        for &el in &pressed {
-            graph.set_state_bit(el, ACTIVE, false);
-        }
-        pressed
+        (pressed, graph.pointer.at.is_none(), graph.pointer.press_cancelled)
     }) else {
         return;
     };
@@ -839,7 +831,7 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
         stopped.get()
     });
     settle();
-    if button != MouseButton::Left {
+    if button != MouseButton::Left || cancelled {
         return;
     }
     // A drag in progress drops where it is released, and does not click.
@@ -848,6 +840,9 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
         graph.set_state_bit(drag.source, graph::DRAGGING, false);
         drag.data
     }).flatten();
+    if outside {
+        return;
+    }
     if let Some(data) = dragged {
         drop_data(x, y, data);
         return;
@@ -1477,9 +1472,6 @@ pub fn pointer_cancel() {
         touch_cancel(crate::tasks::now());
         return;
     }
-    graph::with(|graph| {
-        if let Some(drag) = graph.pointer.drag.take() { graph.set_state_bit(drag.source, graph::DRAGGING, false); }
-    });
     cancel_press();
 }
 
@@ -1488,9 +1480,8 @@ pub fn pointer_cancel() {
 /// or the host cancelled it.
 fn cancel_press() {
     graph::with(|graph| {
-        for el in core::mem::take(&mut graph.pointer.pressed) {
-            graph.set_state_bit(el, ACTIVE, false);
-        }
+        graph.cancel_pointer_interaction();
+        graph.pointer.pressed.clear();
     });
     HELD.with(|held| held.set(false));
     settle();

@@ -168,6 +168,7 @@ impl Graph<'_> {
         let mut ids = Vec::new();
         let mut unstuck = Vec::new();
         while let Some(at) = stack.pop() {
+            self.focus.scope_setup.remove(&at);
             if !self.tools.made_at.is_empty() { self.tools.made_at.remove(&at); }
             #[cfg(feature = "inspector")]
             if let Some(bindings) = self.tools.bindings.as_mut() { bindings.remove(&at); }
@@ -211,6 +212,7 @@ impl Graph<'_> {
             self.refresh_has_above(parent);
         }
         let live = |tree: &Elements, el: &El| tree.contains(*el);
+        self.win.focus.modals.retain(|(el, ..)| live(&self.tree, el));
         self.win.pointer.hovered.retain(|el| live(&self.tree, el));
         self.win.pointer.pressed.retain(|el| live(&self.tree, el));
         if self.focus.focused.is_some_and(|el| !live(&self.tree, &el)) {

@@ -9,7 +9,7 @@ use craft_ui::render::PaintOp;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Ids { Outside, Static, Reactive, Later, Nested, Fixed }
+enum Ids { Outside, Static, Reactive, Later, Nested, Fixed, FocusTarget }
 impl Names<kind::Id> for Ids {}
 
 #[messages]
@@ -133,5 +133,39 @@ fn a_scope_follows_every_change() {
         scope.set(on);
         app.advance(16.0);
         for id in [Ids::Static, Ids::Reactive, Ids::Nested, Ids::Later] { assert_eq!(dark(fill(&app, id)), on, "change {i}: {id:?}"); }
+    }
+}
+
+#[test]
+fn a_near_surface_accent_keeps_the_focus_ring_and_button_text_visible_after_a_theme_switch() {
+    use craft_ui::theme::ColorToken;
+
+    let dark_scope = HostCell::new(false);
+    let scope = dark_scope.clone();
+    let mut app = Harness::rx(390.0, 300.0, move |_| {
+        env::provide_rule(env::Theme, move |cx| {
+            let theme = if scope.get(cx) { Theme::dark() } else { Theme::light() };
+            let accent = theme.color(ColorToken::Background);
+            Rc::new(theme.with_accent(accent))
+        }, |_| {
+            column().p_4().bg(colors().background)
+                .child(craft_ui::rx::components::Button::new(M::Press).primary().id(Ids::FocusTarget))
+        })
+    });
+    app.press(Key::Tab);
+    for dark_scope_value in [false, true, false] {
+        dark_scope.set(dark_scope_value);
+        app.advance(0.0);
+        assert!(app.is_focused(Ids::FocusTarget));
+        let theme = app.theme_at(Ids::FocusTarget);
+        let paint = app.paint_of(Ids::FocusTarget);
+        let ring = paint.ops.iter().find_map(|op| match op {
+            PaintOp::Quad { background: None, border, border_color, .. } if *border == [2.0; 4] => Some(border_color[0]),
+            _ => None,
+        }).expect("focused button paints an outline");
+        let ratio = ring.contrast_ratio(theme.color(ColorToken::Background));
+        assert!(ratio >= 3.0, "focus ring in {:?} is only {ratio:.2}:1", theme.name);
+        let button_text = app.text_contrasts().into_iter().find(|text| text.text == "Press").unwrap();
+        assert!(button_text.meets_aa(), "button text in {:?}: {}", theme.name, button_text.ratio);
     }
 }

@@ -89,8 +89,10 @@ impl Theme {
     /// whichever reads better (at least 4.5:1, whatever the accent); hover
     /// and pressed move away from that foreground, so they never lose
     /// contrast; links take the accent moved toward the theme's foreground
-    /// until they read on its background; the focus ring and the sidebar's
-    /// primary follow.
+    /// until they read on its background. The focus ring adjusts the
+    /// accent enough to stay visible on the theme's neutral surfaces, and
+    /// the sidebar's primary follows the accent. A translucent accent is
+    /// composited over the theme's background before the palette is derived.
     ///
     /// It takes `&self`, so the current theme can be changed in one line:
     /// `env::set(env::Theme, theme().with_accent(color).into())`.
@@ -101,24 +103,24 @@ impl Theme {
     }
 
     fn accent_in_place(&mut self, accent: Rgba) {
-        let accent = accent.with_alpha(1.0);
+        let background = self.color(ColorToken::Background);
+        let accent = accent.over(background);
         let on = crate::style::color::contrast_of(accent);
         // Away from the foreground: darker under white text, lighter under black.
         let away = if on == Rgba::WHITE { Rgba::BLACK } else { Rgba::WHITE };
-        let background = self.color(ColorToken::Background);
         let foreground = self.color(ColorToken::Foreground);
-        let mut link = accent;
-        let mut step = 0.0;
-        while link.contrast_ratio(background) < 4.5 && step < 1.0 {
-            step += 0.05;
-            link = accent.mix(foreground, step);
-        }
+        let link = contrast_tone(accent, foreground, |color| color.contrast_ratio(background) >= 4.5);
+        let surfaces = [ColorToken::Background, ColorToken::Muted, ColorToken::Popover, ColorToken::Sidebar]
+            .map(|token| self.color(token).over(background));
+        let ring = contrast_tone(accent, crate::style::color::contrast_of(background), |color| {
+            surfaces.iter().all(|&surface| color.contrast_ratio(surface) >= 3.0)
+        });
         for (token, color) in [
             (ColorToken::Primary, accent),
             (ColorToken::PrimaryForeground, on),
             (ColorToken::PrimaryHover, accent.mix(away, 0.1)),
             (ColorToken::PrimaryActive, accent.mix(away, 0.2)),
-            (ColorToken::Ring, accent),
+            (ColorToken::Ring, ring),
             (ColorToken::SidebarPrimary, accent),
             (ColorToken::SidebarPrimaryForeground, on),
             (ColorToken::LinkForeground, link),
@@ -128,6 +130,13 @@ impl Theme {
             self.colors[token.index()] = color;
         }
     }
+}
+
+/// The nearest accent shade toward `end` that meets the contrast check.
+fn contrast_tone(accent: Rgba, end: Rgba, reads: impl Fn(Rgba) -> bool) -> Rgba {
+    if reads(accent) { return accent; }
+    (1u8..20).map(|step| accent.mix(end, f32::from(step) * 0.05))
+        .find(|&tone| reads(tone)).unwrap_or(end)
 }
 
 /// A shared theme compared by identity, so setting a theme always notifies.

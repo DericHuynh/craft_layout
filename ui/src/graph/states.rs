@@ -41,11 +41,16 @@ pub(super) fn style_classes(old: &Style, new: &Style) -> u32 {
     classes
 }
 
+fn style_bits(state: u32) -> u32 {
+    if state & DISABLED != 0 { state & !(HOVER | ACTIVE) } else { state }
+}
+
 impl Graph<'_> {
-    /// `el`'s state bits in the low half and, for an element that asks
-    /// (`State::has`), its subtree's in the high half.
+    /// The states available to styles on `el` in the low half and, for
+    /// `State::has`, in its subtree in the high half. A disabled control
+    /// has no hover or pressed feedback.
     pub(crate) fn state_word(&self, el: El) -> u64 {
-        self.data(el).map_or(0, |data| u64::from(data.state) | (u64::from(data.extra().map_or(0, |extra| extra.has)) << 32))
+        self.data(el).map_or(0, |data| u64::from(style_bits(data.state)) | (u64::from(data.extra().map_or(0, |extra| extra.has)) << 32))
     }
 
     /// Keep `el`'s `has` bits from now on: the states it or any descendant
@@ -66,7 +71,7 @@ impl Graph<'_> {
         let mut stack = alloc::vec![el];
         while let Some(at) = stack.pop() {
             if let Some(data) = self.data(at) {
-                has |= data.state;
+                has |= style_bits(data.state);
             }
             stack.extend(self.children(at));
         }
@@ -142,6 +147,23 @@ impl Graph<'_> {
         self.state_epoch += 1;
         self.note_state_change(el);
         self.refresh_has_above(el);
+    }
+
+    /// Clear the pressed paint while retaining the path that receives release.
+    pub(crate) fn clear_pointer_press_paint(&mut self) {
+        for i in 0..self.pointer.pressed.len() {
+            let el = self.pointer.pressed[i];
+            self.set_state_bit(el, ACTIVE, false);
+        }
+    }
+
+    /// End a capture's interaction without synthesizing a click or drop.
+    pub(crate) fn cancel_pointer_interaction(&mut self) {
+        self.pointer.press_cancelled = true;
+        self.clear_pointer_press_paint();
+        if let Some(drag) = self.pointer.drag.take() {
+            self.set_state_bit(drag.source, DRAGGING, false);
+        }
     }
 
     /// The nearest ancestor of `el` (or `el`) in group `name`.

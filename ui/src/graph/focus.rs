@@ -215,13 +215,20 @@ impl Graph<'_> {
         !path.is_empty() && path.into_iter().all(|at| self.data(at).is_some_and(Self::exposed))
     }
 
+    pub(super) fn enter_focus_scope(&mut self, el: El, kind: FocusScope) {
+        let opener = self.focus.focused;
+        let visible = opener.and_then(|at| self.data(at)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
+        self.focus.modals.push((el, opener, visible, kind));
+        if matches!(kind, FocusScope::Modal | FocusScope::Enter) {
+            self.focus.modal_focus = Some((el, visible));
+        }
+    }
+
     /// `el` is going (removed or turned inert): focus inside an overlay
     /// goes back to what it is anchored to, and a focus scope gives focus
     /// back to what had it when it opened, if focus was inside it (or
     /// nowhere).
     pub(super) fn release_focus(&mut self, el: El) {
-        let explicit = self.focus.restore_targets.remove(&el);
-        let callback = self.focus.restore_callbacks.remove(&el);
         if let Some(back) = self.focus_return_for(el) {
             self.focus.focus_return = Some(crate::focus::Return::to(back.0, back.1));
         }
@@ -233,6 +240,9 @@ impl Graph<'_> {
             let rebase: Vec<_> = self.focus.modals.iter().enumerate().filter_map(|(i, &(_, from, ..))| from.filter(|&from| self.scope_contains(el, from)).map(|_| i)).collect();
             for i in rebase { self.focus.modals[i].1 = opener; }
             if inside {
+                let setup = self.focus.scope_setup.get(&el);
+                let explicit = setup.and_then(|scope| scope.restore_to);
+                let callback = setup.and_then(|scope| scope.restore_with.clone());
                 let valid = |&target: &El| self.focus_exposed(target) && !self.scope_contains(el, target);
                 let target = explicit.filter(valid).or_else(|| opener.filter(valid));
                 if let Some(callback) = callback {

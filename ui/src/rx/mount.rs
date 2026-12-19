@@ -287,7 +287,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 let reads = crate::debug::observe(el, "style");
                 cx.rule_effect(move |cx| {
                     let _within = crate::blame::Within::new(el, "style");
-                    if themed { super::env::track(cx, super::env::Env::Theme); }
+                    super::env::track(cx, super::env::Env::Theme);
                     let refined = reactive.iter().fold((*base).clone(), |style, f| f(cx, style));
                     let mut style = resolve(&refined);
                     let theme = theme_now();
@@ -296,7 +296,10 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                         if bits >> i & 1 == 1 { refinement.apply(&mut style, &theme); }
                     }
                     let now = crate::tasks::now().max(*cx.untracked(clock));
-                    let (style, done) = crate::motion::transitioned_at(moving, style, props, motion, now);
+                    let duration = if !motion.is_delay() && crate::env::get(cx, crate::env::ReducedMotion) {
+                        0.0
+                    } else { theme.motion.duration(motion) };
+                    let (style, done) = crate::motion::transitioned_at(moving, style, props, duration, now);
                     if !done { let _ = cx[clock]; }
                     #[cfg(feature = "inspector")]
                     if let Some(record) = &reads { record.capture(cx); }
