@@ -1045,6 +1045,31 @@ mod drop_zone {
     }
 
     #[test]
+    fn a_keyboard_drag_prefers_its_containing_destination() {
+        play(Story::DropZone, vec![
+            s("click:Put the source inside a destination", "Give the source an accepting ancestor and another destination"),
+            s("click:@Drag this note", "Focus the source inside its parent destination"),
+            s("key:Enter", "Start on the ancestor instead of the nearer destination")
+                .check(C::focused("@Parent destination")).check(C::described("Parent destination", "Press Enter to drop.")),
+            s("key:Enter", "Only the parent handles the drop").check(C::text("#Ids::Value", "Parent destination")),
+        ]);
+    }
+
+    #[test]
+    fn nested_keyboard_drop_targets_take_focus_from_inner_to_outer() {
+        play(Story::DropZone, vec![
+            s("click:Nest one destination in another", "Expose two nested destinations"),
+            s("click:@Drag this note", "Focus the separate source"),
+            s("key:Enter", "Start at the inner destination")
+                .check(C::focused("@Child destination")).check(C::described("Child destination", "Press Enter to drop.")),
+            s("key:Tab", "Tab to the containing destination")
+                .check(C::focused("@Parent destination")).check(C::described("Parent destination", "Press Enter to drop.")),
+            s("key:shift-Tab", "Go back to the nested destination").check(C::focused("@Child destination")),
+            s("key:Enter", "Only the child handles the nested drop").check(C::text("#Ids::Value", "Child destination")),
+        ]);
+    }
+
+    #[test]
     fn keyboard_drops_preserve_custom_formats_and_item_boundaries() {
         let mut steps = Vec::new();
         for (configure, expected) in [

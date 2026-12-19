@@ -333,7 +333,7 @@ fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'
     if native {
         // Form validity can block submission independently of the field's
         // controlled error presentation. The visible group points to its error.
-        root = root.role(Role::Presentation).blocks_submit()
+        root = root.blocks_submit()
             .state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
     }
     root.child(group).child(crate::rx::show(wrong).then(move |_| {

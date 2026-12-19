@@ -72,6 +72,7 @@ pub struct GridDelegate<'a, K> {
     mode: FocusMode,
     rtl: bool,
     text: Option<&'a dyn Fn(&K) -> String>,
+    cell_range: Option<&'a dyn Fn(&K, usize) -> core::ops::Range<usize>>,
     paging: Paging<'a, K>,
 }
 
@@ -79,7 +80,7 @@ impl<'a, K: Ord + Clone> GridDelegate<'a, K> {
     /// Over `rows`, each of `columns` cells; rows take focus, headers
     /// not, none disabled, paging to the ends.
     pub fn new(rows: &'a dyn OrderOf<K>, columns: usize) -> Self {
-        GridDelegate { rows, columns, headers: false, off: None, skip_off: true, mode: FocusMode::Row, rtl: false, text: None, paging: Paging::Ends }
+        GridDelegate { rows, columns, headers: false, off: None, skip_off: true, mode: FocusMode::Row, rtl: false, text: None, cell_range: None, paging: Paging::Ends }
     }
     /// The column headers take focus: Up from the first row reaches them.
     pub fn headers(mut self, on: bool) -> Self { self.headers = on; self }
@@ -95,6 +96,11 @@ impl<'a, K: Ord + Clone> GridDelegate<'a, K> {
     pub fn rtl(mut self, rtl: bool) -> Self { self.rtl = rtl; self }
     /// Each row's text, as typing finds it.
     pub fn text(mut self, text: &'a dyn Fn(&K) -> String) -> Self { self.text = Some(text); self }
+    /// The logical columns covered by the cell at a row and column.
+    pub(crate) fn cell_range(mut self, range: Option<&'a dyn Fn(&K, usize) -> core::ops::Range<usize>>) -> Self {
+        self.cell_range = range;
+        self
+    }
     /// How Page Up and Page Down move, by rows.
     pub fn paging(mut self, paging: Paging<'a, K>) -> Self { self.paging = paging; self }
 
@@ -142,13 +148,18 @@ impl<'a, K: Ord + Clone> GridDelegate<'a, K> {
         let on = right != self.rtl;
         match key {
             GridKey::Row(k) => Some(GridKey::Cell(k.clone(), self.edge(on)?)),
-            GridKey::Cell(k, c) => match self.beside(*c, on) {
-                Some(n) => Some(GridKey::Cell(k.clone(), n)),
-                None if self.mode == FocusMode::Row => Some(GridKey::Row(k.clone())),
-                // At the row's end, focus stays (React Aria's `getLastKey`
-                // of the row).
-                None => Some(GridKey::Cell(k.clone(), *c)),
-            },
+            GridKey::Cell(k, c) => {
+                let edge = self.cell_range.map_or(*c, |range| {
+                    let cell = range(k, *c);
+                    if on { cell.end - 1 } else { cell.start }
+                });
+                match self.beside(edge, on) {
+                    Some(n) => Some(GridKey::Cell(k.clone(), n)),
+                    None if self.mode == FocusMode::Row => Some(GridKey::Row(k.clone())),
+                    // At the row's end, focus stays.
+                    None => Some(GridKey::Cell(k.clone(), *c)),
+                }
+            }
             // Round past either end of the headers.
             GridKey::Column(c) => {
                 let n = self.columns;

@@ -15,6 +15,6 @@ rac/SearchField.test.js::SearchField > should support slot	n/a	class names, DOM 
 rac/SearchField.test.js::SearchField > should support render props	n/a	class names, DOM props, render functions and slots
 rac/SearchField.test.js::SearchField > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/SearchField.test.js::SearchField > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
-rac/SearchField.test.js::SearchField > supports validation errors	gap	missing: a search field (searchbox role, Escape clears it, a clear button), with validation errors linked to it
+rac/SearchField.test.js::SearchField > supports validation errors	ported	gallery/tests/cases/inputs.rs::a_required_searchbox_links_its_error_until_focus_leaves
 rac/SearchField.test.js::SearchField > supports readonly	ported	gallery/tests/cases/inputs.rs::read_only
 rac/SearchField.test.js::SearchField > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)

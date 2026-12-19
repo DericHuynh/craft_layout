@@ -14,7 +14,7 @@ rac/DateField.test.js::DateField > should support required render prop	n/a	class
 rac/DateField.test.js::DateField > should support required state	ported	gallery/tests/cases/inputs.rs::a_date_field_exposes_required_state
 rac/DateField.test.js::DateField > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/DateField.test.js::DateField > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
-rac/DateField.test.js::DateField > supports validation errors	gap	missing: a typed date field (DateField: month, day and year as spin-button segments), with validation errors
+rac/DateField.test.js::DateField > supports validation errors	ported	gallery/tests/cases/inputs.rs::an_invalid_required_date_gets_an_error_until_focus_leaves
 rac/DateField.test.js::DateField > should use controlled validation first	ported	gallery/tests/cases/inputs.rs::a_controlled_valid_state_hides_a_native_required_error
 rac/DateField.test.js::DateField > should focus previous segment when backspacing on an empty date segment	ported	gallery/tests/cases/inputs.rs::backspace_only_moves_back_after_a_date_segment_is_empty
 rac/DateField.test.js::DateField > should support repeat keydown events when holding backspace across empty segments	ported	gallery/tests/cases/inputs.rs::repeated_backspace_moves_across_empty_date_segments
@@ -77,6 +77,6 @@ rac/TimeField.test.js::TimeField > should support form value	n/a	HTML form submi
 rac/TimeField.test.js::TimeField > supports validation errors	ported	gallery/tests/cases/inputs.rs::required_invalid_read_only_disabled_segments
 rac/TimeField.test.js::TimeField > selects AM or PM by typing the first letter	ported	tests/kit.rs::a_twelve_hour_field_has_am_and_pm
 rac/TimeField.test.js::TimeField > does not crash for locales whose 12-hour time has no day period	n/a	regression guard for a JavaScript Intl formatting quirk (crash), not a behavior
-rac/TimeField.test.js::TimeField > selects the day period in %s	gap	missing: typing a locale's own day-period marker (craft_ui takes only a and p)
-rac/TimeField.test.js::TimeField > uses the runtime Korean day-period markers when typing	gap	missing: typing a locale's own day-period marker (craft_ui takes only a and p)
+rac/TimeField.test.js::TimeField > selects the day period in %s	ported	gallery/tests/cases/inputs.rs::typed_day_periods_follow_the_fields_region
+rac/TimeField.test.js::TimeField > uses the runtime Korean day-period markers when typing	ported	gallery/tests/cases/inputs.rs::a_shared_korean_day_period_initial_selects_the_morning
 rac/TimeField.test.js::TimeField > ignores an empty composition when matching a day period	n/a	DOM composition-event edge case

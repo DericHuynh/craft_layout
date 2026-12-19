@@ -14,6 +14,71 @@
 use crate::alloc_prelude::*;
 use crate::graph::{self, El, Graph};
 
+/// The interaction in use when a focus scope closes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Modality {
+    Keyboard,
+    Pointer,
+    #[default]
+    Virtual,
+}
+
+/// The focus a closing scope would return to and the current interaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestoreContext {
+    pub default_target: Option<crate::view::ElementRef>,
+    pub modality: Modality,
+}
+
+/// The focus destination chosen by a scope's restoration callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restore {
+    /// Follow the scope's normal restoration behavior.
+    Default,
+    /// Use this focusable node if it is still available, otherwise use the default.
+    Target(crate::view::ElementRef),
+    /// Leave focus outside the closed scope without choosing a destination.
+    Skip,
+}
+
+pub(crate) type RestoreCallback = alloc::rc::Rc<dyn Fn(RestoreContext) -> Restore>;
+
+pub(crate) struct Return {
+    pub(crate) target: Option<El>,
+    pub(crate) visible: bool,
+    pub(crate) fallback_scope: Option<El>,
+    pub(crate) callback: Option<RestoreCallback>,
+}
+
+impl Return {
+    pub(crate) fn to(target: El, visible: bool) -> Self {
+        Self { target: Some(target), visible, fallback_scope: None, callback: None }
+    }
+
+    pub(crate) fn apply(self) {
+        let Some(callback) = self.callback else {
+            crate::events::focus_with(self.target, self.visible);
+            return;
+        };
+        let Some((default, modality)) = graph::with(|g| {
+            let default = self.target.filter(|&el| g.can_restore_focus_to(el)).or_else(|| {
+                let scope = self.fallback_scope.filter(|&el| g.focus_exposed(el))?;
+                g.first_focusable(scope).filter(|&el| g.can_restore_focus_to(el))
+            });
+            (default, g.focus.modality)
+        }) else { return };
+        let choice = callback(RestoreContext { default_target: default.map(crate::view::ElementRef), modality });
+        let target = match choice {
+            Restore::Default => default,
+            Restore::Target(crate::view::ElementRef(el)) => {
+                graph::with(|g| g.can_restore_focus_to(el)).unwrap_or(false).then_some(el).or(default)
+            }
+            Restore::Skip => None,
+        };
+        crate::events::focus_with(target, self.visible && target.is_some());
+    }
+}
+
 /// Moves focus to the next landmark (`forward`) or the previous one, from
 /// the one focus is in (or from where focus is, outside any), wrapping
 /// at the ends: what F6 and Shift+F6 do, for an app's own command.

@@ -3841,12 +3841,61 @@ mod table {
         let mut app = people(Default::default());
         let width = |app: &Harness, name: &str| app.accessibility().into_iter().find(|n| n.role == Role::ColumnHeader && n.name == name).unwrap().bounds.width;
         assert_eq!((width(&app, "Name"), width(&app, "Age")), (40.0, 300.0), "as given, outside their bounds");
-        let grips: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Separator).map(|n| n.bounds).collect();
+        let grips: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Slider).map(|n| n.bounds).collect();
         let (name_grip, age_grip) = (grips[0], grips[1]);
         app.drag_by(Target::Point(name_grip.x + 3.0, name_grip.y + 10.0), (100.0, 0.0));
         assert_eq!(width(&app, "Name"), 140.0);
         app.drag_by(Target::Point(age_grip.x + 100.0 + 3.0, age_grip.y + 10.0), (-500.0, 0.0));
         assert_eq!(width(&app, "Age"), 20.0, "its minimum");
+    }
+
+    #[test]
+    fn table_column_drags_reach_but_do_not_exceed_each_advertised_maximum() {
+        let columns = [("Name", 150.0), ("Type", 180.0), ("Level", 230.0)];
+        for order in [[0usize, 1, 2], [2usize, 1, 0]] {
+            let mut app = Harness::rx(820.0, 270.0, move |cx| {
+                let stock = cx.keyed::<u32, u32>();
+                cx.insert(stock, 1, 5);
+                let mut table = Table::new(stock).label(Text::untranslated("Stock"));
+                for (title, max) in columns {
+                    table = table.column(move |c| c.text(Text::untranslated(title), |_, stock| Text::data(stock.to_string()))
+                        .width(px(100.0)).width_range(px(75.0), px(max)));
+                }
+                div().h(px(200.0)).child(table).into()
+            });
+            let mut expected = [100.0; 3];
+            for i in order {
+                let (name, max) = columns[i];
+                let grip = app.bounds(Role::Slider.labeled(name));
+                app.drag_by((grip.x + 2.0, grip.y + grip.height / 2.0), (310.0, 0.0));
+                expected[i] = max;
+                let tree = app.accessibility();
+                for (column, (name, bound)) in columns.iter().enumerate() {
+                    let header = tree.iter().find(|n| n.role == Role::ColumnHeader && n.name == *name).unwrap();
+                    let slider = tree.iter().find(|n| n.role == Role::Slider && n.name == *name).unwrap();
+                    assert_eq!(header.bounds.width, expected[column]);
+                    assert_eq!(slider.value, Some([expected[column], 75.0, *bound]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_accessible_column_resizer_can_be_operated_with_the_keyboard() {
+        let mut app = people(Default::default());
+        let grip = app.accessibility().into_iter().find(|n| n.role == Role::Slider && n.name == "Name").unwrap();
+        assert!(grip.focusable && grip.skip_tab, "F2 enters the resizer outside the ordinary Tab order");
+        app.press(Key::Tab).press(Key::Right).press(Key::Up).press(Key::F(2));
+        assert!(app.is_focused(Role::Slider.labeled("Name")));
+        app.press(Key::Home).press(Key::Right);
+        let width = |app: &Harness| app.accessibility().into_iter()
+            .find(|n| n.role == Role::ColumnHeader && n.name == "Name").unwrap().bounds.width;
+        assert_eq!(width(&app), 81.0);
+        app.press(Key::End).press(Key::Right);
+        assert_eq!(width(&app), 1200.0);
+        app.press(Key::Escape);
+        assert!(app.is_focused(Role::Table.labeled("People")));
+        assert!(app.accessibility().into_iter().any(|n| n.role == Role::ColumnHeader && n.name == "Name" && n.is_active_descendant));
     }
 }
 

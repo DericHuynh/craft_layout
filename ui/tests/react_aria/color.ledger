@@ -23,11 +23,11 @@ rac/ColorArea.test.js::ColorArea > should support DOM props	n/a	class names, DOM
 rac/ColorArea.test.js::ColorArea > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/ColorArea.test.js::ColorArea > should support render props	n/a	class names, DOM props, render functions and slots
 rac/ColorArea.test.js::ColorArea > should support slot	n/a	class names, DOM props, render functions and slots
-rac/ColorArea.test.js::ColorArea > should support focus ring	gap	missing: a color area (a two-dimensional color slider pair, keyboard and pointer)
+rac/ColorArea.test.js::ColorArea > should support focus ring	ported	gallery/tests/cases/inputs.rs::the_color_area_has_one_tab_stop_and_exposes_both_channel_ranges
 rac/ColorArea.test.js::ColorArea > should support dragging state	n/a	render-state data attributes
 rac/ColorArea.test.js::ColorArea > should support hover state	n/a	hover render-state data attribute
-rac/ColorArea.test.js::ColorArea > should support disabled state	gap	missing: a color area (a two-dimensional color slider pair, keyboard and pointer)
-rac/ColorArea.test.js::ColorArea > should support repeat keydown events when holding Page Up/Page Down	gap	missing: a color area (a two-dimensional color slider pair, keyboard and pointer)
+rac/ColorArea.test.js::ColorArea > should support disabled state	ported	gallery/tests/cases/inputs.rs::a_disabled_color_area_is_skipped_and_cannot_change
+rac/ColorArea.test.js::ColorArea > should support repeat keydown events when holding Page Up/Page Down	ported	gallery/tests/cases/inputs.rs::a_color_area_repeats_page_steps_on_the_vertical_channel
 rac/ColorArea.test.js::ColorArea > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/ColorField.test.js::ColorField > provides slots	n/a	class names, DOM props, render functions and slots
 rac/ColorField.test.js::ColorField > should support slot	n/a	class names, DOM props, render functions and slots
@@ -41,21 +41,21 @@ rac/ColorField.test.js::ColorField > should commit the typed value on Enter	port
 rac/ColorField.test.js::ColorField > should restore the previous value on Enter if the typed value cannot be parsed	ported	gallery/tests/cases/inputs.rs::the_hex_field_rejects_non_hex_edits_and_reverts_an_incomplete_code
 rac/ColorField.test.js::ColorField > should call a user onKeyDown handler exactly once per key press	n/a	DOM key handler plumbing
 rac/ColorField.test.js::ColorField > inherits validationBehavior from Form	n/a	HTML constraint-validation mode inherited from a form
-rac/ColorField.test.js::ColorField > supports validation errors	gap	missing: a standalone color field (typed color code with arrow-key stepping and its own required, read-only, invalid and disabled states)
+rac/ColorField.test.js::ColorField > supports validation errors	ported	gallery/tests/cases/inputs.rs::a_required_color_field_reports_a_missing_color_and_recovers_on_blur
 rac/ColorField.test.js::ColorField > should support the channel prop	ported	gallery/tests/cases/inputs.rs::editing_the_hue_channel_preserves_the_other_channels
 rac/ColorField.test.js::ColorField > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
-rac/ColorPicker.test.js::ColorPicker > renders	gap	missing: colors announced by a localized name ('vibrant red'); craft_ui's swatches and palette say hex codes; the sliders and field following a code typed then tabbed away from (craft_ui commits on Enter)
+rac/ColorPicker.test.js::ColorPicker > renders	ported	gallery/tests/cases/inputs.rs::a_hex_code_committed_on_blur_updates_the_picker_swatch_and_sliders
 rac/ColorSlider.test.js::ColorSlider > should render a slider with default class	n/a	class names, DOM props, render functions and slots
 rac/ColorSlider.test.js::ColorSlider > should render a slider with custom class	n/a	class names, DOM props, render functions and slots
 rac/ColorSlider.test.js::ColorSlider > should support DOM props	n/a	class names, DOM props, render functions and slots
 rac/ColorSlider.test.js::ColorSlider > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/ColorSlider.test.js::ColorSlider > should support render props	n/a	class names, DOM props, render functions and slots
 rac/ColorSlider.test.js::ColorSlider > should support slot	n/a	class names, DOM props, render functions and slots
-rac/ColorSlider.test.js::ColorSlider > should support focus ring	gap	missing: a standalone color channel slider (ColorSlider), across or down; the picker's channel sliders are plain horizontal Sliders
+rac/ColorSlider.test.js::ColorSlider > should support focus ring	ported	gallery/tests/cases/inputs.rs::the_color_slider_draws_a_focus_ring_for_keyboard_focus
 rac/ColorSlider.test.js::ColorSlider > should support dragging state	n/a	render-state data attributes
 rac/ColorSlider.test.js::ColorSlider > should support hover state	n/a	hover render-state data attribute
-rac/ColorSlider.test.js::ColorSlider > should support disabled state	gap	missing: a standalone color channel slider (ColorSlider), across or down; the picker's channel sliders are plain horizontal Sliders; a disabled color picker
-rac/ColorSlider.test.js::ColorSlider > should support orientation	gap	missing: a standalone color channel slider (ColorSlider), across or down; the picker's channel sliders are plain horizontal Sliders
+rac/ColorSlider.test.js::ColorSlider > should support disabled state	ported	gallery/tests/cases/inputs.rs::a_disabled_color_slider_cannot_take_focus_or_change
+rac/ColorSlider.test.js::ColorSlider > should support orientation	ported	gallery/tests/cases/inputs.rs::the_color_slider_can_be_horizontal_or_vertical
 rac/ColorSlider.test.js::ColorSlider > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/ColorSwatch.test.js::ColorSwatch > should render a swatch with default class	n/a	class names, DOM props, render functions and slots
 rac/ColorSwatch.test.js::ColorSwatch > should render a swatch with custom class	n/a	class names, DOM props, render functions and slots
@@ -64,7 +64,7 @@ rac/ColorSwatch.test.js::ColorSwatch > should support custom render function	n/a
 rac/ColorSwatch.test.js::ColorSwatch > should support render props	n/a	class names, DOM props, render functions and slots
 rac/ColorSwatch.test.js::ColorSwatch > should support slot	n/a	class names, DOM props, render functions and slots
 rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-label	ported	gallery/tests/cases/inputs.rs::a_swatch_has_a_perceptual_color_name_in_the_app_language
-rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-labelledby	gap	missing: naming a control by another element (aria-labelledby)
+rac/ColorSwatch.test.js::ColorSwatch > should support custom aria-labelledby	ported	gallery/tests/cases/inputs.rs::a_swatch_keeps_its_color_name_when_referencing_a_visible_label
 rac/ColorSwatch.test.js::ColorSwatch > should support custom colorName	ported	gallery/tests/cases/inputs.rs::a_swatch_accepts_an_app_defined_color_name
 rac/ColorSwatchPicker.test.js::ColorSwatchPicker > renders a listbox	ported	gallery/tests/cases/inputs.rs::the_swatch_palette_exposes_named_colors_and_selects_by_pointer
 rac/ColorSwatchPicker.test.js::ColorSwatchPicker > supports custom class	n/a	class names, DOM props, render functions and slots

@@ -36,6 +36,7 @@ fn the_tree_names_roles_and_follows_focus() {
             .child(rx::button().id(Ids::Save).w_16().h_8().aria_description(Text::untranslated("Save changes")).aria_described_by_ref(help)
                 .on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::untranslated("Close")).child(Text::untranslated("×")))
+            .child(rx::div().role(Role::Image).size_6().aria_label(Text::untranslated("vibrant red")).aria_labelled_by_ref_with_own(help))
             .child(column().id(Ids::Docs).child(Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
             // A region away from the origin, a button in it: the mirror
@@ -51,6 +52,9 @@ fn the_tree_names_roles_and_follows_focus() {
     let save = find(Role::Button, "Save");
     assert_eq!(save.described_by, Some(help.id));
     assert_eq!(save.description, "Plain words");
+    let swatch = find(Role::Image, "vibrant red Plain words");
+    assert_eq!(swatch.labelled_by, Some(help.id));
+    assert_eq!(swatch.own_label.as_deref(), Some("vibrant red"));
     find(Role::Button, "Close");
     let docs = find(Role::Link, "Docs");
     assert_eq!(docs.href.as_deref(), Some("https://example.com"));
@@ -61,6 +65,13 @@ fn the_tree_names_roles_and_follows_focus() {
     // The JS mirror builds the DOM a screen reader reads from it.
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("a11y-tree.json");
     let update = craft_ui::a11y::Retained::new().update(tree.clone());
+    #[cfg(feature = "accesskit")]
+    {
+        let native = craft_ui::a11y::to_accesskit(&update, 1.0, true);
+        let image = &native.nodes.iter().find(|(id, _)| id.0 == swatch.id).unwrap().1;
+        assert_eq!(image.label(), Some("vibrant red Plain words"));
+        assert_eq!(image.labelled_by().first().map(|id| id.0), Some(help.id));
+    }
     std::fs::write(&path, format!("{{\"tree\":{json},\"update\":{}}}", update.to_json())).unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a11y_dom.mjs");
     match std::process::Command::new("node").arg(&script).arg(&path).output() {
@@ -74,6 +85,10 @@ fn the_tree_names_roles_and_follows_focus() {
     let save_without_help = web.harness().accessibility().into_iter().find(|n| n.id == save.id).unwrap();
     assert_eq!(save_without_help.described_by, None);
     assert_eq!(save_without_help.description, "Save changes");
+    let swatch_without_help = web.harness().accessibility().into_iter().find(|n| n.id == swatch.id).unwrap();
+    assert_eq!(swatch_without_help.name, "vibrant red");
+    assert_eq!(swatch_without_help.labelled_by, None);
+    assert_eq!(swatch_without_help.own_label, None);
     web.a11y_action(save.id, 1);
     assert!(web.harness().accessibility().iter().any(|n| n.id == save.id && n.focused));
 }

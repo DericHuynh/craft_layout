@@ -75,7 +75,7 @@ rac/Table.test.js::Table > should support refs	n/a	refs and render props
 rac/Table.test.js::Table > should support row render function and not call it with state	n/a	refs and render props
 rac/Table.test.js::Table > should support cell render props	n/a	refs and render props
 rac/Table.test.js::Table > should support column index in render props	n/a	refs and render props
-rac/Table.test.js::Table > should support colspan with cell index	gap	missing: cells that span columns expose aria-colspan and aria-colindex
+rac/Table.test.js::Table > should support colspan with cell index	ported	gallery/tests/cases/display.rs::merged_table_cells_expose_their_spans_and_logical_indices
 rac/Table.test.js::Table > should support columnHeader typeahead	ported	gallery/tests/cases/display.rs::typing_finds_a_row
 rac/Table.test.js::Table > should support textValue overriding typeahead	ported	gallery/tests/cases/display.rs::a_tables_search_text_overrides_its_visible_cell_prefix
 rac/Table.test.js::Table > should cycle through matching rows on repeated character typeahead	ported	gallery/tests/cases/display.rs::table_typeahead_wraps_between_matching_rows
@@ -86,8 +86,8 @@ rac/Table.test.js::Table > should support onScroll	n/a	React column and row upda
 rac/Table.test.js::Table > should support data-focus-visible-within	n/a	focus-visible-within data attribute
 rac/Table.test.js::Table > should support virtualizer	ported	gallery/tests/cases/display.rs::rows_and_cells_say_where_they_stand
 rac/Table.test.js::Table > should support nested collections with colliding keys	n/a	colliding keys in nested collections
-rac/Table.test.js::Table > colSpan > should render table with colSpans	gap	missing: cells that span columns expose aria-colspan and aria-colindex
-rac/Table.test.js::Table > colSpan > should focus to the same colIndex when moving focus up or down	gap	missing: a table navigable as a grid (focus moves cell by cell with arrows; cells hold interactive children; craft_ui moves a row highlight): Up/Down keep the column across spanning cells
+rac/Table.test.js::Table > colSpan > should render table with colSpans	ported	gallery/tests/cases/display.rs::merged_table_cells_expose_their_spans_and_logical_indices
+rac/Table.test.js::Table > colSpan > should focus to the same colIndex when moving focus up or down	ported	gallery/tests/cases/display.rs::table_navigation_keeps_the_logical_column_through_spanning_cells
 rac/Table.test.js::Table > colSpan > should throw error if number of cells do not match column count	n/a	React error on mismatched cells
 rac/Table.test.js::Table > drag and drop > should support drag button slot	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/Table.test.js::Table > drag and drop > pointerDragSource > should allow dragging from anywhere on the row by default	ported	gallery/tests/cases/display.rs::rows_reorder_by_drag

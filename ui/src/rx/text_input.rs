@@ -34,6 +34,7 @@ pub struct TextInput<'b> {
 
 #[derive(Default)]
 struct Options<'b> {
+    auto_focus: bool,
     /// Filled with a handle to the field (to focus it: `Field` does on a
     /// click on its label).
     node_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
@@ -42,8 +43,12 @@ struct Options<'b> {
     /// Its hint, read after its name (else the placeholder's, when it has
     /// a label of its own).
     description: Option<crate::rx::Text>,
+    /// The visible element whose words describe the editable control.
+    description_source: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// The element whose words come before its name (`aria-labelledby`).
     labelled_by: Option<crate::name::NameId>,
+    /// An exposed label whose words name the editable control.
+    label_source: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// What is wrong with its value now, read after its hint
     /// (`aria-describedby` naming the field's error).
     error: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b>>,
@@ -178,6 +183,8 @@ impl<'b> TextInput<'b> {
     pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &String) + 'b) -> Self { self.options.on_change = Some(Box::new(f)); self }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
+    /// Focus the field when it mounts.
+    pub fn auto_focus(mut self) -> Self { self.options.auto_focus = true; self }
     /// Where the caret is (a byte offset into the text), kept where the app
     /// says: the app reads it (a status bar's "Col 12"), or writes it to
     /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
@@ -269,6 +276,15 @@ impl<'b> TextInput<'b> {
     /// Named first by the words of the element with id `key` (a section's
     /// heading), then by its own label (`aria-labelledby`).
     pub fn labelled_by(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.options.labelled_by = Some(crate::name::intern(&key)); self }
+    pub(crate) fn labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.options.label_source = Some(target);
+        self
+    }
+    /// Use the referenced element as the field's accessible description while it is present.
+    pub fn described_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.options.description_source = Some(target);
+        self
+    }
     /// What is wrong with its value while `f` says something, read after
     /// its hint: a [`Field`](crate::rx::components::Field)'s error.
     pub(crate) fn error_text(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.options.error = Some(Box::new(f)); self }
@@ -803,7 +819,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let plain = options.plain;
     let read_only = cx.flag(if plain { Some(crate::rx::components::Prop::Const(true)) } else { options.read_only.take() });
     let off = cx.disabled_flag(options.disabled.take());
-    let bad = cx.flag(options.invalid.take());
     let affixed = options.prefix.is_some() || options.suffix.is_some() || (options.input_kind == crate::editing::InputKind::Search && !options.plain);
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
@@ -811,6 +826,36 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let leave_up_down = options.leave_up_down;
     let leave_home_end = options.leave_home_end;
     let search = !plain && options.search_field;
+    let search_error = if search && options.required && options.invalid.is_none() {
+        let form = crate::rx::components::form_here();
+        let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+        let shows_error = crate::rx::components::shows_now(form, native);
+        let invalid = move |cx: &Ctx<'b>| !off.holds(cx) && !read_only.holds(cx) && shows_error(cx) && cx[value].is_empty();
+        options.invalid = Some(crate::rx::components::Prop::Rule(Box::new(invalid)));
+        options.blocks_submit |= native;
+        if options.description_source.is_none() && options.error.is_none() {
+            let retained = native.then(|| cx.input(false));
+            if let Some(retained) = retained {
+                cx.effect(move |cx| (cx[focused], invalid(cx)), move |cx, (focused, invalid)| {
+                    let visible = focused && (invalid || cx[retained]);
+                    if cx[retained] != visible { cx[retained] = visible; }
+                });
+            }
+            let error_ref = cx.node_ref();
+            options.description_source = Some(error_ref);
+            let reported = move |cx: &Ctx<'b>| invalid(cx) || retained.is_some_and(|value| cx[value]);
+            Some(div().role(Role::Text).live().text_sm().node_ref(error_ref)
+                .text_color(crate::theme::colors().danger)
+                .inert(move |cx| !reported(cx))
+                .style_with(move |cx, s| if reported(cx) { s } else { s.invisible() })
+                .child(Text::from(crate::strings::KitMessage::SearchRequired).element()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let bad = cx.flag(options.invalid.take());
     let on_clear: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_clear.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_paste: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_paste.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // What the platform's keyboard is told: text gets the platform's help
@@ -1349,6 +1394,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     }
     if let Some(name) = name { root = root.aria_label(name.clone()); }
     if let Some(by) = options.labelled_by { root.semantics_part().declared.labelled_by = Some(by); }
+    if let Some(source) = options.label_source { root = root.aria_labelled_by_ref(source); }
+    if let Some(source) = options.description_source { root = root.aria_described_by_ref(source); }
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.
     let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));
@@ -1358,6 +1405,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         None => if let Some(hint) = hint { root = root.aria_description(hint.clone()); },
     }
     root = root.node_ref(field_ref);
+    if options.auto_focus { root = root.auto_focus(); }
     root = root.scroll_offset(scroll).bounds(field_bounds);
     root.scrolling_part().scroll = Some(if code { (true, true) } else if rows.is_some() { (false, true) } else { (true, false) });
     let pad = if affixed { 0.0 } else { 16.0 };
@@ -1388,7 +1436,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             .child(crate::rx::icon(crate::components::IconName::Close)).into()));
     }
     frame.style.refine(&options.style);
-    frame
+    if let Some(search_error) = search_error {
+        super::column().child(frame).child(search_error)
+    } else {
+        frame
+    }
 }
 
 /// A line's height, as the field sizes its rows.

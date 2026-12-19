@@ -728,6 +728,7 @@ pub fn pointer_leave() {
 /// A button went down at `(x, y)`.
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     TOUCHING.with(|t| t.set(false));
+    set_focus_modality(crate::focus::Modality::Pointer);
     press(x, y, button, modifiers);
 }
 
@@ -924,6 +925,11 @@ pub(crate) fn click_from(target: El, modifiers: Modifiers) {
     settle();
 }
 
+pub(crate) fn a11y_click(target: El) {
+    set_focus_modality(crate::focus::Modality::Virtual);
+    click_from(target, Modifiers::default());
+}
+
 /// The wheel scrolled by `delta` at `(x, y)`. Scroll containers under the
 /// pointer scroll, innermost first, until one can move.
 pub fn wheel(x: f32, y: f32, delta: (f32, f32), modifiers: Modifiers) {
@@ -1012,9 +1018,14 @@ pub(crate) fn focus_is_visible() -> bool {
     graph::with(|graph| graph.focus.focused.and_then(|el| graph.data(el)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0)).unwrap_or(false)
 }
 
+fn set_focus_modality(modality: crate::focus::Modality) {
+    graph::with(|graph| graph.focus.modality = modality);
+}
+
 /// Focus `el` from assistive technology or the host (keyboard-like: it
 /// shows a ring).
 pub(crate) fn focus_element(el: El) {
+    set_focus_modality(crate::focus::Modality::Virtual);
     focus_with(Some(el), true);
 }
 
@@ -1190,6 +1201,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     // A key (not a shortcut chord) after a pointer focused the element:
     // the keyboard is in use, so it shows its ring (React Aria's modality).
     if !modifiers.control && !modifiers.platform && !(modifiers.alt && !primary_is_command) {
+        set_focus_modality(crate::focus::Modality::Keyboard);
         graph::with(|graph| if let Some(el) = graph.focus.focused { graph.set_state_bit(el, FOCUS_VISIBLE, true); });
     }
     let stopped = Cell::new(false);
@@ -1372,6 +1384,7 @@ const FLING_STOP: f32 = 0.02;
 pub fn touch_down(x: f32, y: f32, t: f64) {
     FLING.with(|f| f.borrow_mut().take());
     TOUCHING.with(|t| t.set(true));
+    set_focus_modality(crate::focus::Modality::Pointer);
     settle();
     unhover();
     press(x, y, MouseButton::Left, Modifiers::default());

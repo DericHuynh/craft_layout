@@ -15,7 +15,7 @@
 //! cloned to be shared, and nothing outlives what it belongs to.
 #![cfg_attr(all(target_arch = "wasm32", not(feature = "gpu")), no_std)]
 // The pages' message enums are long; their macros recurse once per variant.
-#![recursion_limit = "1024"]
+#![recursion_limit = "2048"]
 // And their checks for repeated texts compare every pair at compile time,
 // which outruns the compiler's patience for a long one (`StoryMsg`).
 #![allow(long_running_const_eval)]

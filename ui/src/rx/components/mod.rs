@@ -400,9 +400,11 @@ mod chart;
 mod code_editor;
 #[cfg(feature = "diff")]
 mod diff_view;
+mod color_area;
 mod color_field;
 mod color_name;
 mod color_picker;
+mod color_slider;
 mod color_swatch;
 mod color_wheel;
 mod combobox;
@@ -436,9 +438,11 @@ pub use chart::{Chart, Sankey};
 pub use code_editor::{CodeEditor, highlighted, line_column};
 #[cfg(feature = "diff")]
 pub use diff_view::{DiffMode, DiffView};
+pub use color_area::ColorArea;
 pub use color_field::{ColorChannel, ColorField};
 pub use color_name::{ColorNameMessage, ColorNamesGerman, color_name};
 pub use color_picker::{ColorPicker, hex_code};
+pub use color_slider::ColorSlider;
 pub use color_swatch::{ColorSwatch, ColorSwatchPicker};
 pub use color_wheel::ColorWheel;
 pub use combobox::{Combobox, Unmatched};

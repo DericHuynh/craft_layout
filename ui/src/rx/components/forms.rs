@@ -686,6 +686,7 @@ pub struct Slider<'b> {
     orientation: crate::a11y::Orientation,
     /// Its value shown beside it.
     show_value: bool,
+    color_track: Option<(Bound<'b, crate::style::Hsla>, super::ColorChannel)>,
     disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
     name: Option<crate::rx::Text>,
@@ -703,7 +704,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, disabled: None, name: None, caption: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, color_track: None, disabled: None, name: None, caption: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -717,6 +718,10 @@ impl<'b> Slider<'b> {
     pub fn orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.orientation = orientation; self }
     /// Its value shown beside it, with as many decimals as its step has.
     pub fn show_value(mut self) -> Self { self.show_value = true; self }
+    pub(super) fn color_track(mut self, color: Bound<'b, crate::style::Hsla>, channel: super::ColorChannel) -> Self {
+        self.color_track = Some((color, channel));
+        self
+    }
     /// What assistive technology calls it: a slider shows no words of its
     /// own, so one without a name is read as just "slider".
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
@@ -732,7 +737,7 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, orientation, show_value, disabled, name, caption, node_ref, size, id, style } = s;
+        let Slider { value, min, max, step, orientation, show_value, color_track, disabled, name, caption, node_ref, size, id, style } = s;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let caption_ref = caption.as_ref().map(|_| cx.node_ref());
@@ -794,7 +799,17 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .child({
                     let track = div().look(&look(SliderPart::Track));
                     let fill = div().look(&look(SliderPart::Fill));
-                    if vertical {
+                    if let Some((color, channel)) = color_track {
+                        let track = if vertical { track.w_1p5().h_full() } else { track };
+                        track.style_with(move |cx, s| {
+                            let angle = if vertical { 0.0 } else { 90.0 };
+                            let color = cx[color];
+                            let spectrum = if channel == super::ColorChannel::Hue {
+                                crate::style::Hsla { s: 1.0, l: 0.5, a: 1.0, ..color }
+                            } else { color };
+                            s.bg(crate::style::Fill::Linear(angle, channel.gradient(spectrum)))
+                        })
+                    } else if vertical {
                         track.w_1p5().h_full().flex_col().justify_end().child(fill.w_full().style_with(move |cx, s| s.h(crate::style::relative(cx[share]))))
                     } else {
                         track.child(fill.style_with(move |cx, s| s.w(crate::style::relative(cx[share]))))
@@ -811,6 +826,10 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let held = thumb_look.active.clone();
             let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
                 .state(State::Dragging, move |cx| cx[dragging]).when(State::Dragging, move |mut s| { s.refine(&held); s });
+            let thumb = if let Some((color, channel)) = color_track {
+                root = root.aria_value_text(move |cx| crate::rx::Text::data(channel.display(cx[value])));
+                thumb.style_with(move |cx, s| s.bg(crate::style::Rgba::from(cx[color])))
+            } else { thumb };
             let thumb = sized::maybe(thumb, size, sized::indicator)
                 .place(crate::rx::At::overlay_with(move |cx, at| {
                     if vertical { at.left(crate::style::relative(0.5)).top(crate::style::relative(1.0 - cx[share])) }
@@ -922,6 +941,8 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     allows_empty: bool,
     /// Its trigger takes focus as it shows.
     auto_focus: bool,
+    /// A choice is needed before a native form will submit.
+    required: bool,
     /// The app's slot for its trigger (a label's control).
     node_ref: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     size: Option<Size>,
@@ -951,7 +972,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, node_ref: None, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, required: false, node_ref: None, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
     /// A button in the trigger, while something is chosen, that clears it;
     /// Backspace or Delete on the focused trigger clear it too.
@@ -965,6 +986,8 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     pub fn allows_empty(mut self) -> Self { self.allows_empty = true; self }
     /// Its trigger takes focus as it shows.
     pub fn auto_focus(mut self) -> Self { self.auto_focus = true; self }
+    /// Require at least one choice and show a validation error when missing.
+    pub fn required(mut self) -> Self { self.required = true; self }
     /// The app's slot for its trigger: what a [`Label`](super::Label)'s
     /// `for_control` names.
     pub fn node_ref(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
@@ -1010,7 +1033,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 #[crate::view]
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, node_ref, size, id, style, parts } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, required, node_ref, size, id, style, parts } = s;
     let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -1025,6 +1048,11 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let dismissed_by = cx.input(None::<u64>);
     let anchor = match node_ref { Some(slot) => slot, None => cx.node_ref() };
     let list_ref = cx.node_ref();
+    let error_ref = required.then(|| cx.node_ref());
+    let form = form_here();
+    let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+    let shows_error = shows_now(form, native);
+    let invalid = move |cx: &Ctx<'b>| !disabled.holds(cx) && shows_error(cx) && cx[chosen].chosen().is_empty();
     let this = cx.this();
     if auto_focus {
         cx.effect(move |cx| cx[anchor].is_some(), move |cx, shown| if shown && let Some(el) = cx[anchor] { el.focus(); });
@@ -1155,9 +1183,13 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     // Several chosen wrap their tags: at least the size's height.
     let mut trigger = if V::MANY { sized::maybe(trigger, size, |t, size| sized::text(t.min_h(crate::style::px(size.height())).h_auto(), size)) } else { sized::maybe(trigger, size, sized::boxed) };
+    if let Some(error_ref) = error_ref {
+        trigger = trigger.state(State::Required, |_| true).state(State::Invalid, invalid).aria_described_by_ref(error_ref);
+        if native { trigger = trigger.blocks_submit(); }
+    }
     trigger.id = id;
     trigger.take_app_style(&style);
-    crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+    let select = crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
         use crate::rx::collection::{Escape, Mode, Picked};
         let option_look = restyle(SelectPart::Option, kit::<crate::looks::List>(&ListPart::Option));
         // The items as the list opened, by their place; the query narrows
@@ -1216,7 +1248,16 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             })
             .child(listbox);
         crate::rx::portal(list)
-    }))
+    }));
+    if let Some(error_ref) = error_ref {
+        crate::rx::column().child(select).child(div().role(Role::Text).live().text_sm().node_ref(error_ref)
+            .text_color(crate::theme::colors().danger)
+            .inert(move |cx| !invalid(cx))
+            .style_with(move |cx, s| if invalid(cx) { s } else { s.invisible() })
+            .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()))
+    } else {
+        select
+    }
 }
 
 /// `el` named `name` for assistive technology, in `name`'s scope or one
@@ -1541,7 +1582,7 @@ fn submitted_in<'b>(form: Option<FormHere>) -> impl Fn(&Ctx<'b>) -> bool + Copy 
 
 /// Whether what is wrong shows: at once, unless `native` (in `form`),
 /// then once the form was submitted.
-pub(super) fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
+pub(crate) fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
     let submitted = submitted_in(form);
     move |cx| !native || submitted(cx)
 }

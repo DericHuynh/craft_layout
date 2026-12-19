@@ -412,6 +412,8 @@ pub struct Declared {
     /// (`aria-labelledby` naming another element and itself): the last
     /// segment of that element's id.
     pub labelled_by: Option<crate::name::NameId>,
+    /// Keep the element's own name before the name of its referenced label.
+    pub label_source_keeps_own: bool,
     /// While it is invalid, it holds back the submit of the form it is in
     /// (native validation), which then focuses it.
     pub blocks_submit: bool,
@@ -550,12 +552,12 @@ pub struct Semantics {
     pub(crate) controls: Option<crate::view::ElementRef>,
     /// The mounted element that supplies this node's accessible name.
     pub(crate) label_source: Option<crate::view::ElementRef>,
+    pub(crate) description_source: Option<crate::view::ElementRef>,
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
     /// The current item of its set (`aria-current="page"`,
     /// `State::Current`).
     pub current: bool,
-    pub(crate) description_source: Option<crate::view::ElementRef>,
     /// What kind of thing it is, in words, over its role's
     /// (`aria-roledescription`): "drop indicator".
     pub(crate) role_description: Option<crate::graph::ElementText>,
@@ -644,6 +646,8 @@ pub struct A11yNode {
     pub controls: Option<u64>,
     /// The exposed node supplying this popup's name (aria-labelledby).
     pub labelled_by: Option<u64>,
+    /// The element's own name when it comes before a referenced label.
+    pub own_label: Option<String>,
     /// The exposed node supplying this element's description (aria-describedby).
     pub described_by: Option<u64>,
     /// How an editable combobox completes text.
@@ -956,6 +960,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some(id) = node.controls { out.push_str(&alloc::format!(",\"controls\":{id}")); }
     if let Some(id) = node.labelled_by { out.push_str(&alloc::format!(",\"labelledBy\":{id}")); }
+    if let Some(name) = &node.own_label { out.push_str(",\"ownLabel\":"); escape(out, name); }
     if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     if node.editable_text { out.push_str(",\"editableText\":true"); }
     if let Some(a) = node.autocomplete {

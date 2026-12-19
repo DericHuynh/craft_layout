@@ -93,6 +93,29 @@ pub(crate) fn typed(held: Option<u8>, digit: u8, range: (u8, u8)) -> (u8, bool) 
     }
 }
 
+/// The locale's two markers and whether they precede the hour.
+fn day_periods(region: &crate::intl::Language) -> Option<([String; 2], bool)> {
+    use icu_datetime::{DateTimeFormatterPreferences, NoCalendarFormatter, fieldsets::T};
+    let locale = icu_locale_core::Locale::try_from_str(&region.tag()).ok()?;
+    let mut preferences: DateTimeFormatterPreferences = (&locale).into();
+    preferences.hour_cycle = Some(icu_datetime::preferences::HourCycle::Clock12);
+    let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
+    let example = |hour| {
+        let time = icu_datetime::input::Time::try_new(hour, 37, 0, 0).expect("a valid time");
+        formatter.format(&time).to_string()
+    };
+    // Use daytime examples to get the usual morning and afternoon markers
+    // in locales that also distinguish periods such as early morning.
+    let [am, pm] = [example(9), example(13)];
+    let before = [am.trim_end_matches(|c: char| !c.is_alphabetic()), pm.trim_end_matches(|c: char| !c.is_alphabetic())];
+    let after = [am.trim_start_matches(|c: char| !c.is_alphabetic()), pm.trim_start_matches(|c: char| !c.is_alphabetic())];
+    if before[0] != before[1] && before.iter().all(|s| !s.is_empty() && !s.contains(char::is_numeric)) {
+        Some((before.map(str::to_string), true))
+    } else if after[0] != after[1] && after.iter().all(|s| !s.is_empty() && !s.contains(char::is_numeric)) {
+        Some((after.map(str::to_string), false))
+    } else { None }
+}
+
 /// A time field.
 ///
 /// A time of day typed in parts, after the kit's `TimeField`: the hour,
@@ -151,7 +174,16 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             let announcement = cx.input(String::new());
             let mut parts = alloc::vec![Part::Hour, Part::Minute];
             if precision == TimePrecision::Second { parts.push(Part::Second); }
-            if cycle == HourCycle::H12 { parts.push(Part::Period); }
+            let periods = if cycle == HourCycle::H12 { day_periods(&crate::intl::region()) } else { None };
+            if cycle == HourCycle::H12 {
+                if periods.as_ref().is_some_and(|(_, before)| *before) { parts.insert(0, Part::Period); }
+                else { parts.push(Part::Period); }
+            }
+            let markers = periods.map_or_else(|| [
+                crate::rx::Text::from(crate::strings::KitMessage::Am),
+                crate::rx::Text::from(crate::strings::KitMessage::Pm),
+            ], |(markers, _)| markers.map(|text| crate::strings::KitMessage::Formatted(text).into()));
+            let markers = &*cx.alloc(markers);
             let parts: &'b [Part] = cx.alloc(parts);
             let refs: Vec<_> = parts.iter().map(|_| cx.node_ref()).collect();
             let refs: &'b [crate::rx::Input<'b, Option<crate::view::ElementRef>>] = cx.alloc(refs);
@@ -174,7 +206,9 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             // What each part does with a character typed into it.
             let mut typers: Vec<&'b dyn Fn(&mut Ctx<'b>, char) -> bool> = Vec::new();
             for (i, &part) in parts.iter().enumerate() {
-                if i > 0 && part != Part::Period { root = root.child(div().text_color(colors.muted_foreground).child(crate::rx::label(crate::rx::Text::data(":")))); }
+                if i > 0 && part != Part::Period && parts[i - 1] != Part::Period {
+                    root = root.child(div().text_color(colors.muted_foreground).child(crate::rx::label(crate::rx::Text::data(":"))));
+                }
                 let range = part.range(cycle);
                 let current = move |cx: &Ctx<'b>| cx[value].map(|t| shown(t, part, cycle));
                 let set = move |cx: &mut Ctx<'b>, v: u8| {
@@ -182,11 +216,16 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                     let next = with(base, part, v, cycle);
                     if cx[value] != Some(next) { cx[value] = Some(next); }
                 };
-                // A character typed into it: a digit, or A or P.
+                // A character typed into it: a digit, or a day period's initial.
                 let typed_char = move |cx: &mut Ctx<'b>, c: char| -> bool {
                     if read_only.holds(cx) || disabled.holds(cx) { return false; }
-                    if part == Part::Period && matches!(c.to_ascii_lowercase(), 'a' | 'p') { set(cx, (c.to_ascii_lowercase() == 'p') as u8); return true; }
-                    if !c.is_ascii_digit() || part == Part::Period { return false; }
+                    if part == Part::Period {
+                        let period = markers.iter().position(|name| name.chars().find(|c| c.is_alphabetic())
+                            .is_some_and(|initial| initial.to_lowercase().eq(c.to_lowercase())));
+                        if let Some(period) = period { set(cx, period as u8); return true; }
+                        return false;
+                    }
+                    if !c.is_ascii_digit() { return false; }
                     let (v, full) = typed(cx[held], c as u8 - b'0', range);
                     set(cx, v);
                     if full { cx[held] = None; if i + 1 < parts.len() { focus(cx, i + 1); } } else { cx[held] = Some(v); }
@@ -200,8 +239,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                     Part::Period => crate::strings::KitMessage::Period,
                 };
                 let spoken = move |cx: &Ctx<'b>| match (part, current(cx)) {
-                    (Part::Period, Some(0)) => crate::rx::Text::from(crate::strings::KitMessage::Am),
-                    (Part::Period, Some(_)) => crate::rx::Text::from(crate::strings::KitMessage::Pm),
+                    (Part::Period, Some(period)) => markers[usize::from(period)].clone(),
                     (_, Some(v)) => crate::rx::Text::data(crate::intl::number(v as u32)),
                     (_, None) => crate::rx::Text::data(""),
                 };
@@ -251,8 +289,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                         event.stop_propagation();
                     })
                     .child(crate::rx::text(move |cx| match (part, current(cx)) {
-                        (Part::Period, Some(0)) => crate::rx::Text::from(crate::strings::KitMessage::Am),
-                        (Part::Period, Some(_)) => crate::rx::Text::from(crate::strings::KitMessage::Pm),
+                        (Part::Period, Some(period)) => markers[usize::from(period)].clone(),
                         (_, Some(v)) => crate::rx::Text::data(alloc::format!("{v:02}")),
                         (_, None) => crate::rx::Text::data("--"),
                     }));

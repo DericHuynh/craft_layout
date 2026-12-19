@@ -671,9 +671,11 @@ pub(crate) struct Focus {
     /// Where focus goes after the focused element was removed with its
     /// overlay: the element the overlay is anchored to, and whether focus
     /// was visible. `app::settle` applies it.
-    pub(crate) focus_return: Option<(El, bool)>,
+    pub(crate) focus_return: Option<crate::focus::Return>,
     /// Explicit restoration targets, updated as reactive node refs mount.
     pub(crate) restore_targets: hashbrown::HashMap<El, El>,
+    pub(crate) restore_callbacks: hashbrown::HashMap<El, crate::focus::RestoreCallback>,
+    pub(crate) modality: crate::focus::Modality,
     /// Open focus scopes, oldest first, with the previous focus and its visibility.
     pub(crate) modals: Vec<(El, Option<El>, bool, FocusScope)>,
     /// A modal that just opened: focus moves into it once it is built.

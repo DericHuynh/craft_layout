@@ -26,6 +26,7 @@ pub struct Popover<'b> {
     /// Its Dismiss buttons' name, or the element naming them.
     dismiss_label: Option<crate::rx::Text>,
     dismiss_labelled_by: Option<crate::name::NameId>,
+    restore_callback: Option<crate::focus::RestoreCallback>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -37,13 +38,18 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, id: None, style: StyleRefinement::default() } }
     /// It holds a dialog (React Aria's `Popover` with a `Dialog`): a dialog
     /// named by its trigger's words (or [`label`](Self::label)); focus goes
     /// into it as it opens and back to the trigger as it closes; a hidden
     /// Dismiss button at its start and end closes it for screen-reader
     /// users.
     pub fn dialog(mut self) -> Self { self.dialog = true; self }
+    /// Choose where focus goes when this popover's dialog closes.
+    pub fn restore_focus_with(mut self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self {
+        self.restore_callback = Some(Rc::new(choose));
+        self
+    }
     /// Its name, in place of its trigger's words.
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
     /// Its Dismiss buttons' name (the kit's "Dismiss" by default).
@@ -74,7 +80,7 @@ impl Default for Popover<'_> {
 impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, id, style } = p;
+            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, restore_callback, id, style } = p;
             let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
             let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
@@ -107,6 +113,10 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 if dialog {
                     panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
                     panel = match label { Some(l) => panel.aria_label(l.clone()), None => panel.named_by_anchor() };
+                    if let Some(choose) = &restore_callback {
+                        let choose = choose.clone();
+                        panel = panel.restore_focus_with(move |details| choose(details));
+                    }
                 }
                 if let Some(content) = content { panel = panel.child(content(cx)); }
                 if dialog { panel = panel.child(dismiss()); }
@@ -153,6 +163,7 @@ pub struct Dialog<'b> {
     /// Run by an Enter nothing focused inside used (`Submit`).
     on_submit: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
     restore_focus: Option<Input<'b, Option<crate::view::ElementRef>>>,
+    restore_callback: Option<crate::focus::RestoreCallback>,
     pub(super) id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -164,7 +175,7 @@ impl Styled for Dialog<'_> {
 impl<'b> Dialog<'b> {
     /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, restore_focus: None, id: None, style: StyleRefinement::default() }
+        Dialog { open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, id: None, style: StyleRefinement::default() }
     }
     /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
@@ -205,6 +216,11 @@ impl<'b> Dialog<'b> {
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_submit = Some(Rc::new(f)); self }
     /// Return focus to this mounted node instead of the opener, if possible.
     pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.restore_focus = Some(target); self }
+    /// Choose where focus goes when this dialog closes.
+    pub fn restore_focus_with(mut self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self {
+        self.restore_callback = Some(Rc::new(choose));
+        self
+    }
     /// A press on the backdrop does not close it.
     pub fn backdrop_keeps_open(mut self) -> Self { self.backdrop_closes = false; self }
 }
@@ -212,7 +228,7 @@ impl<'b> Dialog<'b> {
 impl<'b> From<Dialog<'b>> for View<'b> {
     fn from(d: Dialog<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, restore_focus, id, style } = d;
+            let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, on_close_request, on_submit, restore_focus, restore_callback, id, style } = d;
             let open = cx.place(open);
             use crate::components::CloseReason;
             // Every close goes through here, in the dialog's own scope.
@@ -310,6 +326,10 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
                     })));
                 if let Some(target) = restore_focus { layer = layer.restore_focus_to(target.within()); }
+                if let Some(choose) = &restore_callback {
+                    let choose = choose.clone();
+                    layer = layer.restore_focus_with(move |details| choose(details));
+                }
                 crate::rx::portal(layer)
             })
         })
@@ -598,6 +618,8 @@ impl<'b> Sheet<'b> {
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
     /// Return focus to a node instead of the opener.
     pub fn restore_focus_to(self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { Sheet(self.0.restore_focus_to(target)) }
+    /// Choose where focus goes when this sheet closes.
+    pub fn restore_focus_with(self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self { Sheet(self.0.restore_focus_with(choose)) }
     /// Its width, or its height on the top or bottom edge (380 px by default).
     pub fn size(mut self, size: crate::style::Px) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size.0 } self }
     /// The heading at its top, which also names it for assistive technology.

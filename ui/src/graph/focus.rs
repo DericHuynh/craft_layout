@@ -221,8 +221,9 @@ impl Graph<'_> {
     /// nowhere).
     pub(super) fn release_focus(&mut self, el: El) {
         let explicit = self.focus.restore_targets.remove(&el);
+        let callback = self.focus.restore_callbacks.remove(&el);
         if let Some(back) = self.focus_return_for(el) {
-            self.focus.focus_return = Some(back);
+            self.focus.focus_return = Some(crate::focus::Return::to(back.0, back.1));
         }
         if let Some(at) = self.focus.modals.iter().position(|&(modal, ..)| modal == el) {
             let (_, opener, visible, _) = self.focus.modals.remove(at);
@@ -233,8 +234,13 @@ impl Graph<'_> {
             for i in rebase { self.focus.modals[i].1 = opener; }
             if inside {
                 let valid = |&target: &El| self.focus_exposed(target) && !self.scope_contains(el, target);
-                if let Some(target) = explicit.filter(valid).or_else(|| opener.filter(valid)) {
-                    self.focus.focus_return = Some((target, visible));
+                let target = explicit.filter(valid).or_else(|| opener.filter(valid));
+                if let Some(callback) = callback {
+                    let fallback_scope = self.focus.modals[..at].iter().rev().map(|&(scope, ..)| scope)
+                        .find(|&scope| self.scope_contains(scope, el) || opener.is_some_and(|opener| self.scope_contains(scope, opener)));
+                    self.focus.focus_return = Some(crate::focus::Return { target, visible, fallback_scope, callback: Some(callback) });
+                } else if let Some(target) = target {
+                    self.focus.focus_return = Some(crate::focus::Return::to(target, visible));
                 }
             }
             if self.focus.modal_focus.is_some_and(|(modal, _)| modal == el) {
@@ -248,6 +254,11 @@ impl Graph<'_> {
             let visible = self.data(focused).is_some_and(|d| d.state & FOCUS_VISIBLE != 0);
             self.focus.modal_focus = Some((scope, visible));
         }
+    }
+
+    pub(crate) fn can_restore_focus_to(&self, el: El) -> bool {
+        self.focus_exposed(el) && self.data(el).is_some_and(Self::takes_focus)
+            && self.top_modal().is_none_or(|scope| self.scope_contains(scope, el))
     }
 
     /// If the focused element is inside `el`, which is going, and `el` is

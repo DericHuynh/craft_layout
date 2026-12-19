@@ -718,7 +718,7 @@ impl WebApp {
         let Some(el) = graph::with(|graph| graph.from_a11y_id(id)).flatten() else { return };
         match action {
             // A click on the element itself, whatever is drawn over it.
-            0 => events::click_from(el, Modifiers::default()),
+            0 => events::a11y_click(el),
             _ => events::focus_element(el),
         }
     }

@@ -367,6 +367,188 @@ fn focusing_a_grid_cell_restores_its_last_focused_child() {
     assert!(app.is_focused("@Second action"));
 }
 
+#[test]
+fn the_loading_row_spans_the_table_without_a_data_row_position() {
+    use craft_ui::a11y::{self, Retained, Role};
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::Table};
+    let app = Harness::rx(440.0, 250.0, |cx| {
+        let stock = cx.keyed::<u32, (&'static str, u32)>();
+        cx.insert(stock, 1, ("Pear", 6));
+        let table = Table::new(stock).label(Text::untranslated("Stock"))
+            .row_label(|_, item| Text::data(item.0))
+            .column(|c| c.text(Text::untranslated("Fruit"), |_, item| Text::data(item.0)))
+            .column(|c| c.text(Text::untranslated("Count"), |_, item| Text::data(item.1.to_string())))
+            .loading(|_| true);
+        rx::div().h(px(200.0)).child(table).into()
+    });
+    let tree = app.accessibility();
+    let fruit = tree.iter().find(|n| n.role == Role::Row && n.name == "Pear").unwrap();
+    assert_eq!(fruit.structure.row_index, Some(2));
+    let loader = tree.iter().find(|n| n.role == Role::Row && n.name == "Loading more…").unwrap();
+    assert_eq!(loader.structure.row_index, None);
+    assert_eq!(loader.selected, None);
+    let cell = tree.iter().find(|n| n.role == Role::RowHeader && n.parent == Some(loader.id)).unwrap();
+    assert_eq!(cell.structure.col_span, Some(2));
+    assert!(a11y::to_json(&tree).contains("\"colSpan\":2"));
+    let update = a11y::to_accesskit(&Retained::new().update(tree.clone()), 1.0, true);
+    let accesskit_cell = &update.nodes.iter().find(|(id, _)| id.0 == cell.id).unwrap().1;
+    assert_eq!(accesskit_cell.column_span(), Some(2));
+    let accesskit_loader = &update.nodes.iter().find(|(id, _)| id.0 == loader.id).unwrap().1;
+    assert_eq!(accesskit_loader.row_index(), None);
+}
+
+#[test]
+fn closing_a_dialog_returns_focus_to_its_own_trigger_in_a_table_cell() {
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::{Button, Checkbox, Dialog, Table}};
+    let mut app = Harness::rx(480.0, 400.0, |cx| {
+        let files = cx.keyed::<u32, &'static str>();
+        cx.insert(files, 1, "Games");
+        let selected = cx.input(Vec::<u32>::new());
+        let table = Table::new(files).label(Text::untranslated("Files")).selection(selected)
+            .column(|c| c.text(Text::untranslated("Name"), |_, file| Text::data(*file)).width(px(80.0)).row_header())
+            .column(|c| c.view(Text::untranslated("Actions"), |cx, _| {
+                let actions = [("Open first", "First permission"), ("Open second", "Second permission"), ("Open third", "Third permission")];
+                let mut buttons = rx::row().gap_1();
+                for (button, title) in actions {
+                    let open = cx.input(false);
+                    buttons = buttons.child(Button::new(Text::untranslated(button)).on_click(move |cx| cx[open] = true))
+                        .child(Dialog::new(open).title(Text::untranslated(title)).not_closable().keyboard(true)
+                            .content(|cx| {
+                                let agreed = cx.input(false);
+                                Checkbox::new(agreed).label(Text::untranslated("Agree")).into()
+                            }));
+                }
+                buttons.into()
+            }).width(px(380.0)));
+        rx::column().gap_2().child(Button::new(Text::untranslated("Before files")))
+            .child(rx::div().h(px(120.0)).child(table))
+            .child(Button::new(Text::untranslated("After files"))).into()
+    });
+    app.click("@Open second");
+    app.advance(500.0);
+    let tree = app.accessibility();
+    let second = tree.iter().find(|n| n.role == craft_ui::a11y::Role::Dialog && n.name == "Second permission").unwrap();
+    let focused = tree.iter().find(|n| n.focused).unwrap();
+    let ancestors = core::iter::successors(Some(focused), |node| tree.iter().find(|p| Some(p.id) == node.parent));
+    assert!(ancestors.into_iter().any(|node| node.id == second.id));
+    app.press(Key::Escape).advance(500.0);
+    assert!(!app.exists("@Second permission"));
+    assert!(app.is_focused("@Open second"));
+}
+
+fn table_in_replace_mode() -> craft_ui::app::Harness {
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::Table};
+    Harness::rx(420.0, 250.0, |cx| {
+        let fruit = cx.keyed::<u32, &'static str>();
+        for (key, label) in [(1, "Apple"), (2, "Pear"), (3, "Plum")] {
+            cx.insert(fruit, key, label);
+        }
+        let picked = cx.input(Vec::<u32>::new());
+        let table = Table::new(fruit).label(Text::untranslated("Fruit"))
+            .selection(picked).behavior(Behavior::Replace).mac_keys(false)
+            .row_label(|_, label| Text::data(*label))
+            .column(|c| c.text(Text::untranslated("Name"), |_, label| Text::data(*label)));
+        rx::div().h(px(200.0)).child(table).into()
+    })
+}
+
+fn selected_table_rows(app: &craft_ui::app::Harness) -> Vec<String> {
+    use craft_ui::a11y::Role;
+    app.accessibility().into_iter()
+        .filter(|node| node.role == Role::Row && node.selected == Some(true))
+        .map(|node| node.name)
+        .collect()
+}
+
+#[test]
+fn replace_tables_select_rows_without_rendering_checkboxes() {
+    use craft_ui::a11y::Role;
+    let mut app = table_in_replace_mode();
+    let tree = app.accessibility();
+    assert!(!tree.iter().any(|node| node.role == Role::Checkbox));
+    assert_eq!(tree.iter().filter(|node| node.role == Role::Row && node.selected == Some(false)).count(), 3);
+    app.click("@Apple");
+    assert_eq!(selected_table_rows(&app), ["Apple"]);
+}
+
+#[test]
+fn modified_mouse_and_keyboard_presses_toggle_in_a_replace_table() {
+    let mut mouse = table_in_replace_mode();
+    let control = Modifiers { control: true, ..Modifiers::default() };
+    mouse.click_with("@Plum", control);
+    assert_eq!(selected_table_rows(&mouse), ["Plum"]);
+    mouse.click_with("@Pear", control);
+    assert_eq!(selected_table_rows(&mouse), ["Pear", "Plum"]);
+    mouse.click_with("@Pear", control);
+    assert_eq!(selected_table_rows(&mouse), ["Plum"]);
+
+    let mut keyboard = table_in_replace_mode();
+    keyboard.press(Key::Tab);
+    assert_eq!(selected_table_rows(&keyboard), ["Apple"]);
+    keyboard.press_with(Key::Down, control).press_with(Key::Down, control).press_with(Key::Space, control);
+    assert_eq!(selected_table_rows(&keyboard), ["Apple", "Plum"]);
+    keyboard.press_with(Key::Up, control).press_with(Key::Space, control);
+    assert_eq!(selected_table_rows(&keyboard), ["Apple", "Pear", "Plum"]);
+    keyboard.press_with(Key::Space, control);
+    assert_eq!(selected_table_rows(&keyboard), ["Apple", "Plum"]);
+}
+
+#[test]
+fn replace_tables_replace_on_mouse_and_keyboard_but_touch_toggles() {
+    use craft_ui::input::{Host, Input};
+    let mut mouse = table_in_replace_mode();
+    mouse.click("@Plum");
+    assert_eq!(selected_table_rows(&mouse), ["Plum"]);
+    mouse.click("@Pear");
+    assert_eq!(selected_table_rows(&mouse), ["Pear"]);
+    mouse.click("@Pear");
+    assert_eq!(selected_table_rows(&mouse), ["Pear"]);
+
+    let mut keyboard = table_in_replace_mode();
+    keyboard.press(Key::Tab);
+    keyboard.press(Key::Down).press(Key::Down).press(Key::Space);
+    assert_eq!(selected_table_rows(&keyboard), ["Plum"]);
+    keyboard.press(Key::Up).press(Key::Space);
+    assert_eq!(selected_table_rows(&keyboard), ["Pear"]);
+    keyboard.press(Key::Space);
+    assert_eq!(selected_table_rows(&keyboard), ["Pear"]);
+
+    let mut touch = table_in_replace_mode();
+    touch.send(Input::Tap("@Plum".into())).unwrap();
+    assert_eq!(selected_table_rows(&touch), ["Plum"]);
+    touch.send(Input::Tap("@Pear".into())).unwrap();
+    assert_eq!(selected_table_rows(&touch), ["Pear", "Plum"]);
+    touch.send(Input::Tap("@Pear".into())).unwrap();
+    assert_eq!(selected_table_rows(&touch), ["Plum"]);
+}
+
+#[test]
+fn clicking_a_tag_groups_inner_cell_does_not_select_the_table_row() {
+    use craft_ui::a11y::Role;
+    use craft_ui::prelude::*;
+    use craft_ui::rx::{self, components::{Table, TagGroup}};
+    let mut app = Harness::rx(480.0, 240.0, |cx| {
+        let files = cx.keyed::<u32, &'static str>();
+        cx.insert(files, 1, "Games");
+        let picked = cx.input(Vec::<u32>::new());
+        let table = Table::new(files).label(Text::untranslated("Files")).selection(picked).tab_keys()
+            .row_label(|_, name| Text::data(*name))
+            .column(|c| c.text(Text::untranslated("Name"), |_, name| Text::data(*name)).width(px(120.0)))
+            .column(|c| c.view(Text::untranslated("Tags"), |_, _| {
+                TagGroup::new(|_| vec!["Adventure", "Puzzle"]).label(Text::untranslated("Games tags")).into()
+            }).width(px(300.0)));
+        rx::div().h(px(200.0)).child(table).into()
+    });
+    let target = Role::GridCell.labeled("Adventure");
+    assert!(app.exists(target));
+    app.click(target);
+    assert!(app.accessibility().iter().any(|n| n.role == Role::Row && n.name == "Adventure" && n.focused));
+    assert!(app.accessibility().iter().any(|n| n.role == Role::Row && n.name == "Games" && n.selected == Some(false)));
+}
+
 /// Over a grid, the keys select rows from cells: Space in a cell selects
 /// its row, Shift+Down from a cell extends over rows, Ctrl+Shift+End
 /// extends to the last row, and Ctrl+A selects all.

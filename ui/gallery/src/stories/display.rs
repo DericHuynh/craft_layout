@@ -398,6 +398,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release], cx[sample]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
         .child(dynamic(args, move |cx, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release, sample)| {
+            if sample == 7 { return table_spans_sample(cx); }
             if sample != 0 { return table_keyboard_sample(cx, sample, cells, empty.within()); }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
             table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
@@ -440,6 +441,9 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
         .into();
     let code = cx.derive(move |cx| {
+        if cx[sample] == 7 {
+            return String::from("Table::new(fruit)\n    .column(|c| fruit_column(c).row_header().span_columns(fruit_span))\n    .column(|c| bin_column(c).span_columns(bin_span))\n    .column(aisle_column)\n    .column(cost_column)");
+        }
         if cx[sample] != 0 {
             let mut code = String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| format!(\"{} row\", fruit.name))\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))");
             if cx[sample] == 2 { code += "\n    .search_text(|_, fruit| fruit.name)"; }
@@ -473,7 +477,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         (Arg::Sample, TabBar::new(sample).pill().wrap().id(Arg::Sample)
             .tab(0, TableSample::Plans).tab(1, TableSample::Fruit).tab(2, TableSample::SearchNames)
             .tab(3, TableSample::RemoveRow).tab(4, TableSample::RequiredSelection)
-            .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).into()),
+            .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
@@ -499,6 +503,10 @@ enum TableSample {
     #[text("Load another page")] LoadAnotherPage,
     #[text("Load fruit")] LoadFruit,
     #[text("No fruit in stock")] NoFruit,
+    #[text("Merged table cells")] Merged,
+    #[text("Bin")] Bin,
+    #[text("Aisle")] Aisle,
+    #[text("Cost")] Cost,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -514,6 +522,24 @@ const FRUIT: [Fruit; 4] = [
 
 fn stock_fruit<'b>(cx: &mut rx::Ui<'b>, fruit: rx::Keyed<'b, u32, Fruit>) {
     for (idx, item) in FRUIT.into_iter().enumerate() { cx.insert(fruit, idx as u32 + 1, item); }
+}
+
+fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let fruit = cx.keyed::<u32, Fruit>();
+    stock_fruit(cx, fruit);
+    let table = Table::new(fruit).label(TableSample::Fruit).id(Ids::Group)
+        .row_label(|_, item| Text::data(format!("{} row", item.name)))
+        .column(|c| c.text(TableSample::FruitColumn, |_, item: &Fruit| Text::data(item.name))
+            .width(px(72.0)).row_header().span_columns(|key| match key { 3 => 4, 4 => 3, _ => 1 }))
+        .column(|c| c.text(TableSample::Bin, |_, item: &Fruit| Text::data(format!("{} bin", item.name)))
+            .width(px(64.0)).span_columns(|key| if *key == 1 { 2 } else { 1 }))
+        .column(|c| c.text(TableSample::Aisle, |_, item: &Fruit| Text::data(format!("{} aisle", item.name)))
+            .width(px(64.0)))
+        .column(|c| c.text(TableSample::Cost, |_, item: &Fruit| Text::data(format!("{} cost", item.name)))
+            .width(px(64.0)));
+    rx::column().gap_2().items_start().w_full()
+        .child(Button::new(TableSample::Before).outline())
+        .child(rx::div().w_full().h(px(220.0)).child(table)).into()
 }
 
 fn fruit_table<'b>(inventory: impl rx::Shown<'b, u32, Fruit> + 'b, numbered: bool, cell_focus: bool) -> Table<'b, u32, Fruit> {

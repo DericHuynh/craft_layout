@@ -389,7 +389,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         TimeField => &["kit::time_field::*"],
         DateField => &["inputs::date_field::*"],
         DatePicker => &["kit::date_picker::*"],
-        ColorPicker => &["kit::color_picker::*"],
+        ColorPicker => &["kit::color_picker::*", "inputs::color_picker::*"],
         List => &["kit::list::*"],
         Listbox => &["rx_components::a_listbox_*"],
         GridList => &["rx_components::a_grid_list_*"],

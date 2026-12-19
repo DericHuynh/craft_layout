@@ -29,6 +29,7 @@ pub(crate) enum Command {
     /// keeps focus in or before it, and it gives focus back when it goes.
     FocusScope(El, FocusScope),
     RestoreTarget(El, Option<El>),
+    RestoreCallback(El, crate::focus::RestoreCallback),
 }
 
 /// What kind of focus scope an overlay is.
@@ -122,6 +123,9 @@ impl Graph<'_> {
                 Command::Remove(el) => self.remove(el),
                 Command::RestoreTarget(el, target) => {
                     if let Some(target) = target { if self.data(el).is_some() { self.focus.restore_targets.insert(el, target); } } else { self.focus.restore_targets.remove(&el); }
+                }
+                Command::RestoreCallback(el, callback) => {
+                    if self.data(el).is_some() { self.focus.restore_callbacks.insert(el, callback); }
                 }
                 Command::FocusScope(el, kind) => {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);

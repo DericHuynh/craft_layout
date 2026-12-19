@@ -347,8 +347,9 @@ pub(crate) enum Call {
     Leave,
     /// Drop on its target.
     Drop,
-    /// A keyboard drag comes to it, by Tab or Shift+Tab.
-    Arrive { from: u64, forward: bool },
+    /// A keyboard drag comes to it. The initial target uses its collection's
+    /// last focus or selection. Tab and Shift+Tab use the first or last target.
+    Arrive { from: u64, forward: Option<bool> },
     /// The drag is over: forget it.
     End,
     /// A drag from it ended: what the drop did.
@@ -416,7 +417,40 @@ fn zone_at(x: f32, y: f32) -> Option<u64> {
 /// The zones in reading order (top to bottom, then left to right): where
 /// Tab takes a keyboard drag.
 fn zones_in_order() -> Vec<u64> {
-    placed_zones().into_iter().filter_map(|(id, root)| root.exposed_to_focus().then_some(id)).collect()
+    let mut zones = exposed_zones();
+    let mut at = 0;
+    while at < zones.len() {
+        let root = zones[at].1;
+        if let Some(last) = (at + 1..zones.len()).rfind(|&index| root != zones[index].1 && root.contains(zones[index].1)) {
+            zones[at..=last].rotate_left(1);
+        } else {
+            at += 1;
+        }
+    }
+    zones.into_iter().map(|(id, _)| id).collect()
+}
+
+fn exposed_zones() -> Vec<(u64, ElementRef)> {
+    placed_zones().into_iter().filter(|(_, root)| root.exposed_to_focus()).collect()
+}
+
+fn initial_zones(source: u64, origin: Option<ElementRef>) -> Vec<u64> {
+    let roots = exposed_zones();
+    let at = origin.map(|origin| origin.bounds());
+    let mut candidates: Vec<_> = roots.iter().filter_map(|&(id, root)| {
+        if id == source { return None; }
+        let depth = roots.iter().filter(|&&(other, ancestor)| other != id && ancestor.contains(root)).count();
+        let ancestor = origin.is_some_and(|origin| root.contains(origin));
+        let distance = at.map_or(0.0, |at| {
+            let bounds = root.bounds();
+            let dx = at.x - bounds.x;
+            let dy = at.y - bounds.y;
+            dx * dx + dy * dy
+        });
+        Some((!ancestor, if ancestor { 0.0 } else { distance }, core::cmp::Reverse(depth), id))
+    }).collect();
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    candidates.into_iter().map(|(_, _, _, id)| id).collect()
 }
 
 fn placed_zones() -> Vec<(u64, ElementRef)> {
@@ -442,11 +476,11 @@ pub(crate) fn recover_hidden_keyboard_target() -> bool {
     let after = order.iter().position(|&(id, _)| id == target).map_or(0, |i| i + 1);
     for &(id, root) in order[after..].iter().chain(&order[..after]) {
         if id != source && id != target && root.exposed_to_focus() {
-            send(id, Call::Arrive { from: target, forward: true });
+            send(id, Call::Arrive { from: target, forward: Some(true) });
         }
     }
     if source != target && order.iter().any(|&(id, root)| id == source && root.exposed_to_focus()) {
-        send(source, Call::Arrive { from: target, forward: true });
+        send(source, Call::Arrive { from: target, forward: Some(true) });
     }
     if SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.over == Some(target))) {
         send(source, Call::Finished);
@@ -598,9 +632,9 @@ pub(crate) fn zone<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, cfg: DragAndDr
         } else if target == Some(id) && keyboard {
             let after = order.iter().position(|&entry| entry == id).map_or(0, |i| i + 1);
             for &candidate in order[after..].iter().chain(&order[..after]) {
-                if candidate != id && candidate != source { send(candidate, Call::Arrive { from: id, forward: true }); }
+                if candidate != id && candidate != source { send(candidate, Call::Arrive { from: id, forward: Some(true) }); }
             }
-            if order.contains(&source) { send(source, Call::Arrive { from: id, forward: true }); }
+            if order.contains(&source) { send(source, Call::Arrive { from: id, forward: Some(true) }); }
         } else if target == Some(id) {
             SESSION.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.over = None; } });
         }
@@ -751,15 +785,20 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             self.say(cx, KitMessage::DragStarted);
             SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); });
             self.arrive(cx, None);
-            if cx[self.target].is_none() { self.next_zone(true); }
+            if cx[self.target].is_none() {
+                let origin = self.rows.borrow().get(key).copied().or(cx[self.root]);
+                for id in initial_zones(self.id, origin) {
+                    send(id, Call::Arrive { from: self.id, forward: None });
+                }
+            }
         } else {
             cx[self.preview] = Some(shown);
         }
         true
     }
 
-    /// A keyboard drag comes here: to the default target when it started
-    /// here, else to the first (or, by Shift+Tab, the last) that takes it.
+    /// A keyboard drag comes here: to the default target on entry, or
+    /// to the first or last target reached using Tab or Shift+Tab.
     fn arrive(&'b self, cx: &mut Ui<'b>, forward: Option<bool>) -> bool {
         let Some(inc) = self.incoming() else { return false };
         let takes = self.operation(cx, &inc) != DropOperation::Cancel;
@@ -772,11 +811,14 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 Some(f) => dnd::next_valid(flow, None, f, &valid, false),
             }
         })).flatten();
-        if t.is_none() && forward.is_some() {
-            if !inc.internal || !cx[self.root].is_some_and(|root| root.exposed_to_focus()) { return false; }
-            let Some(origin) = SESSION.with(|s| s.borrow().as_ref().and_then(|s| s.origin.downcast_ref::<K>().cloned())) else { return false; };
-            if self.rows.borrow().get(&origin).is_some_and(|row| !row.exposed_to_focus()) { return false; }
-            self.focus_after_settle(origin);
+        if t.is_none() {
+            if !inc.internal { return false; }
+            if forward.is_some() {
+                if !cx[self.root].is_some_and(|root| root.exposed_to_focus()) { return false; }
+                let Some(origin) = SESSION.with(|s| s.borrow().as_ref().and_then(|s| s.origin.downcast_ref::<K>().cloned())) else { return false; };
+                if self.rows.borrow().get(&origin).is_some_and(|row| !row.exposed_to_focus()) { return false; }
+                self.focus_after_settle(origin);
+            }
         }
         cx[self.keyboard] = true;
         self.aim(cx, t);
@@ -863,7 +905,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 // Zone handlers can run after the key handler returns. Only
                 // the first candidate that accepts the drag takes it.
                 let pending = SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.over == Some(*from)));
-                if pending && self.arrive(cx, Some(*forward)) {
+                if pending && self.arrive(cx, *forward) {
                     SESSION.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); } });
                     send(*from, Call::Leave);
                 }
@@ -958,7 +1000,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let n = order.len();
         for step in 1..n {
             let next = order[if forward { (i + step) % n } else { (i + n - step) % n }];
-            send(next, Call::Arrive { from: self.id, forward });
+            send(next, Call::Arrive { from: self.id, forward: Some(forward) });
         }
     }
 
@@ -968,6 +1010,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     }
 
     pub(crate) fn root_targeted(&self, cx: &Ctx<'b>) -> bool { self.which.is(cx, &Some(DropTarget::Root)) }
+
+    pub(crate) fn root_drop_hint(&self, cx: &Ctx<'b>) -> Text {
+        if cx[self.keyboard] && self.root_targeted(cx) { Text::from(KitMessage::DropHint) } else { Text::default() }
+    }
 
     /// The pointer pressed a row.
     fn pointer_down(&'b self, cx: &mut Ui<'b>, key: K, at: (f32, f32)) {
@@ -1142,7 +1188,8 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let label_target = t.clone();
         let mut d = div().role(self.w.role).focusable().tab_stop(|_| false).node_ref(me).pointer_events_none()
             .aria_label_with(move |cx| Text::data(zone.label(crate::rx::outer(cx), &label_target)))
-            .aria_role_description(KitMessage::DropIndicator);
+            .aria_role_description(KitMessage::DropIndicator)
+            .aria_description_with(move |cx| if crate::rx::outer(cx)[keyboard] { Text::from(KitMessage::DropHint) } else { Text::default() });
         let horizontal = self.w.orientation == Orientation::Horizontal;
         let px = crate::style::px;
         let at = match t.position() {

@@ -10,7 +10,7 @@ use std::path::Path;
 const INVENTORY_CASES: usize = 3353;
 
 /// How many lines may still say `gap` or `todo`: lower it as they close.
-const OPEN_AT_MOST: usize = 325;
+const OPEN_AT_MOST: usize = 280;
 
 /// A case is ported as a story case (`gallery/tests/cases/`), so it plays
 /// in the gallery's test explorer, step by step, on the component's own

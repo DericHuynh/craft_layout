@@ -163,9 +163,10 @@ type Writes<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
 type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (Reads<'b, K>, Writes<'b, K>) + 'b>;
 type OptionFn<'b, K> = Box<dyn for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b>;
 
-/// A row of a windowed listbox: a section's title, or an option.
+/// A visible line of a windowed listbox.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Line<K> {
+    Divider(usize),
     Title(usize),
     Item(K),
     /// The row that shows a page loading.
@@ -195,6 +196,7 @@ pub(crate) enum Line<K> {
 /// in the whole set.
 pub struct Listbox<'b, K: 'static> {
     sections: Box<dyn Fn(&Ctx<'b>) -> Vec<ListSection<K>> + 'b>,
+    separate_sections: bool,
     text: Box<dyn Fn(&Ctx<'b>, &K) -> Text + 'b>,
     option_name: Option<Box<dyn Fn(&Ctx<'b>, &K) -> Text + 'b>>,
     option_href: Option<Box<dyn Fn(&K) -> Option<crate::url::Url<'b>> + 'b>>,
@@ -326,6 +328,7 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
             hover: false,
             press_up: None,
             outside_field: false,
+            separate_sections: false,
             inset: false,
             pressed: None,
             option_look: None,
@@ -369,6 +372,8 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     /// Its items in sections, following cells. A section with no items
     /// shows nothing, not even its title.
     pub fn sections(mut self, f: impl Fn(&Ctx<'b>) -> Vec<ListSection<K>> + 'b) -> Self { self.sections = Box::new(f); self }
+    /// Draws a decorative divider between adjacent nonempty sections.
+    pub fn separate_sections(mut self) -> Self { self.separate_sections = true; self }
     /// The visible element that names the listbox. When it is unavailable,
     /// the listbox uses its own name.
     pub fn labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.labelled_by = Some(target); self }
@@ -634,7 +639,7 @@ controls! {
 
 /// The listbox, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>) -> crate::rx::Element<'b> {
-    let Listbox { sections, text, option_name, option_href, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, autocomplete, highlight_first_match, auto_focus, hover, press_up, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, labelled_by, list_ref, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
+    let Listbox { sections, separate_sections, text, option_name, option_href, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, autocomplete, highlight_first_match, auto_focus, hover, press_up, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, labelled_by, list_ref, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let pressed: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match pressed { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -901,6 +906,13 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         write(cx, &picked);
     };
     let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
+    // A touch hold enters selection mode in a toggle list that normally
+    // takes an action on its first tap.
+    let long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = if grid.is_none() && !checks && mode == Mode::Multiple && toggle_links && action.is_some() {
+        Some(cx.alloc(move |cx: &Ctx<'b>, key: &K| selectable(cx, key) && read(cx).is_empty()))
+    } else {
+        None
+    };
     // Focus going into a row's control: the row is the focused item (not
     // selected: a click on a control is the control's).
     let reached = move |cx: &mut Ui<'b>, k: K| if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k); };
@@ -999,7 +1011,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         };
         crate::rx::drag::zone(cx, cfg, w)
     });
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, option_name, option_href, off, checked, description, option, outline, which, members, entry, entered, press, press_up, hovered, steer, this, mode, checks, virtual_focus, announcement, look: option_look, zone, grid, tabs, toggle, reached, lines, horizontal: orientation == Orientation::Horizontal });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, option_name, option_href, off, checked, description, option, outline, which, members, entry, entered, press, press_up, long_press, hovered, steer, this, mode, checks, virtual_focus, announcement, look: option_look, zone, grid, tabs, toggle, reached, lines, horizontal: orientation == Orientation::Horizontal });
 
 
     // The listbox's own element: options in named groups, or a window of
@@ -1030,11 +1042,16 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     if inset { list = list.p_1(); }
     if let Some(name) = &name { list = list.aria_label(name.clone()); }
     if let Some(source) = labelled_by { list = list.aria_labelled_by_ref(source); }
+    let divider = move || {
+        let line = if orientation == Orientation::Horizontal { super::Separator::vertical() } else { super::Separator::horizontal() };
+        line.decorative().flex_shrink_0()
+    };
     match estimate {
         Some(estimate) => {
             let lines = crate::rx::for_each(move |cx| {
                 let mut out = Vec::new();
                 for (g, s) in cx[shown].iter().enumerate() {
+                    if separate_sections && g > 0 { out.push(Line::Divider(g)); }
                     if s.title.is_some() { out.push(Line::Title(g)); }
                     out.extend(s.items.iter().cloned().map(Line::Item));
                 }
@@ -1043,6 +1060,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             }).key(|l: &Line<K>| l.clone());
             let window = lines.virtualized(cx, estimate, move |row| {
                 match row.cx.untracked(row.item).clone() {
+                    Line::Divider(_) => divider().into(),
                     Line::Title(g) => div().look(title_look).child(crate::rx::text(move |cx| cx[shown].get(g).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))).into(),
                     Line::Item(k) => option_row(row.cx, k, true, rows),
                     Line::Loader => loader_row(item_role),
@@ -1088,10 +1106,16 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                     option_row(row.cx, key, false, rows)
                 });
                 // A grid layout: lines of `n` across (down, horizontal).
-                match lines {
-                    Some(_) if orientation == Orientation::Horizontal => group.child(crate::rx::column().flex_wrap().gap_1().child(items)).into(),
-                    Some(_) => group.child(crate::rx::row().flex_wrap().child(items)).into(),
-                    None => group.child(items).into(),
+                let group = match lines {
+                    Some(_) if orientation == Orientation::Horizontal => group.child(crate::rx::column().flex_wrap().gap_1().child(items)),
+                    Some(_) => group.child(crate::rx::row().flex_wrap().child(items)),
+                    None => group.child(items),
+                };
+                if separate_sections && index > 0 {
+                    let line = if orientation == Orientation::Horizontal { crate::rx::row() } else { crate::rx::column() };
+                    line.child(divider()).child(group).into()
+                } else {
+                    group.into()
                 }
             });
             list = list.child(groups);
@@ -1252,6 +1276,7 @@ struct Rows<'b, K: 'static> {
     entered: &'b dyn Fn(&mut Ui<'b>, K),
     press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool),
     press_up: bool,
+    long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
     hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
     steer: &'b Cell<bool>,
     this: Option<crate::rx::Scope<'b>>,
@@ -1282,7 +1307,7 @@ fn loader_row<'c>(role: Role) {
 /// windowed list's).
 #[crate::view]
 fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, set: bool, r: &'b Rows<'b, K>) {
-    let Rows { text, option_name, option_href, off, checked, description, option, outline, which, members, entry, entered, press, press_up, hovered, steer, this, mode, checks, virtual_focus, announcement, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
+    let Rows { text, option_name, option_href, off, checked, description, option, outline, which, members, entry, entered, press, press_up, long_press, hovered, steer, this, mode, checks, virtual_focus, announcement, look, zone, grid, tabs, toggle, reached, lines, horizontal } = *r;
     let me = cx.node_ref();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -1367,6 +1392,14 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
             if !super::DownPress::<K>::selects_down() || cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
             let (k, m) = (k.clone(), event.modifiers);
             crate::rx::enter(cx, this, move |cx| press(cx, k, m, true));
+        });
+    }
+    if let Some(can_hold) = long_press.filter(|_| zone.is_none()) {
+        let eligibility_key = key.clone();
+        let toggle_key = key.clone();
+        el = el.on_long_press_when(500.0, move |cx, touch| touch && can_hold(crate::rx::outer(cx), &eligibility_key), move |cx| {
+            let key = toggle_key.clone();
+            crate::rx::enter(cx, this, move |cx| toggle(cx, key));
         });
     }
     if let Some(n) = lines {

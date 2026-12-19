@@ -602,15 +602,20 @@ pub struct Step {
     pub say: &'static str,
     /// What must hold after it.
     pub checks: Vec<Check>,
+    /// How long to settle after the input, in milliseconds.
+    pub settle_ms: f64,
 }
 
 impl Step {
     /// A step doing `input` (`click:#Ids::Save`, `key:Down`, `type:hi`).
-    pub fn new(input: &'static str, say: &'static str) -> Step { Step { input: Some(input), say, checks: Vec::new() } }
+    pub fn new(input: &'static str, say: &'static str) -> Step { Step { input: Some(input), say, checks: Vec::new(), settle_ms: SETTLE_MS } }
     /// A step that only checks.
-    pub fn see(say: &'static str) -> Step { Step { input: None, say, checks: Vec::new() } }
+    pub fn see(say: &'static str) -> Step { Step { input: None, say, checks: Vec::new(), settle_ms: SETTLE_MS } }
     /// And `check` must hold after it.
     pub fn check(mut self, check: Check) -> Step { self.checks.push(check); self }
+    /// Waits this long before checking the step, instead of [`SETTLE_MS`].
+    /// Zero checks the frame immediately after the input.
+    pub fn settle_ms(mut self, milliseconds: f64) -> Step { self.settle_ms = milliseconds; self }
 
     /// Where it acts, if its input names an element or a point.
     pub fn target(&self) -> Option<&'static str> {
@@ -653,7 +658,7 @@ pub(crate) fn run(harness: &mut Harness, step: &Step) -> Result<(), String> {
         Some(text) => Some(crate::input::Input::parse(text).map_err(|e| alloc::format!("{text}: {e}"))?),
         None => None,
     };
-    harness.settled_step(input, SETTLE_MS)?;
+    harness.settled_step(input, step.settle_ms)?;
     check(harness, step)
 }
 

@@ -1533,6 +1533,12 @@ pub enum KitMessage {
     #[text("Lightness")] Lightness,
     /// A color picker's opacity slider.
     #[text("Opacity")] Opacity,
+    /// An HSV color's brightness channel.
+    #[text("Brightness")] Brightness,
+    /// Color channel names.
+    #[text("Red")] ColorRed,
+    #[text("Green")] ColorGreen,
+    #[text("Blue")] ColorBlue,
     /// A color picker's hex code field.
     #[text("Hex code")] HexCode,
     /// Shown when a required color field has no color.
@@ -1626,6 +1632,8 @@ pub enum KitMessage {
     /// What a required radio group left unchosen says, once its form was
     /// submitted.
     #[text("Choose one of these options.")] ChooseAnOption,
+    /// What a required search field left empty says.
+    #[text("Enter a search term.")] SearchRequired,
     /// A toast's or a dialog's close button.
     #[text("Dismiss")] Dismiss,
     /// An icon-only button with no other name, named by its icon.
@@ -1694,6 +1702,8 @@ pub enum KitMessage {
     #[text("Press Enter to start dragging.")] DragHint,
     /// How to drag an item whose Enter runs its action.
     #[text("Press Alt + Enter to start dragging.")] DragHintAlt,
+    /// The keyboard hint on the focused drop target.
+    #[text("Press Enter to drop.")] DropHint,
     /// A drag's preview carrying several items.
     #[text("{0} items")] DraggedItems(usize),
     /// A collection's row while its next page loads.

@@ -67,6 +67,7 @@ pub struct Combobox<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     filter: Option<Filter<'b, T>>,
     disabled_items: Option<Box<dyn Fn(&T) -> bool + 'b>>,
     placeholder: crate::rx::Text,
+    caption: Option<crate::rx::Text>,
     accessibility_label: Option<crate::rx::Text>,
     unmatched: Unmatched,
     on_create: Option<Box<dyn Fn(&mut Ui<'b>, String) + 'b>>,
@@ -106,6 +107,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V>
             filter: None,
             disabled_items: None,
             placeholder: crate::rx::Text::from(crate::strings::KitMessage::Search),
+            caption: None,
             accessibility_label: None,
             size: None,
             unmatched: Unmatched::Revert,
@@ -143,7 +145,13 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V>
     pub fn disabled_items(mut self, f: impl Fn(&T) -> bool + 'b) -> Self { self.disabled_items = Some(Box::new(f)); self }
     /// Shown while the field is empty (the kit's "Search" by default).
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
-    /// What assistive technology reads as its name (else the placeholder):
+    /// A visible label that names both the editable field and its options.
+    pub fn caption(mut self, text: impl Into<crate::rx::Text>) -> Self {
+        let text = text.into();
+        self.caption = (!text.is_empty()).then_some(text);
+        self
+    }
+    /// What assistive technology reads when there is no caption (else the placeholder):
     /// what the control is for, not what is chosen in it.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into()); self }
     /// What to do with text that names no option when focus leaves.
@@ -209,7 +217,7 @@ fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contai
 fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, c: Combobox<'b, T, V>) {
     use crate::events::Key;
     use crate::looks::SelectPart;
-    let Combobox { value, sections, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, action, text, open, disabled, size, loading, allows_empty, read_only, required, estimate, id, style } = c;
+    let Combobox { value, sections, label: name, filter, disabled_items, placeholder, caption, accessibility_label, unmatched, on_create, action, text, open, disabled, size, loading, allows_empty, read_only, required, estimate, id, style } = c;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let value = cx.place(value);
     let chosen = cx.derive(move |cx| cx[value].chosen());
@@ -242,6 +250,8 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     let anchor = cx.node_ref();
     let field = cx.node_ref();
     let list_ref = cx.node_ref();
+    let caption_ref = caption.as_ref().map(|_| cx.node_ref());
+    let error_ref = required.then(|| cx.node_ref());
     let this = cx.this();
 
     // The field shows the value: a new choice writes its name; a choice
@@ -337,12 +347,13 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         }
     };
 
-    let name_text = accessibility_label.unwrap_or_else(|| placeholder.clone());
+    let name_text = caption.clone().or(accessibility_label).unwrap_or_else(|| placeholder.clone());
     let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at).leave_up_down()
         .label(name_text.clone()).editable_combobox(showing, list_ref);
+    let input = match caption_ref { Some(caption_ref) => input.labelled_by_ref(caption_ref), None => input };
     let input = match size { Some(size) => super::Sizes::with_size(input, size), None => input };
-    let input = if required {
-        let input = input.required().invalid(invalid).error_text(move |cx| reported_error(cx).then(|| crate::strings::KitMessage::ChooseAnOption.into()));
+    let input = if let Some(error_ref) = error_ref {
+        let input = input.required().invalid(invalid).described_by_ref(error_ref);
         if native { input.blocking_submit() } else { input }
     } else { input };
     let input = input
@@ -443,7 +454,12 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             .child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     root.id = id;
     root.take_app_style(&style);
-    let mut shell = crate::rx::column().child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
+    let mut shell = crate::rx::column();
+    if let Some((caption, caption_ref)) = caption.zip(caption_ref) {
+        shell = shell.child(div().role(Role::Text).node_ref(caption_ref)
+            .child(super::Label::new(caption).for_control(field)));
+    }
+    shell = shell.child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
         let width = cx[anchor].map_or(200.0, |el| el.bounds().width);
         // The options shown, in a listbox whose focus is virtual: the field
         // keeps focus and points at the highlighted option; the chosen one
@@ -469,6 +485,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         if let Some(f) = loading { listbox = listbox.loading(move |cx| f(crate::rx::outer(cx))); }
         if let Some((height, estimate)) = estimate { listbox = listbox.virtualized(estimate).h(crate::style::px(height)); }
         listbox.list_ref = Some(list_ref.within());
+        if let Some(caption_ref) = caption_ref { listbox = listbox.labelled_by_ref(caption_ref.within()); }
         listbox.outside_field = true;
         listbox.name = Some(name_text.clone());
         let list = div().part(crate::name::Part::List).keeps_focus_outside().closes_on_scroll().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1()
@@ -478,9 +495,14 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             .child(listbox);
         crate::rx::portal(list)
     }));
-    if required {
-        shell = shell.child(crate::rx::show(reported_error).then(|_| div().role(Role::Text).live().text_sm()
-            .text_color(crate::theme::colors().danger).child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()).into()));
+    if let Some(error_ref) = error_ref {
+        // Blur can clear the message on pointer-down. Keep the submit button
+        // in the same place until the pointer is released.
+        shell = shell.child(div().role(Role::Text).live().text_sm().node_ref(error_ref)
+            .text_color(crate::theme::colors().danger)
+            .inert(move |cx| !reported_error(cx))
+            .style_with(move |cx, s| if reported_error(cx) { s } else { s.invisible() })
+            .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element()));
     }
     shell
 }

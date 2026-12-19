@@ -21,7 +21,7 @@ rac/ComboBox.test.js::ComboBox > should support selecting an option via keyboard
 rac/ComboBox.test.js::ComboBox > should not fire extra onSelectionChange calls after focus moves away in fully controlled mode via %s	n/a	React controlled-mode callbacks
 rac/ComboBox.test.js::ComboBox > should support form reset	n/a	HTML form reset and data attributes
 rac/ComboBox.test.js::ComboBox > should render data- attributes on outer element	n/a	HTML form reset and data attributes
-rac/ComboBox.test.js::ComboBox > should support validation errors	gap	missing: a validation error linked to its field (aria-invalid with the message as its description/errormessage)
+rac/ComboBox.test.js::ComboBox > should support validation errors	ported	gallery/tests/cases/inputs.rs::required_combobox_validation_reaches_the_field
 rac/ComboBox.test.js::ComboBox > should close on scroll	ported	gallery/tests/cases/inputs.rs::scrolling_the_outer_page_closes_the_list
 rac/ComboBox.test.js::ComboBox > should not close on input scrolling for cursor placement	ported	gallery/tests/cases/inputs.rs::scrolling_the_inputs_text_to_follow_the_caret_keeps_the_list_open
 rac/ComboBox.test.js::ComboBox > should not open the menu when isReadOnly	ported	gallery/tests/cases/inputs.rs::read_only

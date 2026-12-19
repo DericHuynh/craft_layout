@@ -17,6 +17,29 @@ mod dialog {
         ]);
     }
 
+    #[test]
+    fn opening_a_dialog_preserves_the_child_that_requested_focus() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::AutoFocus", "Make the second field request focus as it mounts"),
+            s("click:Edit profile", "The dialog opens with focus in the second field")
+                .check(C::aria("dialog \"Profile\"")).check(C::focused("@Profile note")),
+            s("key:Escape", "Closing the dialog restores focus to the opener").check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn mounting_content_while_a_modal_is_open_exposes_only_its_own_content() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Removable", "Enable buttons that mount while the modal is open"),
+            s("click:Edit profile", "Open before either new control has mounted")
+                .check(C::no_aria("button \"Added inside dialog\"")).check(C::no_aria("button \"Added outside dialog\"")),
+            s("click:@Add dialog content", "Mount a control inside the modal and one behind it")
+                .check(C::aria("button \"Added inside dialog\"")).check(C::no_aria("button \"Added outside dialog\"")),
+            s("key:Escape", "Closing the modal exposes the control it previously concealed")
+                .check(C::no_aria("button \"Added inside dialog\"")).check(C::aria("button \"Added outside dialog\"")),
+        ]);
+    }
+
     /// Escape and Cancel close it
     #[test]
     fn escape_and_cancel_close_it() {
@@ -72,6 +95,16 @@ mod dialog {
             s("click:#Arg::Empty", "Remove the target"),
             s("click:Edit profile", "Open again"),
             s("key:Escape", "Restore to the opener when the target is absent").check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn a_modal_dialog_uses_the_callback_destination() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::ChildFocus", "Mount the alternate destination"),
+            s("click:#Arg::Action", "Have the dialog select the destination through a callback"),
+            s("click:Edit profile", "Open from a different control").check(C::focused("@Display name")),
+            s("key:Escape", "Close to the selected destination").check(C::focused("@Next")),
         ]);
     }
 
@@ -358,6 +391,104 @@ mod popover {
             s("key:Tab", "Tab to the following control outside the scope").check(C::focused("@After scope")),
             s("key:Escape", "Closing it from that control leaves focus where it is")
                 .check(C::hides("First scope action")).check(C::focused("@After scope")),
+        ]);
+    }
+
+    #[test]
+    fn a_scope_with_entry_focus_preserves_an_autofocused_child() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the focus scope"),
+            s("click:Enter with last child focused", "Enable scope entry focus and autofocus on the last child"),
+            s("click:@Open scope", "The scope preserves the last child's autofocus").check(C::focused("@Last scope action")),
+        ]);
+    }
+
+    #[test]
+    fn an_explicit_restore_target_is_skipped_after_focus_leaves_the_scope() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show controls on either side of the scope"),
+            s("click:#Arg::ChildFocus", "Give restoration its own target before the scope"),
+            s("click:Last child", "Open with focus inside the scope"),
+            s("click:@Open scope", "First confirm the explicit target works").check(C::focused("@Last scope action")),
+            s("key:Escape", "Restore focus to the designated target").check(C::focused("@Before scope")),
+            s("click:@Open scope", "Reopen the scope").check(C::focused("@Last scope action")),
+            s("key:Tab", "Move focus outside while the scope remains open").check(C::focused("@After scope"))
+                .check(C::shows("First scope action")),
+            s("key:Escape", "Close the scope and preserve focus on the outside control")
+                .check(C::hides("First scope action")).check(C::focused("@After scope")),
+        ]);
+    }
+
+    #[test]
+    fn a_restore_callback_can_choose_a_target_the_default_or_no_focus() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:Return to the first control", "Choose a separate destination"),
+            s("click:@Open scope", "Open from the trigger"),
+            s("key:Escape", "Use the separate destination").check(C::focused("@Before scope"))
+                .check(C::text("#Ids::Count", "Restoration 1: keyboard, opener")),
+            s("click:Return the default target", "Return the supplied target explicitly"),
+            s("click:@Open scope", "Open the scope again"),
+            s("key:Escape", "The callback returns the trigger reference").check(C::focused("@Open scope")),
+            s("click:Let the scope choose", "Use the default restoration behavior"),
+            s("click:@Open scope", "Open the scope again"),
+            s("key:Escape", "The default behavior also reaches the trigger").check(C::focused("@Open scope")),
+            s("click:Leave focus unset", "Tell the callback to skip restoration"),
+            s("click:@Open scope", "Open the scope again"),
+            s("key:Escape", "The scope closes without restoring focus")
+                .check(C::no_focus()).check(C::text("#Ids::Count", "Restoration 4: keyboard, opener")),
+        ]);
+    }
+
+    #[test]
+    fn restoration_reports_the_current_interaction_and_default_target() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:Return the default target", "Have the callback return the default target"),
+            s("click:@Open scope", "Open the scope"),
+            s("key:Escape", "Close with the keyboard").check(C::text("#Ids::Count", "Restoration 1: keyboard, opener"))
+                .check(C::focused("@Open scope")),
+            s("click:@Open scope", "Reopen the scope"),
+            s("click:@First scope action", "Close with a pointer").check(C::text("#Ids::Count", "Restoration 2: pointer, opener"))
+                .check(C::focused("@Open scope")),
+            s("click:@Open scope", "Reopen the scope"),
+            s("a11y-activate:@First scope action", "Close through the accessibility action")
+                .check(C::text("#Ids::Count", "Restoration 3: virtual, opener")).check(C::focused("@Open scope")),
+        ]);
+    }
+
+    #[test]
+    fn restoration_reports_a_mounted_parent_scope_target_if_the_opener_is_removed() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the focus scope"),
+            s("click:#Arg::Contain", "Place the scope inside a second focus scope"),
+            s("click:Return the default target", "Have the callback use the supplied reference"),
+            s("click:@Open scope", "Open before removing the trigger"),
+            s("click:@Middle scope action", "Remove the original opener").check(C::hides("@Open scope")),
+            s("key:Escape", "The callback receives the first control in the parent scope")
+                .check(C::text("#Ids::Count", "Restoration 1: keyboard, first control")).check(C::focused("@Before scope")),
+        ]);
+    }
+
+    #[test]
+    fn restoration_can_select_a_destination_without_a_default_target() {
+        play(Story::Popover, vec![
+            s("click:#Arg::RestoringScope", "Show the scope example"),
+            s("click:Use the first control if the opener is gone", "Give the callback a fallback of its own"),
+            s("click:@Open scope", "Open before removing the trigger"),
+            s("click:@Middle scope action", "Remove the original opener").check(C::hides("@Open scope")),
+            s("key:Escape", "The callback receives no default and supplies its own reference")
+                .check(C::text("#Ids::Count", "Restoration 1: keyboard, no target")).check(C::focused("@Before scope")),
+        ]);
+    }
+
+    #[test]
+    fn an_anchored_overlay_uses_the_callback_destination() {
+        play(Story::Popover, vec![
+            s("click:Return to the first control", "Choose a destination outside the overlay"),
+            s("click:Filters", "Open the popover from its own trigger").check(C::focused("@Only unread")),
+            s("key:Escape", "Dismiss the popover and focus the chosen destination")
+                .check(C::no_aria("dialog \"Filters\"")).check(C::focused("@Before scope")),
         ]);
     }
 
@@ -733,6 +864,15 @@ mod sheet {
             s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::shows("Two items, ready to order.")).check(C::near("@Your cart", Side::Right)),
             s("key:Escape", "Escape closes the sheet and restores its trigger").check(C::hides("Two items, ready to order."))
                 .check(C::focused("@Show cart")),
+        ]);
+    }
+
+    #[test]
+    fn a_sheet_uses_the_callback_destination() {
+        play(Story::Sheet, vec![
+            s("click:#Arg::Action", "Have the sheet callback choose the other control"),
+            s("click:Show cart", "Open the sheet from its usual trigger").check(C::aria("dialog \"Your cart\"")),
+            s("key:Escape", "Close the sheet and focus the chosen destination").check(C::focused("@Before scope")),
         ]);
     }
 

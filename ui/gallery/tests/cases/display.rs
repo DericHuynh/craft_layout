@@ -557,6 +557,7 @@ mod toast {
     use super::*;
 
     const SECOND_TOAST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(2)";
+    const THIRD_TOAST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(3)";
     const CLOSE_FIRST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(1) / Part::Close";
     const CLOSE_SECOND: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(2) / Part::Close";
 
@@ -628,6 +629,38 @@ mod toast {
             s("click:@Dismiss archived notice", "Remove the replacement without moving the pointer into the toast region").check(C::shows(FIRST_TOAST)),
             s("wait:3000", "The original toast is still visible after its previous deadline").check(C::shows(FIRST_TOAST)),
             s("wait:3000", "The new timeout now expires").check(C::hides(FIRST_TOAST)),
+        ]);
+    }
+
+    #[test]
+    fn a_middle_toast_can_time_out_without_removing_either_neighbor() {
+        play(Story::Toast, vec![
+            s("click:#Arg::NewestFirst", "Show newer toasts first"),
+            s("click:@Show persistent notice", "Add a first toast with no timeout").check(C::shows(FIRST_TOAST)),
+            s("click:@Show archived notice", "Add a second toast with a timeout").check(C::shows(SECOND_TOAST)),
+            s("click:@Show persistent notice", "Add a third toast with no timeout")
+                .check(C::shows(FIRST_TOAST)).check(C::shows(SECOND_TOAST)).check(C::shows(THIRD_TOAST)),
+            s("wait:500", "All three remain before the second toast's deadline")
+                .check(C::shows(FIRST_TOAST)).check(C::shows(SECOND_TOAST)).check(C::shows(THIRD_TOAST)),
+            s("wait:6000", "Only the middle toast times out")
+                .check(C::shows(FIRST_TOAST)).check(C::hides(SECOND_TOAST)).check(C::shows(THIRD_TOAST)),
+            s("click:#Ids::Stage / Part::Toaster / ToastId::Auto(3) / Part::Close", "Close the newest toast and keep the oldest")
+                .check(C::shows(FIRST_TOAST)).check(C::hides(SECOND_TOAST)).check(C::hides(THIRD_TOAST)),
+        ]);
+    }
+
+    #[test]
+    fn removing_a_queued_toast_leaves_the_others_in_order() {
+        play(Story::Toast, vec![
+            s("click:#Arg::Multiple", "Show one toast at a time"),
+            s("click:#Arg::NewestFirst", "Show the newest toast ahead of the waiting ones"),
+            s("click:@Show persistent notice", "Add a first toast").check(C::shows(FIRST_TOAST)),
+            s("click:@Show archived notice", "Add a second toast").check(C::hides(FIRST_TOAST)).check(C::shows(SECOND_TOAST)),
+            s("click:@Show persistent notice", "Add a third toast")
+                .check(C::hides(FIRST_TOAST)).check(C::hides(SECOND_TOAST)).check(C::shows(THIRD_TOAST)),
+            s("click:@Dismiss archived notice", "Remove the second toast while it is queued").check(C::shows(THIRD_TOAST)),
+            s("click:#Ids::Stage / Part::Toaster / ToastId::Auto(3) / Part::Close", "Closing the newest reveals the first toast")
+                .check(C::shows(FIRST_TOAST)).check(C::hides(SECOND_TOAST)).check(C::hides(THIRD_TOAST)),
         ]);
     }
 
@@ -960,6 +993,53 @@ mod table {
                     .check(C::checked("Avocado row", false)).check(C::text("#Ids::Count", "2 checked")),
                 s("click:@Avocado row", "A plain click toggles only Avocado")
                     .check(C::checked("Avocado row", true)).check(C::text("#Ids::Count", "3 checked")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn merged_table_cells_expose_their_spans_and_logical_indices() {
+        play(Story::Table, vec![
+            s("click:Merged table cells", "Show rows with different cell spans")
+                .check(C::aria("rowheader \"Avocado\""))
+                .check(C::structure("Apple", "column 1"))
+                .check(C::structure("Apple bin", "column 2"))
+                .check(C::structure("Apple bin", "spans 2 columns"))
+                .check(C::hides("@Apple aisle"))
+                .check(C::structure("Apple cost", "column 4")),
+            see("Every unmerged cell retains its own place")
+                .check(C::structure("Apricot", "column 1"))
+                .check(C::structure("Apricot bin", "column 2"))
+                .check(C::structure("Apricot aisle", "column 3"))
+                .check(C::structure("Apricot cost", "column 4")),
+            see("Whole-row and partial-row spans preserve later column indices")
+                .check(C::structure("Avocado", "spans 4 columns"))
+                .check(C::hides("@Avocado bin")).check(C::hides("@Avocado aisle")).check(C::hides("@Avocado cost"))
+                .check(C::structure("Banana", "spans 3 columns"))
+                .check(C::hides("@Banana bin")).check(C::hides("@Banana aisle"))
+                .check(C::structure("Banana cost", "column 4")),
+        ]);
+    }
+
+    #[test]
+    fn table_navigation_keeps_the_logical_column_through_spanning_cells() {
+        play(Story::Table, [
+            enter_fruit_table("click:Merged table cells"),
+            vec![
+                s("key:Right", "Enter the first column of Apple").check(C::active("Apple")),
+                s("key:Right", "Enter Apple's cell across columns two and three").check(C::active("Apple bin")),
+                s("key:Down", "Continue down the second column").check(C::active("Apricot bin")),
+                s("key:Right", "Move across one column on the regular row").check(C::active("Apricot aisle")),
+                s("key:Up", "Column three also falls in Apple's merged cell").check(C::active("Apple bin")),
+                s("key:Down", "Coming back keeps the third logical column").check(C::active("Apricot aisle")),
+                s("key:Down", "Avocado has only a whole-row cell").check(C::active("Avocado")),
+                s("key:Down", "Banana's first cell also covers column three").check(C::active("Banana")),
+                s("key:Right", "Skip the full span and move to the fourth column").check(C::active("Banana cost")),
+                s("key:Up", "Column four passes through the full span").check(C::active("Avocado")),
+                s("key:Up", "Recover the fourth column in the regular row").check(C::active("Apricot cost")),
+                s("key:Up", "Keep the fourth column next to a span").check(C::active("Apple cost")),
+                s("key:Left", "Move over the merged columns in a single step").check(C::active("Apple bin")),
+                s("key:Left", "Skip to the cell before the merged columns").check(C::active("Apple")),
             ],
         ].concat());
     }

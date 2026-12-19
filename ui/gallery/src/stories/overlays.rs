@@ -34,14 +34,16 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (restore, missing) = (cx.input(false), cx.input(false));
     let (actions, removed, opener_removed) = (cx.input(false), cx.input(false), cx.input(false));
     let (tab_keys, nested, radio) = (cx.input(false), cx.input(false), cx.input(0u8));
+    let (auto_focus, additions, added) = (cx.input(false), cx.input(false), cx.input(false));
     let note = cx.input(String::from("A note"));
     let plan = cx.input(Some(1u8));
     let (channel, unselected_plan) = (cx.input(None::<u8>), cx.input(None::<u8>));
     let target = cx.node_ref();
     let opener = cx.node_ref();
+    let restore_with = cx.input(false);
     let canvas = rx::column().gap_3().items_start()
         .child(rx::show(move |cx| !cx[opener_removed]).then(move |_| Button::new(M::EditProfile).outline().id(Ids::Subject).node_ref(opener).on_click(move |cx| { cx[removed] = false; cx[open] = true; }).into()))
-        .child(dynamic(move |cx| (cx[centered], cx[restore], cx[tab_keys], cx[nested], cx[radio]), move |_, (centered, restore, tab_keys, nested, radio)| {
+        .child(dynamic(move |cx| (cx[centered], cx[restore], cx[tab_keys], cx[nested], cx[radio], cx[auto_focus], cx[additions], cx[restore_with]), move |cx, (centered, restore, tab_keys, nested, radio, auto_focus, additions, restore_with)| {
             let d = Dialog::new(open).title(M::ProfileTitle)
                 .content(move |cx| {
                     let mut body = rx::column().gap_2().child(TextInput::new(name).label(M::DisplayName))
@@ -54,11 +56,16 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                                 }))
                                 .child(Button::new(M::RemoveOpener).on_click(move |cx| cx[opener_removed] = true)).into()
                         }));
-                    if tab_keys {
+                    if tab_keys || auto_focus {
+                        let notes = TextInput::new(note).label(M::ProfileNote).select_all_on_tab();
                         body = body.child(Button::new(M::DisabledControl).disabled(|_| true))
                             .child(rx::button().tab_stop(|_| false).child(rx::label(M::ProgrammaticFocusOnly)))
                             .child(rx::button().hidden().child(rx::label(M::HiddenControl)))
-                            .child(TextInput::new(note).label(M::ProfileNote).select_all_on_tab());
+                            .child(if auto_focus { notes.auto_focus() } else { notes });
+                    }
+                    if additions {
+                        body = body.child(Button::new(M::AddDialogContent).outline().on_click(move |cx| cx[added] = true))
+                            .child(rx::show(move |cx| cx[added]).then(|_| Button::new(M::AddedInsideDialog).into()));
                     }
                     if matches!(radio, 1 | 2) {
                         let plans = RadioGroup::new(plan).id(Ids::Group).option(0, M::Free)
@@ -95,15 +102,21 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     .child(Button::new(M::CancelIt).ghost().on_click(move |cx| cx[open] = false))
                     .child(Button::new(M::SaveIt).primary().on_click(move |cx| { cx[saved] = Some(cx[name].clone()); cx[open] = false; })));
             let d = if restore { d.restore_focus_to(target) } else { d };
+            let d = if restore_with {
+                let next = cx[target];
+                d.restore_focus_with(move |_| next.map_or(craft_ui::focus::Restore::Default, craft_ui::focus::Restore::Target))
+            } else { d };
             if centered { d.centered().into() } else { d.into() }
         }))
         .child(rx::show(move |cx| cx[restore] && !cx[missing]).then(move |_| Button::new(M::NextPerson).id(Ids::Beside).node_ref(target).into()))
+        .child(rx::show(move |cx| cx[additions] && cx[added]).then(|_| Button::new(M::AddedOutsideDialog).into()))
         .child(said(move |cx| match &cx[saved] { Some(n) => M::SavedName(n.clone()), None => M::NothingChosen }))
         .into();
     let code = cx.derive(move |cx| format!("Dialog::new(open).title(\"Profile\"){}\n    .content(|_| TextInput::new(name).label(\"Display name\").into())\n    .footer(|_| row()\n        .child(Button::new(\"Cancel\").ghost())\n        .child(Button::new(\"Save\").primary()).into())", if cx[centered] { ".centered()" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions),
         bool_arg(tab_keys, Arg::TabKeys), bool_arg(nested, Arg::Nested),
+        bool_arg(auto_focus, Arg::AutoFocus), bool_arg(additions, Arg::Removable), bool_arg(restore_with, Arg::Action),
         choice(radio, Arg::Choose, &[M::ModeNone, M::DialogRadioForm, M::DialogRadioStandalone, M::DialogRadioUnselected]),
     ] }
 }
@@ -152,12 +165,18 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let unread = cx.input(false);
     let (named, dismiss) = (cx.input(false), cx.input(0u8));
     let (scope, scope_open, scope_focus, between) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
+    let explicit = cx.input(false);
+    let before = cx.node_ref();
+    let (scope_opener, opener_removed, restore_with, parent_scope) = (cx.node_ref(), cx.input(false), cx.input(0u8), cx.input(false));
+    let popover_destination = cx.node_ref();
+    let restore_report = rx::HostCell::new(None);
+    let report = restore_report.clone();
     // Lines under the trigger and beside it, to scroll.
     let filters = rx::column().gap_3().items_start()
         .child(rx::row().gap_4().items_start()
             // The trigger in a scroll area of its own: scrolling it closes the popover.
             .child(rx::column().id(Ids::Scroller).h(px(140.0)).w(px(180.0)).scroll_y().gap_2().p_1()
-                .child(dynamic(move |cx| (cx[named], cx[dismiss]), move |_, (named, dismiss)| {
+                .child(dynamic(move |cx| (cx[named], cx[dismiss], cx[restore_with]), move |cx, (named, dismiss, restore_with)| {
                     let mut p = Popover::new().dialog().trigger(Button::new(M::Filters).outline().icon(IconName::Filter).id(Ids::Subject))
                         .content_element(move |_| rx::column().p_3().gap_2()
                             .child(rx::div().id(Ids::Heading).text_sm().font_semibold().child(rx::label(M::FilterBy)))
@@ -165,20 +184,52 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                             // Its own scrolling list: scrolling it keeps it open.
                             .child(rx::column().id(Ids::Inner).h(px(60.0)).scroll_y().gap_1().child(lines(M::LabelN))));
                     if named { p = p.label(M::FilterOptions); }
+                    if restore_with == 1 {
+                        let destination = cx[popover_destination];
+                        p = p.restore_focus_with(move |_| destination.map_or(craft_ui::focus::Restore::Default, craft_ui::focus::Restore::Target));
+                    }
                     p = match dismiss { 1 => p.dismiss_label(M::CloseFilters), 2 => p.dismiss_labelled_by(Ids::Heading), _ => p };
                     p.into()
                 }))
                 .child(lines(M::FolderN)))
             // A scroll area beside it: scrolling it keeps the popover open.
             .child(rx::column().id(Ids::Beside).h(px(140.0)).w(px(160.0)).scroll_y().p_1().child(lines(M::ActivityN))))
+        .child(Button::new(M::ScopeBefore).outline().node_ref(popover_destination))
         .child(said(move |cx| if cx[unread] { M::On } else { M::Off }));
-    let scope_demo = dynamic(move |cx| (cx[scope_focus], cx[between]), move |_, (focus, between)| {
-        let panel = rx::show(move |cx| cx[scope_open]).then(move |_| {
+    let scope_demo = dynamic(move |cx| (cx[scope_focus], cx[between], cx[explicit], cx[restore_with], cx[parent_scope]), move |_, (focus, between, explicit, restore_with, parent_scope)| {
+        let report = report.clone();
+        let panel = rx::show(move |cx| cx[scope_open]).then(move |rx::Row { cx, .. }| {
             let mut root = rx::column().items_start().gap_2().p_2();
-            root = if focus == 0 { root.focus_scope() } else { root.restoring_focus_scope() };
+            root = if matches!(focus, 0 | 4) { root.focus_scope() } else { root.restoring_focus_scope() };
+            if explicit { root = root.restore_focus_to(before); }
+            if restore_with != 0 {
+                use craft_ui::focus::{Modality, Restore, RestoreContext};
+                let (before, opener) = (cx[before], cx[scope_opener]);
+                let report = report.clone();
+                root = root.restore_focus_with(move |details: RestoreContext| {
+                    let modality = match details.modality { Modality::Keyboard => "keyboard", Modality::Pointer => "pointer", Modality::Virtual => "virtual" };
+                    let target = match details.default_target {
+                        None => "no target",
+                        Some(target) if Some(target) == opener => "opener",
+                        Some(target) if Some(target) == before => "first control",
+                        Some(_) => "another control",
+                    };
+                    let calls = report.peek().map_or(0, |(n, _, _)| n) + 1;
+                    report.set(Some((calls, modality, target)));
+                    match restore_with {
+                        1 => before.map_or(Restore::Default, Restore::Target),
+                        2 => details.default_target.map_or(Restore::Default, Restore::Target),
+                        3 => Restore::Default,
+                        4 => Restore::Skip,
+                        _ => details.default_target.or(before).map_or(Restore::Default, Restore::Target),
+                    }
+                });
+            }
             for (index, label) in [M::ScopeFirst, M::ScopeMiddle, M::ScopeLast].into_iter().enumerate() {
                 let mut button = Button::new(label).outline();
-                if (focus, index) == (1, 0) || (focus, index) == (2, 2) { button = button.auto_focus(); }
+                if matches!((focus, index), (1, 0) | (2 | 4, 2)) { button = button.auto_focus(); }
+                if restore_with != 0 && index == 0 { button = button.on_click(move |cx| cx[scope_open] = false); }
+                if restore_with != 0 && index == 1 { button = button.on_click(move |cx| cx[opener_removed] = true); }
                 root = root.child(button);
             }
             root.into()
@@ -188,20 +239,28 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 cx[scope_open] = false;
                 event.stop_propagation();
             }
-        }).child(Button::new(M::ScopeBefore).outline())
-            .child(Button::new(M::ScopeTrigger).on_click(move |cx| { cx[scope_open] = !cx[scope_open]; }));
+        }).child(Button::new(M::ScopeBefore).outline().node_ref(before))
+            .child(rx::show(move |cx| !cx[opener_removed]).then(move |_| {
+                Button::new(M::ScopeTrigger).node_ref(scope_opener).on_click(move |cx| { cx[scope_open] = !cx[scope_open]; }).into()
+            }));
         let after = Button::new(M::ScopeAfter).outline().on_click(move |cx| cx[scope_open] = false);
         root = if between { root.child(panel).child(after) } else { root.child(after).child(panel) };
+        if parent_scope { root = root.restoring_focus_scope(); }
         root.into()
     });
     let canvas = rx::column().child(filters.style_with(move |cx, s| if cx[scope] { s.hidden() } else { s }))
-        .child(rx::div().style_with(move |cx, s| if cx[scope] { s } else { s.hidden() }).child(scope_demo)).into();
+        .child(rx::div().style_with(move |cx, s| if cx[scope] { s } else { s.hidden() }).child(scope_demo)
+            .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match restore_report.get(cx) {
+                Some((calls, modality, target)) => M::ScopeRestoreReport(calls, modality.into(), target.into()),
+                None => M::NothingChosen,
+            })))).into();
     let code = cx.derive(move |cx| {
         if cx[scope] {
             return match cx[scope_focus] {
                 0 => "column().focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
                 1 => "column().restoring_focus_scope()\n    .child(first.auto_focus())\n    .child(middle)\n    .child(last)",
                 2 => "column().restoring_focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last.auto_focus())",
+                4 => "column().focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last.auto_focus())",
                 _ => "column().restoring_focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
             }.into();
         }
@@ -211,8 +270,12 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(named, Arg::Label), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading]),
-        bool_arg(scope, Arg::RestoringScope), choice(scope_focus, Arg::AutoFocus, &[M::ScopeDefaultFocus, M::ScopeFocusFirst, M::ScopeFocusLast, M::ScopeFocusOutside]),
-        bool_arg(between, Arg::ScopeBetween),
+        bool_arg(scope, Arg::RestoringScope), choice(scope_focus, Arg::AutoFocus, &[M::ScopeDefaultFocus, M::ScopeFocusFirst, M::ScopeFocusLast, M::ScopeFocusOutside, M::ScopeEnterWithFocusedChild]),
+        bool_arg(between, Arg::ScopeBetween), bool_arg(explicit, Arg::ChildFocus),
+        bool_arg(parent_scope, Arg::Contain), choice(restore_with, Arg::Action, &[
+            M::ScopeRestoreNormal, M::ScopeRestoreFirst, M::ScopeRestoreDefault, M::ScopeRestoreAutomatic,
+            M::ScopeRestoreSkip, M::ScopeRestoreFallback,
+        ]),
     ] }
 }
 
@@ -279,17 +342,27 @@ fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let open = cx.input(false);
     let edge = cx.input(1u8);
     let dismissible = cx.input(true);
+    let restore_with = cx.input(false);
+    let destination = cx.node_ref();
     let canvas = rx::column().gap_3().items_start()
         .child(Button::new(M::ShowCart).outline().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(dynamic(move |cx| cx[edge], move |_, edge| Sheet::new(open).edge([Edge::Left, Edge::Right, Edge::Bottom][edge as usize]).size(px(280.0)).title(M::YourCart)
-            .on_close_request(move |cx, reason| cx[dismissible] || reason != craft_ui::components::CloseReason::Backdrop)
-            .content_element(|_| rx::div().text_sm().child(rx::label(M::TwoItems))).into()))
+        .child(Button::new(M::ScopeBefore).outline().node_ref(destination))
+        .child(dynamic(move |cx| (cx[edge], cx[restore_with]), move |cx, (edge, restore_with)| {
+            let mut sheet = Sheet::new(open).edge([Edge::Left, Edge::Right, Edge::Bottom][edge as usize]).size(px(280.0)).title(M::YourCart)
+                .on_close_request(move |cx, reason| cx[dismissible] || reason != craft_ui::components::CloseReason::Backdrop)
+                .content_element(|_| rx::div().text_sm().child(rx::label(M::TwoItems)));
+            if restore_with {
+                let destination = cx[destination];
+                sheet = sheet.restore_focus_with(move |_| destination.map_or(craft_ui::focus::Restore::Default, craft_ui::focus::Restore::Target));
+            }
+            sheet.into()
+        }))
         .into();
     let code = cx.derive(move |cx| {
         let backdrop = if cx[dismissible] { "" } else { "\n    .on_close_request(|_, reason| reason != CloseReason::Backdrop)" };
         format!("Sheet::new(open).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\"){backdrop}\n    .content(|_| items())", ["Left", "Right", "Bottom"][cx[edge] as usize])
     });
-    Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge]), bool_arg(dismissible, Arg::Dismissible)] }
+    Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge]), bool_arg(dismissible, Arg::Dismissible), bool_arg(restore_with, Arg::Action)] }
 }
 
 pub(super) const CONTEXT_MENU: Spec = Spec {

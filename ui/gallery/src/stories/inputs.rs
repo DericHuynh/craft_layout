@@ -231,6 +231,7 @@ enum ComboboxSample {
     #[text("Preselected choices")] Preselected,
     #[text("Controlled choices")] Controlled,
     #[text("Required multiple choices")] RequiredMultiple,
+    #[text("Visible label")] Labelled,
     #[text("Choose a language")] ChooseLanguage,
     #[text("Load a language")] LoadLanguage,
     #[text("Loaded: {0}")] Loaded(usize),
@@ -252,7 +253,7 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let sample = cx.input(0u8);
     use ComboboxSample as S;
     let examples = [S::Languages, S::Groups, S::Dialog, S::Form, S::Scrolling, S::Windowed, S::Pending, S::Replacing, S::Actions,
-        S::Multiple, S::Preselected, S::Controlled, S::RequiredMultiple];
+        S::Multiple, S::Preselected, S::Controlled, S::RequiredMultiple, S::Labelled];
     let mut tabs = TabBar::new(sample).pill().wrap().id(Arg::Sample);
     for (index, label) in examples.into_iter().enumerate() { tabs = tabs.tab(index as u8, label); }
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
@@ -292,6 +293,7 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             9 | 10 => "Combobox::new(animals).items(ANIMALS).keep_unmatched_text()",
             11 => "Combobox::new(Binding::split(read_animals, request_animals)).items(ANIMALS)",
             12 => "Form::new().child(Combobox::new(animals).items(ANIMALS).required())",
+            13 => "Combobox::new(language).items(LANGUAGES).caption(\"Language\")",
             _ => "",
         };
         if !example.is_empty() { return String::from(example); }
@@ -305,6 +307,11 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
 fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     use ComboboxSample as S;
+    if sample == 13 {
+        let language = cx.input(None::<&'static str>);
+        return Combobox::labeled(language, |_, language| Text::untranslated(*language))
+            .items(LANGUAGES).caption(M::Language).w_full().into();
+    }
     if sample >= 9 { return combobox_multiple(cx, sample); }
     if sample == 5 {
         let choice = cx.input(None::<usize>);
@@ -725,16 +732,37 @@ fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let cleared = cx.input(0usize);
     let searched = cx.input(String::new());
     let read_only = cx.input(false);
+    let required = cx.input(false);
+    let submitted = cx.input(0u64);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(TextInput::new(query).search().label(M::FindContact).placeholder(M::NameOrEmail).id(Ids::Subject)
-            .on_clear(move |cx| cx[cleared] += 1)
-            .on_submit(move |cx| { let q = cx[query].clone(); cx[searched] = q; })
-            .read_only_with(move |cx| cx[read_only]))
+        .child(dynamic(move |cx| cx[required], move |_, required| {
+            let input = TextInput::new(query).search().label(M::FindContact).id(Ids::Subject)
+                .on_clear(move |cx| cx[cleared] += 1).read_only_with(move |cx| cx[read_only]);
+            if required {
+                Form::new().child(input.required())
+                    .child(Button::new(M::SubmitForm).submit())
+                    .child(rx::div().id(Ids::Group).child(rx::text(move |cx| M::Submitted(cx[submitted]))))
+                    .on_submit(move |cx| cx[submitted] += 1)
+                    .into()
+            } else {
+                input.placeholder(M::NameOrEmail)
+                    .on_submit(move |cx| { let q = cx[query].clone(); cx[searched] = q; })
+                    .into()
+            }
+        }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::ClearedTimes(cx[cleared]))))
         .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::SearchedFor(cx[searched].clone()))))
         .into();
-    let code = cx.derive(move |cx| format!("let query = cx.input(String::new());\nTextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| …)\n    .on_submit(|cx| search(cx)){}", if cx[read_only] { "\n    .read_only()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(read_only, Arg::ReadOnly)] }
+    let code = cx.derive(move |cx| {
+        let input = format!("TextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| …){}", if cx[read_only] { "\n    .read_only()" } else { "" });
+        let input = if cx[required] {
+            format!("Form::new().child({input}.required())\n    .child(Button::new(\"Submit\").submit())")
+        } else {
+            format!("{input}\n    .on_submit(|cx| search(cx))")
+        };
+        format!("let query = cx.input(String::new());\n{input}")
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(read_only, Arg::ReadOnly), bool_arg(required, Arg::Required)] }
 }
 
 pub(super) const SELECT: Spec = Spec {
@@ -747,9 +775,10 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let several = cx.input(alloc::vec::Vec::<String>::new());
     let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
+    let (required, submitted) = (cx.input(false), cx.input(0u64));
+    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus], cx[required]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(dynamic(args, move |cx, (search, clear, off, many, empty, allow, closing, auto)| {
+        .child(dynamic(args, move |cx, (search, clear, off, many, empty, allow, closing, auto, required)| {
             let trigger = cx.node_ref();
             let items: alloc::vec::Vec<String> = if empty { alloc::vec![] } else { LANGUAGES.map(String::from).to_vec() };
             let label = rx::div().id(Ids::Control).child(Label::new(M::Language).for_control(trigger));
@@ -759,10 +788,24 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 let s = if allow { s.allows_empty() } else { s };
                 let s = match closing { 1 => s.close_on_select(false), 2 => s.close_on_select(true), _ => s };
                 let s = if auto { s.auto_focus() } else { s };
+                let s = if required { s.required() } else { s };
                 if off { s.disabled(|_| true).into_view() } else { s.into_view() }
             }}; }
             let select = if many { dress!(Select::labeled(several, |_, s: &String| Text::data(s.clone()))) } else { dress!(Select::labeled(chosen, |_, s: &String| Text::data(s.clone()))) };
-            rx::div().flex_col().gap_1p5().child(label).child(select).into()
+            let field = rx::div().flex_col().gap_1p5().child(label).child(select);
+            if required {
+                Form::new().child(field)
+                    .child(rx::row().gap_2().child(Button::new(M::SubmitForm).submit())
+                        .child(Button::new(craft_ui::strings::KitMessage::Clear).outline().on_click(move |cx| {
+                            cx[chosen] = None;
+                            cx[several].clear();
+                        })))
+                    .child(rx::div().id(Ids::Count).child(rx::text(move |cx| M::Submitted(cx[submitted]))))
+                    .on_submit(move |cx| cx[submitted] += 1)
+                    .into()
+            } else {
+                field.into()
+            }
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| if cx[many] {
@@ -781,11 +824,12 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         s += ["", "\n    .close_on_select(false)", "\n    .close_on_select(true)"][cx[closing] as usize];
         if cx[auto_focus] { s += "\n    .auto_focus()"; }
         if cx[disabled] { s += "\n    .disabled(|_| true)"; }
+        if cx[required] { s += "\n    .required()"; }
         s
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany),
-        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus),
+        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus), bool_arg(required, Arg::Required),
     ] }
 }
 
@@ -839,22 +883,29 @@ pub(super) const TIME_FIELD: Spec = Spec {
 fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let time = cx.input(None::<Time>);
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
+    let locale = cx.input(0u8);
     let (readonly, disabled, invalid, required) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let languages = ["en-US", "fr-FR", "de-DE", "ar-EG", "zh-TW", "ja-JP", "ko-KR"];
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required]), move |_, (precision, cycle, required)| {
-            let t = TimeField::new(time).precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
-                .hour_cycle([HourCycle::H12, HourCycle::H24][cycle as usize]).label(M::StartTime).id(Ids::Subject)
-                .read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
-                .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
-            if required { t.required().into() } else { t.into() }
+        .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required], cx[locale]), move |_, (precision, cycle, required, locale)| {
+            let region = craft_ui::intl::Language::parse(languages[usize::from(locale)]).expect("the story supplies valid regions");
+            craft_ui::env::provide(craft_ui::env::Region, region, move |_| {
+                let t = TimeField::new(time).precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
+                    .hour_cycle([HourCycle::H12, HourCycle::H24][cycle as usize]).label(M::StartTime).id(Ids::Subject)
+                    .read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
+                    .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
+                if required { t.required() } else { t }
+            })
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[time] {
             Some(t) => M::Chosen(format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)),
             None => M::NothingChosen,
         })))
+        .child(Button::new(M::SetMidnight).outline().on_click(move |cx| cx[time] = Time::new(0, 0)))
         .into();
     let code = cx.derive(move |cx| format!("TimeField::new(start)\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]));
-    Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid), bool_arg(required, Arg::Required)] }
+    Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid), bool_arg(required, Arg::Required),
+        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean])] }
 }
 
 pub(super) const DATE_FIELD: Spec = Spec {
@@ -931,17 +982,19 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     const RED: Hsla = Hsla { h: 0.0, s: 1.0, l: 0.5, a: 1.0 };
     let color = cx.input(Some(craft_ui::style::rgb(0xff0000)));
     let hue = cx.input(RED);
+    let axes = cx.input(RED);
     let hex_field = cx.input(None::<Hsla>);
     let hue_field = cx.input(Some(Hsla::from(craft_ui::style::rgb(0xaabbcc))));
     let changes = cx.input(0u64);
     let submitted = cx.input(0u64);
+    let vertical = cx.input(false);
     let (kind, disabled, required, read_only, invalid) = (cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (named, custom, labelled_by, preselected, german) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(0u8));
-    let canvas = dynamic(move |cx| (cx[kind], cx[required], cx[named], cx[custom], cx[labelled_by], cx[preselected], cx[german]),
-        move |cx, (kind, required, named, custom, labelled_by, preselected, german)| {
+    let canvas = dynamic(move |cx| (cx[kind], cx[required], cx[named], cx[custom], cx[labelled_by], cx[preselected], cx[german], cx[vertical]),
+        move |cx, (kind, required, named, custom, labelled_by, preselected, german, vertical)| {
         if kind == 0 {
             return rx::column().gap_3().items_start()
-                .child(ColorPicker::new(color).id(Ids::Subject))
+                .child(ColorPicker::new(color).id(Ids::Subject).disabled(move |cx| cx[disabled]))
                 .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[color] {
                     Some(c) => M::Chosen(hex_code(c)),
                     None => M::NothingChosen,
@@ -951,9 +1004,16 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let mut swatch = ColorSwatch::new(craft_ui::style::rgb(0xff0000)).id(Ids::Subject);
             if named { swatch = swatch.label(M::SwatchBackground); }
             if custom { swatch = swatch.color_name(M::SwatchFireTruckRed); }
-            return if german == 1 {
+            let mut root = rx::column().gap_2().items_start();
+            if labelled_by {
+                let heading = cx.node_ref();
+                root = root.child(rx::div().role(craft_ui::a11y::Role::Text).node_ref(heading).child(rx::label(M::SwatchBackground)));
+                swatch = swatch.labelled_by_ref(heading);
+            }
+            let swatch = if german == 1 {
                 craft_ui::env::refine(craft_ui::env::messages(), ColorNamesGerman, move |_| swatch)
             } else { swatch.into() };
+            return root.child(swatch).into();
         }
         if kind == 5 {
             let colors = [0xff0000, 0x00ff00, 0x00ffff, 0x0000ff].map(craft_ui::style::rgb);
@@ -968,6 +1028,27 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             }
             return root.child(picker)
                 .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| cx[selected].map_or(M::NothingChosen, |color| M::Chosen(hex_code(color))))))
+                .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::ColorChangeCount(cx[changes])))).into();
+        }
+        if kind == 6 || kind == 7 {
+            let control: rx::View<'_> = if kind == 6 {
+                rx::div().size_32()
+                    .child(ColorArea::new(axes, ColorChannel::Red, ColorChannel::Green).id(Ids::Subject)
+                        .disabled(move |cx| cx[disabled]).on_change(move |cx, _| cx[changes] += 1))
+                    .child(rx::div().id(Ids::Beside).size_1().pointer_events_none()
+                        .place(rx::At::overlay(|at| at.left(relative(0.5)).top(relative(0.5)).translate_center_x().translate_center_y())))
+                    .into()
+            } else {
+                let orientation = if vertical { craft_ui::a11y::Orientation::Vertical } else { craft_ui::a11y::Orientation::Horizontal };
+                ColorSlider::new(axes, ColorChannel::Red).orientation(orientation).id(Ids::Subject)
+                    .disabled(move |cx| cx[disabled]).on_change(move |cx, _| cx[changes] += 1)
+                    .w(px(128.0)).into()
+            };
+            return rx::column().gap_3().items_start()
+                .child(Button::new(M::ResetColor).outline().on_click(move |cx| { cx[axes] = RED; cx[changes] = 0; }))
+                .child(control)
+                .child(Button::new(M::SetSampleColor).outline().on_click(move |cx| cx[axes] = Hsla::from(craft_ui::style::rgb(0x0000ff))))
+                .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::Chosen(hex_code(cx[axes].into())))))
                 .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::ColorChangeCount(cx[changes])))).into();
         }
         if kind >= 2 {
@@ -1004,10 +1085,13 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| match cx[kind] {
         0 => String::from("let color = cx.input(Some(rgb(0xff0000)));\nColorPicker::new(color)\n    .on_change(|cx, color| preview(cx, color))"),
         1 => format!("ColorWheel::new(hue){}\n    .on_change(|cx, color| preview(cx, color))", if cx[disabled] { "\n    .disabled(|_| true)" } else { "" }),
-        4 => format!("ColorSwatch::new(rgb(0xff0000)){}{}", if cx[named] { "\n    .label(\"Background\")" } else { "" },
-            if cx[custom] { "\n    .color_name(\"Fire truck red\")" } else { "" }),
+        4 => format!("ColorSwatch::new(rgb(0xff0000)){}{}{}", if cx[named] { "\n    .label(\"Background\")" } else { "" },
+            if cx[custom] { "\n    .color_name(\"Fire truck red\")" } else { "" },
+            if cx[labelled_by] { "\n    .labelled_by_ref(heading)" } else { "" }),
         5 => format!("ColorSwatchPicker::new(selected, colors){}{}", if cx[named] { "\n    .label(\"Available colors\")" } else { "" },
             if cx[labelled_by] { "\n    .labelled_by_ref(heading)" } else { "" }),
+        6 => String::from("ColorArea::new(color, ColorChannel::Red, ColorChannel::Green)"),
+        7 => format!("ColorSlider::new(color, ColorChannel::Red){}", if cx[vertical] { "\n    .orientation(Orientation::Vertical)" } else { "" }),
         kind => {
             let mut code = String::from("ColorField::new(color)");
             if kind == 3 { code += "\n    .channel(ColorChannel::Hue)"; }
@@ -1019,10 +1103,10 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }
     });
     Parts { canvas, code, controls: alloc::vec![
-        choice(kind, Arg::Kind, &[M::ColorPickerExample, M::ColorWheelExample, M::ColorFieldExample, M::ColorChannelExample, M::ColorSwatchExample, M::ColorSwatchPickerExample]),
+        choice(kind, Arg::Kind, &[M::ColorPickerExample, M::ColorWheelExample, M::ColorFieldExample, M::ColorChannelExample, M::ColorSwatchExample, M::ColorSwatchPickerExample, M::ColorAreaExample, M::ColorSliderExample]),
         bool_arg(disabled, Arg::Disabled), bool_arg(required, Arg::Required), bool_arg(read_only, Arg::ReadOnly), bool_arg(invalid, Arg::Invalid),
         bool_arg(named, Arg::Label), bool_arg(custom, Arg::Name), bool_arg(labelled_by, Arg::LabelledBy), bool_arg(preselected, Arg::Preselected),
-        choice(german, Arg::Language, &[M::DateEnglish, M::DateGerman]),
+        choice(german, Arg::Language, &[M::DateEnglish, M::DateGerman]), bool_arg(vertical, Arg::Vertical),
     ] }
 }
 
@@ -1100,10 +1184,14 @@ pub enum ListboxMsg {
     #[text("On pointer up")] PointerUp,
     #[text("Search with independent option focus")] SearchRoving,
     #[text("Search without automatic highlighting")] SearchNoHighlight,
+    #[text("Search using external results")] SearchRemote,
     #[text("Mammals")] Mammals,
     #[text("Other animals")] Others,
     #[text("Open animal chooser")] OpenChooser,
     #[text("Choose an animal")] Chooser,
+    #[text("Move focus on selection")] MoveFocusOnSelection,
+    #[text("Selection trigger")] SelectionTrigger,
+    #[text("Trigger presses: {0}")] TriggerPresses(usize),
 }
 
 /// The listbox's animals, by key; a long list numbers the rest.
@@ -1154,14 +1242,17 @@ fn listbox_drop_targets<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     let source = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::FavoriteAnimal).items([0]).mode(craft_ui::rx::collection::Mode::None)
         .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true));
     let mut target = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::MoreAnimals).id(Ids::Subject);
-    if sample != 5 { target = target.items(1..if sample == 9 { 201 } else { 7 }); }
+    if sample != 5 { target = target.items(1..if sample == 9 { 201 } else if sample >= 10 { 4 } else { 7 }); }
+    if sample >= 10 {
+        target = target.mode(craft_ui::rx::collection::Mode::Multiple);
+    }
     if (6..=8).contains(&sample) { target = target.page_size(2); }
     if matches!(sample, 4 | 5 | 6) {
         target = target.on_root_drop(move |cx, _| cx[drops] += 1);
     }
-    if matches!(sample, 6 | 9) { target = target.on_insert(move |cx, _| cx[drops] += 1); }
+    if matches!(sample, 6 | 9 | 10) { target = target.on_insert(move |cx, _| cx[drops] += 1); }
     if sample == 9 { target = target.virtualized(32.0).h(px(200.0)); }
-    if matches!(sample, 3 | 7 | 8) {
+    if matches!(sample, 3 | 7 | 8 | 11) {
         target = target.drag_and_drop(rx::drag::DragAndDrop::new()
             .item_droppable(move |_, &key| match sample {
                 7 => key != 2 && key != 5,
@@ -1192,10 +1283,22 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (named, auto_focus, timing) = (cx.input(false), cx.input(false), cx.input(0u8));
     let (all, grouped) = (cx.input(false), cx.input(false));
     let (dialog, links) = (cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]), (cx[named], cx[auto_focus], cx[timing], cx[all], cx[grouped], cx[dialog], cx[links]));
+    let (separator, focus_on_select) = (cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]), (cx[named], cx[auto_focus], cx[timing], cx[all], cx[grouped], cx[dialog], cx[links], cx[separator], cx[focus_on_select]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links))| {
+        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links, separator, focus_on_select))| {
             if drag >= 3 { return listbox_drop_targets(cx, drag); }
+            if focus_on_select {
+                let trigger = cx.node_ref();
+                let presses = cx.input(0usize);
+                let picked = cx.input(None::<u16>).into_binding().on_change(move |cx, _| {
+                    if let Some(el) = cx[trigger] { el.focus(); }
+                });
+                return rx::column()
+                    .child(rx::button().node_ref(trigger).child(rx::label(L::SelectionTrigger)).on(rx::Click, move |cx, _| cx[presses] += 1))
+                    .child(Listbox::labeled(|_, i: &u16| animal(*i)).label(L::FavoriteAnimal).items(0..3).selection(picked).mac_keys(true))
+                    .child(rx::div().id(Ids::Count).child(rx::text(move |cx| L::TriggerPresses(cx[presses])))).into();
+            }
             if dialog {
                 let show = cx.input(false);
                 let chooser = Dialog::new(show).title(L::Chooser).not_closable().keyboard(true).content_element(move |cx| {
@@ -1220,9 +1323,13 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let others = cx.input(alloc::vec![3u16, 4]);
             let mut list = Listbox::labeled(|_, i: &u16| animal(*i)).label(L::FavoriteAnimal)
                 .sections(move |cx| {
-                    if !grouped { return alloc::vec![ListSection::new(cx[order].clone())]; }
+                    if !grouped && !separator { return alloc::vec![ListSection::new(cx[order].clone())]; }
                     let (mammals, others): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) = cx[order].iter().copied().partition(|i| *i < 4);
-                    alloc::vec![ListSection::titled(L::Mammals, mammals), ListSection::titled(L::Others, others)]
+                    if grouped {
+                        alloc::vec![ListSection::titled(L::Mammals, mammals), ListSection::titled(L::Others, others)]
+                    } else {
+                        alloc::vec![ListSection::new(mammals), ListSection::new(others)]
+                    }
                 })
                 .selection(picked)
                 .mode([Mode::None, Mode::Single, Mode::Multiple][mode as usize])
@@ -1231,6 +1338,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .id(Ids::Subject);
             if named { list = list.option_label(|_, i| L::AnimalOption(Text::from(animal(*i)).words()).into()); }
             if links { list = list.option_href(animal_url); }
+            if separator { list = list.separate_sections(); }
             if auto_focus { list = list.focus(craft_ui::rx::components::Focus::Virtual).auto_focus(AutoFocus::Selected); }
             if timing != 0 { list = list.select_on_press_up(timing == 2); }
             if replace { list = list.behavior(Behavior::Replace); }
@@ -1247,6 +1355,14 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 list = list.search(query).autocomplete().placeholder(L::FindAnimal);
                 if search == 3 { list = list.focus(craft_ui::rx::components::Focus::Roving); }
                 if search == 4 { list = list.highlight_first_match(false); }
+                if search == 5 {
+                    let source = cx.resource(move |cx| cx[query].clone(), |query| async move {
+                        craft_ui::tasks::sleep(120.0).await;
+                        if query.is_empty() { alloc::vec![0, 1, 2, 3, 4] } else { alloc::vec![2, 4] }
+                    });
+                    list = list.sections(move |cx| alloc::vec![ListSection::new(cx[source.value].clone().unwrap_or_default())])
+                        .matching(|_, _, _| true).loading(move |cx| cx[source.pending]);
+                }
             }
             if long || pages { list = list.virtualized(32.0).h(px(200.0)); }
             if pages {
@@ -1303,6 +1419,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code += "\n    .selection(picked)";
         if cx[named] { code += "\n    .option_label(|_, i| Text::data(format!(\"Animal option: {}\", animal(i))))"; }
         if cx[links] { code += "\n    .option_href(animal_url)"; }
+        if cx[separator] { code += "\n    .separate_sections()"; }
         if cx[auto_focus] { code += "\n    .focus(Focus::Virtual).auto_focus(AutoFocus::Selected)"; }
         code += ["", "\n    .select_on_press_up(false)", "\n    .select_on_press_up(true)"][cx[timing] as usize];
         code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
@@ -1313,7 +1430,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[layout] { code += "\n    .grid_layout(2)"; }
         code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
-        code += ["", "\n    .search(query).autocomplete()", "\n    .search(query) // starting \"a\"\n    .autocomplete()", "\n    .search(query).autocomplete().focus(Focus::Roving)", "\n    .search(query).autocomplete().highlight_first_match(false)"][cx[search] as usize];
+        code += ["", "\n    .search(query).autocomplete()", "\n    .search(query) // starting \"a\"\n    .autocomplete()", "\n    .search(query).autocomplete().focus(Focus::Roving)", "\n    .search(query).autocomplete().highlight_first_match(false)", "\n    .search(query).autocomplete()\n    .sections(move |cx| results(cx)).matching(|_, _, _| true)"][cx[search] as usize];
         if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
         if cx[long] || cx[pages] { code += "\n    .virtualized(32.0)"; }
         if cx[drag] > 0 { code += "\n    .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))"; }
@@ -1332,13 +1449,14 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(long, Arg::Long),
         bool_arg(preselected, Arg::Preselected),
         choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists, M::DropOnOptions, M::DropOnList,
-            M::DropOnLoadingList, M::DropPageTargets, M::DropPageUnavailable, M::DropPageUnavailableEnds, M::DropScrollLongList]),
+            M::DropOnLoadingList, M::DropPageTargets, M::DropPageUnavailable, M::DropPageUnavailableEnds, M::DropScrollLongList,
+            M::DropAfterSelection, M::DropOnSelection]),
         bool_arg(refuses_drop, Arg::Disabled),
         bool_arg(pages, Arg::InPages),
         bool_arg(layout, Arg::GridLayout),
         (Arg::Searchable, TabBar::new(search).pill().wrap().id(Arg::Searchable)
             .tab(0, M::SearchNone).tab(1, M::SearchField).tab(2, M::SearchStarted)
-            .tab(3, L::SearchRoving).tab(4, L::SearchNoHighlight).into()),
+            .tab(3, L::SearchRoving).tab(4, L::SearchNoHighlight).tab(5, L::SearchRemote).into()),
         bool_arg(named, Arg::Label),
         bool_arg(auto_focus, Arg::AutoFocus),
         (Arg::OnRelease, TabBar::new(timing).pill().wrap().id(Arg::OnRelease)
@@ -1347,6 +1465,8 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(grouped, Arg::Sections),
         bool_arg(dialog, Arg::Contain),
         bool_arg(links, Arg::Links),
+        bool_arg(separator, Arg::Separator),
+        (Arg::Action, Switch::new(focus_on_select).label(L::MoveFocusOnSelection).id(Arg::Action).into()),
     ] }
 }
 

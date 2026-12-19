@@ -1,7 +1,7 @@
 rac/ListBox.ssr.test.js::ListBox SSR > should render without errors	n/a	SSR
 rac/ListBox.ssr.test.js::ListBox SSR > should render with sections	n/a	SSR
 rac/ListBox.test.js::ListBox > should have the base set of aria and data attributes	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
-rac/ListBox.test.js::ListBox > should not expose separators as role="separator" inside the listbox	gap	untested: separators in a listbox are not exposed as separators inside it
+rac/ListBox.test.js::ListBox > should not expose separators as role="separator" inside the listbox	ported	gallery/tests/cases/inputs.rs::sections_draw_a_divider_without_exposing_an_accessible_separator
 rac/ListBox.test.js::ListBox > should render with default classes	n/a	class names, DOM props and render functions
 rac/ListBox.test.js::ListBox > should render with custom classes	n/a	class names, DOM props and render functions
 rac/ListBox.test.js::ListBox > should support DOM props	n/a	class names, DOM props and render functions
@@ -32,7 +32,7 @@ rac/ListBox.test.js::ListBox > should trigger onAction on double click if select
 rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
 rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	ported	gallery/tests/cases/inputs.rs::replace_without_modifiers_toggle_with_them
 rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	ported	gallery/tests/cases/inputs.rs::replace_without_modifiers_toggle_with_them
-rac/ListBox.test.js::ListBox > with pointer events > should trigger selection on long press if both onAction and selection exist (touch only)	gap	missing: long press on touch enters selection when items also have actions
+rac/ListBox.test.js::ListBox > with pointer events > should trigger selection on long press if both onAction and selection exist (touch only)	ported	gallery/tests/cases/inputs.rs::a_touch_hold_starts_multiple_selection_instead_of_running_the_action
 rac/ListBox.test.js::ListBox > should support onAction on list and list items	ported	tests/kit.rs::enter_and_a_click_confirm
 rac/ListBox.test.js::ListBox > should support empty state	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
 rac/ListBox.test.js::ListBox > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::horizontal
@@ -80,7 +80,7 @@ rac/ListBox.test.js::ListBox > supports Activity into a portal	n/a	React Activit
 rac/ListBox.test.js::ListBox > should only treat visible items as duplicate keys across Activity boundaries	n/a	React Activity
 rac/ListBox.test.js::ListBox > should not warn about collection components inside a hidden Activity	n/a	React Activity
 rac/ListBox.test.js::keyboard modifier keys > mac > should not navigate when using unsupported modifier keys	ported	gallery/tests/cases/inputs.rs::mac_unsupported_modifiers_do_not_move
-rac/ListBox.test.js::keyboard modifier keys > mac > does not activate an element focused during selection with Enter	gap	untested: Enter that selected an item does not also activate an element focused during selection
+rac/ListBox.test.js::keyboard modifier keys > mac > does not activate an element focused during selection with Enter	ported	gallery/tests/cases/inputs.rs::enter_does_not_activate_a_button_focused_by_the_selection_callback
 rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection as focus moves with arrow keys	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
 rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > navigates focus without changing selection when Alt is held (non-contiguous)	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
 rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > extends selection when Shift is held	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior

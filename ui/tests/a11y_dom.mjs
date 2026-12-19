@@ -51,6 +51,10 @@ const help = find((e) => e.textContent === 'Plain words', 'visible description')
 if (!help.id || save.attrs['aria-describedby'] !== help.id || save.attrs['aria-description'] !== undefined) {
   fail('the Save button did not reference its visible description');
 }
+const swatch = find((e) => e.attrs.role === 'img' && e.attrs['aria-label'] === 'vibrant red', 'red swatch');
+if (!swatch.id || swatch.attrs['aria-labelledby'] !== [swatch.id, help.id].join(' ')) {
+  fail('the swatch did not retain its own name before the referenced text');
+}
 find((e) => e.tagName === 'BUTTON' && e.textContent === 'Close', 'button named by its label');
 const docs = find((e) => e.tagName === 'A' && e.href === 'https://example.com', 'link');
 if (save.tabIndex !== 0) fail('a button is not focusable');
@@ -116,6 +120,13 @@ const all3 = byLabel('All');
 if (all3.attrs['aria-checked'] !== 'mixed' || (all3.type === 'checkbox' && (!all3.indeterminate || all3.checked))) fail('a mixed checkbox did not read as mixed');
 if (byLabel('Notes').attrs['aria-multiline'] !== 'true') fail('a multi-line field did not say so');
 if (byLabel('src').attrs['aria-level'] !== '2') fail('a row did not say its level');
+const merged = { id: 910, parent: row.id, role: 'rowheader', name: 'Combined stock', x: 0, y: 0, w: 100, h: 20, children: [], colIndex: 2, colSpan: 2 };
+applyAccessibility(layer, { nodes: [{ ...row, children: [merged.id] }, merged], removed: [], focus: saveId }, () => {});
+const stock = byLabel('Combined stock');
+if (stock.attrs['aria-colindex'] !== '2' || stock.attrs['aria-colspan'] !== '2') fail('a merged grid cell lost its starting column or span');
+const { colSpan, ...unmerged } = merged;
+applyAccessibility(layer, { nodes: [unmerged], removed: [], focus: saveId }, () => {});
+if (stock.hasAttribute('aria-colspan')) fail('a cleared column span remained in the DOM');
 const examples = byLabel('Examples');
 if (examples.tagName !== 'A' || examples.href !== menuLink.href || examples.attrs.role !== 'menuitemradio' || examples.attrs['aria-checked'] !== 'false') {
   fail('a menu link did not keep its destination, menu role and selection state');

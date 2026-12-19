@@ -455,7 +455,20 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let operation = cx.input(None::<DropOperation>);
     let ended = cx.input(None::<DropOperation>);
     let starts = cx.input(0u32);
+    let nested = dynamic(move |cx| cx[visibility], move |_, sample| {
+        let source = Listbox::labeled(|_, _: &u8| M::DropNote).label(M::DropSource).items([0]).mode(Mode::None)
+            .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true));
+        let parent = DropZone::new(M::DropParentTarget).on_drop(move |cx, _| cx[received] = Some(craft_ui::strings::text(&M::DropParentTarget)));
+        let child = DropZone::new(M::DropChildTarget).on_drop(move |cx, _| cx[received] = Some(craft_ui::strings::text(&M::DropChildTarget)));
+        match sample {
+            4 => rx::column().items_start().gap_3().child(parent.child(child)).child(source).into(),
+            5 => rx::column().items_start().gap_3().child(parent.child(rx::div().h(px(100.0))).child(source)).child(child).into(),
+            _ => rx::View::empty(),
+        }
+    });
     let canvas = rx::column().items_start().gap_3()
+        .child(nested)
+        .child(rx::show(move |cx| cx[visibility] < 4).then(move |_| rx::column().items_start().gap_3()
         .child(rx::div().inert(move |cx| cx[visibility] == 3 && cx[hidden])
             .child(dynamic(move |cx| (cx[copy_only], cx[formats]), move |_, (copy, format)| {
             let mut drag = rx::drag::DragAndDrop::new().draggable(move |cx, _| cx[drag_enabled])
@@ -518,7 +531,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     cx[received] = Some(drop.items.texts.join(", "));
                     cx[operation] = Some(drop.operation);
                 }).into())))
-        .child(Button::new(M::ClipboardOther).outline())
+        .child(Button::new(M::ClipboardOther).outline()).into()))
         .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].as_ref().map(|value| rx::Text::data(value.clone())).unwrap_or_else(|| M::DropNothing.into()))))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| match cx[operation] {
             Some(DropOperation::Copy) => M::DropCopied,
@@ -545,7 +558,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[M::DropDefaultOperation, M::DropCopyOperation, M::DropMoveOperation, M::DropRefuseOperation, M::DropCopyOnlyOffer]),
         choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]),
         bool_arg(remove_target, Arg::Removable),
-        choice(visibility, Arg::DropVisibility, &[M::DropShowAll, M::DropFirstHidden, M::DropHideBackup, M::DropHideSource]),
+        choice(visibility, Arg::DropVisibility, &[M::DropShowAll, M::DropFirstHidden, M::DropHideBackup, M::DropHideSource, M::DropNestedTargets, M::DropContainingTarget]),
     ] }
 }
 

@@ -65,8 +65,8 @@ fn focus() {
     if off { crate::events::focus_with(None, false); }
     // Focus that was inside an overlay which closed goes back to what
     // opened it.
-    if let Some((el, visible)) = graph::with(|graph| graph.focus.focus_return.take()).flatten() {
-        crate::events::focus_with(Some(el), visible);
+    if let Some(restore) = graph::with(|graph| graph.focus.focus_return.take()).flatten() {
+        restore.apply();
     }
     // A modal that opened takes focus: its first focusable element (a Tab
     // stop, unless it has none), else itself.

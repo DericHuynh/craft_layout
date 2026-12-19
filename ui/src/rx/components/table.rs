@@ -15,7 +15,7 @@ use super::SelectionValue;
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Order, Shown, Splice};
 use crate::a11y::{Role, State, Structure};
-use crate::events::{Key, Modifiers};
+use crate::events::{Key, PointerEvent};
 use crate::rx::collection::{self, Behavior, DisabledBehavior, Escape, FocusMode, GridDelegate, GridKey, GridOrder, ItemPress, KeyOptions, KeyState, Mode, OrderOf, Paging, Picked, Pointer, Press, SelectionLogic, Typeahead};
 use crate::rx::Text;
 use crate::style::Align;
@@ -27,6 +27,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::ops::Range;
 use crate::rx::Keyed;
 
 /// A row's height (`h_10`): the windowed body's estimate, exact unless a
@@ -80,6 +81,7 @@ type CellText<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K) -> Text + 'b
 type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>, &'c RowState<'b, K>) -> View<'c> + 'b>;
 /// How two rows compare (by key: a field column compares its field).
 type Sorter<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K, &K) -> core::cmp::Ordering + 'b>;
+type SpanByKey<'b, K> = Box<dyn Fn(&K) -> usize + 'b>;
 
 /// A column of a [`Table`] of `V`s keyed by `K`, made in
 /// [`Table::column`] from [`Columns`].
@@ -98,6 +100,8 @@ pub struct Column<'b, K: 'static, V: 'static> {
     align: Align,
     /// Its text wraps onto more lines rather than being cut off.
     wrap: bool,
+    span: Option<SpanByKey<'b, K>>,
+    row_header: bool,
     /// Whether focus coming to one of its cells goes on to the cell's
     /// first control (by default, unless Tab reaches the controls).
     children: Option<bool>,
@@ -112,7 +116,7 @@ pub struct Columns<'b, K, V>(core::marker::PhantomData<(&'b (), fn() -> (K, V))>
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     fn column(name: Text, text: Option<CellText<'b, K, V>>, view: Option<CellView<'b, K, V>>, natural: Option<Sorter<'b, K, V>>) -> Column<'b, K, V> {
-        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start, wrap: false, children: None, arrows: false }
+        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start, wrap: false, span: None, row_header: false, children: None, arrows: false }
     }
     /// A column named `name` whose cells are `text` of each row's value
     /// (`|_, issue| Text::data(issue.title.clone())`): a cell follows its
@@ -162,6 +166,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     /// Its starting width.
     pub fn width(mut self, width: crate::style::Px) -> Self { self.width = width.0; self }
     /// The widths a drag may give it (its starting width stays as given).
+    /// A column heading's F2 key enters the bounded resize control.
     pub fn width_range(mut self, min: crate::style::Px, max: crate::style::Px) -> Self { self.min = min.0; self.max = max.0.max(min.0); self }
     /// Takes a `share` of the width the table has over its columns' (its
     /// width the least it takes): `flex(1.0)` on a title column fills the
@@ -174,6 +179,11 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     /// column's width, rather than keeping to one line cut off with an
     /// ellipsis; a row grows to its tallest cell.
     pub fn wrap(mut self) -> Self { self.wrap = true; self }
+    /// The logical columns covered by this cell, by row key. Covered
+    /// columns do not render a separate cell. The span stays within the row.
+    pub fn span_columns(mut self, span: impl Fn(&K) -> usize + 'b) -> Self { self.span = Some(Box::new(span)); self }
+    /// Its cells are row headers.
+    pub fn row_header(mut self) -> Self { self.row_header = true; self }
     /// Whether focus coming to one of its cells goes on into the cell's
     /// first control (`true`, React Aria's `focusMode="child"`) or stays
     /// on the cell until Right or Tab enters it (`false`, `"cell"`). By
@@ -434,12 +444,14 @@ struct Shared<'b, K: 'static, V: 'static> {
     aligns: &'b [Align],
     grows: &'b [f32],
     wraps: &'b [bool],
+    spans: &'b [Option<SpanByKey<'b, K>>],
+    row_headers: &'b [bool],
     checks: bool,
     focus: crate::rx::Which<'b, Option<GridKey<K>>>,
     cursor: crate::rx::Which<'b, Option<K>>,
     members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
-    press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers, bool),
+    press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, &PointerEvent, bool),
     on_down: bool,
     toggle: &'b dyn Fn(&mut Ui<'b>, K, bool),
     this: Option<crate::rx::Scope<'b>>,
@@ -452,15 +464,28 @@ struct Shared<'b, K: 'static, V: 'static> {
 
 /// A cell of column `i`: its width (the least, for one that grows) and
 /// its alignment.
-fn cell_box<'a: 'c, 'c>(i: usize, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align], grows: &'c [f32]) -> crate::rx::Element<'c> {
+fn cell_box<'a: 'c, 'c>(columns: Range<usize>, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align], grows: &'c [f32]) -> crate::rx::Element<'c> {
     let widths: crate::rx::Input<'c, Vec<f32>> = widths.within();
     let cell = div().flex_row().items_center().px_3().overflow_hidden().flex_shrink_0();
-    let grow = grows[i];
+    let grow = grows[columns.clone()].iter().sum::<f32>();
     let cell = if grow > 0.0 { cell.flex_grow_by(grow) } else { cell.min_w_0() };
     cell.style_with(move |cx, s| {
-        let w = crate::style::px(cx[widths][i]);
+        let w = crate::style::px(cx[widths][columns.clone()].iter().sum());
         let s = if grow > 0.0 { s.min_w(w) } else { s.w(w) };
-        match aligns[i] { Align::Center => s.justify_center(), Align::End => s.justify_end(), _ => s }
+        match aligns[columns.start] { Align::Center => s.justify_center(), Align::End => s.justify_end(), _ => s }
+    })
+}
+
+/// The disjoint logical column ranges for one row.
+fn cell_ranges<'a, K>(spans: &'a [Option<SpanByKey<'a, K>>], key: &'a K) -> impl Iterator<Item = Range<usize>> + 'a {
+    let mut start = 0;
+    core::iter::from_fn(move || {
+        let span = spans.get(start)?;
+        let remaining = spans.len() - start;
+        let end = start + span.as_ref().map_or(1, |span| span(key)).clamp(1, remaining);
+        let columns = start..end;
+        start = end;
+        Some(columns)
     })
 }
 
@@ -510,6 +535,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let widths = cx.input(columns.iter().map(|c| c.width).collect::<Vec<_>>());
     let bounds: &'b [(f32, f32)] = cx.alloc(columns.iter().map(|c| (c.min, c.max)).collect::<Vec<_>>());
     let wraps: &'b [bool] = cx.alloc(columns.iter().map(|c| c.wrap).collect::<Vec<_>>());
+    let row_headers: &'b [bool] = cx.alloc(columns.iter().map(|c| c.row_header).collect::<Vec<_>>());
     // Per column: whether focus coming to a cell goes on into its controls,
     // and whether Up and Down from a control move rows in Tab's mode.
     let child_modes: &'b [bool] = cx.alloc(columns.iter().map(|c| c.children.unwrap_or(!tab_keys)).collect::<Vec<_>>());
@@ -519,9 +545,17 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     // control (`Some(true)`) or last (`Some(false)`) where the cell's
     // column says so, else back to the table (an effect of the cell's).
     let steer: &'b core::cell::Cell<Option<bool>> = cx.alloc(core::cell::Cell::new(None));
-    let (names, aligns, sorters, texts, views, grows): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>) = {
-        let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); out.5.push(c.grow); }
+    let (names, aligns, sorters, texts, views, grows, spans): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>, Vec<_>) = {
+        let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for c in columns {
+            out.0.push(c.name);
+            out.1.push(c.align);
+            out.2.push(c.sort);
+            out.3.push(c.text);
+            out.4.push(c.view);
+            out.5.push(c.grow);
+            out.6.push(c.span);
+        }
         out
     };
     let sorters: &'b [Option<Sorter<'b, K, V>>] = cx.alloc(sorters);
@@ -530,9 +564,16 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let views: &'b [Option<CellView<'b, K, V>>] = cx.alloc(views);
     let aligns: &'b [Align] = cx.alloc(aligns);
     let grows: &'b [f32] = cx.alloc(grows);
+    let spans: &'b [Option<SpanByKey<'b, K>>] = cx.alloc(spans);
+    let cell_range = spans.iter().any(Option::is_some).then(|| {
+        let range: &'b dyn Fn(&K, usize) -> Range<usize> = cx.alloc(move |k: &K, column| {
+            cell_ranges(spans, k).find(|cell| cell.contains(&column)).unwrap_or(column..column + 1)
+        });
+        range
+    });
     let columns_n = texts.len();
     let lead = usize::from(checks);
-    let sortable = sorters.iter().any(Option::is_some);
+    let headings = sorters.iter().any(Option::is_some) || bounds.iter().any(|(_, max)| max.is_finite());
     let keys: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = &**cx.alloc(keys);
     // Whether a column sorts the rows now.
     let sorting: &'b dyn Fn(&Ctx<'b>) -> bool = cx.alloc(move |cx: &Ctx<'b>| cx[sort].is_some_and(|(c, _)| matches!(sorters.get(c), Some(Some(_)))));
@@ -623,7 +664,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     // A mouse press selects as it goes down, unless the table selects on
     // the way up; the click that ends it does the rest.
     let downed: &'b super::DownPress<K> = cx.alloc(super::DownPress::new());
-    let press = move |cx: &mut Ui<'b>, at: GridKey<K>, modifiers: Modifiers, down: bool| {
+    let press = move |cx: &mut Ui<'b>, at: GridKey<K>, event: &PointerEvent, down: bool| {
+        let modifiers = event.modifiers;
         let Some(k) = at.row().cloned() else { return };
         if logic.borrow().is_disabled(off(cx, &k)) { return; }
         let to = if focus_mode == FocusMode::Cell && matches!(at, GridKey::Row(_)) { GridKey::Cell(k.clone(), 0) } else { at };
@@ -637,7 +679,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if p.selects && !p.primary && !selected_down {
             if down { downed.mark(&k); }
             let toggle = if mac { modifiers.platform } else { modifiers.control };
-            let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
+            let by = if event.touch { Pointer::Touch } else { Pointer::Mouse };
+            let press = Press { by, shift: modifiers.shift, toggle };
             { let c: &Ctx<'b> = cx; logic.borrow_mut().press(&mut picked, &k, press, &RowsNow { rows, cx: c }, |k| selectable(c, k)); }
             write(cx, &picked);
         }
@@ -645,7 +688,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if (p.primary || (p.secondary && again)) && let Some(f) = on_activate { let k = k.clone(); crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
         if !modifiers.shift && let Some(f) = on_row_click { crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
     };
-    let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, Modifiers, bool) = cx.alloc(press);
+    let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, &PointerEvent, bool) = cx.alloc(press);
     // Drag and drop: the table is a zone, its body rows its items.
     let handle_cell: &'b core::cell::Cell<Option<crate::rx::ListHandle<'b, K>>> = cx.alloc(core::cell::Cell::new(None));
     let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
@@ -685,12 +728,13 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         crate::rx::drag::zone(cx, cfg, w)
     });
     let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, views, widths, aligns, grows, wraps, spans, row_headers, checks, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
     let mut header_row = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).bg(colors.muted.opacity(0.4))
         .aria_structure(Structure { row_index: Some(1), ..Structure::default() });
+    let mut resize_handles = Vec::with_capacity(columns_n);
     if checks {
         // Every row selected (none shown: not), or some.
         let every = move |cx: &Ctx<'b>| { rows.follow(cx); let p = read(cx); logic.borrow().is_select_all(&p, &RowsNow { rows, cx }, |k| selectable(cx, k)) };
@@ -707,7 +751,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         let can_sort = sorters[i].is_some();
         let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
         let me = GridKey::Column(i);
-        let mut cell = active_outline(cell_box(i, widths, aligns, grows).role(Role::ColumnHeader)).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
+        let mut cell = active_outline(cell_box(i..i + 1, widths, aligns, grows).role(Role::ColumnHeader)).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
             .aria_active_descendant(move |cx| focus.is(cx, &Some(me.clone())))
             .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
         if can_sort {
@@ -734,7 +778,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         }
         // The width grip, over the heading's end.
         let from = cx.input(0.0f32);
-        let grip = div().w(crate::style::px(6.0)).h_full().cursor(crate::style::Cursor::ColResize)
+        let mut grip = div().w(crate::style::px(6.0)).h_full().cursor(crate::style::Cursor::ColResize)
             .role(Role::Separator).aria_label(crate::strings::KitMessage::ResizeHandle)
             .on(crate::rx::Click, |_, event| event.stop_propagation())
             .on(crate::rx::Drag, move |cx, event| {
@@ -746,8 +790,44 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 }
             })
             .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
+        let (min, max) = bounds[i];
+        if max.is_finite() {
+            let handle = cx.node_ref();
+            resize_handles.push(Some(handle));
+            grip = grip.role(Role::Slider).focusable().tab_stop(|_| false).node_ref(handle).aria_label(heading.clone())
+                .aria_value_step(1.0)
+                .aria_value(move |cx| {
+                    let width = cx[widths][i];
+                    Some([width, width.min(min), width.max(max)])
+                })
+                .when(State::FocusVisible, move |s| s.outline(2.0, colors.ring).outline_offset(-2.0))
+                .on(crate::rx::KeyDown, move |cx, event| {
+                    if event.modifiers.control || event.modifiers.alt || event.modifiers.platform { return; }
+                    let width = cx[widths][i];
+                    let next = match event.key {
+                        Key::Left | Key::Down => width - 1.0,
+                        Key::Right | Key::Up => width + 1.0,
+                        Key::Home => min,
+                        Key::End => max,
+                        Key::Enter | Key::Escape | Key::Tab => {
+                            if let Some(root) = cx[root_ref] {
+                                if event.key == Key::Tab { root.tab_past(!event.modifiers.shift); }
+                                else { root.focus(); }
+                            }
+                            event.stop_propagation();
+                            return;
+                        }
+                        _ => return,
+                    }.clamp(min, max);
+                    if width != next { cx[widths][i] = next; }
+                    event.stop_propagation();
+                });
+        } else {
+            resize_handles.push(None);
+        }
         header_row = header_row.child(cell.child(grip));
     }
+    let resize_handles = &*cx.alloc(resize_handles);
     // The rows, keyed, windowed: only those near the viewport mount (a
     // table of thousands), each built once and moved by a sort.
     let row_fn: crate::rx::RowFn<'b, K> = Box::new(move |row| {
@@ -819,7 +899,17 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                     .or_else(|| collection::Delegate::first(&delegate))
             };
             if let Some(target) = target {
-                if let Some(k) = target.row() { handle.scroll_to(cx, k, crate::rx::Align::Nearest); }
+                if let Some(k) = target.row() {
+                    handle.scroll_to(cx, k, crate::rx::Align::Nearest);
+                    if select_on_focus && mode != Mode::None {
+                        let picked = read(cx);
+                        if picked.is_empty() && selectable(cx, k) {
+                            let mut next = picked;
+                            logic.borrow_mut().replace(&mut next, k, |key| selectable(cx, key));
+                            write(cx, &next);
+                        }
+                    }
+                }
                 if matches!(target, GridKey::Cell(..)) { steer.set(Some(true)); }
                 set_focus(cx, target);
             }
@@ -832,7 +922,10 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             // A cell's controls (React Aria's grid with focusable children).
             let root_el = cx[root_ref];
             let inside = root_el.and_then(|r| r.focused_inside());
-            let cell_at = match focus_of(cx) { Some(GridKey::Cell(_, c)) if c < columns_n => Some(c), _ => None };
+            let cell_at = match focus_of(cx) {
+                Some(GridKey::Cell(k, c)) if c < columns_n => Some(cell_range.map_or(c, |range| range(&k, c).start)),
+                _ => None,
+            };
             let cell_el = cell_at.and_then(|_| root_el.and_then(|r| r.active_item()));
             // Tab from the cell into its controls, along them, and out.
             if event.key == Key::Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform {
@@ -873,6 +966,12 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 return;
             }
             let at = focus_of(cx).filter(|g| match g { GridKey::Column(c) => *c < columns_n, _ => g.row().is_some_and(|k| rows.place(cx, k).is_some()) });
+            if let Some(GridKey::Column(c)) = at && bare && event.key == Key::F(2)
+                && let Some(grip) = resize_handles[c].and_then(|handle| cx[handle]) {
+                grip.focus();
+                event.stop_propagation();
+                return;
+            }
             // Enter or Space on a sortable heading sorts by it.
             if let Some(GridKey::Column(c)) = at && bare && matches!(event.key, Key::Enter | Key::Space) {
                 if sorters[c].is_some() { let now = cx[sort].and_then(|(s, w)| (s == c).then_some(w)); cx[sort] = next_sort(now).map(|w| (c, w)); }
@@ -893,7 +992,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                     Some(n) => Paging::Rows(n),
                     None => { extents = Extents { handle, cx: c }; Paging::Extents(&extents) }
                 };
-                let delegate = GridDelegate::new(&now_rows, columns_n).headers(sortable).disabled(&off_now, disabled_behavior).mode(focus_mode).rtl(rtl).text(&words).paging(paging);
+                let delegate = GridDelegate::new(&now_rows, columns_n).headers(headings).disabled(&off_now, disabled_behavior)
+                    .mode(focus_mode).rtl(rtl).text(&words).cell_range(cell_range).paging(paging);
                 let order = GridOrder(&now_rows);
                 let select = |g: &GridKey<K>| matches!(g, GridKey::Row(k) if selectable(c, k));
                 let acts = |g: &GridKey<K>| on_activate.is_some() && g.row().is_some_and(|k| !(disabled_behavior == DisabledBehavior::All && off(c, k)));
@@ -949,7 +1049,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 /// A body row, for its key.
 #[crate::view]
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) {
-    let Shared { collection, rows, texts, row_label, views, widths, aligns, grows, wraps, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
+    let Shared { collection, rows, texts, row_label, views, widths, aligns, grows, wraps, spans, row_headers, checks, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off };
@@ -976,7 +1076,10 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let s = s.cursor_pointer();
             if sel(cx) || cur(cx) { s.bg(colors.accent) } else { s }
         })
-        .on(crate::rx::Click, { let k = k.clone(); move |cx, event| { let (g, m) = (GridKey::Row(k.clone()), event.modifiers); crate::rx::enter(cx, this, move |cx| press(cx, g, m, false)); } });
+        .on(crate::rx::Click, { let k = k.clone(); move |cx, event| {
+            let g = GridKey::Row(k.clone());
+            crate::rx::enter(cx, this, move |cx| press(cx, g, event, false));
+        } });
     if let Some(label) = row_label {
         let key = k.clone();
         line = line.aria_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
@@ -987,8 +1090,8 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         line = line.on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let k = k.clone(); move |cx, event| {
             // A press on the row's checkbox is the checkbox's.
             if !super::DownPress::<K>::selects_down() || cx[me].and_then(|r| r.focused_inside()).is_some() { return; }
-            let (g, m) = (GridKey::Row(k.clone()), event.modifiers);
-            crate::rx::enter(cx, this, move |cx| press(cx, g, m, true));
+            let g = GridKey::Row(k.clone());
+            crate::rx::enter(cx, this, move |cx| press(cx, g, event, true));
         } });
     }
     if let Some(z) = zone {
@@ -1012,34 +1115,42 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
             .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(button));
     }
-    for i in 0..texts.len() {
+    for columns in cell_ranges(spans, &k) {
+        let i = columns.start;
+        let span = columns.len();
+        let has_focus = {
+            let k = k.clone();
+            let columns = columns.clone();
+            move |cx: &Ctx<'c>| columns.clone().any(|index| focus.is(cx, &Some(GridKey::Cell(k.clone(), index))))
+        };
         let me = GridKey::Cell(k.clone(), i);
         let cell_ref = cx.node_ref();
         let last_child = &*cx.alloc(core::cell::Cell::new(None));
         let child_focus = child_modes[i];
-        let mut cell = active_outline(cell_box(i, widths, aligns, grows).role(Role::Cell)).text_sm().node_ref(cell_ref)
-            .aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() })
-            .aria_active_descendant({ let me = me.clone(); move |cx| focus.is(cx, &Some(me.clone())) })
+        let role = if row_headers[i] { Role::RowHeader } else { Role::Cell };
+        let mut cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm().node_ref(cell_ref)
+            .aria_structure(Structure { col_index: Some(lead + i + 1), col_span: (span > 1).then_some(span), ..Structure::default() })
+            .aria_active_descendant(has_focus.clone())
             .on(crate::rx::Click, { let me = me.clone(); move |cx, event| {
                 event.stop_propagation();
                 // A click on a control in the cell is the control's.
                 if cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
-                let (g, m) = (me.clone(), event.modifiers);
-                crate::rx::enter(cx, this, move |cx| press(cx, g, m, false));
+                let g = me.clone();
+                crate::rx::enter(cx, this, move |cx| press(cx, g, event, false));
             } })
             .on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let me = me.clone(); move |cx, event| {
                 if !on_down { return; }
                 event.stop_propagation();
                 if !super::DownPress::<K>::selects_down() || cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
-                let (g, m) = (me.clone(), event.modifiers);
-                crate::rx::enter(cx, this, move |cx| press(cx, g, m, true));
+                let g = me.clone();
+                crate::rx::enter(cx, this, move |cx| press(cx, g, event, true));
             } })
             // Focus going into a control of the cell: the cell is where focus is.
-            .on(crate::rx::FocusWithin, { let me = me.clone(); move |cx, &on| {
-                if on {
+            .on(crate::rx::FocusWithin, { let me = me.clone(); let has_focus = has_focus.clone(); move |cx, &on| {
+                if on && !has_focus(cx) {
                     let g = me.clone();
                     crate::rx::enter(cx, this, move |cx| set_focus(cx, g));
-                } else if child_focus && let Some(cell) = cx[cell_ref] && let Some(previous) = previous_control(cell) {
+                } else if !on && child_focus && let Some(cell) = cx[cell_ref] && let Some(previous) = previous_control(cell) {
                     last_child.set(Some(previous));
                 }
             } })
@@ -1053,8 +1164,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             });
         // A key brought focus here: on into the cell's controls, where its
         // column says so; else back to the table from a control it left.
-        let at = me.clone();
-        cx.effect(move |cx| focus.is(cx, &Some(at.clone())) && cx[cell_ref].is_some(), move |cx, now| {
+        cx.effect(move |cx| has_focus(cx) && cx[cell_ref].is_some(), move |cx, now| {
             if !now { return; }
             let Some(first) = steer.take() else { return };
             let Some(el) = cx[cell_ref] else { return };

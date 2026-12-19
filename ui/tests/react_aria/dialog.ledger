@@ -1,7 +1,7 @@
 dialog/useDialog.test.js::useDialog > should have role="dialog" by default	ported	tests/kit.rs::a_dialog_takes_an_accessible_name
 dialog/useDialog.test.js::useDialog > should accept role="alertdialog"	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
 dialog/useDialog.test.js::useDialog > should focus the overlay on mount	gap	missing: a dialog with nothing to auto-focus takes focus on itself, so its title is read first (craft_ui focuses its first control: tests/gk_elements_c.rs::a_plain_dialog_focuses_only_its_root)
-dialog/useDialog.test.js::useDialog > should not focus the overlay if something inside is auto focused	gap	untested: a dialog whose content auto-focuses an element keeps focus there
+dialog/useDialog.test.js::useDialog > should not focus the overlay if something inside is auto focused	ported	gallery/tests/cases/overlays.rs::opening_a_dialog_preserves_the_child_that_requested_focus
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should set aria-describedby on alertdialog when content is rendered	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should not auto-wire aria-describedby on regular dialog, but contentProps.id is still provided	n/a	hook return value (content id)
 dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should allow aria-describedby override on alertdialog	ported	gallery/tests/cases/overlays.rs::an_alert_dialog_can_reference_an_alternate_description
@@ -39,7 +39,7 @@ rac/Dialog.test.js::Dialog > portalContainer > should render the dialog in the p
 rac/Dialog.test.js::Dialog > ensure Input autoFocus works when opening Modal from MenuItem via keyboard	gap	untested: a dialog opened from a menu item by keyboard focuses its auto-focus field
 rac/Dialog.test.js::Dialog > should not close Modal when DateRangePicker is dismissed by outside click	gap	untested: an outside press that dismisses a popover inside a modal closes only the popover
 rac/Dialog.test.js::Dialog > restoreFocus > a %s %s sends focus to the %s when its row is deleted from it	gap	missing: when the element that opened a dialog was removed (its row deleted), focus goes to its collection or neighbour
-rac/Dialog.test.js::Dialog > restoreFocus > a %s restores focus to the element returned by a restoreFocus function	gap	missing: a restore-focus callback for a dialog
+rac/Dialog.test.js::Dialog > restoreFocus > a %s restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::a_modal_dialog_uses_the_callback_destination
 rac/Dialog.test.js::Dialog > restoreFocus > does not restore focus when restoreFocus is false	n/a	React option (restoreFocus=false); craft_ui dialogs always restore
 rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to its trigger	gap	untested: a dialog open from the start returns focus, when it closes, to its trigger or to what had focus before it
 rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to the element focused before it	gap	untested: a dialog open from the start returns focus, when it closes, to its trigger or to what had focus before it
@@ -47,7 +47,7 @@ rac/Sheet.test.js::Sheet > renders an accessible modal dialog with default class
 rac/Sheet.test.js::Sheet > passes sheet render props to className, style, and children functions	n/a	render props and class names
 rac/Sheet.test.js::Sheet > supports custom class names on SheetContent	n/a	render props and class names
 rac/Sheet.test.js::Sheet > closes on Escape and restores focus to the trigger	ported	gallery/tests/cases/overlays.rs::open_and_close
-rac/Sheet.test.js::Sheet > restores focus to the element returned by a restoreFocus function	gap	missing: a restore-focus callback for a sheet
+rac/Sheet.test.js::Sheet > restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::a_sheet_uses_the_callback_destination
 rac/Sheet.test.js::Sheet > defers hiding outside content and focusing the dialog until the enter animation completes	n/a	animation timing of hiding outside content
 rac/Sheet.test.js::Sheet > does not scroll the page when a native autoFocus field inside the sheet is focused	n/a	scroll-driven entrance details
 rac/Sheet.test.js::Sheet > enter scroll > skips the part where the sheet is still off screen past the end edge	n/a	scroll-driven entrance details

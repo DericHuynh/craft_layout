@@ -259,7 +259,7 @@ fn unshareable(view: &View<'_>) -> Option<&'static str> {
             if e.id.is_some() { return Some("an id"); }
             if e.bounds.is_some() || e.node_ref.is_some() { return Some("its bounds or node read"); }
             if matches!(e.text, Some(super::element::TextRule::Borrowed(_))) { return Some("borrowed text"); }
-            if !e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none() && o.restore_target.is_none()) { return Some("an anchored or dismissable overlay"); }
+            if !e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none() && o.restore_target.is_none() && o.restore_callback.is_none()) { return Some("an anchored or dismissable overlay"); }
             if e.scrolling.is_some() { return Some("scrolling"); }
             if !e.drawing.as_ref().is_none_or(|d| d.canvas.is_none() && d.flash.is_none()) { return Some("a canvas or flash"); }
             e.children.iter().find_map(unshareable)

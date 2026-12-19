@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, Labeled, Ui, View, div};
+use super::{Binding, Bound, ColorChannel, ColorSlider, Ctx, IntoBinding, Labeled, Prop, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 use crate::rx::Nested;
@@ -33,11 +33,13 @@ const PALETTE: [u32; 16] = [
 /// panel; hovering previews it on the swatch without picking it), sliders
 /// for hue, saturation, lightness and opacity (which change the color as
 /// they move and leave the panel open), and a hex field (Enter takes a
-/// valid code and closes the panel; an invalid one changes nothing).
+/// valid code and closes the panel; leaving the field applies a valid code
+/// and keeps the panel open).
 pub struct ColorPicker<'b> {
     value: Binding<'b, Option<Rgba>>,
     palette: Vec<Rgba>,
     open: Option<Binding<'b, bool>>,
+    disabled: Option<Prop<'b, bool>>,
     on_change: Option<Box<dyn Fn(&mut Ui<'b>, Rgba) + 'b>>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
@@ -51,7 +53,7 @@ impl<'b> Styled for ColorPicker<'b> {
 impl<'b> ColorPicker<'b> {
     /// A color picker bound to the cell holding the picked color (`None`: none yet).
     pub fn new(value: impl IntoBinding<'b, Option<Rgba>>) -> Self {
-        ColorPicker { value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, on_change: None, name: None, id: None, style: StyleRefinement::default() }
+        ColorPicker { value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, disabled: None, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The colors its palette offers.
     pub fn palette(mut self, colors: impl IntoIterator<Item = Rgba>) -> Self { self.palette = colors.into_iter().collect(); self }
@@ -65,9 +67,10 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
     fn from(mut picker: ColorPicker<'b>) -> View<'b> {
         let style = core::mem::take(&mut picker.style);
         super::restyle(crate::rx::view(move |cx| {
-            let ColorPicker { value, palette, open, on_change, name, id, style: _ } = picker;
+            let ColorPicker { value, palette, open, disabled, on_change, name, id, style: _ } = picker;
             let value: Bound<'b, Option<Rgba>> = cx.place(value);
             let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
+            let disabled = cx.disabled_flag(disabled);
             let palette: &'b [Rgba] = cx.alloc(palette);
             let on_change: Option<&'b dyn Fn(&mut Ui<'b>, Rgba)> = match on_change { Some(f) => Some(&**cx.alloc(f)), None => None };
             let this = cx.this();
@@ -79,32 +82,52 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                 cx[value] = Some(color);
                 if let Some(f) = on_change { crate::rx::enter(cx, this, move |cx| f(cx, color)); }
             });
+            // Keep the local hue when the other channels make it invisible.
+            let empty = Hsla { h: 0.0, s: 0.0, l: 0.5, a: 1.0 };
+            let start = cx[value].map(Hsla::from).unwrap_or(empty);
+            let code = cx[value].map(hex_code).unwrap_or_default();
+            let (channels, hex) = (cx.input(start), cx.input(code));
+            cx.effect(move |cx| (cx[value], cx[open]), move |cx, (color, _)| {
+                if color != Some(Rgba::from(cx[channels])) {
+                    let next = color.map(Hsla::from).unwrap_or(empty);
+                    if cx[channels] != next { cx[channels] = next; }
+                }
+                let code = color.map(hex_code).unwrap_or_default();
+                if cx[hex] != code { cx[hex] = code; }
+            });
+            let set_channels = crate::rx::callback_with(move |cx, next| {
+                if cx[channels] != next {
+                    cx[channels] = next;
+                    set(cx, Rgba::from(next));
+                }
+            });
+            let commit = crate::rx::callback_with(move |cx, close| {
+                if !cx[open] { return; }
+                let parsed = Rgba::parse_hex(cx[hex].trim());
+                if let Some(color) = parsed { set(cx, color); }
+                let code = cx[value].map(hex_code).unwrap_or_default();
+                if cx[hex] != code { cx[hex] = code; }
+                if close && parsed.is_some() { cx[open] = false; }
+            });
             let name = name.unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::PickColor));
-            let swatch = div().size_8().rounded_md().border_1().border_color(crate::style::Sides::ALL, crate::theme::colors().border)
-                .role(Role::Button).aria_label(name.clone()).focusable().cursor_pointer()
+            let colors = crate::theme::colors();
+            let swatch = div().size_8().rounded_md().role(Role::Button).aria_label(name.clone()).focusable()
+                .disabled(move |cx| disabled.holds(cx)).tab_stop(move |cx| !disabled.holds(cx))
+                .when(State::FocusVisible, move |s| s.outline(2.0, colors.ring))
+                .style_with(move |cx, s| if disabled.holds(cx) { s } else { s.cursor_pointer() })
                 .aria_value_text(move |cx| crate::rx::Text::data(cx[value].map(hex_code).unwrap_or_default()))
-                .style_with(move |cx, s| match shown(cx) { Some(c) => s.bg(c), None => s })
-                .on(crate::rx::Click, move |cx, _| cx[open] = !cx[open]);
-            let mut root = div().child(swatch);
+                .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { cx[open] = !cx[open]; })
+                .place(crate::rx::At::overlay(|at| at));
+            let picture = div().size_8().rounded_md().border_1().border_color(crate::style::Sides::ALL, colors.border)
+                .pointer_events_none()
+                .style_with(move |cx, s| if let Some(color) = shown(cx) { s.bg(color) } else { s })
+                .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
+                .child(crate::rx::show(move |cx| shown(cx).is_some()).then(move |_| div().size_full().role(Role::Image)
+                    .aria_label_with(move |cx| crate::rx::Text::data(cx[preview].or(cx[value]).map(super::color_name).unwrap_or_default())).into()));
+            let mut root = div().size_8().child(picture).child(swatch);
             root.id = id;
             let anchor = cx.node_ref();
-            let root = div().node_ref(anchor).child(root).child(crate::rx::show(move |cx| cx[open]).then(move |row| {
-                let cx = row.cx;
-                let colors = crate::theme::colors();
-                // The sliders work in hue, saturation and lightness, kept
-                // apart from the color so a gray keeps its hue.
-                let start: Hsla = cx[value].map(Hsla::from).unwrap_or(Hsla { h: 0.0, s: 0.0, l: 0.5, a: 1.0 });
-                let (h, s, l, a) = (cx.input(start.h), cx.input(start.s * 100.0), cx.input(start.l * 100.0), cx.input(start.a * 100.0));
-                // Once they move from where the panel opened, the sliders
-                // set the color.
-                let opened = (start.h, start.s * 100.0, start.l * 100.0, start.a * 100.0);
-                cx.effect(move |cx| (cx[h], cx[s], cx[l], cx[a]), move |cx, now| {
-                    if now == opened { return; }
-                    let (h, s, l, a) = now;
-                    set(cx.nested(), Rgba::from(Hsla { h, s: s / 100.0, l: l / 100.0, a: a / 100.0 }));
-                });
-                let code = cx[value].map(hex_code).unwrap_or_default();
-                let hex = cx.input(code);
+            let root = div().node_ref(anchor).child(root).child(crate::rx::show(move |cx| cx[open] && !disabled.holds(cx)).then(move |_| {
                 let mut grid = crate::rx::column().gap_1();
                 for row_colors in palette.chunks(8) {
                     let mut line = crate::rx::row().gap_1();
@@ -118,23 +141,20 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                     }
                     grid = grid.child(line);
                 }
-                let slider = |cell, max: f32, name: crate::strings::KitMessage| crate::rx::column().gap_1()
-                    .child(div().text_xs().text_color(colors.muted_foreground).child(crate::rx::label(name.clone())))
-                    .child(super::Slider::new(cell).range(0.0, max).step(1.0).label(name));
-                let field = div().on(crate::rx::KeyDown, move |cx, event| {
-                    if event.key != crate::events::Key::Enter { return; }
-                    if let Some(color) = Rgba::parse_hex(cx[hex].trim()) { set(cx.nested(), color); cx[open] = false; }
-                    event.stop_propagation();
-                }).child(crate::rx::text_input::TextInput::new(hex).label(crate::strings::KitMessage::HexCode));
+                let slider = |channel| ColorSlider::new(Binding::split(move |cx| cx[channels], move |cx, next| set_channels(cx.nested(), next)), channel);
+                let field = div().on(crate::rx::FocusWithin, move |cx, &inside| {
+                    if !inside { commit(cx.nested(), false); }
+                }).child(crate::rx::text_input::TextInput::new(hex).label(crate::strings::KitMessage::HexCode)
+                    .on_submit(move |cx| commit(cx.nested(), true)));
                 crate::rx::portal(crate::rx::column().gap_3().p_3().w(crate::style::px(240.0)).role(Role::Dialog).aria_label(name.clone())
                     .look(&super::kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover))
                     .place(crate::rx::At::anchored(anchor, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0)))
                     .on(crate::rx::Dismiss, move |cx, _| { cx[preview] = None; cx[open] = false; })
                     .child(grid)
-                    .child(slider(h, 360.0, crate::strings::KitMessage::Hue))
-                    .child(slider(s, 100.0, crate::strings::KitMessage::Saturation))
-                    .child(slider(l, 100.0, crate::strings::KitMessage::Lightness))
-                    .child(slider(a, 100.0, crate::strings::KitMessage::Opacity))
+                    .child(slider(ColorChannel::Hue))
+                    .child(slider(ColorChannel::Saturation))
+                    .child(slider(ColorChannel::Lightness))
+                    .child(slider(ColorChannel::Opacity))
                     .child(field))
             }));
             root
@@ -144,7 +164,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
 
 
 controls! {
-    { ['b] ColorPicker<'b> => value(Option<Rgba>): value; id: id; label: name }
+    { ['b] ColorPicker<'b> => value(Option<Rgba>): value; id: id; label: name; disabled: disabled }
 }
 
 #[cfg(test)]

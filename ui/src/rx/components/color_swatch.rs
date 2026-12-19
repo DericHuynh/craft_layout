@@ -10,44 +10,52 @@ use alloc::vec::Vec;
 use super::color_name::{ColorNameMessage, color_name};
 
 /// A swatch announced as an image with a perceptual color name.
-pub struct ColorSwatch {
+pub struct ColorSwatch<'b> {
     color: Rgba,
     color_name: Option<Text>,
     name: Option<Text>,
+    labelled_by: Option<Input<'b, Option<crate::view::ElementRef>>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl ColorSwatch {
+impl<'b> ColorSwatch<'b> {
     /// A sample of `color`.
     pub fn new(color: Rgba) -> Self {
-        Self { color, color_name: None, name: None, id: None, style: StyleRefinement::default() }
+        Self { color, color_name: None, name: None, labelled_by: None, id: None, style: StyleRefinement::default() }
     }
 
     /// An app-supplied name for the color (for example, a brand color).
     pub fn color_name(mut self, name: impl Into<Text>) -> Self { self.color_name = Some(name.into()); self }
+
+    /// Append the referenced element's name to the swatch's own color name.
+    pub fn labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.labelled_by = Some(target);
+        self
+    }
 }
 
-impl Styled for ColorSwatch {
+impl Styled for ColorSwatch<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl Labeled for ColorSwatch {
+impl Labeled for ColorSwatch<'_> {
     fn label_slot(&mut self) -> &mut Option<Text> { &mut self.name }
 }
 
-impl Control for ColorSwatch {
+impl Control for ColorSwatch<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.id }
 }
 
-impl<'b> From<ColorSwatch> for View<'b> {
-    fn from(swatch: ColorSwatch) -> View<'b> {
-        let ColorSwatch { color, color_name: custom, name, id, style } = swatch;
+impl<'b> From<ColorSwatch<'b>> for View<'b> {
+    fn from(swatch: ColorSwatch<'b>) -> View<'b> {
+        let ColorSwatch { color, color_name: custom, name, labelled_by, id, style } = swatch;
         crate::rx::view(move |_| {
             let color_name = custom.map_or_else(|| color_name(color), |name| name.words());
             let name = name.map_or_else(|| color_name.clone(), |name| alloc::format!("{color_name}, {}", name.words()));
             let mut swatch = div().size_6().rounded_sm().border_1().border_color(Sides::ALL, crate::theme::colors().border)
                 .bg(color).role(Role::Image).aria_label(Text::data(name));
+            if let Some(target) = labelled_by { swatch = swatch.aria_labelled_by_ref_with_own(target); }
             swatch.take_app_style(&style);
             swatch.id = id;
             swatch

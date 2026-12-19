@@ -161,7 +161,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 reactive
             };
             let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, controls, label_source, description_source, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
-            let Overlay { anchor, anchor_point, modal, restore_target, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
+            let Overlay { anchor, anchor_point, modal, restore_target, restore_callback, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas, flash } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
@@ -337,6 +337,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             if let Some(kind) = modal { graph::send(Command::FocusScope(el, kind)); }
             if let Some(target) = restore_target { cx.rule_effect(move |cx| cx[target], move |_, target| graph::send(Command::RestoreTarget(el, target.map(|r| r.0)))); }
+            if let Some(callback) = restore_callback { graph::send(Command::RestoreCallback(el, callback)); }
             if let Some(f) = dismiss {
                 let id = cx.handler(move |cx, (): &()| f(cx));
                 let dismiss: Box<dyn Fn()> = Box::new(move || call(id, &()));

@@ -1196,13 +1196,15 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftActive = node.activeDescendant;
     el._craftControls = node.controls;
     el._craftLabelledBy = node.labelledBy;
+    el._craftOwnLabel = node.ownLabel == null ? null : node.id;
+    el._craftDescribedBy = node.describedBy;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     // An anchor without a target is no link to the browser: say it is one.
-    el._craftDescribedBy = node.describedBy;
     if (tag === 'a') attr(el, 'role', node.role === 'link' && node.href ? undefined : node.role);
     const named = node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button';
-    if (named) { if (el.textContent !== node.name) el.textContent = node.name; }
-    else attr(el, 'aria-label', node.name || undefined);
+    const label = node.ownLabel ?? node.name;
+    if (named) { if (el.textContent !== label) el.textContent = label; }
+    else attr(el, 'aria-label', label || undefined);
     attr(el, 'aria-description', node.describedBy == null ? node.description : undefined);
     const tabIndex = node.focusable && !node.skipTab ? 0 : -1;
     if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
@@ -1239,7 +1241,10 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     for (const [name, id] of [['aria-activedescendant', el._craftActive], ['aria-controls', el._craftControls], ['aria-labelledby', el._craftLabelledBy], ['aria-describedby', el._craftDescribedBy]]) {
       const target = id == null ? null : byId.get(id);
       if (target && !target.id) target.id = prefix + id;
-      attr(el, name, target ? target.id : undefined);
+      if (target && name === 'aria-labelledby' && el._craftOwnLabel != null) {
+        if (!el.id) el.id = prefix + el._craftOwnLabel;
+        attr(el, name, el.id + ' ' + target.id);
+      } else attr(el, name, target ? target.id : undefined);
     }
   }
   if (update.focus != null) {

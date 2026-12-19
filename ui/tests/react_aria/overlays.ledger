@@ -2,16 +2,16 @@ overlays/DismissButton.test.tsx::DismissButton > should have a default aria-labe
 overlays/DismissButton.test.tsx::DismissButton > should accept an aria-label	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
 overlays/DismissButton.test.tsx::DismissButton > should accept an aria-labelledby	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
 overlays/DismissButton.test.tsx::DismissButton > should accept an aria-labelledby and aria-label	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
-overlays/Overlay.test.js::Overlay > restores focus to the element returned by a restoreFocus function	gap	missing: a restore-focus callback for an overlay
+overlays/Overlay.test.js::Overlay > restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::an_anchored_overlay_uses_the_callback_destination
 overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [button]	ported	tests/kit.rs::behind_a_modal_is_hidden_from_assistive_technology
 overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except multiple elements	gap	missing: hiding everything outside a non-modal popup (combobox or select list) while its field stays exposed
 overlays/ariaHideOutside.test.js::ariaHideOutside > should not traverse into an already hidden container	n/a	DOM aria-hidden attribute bookkeeping
 overlays/ariaHideOutside.test.js::ariaHideOutside > should not overwrite an existing aria-hidden prop	n/a	DOM aria-hidden attribute bookkeeping
-overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added outside while active	gap	untested: content mounted behind an open modal while it is open stays hidden from assistive technology
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added outside while active	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added to an already hidden container	n/a	DOM aria-hidden bookkeeping inside already-hidden containers
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added along with a top layer element	gap	untested: a toast shown while a modal is open stays exposed to assistive technology
 overlays/ariaHideOutside.test.js::ariaHideOutside > should recognize dynamically added top layer element with data-react-aria-top-layer="" (attribute presence)	gap	untested: a toast shown while a modal is open stays exposed to assistive technology
-overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added inside a target element	gap	untested: content mounted inside an open modal is exposed
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added inside a target element	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented	n/a	DOM reparenting under a MutationObserver
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented to a hidden container	n/a	DOM reparenting under a MutationObserver
 overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted
@@ -38,7 +38,7 @@ overlays/useModalOverlay.test.js::useModalOverlay > should hide the overlay when
 overlays/useModalOverlay.test.js::useModalOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	gap	missing: a predicate deciding per pressed element whether an outside press closes the overlay
 overlays/useOverlay.shadow.test.js::useOverlay with shadow dom > should close the overlay when clicking outside if shouldCloseOnInteractOutside returns true	n/a	shadow DOM
 overlays/useOverlay.shadow.test.js::useOverlay with shadow dom > should not close the overlay when clicking outside if shouldCloseOnInteractOutside returns false	n/a	shadow DOM
-overlays/useOverlay.test.js::useOverlay > should not focus the overlay if a child is focused	gap	untested: an overlay opened with focus already inside it does not take focus to its root
+overlays/useOverlay.test.js::useOverlay > should not focus the overlay if a child is focused	ported	gallery/tests/cases/overlays.rs::opening_a_dialog_preserves_the_child_that_requested_focus
 overlays/useOverlay.test.js::useOverlay > should hide the overlay when clicking outside if isDismissble is true	ported	tests/a11y.rs::a_popover_menu_closes_on_outside_and_trigger_presses
 overlays/useOverlay.test.js::useOverlay > should hide the overlay when clicking outside if shouldCloseOnInteractOutside returns true	ported	tests/rx_components.rs::a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger
 overlays/useOverlay.test.js::useOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	gap	missing: a predicate deciding per pressed element whether an outside press closes the overlay

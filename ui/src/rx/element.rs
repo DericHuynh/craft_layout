@@ -367,6 +367,7 @@ pub(crate) struct Overlay<'b> {
     /// returns when it goes; `true` keeps Tab inside (a modal).
     pub(crate) modal: Option<crate::graph::FocusScope>,
     pub(crate) restore_target: Option<Input<'b, Option<crate::view::ElementRef>>>,
+    pub(crate) restore_callback: Option<crate::focus::RestoreCallback>,
     /// What an outside press or Escape does (an overlay's).
     pub(crate) dismiss: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// While it holds: no pointer, focus or reading (a dialog leaving).
@@ -837,6 +838,11 @@ impl<'b> Element<'b> {
     /// Where a focus scope returns focus on closing, if this node is still
     /// mounted and visible. Otherwise it uses its opener.
     pub fn restore_focus_to(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.overlay_part().restore_target = Some(target); self }
+    /// Choose where this focus scope returns focus when it closes.
+    pub fn restore_focus_with(mut self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self {
+        self.overlay_part().restore_callback = Some(alloc::rc::Rc::new(choose));
+        self
+    }
     /// A list that answers a field it belongs to (a combobox's): focus
     /// stays in the field when it opens, and a press inside it does not
     /// move focus, so typing goes on while the pointer chooses.
@@ -911,7 +917,16 @@ impl<'b> Element<'b> {
     /// Uses the accessible name of the mounted, exposed node in `target`.
     /// While that node is unavailable, the element keeps its own name.
     pub fn aria_labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
-        self.semantics_part().label_source = Some(Box::new(move |cx| cx[target]));
+        let semantics = self.semantics_part();
+        semantics.label_source = Some(Box::new(move |cx| cx[target]));
+        semantics.declared.label_source_keeps_own = false;
+        self
+    }
+    /// Use this element's name followed by the name of the exposed node in 'target'.
+    pub fn aria_labelled_by_ref_with_own(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        let semantics = self.semantics_part();
+        semantics.label_source = Some(Box::new(move |cx| cx[target]));
+        semantics.declared.label_source_keeps_own = true;
         self
     }
     /// Takes its description from an exposed element (`aria-describedby`).
@@ -1124,16 +1139,28 @@ impl<'b> Element<'b> {
     /// is held `threshold_ms` without leaving it or being let go: a long
     /// press. The press then clicks nothing. A keyboard never makes one.
     pub fn on_long_press(self, threshold_ms: f64, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        self.on_long_press_when(threshold_ms, |_, _| true, f)
+    }
+    pub(crate) fn on_long_press_when(
+        self,
+        threshold_ms: f64,
+        accepts: impl Fn(&Ctx<'b>, bool) -> bool + 'b,
+        f: impl Fn(&mut Ui<'b>) + 'b,
+    ) -> Self {
+        let accepts = alloc::rc::Rc::new(accepts);
         let f = alloc::rc::Rc::new(f);
         let held = alloc::rc::Rc::new(core::cell::Cell::new(None::<u64>));
         let (on_leave, on_up) = (held.clone(), held.clone());
-        self.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| {
+        self.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+            let touch = event.touch;
+            if !accepts(cx, touch) { return; }
             let press = crate::events::current_press();
             held.set(press);
-            let (held, f) = (held.clone(), f.clone());
+            let (held, accepts, f) = (held.clone(), accepts.clone(), f.clone());
             cx.task(crate::tasks::sleep(threshold_ms), move |cx, ()| {
                 if press.is_none() || held.get() != press || crate::events::current_press() != press { return; }
                 held.set(None);
+                if !accepts(cx, touch) { return; }
                 crate::events::press_dragged();
                 f(cx);
             });

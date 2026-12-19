@@ -84,7 +84,9 @@ impl Graph<'_> {
             }
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
             if let Some(target) = semantics.and_then(|s| s.controls) { links.push((el, target.0)); }
-            if let Some(source) = semantics.and_then(|s| s.label_source) { labels.push((el, source.0)); }
+            if let Some(s) = semantics && let Some(source) = s.label_source {
+                labels.push((el, source.0, s.declared.label_source_keeps_own));
+            }
             if let Some(source) = semantics.and_then(|s| s.description_source) { descriptions.push((el, source.0)); }
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
                 lenders.push((el, s.declared.has_popup, s.expanded));
@@ -171,6 +173,7 @@ impl Graph<'_> {
                     has_popup: declared.has_popup,
                     controls: None,
                     labelled_by: None,
+                    own_label: None,
                     described_by: None,
                     autocomplete: declared.autocomplete,
                     editable_text: declared.editable_text,
@@ -205,15 +208,23 @@ impl Graph<'_> {
         // a hidden target, or an overlay fading out must never dangle.
         if !links.is_empty() || !lenders.is_empty() || !labels.is_empty() || !descriptions.is_empty() {
             let mut index: hashbrown::HashMap<El, usize> = out.iter().enumerate().map(|(i, n)| (n.element, i)).collect();
-            let labels: Vec<_> = labels.into_iter().filter_map(|(el, label)| {
+            let labels: Vec<_> = labels.into_iter().filter_map(|(el, label, keeps_own)| {
                 let (&el, &label) = (index.get(&el)?, index.get(&label)?);
                 let source = &out[label];
-                (el != label && !source.name.is_empty()).then(|| (el, source.id, source.name.clone(), source.label_message))
+                (el != label && !source.name.is_empty()).then(|| (el, source.id, source.name.clone(), source.label_message, keeps_own))
             }).collect();
-            for (el, source, name, message) in labels {
-                out[el].labelled_by = Some(source);
-                out[el].name = name;
-                out[el].label_message = message;
+            for (el, source, name, message, keeps_own) in labels {
+                let node = &mut out[el];
+                node.labelled_by = Some(source);
+                if keeps_own && !node.name.is_empty() {
+                    let own = core::mem::take(&mut node.name);
+                    node.name = alloc::format!("{own} {name}");
+                    node.own_label = Some(own);
+                    node.label_message = None;
+                } else {
+                    node.name = name;
+                    node.label_message = message;
+                }
             }
             for (el, description) in descriptions {
                 let (Some(&el), Some(&source)) = (index.get(&el), index.get(&description)) else { continue };
