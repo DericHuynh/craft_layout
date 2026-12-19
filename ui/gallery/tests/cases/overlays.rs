@@ -148,20 +148,55 @@ mod dialog {
     }
 
     #[test]
-    fn only_the_selected_radio_is_a_tab_stop_inside_and_outside_forms() {
+    fn tab_stops_follow_selection_and_interleaved_controls_in_and_out_of_forms() {
         let mut steps = Vec::new();
         for setting in ["click:Radio group in a form", "click:Radio group outside a form"] {
             steps.extend([
                 s(setting, "Set the radio group's form context"),
                 s("click:@Edit profile", "Open the dialog before the radio group").check(C::focused("@Display name")),
-                s("key:Tab", "Tab enters at the selected radio").check(C::focused("@Team")).check(C::checked("Team", true)),
-                s("key:Tab", "Tab skips the other radios").check(C::focused("@Cancel")),
+                s("key:Tab", "Tab enters at the selected radio").check(C::focused("@Team")).check(C::checked("Team", true))
+                    .check(C::described("Team", "Shared access for a team.")),
+                s("key:Tab", "The interleaved button keeps its own Tab stop").check(C::focused("@Plan details")),
+                s("key:Tab", "Skip the remaining radio in the selected group and enter the unchecked group").check(C::focused("@Email")),
+                s("key:Tab", "The next unchecked radio is skipped in favor of the button").check(C::focused("@Contact details")),
+                s("key:Tab", "A new run of unchecked radios has its own Tab stop").check(C::focused("@Text message")),
+                s("key:Tab", "Leave the unchecked group").check(C::focused("@Cancel")),
+                s("key:shift-Tab", "Shift+Tab reaches the final unchecked radio").check(C::focused("@Text message")),
+                s("key:shift-Tab", "The interleaved button stays in the reverse order").check(C::focused("@Contact details")),
+                s("key:shift-Tab", "Enter the previous run from the end").check(C::focused("@Phone call")),
+                s("key:shift-Tab", "Skip the remaining unchecked radio").check(C::focused("@Plan details")),
                 s("key:shift-Tab", "Shift+Tab returns to the selected radio").check(C::focused("@Team")),
-                s("key:shift-Tab", "Shift+Tab leaves the group").check(C::focused("@Display name")),
+                s("key:shift-Tab", "Shift+Tab leaves the selected group").check(C::focused("@Display name")),
                 s("key:Escape", "Close the dialog"),
             ]);
         }
         play(Story::Dialog, steps);
+    }
+
+    #[test]
+    fn tab_enters_an_unselected_radio_group_from_either_end() {
+        play(Story::Dialog, vec![
+            s("click:Unselected radio group", "Use a radio group with no selection"),
+            s("click:@Edit profile", "Open the dialog before the radio group"),
+            s("key:Tab", "Tab enters at the first radio").check(C::focused("@Free")).check(C::checked("Free", false)).check(C::ring("@Free", true)),
+            s("key:Tab", "Tab moves past the rest of the group").check(C::focused("@Cancel")),
+            s("key:shift-Tab", "Shift+Tab enters from the last radio").check(C::focused("@Enterprise"))
+                .check(C::checked("Enterprise", false)).check(C::ring("@Enterprise", true)),
+            s("key:shift-Tab", "Shift+Tab leaves after one stop").check(C::focused("@Display name")),
+        ]);
+    }
+
+    #[test]
+    fn radio_arrows_pass_over_other_controls_without_changing_their_focus_behavior() {
+        play(Story::Dialog, vec![
+            s("click:Radio group outside a form", "Include a button between two radios"),
+            s("click:@Edit profile", "Open the dialog"),
+            s("key:Tab", "Start at the selected radio").check(C::focused("@Team")),
+            s("key:Right", "Right skips the intervening button").check(C::focused("@Enterprise")).check(C::checked("Enterprise", true)),
+            s("key:Left", "Left skips it in the other direction").check(C::focused("@Team")).check(C::checked("Team", true)),
+            s("key:Tab", "The button is still reachable by Tab").check(C::focused("@Plan details")),
+            s("key:Right", "The button keeps its own keys").check(C::focused("@Plan details")).check(C::checked("Team", true)),
+        ]);
     }
 
     #[test]
@@ -606,7 +641,20 @@ mod sheet {
     fn open_and_close() {
         play(Story::Sheet, vec![
             s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::shows("Two items, ready to order.")).check(C::near("@Your cart", Side::Right)),
-            s("key:Escape", "Escape closes it").check(C::hides("Two items, ready to order.")),
+            s("key:Escape", "Escape closes the sheet and restores its trigger").check(C::hides("Two items, ready to order."))
+                .check(C::focused("@Show cart")),
+        ]);
+    }
+
+    #[test]
+    fn outside_presses_follow_the_sheets_dismissal_policy() {
+        play(Story::Sheet, vec![
+            s("click:@Show cart", "Open the default sheet").check(C::aria("dialog \"Your cart\"")),
+            s("click:4,4", "An outside press dismisses it by default").check(C::hides("@Your cart")).check(C::focused("@Show cart")),
+            s("click:#Arg::Dismissible", "Keep the sheet open on an outside press"),
+            s("click:@Show cart", "Open the sheet with dismissal disabled"),
+            s("click:4,4", "An outside press leaves the sheet open").check(C::aria("dialog \"Your cart\"")),
+            s("key:Escape", "Escape still restores focus to the trigger").check(C::hides("@Your cart")).check(C::focused("@Show cart")),
         ]);
     }
 

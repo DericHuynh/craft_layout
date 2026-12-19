@@ -442,10 +442,10 @@ impl<'b> From<Switch<'b>> for View<'b> {
 /// writable cell of `Option<V>`. Up and Left choose the previous, Down and
 /// Right the next (Left and Right swapped right to left), passing over
 /// options that can't be chosen and going round past the ends. Focus
-/// moves with the choice, and the group is one Tab stop (the chosen
-/// radio, or the first).
+/// moves with the choice. Tab stops at the chosen radio, or enters
+/// unchecked options from the direction of travel.
 pub struct RadioGroup<'b, V: 'static> {
-    options: Vec<(V, crate::rx::Text)>,
+    entries: Vec<RadioEntry<'b, V>>,
     value: super::Binding<'b, Option<V>>,
     vertical: bool,
     /// Options shown but not choosable.
@@ -464,6 +464,11 @@ pub struct RadioGroup<'b, V: 'static> {
     style: StyleRefinement,
 }
 
+enum RadioEntry<'b, V> {
+    Option { value: V, label: crate::rx::Text, description: Option<crate::rx::Text> },
+    Child(View<'b>),
+}
+
 impl<V: 'static> Styled for RadioGroup<'_, V> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
@@ -472,13 +477,27 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
     /// A group choosing into `value`, stacked vertically, with no options yet.
     pub fn new(value: impl super::IntoBinding<'b, Option<V>>) -> Self {
         RadioGroup {
-            options: Vec::new(),
+            entries: Vec::new(),
             value: value.into_binding(),
             vertical: true, disabled_options: None, disabled: None, read_only: None, required: false, invalid: None, description: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// A radio choosing `value`, labelled `label`.
-    pub fn option(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.options.push((value, label.into())); self }
+    pub fn option(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self {
+        self.entries.push(RadioEntry::Option { value, label: label.into(), description: None });
+        self
+    }
+    /// A radio with an accessible description of this option.
+    pub fn option_with_description(mut self, value: V, label: impl Into<crate::rx::Text>, description: impl Into<crate::rx::Text>) -> Self {
+        self.entries.push(RadioEntry::Option { value, label: label.into(), description: Some(description.into()) });
+        self
+    }
+    /// Inserts another view among the options. Its controls have their
+    /// own Tab stops and radio arrow navigation passes over them.
+    pub fn child(mut self, view: impl IntoView<'b>) -> Self {
+        self.entries.push(RadioEntry::Child(view.into_view()));
+        self
+    }
     /// Options side by side.
     pub fn horizontal(mut self) -> Self { self.vertical = false; self }
     /// Options stacked (the default).
@@ -505,7 +524,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
 #[crate::view]
 fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) {
     use crate::looks::ChoicePart;
-    let RadioGroup { options, value, vertical, disabled_options, disabled, read_only, required, invalid, description, size, id, style } = g;
+    let RadioGroup { entries, value, vertical, disabled_options, disabled, read_only, required, invalid, description, size, id, style } = g;
     let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -518,12 +537,14 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let missing = move |cx: &Ctx<'b>| native && wrong(cx) && required && get(cx).is_none();
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| if !disabled.holds(cx) && !fixed.holds(cx) { set(cx, v) });
     let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
-    let values: &'b [V] = cx.alloc(options.iter().map(|(v, _)| v.clone()).collect::<Vec<V>>());
-    let refs: Vec<_> = options.iter().map(|_| cx.node_ref()).collect();
+    let values: &'b [V] = cx.alloc(entries.iter().filter_map(|entry| match entry {
+        RadioEntry::Option { value, .. } => Some(value.clone()),
+        RadioEntry::Child(_) => None,
+    }).collect::<Vec<V>>());
+    let refs: Vec<_> = values.iter().map(|_| cx.node_ref()).collect();
     let refs: &'b [_] = cx.alloc(refs);
     // Which options can't be chosen.
     let blocked: &'b [bool] = cx.alloc(values.iter().map(|v| disabled_options.as_ref().is_some_and(|f| f(v))).collect::<Vec<bool>>());
-    let first_open = blocked.iter().position(|b| !b).unwrap_or(0);
     // The chosen index, or none: what every radio reads.
     let chosen = cx.derive(move |cx| get(cx).and_then(|v| values.iter().position(|x| *x == v)));
     let usable: &'b [bool] = cx.alloc(blocked.iter().map(|b| !b).collect::<Vec<bool>>());
@@ -537,27 +558,41 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             if disabled.holds(cx) { return; }
             // Every arrow moves, round past the ends (a native radio
             // group's keys), from the radio focus is on.
-            let here = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())).or(cx[chosen]);
+            let Some(here) = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())) else { return; };
             let delegate = crate::rx::collection::LinearDelegate::new(usable).orientation(orientation).rtl(rtl);
             let options = crate::rx::collection::KeyOptions::stops(true, false, rtl);
             let Some((key, modifiers)) = super::stop_key(event) else { return };
             // Home and End are not a radio group's.
             if matches!(key, crate::events::Key::Home | crate::events::Key::End) { return; }
-            let outcome = crate::rx::collection::on_stop_key(key, modifiers, &delegate, here, &mut typeahead.borrow_mut(), crate::tasks::now(), &options);
+            let outcome = crate::rx::collection::on_stop_key(key, modifiers, &delegate, Some(here), &mut typeahead.borrow_mut(), crate::tasks::now(), &options);
             let Some(next) = outcome.focus else { return };
             set(cx, values[next].clone());
             // Focus moves with the choice, as a native radio group's does.
             if let Some(el) = cx[refs[next]] { el.focus(); }
             event.stop_propagation();
         });
+    group.semantics_part().declared.roving_radios = true;
     group = if vertical { group.flex_col() } else { group.flex_row() };
-    for (index, (_, text)) in options.into_iter().enumerate() {
+    let mut next_index = 0;
+    let mut first = true;
+    for entry in entries {
+        let (text, description) = match entry {
+            RadioEntry::Option { label, description, .. } => (label, description),
+            RadioEntry::Child(view) => {
+                group = group.child(view);
+                first = true;
+                continue;
+            }
+        };
+        let index = next_index;
+        next_index += 1;
         let (circle_on, dot, off_look) = (circle.selected.clone(), dot.clone(), row_look.disabled.clone());
         let off = blocked[index];
+        let first_open = first && !off;
+        if first_open { first = false; }
         let radio = div().part(crate::name::Part::Item(index as u32)).role(Role::Radio).focusable().cursor_pointer().look(&row_look)
             .node_ref(refs[index])
-            // One Tab stop: the chosen radio, or the first that can be chosen.
-            .tab_stop(move |cx| !off && !disabled.holds(cx) && cx[chosen].unwrap_or(first_open) == index)
+            .tab_stop(move |cx| !off && !disabled.holds(cx) && cx[chosen].map_or(first_open, |chosen| chosen == index))
             .state(State::Disabled, move |cx| off || disabled.holds(cx))
             .state(State::Checked, move |cx| cx[chosen] == Some(index))
             .on(crate::rx::Click, move |cx, _| if !off { set(cx, values[index].clone()) })
@@ -566,6 +601,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
                 .child(crate::rx::show(move |cx| cx[chosen] == Some(index)).then(move |_| div().look(&dot).into())))
             .child(sized::maybe(div().text_sm(), size, sized::text).child(text.element()));
         let mut radio = sized::maybe(radio, size, sized::row);
+        if let Some(description) = description { radio = radio.aria_description(description); }
         if off { radio = radio.style_with(move |_, s| { let mut s = s; s.refine(&off_look); s }); }
         group = group.child(radio);
     }

@@ -1240,7 +1240,7 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
     if next || previous {
         let back = previous && !next;
         let next = graph::with(|graph| {
-            let (order, before) = graph.tab_order_from(graph.focus.focused);
+            let (order, before) = graph.tab_order_from(graph.focus.focused, back);
             if order.is_empty() {
                 return None;
             }

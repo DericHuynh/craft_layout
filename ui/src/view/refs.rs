@@ -90,7 +90,7 @@ impl ElementRef {
     /// control inside it. Whether there was one.
     pub fn tab_past(&self, forward: bool) -> bool {
         let target = graph::with(|graph| {
-            let (order, _) = graph.tab_order_from(None);
+            let (order, _) = graph.tab_order_from(None, false);
             let at = order.iter().position(|&el| el == self.0)?;
             // On round the order, as Tab wraps.
             let outside = |el: &El| !graph.contains(self.0, *el);

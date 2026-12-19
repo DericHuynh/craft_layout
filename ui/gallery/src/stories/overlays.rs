@@ -36,6 +36,7 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (tab_keys, nested, radio) = (cx.input(false), cx.input(false), cx.input(0u8));
     let note = cx.input(String::from("A note"));
     let plan = cx.input(Some(1u8));
+    let (channel, unselected_plan) = (cx.input(None::<u8>), cx.input(None::<u8>));
     let target = cx.node_ref();
     let opener = cx.node_ref();
     let canvas = rx::column().gap_3().items_start()
@@ -59,10 +60,18 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                             .child(rx::button().hidden().child(rx::label(M::HiddenControl)))
                             .child(TextInput::new(note).label(M::ProfileNote).select_all_on_tab());
                     }
-                    if radio != 0 {
-                        let choices = RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise);
-                        let choices: rx::View<'_> = if radio == 1 { Form::new().child(choices).into() } else { choices.into() };
-                        body = body.child(choices);
+                    if matches!(radio, 1 | 2) {
+                        let plans = RadioGroup::new(plan).id(Ids::Group).option(0, M::Free)
+                            .option_with_description(1, M::TeamPlan, M::RadioTeamDescription)
+                            .child(Button::new(M::RadioPlanDetails).ghost())
+                            .option(2, M::Enterprise);
+                        let channels = RadioGroup::new(channel).id(Ids::Inner).option(0, M::EmailChannel).option(1, M::RadioPhone)
+                            .child(Button::new(M::RadioContactDetails).ghost())
+                            .option(2, M::TextMessage);
+                        let groups = rx::column().gap_2().child(plans).child(channels);
+                        body = if radio == 1 { body.child(Form::new().child(groups)) } else { body.child(groups) };
+                    } else if radio == 3 {
+                        body = body.child(RadioGroup::new(unselected_plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise));
                     }
                     if nested {
                         let child_open = cx.input(false);
@@ -95,7 +104,7 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions),
         bool_arg(tab_keys, Arg::TabKeys), bool_arg(nested, Arg::Nested),
-        choice(radio, Arg::Choose, &[M::ModeNone, M::DialogRadioForm, M::DialogRadioStandalone]),
+        choice(radio, Arg::Choose, &[M::ModeNone, M::DialogRadioForm, M::DialogRadioStandalone, M::DialogRadioUnselected]),
     ] }
 }
 
@@ -219,13 +228,18 @@ pub(super) const SHEET: Spec = Spec {
 fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let open = cx.input(false);
     let edge = cx.input(1u8);
+    let dismissible = cx.input(true);
     let canvas = rx::column().gap_3().items_start()
         .child(Button::new(M::ShowCart).outline().id(Ids::Subject).on_click(move |cx| cx[open] = true))
         .child(dynamic(move |cx| cx[edge], move |_, edge| Sheet::new(open).edge([Edge::Left, Edge::Right, Edge::Bottom][edge as usize]).size(px(280.0)).title(M::YourCart)
+            .on_close_request(move |cx, reason| cx[dismissible] || reason != craft_ui::components::CloseReason::Backdrop)
             .content_element(|_| rx::div().text_sm().child(rx::label(M::TwoItems))).into()))
         .into();
-    let code = cx.derive(move |cx| format!("Sheet::new(open).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\")\n    .content(|_| items())", ["Left", "Right", "Bottom"][cx[edge] as usize]));
-    Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge])] }
+    let code = cx.derive(move |cx| {
+        let backdrop = if cx[dismissible] { "" } else { "\n    .on_close_request(|_, reason| reason != CloseReason::Backdrop)" };
+        format!("Sheet::new(open).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\"){backdrop}\n    .content(|_| items())", ["Left", "Right", "Bottom"][cx[edge] as usize])
+    });
+    Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge]), bool_arg(dismissible, Arg::Dismissible)] }
 }
 
 pub(super) const CONTEXT_MENU: Spec = Spec {

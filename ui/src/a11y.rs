@@ -427,6 +427,8 @@ pub struct Declared {
     pub menu_dismissal: Option<MenuDismissal>,
     /// This menu item accepts a mouse release from its trigger or menu.
     pub menu_release_item: bool,
+    /// Tab enters each run of unchecked radios from the direction of travel.
+    pub roving_radios: bool,
 }
 
 /// How a menu tree handles presses outside it.

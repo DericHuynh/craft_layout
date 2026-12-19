@@ -46,7 +46,7 @@ rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores
 rac/Sheet.test.js::Sheet > renders an accessible modal dialog with default class names and attributes	ported	tests/rx_components.rs::a_sheet_slides_from_its_edge_and_a_hover_card_waits
 rac/Sheet.test.js::Sheet > passes sheet render props to className, style, and children functions	n/a	render props and class names
 rac/Sheet.test.js::Sheet > supports custom class names on SheetContent	n/a	render props and class names
-rac/Sheet.test.js::Sheet > closes on Escape and restores focus to the trigger	gap	untested: Escape on a sheet gives focus back to its trigger
+rac/Sheet.test.js::Sheet > closes on Escape and restores focus to the trigger	ported	gallery/tests/cases/overlays.rs::open_and_close
 rac/Sheet.test.js::Sheet > restores focus to the element returned by a restoreFocus function	gap	missing: a restore-focus callback for a sheet
 rac/Sheet.test.js::Sheet > defers hiding outside content and focusing the dialog until the enter animation completes	n/a	animation timing of hiding outside content
 rac/Sheet.test.js::Sheet > does not scroll the page when a native autoFocus field inside the sheet is focused	n/a	scroll-driven entrance details
@@ -55,8 +55,8 @@ rac/Sheet.test.js::Sheet > enter scroll > skips the part where the sheet is stil
 rac/Sheet.test.js::Sheet > enter scroll > does not skip when the sheet is already partly on screen	n/a	scroll-driven entrance details
 rac/Sheet.test.js::Sheet > enter scroll > ignores the scrollend from the jump and waits for the enter scroll to finish	n/a	scroll-driven entrance details
 rac/Sheet.test.js::Sheet > closes via the close function passed to SheetContent children	n/a	render-function close callback
-rac/Sheet.test.js::Sheet > closes when interacting outside the sheet by default	gap	untested: an outside press closes a sheet
-rac/Sheet.test.js::Sheet > does not close when interacting outside a non-dismissable sheet	gap	untested: an outside press leaves a non-dismissable sheet open
+rac/Sheet.test.js::Sheet > closes when interacting outside the sheet by default	ported	gallery/tests/cases/overlays.rs::outside_presses_follow_the_sheets_dismissal_policy
+rac/Sheet.test.js::Sheet > does not close when interacting outside a non-dismissable sheet	ported	gallery/tests/cases/overlays.rs::outside_presses_follow_the_sheets_dismissal_policy
 rac/Sheet.test.js::Sheet > supports controlled open state	n/a	React controlled open state
 rac/Sheet.test.js::Sheet > visibility > observes the sheet content visibility	n/a	IntersectionObserver visibility tracking
 rac/Sheet.test.js::Sheet > visibility > marks the sheet as expanded only when fully visible	n/a	IntersectionObserver visibility tracking

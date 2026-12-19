@@ -61,27 +61,57 @@ impl Graph<'_> {
     /// when `from` is among the elements Tab passes but is not a stop
     /// itself (a landmark F6 focused, an element left out of Tab's
     /// order), how many stops come before it: Tab goes on from there.
-    pub(crate) fn tab_order_from(&self, from: Option<El>) -> (Vec<El>, Option<usize>) {
+    pub(crate) fn tab_order_from(&self, from: Option<El>, backwards: bool) -> (Vec<El>, Option<usize>) {
+        use crate::a11y::Role;
         let anchored = self.anchored_overlays();
-        let mut order = Vec::new();
-        let mut before = None;
+        let mut candidates = Vec::new();
+        let mut selected_groups = hashbrown::HashSet::new();
         let root = self.top_modal().unwrap_or(self.body);
         let focused = self.focus.focused;
         // Each element, and whether an element around it keeps what is
         // inside it out of the order (`State::ArrowsOnly`).
-        let mut stack = alloc::vec![(root, false)];
-        while let Some((el, out)) = stack.pop() {
+        let mut stack = alloc::vec![(root, false, None)];
+        while let Some((el, out, group)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) {
                 continue;
             }
-            if Self::takes_focus(data) && ((!data.skip_tab && !out) || focused == Some(el)) {
+            let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+            let radio_group = group.filter(|_| semantics.is_some_and(|s| s.role == Some(Role::Radio)));
+            if let Some(group) = radio_group && semantics.is_some_and(|s| s.checked == Some(true)) {
+                selected_groups.insert(group);
+            }
+            let takes = Self::takes_focus(data);
+            let ordinary = takes && ((!data.skip_tab && !out) || focused == Some(el));
+            let radio_group = radio_group.filter(|_| takes && !out);
+            if ordinary || radio_group.is_some() || Some(el) == from {
+                candidates.push((el, ordinary, radio_group));
+            }
+            let group = if semantics.is_some_and(|s| s.role == Some(Role::RadioGroup)) {
+                semantics.filter(|s| s.declared.roving_radios).map(|_| el)
+            } else { group };
+            let out = out || data.state & ARROWS_ONLY != 0;
+            stack.extend(self.reading_children(el, &anchored).into_iter().rev().map(|child| {
+                // A popup can be read under an opener in a radio group,
+                // while its controls belong to a separate scope.
+                let group = group.filter(|_| self.parent(child) != Some(self.overlay));
+                (child, out, group)
+            }));
+        }
+        let mut order = Vec::new();
+        let mut before = None;
+        for (i, &(el, ordinary, group)) in candidates.iter().enumerate() {
+            let takes_tab = if let Some(group) = group.filter(|group| !selected_groups.contains(group)) {
+                // An unchecked group has one stop in each run of radios.
+                // An intervening tabbable control starts another run.
+                let adjacent = if backwards { candidates.get(i + 1) } else { i.checked_sub(1).and_then(|i| candidates.get(i)) };
+                adjacent.and_then(|candidate| candidate.2) != Some(group) || focused == Some(el)
+            } else { ordinary };
+            if takes_tab {
                 order.push(el);
             } else if Some(el) == from {
                 before = Some(order.len());
             }
-            let out = out || data.state & ARROWS_ONLY != 0;
-            stack.extend(self.reading_children(el, &anchored).into_iter().rev().map(|c| (c, out)));
         }
         (order, before)
     }
