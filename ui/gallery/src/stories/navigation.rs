@@ -172,15 +172,17 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use alloc::string::ToString;
     let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (moves, lazy) = (cx.input(false), cx.input(false));
+    let demo = cx.input(0u8);
     // Controls in each row: none, or a field and a button the keys reach.
     let controls = cx.input(0u8);
     // The whole tree disabled; names and descriptions; checkboxes; rows
     // that are links (a navigation tree).
     let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release]));
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release], cx[demo]));
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
-        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release))| {
+        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo))| {
+            if demo > 0 { return tree_state_demo(cx, demo); }
             let selected = cx.input(None::<String>);
             // In a navigation tree, the file shown: view.rs to start.
             let opened = cx.input(links.then(|| String::from("view.rs")));
@@ -277,6 +279,13 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
+        match cx[demo] {
+            1 | 3 => return String::from("Tree::new(selected, |cx| cx[files].clone())\n    .empty(\"No files\")"),
+            2 => return String::from("Tree::new(selected, |_| Vec::new())\n    .empty_view(|_| column().child(docs_link).child(examples_link).into())"),
+            4 => return String::from("Tree::new(selected, |cx| folders(cx))\n    .on_expand(|cx, folder| add_children(cx, folder))"),
+            5 => return String::from("Tree::new(focused, |_| files())\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection)"),
+            _ => {}
+        }
         let mut code = String::from(if cx[long] {
             "Tree::new(selected, |_| (1..=40).map(|f| folder(f)\n    .children((1..=50).map(|i| file(f, i)))).collect())"
         } else {
@@ -302,6 +311,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
+        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled]),
         bool_arg(moves, Arg::MoveInto),
         bool_arg(lazy, Arg::Lazy),
         bool_arg(many, Arg::PickMany),
@@ -316,6 +326,48 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
     ] }
+}
+
+fn tree_state_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
+    use craft_ui::rx::collection::DisabledBehavior;
+    let focused = cx.input(None::<&'static str>);
+    let files = cx.input(false);
+    let library = cx.input(false);
+    let examples = cx.input(false);
+    let mut tree = Tree::new(focused, move |cx| {
+        let item = |name: &'static str| TreeItem::new(name, Text::untranslated(name));
+        if demo == 4 {
+            let root = item("Library").lazy();
+            if !cx[library] { return alloc::vec![root, item("License")]; }
+            let folder = item("Examples").lazy();
+            let folder = if cx[examples] { folder.child(item("Snippet")) } else { folder };
+            return alloc::vec![root.child(item("Manual")).child(folder), item("License")];
+        }
+        if demo == 5 { return alloc::vec![item("Manual"), item("License").disabled(true)]; }
+        if cx[files] { alloc::vec![item("Manual"), item("License")] } else { alloc::vec![] }
+    }).label(M::Files).id(Ids::Subject);
+    tree = if demo == 4 { tree.row_controls(|_, _| rx::View::empty()) } else { tree.checkboxes() };
+    if demo == 2 {
+        use craft_ui::url::Url;
+        tree = tree.empty_view(|_| rx::column().gap_1()
+            .child(Link::new(M::ReadDocs).href(Url::from_static("https://example.com/docs")))
+            .child(Link::new(M::MenuExamples).href(Url::from_static("https://example.com/examples"))).into());
+    } else if demo == 4 {
+        tree = tree.on_expand(move |cx, &folder| match folder {
+            "Library" => cx[library] = true,
+            "Examples" => cx[examples] = true,
+            _ => {}
+        });
+    } else if demo == 5 {
+        let selected = cx.input(alloc::vec::Vec::<&'static str>::new());
+        tree = tree.selection(selected).disabled_behavior(DisabledBehavior::Selection);
+    } else { tree = tree.empty(M::TreeNoFiles); }
+    let before = Button::new(M::TreeBefore).outline().on_click(move |cx| {
+        if demo == 3 { cx.task(async { craft_ui::tasks::sleep(2000.0).await }, move |cx, _| cx[files] = true); }
+    });
+    rx::column().gap_2().items_start().w_full()
+        .child(before).child(rx::div().w_full().child(tree))
+        .child(Button::new(M::TreeAfter).outline()).into()
 }
 
 pub(super) const SETTINGS: Spec = Spec {

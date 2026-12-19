@@ -174,10 +174,20 @@ pub struct Tree<'b, K: 'static> {
     all_disabled: Option<super::Prop<'b, bool>>,
     checkboxes: Option<super::Prop<'b, bool>>,
     press_up: bool,
+    empty: Option<EmptyState<'b>>,
 }
 
 /// The controls at the end of a row, for its key.
 type RowControls<'b, K> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>, &K) -> View<'c> + 'b>;
+
+enum EmptyState<'b> {
+    Message(Text),
+    Controls(Box<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FocusGroup { Tree }
+impl crate::name::Names<crate::name::kind::Group> for FocusGroup {}
 
 impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A tree of `items` (following cells), selecting into `selected`.
@@ -186,7 +196,7 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
             items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: None, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
-            dnd: None, on_expand: None, loading: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false,
+            dnd: None, on_expand: None, loading: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false, empty: None,
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
@@ -291,6 +301,13 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A mouse press selects as the button comes up, not as it goes down
     /// (React Aria's `shouldSelectOnPressUp`).
     pub fn select_on_press_up(mut self) -> Self { self.press_up = true; self }
+    /// The message shown when there are no rows. The tree remains a Tab stop.
+    pub fn empty(mut self, message: impl Into<Text>) -> Self { self.empty = Some(EmptyState::Message(message.into())); self }
+    /// The controls shown when there are no rows. Tab goes directly to them.
+    pub fn empty_view(mut self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
+        self.empty = Some(EmptyState::Controls(Box::new(build)));
+        self
+    }
 }
 
 impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
@@ -325,6 +342,7 @@ struct Rows<'b, K: 'static> {
     grid: bool,
     boxes_visible: Option<super::Flag<'b>>,
     all_disabled: super::Flag<'b>,
+    disabled_behavior: DisabledBehavior,
     current: Option<&'b dyn Fn(&Ctx<'b>) -> Option<K>>,
     confirm: Option<&'b dyn Fn(&mut Ui<'b>, &K)>,
     check: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
@@ -333,7 +351,7 @@ struct Rows<'b, K: 'static> {
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up } = tree;
+    let Tree { items, selected, expanded, confirm, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up, empty } = tree;
     let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
     let current: Option<&'b dyn Fn(&Ctx<'b>) -> Option<K>> = match current { Some(f) => Some(&**cx.alloc(f)), None => None };
     let nav = current.is_some();
@@ -375,13 +393,26 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let logic: &'b RefCell<SelectionLogic<K>> = cx.alloc(RefCell::new(logic));
     let search: &'b RefCell<Typeahead<K>> = cx.alloc(RefCell::new(Typeahead::new()));
 
-    // Every item, and what shows: built whole when the items change,
-    // spliced when a folder opens or closes.
     let all_items = cx.derive(move |cx| flat(&cx[items]));
+    let infos = cx.keyed::<K, Info>();
+    let placement = cx.input(Vec::<(K, Option<K>)>::new());
+    cx.effect(move |cx| cx[all_items].clone(), move |cx, items| {
+        let keep: BTreeSet<_> = items.iter().map(|(key, _, _)| key).collect();
+        let gone: Vec<_> = cx.keys(infos).filter(|key| !keep.contains(key)).cloned().collect();
+        for key in gone { cx.remove(infos, &key); }
+        let mut next = Vec::with_capacity(items.len());
+        for (key, parent, info) in items {
+            if cx.get(infos, &key) != Some(&info) { cx.insert(infos, key.clone(), info); }
+            next.push((key, parent));
+        }
+        // A new row can read its folder and link metadata as it mounts.
+        if cx[placement] != next { cx[placement] = next; }
+    });
+    // Build the order when items change and splice it when a folder opens.
     let outline: &'b RefCell<TreeOutline<K>> = cx.alloc(RefCell::new(TreeOutline::new()));
     let built = cx.derive(move |cx| {
         let mut t = outline.borrow_mut();
-        t.rebuild(cx[all_items].iter().map(|(k, p, _)| (k.clone(), p.clone())));
+        t.rebuild(cx[placement].iter().cloned());
         t.stamp()
     });
     let shown = cx.derive(move |cx| {
@@ -390,16 +421,8 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         t.set_expanded(&cx[open]);
         t.stamp()
     });
-    // What each row shows, per key: an item's change reruns its row alone.
-    let infos = cx.keyed::<K, Info>();
-    cx.effect(move |cx| cx[all_items].iter().map(|(k, _, i)| (k.clone(), i.clone())).collect::<Vec<_>>(), move |cx, now| {
-        let keep: BTreeSet<&K> = now.iter().map(|(k, _)| k).collect();
-        let gone: Vec<K> = cx.keys(infos).filter(|k| !keep.contains(k)).cloned().collect();
-        for k in gone { cx.remove(infos, &k); }
-        for (k, info) in now {
-            if cx.get(infos, &k) != Some(&info) { cx.insert(infos, k, info); }
-        }
-    });
+    let empty_now = move |cx: &Ctx<'b>| { let _ = cx[shown]; outline.borrow().is_empty() };
+    let empty_controls = matches!(empty, Some(EmptyState::Controls(_)));
     let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = cx.alloc(move |cx: &Ctx<'b>, k: &K| all_disabled.holds(cx) || cx.get(infos, k).is_some_and(|i| i.disabled));
     let folder = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).is_some_and(|i| i.folder);
     let selectable = move |cx: &Ctx<'b>, k: &K| outline.borrow().contains(k) && !off(cx, k);
@@ -527,14 +550,15 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
         write(cx, &picked);
     }) as &'b dyn Fn(&mut Ui<'b>, K));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, current, confirm, check, read });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, confirm, check, read });
 
-    let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref)
+    let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref).group(FocusGroup::Tree)
         .on(crate::rx::KeyDown, move |cx, event| {
             if all_disabled.holds(cx) { return; }
             let rtl = rtl.holds(cx);
             // A drag's keys first, and Enter (Alt+Enter) starting one.
             if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
+            if empty_now(cx) { return; }
             let now = crate::tasks::now();
             let bare = !event.modifiers.shift && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform;
             let at = cx[focused].clone().filter(|k| { let _ = cx[shown]; outline.borrow().is_shown(k) });
@@ -674,13 +698,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     if let Some(name) = name { root = root.aria_label(name); }
     if permanently_disabled {
         root = root.state(State::Disabled, |_| true);
-    } else if disabled {
-        root = root.focusable().disabled(move |cx| all_disabled.holds(cx)).tab_stop(move |cx| !all_disabled.holds(cx));
-    } else { root = root.focusable(); }
+    } else {
+        root = root.focusable().tab_stop(move |cx| !all_disabled.holds(cx) && !(empty_controls && empty_now(cx)));
+        if disabled { root = root.disabled(move |cx| all_disabled.holds(cx)); }
+    }
     if grid {
         // The rows' controls are reached by the keys, not by Tab's own
         // order: Tab leaves the tree.
-        root = root.state(State::ArrowsOnly, |_| true);
+        root = root.state(State::ArrowsOnly, move |cx| !empty_controls || !empty_now(cx));
         // Rows that send focus on: Tab into the tree goes to the focused
         // row's first control (the first row's, with none focused).
         if enters {
@@ -722,6 +747,19 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             root = root.child(list);
         }
     }
+    if let Some(empty) = empty {
+        let empty = &*cx.alloc(empty);
+        root = root.child(crate::rx::show(empty_now).then(move |row| {
+            let content = match empty {
+                EmptyState::Message(text) => crate::rx::div().role(Role::Text).live().child(text.element()).into(),
+                EmptyState::Controls(build) => build(row.cx),
+            };
+            if grid {
+                crate::rx::div().role(Role::Row).aria_structure(Structure { level: Some(1), ..Structure::default() })
+                    .child(crate::rx::div().role(Role::GridCell).child(content)).into()
+            } else { content }
+        }));
+    }
     root.id = id;
     root
 }
@@ -729,7 +767,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 /// A row of the tree, for its key.
 #[crate::view]
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) {
-    let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, current, confirm, check, read } = *r;
+    let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, confirm, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -746,12 +784,15 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     // Its level and place among its siblings change only as the items do.
     let k = key.clone();
     let level = move |cx: &Ctx<'c>| { let _ = crate::rx::outer(cx)[built]; tree.borrow().level(&k).unwrap_or(1) };
+    let off = is_off.clone();
+    let ring = crate::theme::colors().ring;
     let mut item = crate::rx::row().items_center().role(if grid { Role::Row } else { Role::TreeItem })
         .state(State::Selected, is_selected.clone())
         // Focus stays on the tree; the focused item is announced.
         .aria_active_descendant(is_focused.clone())
-        .state(State::Disabled, is_off.clone())
-        .look(&look.interactions());
+        .state(State::Disabled, move |cx| all_disabled.holds(crate::rx::outer(cx)) || (disabled_behavior == DisabledBehavior::All && off(cx)))
+        .look(&look.interactions())
+        .when(State::group(FocusGroup::Tree, State::FocusVisible) & State::ActiveDescendant, move |s| s.outline(2.0, ring).outline_offset(-2.0));
     let l = level.clone();
     item = item.aria_structure_with(move |cx| Structure { level: Some(l(cx)), ..Structure::default() });
     let k = key.clone();

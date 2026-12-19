@@ -110,6 +110,8 @@ pub enum Check {
     /// The target is in the state, or not, as its styles see it
     /// ([`Harness::in_state`]): hovered, pressed, showing a focus ring.
     State(&'static str, crate::a11y::State, bool),
+    /// The rendered style of the target draws an outline, or does not.
+    Outline(&'static str, bool),
     /// What assistive technology is told of the control named the first
     /// has a fact starting with the second, or not: `described "…"`,
     /// `read only`, `required`, `invalid`, `disabled`, `pressed`, `current`,
@@ -226,6 +228,8 @@ impl Check {
     /// The target shows a focus ring (`true`: focus came from the keyboard)
     /// or not.
     pub const fn ring(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::FocusVisible, on) }
+    /// The target draws an outline even when its focus is managed by a parent.
+    pub const fn outline(target: &'static str, on: bool) -> Check { Check::Outline(target, on) }
     /// Whether focus is inside the element at `target` (`State::FocusWithin`).
     pub const fn within(target: &'static str, on: bool) -> Check { Check::State(target, crate::a11y::State::FocusWithin, on) }
     /// What the control named `name` tells assistive technology has a fact
@@ -378,6 +382,13 @@ impl Check {
                 Some(got) if got == want => Ok(()),
                 Some(_) => Err(alloc::format!("{self} does not hold")),
             },
+            Check::Outline(target, want) => {
+                let element = target_of(target);
+                if !harness.exists(element) { return Err(missing(harness, target)); }
+                let style = harness.computed_style(element);
+                let drawn = style.outline_color.is_some() && style.outline.iter().any(|&width| width > 0.0);
+                if drawn == want { Ok(()) } else { Err(alloc::format!("{self} does not hold")) }
+            }
             Check::Says(name, fact, want) => {
                 let has = |n: &crate::a11y::A11yNode| facts(n).iter().any(|f| f.starts_with(fact));
                 let n = named(name, |_| false)?;
@@ -487,6 +498,8 @@ impl core::fmt::Display for Check {
                 let what = match state { crate::a11y::State::Hover => "hovered", crate::a11y::State::Pressed => "pressed", crate::a11y::State::FocusVisible => "showing a focus ring", crate::a11y::State::FocusWithin => "holding focus", _ => "in its state" };
                 write!(f, "{target} is {}{what}", if on { "" } else { "not " })
             }
+            Check::Outline(target, true) => write!(f, "{target} draws an outline"),
+            Check::Outline(target, false) => write!(f, "{target} draws no outline"),
             Check::Says(name, fact, true) => write!(f, "{name} tells assistive technology {fact}"),
             Check::Says(name, fact, false) => write!(f, "{name} does not tell assistive technology {fact}"),
             Check::Flagged(id, true) => write!(f, "the accessibility audit flags {id}"),

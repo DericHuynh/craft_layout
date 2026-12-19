@@ -229,6 +229,85 @@ mod menu_bar {
 mod tree {
     use super::*;
 
+    #[test]
+    fn a_tree_row_draws_a_focus_ring_when_it_is_keyboard_active() {
+        play(Story::Tree, vec![
+            s("click:Rows disabled for selection", "Show a row that can take focus without being selectable")
+                .check(C::outline("@Manual", false)).check(C::outline("@License", false)),
+            s("click:@Manual", "Make the first row active by pointer").check(C::active("Manual"))
+                .check(C::outline("@Manual", false)),
+            s("key:Enter", "Keyboard input shows the active row's focus ring").check(C::active("Manual"))
+                .check(C::outline("@Manual", true)).check(C::outline("@License", false)),
+            s("key:Down", "The ring follows focus to the row disabled for selection")
+                .check(C::active("License")).check(C::outline("@Manual", false)).check(C::outline("@License", true))
+                .check(C::never_says("License", "disabled")),
+            s("key:Space", "The focused row is unavailable for selection").check(C::active("License"))
+                .check(C::never_says("License", "selected")),
+        ]);
+    }
+
+    #[test]
+    fn an_empty_tree_is_one_keyboard_stop() {
+        play(Story::Tree, vec![
+            s("click:Empty tree", "Show a tree with no files")
+                .check(C::aria_tree("- treegrid \"Files\":\n  - row [level=1]:\n    - gridcell \"No files\""))
+                .check(C::unfocused("#Ids::Subject")).check(C::ring("#Ids::Subject", false)),
+            s("click:@Before files", "Start just before the empty tree"),
+            s("key:Tab", "The tree itself takes keyboard focus").check(C::focused("#Ids::Subject"))
+                .check(C::ring("#Ids::Subject", true)).check(C::shows("No files")),
+            s("key:Tab", "The next Tab leaves the tree").check(C::focused("@After files"))
+                .check(C::unfocused("#Ids::Subject")).check(C::ring("#Ids::Subject", false)),
+        ]);
+    }
+
+    #[test]
+    fn tab_visits_an_empty_trees_links_in_both_directions() {
+        play(Story::Tree, vec![
+            s("click:Empty tree with links", "Give the empty tree two links")
+                .check(C::aria("link \"Read the docs\"")).check(C::aria("link \"Examples\"")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Tab reaches the first link").check(C::focused("@Read the docs")),
+            s("key:Tab", "Then the second link").check(C::focused("@Examples")),
+            s("key:Tab", "Then the following button").check(C::focused("@After files")),
+            s("key:shift-Tab", "Shift+Tab reenters on the last link").check(C::focused("@Examples")),
+            s("key:shift-Tab", "Then the first link").check(C::focused("@Read the docs")),
+            s("key:shift-Tab", "Then the preceding button").check(C::focused("@Before files")),
+        ]);
+    }
+
+    #[test]
+    fn an_empty_tree_keeps_focus_when_its_rows_arrive() {
+        play(Story::Tree, vec![
+            s("click:Load files after a delay", "Use the tree whose files arrive later"),
+            s("click:@Before files", "Start loading files"),
+            s("key:Tab", "Focus the tree while it is still empty").check(C::focused("#Ids::Subject")).check(C::shows("No files")),
+            s("wait:2200", "The same tree gains two rows and keeps focus")
+                .check(C::focused("#Ids::Subject")).check(C::hides("No files"))
+                .check(C::aria("row \"Manual\" [level=1]")).check(C::aria("row \"License\" [level=1]")),
+            s("key:Down", "Move to the first newly loaded row").check(C::active("Manual")),
+            s("key:Down", "Move to the next row").check(C::active("License")),
+        ]);
+    }
+
+    #[test]
+    fn expanding_folders_adds_children_to_keyboard_navigation() {
+        play(Story::Tree, vec![
+            s("click:Load folders on expansion", "Load children only when each folder opens")
+                .check(C::expanded("Library", false)).check(C::hides("Manual")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Enter the tree by keyboard").check(C::focused("#Ids::Subject")),
+            s("key:Down", "Focus the unloaded parent").check(C::active("Library")),
+            s("key:Right", "Expand and load its children, keeping the parent active")
+                .check(C::expanded("Library", true)).check(C::active("Library")),
+            s("key:Down", "The added child is already in the keyboard order")
+                .check(C::active("Manual")).check(C::structure("Manual", "level 2")),
+            s("key:Down", "Move to the nested, unloaded folder").check(C::active("Examples")).check(C::expanded("Examples", false)),
+            s("key:Right", "Expand the nested folder").check(C::active("Examples")).check(C::expanded("Examples", true)),
+            s("key:Down", "Navigate to the new grandchild").check(C::active("Snippet")).check(C::structure("Snippet", "level 3")),
+            s("key:Left", "Return to the grandchild's parent").check(C::active("Examples")),
+        ]);
+    }
+
     /// Open folders
     #[test]
     fn open_folders() {

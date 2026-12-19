@@ -50,7 +50,7 @@ rac/Tree.test.tsx::Tree > general interactions > should show hover state on drag
 rac/Tree.test.tsx::Tree > general interactions > should not update the hover state if the row is not interactive	n/a	hover and press render-state data attributes
 rac/Tree.test.tsx::Tree > general interactions > should support press on rows	n/a	hover and press render-state data attributes
 rac/Tree.test.tsx::Tree > general interactions > should not update the press state if the row is not interactive	n/a	hover and press render-state data attributes
-rac/Tree.test.tsx::Tree > general interactions > should support focus	gap	untested: the keyboard-focused tree row shows a focus ring
+rac/Tree.test.tsx::Tree > general interactions > should support focus	ported	gallery/tests/cases/navigation.rs::a_tree_row_draws_a_focus_ring_when_it_is_keyboard_active
 rac/Tree.test.tsx::Tree > general interactions > should support actions on rows	ported	gallery/tests/cases/navigation.rs::keys_move_and_open
 rac/Tree.test.tsx::Tree > general interactions > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/navigation.rs::escape_keeps_the_selection_when_told_to
 rac/Tree.test.tsx::Tree > general interactions > should support onScroll	n/a	DOM scroll event
@@ -67,11 +67,11 @@ rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expa
 rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has an action	gap	missing: rows with an action or a link expand only by their chevron or arrows
 rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has a link	ported	gallery/tests/cases/navigation.rs::a_folders_link_opens_its_page_not_the_folder
 rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should expand a row with hasChildItems even if it has no child rows	ported	gallery/tests/cases/navigation.rs::a_lazy_folder_loads_its_children
-rac/Tree.test.tsx::Tree > expanding and collapsing > should render and navigate into children that are added to the collection on expand	gap	untested: children added on expansion are navigable at once
+rac/Tree.test.tsx::Tree > expanding and collapsing > should render and navigate into children that are added to the collection on expand	ported	gallery/tests/cases/navigation.rs::expanding_folders_adds_children_to_keyboard_navigation
 rac/Tree.test.tsx::Tree > expanding and collapsing > should apply the proper attributes to the chevron	ported	gallery/tests/cases/navigation.rs::a_folders_chevron_is_named_for_what_it_does
-rac/Tree.test.tsx::Tree > empty state > should tab through interactive empty state (shift=%s)	gap	untested: an interactive empty state in a tree is reachable by Tab and Shift+Tab
-rac/Tree.test.tsx::Tree > empty state > should navigate to rows that arrive while the empty tree is focused	gap	untested: rows arriving while an empty tree has focus are navigable
-rac/Tree.test.tsx::Tree > empty state > should allow the user to tab to the empty tree	gap	untested: Tab reaches an empty tree
+rac/Tree.test.tsx::Tree > empty state > should tab through interactive empty state (shift=%s)	ported	gallery/tests/cases/navigation.rs::tab_visits_an_empty_trees_links_in_both_directions
+rac/Tree.test.tsx::Tree > empty state > should navigate to rows that arrive while the empty tree is focused	ported	gallery/tests/cases/navigation.rs::an_empty_tree_keeps_focus_when_its_rows_arrive
+rac/Tree.test.tsx::Tree > empty state > should allow the user to tab to the empty tree	ported	gallery/tests/cases/navigation.rs::an_empty_tree_is_one_keyboard_stop
 rac/Tree.test.tsx::Tree > load more > should render the load more element with the expected attributes	gap	missing: a load-more row exposed to assistive technology
 rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using ArrowDown/ArrowUp	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
 rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using End	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
