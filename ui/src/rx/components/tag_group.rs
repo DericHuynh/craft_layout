@@ -44,6 +44,7 @@ pub struct TagGroup<'b, K: 'static> {
     action: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     detail: Option<Detail<'b, K>>,
     hint: Option<Detail<'b, K>>,
+    tip: Option<Detail<'b, K>>,
     names: Option<Detail<'b, K>>,
     link: Option<Box<dyn Fn(&K) -> Option<String> + 'b>>,
     empty: Option<Text>,
@@ -70,7 +71,7 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
         TagGroup {
             items: Box::new(items), name: Box::new(move |cx, k| name(cx, k).into()), label: None, description: None, error: None,
             selected: None, mode: Mode::None, behavior: Behavior::Toggle, disabled: None, remove: None, action: None, detail: None,
-            hint: None, names: None, link: None, empty: None, on_release: false, id: None, style: StyleRefinement::default(),
+            hint: None, tip: None, names: None, link: None, empty: None, on_release: false, id: None, style: StyleRefinement::default(),
         }
     }
     /// What names the group (its visible label).
@@ -102,6 +103,8 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
     /// What describes the tags `f` gives it to, unseen (a tag's
     /// `aria-describedby`); a removable tag's says how to remove it after.
     pub fn descriptions(mut self, f: impl Fn(&K) -> Option<Text> + 'b) -> Self { self.hint = Some(Box::new(f)); self }
+    /// Supplement a tag's description with a tooltip on hover or keyboard focus.
+    pub fn tooltips(mut self, tip: impl Fn(&K) -> Option<Text> + 'b) -> Self { self.tip = Some(Box::new(tip)); self }
     /// What names the tags `f` gives it to, in place of what they show
     /// (a tag's `aria-labelledby`); a detail is still read after it.
     pub fn tag_labels(mut self, f: impl Fn(&K) -> Option<Text> + 'b) -> Self { self.names = Some(Box::new(f)); self }
@@ -123,6 +126,7 @@ struct Parts<'b, K: 'static> {
     is_selected: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
     detail: Option<&'b Detail<'b, K>>,
     hint: Option<&'b Detail<'b, K>>,
+    tip: Option<&'b Detail<'b, K>>,
     names: Option<&'b Detail<'b, K>>,
     removable: bool,
     mode: Mode,
@@ -179,7 +183,7 @@ impl<'b, K: Ord + Clone + 'static> From<TagGroup<'b, K>> for View<'b> {
 }
 
 fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) -> Element<'b> {
-    let TagGroup { items, name, label, description, error, selected, mode, behavior, disabled, remove, action, detail, hint, names, link, empty, on_release, id, style } = g;
+    let TagGroup { items, name, label, description, error, selected, mode, behavior, disabled, remove, action, detail, hint, tip, names, link, empty, on_release, id, style } = g;
     let items: &'b Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b> = cx.alloc(items);
     let all = cx.derive(move |cx| items(cx));
     let name: &'b ItemFn<'b, K, Text> = cx.alloc(name);
@@ -191,6 +195,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     let action: &'b Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>> = cx.alloc(action);
     let detail: Option<&'b Detail<'b, K>> = detail.map(|d| &*cx.alloc(d));
     let hint: Option<&'b Detail<'b, K>> = hint.map(|d| &*cx.alloc(d));
+    let tip = tip.map(|d| &*cx.alloc(d));
     let names: Option<&'b Detail<'b, K>> = names.map(|d| &*cx.alloc(d));
     let selected: Bound<'b, Vec<K>> = cx.bound_or(selected, Vec::new());
     let focused = cx.input(None::<K>);
@@ -334,7 +339,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     };
     let this = cx.this();
     let parts: &'b Parts<'b, K> = cx.alloc(Parts {
-        all, focused, want, entry, name, off, is_selected, detail, hint, names, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
+        all, focused, want, entry, name, off, is_selected, detail, hint, tip, names, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
         on_button, grid_ref, label: label.clone(), described, id, this, look, chosen_look,
     });
     let empty = empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoTags));
@@ -387,7 +392,7 @@ fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'
 /// button.
 #[crate::view]
 fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: K, p: &'b Parts<'b, K>) {
-    let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
+    let Parts { focused: _, want, entry, name, off, is_selected, detail, hint, tip, names, removable, mode, down, click, entered, remove_one, on_button, this, look, chosen_look, .. } = *p;
     let me = cx.node_ref();
     let shown = name(crate::rx::outer(cx), &key);
     let detail = detail.and_then(|f| f(&key));
@@ -413,7 +418,16 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
         (None, true) => Some(Text::from(crate::strings::KitMessage::RemoveHint)),
         (None, false) => None,
     };
-    if let Some(says) = says { row = row.aria_description(says); }
+    let tip = tip.and_then(|tip| tip(&key));
+    if let Some(says) = says {
+        if tip.is_some() {
+            let description = cx.node_ref();
+            row = row.aria_described_by_ref(description)
+                .child(div().role(Role::Text).visually_hidden().node_ref(description).child(says.element()));
+        } else {
+            row = row.aria_description(says);
+        }
+    }
     let (o, c) = (is_off.clone(), chosen.clone());
     row = row.style_with(move |cx, mut s| {
         if c(cx) { s.refine(&chosen_look.base); }
@@ -454,7 +468,9 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
             .child(crate::rx::icon(crate::components::IconName::Close).size(crate::style::Axes::BOTH, crate::style::px(12.0)));
         cell = cell.child(button);
     }
-    row.child(cell)
+    let row = row.child(cell);
+    let view: View<'c> = if let Some(tip) = tip { super::Tooltip::new(tip).on(row) } else { row.into() };
+    view
 }
 
 controls! {

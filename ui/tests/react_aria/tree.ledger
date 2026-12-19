@@ -105,8 +105,8 @@ rac/Tree.test.tsx::Tree > drag and drop > should support drag and drop with sect
 rac/Tree.test.tsx::Tree > item focus events > should report item focus transitions using %s	n/a	React item focus callbacks
 rac/Tree.test.tsx::Tree > item focus events > should not report focus changes when expanding, collapsing, or rerendering a focused item	n/a	React item focus callbacks
 rac/Tree.test.tsx::Tree > item focus events > should not report descendant focus as item focus	n/a	React item focus callbacks
-rac/Tree.test.tsx::Tree > sections > should support sections	gap	missing: tree sections exposed as groups named by their headers
-rac/Tree.test.tsx::Tree > should have the expected attributes on the rows in sections	gap	missing: tree sections exposed as groups named by their headers
+rac/Tree.test.tsx::Tree > sections > should support sections	ported	gallery/tests/cases/navigation.rs::tree_sections_have_named_row_groups_and_a_visible_heading
+rac/Tree.test.tsx::Tree > should have the expected attributes on the rows in sections	ported	gallery/tests/cases/navigation.rs::tree_section_items_keep_their_levels_and_sibling_positions
 rac/Tree.test.tsx::Tree > should support dynamic trees with sections	n/a	React dynamic collections
 rac/Tree.test.tsx::Tree > tab navigation and textfields > should not navigate rows when arrow keys are pressed while a text input child has focus	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls
 rac/Tree.test.tsx::Tree > tab navigation and textfields > should not trigger typeahead when typing in a text input child	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls

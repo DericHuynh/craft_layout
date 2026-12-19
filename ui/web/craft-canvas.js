@@ -1219,6 +1219,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftAlsoLabelledBy = node.alsoLabelledBy;
     el._craftOwnLabel = node.ownLabel == null ? null : node.id;
     el._craftDescribedBy = node.describedBy;
+    el._craftAlsoDescribedBy = node.alsoDescribedBy;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     if (node.role === 'row') attr(el, 'data-href', rowHref);
     // An anchor without a target is no link to the browser: say it is one.
@@ -1267,7 +1268,9 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     };
     attr(el, 'aria-activedescendant', idOf(el._craftActive));
     attr(el, 'aria-controls', idOf(el._craftControls));
-    attr(el, 'aria-describedby', idOf(el._craftDescribedBy));
+    const description = idOf(el._craftDescribedBy);
+    const extraDescription = idOf(el._craftAlsoDescribedBy);
+    attr(el, 'aria-describedby', description && extraDescription ? `${description} ${extraDescription}` : description || extraDescription);
     const labels = [el._craftOwnLabel, el._craftLabelledBy, el._craftAlsoLabelledBy].map(idOf).filter(Boolean);
     attr(el, 'aria-labelledby', labels.join(' ') || undefined);
   }

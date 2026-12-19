@@ -111,9 +111,21 @@ enum SliderSample {
     #[text("Visible thumb label")] Visible,
     #[text("Explicit thumb labels")] Explicit,
     #[text("Formatted currency")] Currency,
+    #[text("Editable value")] Editable,
+    #[text("Slider form")] Form,
+    #[text("Editable percentage")] Percentage,
+    #[text("Editable range")] EditableRange,
+    #[text("Opacity")] Opacity,
+    #[text("Committed {0} times")] Committed(u64),
+    #[text("Last commit: {0}%")] LastCommit(u32),
     #[text("Minimum")] Minimum,
     #[text("Maximum")] Maximum,
     #[text("Price")] Price,
+    #[text("Example")] Example,
+    #[text("Disable slider")] DisableSlider,
+    #[text("Disable thumb")] DisableThumb,
+    #[text("Reset volume")] ResetVolume,
+    #[text("volume={0}")] SubmittedVolume(u64),
     #[text("Set price to 100")] SetPrice,
     #[text("Set price above the range")] SetAbove,
     #[text("Set price below the range")] SetBelow,
@@ -130,10 +142,22 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let single = cx.input([50.0]);
     let paired = cx.input([50.0, 70.0]);
     let price = cx.input(50.0);
+    let editing_volume = cx.input(25.0);
+    let independent = cx.input(5.0);
+    let disable_slider = cx.input(false);
+    let disable_thumb = cx.input(false);
+    let form_volume = cx.input(25.0);
+    let form_disabled = cx.input(false);
+    let submitted = cx.input(None::<u64>);
+    let opacity = cx.input(0.3f32);
+    let committed = cx.input(0u64);
+    let last_commit = cx.input(0.3f32);
+    let edit_range = cx.input([20.0, 60.0]);
+    let range_disabled = cx.input(false);
     let pair = cx.input([25.0, 75.0]);
     let triple = cx.input([25.0, 50.0, 75.0]);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs], cx[sample]), move |_, (step, shown, vertical, labelled, thumbs, sample)| {
+        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs], cx[sample]), move |cx, (step, shown, vertical, labelled, thumbs, sample)| {
             let step = [1.0, 10.0, 25.0][step as usize];
             let orientation = if vertical { craft_ui::a11y::Orientation::Vertical } else { craft_ui::a11y::Orientation::Horizontal };
             if sample == 1 {
@@ -151,6 +175,54 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     .child(Button::new(SliderSample::SetPrice).outline().on_click(move |cx| cx[price] = 100.0))
                     .child(Button::new(SliderSample::SetAbove).outline().on_click(move |cx| cx[price] = 500.0))
                     .child(Button::new(SliderSample::SetBelow).outline().on_click(move |cx| cx[price] = 7.0))
+                    .into();
+            }
+            if sample == 4 {
+                let label = cx.node_ref();
+                return rx::column().gap_2()
+                    .child(rx::div().role(Role::Text).node_ref(label).child(rx::label(M::Volume)))
+                    .child(Slider::new(editing_volume).labelled_by_ref(label).value_input().id(Ids::Subject)
+                        .disabled(move |cx| cx[disable_slider]).thumb_disabled(move |cx| cx[disable_thumb]))
+                    .child(NumberInput::new(independent).label(SliderSample::Example).fraction_digits(0).id(Ids::Beside))
+                    .child(rx::row().gap_2().flex_wrap()
+                        .child(Button::new(SliderSample::DisableSlider).outline().selected(move |cx| cx[disable_slider])
+                            .on_click(move |cx| cx[disable_slider] = !cx[disable_slider]))
+                        .child(Button::new(SliderSample::DisableThumb).outline().selected(move |cx| cx[disable_thumb])
+                            .on_click(move |cx| cx[disable_thumb] = !cx[disable_thumb])))
+                    .into();
+            }
+            if sample == 5 {
+                return rx::column().gap_2().child(Form::new()
+                    .child(Slider::new(form_volume).accessibility_label(M::Volume).value_input().id(Ids::Subject)
+                        .disabled(move |cx| cx[form_disabled]))
+                    .child(rx::row().gap_2()
+                        .child(Button::new(M::SubmitForm).submit())
+                        .child(Button::new(SliderSample::ResetVolume).outline().on_click(move |cx| cx[form_volume] = 25.0)))
+                    .on_submit(move |cx| cx[submitted] = Some(cx[form_volume] as u64)))
+                    .child(rx::div().id(Ids::Value).child(rx::text(move |cx| {
+                        cx[submitted].map(|value| Text::from(SliderSample::SubmittedVolume(value))).unwrap_or_default()
+                    })))
+                    .child(Button::new(SliderSample::DisableSlider).outline().selected(move |cx| cx[form_disabled])
+                        .on_click(move |cx| cx[form_disabled] = !cx[form_disabled]))
+                    .into();
+            }
+            if sample == 6 {
+                return rx::column().gap_2()
+                    .child(Slider::new(opacity).range(0.0, 1.0).step(0.01).visible_label(SliderSample::Opacity)
+                        .percentage_value_input().id(Ids::Subject).on_change_end(move |cx, value| {
+                            cx[last_commit] = value;
+                            cx[committed] += 1;
+                        }))
+                    .child(rx::div().id(Ids::Count).child(rx::text(move |cx| SliderSample::Committed(cx[committed]))))
+                    .child(rx::div().id(Ids::Value).child(rx::text(move |cx| SliderSample::LastCommit(round(cx[last_commit] * 100.0) as u32))))
+                    .into();
+            }
+            if sample == 7 {
+                return rx::column().gap_2()
+                    .child(RangeSlider::new(edit_range, [SliderSample::Minimum, SliderSample::Maximum])
+                        .label(SliderSample::Price).value_inputs().id(Ids::Subject).disabled(move |cx| cx[range_disabled]))
+                    .child(Button::new(SliderSample::DisableSlider).outline().selected(move |cx| cx[range_disabled])
+                        .on_click(move |cx| cx[range_disabled] = !cx[range_disabled]))
                     .into();
             }
             if thumbs != 0 {
@@ -179,6 +251,10 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             1 => return String::from("RangeSlider::new(value, [\"Minimum\"])\n    .range(10.0, 200.0).step(2.0).label(\"Volume\")\n    .label_thumbs_by_group().visible_thumb_labels()"),
             2 => return String::from("RangeSlider::new(values, [\"Minimum\", \"Maximum\"])\n    .range(10.0, 200.0).step(2.0).label(\"Volume\")\n    .label_thumbs_by_group()"),
             3 => return String::from("Slider::new(price).range(10.0, 200.0).step(10.0).label(\"Price\")\n    .format_value(|value| Text::data(format!(\"${value:.2}\")))\n    .show_value()"),
+            4 => return String::from("column().child(Slider::new(volume).labelled_by_ref(label).value_input()\n    .disabled(move |cx| cx[disable_slider]).thumb_disabled(move |cx| cx[disable_thumb]))\n    .child(NumberInput::new(example).label(\"Example\"))"),
+            5 => return String::from("Form::new().child(Slider::new(volume).accessibility_label(\"Volume\").value_input())\n    .child(submit).child(reset).on_submit(read_volume)"),
+            6 => return String::from("Slider::new(opacity).range(0.0, 1.0).step(0.01)\n    .visible_label(\"Opacity\").percentage_value_input().on_change_end(changed)"),
+            7 => return String::from("RangeSlider::new(price, [\"Minimum\", \"Maximum\"])\n    .label(\"Price\").value_inputs()"),
             _ => {}
         }
         let step = [1, 10, 25][cx[step] as usize];
@@ -198,7 +274,7 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(vertical, Arg::Vertical),
         bool_arg(labelled, Arg::Label),
         choice(thumbs, Arg::Range, &[M::OneThumb, M::TwoThumbs, M::ThreeThumbs]),
-        choice(sample, Arg::Sample, &[SliderSample::Default, SliderSample::Visible, SliderSample::Explicit, SliderSample::Currency]),
+        choice(sample, Arg::Sample, &[SliderSample::Default, SliderSample::Visible, SliderSample::Explicit, SliderSample::Currency, SliderSample::Editable, SliderSample::Form, SliderSample::Percentage, SliderSample::EditableRange]),
     ] }
 }
 
@@ -933,22 +1009,112 @@ pub(super) const NUMBER_INPUT: Spec = Spec {
     parts: number_input,
 };
 
+#[messages]
+enum NumberSample {
+    #[text("Decimal")] Decimal,
+    #[text("Empty field")] Empty,
+    #[text("Localized digits")] Localized,
+    #[text("Percent unit")] PercentUnit,
+    #[text("Percentage")] Percentage,
+    #[text("Currency")] Currency,
+    #[text("Arabic days")] ArabicDays,
+    #[text("Range validation")] Validate,
+    #[text("Spoken units")] Spoken,
+    #[text("Sindhi")] Sindhi,
+    #[text("Urdu with Arabic digits")] Urdu,
+    #[text("Punjabi with Arabic digits")] Punjabi,
+    #[text("Persian (Iran)")] Persian,
+    #[text("Set to 42")] Set42,
+    #[text("Set to 200")] Set200,
+    #[text("Set to 1,024")] Set1024,
+    #[text("Set to 2")] Set2,
+}
+
 fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::intl::{Language, PluralCategory, Quantity, plural};
     let amount = cx.input(Some(12.5f64));
-    let digits = cx.input(1u8);
+    let empty = cx.input(None::<f64>);
+    let regional = cx.input(Some(1234.5f64));
+    let percent_unit = cx.input(Some(1.0f64));
+    let percent = cx.input(Some(0.05f64));
+    let days = cx.input(Some(0.0f64));
+    let width = cx.input(Some(20.0f64));
+    let units = cx.input(Some(-2.0f64));
+    let submissions = cx.input(0u64);
+    let (sample, region, digits) = (cx.input(0u8), cx.input(0u8), cx.input(1u8));
     let (stepping, readonly, grouping, invalid, disabled) = (cx.input(false), cx.input(false), cx.input(true), cx.input(false), cx.input(false));
+    let regions = ["en-US", "de-DE", "sd", "ur-u-nu-arab", "pa-u-nu-arab", "fr-FR", "fa-IR"];
+    let values = [amount, empty, regional, percent_unit, percent, regional, days, width, units];
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(dynamic(move |cx| (cx[digits], cx[stepping], cx[grouping]), move |_, (digits, stepping, grouping)| {
-            let n = NumberInput::new(amount).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject)
-                .grouping(grouping).placeholder(M::Amount).read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
-                .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
-            if stepping { n.stepper(0.0, 100.0, 0.5).into() } else { n.into() }
+        .child(dynamic(move |cx| (cx[sample], cx[region], cx[digits], cx[stepping], cx[grouping]), move |_, (sample, region, digits, stepping, grouping)| {
+            let locale = regions[region as usize];
+            let locale = if sample == 6 { "ar-AE" } else { locale };
+            let region = Language::parse(locale).expect("the story supplies valid regions");
+            let unit_region = region.clone();
+            craft_ui::env::provide(craft_ui::env::Region, region, move |_| -> rx::View<'_> {
+                let value = values[sample as usize];
+                if sample == 1 { return NumberInput::new(value).id(Ids::Subject).into(); }
+                let number = NumberInput::new(value).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject)
+                    .grouping(grouping).placeholder(M::Amount).read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
+                    .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
+                match sample {
+                    2 => number.stepper(0.0, 10_000_000_000_000.0, 0.1).fraction_digits(digits).into(),
+                    3 => number.stepper(1.0, 99.0, 1.0).fraction_digits(0).number_affixes("", "%").into(),
+                    4 => number.fraction_digits(0).percentage().into(),
+                    5 => number.stepper(0.0, 10_000_000_000_000.0, 0.01).fraction_digits(2).number_affixes("$", "").into(),
+                    6 => number.stepper(0.0, 90.0, 1.0).fraction_digits(0).format_value(move |value, digits| {
+                        match plural(&unit_region, Quantity::decimal(value, 0).expect("the stepper's values are finite")) {
+                            PluralCategory::One => String::from("يوم"),
+                            PluralCategory::Two => String::from("يومان"),
+                            PluralCategory::Few => format!("{digits} أيام"),
+                            _ => format!("{digits} يوم"),
+                        }
+                    }).into(),
+                    7 => Form::new().child(number.stepper(10.0, 50.0, 10.0).fraction_digits(0).required().validate_step())
+                        .child(Button::new(M::SubmitForm).submit())
+                        .on_submit(move |cx| cx[submissions] += 1).into(),
+                    8 => number.stepper(-10.0, 10.0, 1.0).fraction_digits(0)
+                        .format_value_text(|value| format!("{value} items")).into(),
+                    _ if stepping => number.stepper(0.0, 100.0, 0.5).into(),
+                    _ => number.into(),
+                }
+            })
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
-            .child(rx::text(move |cx| cx[amount].map_or(M::NothingChosen, |value| M::Chosen(format!("{value}"))))))
+            .child(rx::text(move |cx| cx[values[cx[sample] as usize]].map_or(M::NothingChosen, |value| M::Chosen(format!("{value}"))))))
+        .child(rx::show(move |cx| matches!(cx[sample], 2 | 5)).then(move |_| rx::row().gap_2().flex_wrap()
+            .child(Button::new(NumberSample::Set42).outline().on_click(move |cx| cx[regional] = Some(42.0)))
+            .child(Button::new(NumberSample::Set200).outline().on_click(move |cx| cx[regional] = Some(200.0)))
+            .child(Button::new(NumberSample::Set1024).outline().on_click(move |cx| cx[regional] = Some(1024.0))).into()))
+        .child(rx::show(move |cx| cx[sample] == 7).then(move |_| rx::div().id(Ids::Count)
+            .child(rx::text(move |cx| M::Submitted(cx[submissions]))).into()))
+        .child(rx::show(move |cx| cx[sample] == 8).then(move |_| Button::new(NumberSample::Set2).outline()
+            .on_click(move |cx| cx[units] = Some(2.0)).into()))
         .into();
-    let code = cx.derive(move |cx| format!("let amount = cx.input(Some(12.5));\nNumberInput::new(amount).label(\"Amount\"){}", if cx[digits] == 1 { "\n    .fraction_digits(2)" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]), bool_arg(stepping, Arg::Step), bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled)] }
+    let code = cx.derive(move |cx| {
+        let configuration = match cx[sample] {
+            1 => return String::from("NumberInput::new(cx.input(None::<f64>))"),
+            2 => "\n    .stepper(0.0, max, 0.1)",
+            3 => "\n    .stepper(1.0, 99.0, 1.0).fraction_digits(0).number_affixes(\"\", \"%\")",
+            4 => "\n    .fraction_digits(0).percentage()",
+            5 => "\n    .fraction_digits(2).number_affixes(\"$\", \"\")",
+            6 => "\n    .format_value(format_arabic_days)",
+            7 => "\n    .stepper(10.0, 50.0, 10.0).required().validate_step()",
+            8 => "\n    .format_value_text(|value| format!(\"{value} items\"))",
+            _ if cx[stepping] => "\n    .stepper(0.0, 100.0, 0.5)",
+            _ if cx[digits] == 1 => "\n    .fraction_digits(2)",
+            _ => "",
+        };
+        format!(r#"NumberInput::new(amount).label("Amount"){configuration}"#)
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(sample, Arg::Sample, &[NumberSample::Decimal, NumberSample::Empty, NumberSample::Localized, NumberSample::PercentUnit,
+            NumberSample::Percentage, NumberSample::Currency, NumberSample::ArabicDays, NumberSample::Validate, NumberSample::Spoken]),
+        choice(region, Arg::Language, &[M::DateEnglish.into(), M::DateGerman.into(), NumberSample::Sindhi.into(),
+            NumberSample::Urdu.into(), NumberSample::Punjabi.into(), M::DateFrench.into(), NumberSample::Persian.into()] as &[Text]),
+        choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]), bool_arg(stepping, Arg::Step),
+        bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled),
+    ] }
 }
 
 pub(super) const OTP_INPUT: Spec = Spec {

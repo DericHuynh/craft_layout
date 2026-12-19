@@ -52,9 +52,9 @@ rac/Slider.test.js::Slider > should support vertical SliderFill with offset	n/a	
 rac/Slider.test.js::Slider > commits pending NumberField text before a track press starts dragging	n/a	composed NumberField commit and ref plumbing
 rac/Slider.test.js::Slider > with PointerEvent > commits pending NumberField text before a range track press starts dragging	n/a	composed NumberField commit and ref plumbing
 rac/Slider.test.js::Slider > keeps the composed NumberField ref stable across value updates	n/a	composed NumberField commit and ref plumbing
-rac/Slider.test.js::Slider > should support composing a NumberField inside Slider	gap	missing: a slider with an editable number field beside it, the field labelled by the slider
-rac/Slider.test.js::Slider > should support disabled state, aria-label, and form reset/submit with composed NumberField	gap	missing: a slider with an editable number field beside it, the field labelled by the slider
-rac/Slider.test.js::Slider > labels the slotted NumberField and leaves an independent NumberField alone	gap	missing: a slider with an editable number field beside it, the field labelled by the slider
+rac/Slider.test.js::Slider > should support composing a NumberField inside Slider	ported	gallery/tests/cases/inputs.rs::percentage_edits_commit_once_revert_empty_and_share_slider_steps
+rac/Slider.test.js::Slider > should support disabled state, aria-label, and form reset/submit with composed NumberField	ported	gallery/tests/cases/inputs.rs::a_named_slider_and_its_number_field_share_form_submission_and_reset
+rac/Slider.test.js::Slider > labels the slotted NumberField and leaves an independent NumberField alone	ported	gallery/tests/cases/inputs.rs::an_editable_slider_value_has_its_label_and_an_independent_field_keeps_its_own
 rac/Slider.test.js::Slider > resets both editable range values (controlled: %s)	n/a	form reset
-rac/Slider.test.js::Slider > keeps the NumberField disabled state in sync with the thumb	gap	missing: a slider's number fields follow its disabled state and multi-thumb boundaries
-rac/Slider.test.js::Slider > should support slotted NumberFields and boundary arrow navigation for multi-thumb Sliders	gap	missing: a slider's number fields follow its disabled state and multi-thumb boundaries
+rac/Slider.test.js::Slider > keeps the NumberField disabled state in sync with the thumb	ported	gallery/tests/cases/inputs.rs::the_editable_value_and_thumb_share_both_disabled_states
+rac/Slider.test.js::Slider > should support slotted NumberFields and boundary arrow navigation for multi-thumb Sliders	ported	gallery/tests/cases/inputs.rs::range_fields_clamp_to_neighbors_and_move_focus_at_caret_boundaries

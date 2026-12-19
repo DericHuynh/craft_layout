@@ -701,16 +701,23 @@ pub struct Slider<'b> {
     /// Its value shown beside it.
     show_value: bool,
     format_value: Option<Box<dyn Fn(f32) -> crate::rx::Text + 'b>>,
+    value_input: Option<SliderInputFormat>,
+    on_change_end: Option<Box<dyn Fn(&mut Ui<'b>, f32) + 'b>>,
     color_track: Option<(Bound<'b, crate::style::Hsla>, super::ColorChannel)>,
     disabled: Option<super::Prop<'b, bool>>,
+    thumb_disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
     name: Option<crate::rx::Text>,
+    label_source: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     caption: Option<crate::rx::Text>,
     node_ref: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliderInputFormat { Number, Percentage }
 
 impl Styled for Slider<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -719,7 +726,9 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, format_value: None, color_track: None, disabled: None, name: None, caption: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false,
+            format_value: None, value_input: None, on_change_end: None, color_track: None, disabled: None, thumb_disabled: None, name: None, label_source: None, caption: None,
+            node_ref: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -738,6 +747,21 @@ impl<'b> Slider<'b> {
         self.format_value = Some(Box::new(move |value| format(value).into()));
         self
     }
+    /// Adds a number field that edits the same value and inherits the
+    /// slider's label and disabled state.
+    pub fn value_input(mut self) -> Self { self.value_input = Some(SliderInputFormat::Number); self }
+    /// Adds a linked number field using percentages: a value of 0.3 shows as 30%.
+    pub fn percentage_value_input(mut self) -> Self { self.value_input = Some(SliderInputFormat::Percentage); self }
+    /// Called after a pointer drag, keyboard step, or linked field edit changes the value.
+    pub fn on_change_end(mut self, f: impl Fn(&mut Ui<'b>, f32) + 'b) -> Self {
+        self.on_change_end = Some(Box::new(f));
+        self
+    }
+    /// Disables the thumb and its linked value field while the rule holds.
+    pub fn thumb_disabled(mut self, disabled: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        self.thumb_disabled = Some(super::Prop::Rule(Box::new(disabled)));
+        self
+    }
     pub(super) fn color_track(mut self, color: Bound<'b, crate::style::Hsla>, channel: super::ColorChannel) -> Self {
         self.color_track = Some((color, channel));
         self
@@ -745,6 +769,8 @@ impl<'b> Slider<'b> {
     /// What assistive technology calls it: a slider shows no words of its
     /// own, so one without a name is read as just "slider".
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
+    /// Names the slider from a visible element, for example a shared caption.
+    pub fn labelled_by_ref(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.label_source = Some(slot); self }
     /// Shows a label above the track. It names the slider unless an
     /// explicit accessible name is supplied, and pressing it focuses the slider.
     pub fn visible_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.caption = Some(text.into()); self }
@@ -757,12 +783,15 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, orientation, show_value, format_value, color_track, disabled, name, caption, node_ref, size, id, style } = s;
+        let Slider { value, min, max, step, orientation, show_value, format_value, value_input, on_change_end, color_track, disabled, thumb_disabled,
+            name, label_source, caption, node_ref, size, id, style } = s;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let caption_ref = caption.as_ref().map(|_| cx.node_ref());
             let node_ref = node_ref.or_else(|| caption_ref.map(|_| cx.node_ref()));
+            let label_source = label_source.or(if name.is_none() { caption_ref } else { None });
             let format_value = format_value.map(|format| &**cx.alloc(format));
+            let on_change_end = on_change_end.map(|f| &**cx.alloc(f));
             let value = cx.place(value);
             let get = move |cx: &Ctx<'b>| snap(cx[value], min, max, step);
             let set = move |cx: &mut Ui<'b>, v: f32| cx[value] = v;
@@ -770,10 +799,21 @@ impl<'b> From<Slider<'b>> for View<'b> {
             use crate::components::slider::{snap, value_at};
             use crate::looks::SliderPart;
             let (value, disabled) = (cx.derive(get), cx.disabled_flag(disabled));
+            let thumb_disabled = cx.flag(thumb_disabled);
+            let is_disabled = move |cx: &Ctx<'b>| disabled.holds(cx) || thumb_disabled.holds(cx);
             // The value as a share of the track, 0 to 1.
             let share = cx.derive(move |cx| { let span = max - min; if span == 0.0 { 0.0 } else { ((cx[value] - min) / span).clamp(0.0, 1.0) } });
             // Every way in goes through `put`, which snaps, and does nothing while disabled.
-            let put: &'b dyn Fn(&mut Ui<'b>, f32) = cx.alloc(move |cx: &mut Ui<'b>, v: f32| if !disabled.holds(cx) { set(cx, snap(v, min, max, step)) });
+            let put = move |cx: &mut Ui<'b>, v: f32| {
+                if is_disabled(cx) { return None; }
+                let next = snap(v, min, max, step);
+                if get(cx) == next { return None; }
+                set(cx, next);
+                Some(next)
+            };
+            let commit = move |cx: &mut Ui<'b>, v: f32| {
+                if let Some(next) = put(cx, v) && let Some(f) = on_change_end { f(cx, next); }
+            };
             let look = |part| kit::<crate::looks::Slider>(&part);
             let vertical = orientation == crate::a11y::Orientation::Vertical;
             let at = move |event: &crate::events::PointerEvent| {
@@ -785,23 +825,37 @@ impl<'b> From<Slider<'b>> for View<'b> {
             // move with no button held, the release having gone elsewhere).
             // The thumb shows it, so a press that leaves the value alone
             // still changes what is on screen.
-            let dragging = cx.input(false);
+            let dragging = cx.input(None::<f32>);
+            let end_drag = move |cx: &mut Ui<'b>| {
+                let current = get(cx);
+                if let Some(start) = cx[dragging].take()
+                    && let Some(f) = on_change_end
+                    && current != start
+                {
+                    f(cx, current);
+                }
+            };
+            let increment = if step > 0.0 { step } else { (max - min) / 100.0 };
             let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
                 .aria_orientation(orientation).aria_value_step(step)
                 .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                .tab_stop(move |cx| !disabled.holds(cx))
-                .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
+                .state(State::Disabled, is_disabled)
+                .tab_stop(move |cx| !is_disabled(cx))
+                .style_with(move |cx, s| if is_disabled(cx) { s.opacity(0.5) } else { s })
                 .aria_value(move |cx| Some([cx[value], min, max]))
                 .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| {
-                    if !disabled.holds(cx) { cx[dragging] = true; }
+                    if is_disabled(cx) { return; }
+                    cx[dragging] = Some(get(cx));
                     put(cx, value_at(at(e), min, max, step));
                 })
-                .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |cx, _| if cx[dragging] { cx[dragging] = false; })
-                .on(crate::rx::MouseMove, move |cx, e| if e.pressed { put(cx, value_at(at(e), min, max, step)) } else if cx[dragging] { cx[dragging] = false; })
+                .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |cx, _| end_drag(cx))
+                .on(crate::rx::MouseMove, move |cx, e| {
+                    if e.pressed { put(cx, value_at(at(e), min, max, step)); }
+                    else { end_drag(cx); }
+                })
                 .on(crate::rx::KeyDown, move |cx, event| {
-                    let now = cx[value];
-                    let by = if step > 0.0 { step } else { (max - min) / 100.0 };
+                    let now = get(cx);
+                    let by = increment;
                     let page = if by > 0.0 { (crate::math::round((max - min) / 10.0 / by) * by).max(by) } else { 0.0 };
                     let next = match event.key {
                         crate::events::Key::PageUp => now + page,
@@ -814,7 +868,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
                         _ => return,
                         },
                     };
-                    put(cx, next);
+                    commit(cx, next);
                     event.stop_propagation();
                 })
                 .child({
@@ -846,34 +900,46 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let thumb_look = look(SliderPart::Thumb);
             let held = thumb_look.active.clone();
             let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
-                .state(State::Dragging, move |cx| cx[dragging]).when(State::Dragging, move |mut s| { s.refine(&held); s });
+                .state(State::Dragging, move |cx| cx[dragging].is_some()).when(State::Dragging, move |mut s| { s.refine(&held); s });
             let thumb = if let Some((color, channel)) = color_track {
                 if format_value.is_none() {
                     root = root.aria_value_text(move |cx| crate::rx::Text::data(channel.display(cx[value])));
                 }
                 thumb.style_with(move |cx, s| s.bg(crate::style::Rgba::from(cx[color])))
             } else { thumb };
+            let percentage = value_input == Some(SliderInputFormat::Percentage);
+            let decimals = slider_decimals(if percentage { step * 100.0 } else { step });
+            let default_format = move |v: f32| crate::rx::Text::data(if percentage {
+                number_display(Some(f64::from(v)), decimals as u8, true, true)
+            } else { alloc::format!("{:.*}", decimals, v) });
             if let Some(format) = format_value { root = root.aria_value_text(move |cx| format(cx[value])); }
+            else if percentage { root = root.aria_value_text(move |cx| default_format(cx[value])); }
             let thumb = sized::maybe(thumb, size, sized::indicator)
                 .place(crate::rx::At::overlay_with(move |cx, at| {
                     if vertical { at.left(crate::style::relative(0.5)).top(crate::style::relative(1.0 - cx[share])) }
                     else { at.left(crate::style::relative(cx[share])).top(crate::style::relative(0.5)) }
                 }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y())));
-            if let Some(name) = name { root = root.aria_label(name); }
-            else if let Some(caption) = caption_ref { root = root.aria_labelled_by_ref(caption); }
+            if let Some(name) = &name { root = root.aria_label(name.clone()); }
+            if let Some(source) = label_source { root = root.aria_labelled_by_ref(source); }
             if let Some(slot) = node_ref { root = root.node_ref(slot); }
             root.id = id;
             if show_value {
                 // The value beside it: shown, not read (the slider reads it).
-                let decimals = slider_decimals(step);
                 root = crate::rx::row().items_center().gap_3()
                     .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
                     .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
                         .child(crate::rx::text(move |cx| format_value.map_or_else(
-                            || crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])),
+                            || default_format(cx[value]),
                             |format| format(cx[value]),
                         ))));
+            }
+            if value_input.is_some() {
+                let mut input = NumberInput::linked(get, commit).fraction_digits(decimals as u8).disabled(is_disabled);
+                if percentage || on_change_end.is_some() { input = input.slider_input(f64::from(increment), percentage); }
+                if let Some(name) = name { input = input.label(name); }
+                if let Some(source) = label_source { input = input.labelled_by_ref(source); }
+                root = crate::rx::column().gap_2().child(root).child(input);
             }
             if let (Some(caption), Some(caption_ref), Some(slot)) = (caption, caption_ref, node_ref) {
                 let label = super::Label::new(caption).for_control(slot);
@@ -1335,17 +1401,69 @@ numeric!(f64: |v| v, f32: |v| v as f32, i32: |v| libm::round(v) as i32, i64: |v|
 pub struct NumberInput<'b> {
     /// Resolves the value when it mounts: the value as the field shows it,
     /// and the write of what it reads.
-    resolve: Box<dyn FnOnce(&mut Ui<'b>) -> (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ctx<'b>, Option<f64>) + 'b>) + 'b>,
+    resolve: Box<dyn FnOnce(&mut Ui<'b>) -> NumberSource<'b> + 'b>,
     digits: u8,
     grouping: bool,
     stepper: Option<(f64, f64, f64)>,
+    slider_step: Option<f64>,
+    slider_focus: Option<SliderFieldNavigation<'b>>,
+    label_includes_own: bool,
+    percentage: bool,
+    presentation: Option<NumberPresentation<'b>>,
+    validate_step: bool,
+    required: bool,
+    format_value_text: Option<Box<dyn Fn(f64) -> String + 'b>>,
     disabled: Option<super::Prop<'b, bool>>,
     read_only: Option<super::Prop<'b, bool>>,
     placeholder: crate::rx::Text,
     error: Option<Rule<'b, Option<crate::rx::Text>>>,
     label: Option<crate::rx::Text>,
+    label_source: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
+}
+
+type NumberSource<'b> = (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ui<'b>, Option<f64>) + 'b>);
+
+enum NumberPresentation<'b> {
+    Percent,
+    Affixes { before: String, after: String },
+    Custom(Box<dyn Fn(f64, &str) -> String + 'b>),
+}
+
+impl NumberPresentation<'_> {
+    fn digits<'a>(presentation: Option<&Self>, text: &'a str, percentage: bool) -> &'a str {
+        let text = text.trim();
+        match presentation {
+            Some(Self::Affixes { before, after }) => {
+                let text = text.strip_prefix(before.as_str()).unwrap_or(text).trim_start();
+                text.strip_suffix(after.as_str()).unwrap_or(text).trim_end()
+            }
+            _ if percentage => text.strip_suffix('%').unwrap_or(text).trim_end(),
+            _ => text,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SliderFieldFocus<'b> {
+    field: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
+    entry_at_end: crate::rx::Input<'b, Option<bool>>,
+    caret: crate::rx::Input<'b, usize>,
+    anchor: crate::rx::Input<'b, usize>,
+}
+
+impl<'b> SliderFieldFocus<'b> {
+    pub(super) fn new(cx: &mut Ui<'b>) -> Self {
+        Self { field: cx.node_ref(), entry_at_end: cx.input(None), caret: cx.input(0), anchor: cx.input(0) }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SliderFieldNavigation<'b> {
+    here: SliderFieldFocus<'b>,
+    previous: Option<SliderFieldFocus<'b>>,
+    next: Option<SliderFieldFocus<'b>>,
 }
 
 impl<'b> Styled for NumberInput<'b> {
@@ -1357,12 +1475,15 @@ impl<'b> NumberInput<'b> {
     /// `None`.
     pub fn new<T: Numeric>(value: impl super::IntoBinding<'b, T>) -> Self {
         let model = value.into_binding();
-        let resolve = move |cx: &mut Ui<'b>| -> (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ctx<'b>, Option<f64>) + 'b>) {
+        Self::resolving(move |cx| {
             let value = cx.place(model);
-            let set = move |cx: &mut Ctx<'b>, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
+            let set = move |cx: &mut Ui<'b>, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
             (Box::new(move |cx: &Ctx<'b>| cx[value].to_f64()), Box::new(set))
-        };
-        NumberInput { resolve: Box::new(resolve), digits: 2, grouping: true, stepper: None, disabled: None, read_only: None, placeholder: crate::rx::Text::default(), error: None, label: None, id: None, style: StyleRefinement::default() }
+        })
+    }
+    fn resolving(resolve: impl FnOnce(&mut Ui<'b>) -> NumberSource<'b> + 'b) -> Self {
+        NumberInput { resolve: Box::new(resolve), digits: 2, grouping: true, stepper: None, slider_step: None, slider_focus: None, label_includes_own: false, percentage: false, presentation: None, validate_step: false, required: false, format_value_text: None, disabled: None, read_only: None,
+            placeholder: crate::rx::Text::default(), error: None, label: None, label_source: None, id: None, style: StyleRefinement::default() }
     }
     /// A bounded stepping field, read as an editable spinbutton.
     pub fn stepper(mut self, min: f64, max: f64, step: f64) -> Self {
@@ -1370,7 +1491,54 @@ impl<'b> NumberInput<'b> {
         self.stepper = Some((min, max, step));
         self
     }
-    /// Show the locale's digit-grouping marks; when off, reject them while editing.
+    pub(super) fn linked(get: impl Fn(&Ctx<'b>) -> f32 + 'b, set: impl Fn(&mut Ui<'b>, f32) + 'b) -> Self {
+        Self::resolving(move |_| (
+            Box::new(move |cx| Some(f64::from(get(cx)))),
+            Box::new(move |cx, value| if let Some(value) = value { set(cx, value as f32); }),
+        ))
+    }
+    pub(super) fn slider_input(mut self, step: f64, percentage: bool) -> Self {
+        self.slider_step = Some(step.max(0.0));
+        self.percentage = percentage;
+        self
+    }
+    pub(super) fn slider_fields(mut self, here: SliderFieldFocus<'b>, previous: Option<SliderFieldFocus<'b>>, next: Option<SliderFieldFocus<'b>>) -> Self {
+        self.slider_focus = Some(SliderFieldNavigation { here, previous, next });
+        self
+    }
+    pub(super) fn labelled_by_ref_with_own(mut self, source: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.label_includes_own = true;
+        self.labelled_by_ref(source)
+    }
+    /// Keep a typed value outside the stepper's range or steps and report
+    /// a validation error when the value is committed.
+    pub fn validate_step(mut self) -> Self { self.validate_step = true; self }
+    /// Edit a fraction as a percentage. A value of 0.05 displays as 5%.
+    pub fn percentage(mut self) -> Self {
+        self.presentation = Some(NumberPresentation::Percent);
+        self
+    }
+    /// Text before and after the localized number, for example a currency
+    /// symbol or a percent unit that does not scale the number.
+    pub fn number_affixes(mut self, before: impl Into<String>, after: impl Into<String>) -> Self {
+        self.presentation = Some(NumberPresentation::Affixes { before: before.into(), after: after.into() });
+        self
+    }
+    /// Format the committed value using its localized digits. The editor
+    /// continues to accept numbers, including those pasted in the region's notation.
+    pub fn format_value(mut self, format: impl Fn(f64, &str) -> String + 'b) -> Self {
+        self.presentation = Some(NumberPresentation::Custom(Box::new(format)));
+        self
+    }
+    /// A value is needed for the field to be valid.
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// Formats the spin button value for assistive technology, such as "2 items".
+    pub fn format_value_text(mut self, format: impl Fn(f64) -> String + 'b) -> Self {
+        self.format_value_text = Some(Box::new(format));
+        self
+    }
+    /// Show digit-grouping marks. When off, typing a grouping mark is ignored
+    /// and pasted numbers have their grouping marks removed.
     pub fn grouping(mut self, grouping: bool) -> Self { self.grouping = grouping; self }
     /// Placeholder visible for an empty numeric value.
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
@@ -1380,6 +1548,8 @@ impl<'b> NumberInput<'b> {
     pub fn error(mut self, f: impl Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b) -> Self { self.error = Some(Box::new(f)); self }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
+    /// Names the field from a visible element, for example a shared caption.
+    pub fn labelled_by_ref(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.label_source = Some(slot); self }
 }
 
 /// The region's decimal mark and grouping mark, read from how it writes a
@@ -1405,7 +1575,7 @@ pub(super) fn parse_number(text: &str, decimal: char, group: Option<char>) -> Op
         match c {
             '-' | '\u{2212}' => plain.push('-'),
             c if c == decimal => plain.push('.'),
-            c if Some(c) == group || c.is_whitespace() || c == '\u{a0}' || c == '\u{202f}' => {}
+            c if Some(c) == group || c.is_whitespace() || directional_mark(c) => {}
             c if digit(c).is_some() => plain.push(digit(c).unwrap_or(c)),
             _ => return None,
         }
@@ -1414,62 +1584,164 @@ pub(super) fn parse_number(text: &str, decimal: char, group: Option<char>) -> Op
     plain.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// `value`'s edit form: the region's decimal mark, no grouping, `-`.
-fn edit_form(value: f64, decimal: char) -> String {
-    let mut s = alloc::format!("{value}");
-    if s.contains('e') { s = alloc::format!("{value:.6}"); }
-    s.replace('.', &decimal.to_string())
+fn directional_mark(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}')
+}
+
+/// An explicitly selected Arabic numbering system uses the Arabic decimal
+/// and grouping marks even when the region's formatter falls back to other symbols.
+fn selected_arabic_numbering() -> bool {
+    let tag = crate::intl::region().tag();
+    let Some((_, unicode)) = tag.split_once("-u-") else { return false; };
+    let mut extension = unicode.split('-').take_while(|part| part.len() > 1);
+    while let Some(part) = extension.next() {
+        if part == "nu" { return matches!(extension.next(), Some("arab" | "arabext")); }
+    }
+    false
+}
+
+fn field_number_marks() -> (char, Option<char>) {
+    let marks = number_marks();
+    if selected_arabic_numbering() { ('٫', marks.1.map(|_| '٬')) } else { marks }
+}
+
+fn field_number_text(value: crate::intl::Quantity) -> String {
+    let shown = crate::intl::number(value);
+    if !selected_arabic_numbering() { return shown; }
+    let (decimal, group) = number_marks();
+    shown.chars().map(|c| {
+        if c == decimal { '٫' } else if group == Some(c) { '٬' } else { c }
+    }).collect()
+}
+
+/// The region's digits and decimal mark, with grouping and direction marks removed.
+fn edit_form(value: f64) -> String {
+    let group = field_number_marks().1;
+    crate::intl::Quantity::shortest(value).map(field_number_text).unwrap_or_default().chars()
+        .filter(|&c| Some(c) != group && !directional_mark(c))
+        .map(|c| if c == '\u{2212}' { '-' } else { c }).collect()
+}
+
+fn number_display(value: Option<f64>, digits: u8, grouping: bool, percentage: bool) -> String {
+    let Some(value) = value.and_then(|v| crate::intl::Quantity::decimal(if percentage { v * 100.0 } else { v }, digits)) else {
+        return String::new();
+    };
+    let mut shown = field_number_text(value);
+    if !grouping {
+        let mark = field_number_marks().1;
+        shown.retain(|c| Some(c) != mark);
+    }
+    if percentage { shown.push('%'); }
+    shown
 }
 
 impl<'b> From<NumberInput<'b>> for View<'b> {
     fn from(n: NumberInput<'b>) -> View<'b> {
-        let NumberInput { resolve, digits, grouping, stepper, disabled, read_only, placeholder, error, label, id, style } = n;
+        let NumberInput { resolve, digits, grouping, stepper, slider_step, slider_focus, label_includes_own, percentage, presentation, validate_step, required, format_value_text, disabled, read_only, placeholder, error, label, label_source, id, style } = n;
         super::restyle(crate::rx::view(move |cx| {
             let (get, set) = resolve(cx);
             let (get, set) = (cx.alloc(get), cx.alloc(set));
             let off = cx.disabled_flag(disabled);
             let read_only = cx.read_only_flag(read_only);
             let error = cx.alloc(error);
+            let format_value_text = format_value_text.map(|format| &**cx.alloc(format));
+            let spoken_text = move |number: Option<f64>| number.and_then(|v| format_value_text.map(|format| format(v)));
+            let presentation = presentation.map(|format| &*cx.alloc(format));
+            let percent_field = matches!(presentation, Some(NumberPresentation::Percent));
+            let percentage = percentage || percent_field;
+            let staged = presentation.is_some() || slider_step.is_some();
             let display = move |v: Option<f64>| {
-                let value = v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
-                if grouping { value } else { let mark = number_marks().1; value.chars().filter(|c| Some(*c) != mark).collect() }
+                let shown = number_display(v, digits, grouping, percentage);
+                match (presentation, v) {
+                    (Some(NumberPresentation::Affixes { before, after }), Some(_)) => alloc::format!("{before}{shown}{after}"),
+                    (Some(NumberPresentation::Custom(format)), Some(v)) => format(v, &shown),
+                    _ => shown,
+                }
+            };
+            let editing_form = move |v: Option<f64>| {
+                if staged { display(v) } else { v.map(edit_form).unwrap_or_default() }
+            };
+            let parse = move |text: &str| {
+                let (decimal, group) = field_number_marks();
+                let text = NumberPresentation::digits(presentation, text, percentage);
+                let number = parse_number(text, decimal, group)
+                    .or_else(|| (percent_field && text.strip_prefix(decimal) == Some("")).then_some(0.0));
+                number.map(|value| if percentage { value / 100.0 } else { value })
             };
             let start = display(get(cx));
+            let staged_baseline = staged.then(|| cx.input(start.clone()));
             let draft = cx.input(start);
+            let show_draft = move |cx: &mut Ui<'b>, shown: String| {
+                if let Some(baseline) = staged_baseline && cx[baseline] != shown { cx[baseline] = shown.clone(); }
+                if cx[draft] != shown { cx[draft] = shown; }
+            };
+            let focused = cx.input(false);
             let editing = cx.input(false);
+            let touched = cx.input(false);
+            let form = form_here();
+            let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+            let shows_validation = shows_now(form, native);
+            let validate = validate_step && stepper.is_some();
+            let checks_value = required || validate;
+            let range_error = move |cx: &Ctx<'b>| checks_value && !off.holds(cx) && !read_only.holds(cx)
+                && (cx[touched] || (form.is_some() && shows_validation(cx)))
+                && match get(cx) {
+                    None => required,
+                    Some(value) => validate && stepper.is_some_and(|(min, max, step)| {
+                        let count = (value - min) / step;
+                        value < min || value > max || (count - libm::round(count)).abs() > 1e-8
+                    }),
+                };
+            let error_ref = checks_value.then(|| cx.node_ref());
+            let commit_draft = move |cx: &mut Ui<'b>, by: f64| {
+                if off.holds(cx) || read_only.holds(cx) { return; }
+                let edited = staged_baseline.is_some_and(|baseline| cx[draft] != cx[baseline]);
+                let parsed = if edited { parse(&cx[draft]) } else { None };
+                if let Some(value) = parsed.or(if by != 0.0 { get(cx) } else { None }) {
+                    let next = value + by;
+                    let next = if !validate && let Some((min, max, step)) = stepper {
+                        (min + libm::round((next - min) / step) * step).clamp(min, max)
+                    } else { next };
+                    set(cx, Some(next));
+                } else if edited && presentation.is_some() && cx[draft].trim().is_empty() {
+                    set(cx, None);
+                }
+                let shown = display(get(cx));
+                show_draft(cx, shown);
+            };
             // Not editing: the field shows the display form of the value,
             // in the region now.
             cx.effect(move |cx| (crate::rx::env::track(cx, crate::rx::env::Env::Region), get(cx), cx[editing]), move |cx, (_, v, on)| {
-                let cx = cx;
-                if !on { let shown = display(v); if cx[draft] != shown { cx[draft] = shown; } }
+                if !on { show_draft(cx, display(v)); }
+                else if staged_baseline.is_some_and(|baseline| cx[draft] == cx[baseline]) {
+                    show_draft(cx, editing_form(v));
+                }
             });
             // Editing: what is typed sets the value when it reads as one.
             cx.effect(move |cx| (cx[draft].clone(), cx[editing]), move |cx, (text, on)| {
-                if !on { return; }
-                let cx = cx;
-                let (decimal, group) = number_marks();
+                if !on || staged { return; }
                 if text.trim().is_empty() { set(cx, None); return; }
-                if let Some(mut v) = parse_number(&text, decimal, group) {
-                    if let Some((min, max, _)) = stepper { v = v.clamp(min, max); }
+                if let Some(mut v) = parse(&text) {
+                    if !validate && let Some((min, max, _)) = stepper { v = v.clamp(min, max); }
                     if get(cx) != Some(v) { set(cx, Some(v)); }
                 }
             });
             // Editing when the region changes: the edit form is written
             // again in the new region's marks, so what follows is read the
             // new way and means the same number.
-            let seen = cx.alloc(core::cell::Cell::new(number_marks()));
             cx.effect(move |cx| crate::rx::env::track(cx, crate::rx::env::Env::Region), move |cx, _| {
-                let marks = number_marks();
-                if seen.replace(marks) == marks { return; }
-                let cx = cx;
-                if cx[editing] { cx[draft] = get(cx).map(|v| edit_form(v, marks.0)).unwrap_or_default(); }
+                if cx[editing] {
+                    let shown = editing_form(get(cx));
+                    show_draft(cx, shown);
+                }
             });
             let mut input = crate::rx::text_input::TextInput::new(draft).input_kind(crate::editing::InputKind::Number)
-                .placeholder(placeholder).disabled(move |cx| off.holds(cx)).read_only_with(move |cx| read_only.holds(cx))
-                .invalid(move |cx| error.as_ref().is_some_and(|f| f(cx).is_some()))
+                .focus_state(focused).placeholder(placeholder).disabled(move |cx| off.holds(cx)).read_only_with(move |cx| read_only.holds(cx))
+                .invalid(move |cx| range_error(cx) || error.as_ref().is_some_and(|f| f(cx).is_some()))
                 .error_text(move |cx| error.as_ref().and_then(|f| f(cx)))
                 .accept(move |text| {
-                    let (decimal, group) = number_marks();
+                    let (decimal, group) = field_number_marks();
+                    let text = NumberPresentation::digits(presentation, text, percentage);
                     let mut sign = false;
                     let mut point = false;
                     let mut seen = false;
@@ -1477,34 +1749,140 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                         if digit(c).is_some() { seen = true; }
                         else if c == decimal && !point { point = true; seen = true; }
                         else if matches!(c, '-' | '\u{2212}') && !sign && !seen { sign = true; }
-                        else if grouping && (Some(c) == group || c.is_whitespace()) { }
+                        else if directional_mark(c) || grouping && (Some(c) == group || c.is_whitespace()) { }
                         else { return false; }
                     }
                     true
                 });
+            if !grouping {
+                input = input.normalize_paste(|text| {
+                    let group = field_number_marks().1;
+                    text.chars().filter(|&c| Some(c) != group && !c.is_whitespace()).collect()
+                });
+            }
+            if required { input = input.required(); }
+            if slider_step.is_some() { input = input.leave_up_down(); }
+            if presentation.is_some() { input = input.on_paste(move |cx| commit_draft(cx, 0.0)); }
+            if staged || checks_value || stepper.is_some() {
+                input = input.on_submit(move |cx| {
+                    if staged { commit_draft(cx, 0.0); }
+                    else if stepper.is_some() {
+                        let shown = display(get(cx));
+                        show_draft(cx, shown);
+                    }
+                    if checks_value { cx[touched] = true; }
+                    if let Some(form) = form { form.submit(cx); }
+                });
+            }
+            if let Some(error_ref) = error_ref {
+                input = input.described_by_ref(error_ref);
+                if native { input = input.blocking_submit(); }
+            }
             if let Some((min, max, step)) = stepper {
-                input = input.leave_up_down().leave_home_end().spin_button(step as f32, move |cx| get(cx).map(|v| [v.clamp(min, max) as f32, min as f32, max as f32]));
+                input = input.leave_up_down().leave_home_end().spin_button(step as f32,
+                    move |cx| get(cx).map(|v| [v.clamp(min, max) as f32, min as f32, max as f32]),
+                    move |cx| spoken_text(get(cx)));
             }
             if let Some(l) = &label { input = input.label(l.clone()); }
-            let mut root = div().on(crate::rx::FocusWithin, move |cx, &on| {
-                let cx = cx;
+            if let Some(source) = label_source {
+                input = if label_includes_own { input.labelled_by_ref_with_own(source) } else { input.labelled_by_ref(source) };
+            }
+            if let Some(SliderFieldNavigation { here, previous, next }) = slider_focus {
+                input = input.node_ref(here.field).caret(here.caret).anchor(here.anchor).on_caret_boundary(move |cx, forward| {
+                    let next = if forward { next } else { previous };
+                    let Some((next, field)) = next.and_then(|next| cx[next.field].map(|field| (next, field))) else { return false; };
+                    if !field.exposed_to_focus() { return false; }
+                    commit_draft(cx, 0.0);
+                    cx[next.entry_at_end] = Some(!forward);
+                    field.focus();
+                    true
+                });
+            }
+            cx.effect(move |cx| cx[focused], move |cx, on| {
+                if on == cx[editing] { return; }
                 cx[editing] = on;
                 // Focus switches the field to the edit form of the value.
-                if on { let (decimal, _) = number_marks(); cx[draft] = get(cx).map(|v| edit_form(v, decimal)).unwrap_or_default(); }
+                if on {
+                    let shown = editing_form(get(cx));
+                    show_draft(cx, shown);
+                    if let Some(focus) = slider_focus && let Some(at_end) = cx[focus.here.entry_at_end].take() {
+                        let at = if at_end { cx[draft].len() } else { 0 };
+                        cx[focus.here.caret] = at;
+                        cx[focus.here.anchor] = at;
+                    }
+                }
+                else {
+                    if staged { commit_draft(cx, 0.0); }
+                    if checks_value { cx[touched] = true; }
+                }
             });
+            let mut root = div().state(State::Invalid, range_error);
+            if let Some(step) = slider_step {
+                root = root.on(crate::rx::KeyDown, move |cx, event| {
+                    use crate::events::Key;
+                    if event.modifiers.shift || event.modifiers.alt || event.modifiers.control || event.modifiers.platform { return; }
+                    let by = match event.key { Key::Up => step, Key::Down => -step, _ => return };
+                    commit_draft(cx, by);
+                    event.stop_propagation();
+                });
+            }
             if let Some((min, max, step)) = stepper {
                 let field = cx.node_ref();
                 input = input.node_ref(field);
+                let spoken = cx.input(String::new());
+                let previous = cx.alloc(core::cell::RefCell::new(None::<String>));
+                cx.effect(move |cx| {
+                    let region = crate::rx::env::track(cx, crate::rx::env::Env::Region);
+                    (region, cx[focused], get(cx))
+                }, move |cx, (_, focused, number)| {
+                    let next = focused.then(|| spoken_text(number).unwrap_or_else(|| display(number)).replace('-', "−"));
+                    let previous = previous.replace(next.clone());
+                    let words = match (previous, next) {
+                        (Some(previous), Some(next)) if previous != next => next,
+                        _ => String::new(),
+                    };
+                    if cx[spoken] != words { cx[spoken] = words; }
+                });
                 let put = move |cx: &mut Ui<'b>, by: f64, bound: Option<f64>| {
                     if off.holds(cx) || read_only.holds(cx) { return; }
                     let v = bound.unwrap_or_else(|| get(cx).unwrap_or(min) + by).clamp(min, max);
                     set(cx, Some(v));
-                    let (decimal, _) = number_marks();
-                    cx[draft] = if cx[editing] { edit_form(v, decimal) } else { display(Some(v)) };
+                    let shown = if cx[editing] { editing_form(get(cx)) } else { display(get(cx)) };
+                    show_draft(cx, shown);
                 };
+                let button_disabled = move |cx: &Ctx<'b>, up| {
+                    off.holds(cx) || read_only.holds(cx) || get(cx).is_some_and(|v| if up { v >= max } else { v <= min })
+                };
+                let fire = move |cx: &mut Ui<'b>, up| {
+                    if button_disabled(cx, up) { return; }
+                    put(cx, if up { step } else { -step }, None);
+                    if let Some(el) = cx[field] { el.focus(); }
+                };
+                let (increase, decrease) = (cx.node_ref(), cx.node_ref());
+                let repeat = cx.input(None::<(u64, bool, usize)>);
+                cx.effect(move |cx| cx[repeat], move |cx, request| {
+                    let Some((press, up, tick)) = request else { return; };
+                    cx.task(crate::tasks::sleep(60.0), move |cx, ()| {
+                        let button = if up { increase } else { decrease };
+                        if crate::events::current_press() != Some(press) || button_disabled(cx, up)
+                            || !cx[button].is_some_and(|el| el.is_hovered()) {
+                            cx[repeat] = None;
+                            return;
+                        }
+                        fire(cx, up);
+                        cx[repeat] = Some((press, up, tick + 1));
+                    });
+                });
                 let button = |up| Button::icon_only(if up { crate::components::IconName::ChevronUp } else { crate::components::IconName::ChevronDown }, if up { crate::strings::KitMessage::Increase } else { crate::strings::KitMessage::Decrease })
-                    .compact().ghost().disabled(move |cx| off.holds(cx) || read_only.holds(cx) || get(cx).is_some_and(|v| if up { v >= max } else { v <= min }))
-                    .on_click(move |cx| { put(cx, if up { step } else { -step }, None); if let Some(el) = cx[field] { el.focus(); } });
+                    .compact().ghost().node_ref(if up { increase } else { decrease })
+                    .disabled(move |cx| button_disabled(cx, up))
+                    .on_click(move |cx| fire(cx, up))
+                    .on_long_press(move |cx| {
+                        if let Some(press) = crate::events::current_press() {
+                            fire(cx, up);
+                            cx[repeat] = Some((press, up, 0));
+                        }
+                    }).long_press_threshold(400.0);
                 root = root.on(crate::rx::KeyDown, move |cx, event| {
                     use crate::events::Key;
                     if !cx[field].is_some_and(|r| r.is_focused()) { return; }
@@ -1514,8 +1892,15 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
                         Key::Home => put(cx, 0.0, Some(min)), Key::End => put(cx, 0.0, Some(max)), _ => return,
                     }
                     event.stop_propagation();
-                }).child(crate::rx::row().items_center().gap_1().child(input).child(div().child(button(true)).child(button(false))));
+                }).child(crate::rx::row().items_center().gap_1().child(input).child(div().child(button(true)).child(button(false))))
+                    .child(div().live_assertive().overflow_hidden().w(crate::style::px(0.0)).h(crate::style::px(0.0))
+                        .child(crate::rx::text(move |cx| crate::rx::Text::data(cx[spoken].clone()))));
             } else { root = root.child(input); }
+            if let Some(error_ref) = error_ref {
+                root = root.child(crate::rx::show(range_error).then(move |_| div().role(Role::Text).live().text_sm()
+                    .node_ref(error_ref).text_color(crate::theme::colors().danger)
+                    .child(crate::rx::label(crate::strings::KitMessage::NumberRangeError)).into()));
+            }
             root.id = id;
             root
         }), style)

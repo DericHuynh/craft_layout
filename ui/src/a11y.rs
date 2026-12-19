@@ -558,7 +558,7 @@ pub struct Semantics {
     pub(crate) controls: Option<crate::view::ElementRef>,
     /// The mounted element that supplies this node's accessible name.
     pub(crate) label_source: [Option<crate::view::ElementRef>; 2],
-    pub(crate) description_source: Option<crate::view::ElementRef>,
+    pub(crate) description_source: [Option<crate::view::ElementRef>; 2],
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
     /// The current item of its set (`aria-current="page"`,
@@ -660,6 +660,8 @@ pub struct A11yNode {
     pub live_assertive: bool,
     /// The exposed node supplying this element's description (aria-describedby).
     pub described_by: Option<u64>,
+    /// A second exposed node supplying this element's description in reading order.
+    pub also_described_by: Option<u64>,
     /// How an editable combobox completes text.
     pub autocomplete: Option<Autocomplete>,
     /// An editable numeric text field, rather than a segmented spin button.
@@ -980,6 +982,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     if let Some(id) = node.also_labelled_by { out.push_str(&alloc::format!(",\"alsoLabelledBy\":{id}")); }
     if let Some(name) = &node.own_label { out.push_str(",\"ownLabel\":"); escape(out, name); }
     if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
+    if let Some(id) = node.also_described_by { out.push_str(&alloc::format!(",\"alsoDescribedBy\":{id}")); }
     if node.editable_text { out.push_str(",\"editableText\":true"); }
     if let Some(a) = node.autocomplete {
         out.push_str(",\"autocomplete\":");

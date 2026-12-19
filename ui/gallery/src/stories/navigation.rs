@@ -414,6 +414,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace))| {
             if matches!(demo, 6 | 7) { return tree_loading_demo(cx, demo == 7); }
             if demo == 14 { return tree_route_demo(cx); }
+            if demo == 15 { return tree_sections_demo(cx); }
             if demo >= 8 { return tree_link_demo(cx, demo); }
             if demo > 0 { return tree_state_demo(cx, demo, off); }
             let selected = cx.input(None::<String>);
@@ -522,6 +523,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             8..=12 => return String::from("Tree::new(focused, |_| files())\n    .row_href(|file| destination(file))"),
             13 => return String::from("Tree::new(focused, |_| folders())\n    .mode(Mode::None)\n    .on_action(|cx, key| open_folder(cx, key))"),
             14 => return String::from("Tree::new(focused, |_| folders())\n    .navigation(|cx| cx[page])\n    .row_controls_with_navigation(|cx, state| current_path_label(cx, state))"),
+            15 => return String::from("Tree::sectioned(focused, |_| vec![\n    TreeSection::named(\"Media\", photos()),\n    TreeSection::titled(\"Work files\", projects()),\n])"),
             _ => {}
         }
         let mut code = String::from(if cx[long] {
@@ -550,7 +552,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
-        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath]),
+        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath, M::TreeNamedSections]),
         bool_arg(moves, Arg::MoveInto),
         bool_arg(lazy, Arg::Lazy),
         bool_arg(many, Arg::PickMany),
@@ -566,6 +568,19 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
     ] }
+}
+
+fn tree_sections_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let focused = cx.input(None::<u8>);
+    Tree::sectioned(focused, |_| alloc::vec![
+        TreeSection::named(M::TreeMedia, [TreeItem::new(0, M::TreePhotos)]),
+        TreeSection::titled(M::TreeWorkFiles, [TreeItem::new(1, M::TreeProjects).expanded(true)
+            .children([
+                TreeItem::new(2, M::TreePlanning).expanded(true).child(TreeItem::new(3, M::TreeMilestones)),
+                TreeItem::new(4, M::TreeDesigns),
+                TreeItem::new(5, M::TreeReports),
+            ])]),
+    ]).label(M::Files).id(Ids::Subject).mode(rx::collection::Mode::None).into()
 }
 
 fn tree_route_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

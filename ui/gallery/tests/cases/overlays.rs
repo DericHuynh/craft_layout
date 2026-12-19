@@ -846,7 +846,7 @@ mod tooltip {
             s("hover:#Ids::Panel", "Move away: it stays").check(C::shows("Copies the page's address")),
             see("Still there").check(C::shows("Copies the page's address")),
             see("Still there").check(C::shows("Copies the page's address")),
-            see("Gone").check(C::hides("Copies the page's address")),
+            see("Gone").settle_ms(craft_ui::script::SETTLE_MS + craft_ui::motion::Motion::Fast.ms()).check(C::hides("Copies the page's address")),
         ]);
     }
 
@@ -864,6 +864,58 @@ mod tooltip {
             see("A second after it came back").check(C::shows("Copies the page's address")),
         ]);
     }
+
+    /// React Stately: the first tooltip fades in, warm tooltips swap at
+    /// once, and the last fades out before the following cold entry.
+    #[test]
+    fn warm_tooltips_swap_instantly_between_the_first_and_last_fades() {
+        use craft_ui::render::PaintOp;
+        use craft_ui::prelude::{Harness, Role};
+        craft_ui::env::set(craft_ui::env::ReducedMotion, false);
+        let first = Role::Tooltip.labeled("Copies the page's address");
+        let second = Role::Tooltip.labeled("Sends the page to someone");
+        for (size, width, height) in SIZES {
+            craft_ui::trace::section(0, size);
+            let mut app = Harness::rx(width, height, story_page(Story::Tooltip));
+            let theme = app.theme_at("Copy link");
+            let delay = theme.motion.tooltip_delay;
+            let fade = theme.motion.fast;
+            let partial_layers = |app: &Harness| app.paint().iter().filter(|op| {
+                matches!(op, PaintOp::PushLayer { opacity } if *opacity > 0.0 && *opacity < 1.0)
+            }).count();
+
+            app.hover("Copy link").advance(delay - 1.0);
+            assert!(!app.exists(first));
+            app.advance(1.0 + fade / 2.0);
+            let entering = app.computed_style(first).opacity;
+            assert!(entering > 0.0 && entering < 1.0, "{entering}");
+            app.advance(fade / 2.0);
+            assert_eq!(app.computed_style(first).opacity, 1.0);
+
+            app.hover("Share");
+            assert!(!app.texts().iter().any(|text| text == "Copies the page's address"));
+            assert_eq!(app.computed_style(second).opacity, 1.0);
+            let at_rest = partial_layers(&app);
+
+            app.hover("#Ids::Panel").advance(fade / 2.0);
+            assert!(!app.exists(second));
+            let trigger = app.accessibility().into_iter().find(|node| node.name == "Share").unwrap();
+            assert!(trigger.description.is_empty());
+            assert!(app.texts().iter().any(|text| text == "Sends the page to someone"));
+            assert!(partial_layers(&app) > at_rest);
+            app.advance(fade / 2.0);
+            assert!(!app.texts().iter().any(|text| text == "Sends the page to someone"));
+
+            app.advance(250.0).hover("Copy link");
+            assert_eq!(app.computed_style(first).opacity, 1.0, "the window is still warm");
+            app.hover("#Ids::Panel").advance(500.0).hover("Share").advance(delay - 1.0);
+            assert!(!app.exists(second));
+            app.advance(1.0 + fade / 2.0);
+            let entering_again = app.computed_style(second).opacity;
+            assert!(entering_again > 0.0 && entering_again < 1.0, "{entering_again}");
+        }
+    }
+
 }
 
 mod hover_card {

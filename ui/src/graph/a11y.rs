@@ -77,7 +77,7 @@ impl Graph<'_> {
                 if let Some(extra) = self.data(control).and_then(|node| node.extra()) {
                     if extra.live { visible.extend(self.children(control)); }
                     if let Some(semantics) = extra.semantics.as_deref() {
-                        for source in semantics.label_source.into_iter().chain([semantics.description_source]).flatten() {
+                        for source in semantics.label_source.into_iter().chain(semantics.description_source).flatten() {
                             visible.extend(self.path(source.0));
                         }
                     }
@@ -112,7 +112,9 @@ impl Graph<'_> {
             if let Some(s) = semantics && s.label_source.iter().any(Option::is_some) {
                 labels.push((el, s.label_source, s.declared.label_source_keeps_own));
             }
-            if let Some(source) = semantics.and_then(|s| s.description_source) { descriptions.push((el, source.0)); }
+            if let Some(s) = semantics && s.description_source.iter().any(Option::is_some) {
+                descriptions.push((el, s.description_source));
+            }
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
                 lenders.push((el, s.declared.has_popup, s.expanded));
             }
@@ -204,6 +206,7 @@ impl Graph<'_> {
                     own_label: None,
                     live_assertive: declared.live_assertive,
                     described_by: None,
+                    also_described_by: None,
                     autocomplete: declared.autocomplete,
                     editable_text: declared.editable_text,
                     rtl: data.rtl(),
@@ -277,14 +280,25 @@ impl Graph<'_> {
                     node.label_message = message;
                 }
             }
-            for (el, description) in descriptions {
-                let (Some(&el), Some(&source)) = (index.get(&el), index.get(&description)) else { continue };
-                if source == el { continue; }
-                let words = if out[source].name.is_empty() { self.text_content(description) } else { out[source].name.clone() };
-                if !words.is_empty() {
-                    out[el].described_by = Some(out[source].id);
-                    out[el].description = words;
-                }
+            for (el, sources) in descriptions {
+                let Some(&el) = index.get(&el) else { continue };
+                let mut targets = sources.into_iter().flatten().filter_map(|source| {
+                    let &at = index.get(&source.0)?;
+                    if at == el { return None; }
+                    let node = &out[at];
+                    let words = if node.name.is_empty() { self.text_content(source.0) } else { node.name.clone() };
+                    (!words.is_empty()).then_some((node.id, words))
+                });
+                let Some((first, mut words)) = targets.next() else { continue };
+                let second = targets.find(|(id, _)| *id != first);
+                let extra = second.map(|(id, more)| {
+                    words.push(' ');
+                    words.push_str(&more);
+                    id
+                });
+                out[el].described_by = Some(first);
+                out[el].also_described_by = extra;
+                out[el].description = words;
             }
             for (lender, popup, expanded) in lenders {
                 // Disabled controls have no focus but still own the disclosure.

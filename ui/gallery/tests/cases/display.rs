@@ -63,6 +63,32 @@ mod tag_group {
         ]);
     }
 
+    #[test]
+    fn hovering_a_tag_opens_its_tooltip() {
+        play(Story::TagGroup, vec![
+            s("click:#Arg::TagTooltips", "Enable tag tooltips").check(C::no_aria("- tooltip")),
+            s("hover:@Dog", "Hover the Dog row"),
+            s("wait:900", "The tag's tooltip appears after the hover delay")
+                .check(C::aria("tooltip \"Vet appointment on Friday\"")).check(C::shows("Vet appointment on Friday")),
+        ]);
+    }
+
+    #[test]
+    fn a_tag_keeps_its_description_and_adds_the_open_tooltip() {
+        play(Story::TagGroup, [
+            vec![s("click:#Arg::TagTooltips", "Enable tooltips without changing the original description")
+                .check(C::described("Cat", "Sleeps all day Press Delete or Backspace to remove."))],
+            tab_in(),
+            vec![
+                see("The keyboard tooltip follows the tag's original description")
+                    .check(C::aria("tooltip \"Feed in the morning\"")).check(C::shows("Feed in the morning"))
+                    .check(C::described("Cat", "Sleeps all day Press Delete or Backspace to remove. Feed in the morning")),
+                s("key:Escape", "Closing the tooltip removes only its part of the description").check(C::no_aria("- tooltip"))
+                    .check(C::described("Cat", "Sleeps all day Press Delete or Backspace to remove.")),
+            ],
+        ].concat());
+    }
+
     /// RA useTagGroup: one Tab stop, the arrows moving between the tags
     #[test]
     fn one_tab_stop_and_arrows_between_tags() {
@@ -110,6 +136,20 @@ mod tag_group {
                 s("key:Delete", "Delete removes it").check(C::text(REMOVED, "Removed: Cat, Kangaroo")).check(C::focused("@Dog")),
             ],
         ].concat());
+    }
+
+    #[test]
+    fn explicit_selection_keeps_collection_order() {
+        play(Story::TagGroup, vec![
+            s("click:multiple", "Allow an explicit multiple selection"),
+            s("click:@Kangaroo Rare", "Select the last tag first")
+                .check(C::text(SELECTED, "Selected: Kangaroo")),
+            s("click:@Cat", "Add the first tag while leaving the middle tag clear")
+                .check(C::text(SELECTED, "Selected: Cat, Kangaroo"))
+                .check(C::aria("row \"Cat\" [selected]"))
+                .check(C::aria("row \"Kangaroo Rare\" [selected]"))
+                .check(C::no_aria("row \"Dog\" [selected]")),
+        ]);
     }
 
     /// RA useTagGroup: Space selects the focused tag while the arrows move

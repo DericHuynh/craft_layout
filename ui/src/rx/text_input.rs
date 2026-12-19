@@ -52,6 +52,8 @@ struct Options<'b> {
     labelled_by: Option<crate::name::NameId>,
     /// An exposed label whose words name the editable control.
     label_source: Option<Input<'b, Option<crate::view::ElementRef>>>,
+    label_includes_own: bool,
+    caret_boundary: Option<Box<dyn Fn(&mut Ui<'b>, bool) -> bool + 'b>>,
     /// What is wrong with its value now, read after its hint
     /// (`aria-describedby` naming the field's error).
     error: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::rx::Text> + 'b>>,
@@ -122,7 +124,8 @@ struct Options<'b> {
     /// A searchbox linked to a separate collection of suggestions.
     search_list: Option<Input<'b, Option<crate::view::ElementRef>>>,
     on_paste: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
-    spin: Option<(f32, Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>)>,
+    spin: Option<(f32, Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>, Box<dyn Fn(&Ctx<'b>) -> Option<String> + 'b>)>,
+    normalize_paste: Option<Box<dyn Fn(&str) -> String + 'b>>,
     accept: Option<Box<dyn Fn(&str) -> bool + 'b>>,
     /// A search field's clear (Escape, or its clear button), besides
     /// emptying it.
@@ -179,8 +182,16 @@ impl<'b> TextInput<'b> {
     /// Reject proposed edits before changing the text, caret or undo history.
     pub fn accept(mut self, f: impl Fn(&str) -> bool + 'b) -> Self { self.options.accept = Some(Box::new(f)); self }
     pub(crate) fn focus_state(mut self, focused: Input<'b, bool>) -> Self { self.options.focus_state = Some(focused); self }
-    pub(crate) fn spin_button(mut self, step: f32, value: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b) -> Self {
-        self.options.spin = Some((step, Box::new(value)));
+    pub(crate) fn spin_button(mut self, step: f32, value: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b, text: impl Fn(&Ctx<'b>) -> Option<String> + 'b) -> Self {
+        self.options.spin = Some((step, Box::new(value), Box::new(text)));
+        self
+    }
+    pub(crate) fn normalize_paste(mut self, f: impl Fn(&str) -> String + 'b) -> Self {
+        self.options.normalize_paste = Some(Box::new(f));
+        self
+    }
+    pub(crate) fn on_paste(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
+        self.options.on_paste = Some(Box::new(f));
         self
     }
     /// A search field (React Aria's `SearchField`): read as a search box;
@@ -190,8 +201,7 @@ impl<'b> TextInput<'b> {
     pub fn search(mut self) -> Self { self.options.input_kind = crate::editing::InputKind::Search; self.options.search_field = true; self }
     pub(crate) fn searching_list(mut self, list: Input<'b, Option<crate::view::ElementRef>>, on_paste: impl Fn(&mut Ui<'b>) + 'b) -> Self {
         self.options.search_list = Some(list);
-        self.options.on_paste = Some(Box::new(on_paste));
-        self.search().autocorrect(false).spellcheck(false).enter_action(crate::editing::EnterAction::Go)
+        self.on_paste(on_paste).search().autocorrect(false).spellcheck(false).enter_action(crate::editing::EnterAction::Go)
     }
     pub(crate) fn menu_focus(mut self, focus: MenuFocus<'b>, keys: impl Fn(&mut Ui<'b>, &crate::events::KeyEvent) -> bool + 'b) -> Self {
         self.options.menu_focus = Some(focus);
@@ -261,6 +271,11 @@ impl<'b> TextInput<'b> {
     /// field's scrolling writes it; a write scrolls the field there (code
     /// as far as its last line at the top).
     pub(crate) fn scroll_row(mut self, row: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.scroll_row = Some(row.into_binding()); self }
+    /// A plain arrow at the logical start or end can hand focus to another field.
+    pub(crate) fn on_caret_boundary(mut self, f: impl Fn(&mut Ui<'b>, bool) -> bool + 'b) -> Self {
+        self.options.caret_boundary = Some(Box::new(f));
+        self
+    }
     /// One line: Up and Down do nothing in the field (the caret stays) and
     /// go on to what is around it, as a combobox's field leaves them to
     /// its list.
@@ -311,6 +326,10 @@ impl<'b> TextInput<'b> {
     pub(crate) fn labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
         self.options.label_source = Some(target);
         self
+    }
+    pub(crate) fn labelled_by_ref_with_own(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.options.label_includes_own = true;
+        self.labelled_by_ref(target)
     }
     /// Use the referenced element as the field's accessible description while it is present.
     pub fn described_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
@@ -865,6 +884,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let select_on_tab = options.select_on_tab;
     let leave_up_down = options.leave_up_down;
     let leave_home_end = options.leave_home_end;
+    let caret_boundary = options.caret_boundary.take();
     let search = !plain && options.search_field;
     let search_error = if search && options.required && options.invalid.is_none() {
         let form = crate::rx::components::form_here();
@@ -905,6 +925,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let bad = cx.flag(options.invalid.take());
     let on_clear: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_clear.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_paste: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_paste.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let normalize_paste = options.normalize_paste.take();
     // What the platform's keyboard is told: text gets the platform's help
     // (corrections, capitals, spelling), code and other kinds none.
     let keyboard = {
@@ -973,7 +994,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::Copy | OwnedOp::Cut if off.holds(cx) => HostOut::Text(None),
             OwnedOp::Copy => { ed.remember(cx, ed.range(cx)); HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())) }
             OwnedOp::Cut => HostOut::Text(Some(ed.cut(cx)).filter(|t| !t.is_empty())),
-            OwnedOp::Paste(t) => { if ed.paste(cx, t) && let Some(f) = on_paste { f(cx); } HostOut::Done }
+            OwnedOp::Paste(t) => {
+                let normalized = normalize_paste.as_ref().map(|normalize| normalize(t));
+                if ed.paste(cx, normalized.as_deref().unwrap_or(t)) && let Some(f) = on_paste { f(cx); }
+                HostOut::Done
+            }
             OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
             OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
@@ -1191,12 +1216,17 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             .state(State::FocusVisible, move |cx| cx[focused] && cx[focus.keyboard] && cx[focus.active].is_none())
             .when(State::FocusVisible, |style| style.outline(2.0, crate::theme::colors().ring));
     }
-    if let Some((step, range)) = options.spin.take() {
+    let spin_text = options.spin.take().map(|(step, range, text)| {
         root.semantics_part().declared.editable_text = true;
-        root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range);
-    }
+        (step, range, text)
+    });
     // Its value, as screen readers read a field's (and `Harness::value`).
-    if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
+    if let Some((step, range, text)) = spin_text {
+        root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range)
+            .aria_value_text(move |cx| Text::data(text(cx).unwrap_or_else(|| cx[value].clone()).replace('-', "−")));
+    } else if !plain {
+        root = root.aria_value_text(move |cx| Text::data(cx[value].clone()));
+    }
     if !plain { root = root.state(crate::a11y::State::ReadOnly, move |cx| read_only.holds(cx)); }
     if options.required { root = root.state(crate::a11y::State::Required, |_| true); }
     if options.blocks_submit { root = root.blocks_submit(); }
@@ -1269,6 +1299,13 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 Key::Left | Key::Right => {
                     let (start, end) = ed.range(cx);
                     let forward = (event.key == Key::Right) != ed.rtl_at(cx, at);
+                    let at_boundary = start == end && if forward { at >= cx[value].len() } else { at == 0 };
+                    if rows.is_none() && at_boundary && !(m.shift || m.alt || m.platform || m.control)
+                        && caret_boundary.as_ref().is_some_and(|move_focus| move_focus(cx, forward))
+                    {
+                        event.stop_propagation();
+                        return;
+                    }
                     // A directionless word grows from its far side.
                     let at = if loose && m.shift && start != end {
                         let (anchor, caret) = if forward { (start, end) } else { (end, start) };
@@ -1459,7 +1496,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     }
     if let Some(name) = name { root = root.aria_label(name.clone()); }
     if let Some(by) = options.labelled_by { root.semantics_part().declared.labelled_by = Some(by); }
-    if let Some(source) = options.label_source { root = root.aria_labelled_by_ref(source); }
+    if let Some(source) = options.label_source {
+        root = if options.label_includes_own { root.aria_labelled_by_ref_with_own(source) }
+            else { root.aria_labelled_by_ref(source) };
+    }
     if let Some(source) = options.description_source { root = root.aria_described_by_ref(source); }
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.

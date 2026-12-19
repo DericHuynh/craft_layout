@@ -61,7 +61,7 @@ pub(crate) enum Attr {
     /// The node operated by this control.
     Controls(Option<crate::view::ElementRef>),
     LabelSource([Option<crate::view::ElementRef>; 2]),
-    DescriptionSource(Option<crate::view::ElementRef>),
+    DescriptionSource([Option<crate::view::ElementRef>; 2]),
     /// Its description (`aria-description`); empty: none.
     Description(ElementText),
     /// A range's value, minimum and maximum, for assistive technology.

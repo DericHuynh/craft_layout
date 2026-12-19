@@ -1,10 +1,11 @@
 #!/bin/sh
 # Regenerate icu_data/: ICU4X's compiled data cut to the locales the
-# gallery ships (English: its messages are English and no host sets another
-# formatting region). .cargo/config.toml points ICU4X_DATA_DIR here, so every
+# gallery ships. Numeric examples can select other formatting regions,
+# so their decimal and cardinal-plural data come from the full ICU4X
+# crates. .cargo/config.toml points ICU4X_DATA_DIR here, so every
 # icu_*_data crate in the build reads this instead of its every-locale data
 # (0.67 MB less wasm). Another region falls back to the root locale's
-# formats.
+# formats for the remaining data.
 #
 # Run after the ICU4X crates change version. Needs icu4x-datagen at the
 # version of the data crates in Cargo.lock (`cargo install icu4x-datagen
@@ -38,4 +39,9 @@ fi
 icu4x-datagen --format baked --overwrite --out icu_data \
   --locales $LOCALES --markers $markers \
   --cldr-root "$CLDR_ZIP" --tzdb-root "$registry/icu_provider_source-$version/tests/data/tzdb"
+# The number field exposes multiple digit systems and localized unit labels.
+for marker in decimal_digits_v1 decimal_symbols_v1; do
+  cp "$registry/icu_decimal_data-$version/data/$marker.rs.data" icu_data/
+done
+cp "$registry/icu_plurals_data-$version/data/plurals_cardinal_v1.rs.data" icu_data/
 du -sh icu_data

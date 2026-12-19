@@ -66,8 +66,10 @@ const find = (pred, what) => all.find(pred) || fail(`no ${what} among ${all.map(
 find((e) => e.tagName === 'H1' && e.textContent === 'Settings', 'h1 Settings');
 const save = find((e) => e.tagName === 'BUTTON' && e.textContent === 'Save', 'button Save');
 const help = find((e) => e.textContent === 'Plain words', 'visible description');
-if (!help.id || save.attrs['aria-describedby'] !== help.id || save.attrs['aria-description'] !== undefined) {
-  fail('the Save button did not reference its visible description');
+const extraHelp = find((e) => e.textContent === 'More help', 'second description');
+if (!help.id || !extraHelp.id || save.attrs['aria-describedby'] !== [help.id, extraHelp.id].join(' ')
+    || save.attrs['aria-description'] !== undefined) {
+  fail('the Save button did not reference both visible descriptions in order');
 }
 const swatch = find((e) => e.attrs.role === 'img' && e.attrs['aria-label'] === 'vibrant red', 'red swatch');
 if (!swatch.id || swatch.attrs['aria-labelledby'] !== [swatch.id, help.id].join(' ')) {

@@ -12,14 +12,14 @@ use crate::a11y::{Role, State, Structure};
 use crate::events::{Key, Modifiers};
 use crate::looks::ListPart;
 use crate::rx::collection::{self, Behavior, DisabledBehavior, Escape, ItemPress, KeyOptions, KeyState, Keyed as KeyedItems, Mode, Paging, Picked, Pointer, Press, SelectionLogic, TreeDelegate, TreeMove, TreeOutline, Typeahead};
-use crate::rx::{Splice, Sub, Text};
+use crate::rx::{Nested, Splice, Sub, Text};
 use super::SelectionValue;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 #[allow(unused_imports)]
 use craft_planes::Order as _;
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
@@ -80,6 +80,26 @@ impl<K> TreeItem<K> {
     pub fn link(mut self) -> Self { self.link = true; self }
     /// Whether it has items under it, or will have once they load.
     pub fn is_folder(&self) -> bool { !self.children.is_empty() || self.lazy }
+}
+
+/// A named section of a tree, containing root items and their branches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreeSection<K> {
+    label: Text,
+    heading: bool,
+    items: Vec<TreeItem<K>>,
+}
+
+impl<K> TreeSection<K> {
+    /// A section named for assistive technology.
+    pub fn named(label: impl Into<Text>, items: impl IntoIterator<Item = TreeItem<K>>) -> Self {
+        Self { label: label.into(), heading: false, items: items.into_iter().collect() }
+    }
+
+    /// A section named by its visible heading row.
+    pub fn titled(title: impl Into<Text>, items: impl IntoIterator<Item = TreeItem<K>>) -> Self {
+        Self { label: title.into(), heading: true, items: items.into_iter().collect() }
+    }
 }
 
 /// What a row shows of its item.
@@ -147,7 +167,7 @@ type Placing<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>
 /// assistive technology (`aria-level`, `aria-posinset`, `aria-setsize`),
 /// and a folder whether it is open.
 pub struct Tree<'b, K: 'static> {
-    items: Box<dyn Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b>,
+    items: TreeItems<'b, K>,
     selected: Binding<'b, Option<K>>,
     expanded: Option<Binding<'b, BTreeSet<K>>>,
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
@@ -178,6 +198,11 @@ pub struct Tree<'b, K: 'static> {
     checkboxes: Option<super::Prop<'b, bool>>,
     press_up: bool,
     empty: Option<EmptyState<'b>>,
+}
+
+enum TreeItems<'b, K> {
+    Flat(Box<dyn Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b>),
+    Sections(Box<dyn Fn(&Ctx<'b>) -> Vec<TreeSection<K>> + 'b>),
 }
 
 /// The controls at the end of a row, for its key and navigation state.
@@ -219,8 +244,16 @@ impl crate::name::Names<crate::name::kind::Group> for FocusGroup {}
 impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A tree of `items` (following cells), selecting into `selected`.
     pub fn new(selected: impl IntoBinding<'b, Option<K>>, items: impl Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b) -> Self {
+        Self::with_items(selected, TreeItems::Flat(Box::new(items)))
+    }
+    /// A tree of root branches grouped into named sections, selecting into `selected`.
+    /// Heading rows sit outside the tree's keyboard and selection order.
+    pub fn sectioned(selected: impl IntoBinding<'b, Option<K>>, sections: impl Fn(&Ctx<'b>) -> Vec<TreeSection<K>> + 'b) -> Self {
+        Self::with_items(selected, TreeItems::Sections(Box::new(sections)))
+    }
+    fn with_items(selected: impl IntoBinding<'b, Option<K>>, items: TreeItems<'b, K>) -> Self {
         Tree {
-            items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None, action: None, row_href: None,
+            items, selected: selected.into_binding(), expanded: None, confirm: None, action: None, row_href: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: None, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
             dnd: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false, empty: None,
@@ -298,8 +331,9 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     pub fn wrap(mut self) -> Self { self.wrap = true; self }
     /// Typing letters does not search.
     pub fn no_typeahead(mut self) -> Self { self.typeahead = false; self }
-    /// Only the rows in view mount, each `estimate` tall until measured.
-    /// Give the tree a height.
+    /// Give the tree a height and mount visible rows, each `estimate` tall
+    /// until measured. A [`sectioned`](Self::sectioned) tree scrolls with
+    /// its complete row groups mounted.
     pub fn virtualized(mut self, estimate: f32) -> Self { self.estimate = Some(estimate); self }
     /// Page Up and Down move `rows` items; by default a windowed tree
     /// pages by its viewport and any other goes to the ends.
@@ -374,6 +408,7 @@ controls! {
 struct Rows<'b, K: 'static> {
     tree: &'b RefCell<TreeOutline<K>>,
     built: crate::rx::Derived<'b, u64>,
+    section_roots: Option<crate::rx::Derived<'b, BTreeMap<K, SectionPosition>>>,
     infos: crate::rx::Keyed<'b, K, Info>,
     which: crate::rx::Which<'b, Option<K>>,
     members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
@@ -409,7 +444,15 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
     let current = current.map(|f| cx.derive(f));
     let nav = current.is_some();
-    let grid = controls.is_some() || nav || checkboxes.is_some() || loading_rows.is_some() || row_href.is_some();
+    let (items, sections) = match items {
+        TreeItems::Flat(items) => (cx.derive(items), None),
+        TreeItems::Sections(sections) => {
+            let sections = cx.derive(sections);
+            let items = cx.derive(move |cx| cx[sections].iter().flat_map(|section| section.items.iter().cloned()).collect::<Vec<_>>());
+            (items, Some(sections))
+        }
+    };
+    let grid = controls.is_some() || nav || checkboxes.is_some() || loading_rows.is_some() || row_href.is_some() || sections.is_some();
     let rtl = match rtl { Some(super::Prop::Const(on)) => super::Flag::constant(on), other => cx.flag(other) };
     let permanently_disabled = matches!(all_disabled, Some(super::Prop::Const(true)));
     let disabled = all_disabled.is_some();
@@ -425,7 +468,6 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let steer: &'b Cell<bool> = cx.alloc(Cell::new(false));
     let loading: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let loading_rows = loading_rows.map(|f| &**cx.alloc(f));
-    let items = cx.derive(items);
     let open: Bound<'b, BTreeSet<K>> = match expanded {
         Some(open) => cx.place(open),
         None => {
@@ -453,6 +495,13 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let search: &'b RefCell<Typeahead<K>> = cx.alloc(RefCell::new(Typeahead::new()));
 
     let all_items = cx.derive(move |cx| flat(&cx[items]));
+    let section_roots = sections.map(|sections| cx.derive(move |cx| {
+        cx[sections].iter().enumerate().flat_map(|(section, group)| {
+            group.items.iter().enumerate().map(move |(index, item)| {
+                (item.key.clone(), SectionPosition { section, sibling_position: (index + 1, group.items.len()) })
+            })
+        }).collect::<BTreeMap<_, _>>()
+    }));
     let infos = cx.keyed::<K, Info>();
     let placement = cx.input(Vec::<(K, Option<K>)>::new());
     cx.effect(move |cx| cx[all_items].clone(), move |cx, items| {
@@ -624,7 +673,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
         write(cx, &picked);
     }) as &'b dyn Fn(&mut Ui<'b>, K));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
 
     let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref).group(FocusGroup::Tree)
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -719,7 +768,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
                     let d = TreeDelegate::new(&o).disabled(&off_now, disabled_behavior);
                     match event.key {
                         Key::Left | Key::Right if bare => Some(d.arrow(&k, event.key == Key::Right, rtl).map(|m| alloc::vec![m])),
-                        Key::Char('*') if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform => Some(Some(d.expand_all(&k).into_iter().map(TreeMove::Expand).collect())),
+                        Key::Char('*') if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform => {
+                            let root_groups = section_roots.map(|positions| &cx[positions]);
+                            let at = root_groups.and_then(|roots| roots.get(&k));
+                            let siblings = d.expand_all(&k).into_iter().filter(|sibling| {
+                                at.is_none_or(|position| root_groups.and_then(|roots| roots.get(sibling)).is_some_and(|p| p.section == position.section))
+                            });
+                            Some(Some(siblings.map(TreeMove::Expand).collect()))
+                        }
                         _ => None,
                     }
                 };
@@ -769,7 +825,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             if let Some(k) = outcome.action { act(cx, &k); }
             if outcome.handled { event.stop_propagation(); }
         });
-    if action.is_some() || row_href.is_some() {
+    if action.is_some() || row_href.is_some() || sections.is_some() {
         root = root.on(crate::rx::Focus, move |cx, &on| {
             if !on || cx[focused].is_some() || !crate::events::focus_is_visible() { return; }
             let _ = cx[shown];
@@ -815,38 +871,42 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         }
     }
     if let Some(z) = zone { root = z.wrap(root); }
-    match (estimate, loading_rows) {
-        (Some(estimate), Some(loader)) => {
+    match (sections, section_roots, estimate, loading_rows) {
+        (Some(sections), Some(positions), estimate, loader) => {
+            if estimate.is_some() { root = root.size_full().scroll_y(); }
+            root = root.child(section_rows(cx, rows, sections, positions, shown, loader));
+        }
+        (_, _, Some(estimate), Some(loader)) => {
             let source = crate::rx::virtual_list::Source::Keys(Box::new(move |cx| {
                 let _ = cx[shown];
                 loading_lines(&*outline.borrow(), |parent| loader(cx, parent).is_some())
             }));
             let row: crate::rx::RowFn<'b, TreeLine<K>> = Box::new(move |row| {
                 let line = row.cx.untracked(row.item).clone();
-                tree_line(row.cx, line, rows, loader)
+                tree_line(row.cx, line, rows, Some(loader))
             });
             let window = crate::rx::virtual_list::windowed(cx, source, estimate, row);
             handle.set(Some(TreeWindow::WithLoaders(window.handle())));
             root = root.size_full().child(window.size_full());
         }
-        (Some(estimate), None) => {
+        (_, _, Some(estimate), None) => {
             let source = crate::rx::virtual_list::Source::Order(Box::new(Shown { tree: outline, shown }));
             let row: crate::rx::RowFn<'b, K> = Box::new(move |row| { let k = row.cx.untracked(row.item).clone(); tree_row(row.cx, k, rows) });
             let window = crate::rx::virtual_list::windowed(cx, source, estimate, row);
             handle.set(Some(TreeWindow::Items(window.handle())));
             root = root.size_full().child(window.size_full());
         }
-        (None, Some(loader)) => {
+        (_, _, None, Some(loader)) => {
             let list = crate::rx::for_each(move |cx| {
                 let _ = cx[shown];
                 loading_lines(&*outline.borrow(), |parent| loader(cx, parent).is_some())
             }).key(|line: &TreeLine<K>| line.clone()).row(move |row| {
                 let line = row.cx.untracked(row.item).clone();
-                tree_line(row.cx, line, rows, loader)
+                tree_line(row.cx, line, rows, Some(loader))
             });
             root = root.child(list);
         }
-        (None, None) => {
+        (_, _, None, None) => {
             let list = crate::rx::for_each(move |cx| { let _ = cx[shown]; outline.borrow().keys() }).key(|k: &K| k.clone()).row(move |row| {
                 let k = row.cx.untracked(row.item).clone();
                 tree_row(row.cx, k, rows)
@@ -876,7 +936,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 /// A row of the tree, for its key.
 #[crate::view]
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) {
-    let Rows { tree, built, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
+    let Rows { tree, built, section_roots, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -906,7 +966,12 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
     let l = level.clone();
     item = item.aria_structure_with(move |cx| Structure { level: Some(l(cx)), ..Structure::default() });
     let k = key.clone();
-    item = item.aria_set_position_with(move |cx| { let _ = crate::rx::outer(cx)[built]; tree.borrow().position(&k) });
+    item = item.aria_set_position_with(move |cx| {
+        let cx = crate::rx::outer(cx);
+        let _ = cx[built];
+        section_roots.and_then(|roots| cx[roots].get(&k).map(|p| p.sibling_position))
+            .or_else(|| tree.borrow().position(&k))
+    });
     // Only a folder says whether it is open.
     if info(crate::rx::outer(cx), &key).is_some_and(|i| i.folder) { item = item.state(State::Expanded, is_open.clone()); }
     // A folder whose items are loading is busy.
@@ -966,8 +1031,13 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         // this row's controls, or back to the tree.
         let f = is_focused.clone();
         cx.effect(move |cx| f(cx) && cx[me].is_some(), move |cx, now| {
-            if !now || !steer.replace(false) { return; }
+            if !now { return; }
             let Some(el) = cx[me] else { return };
+            if section_roots.is_some() && crate::rx::outer(cx)[root_ref]
+                .is_some_and(|root| root.is_focused() || root.focused_inside().is_some()) {
+                crate::graph::with(|graph| graph.after_layout(crate::graph::AfterLayout::Reveal(el.0)));
+            }
+            if !steer.replace(false) { return; }
             if child_focus && let Some(c) = super::end_control(el, true) && (current.is_none() || c.role() == Some(Role::Link)) { c.focus(); return; }
             if let Some(root) = crate::rx::outer(cx)[root_ref] && root.focused_inside().is_some() { root.focus(); }
         });
@@ -1057,6 +1127,63 @@ enum TreeLine<K> {
     Loader(Option<K>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SectionPosition {
+    section: usize,
+    sibling_position: (usize, usize),
+}
+
+fn section_rows<'b, K: Ord + Clone + 'static>(
+    cx: &mut Ui<'b>, rows: &'b Rows<'b, K>,
+    sections: crate::rx::Derived<'b, Vec<TreeSection<K>>>,
+    positions: crate::rx::Derived<'b, BTreeMap<K, SectionPosition>>,
+    shown: crate::rx::Derived<'b, u64>, loader: Option<&'b LoadingRows<'b, K>>,
+) -> crate::rx::Element<'b> {
+    let lines = cx.derive(move |cx| {
+        let _ = cx[shown];
+        let tree = rows.tree.borrow();
+        let mut groups = alloc::vec![Vec::new(); cx[sections].len()];
+        let mut section = None;
+        for line in loading_lines(&tree, |key| key.is_some() && loader.is_some_and(|load| load(cx, key).is_some())) {
+            if let TreeLine::Item(key) = &line && let Some(position) = cx[positions].get(key) {
+                section = Some(position.section);
+            }
+            if let Some(section) = section { groups[section].push(line); }
+        }
+        groups
+    });
+    let groups = crate::rx::for_each(move |cx| {
+        cx[sections].iter().enumerate().map(|(index, group)| (index, group.heading)).collect::<Vec<_>>()
+    }).key(|key: &(usize, bool)| *key).row(move |group| {
+        let (section, headed) = *group.cx.untracked(group.item);
+        let label = move |cx: &Ctx<'b>| cx[sections].get(section).map(|group| group.label.clone()).unwrap_or_default();
+        let mut column = crate::rx::column().role(Role::RowGroup);
+        if headed {
+            let heading = group.cx.node_ref();
+            column = column.aria_labelled_by_ref(heading).child(crate::rx::row().role(Role::Row)
+                .child(div().role(Role::RowHeader).node_ref(heading)
+                    .aria_structure(Structure { col_index: Some(1), ..Structure::default() })
+                    .px_2().py_1p5().text_xs().font_medium().text_color(crate::theme::colors().muted_foreground)
+                    .child(crate::rx::text(move |cx| label(crate::rx::outer(cx))))));
+        } else {
+            column = column.aria_label_with(move |cx| label(crate::rx::outer(cx)));
+        }
+        let rows_in_group = crate::rx::for_each(move |cx| crate::rx::outer(cx)[lines].get(section).cloned().unwrap_or_default())
+            .key(|line: &TreeLine<K>| line.clone()).row(move |row| {
+                let line = row.cx.untracked(row.item).clone();
+                tree_line(row.cx.nested(), line, rows, loader)
+            });
+        column.child(rows_in_group).into()
+    });
+    let mut body = crate::rx::column().child(groups);
+    if let Some(load) = loader {
+        body = body.child(crate::rx::show(move |cx| load(cx, None).is_some()).then(move |row| {
+            tree_line(row.cx, TreeLine::Loader(None), rows, loader)
+        }));
+    }
+    body
+}
+
 fn loading_lines<K: Ord + Clone>(tree: &TreeOutline<K>, mut loading: impl FnMut(Option<&K>) -> bool) -> Vec<TreeLine<K>> {
     let mut lines = Vec::with_capacity(tree.len());
     let mut pending: Vec<(usize, K)> = Vec::new();
@@ -1076,11 +1203,12 @@ fn loading_lines<K: Ord + Clone>(tree: &TreeOutline<K>, mut loading: impl FnMut(
     lines
 }
 
-fn tree_line<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, line: TreeLine<K>, rows: &'b Rows<'b, K>, loader: &'b LoadingRows<'b, K>) -> View<'c> {
+fn tree_line<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, line: TreeLine<K>, rows: &'b Rows<'b, K>, loader: Option<&'b LoadingRows<'b, K>>) -> View<'c> {
     let parent = match line {
         TreeLine::Item(key) => return tree_row(cx, key, rows),
         TreeLine::Loader(parent) => parent,
     };
+    let Some(loader) = loader else { return View::empty(); };
     let depth = {
         let parent = parent.clone();
         move |cx: &Ctx<'c>| {

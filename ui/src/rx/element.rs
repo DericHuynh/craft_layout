@@ -338,7 +338,7 @@ pub(crate) struct Semantics<'b> {
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     pub(crate) controls: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
     pub(crate) label_source: Option<Box<dyn Fn(&Ctx<'b>) -> [Option<crate::view::ElementRef>; 2] + 'b>>,
-    pub(crate) description_source: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
+    pub(crate) description_source: Option<Box<dyn Fn(&Ctx<'b>) -> [Option<crate::view::ElementRef>; 2] + 'b>>,
     /// Its description, following cells (`aria_description_with`).
     pub(crate) description_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
@@ -946,7 +946,17 @@ impl<'b> Element<'b> {
     /// Takes its description from an exposed element (`aria-describedby`).
     /// The element's own description is used while the source is unavailable.
     pub fn aria_described_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
-        self.semantics_part().description_source = Some(Box::new(move |cx| cx[target]));
+        self.semantics_part().description_source = Some(Box::new(move |cx| [cx[target], None]));
+        self
+    }
+    /// Include a second exposed source after the first accessible description.
+    pub fn aria_also_described_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        let semantics = self.semantics_part();
+        let previous = semantics.description_source.take();
+        semantics.description_source = Some(Box::new(move |cx| {
+            let first = previous.as_ref().and_then(|source| source(cx)[0]);
+            [first, cx[target]]
+        }));
         self
     }
     /// Its accessible name following cells: an element whose content

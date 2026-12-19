@@ -1,4 +1,4 @@
-numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > with default numberField props if no props are provided	gap	missing: number field stepping: arrow keys and increment/decrement buttons, min and max, step, aria-roledescription
+numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > with default numberField props if no props are provided	ported	gallery/tests/cases/inputs.rs::the_unconfigured_number_field_exposes_an_empty_editable_textbox
 numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > with appropriate props if placeholder is defined	ported	gallery/tests/cases/inputs.rs::an_empty_number_field_shows_its_placeholder
 numberfield/useNumberField.test.ts::useNumberField hook > should return numberFieldProps > all events are merged into the input element	n/a	prop merging
 rac/NumberField.test.js::NumberField > provides slots	n/a	class names, DOM props, render functions and slots
@@ -12,20 +12,20 @@ rac/NumberField.test.js::NumberField > should support form value	n/a	HTML form s
 rac/NumberField.test.js::NumberField > should support disabled when having a form value	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/NumberField.test.js::NumberField > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
 rac/NumberField.test.js::NumberField > supports validation errors	ported	gallery/tests/cases/inputs.rs::read_only_and_invalid
-rac/NumberField.test.js::NumberField > restores the original numbering system after entering only %s in a percent unit field with no decimal places	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
-rac/NumberField.test.js::NumberField > keeps the locale numbering system after a lone period	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
-rac/NumberField.test.js::NumberField > preserves the native formatted value through blur and increment in %s	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
-rac/NumberField.test.js::NumberField > preserves the value after pasting non-native separators in %s: %s	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
-rac/NumberField.test.js::NumberField > supports pasting value in another numbering system	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
-rac/NumberField.test.js::NumberField > should support arabic singular and dual counts	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
+rac/NumberField.test.js::NumberField > restores the original numbering system after entering only %s in a percent unit field with no decimal places	ported	gallery/tests/cases/inputs.rs::partial_separators_restore_a_percent_unit_without_writing_a_value
+rac/NumberField.test.js::NumberField > keeps the locale numbering system after a lone period	ported	gallery/tests/cases/inputs.rs::a_lone_percentage_decimal_commits_zero_in_the_same_region
+rac/NumberField.test.js::NumberField > preserves the native formatted value through blur and increment in %s	ported	gallery/tests/cases/inputs.rs::focus_and_blur_preserve_the_region_digits_and_increment
+rac/NumberField.test.js::NumberField > preserves the value after pasting non-native separators in %s: %s	ported	gallery/tests/cases/inputs.rs::paste_with_wrong_region_separators_keeps_the_number_and_its_digits
+rac/NumberField.test.js::NumberField > supports pasting value in another numbering system	ported	gallery/tests/cases/inputs.rs::pasted_grouping_and_decimals_follow_the_locale_through_a_currency_change
+rac/NumberField.test.js::NumberField > should support arabic singular and dual counts	ported	gallery/tests/cases/inputs.rs::arabic_units_format_the_singular_and_dual_when_the_field_steps
 rac/NumberField.test.js::NumberField > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::spinbutton_keys_and_bounds
 rac/NumberField.test.js::NumberField > should not type the grouping characters when useGrouping is false	ported	gallery/tests/cases/inputs.rs::disabling_grouping_rejects_group_marks
-rac/NumberField.test.js::NumberField > should not type the grouping characters when useGrouping is false and in German locale	gap	missing: a number field without digit grouping
-rac/NumberField.test.js::NumberField > should trigger onChange via programmatic click() on stepper buttons	gap	missing: number field stepping: arrow keys and increment/decrement buttons, min and max, step, aria-roledescription
+rac/NumberField.test.js::NumberField > should not type the grouping characters when useGrouping is false and in German locale	ported	gallery/tests/cases/inputs.rs::german_ungrouped_fields_reject_typed_grouping_and_accept_grouped_paste
+rac/NumberField.test.js::NumberField > should trigger onChange via programmatic click() on stepper buttons	ported	gallery/tests/cases/inputs.rs::accessible_stepper_actions_change_the_value_once_each
 rac/NumberField.test.js::NumberField > should allow you to delete the first digit in a number if it is followed by a group separator	n/a	craft_ui edits an ungrouped form while focused, so no group separator sits after a digit (tests/feedback_input.rs::row57_a_partial_negative_and_a_decimal_comma_in_german)
 rac/NumberField.test.js::NumberField > supports onChange	ported	tests/kit.rs::what_is_typed_sets_the_value_and_leaving_formats_it
-rac/NumberField.test.js::NumberField > should support pasting into a format	gap	missing: non-Latin numbering systems and percent/currency/unit formats in the number field (typing, pasting, blur)
+rac/NumberField.test.js::NumberField > should support pasting into a format	ported	gallery/tests/cases/inputs.rs::a_pasted_currency_is_formatted_announced_and_committed
 rac/NumberField.test.js::NumberField > should not change the input value if the new value is not accepted	ported	gallery/tests/cases/inputs.rs::letters_are_not_numbers
 rac/NumberField.test.js::NumberField > should not reset validation errors on blur when value has not changed	ported	gallery/tests/cases/inputs.rs::read_only_and_invalid
-rac/NumberField.test.js::NumberField > should not change the edited input value when value snapping is disabled	gap	missing: number field stepping: arrow keys and increment/decrement buttons, min and max, step, aria-roledescription
-rac/NumberField.test.js::NumberField > auto spinning > stops spinning if the associated button is disabled	gap	missing: number field stepping: arrow keys and increment/decrement buttons, min and max, step, aria-roledescription; holding a stepper button spins
+rac/NumberField.test.js::NumberField > should not change the edited input value when value snapping is disabled	ported	gallery/tests/cases/inputs.rs::validation_keeps_off_step_numbers_and_requires_a_value_on_submit
+rac/NumberField.test.js::NumberField > auto spinning > stops spinning if the associated button is disabled	ported	gallery/tests/cases/inputs.rs::a_held_stepper_stops_when_its_button_becomes_disabled

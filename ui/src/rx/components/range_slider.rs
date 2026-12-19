@@ -1,4 +1,5 @@
-use super::{Binding, Control, Disable, IntoBinding, Prop, Ui, View, div, kit};
+use super::{Binding, Control, Disable, IntoBinding, Labeled, NumberInput, Prop, Ui, View, div, kit};
+use super::forms::SliderFieldFocus;
 use crate::a11y::{Orientation, Role, State};
 use crate::components::slider::snap;
 use crate::events::{Key, MouseButton, PointerEvent};
@@ -20,6 +21,7 @@ pub struct RangeSlider<'b, const N: usize> {
     label: Option<Text>,
     label_thumbs_by_group: bool,
     visible_thumb_labels: bool,
+    value_inputs: bool,
     id: Option<crate::name::NameId>,
     disabled: Option<Prop<'b, bool>>,
     style: StyleRefinement,
@@ -31,7 +33,7 @@ impl<'b, const N: usize> RangeSlider<'b, N> {
         assert!(N != 0, "a range slider needs at least one thumb");
         Self { values: values.into_binding(), names: names.map(Into::into), range: (0.0, 100.0), step: 1.0,
             orientation: Orientation::Horizontal, show_value: false, label: None, label_thumbs_by_group: false,
-            visible_thumb_labels: false, id: None, disabled: None, style: StyleRefinement::default() }
+            visible_thumb_labels: false, value_inputs: false, id: None, disabled: None, style: StyleRefinement::default() }
     }
 
     /// The inclusive range of the track.
@@ -60,6 +62,9 @@ impl<'b, const N: usize> RangeSlider<'b, N> {
     /// Shows a label for every thumb. Pressing a label focuses its thumb.
     pub fn visible_thumb_labels(mut self) -> Self { self.visible_thumb_labels = true; self }
 
+    /// Offers an editable number field for each thumb, with the same label and bounds.
+    pub fn value_inputs(mut self) -> Self { self.value_inputs = true; self }
+
     /// Shows and announces the values of all thumbs as they change.
     pub fn show_value(mut self) -> Self { self.show_value = true; self }
 }
@@ -79,14 +84,15 @@ impl<const N: usize> Styled for RangeSlider<'_, N> {
 impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
     fn from(slider: RangeSlider<'b, N>) -> View<'b> {
         let RangeSlider { values, names, range: (min, max), step, orientation, show_value, label, label_thumbs_by_group,
-            visible_thumb_labels, id, disabled, style } = slider;
+            visible_thumb_labels, value_inputs, id, disabled, style } = slider;
         crate::rx::view(move |cx| {
             let model = cx.place(values);
-            let values = cx.derive(move |cx| {
+            let get = move |cx: &crate::rx::Ctx<'b>| {
                 let mut values = cx[model].map(|value| snap(value, min, max, step));
                 values.sort_unstable_by(f32::total_cmp);
                 values
-            });
+            };
+            let values = cx.derive(get);
             let disabled = cx.disabled_flag(disabled);
             let vertical = orientation == Orientation::Vertical;
             let rtl = !vertical && super::rtl_here();
@@ -104,16 +110,19 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
             };
             let put: &'b dyn Fn(&mut Ui<'b>, usize, f32) = cx.alloc(move |cx: &mut Ui<'b>, index: usize, value: f32| {
                 if disabled.holds(cx) { return; }
-                let mut next = cx[values];
+                let mut next = get(cx);
                 let (low, high) = limits(&next, index);
                 next[index] = snap(value, min, max, step).clamp(low, high);
                 if next != cx[model] { cx[model] = next; }
             });
             let track = cx.node_ref();
             let thumbs: [_; N] = core::array::from_fn(|_| cx.node_ref());
-            let group_name = if label_thumbs_by_group && label.is_some() { Some(track) } else { None };
+            let group_name = if (label_thumbs_by_group || value_inputs) && label.is_some() { Some(track) } else { None };
             let thumb_labels: Option<[_; N]> = visible_thumb_labels.then(|| core::array::from_fn(|_| cx.node_ref()));
             let mut captions = crate::rx::row().gap_3().flex_wrap();
+            let field_refs: Option<[_; N]> = value_inputs.then(|| core::array::from_fn(|_| SliderFieldFocus::new(cx)));
+            let mut fields = crate::rx::row().gap_2().role(Role::Group).state(State::Disabled, move |cx| disabled.holds(cx));
+            if let Some(group) = group_name { fields = fields.aria_labelled_by_ref(group); }
             let drag = cx.input(None::<(usize, f32)>);
             let colors = crate::theme::colors();
             let look = |part| kit::<crate::looks::Slider>(&part);
@@ -190,6 +199,14 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                         else { at.left(relative(if rtl { 1.0 - position } else { position })).top(relative(0.5)) }
                     }))
                     .place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y()));
+                if let Some(refs) = field_refs {
+                    let mut field = NumberInput::linked(move |cx| get(cx)[index], move |cx, value| put(cx, index, value))
+                        .label(name.clone()).fraction_digits(digits).slider_input(f64::from(step), false)
+                        .disabled(move |cx| disabled.holds(cx)).flex_1()
+                        .slider_fields(refs[index], index.checked_sub(1).map(|i| refs[i]), refs.get(index + 1).copied());
+                    if let Some(group) = group_name { field = field.labelled_by_ref_with_own(group); }
+                    fields = fields.child(field);
+                }
                 if let Some(caption) = thumb_labels.map(|labels| labels[index]) {
                     captions = captions.child(div().role(Role::Text).node_ref(caption)
                         .child(super::Label::new(name).for_control(thumbs[index])));
@@ -201,6 +218,7 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                 root = root.child(thumb);
             }
             if visible_thumb_labels { root = crate::rx::column().gap_2().child(captions).child(root); }
+            if value_inputs { root = crate::rx::column().gap_2().child(root).child(fields); }
             if show_value {
                 let output = div().role(Role::Status).live().text_sm().font_medium().tabular_nums()
                     .child(crate::rx::text(move |cx| {

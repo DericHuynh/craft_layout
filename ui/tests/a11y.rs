@@ -30,13 +30,15 @@ impl Names<kind::Id> for Ids {}
 fn the_tree_names_roles_and_follows_focus() {
     let mut web = WebApp::rx(400.0, 300.0, |cx| {
         let count = cx.input(0);
-        let help = cx.node_ref();
+        let (help, extra_help) = (cx.node_ref(), cx.node_ref());
         let single = cx.input([50.0]);
         let pair = cx.input([50.0, 70.0]);
         column()
             .child(column().role(Role::Heading(1)).child(Text::untranslated("Settings")))
             .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(help).child(Text::untranslated("Plain words"))))
-            .child(rx::button().id(Ids::Save).w_16().h_8().aria_description(Text::untranslated("Save changes")).aria_described_by_ref(help)
+            .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(extra_help).child(Text::untranslated("More help"))))
+            .child(rx::button().id(Ids::Save).w_16().h_8().aria_description(Text::untranslated("Save changes"))
+                .aria_described_by_ref(help).aria_also_described_by_ref(extra_help)
                 .on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::untranslated("Close")).child(Text::untranslated("×")))
             .child(rx::div().role(Role::Image).size_6().aria_label(Text::untranslated("vibrant red")).aria_labelled_by_ref_with_own(help))
@@ -56,9 +58,11 @@ fn the_tree_names_roles_and_follows_focus() {
     let find = |role: Role, name: &str| tree.iter().find(|n| n.role == role && n.name == name).unwrap_or_else(|| panic!("no {role:?} {name:?} in {tree:#?}")).clone();
     find(Role::Heading(1), "Settings");
     let help = find(Role::Text, "Plain words");
+    let extra_help = find(Role::Text, "More help");
     let save = find(Role::Button, "Save");
     assert_eq!(save.described_by, Some(help.id));
-    assert_eq!(save.description, "Plain words");
+    assert_eq!(save.also_described_by, Some(extra_help.id));
+    assert_eq!(save.description, "Plain words More help");
     let swatch = find(Role::Image, "vibrant red Plain words");
     assert_eq!(swatch.labelled_by, Some(help.id));
     assert_eq!(swatch.own_label.as_deref(), Some("vibrant red"));
@@ -85,6 +89,8 @@ fn the_tree_names_roles_and_follows_focus() {
     #[cfg(feature = "accesskit")]
     {
         let native = craft_ui::a11y::to_accesskit(&update, 1.0, true);
+        let native_save = &native.nodes.iter().find(|(id, _)| id.0 == save.id).unwrap().1;
+        assert_eq!(native_save.described_by().iter().map(|id| id.0).collect::<Vec<_>>(), vec![help.id, extra_help.id]);
         let image = &native.nodes.iter().find(|(id, _)| id.0 == swatch.id).unwrap().1;
         assert_eq!(image.label(), Some("vibrant red Plain words"));
         assert_eq!(image.labelled_by().first().map(|id| id.0), Some(help.id));
@@ -104,6 +110,7 @@ fn the_tree_names_roles_and_follows_focus() {
     assert!(web.harness().accessibility().iter().any(|n| n.role == Role::Text && n.name == "saved 1"));
     let save_without_help = web.harness().accessibility().into_iter().find(|n| n.id == save.id).unwrap();
     assert_eq!(save_without_help.described_by, None);
+    assert_eq!(save_without_help.also_described_by, None);
     assert_eq!(save_without_help.description, "Save changes");
     let swatch_without_help = web.harness().accessibility().into_iter().find(|n| n.id == swatch.id).unwrap();
     assert_eq!(swatch_without_help.name, "vibrant red");
@@ -146,6 +153,81 @@ fn slider_value_text_and_thumb_position_follow_the_same_normalized_value() {
     let track = app.bounds(Ids::ValueSlider);
     app.click((track.x + track.width * 0.13, track.center().1));
     check(&app, 30.0);
+}
+
+#[test]
+fn a_linked_number_field_uses_the_slider_caption_and_keeps_other_fields_independent() {
+    let mut app = Harness::rx(400.0, 240.0, |cx| {
+        let volume = cx.input(25.0);
+        let independent = cx.input(5.0);
+        let caption = cx.node_ref();
+        column()
+            .child(div().role(Role::Text).node_ref(caption).child(Text::untranslated("Volume")))
+            .child(rx::components::Slider::new(volume).labelled_by_ref(caption).value_input())
+            .child(rx::components::NumberInput::new(independent).fraction_digits(0).label(Text::untranslated("Example")))
+            .into()
+    });
+    let nodes = app.accessibility();
+    let caption = nodes.iter().find(|n| n.role == Role::Text && n.name == "Volume").unwrap().id;
+    for role in [Role::Slider, Role::TextInput] {
+        let named = nodes.iter().find(|n| n.role == role && n.name == "Volume").unwrap();
+        assert_eq!(named.labelled_by, Some(caption));
+    }
+    let example = nodes.iter().find(|n| n.role == Role::TextInput && n.name == "Example").unwrap();
+    assert_eq!(example.labelled_by, None);
+
+    let read = |app: &Harness| app.accessibility().into_iter().find(|n| n.role == Role::Slider).unwrap().value;
+    app.click(Role::TextInput.labeled("Example")).press(Key::End).press(Key::Backspace).type_text("9");
+    assert_eq!(read(&app), Some([25.0, 0.0, 100.0]));
+    app.click(Role::TextInput.labeled("Volume")).press(Key::End).press(Key::Backspace).press(Key::Backspace).type_text("40");
+    assert_eq!(read(&app), Some([40.0, 0.0, 100.0]));
+    assert_eq!(app.text(Role::TextInput.labeled("Example")), "9");
+}
+
+#[test]
+fn a_linked_number_field_inherits_disabled_state_from_the_slider_or_thumb() {
+    let (slider_disabled, thumb_disabled) = (HostCell::new(false), HostCell::new(true));
+    let (slider, thumb) = (slider_disabled.clone(), thumb_disabled.clone());
+    let mut app = Harness::rx(400.0, 240.0, move |cx| {
+        let value = cx.input(25.0);
+        rx::components::Slider::new(value).label(Text::untranslated("Volume")).value_input()
+            .disabled(move |cx| slider.get(cx)).thumb_disabled(move |cx| thumb.get(cx)).into()
+    });
+    for (slider, thumb) in [(false, true), (true, true), (true, false), (false, false), (false, true)] {
+        slider_disabled.set(slider);
+        thumb_disabled.set(thumb);
+        app.advance(0.0);
+        let nodes = app.accessibility();
+        for role in [Role::Slider, Role::TextInput] {
+            assert_eq!(nodes.iter().find(|n| n.role == role).unwrap().disabled, slider || thumb);
+        }
+    }
+}
+
+#[test]
+fn a_clean_percentage_field_keeps_the_slider_full_precision() {
+    let requested = HostCell::new(0.125);
+    let from_host = requested.clone();
+    let commits = std::rc::Rc::new(std::cell::Cell::new(0));
+    let report = commits.clone();
+    let mut app = Harness::rx(400.0, 240.0, move |cx| {
+        let value = cx.input(from_host.peek());
+        cx.effect(move |cx| from_host.get(cx), move |cx, next| cx[value] = next);
+        rx::components::Slider::new(value).range(0.0, 1.0).step(0.0).label(Text::untranslated("Opacity"))
+            .percentage_value_input().on_change_end(move |_, _| report.set(report.get() + 1)).into()
+    });
+    let field = Role::TextInput.labeled("Opacity");
+    let slider_value = |app: &Harness| app.accessibility().iter().find(|n| n.role == Role::Slider).unwrap().value;
+    assert_eq!(app.text(field), "12%");
+    app.click(field).press(Key::Enter);
+    assert_eq!(slider_value(&app), Some([0.125, 0.0, 1.0]));
+    assert_eq!(commits.get(), 0);
+    requested.set(0.375);
+    app.advance(0.0);
+    assert_eq!(app.text(field), "38%");
+    app.press(Key::Tab);
+    assert_eq!(slider_value(&app), Some([0.375, 0.0, 1.0]));
+    assert_eq!(commits.get(), 0);
 }
 
 #[test]

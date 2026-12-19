@@ -467,7 +467,7 @@ pub use tag_group::TagGroup;
 pub use table::{Column, Columns, RowState, SortOrder, Table};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
-pub use tree::{Tree, TreeItem, TreeNavigationState};
+pub use tree::{Tree, TreeItem, TreeNavigationState, TreeSection};
 
 /// The kit's look for `C`.
 pub(crate) fn kit_look<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Recipe<C> { kit::<C>(options) }

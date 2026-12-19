@@ -1603,6 +1603,7 @@ pub enum KitMessage {
     #[text("Increase")] Increase,
     #[text("Decrease")] Decrease,
     #[text("Number field")] NumberField,
+    #[text("Enter a number in the allowed range and step.")] NumberRangeError,
     /// A page's number, as a pagination control shows it.
     #[text("Page {0}")] Page(usize),
     /// A pagination control's landmark.

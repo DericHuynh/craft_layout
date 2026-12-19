@@ -216,6 +216,128 @@ mod slider {
     }
 
     #[test]
+    fn an_editable_slider_value_has_its_label_and_an_independent_field_keeps_its_own() {
+        play(Story::Slider, vec![
+            s("click:Editable value", "Add a field linked to the slider and an independent field")
+                .check(C::labelled_by("#Ids::Subject", "text", "Volume"))
+                .check(C::labelled_by("Volume", "text", "Volume"))
+                .check(C::aria("textbox \"Volume\"")).check(C::aria("textbox \"Example\""))
+                .check(C::value("#Ids::Subject", 25.0)),
+            s("click:@Example", "Edit the independent field").check(C::caret("5|")),
+            s("key:ctrl-a", "Select its current number"),
+            s("type:9", "Replace it with nine"),
+            s("key:Enter", "The slider keeps its value").check(C::caret("9|")).check(C::value("#Ids::Subject", 25.0)),
+            s("key:shift-Tab", "Tab back to the field linked to the slider"),
+            s("key:End", "The linked field shows the slider value").check(C::caret("25|")),
+            s("key:ctrl-a", "Select the current slider value"),
+            s("type:40", "Update the slider from its field").check(C::value("#Ids::Subject", 40.0)),
+            s("click:@Example", "The independent field still reads nine").check(C::caret("9|")),
+        ]);
+    }
+
+    #[test]
+    fn the_editable_value_and_thumb_share_both_disabled_states() {
+        play(Story::Slider, vec![
+            s("click:Editable value", "Start with the slider and linked field enabled")
+                .check(C::no_aria("textbox \"Volume\" [disabled]")),
+            s("click:@Disable thumb", "Disable the thumb alone")
+                .check(C::aria("textbox \"Volume\" [disabled]")).check(C::aria("slider \"Volume\" [disabled]"))
+                .check(C::no_aria("textbox \"Example\" [disabled]")),
+            s("click:@Disable slider", "Disable the slider as well"),
+            s("click:@Disable thumb", "The slider still disables the linked field")
+                .check(C::aria("textbox \"Volume\" [disabled]")).check(C::aria("slider \"Volume\" [disabled]")),
+            s("click:@Disable slider", "Enable both controls")
+                .check(C::no_aria("textbox \"Volume\" [disabled]")).check(C::no_aria("slider \"Volume\" [disabled]")),
+            s("click:@Disable thumb", "Disabling the thumb again disables the field")
+                .check(C::aria("textbox \"Volume\" [disabled]")).check(C::aria("slider \"Volume\" [disabled]")),
+        ]);
+    }
+
+    #[test]
+    fn a_named_slider_and_its_number_field_share_form_submission_and_reset() {
+        play(Story::Slider, vec![
+            s("click:Slider form", "A slider with an explicit name also names its NumberField")
+                .check(C::aria("slider \"Volume\"")).check(C::aria("textbox \"Volume\"")).check(C::value("#Ids::Subject", 25.0)),
+            s("a11y-focus:#Ids::Subject", "Focus the slider without changing the value"),
+            s("key:Tab", "Enter its linked NumberField"),
+            s("key:End", "The editable value starts at 25").check(C::caret("25|")),
+            s("key:ctrl-a", "Select 25"),
+            s("type:60", "Edit the shared value"),
+            s("key:Enter", "The slider reflects the edit").check(C::value("#Ids::Subject", 60.0)),
+            s("click:@Submit", "Submit just the shared volume").check(C::text("#Ids::Value", "volume=60")),
+            s("click:@Reset volume", "Restore the form value").check(C::value("#Ids::Subject", 25.0)),
+            s("key:shift-Tab", "Move back to Submit"),
+            s("key:shift-Tab", "Move back to the NumberField"),
+            s("key:End", "The NumberField also reset to 25").check(C::caret("25|")),
+            s("click:@Disable slider", "Both controls now report their disabled state")
+                .check(C::aria("textbox \"Volume\" [disabled]")).check(C::aria("slider \"Volume\" [disabled]")),
+        ]);
+    }
+
+    #[test]
+    fn percentage_edits_commit_once_revert_empty_and_share_slider_steps() {
+        play(Story::Slider, vec![
+            s("click:Editable percentage", "Start at thirty percent")
+                .check(C::aria("slider \"Opacity\"")).check(C::aria("textbox \"Opacity\""))
+                .check(C::value("#Ids::Subject", 0.3)).check(C::shows("30%")).check(C::text("#Ids::Count", "Committed 0 times")),
+            s("a11y-focus:#Ids::Subject", "Focus the thumb"),
+            s("key:Tab", "Move into the linked textbox"),
+            s("key:ctrl-a", "Select the current percentage"),
+            s("type:75", "Edit the number without committing it")
+                .check(C::value("#Ids::Subject", 0.3)).check(C::text("#Ids::Count", "Committed 0 times")),
+            s("key:Enter", "Commit seventy-five percent exactly once")
+                .check(C::value("#Ids::Subject", 0.75)).check(C::shows("75%"))
+                .check(C::text("#Ids::Count", "Committed 1 times")).check(C::text("#Ids::Value", "Last commit: 75%")),
+            s("key:Tab", "Blur without another edit").check(C::text("#Ids::Count", "Committed 1 times")),
+            s("key:shift-Tab", "Return to the linked textbox"),
+            s("key:ctrl-a", "Select the committed value"),
+            s("type:150", "Enter an out-of-range percentage"),
+            s("key:Tab", "Blur and clamp to one hundred percent")
+                .check(C::value("#Ids::Subject", 1.0)).check(C::shows("100%"))
+                .check(C::text("#Ids::Count", "Committed 2 times")).check(C::text("#Ids::Value", "Last commit: 100%")),
+            s("key:shift-Tab", "Return to the linked textbox"),
+            s("key:ctrl-a", "Select the current number"),
+            s("key:Backspace", "Empty the textbox"),
+            s("key:Tab", "Blur and restore the last value without committing")
+                .check(C::value("#Ids::Subject", 1.0)).check(C::shows("100%")).check(C::text("#Ids::Count", "Committed 2 times")),
+            s("a11y-focus:#Ids::Subject", "Focus the slider"),
+            s("key:PageDown", "Page down moves the field to ninety percent")
+                .check(C::value("#Ids::Subject", 0.9)).check(C::shows("90%")),
+            s("key:Tab", "Return to the linked textbox"),
+            s("key:Down", "Step the slider down to eighty-nine percent from the linked field")
+                .check(C::value("#Ids::Subject", 0.89)).check(C::shows("89%")),
+        ]);
+    }
+
+    #[test]
+    fn range_fields_clamp_to_neighbors_and_move_focus_at_caret_boundaries() {
+        play(Story::Slider, vec![
+            s("click:Editable range", "Start with two named thumbs and their named fields")
+                .check(C::aria("slider \"Minimum Price\"")).check(C::aria("slider \"Maximum Price\""))
+                .check(C::aria("textbox \"Minimum Price\"")).check(C::aria("textbox \"Maximum Price\""))
+                .check(C::value("Minimum Price", 20.0)).check(C::value("Maximum Price", 60.0)),
+            s("a11y-focus:@Maximum Price", "Focus the second thumb before the editable fields"),
+            s("key:Tab", "Move into the lower field"),
+            s("key:End", "The lower field shows twenty").check(C::caret("20|")),
+            s("key:ctrl-a", "Select the lower value"),
+            s("type:80", "Enter a draft beyond the next thumb").check(C::value("Minimum Price", 20.0)),
+            s("key:Enter", "Commit at the next thumb's boundary")
+                .check(C::caret("60|")).check(C::value("Minimum Price", 60.0)).check(C::value("Maximum Price", 60.0)),
+            s("key:ctrl-a", "Select the newly committed value"),
+            s("type:35", "Draft thirty-five").check(C::caret("35|")),
+            s("key:Right", "At the end, commit and focus the start of the upper field")
+                .check(C::value("Minimum Price", 35.0)).check(C::caret("|60")),
+            s("key:Right", "Inside the upper field, move the caret only").check(C::caret("6|0")),
+            s("key:Left", "Return to the start of the upper field").check(C::caret("|60")),
+            s("key:Left", "At the start, focus the end of the lower field").check(C::caret("35|")),
+            s("click:@Disable slider", "Both thumbs and both fields inherit the disabled group")
+                .check(C::aria("group \"Price\" [disabled]"))
+                .check(C::aria("slider \"Minimum Price\" [disabled]")).check(C::aria("slider \"Maximum Price\" [disabled]"))
+                .check(C::aria("textbox \"Minimum Price\" [disabled]")).check(C::aria("textbox \"Maximum Price\" [disabled]")),
+        ]);
+    }
+
+    #[test]
     fn two_thumbs_have_independent_names_and_neighbor_bounds() {
         play(Story::Slider, vec![
             s("click:Two thumbs", "Show two individually named sliders")
@@ -2339,6 +2461,244 @@ mod number_input {
             s("type:,", "Reject a grouping mark").check(C::text("#Ids::Value", "Chosen: 1234")),
             s("key:Tab", "Blur shows ungrouped digits").check(C::shows("1234.00")),
         ]);
+    }
+    #[test]
+    fn the_unconfigured_number_field_exposes_an_empty_editable_textbox() {
+        play(Story::NumberInput, vec![
+            s("click:Empty field", "Mount a number field with no options")
+                .check(C::aria_tree("- textbox")).check(C::flagged("label", true))
+                .check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("click:#Ids::Subject", "Focus the default editor"),
+            s("type:12", "The textbox accepts and reports a numeric edit")
+                .check(C::caret("12|")).check(C::text("#Ids::Value", "Chosen: 12")),
+        ]);
+    }
+
+    #[test]
+    fn accessible_stepper_actions_change_the_value_once_each() {
+        play(Story::NumberInput, vec![
+            s("click:#Arg::Step", "Enable the accessible step controls")
+                .check(C::says("Amount", "role description Number field")).check(C::value("Amount", 12.5)),
+            s("a11y-activate:@Increase", "Activate increment without a pointer")
+                .check(C::value("Amount", 13.0)).check(C::text("#Ids::Value", "Chosen: 13")),
+            s("a11y-activate:@Decrease", "Activate decrement without a pointer")
+                .check(C::value("Amount", 12.5)).check(C::text("#Ids::Value", "Chosen: 12.5")),
+        ]);
+    }
+
+    #[test]
+    fn a_held_stepper_stops_when_its_button_becomes_disabled() {
+        play(Story::NumberInput, vec![
+            s("click:#Arg::Step", "Enable the step controls"),
+            s("a11y-focus:@Amount", "Focus the numeric editor"),
+            s("key:Home", "Reach the minimum"),
+            s("key:Up", "Move one step above the minimum").check(C::value("Amount", 0.5)),
+            s("press:@Decrease", "Hold the decrease button"),
+            s("wait:401", "The first long press reaches the minimum")
+                .check(C::value("Amount", 0.0)).check(C::says("Decrease", "disabled")),
+            s("wait:1000", "Any scheduled repeat leaves the disabled control alone").check(C::value("Amount", 0.0)),
+            s("release", "Release the disabled decrease button").check(C::value("Amount", 0.0)),
+        ]);
+    }
+
+    #[test]
+    fn negative_spinbutton_values_use_a_spoken_minus_sign() {
+        play(Story::NumberInput, vec![
+            s("click:Spoken units", "Give accessible numeric values a unit")
+                .check(C::value("Amount", -2.0)).check(C::says("Amount", r#"value text "−2 items""#)),
+            s("a11y-focus:@Amount", "Focus the spin button"),
+            s("key:Down", "Announce the next negative number with a real minus sign")
+                .check(C::value("Amount", -3.0)).check(C::says("Amount", r#"value text "−3 items""#))
+                .check(C::announced("−3 items")),
+        ]);
+    }
+
+    #[test]
+    fn formatted_spinbutton_value_changes_are_announced_only_while_focused() {
+        play(Story::NumberInput, vec![
+            s("click:Spoken units", "Use a custom accessible value"),
+            s("click:@Set to 2", "Set the value from another control")
+                .check(C::says("Amount", r#"value text "2 items""#)),
+            s("a11y-focus:@Amount", "Focus the spin button"),
+            s("key:Up", "Announce the changed formatted value")
+                .check(C::says("Amount", r#"value text "3 items""#)).check(C::announced("3 items")),
+            s("key:Tab", "Leave the editable spin button").check(C::unfocused("@Amount")),
+            s("click:@Set to 2", "Update the accessible value again while the editor stays unfocused")
+                .check(C::says("Amount", r#"value text "2 items""#)).check(C::unfocused("@Amount")),
+        ]);
+    }
+
+    #[test]
+    fn focus_and_blur_preserve_the_region_digits_and_increment() {
+        for (locale, display) in [
+            ("click:Sindhi", "١٬٢٣٤.٥"),
+            ("click:Urdu with Arabic digits", "١٬٢٣٤٫٥"),
+            ("click:Punjabi with Arabic digits", "١٬٢٣٤٫٥"),
+        ] {
+            play(Story::NumberInput, vec![
+                s("click:Localized digits", "Use the regional number formatter and step controls"),
+                s(locale, "Display the number in the formatting region's digits").check(C::text("@Amount", display)),
+                s("a11y-focus:@Amount", "Enter the numeric editor"),
+                s("key:Tab", "Leave the editor for its own stepper button")
+                    .check(C::text("@Amount", display)).check(C::text("#Ids::Value", "Chosen: 1234.5")),
+                s("click:@Increase", "Increment the unchanged decimal by one tenth")
+                    .check(C::text("#Ids::Value", "Chosen: 1234.6")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn german_ungrouped_fields_reject_typed_grouping_and_accept_grouped_paste() {
+        play(Story::NumberInput, vec![
+            s("click:German (Germany)", "Use German number separators"),
+            s("click:#Arg::Multiple", "Turn digit grouping off"),
+            s("click:0", "Show an integer without trailing decimal digits"),
+            s("a11y-focus:@Amount", "Enter the number field"),
+            s("key:ctrl-a", "Replace the old value"),
+            s("type:102", "Type the first digits"),
+            s("type:.", "Ignore a typed German grouping mark").check(C::caret("102|")),
+            s("type:4", "Continue entering digits").check(C::caret("1024|")),
+            s("key:ctrl-a", "Select the number"),
+            s("paste:102.4", "Strip grouping from a paste").check(C::caret("1024|")),
+            s("key:Tab", "Display the ungrouped integer").check(C::text("@Amount", "1024")),
+            s("a11y-focus:@Amount", "Return to the number field"),
+            s("key:ctrl-a", "Replace the number again"),
+            s("paste:1.024", "Accept standard German grouping on paste").check(C::caret("1024|")),
+            s("key:Tab", "Keep the ungrouped display").check(C::text("@Amount", "1024")),
+        ]);
+    }
+
+    #[test]
+    fn paste_with_wrong_region_separators_keeps_the_number_and_its_digits() {
+        for (locale, paste, display) in [
+            ("click:Sindhi", "paste:١,٢٣٤", "٤٢"),
+            ("click:Sindhi", "paste:١،٢٣٤", "٤٢"),
+            ("click:Punjabi with Arabic digits", "paste:١,٢٣٤،٥", "٤٢"),
+            ("click:Urdu with Arabic digits", "paste:١.٢٣٤،٥", "٤٢"),
+            ("click:Urdu with Arabic digits", "paste:١.٥", "٤٢"),
+            ("click:French (France)", "paste:1.000", "42"),
+            ("click:Persian (Iran)", "paste:۱.۲۳۴", "۴۲"),
+        ] {
+            play(Story::NumberInput, vec![
+                s("click:Localized digits", "Use the region's number format"),
+                s("click:0", "Show an integer"),
+                s(locale, "Set the formatting region"),
+                s("click:@Set to 42", "Start at forty-two").check(C::text("@Amount", display)),
+                s("a11y-focus:@Amount", "Enter the editor"),
+                s("key:ctrl-a", "Select the prior value"),
+                s(paste, "Reject the pasted non-native punctuation").check(C::text("@Amount", display)),
+                s("key:Tab", "Blur without changing the numeric value or its digits")
+                    .check(C::text("#Ids::Value", "Chosen: 42")).check(C::text("@Amount", display)),
+            ]);
+        }
+    }
+
+    #[test]
+    fn partial_separators_restore_a_percent_unit_without_writing_a_value() {
+        for (input, draft) in [("type:.", ".|"), ("type:,", ",|")] {
+            play(Story::NumberInput, vec![
+                s("click:Percent unit", "Render an integer with a percent unit").check(C::text("@Amount", "1%")),
+                s("a11y-focus:@Amount", "Focus the editor"),
+                s("key:ctrl-a", "Replace its previous value"),
+                s("key:Backspace", "Clear the draft"),
+                s(input, "A lone separator remains a temporary draft").check(C::caret(draft)),
+                s("key:Tab", "Restore the actual integer and its unit on blur")
+                    .check(C::text("@Amount", "1%")).check(C::text("#Ids::Value", "Chosen: 1")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn a_lone_percentage_decimal_commits_zero_in_the_same_region() {
+        play(Story::NumberInput, vec![
+            s("click:Percentage", "Render a fraction as a percentage").check(C::text("@Amount", "5%")),
+            s("a11y-focus:@Amount", "Enter the percentage editor"),
+            s("key:ctrl-a", "Replace the previous value"),
+            s("key:Backspace", "Clear the draft"),
+            s("type:.", "A lone decimal mark remains editable").check(C::caret(".|")),
+            s("key:Tab", "Commit zero percent on blur")
+                .check(C::text("@Amount", "0%")).check(C::text("#Ids::Value", "Chosen: 0")),
+        ]);
+    }
+
+    #[test]
+    fn pasted_grouping_and_decimals_follow_the_locale_through_a_currency_change() {
+        play(Story::NumberInput, vec![
+            s("click:Localized digits", "Start in the regular decimal format"),
+            s("click:0", "Show an integer"),
+            s("click:@Set to 1,024", "Use one thousand and twenty-four as the previous value"),
+            s("a11y-focus:@Amount", "Enter the editor"),
+            s("key:ctrl-a", "Select the previous value"),
+            s("paste:3.000.000,25", "Reject punctuation that is not a valid regional number"),
+            s("key:Enter", "Continue to show the previous number").check(C::text("@Amount", "1,024")),
+            s("key:ctrl-a", "Select the number"),
+            s("paste:3 000 000,25", "Interpret spaces and the comma as grouping marks"),
+            s("key:Enter", "Show the regional grouping").check(C::text("@Amount", "300,000,025")),
+            s("click:Currency", "Format the same number as dollars"),
+            s("a11y-focus:@Amount", "Enter the currency editor"),
+            s("key:ctrl-a", "Replace the existing currency value"),
+            s("paste:3 000 000,256789", "Accept grouped digits and restore the currency format")
+                .check(C::text("@Amount", "$3,000,000,256,789.00")),
+            s("key:ctrl-a", "Replace the currency value"),
+            s("paste:1,000", "Use the region's interpretation of a grouping mark")
+                .check(C::text("@Amount", "$1,000.00")),
+            s("key:ctrl-a", "Replace it with the same digits and a decimal mark"),
+            s("paste:1.000", "Use the region's interpretation of a decimal mark")
+                .check(C::text("@Amount", "$1.00")),
+        ]);
+    }
+
+    #[test]
+    fn arabic_units_format_the_singular_and_dual_when_the_field_steps() {
+        play(Story::NumberInput, vec![
+            s("click:Arabic days", "Use Arabic plural categories for a day count"),
+            s("a11y-focus:@Amount", "Enter the numeric editor"),
+            s("key:Up", "The first step uses the singular unit").check(C::text("@Amount", "يوم"))
+                .check(C::text("#Ids::Value", "Chosen: 1")),
+            s("key:Up", "The second step uses the dual unit").check(C::text("@Amount", "يومان"))
+                .check(C::text("#Ids::Value", "Chosen: 2")),
+        ]);
+    }
+
+    #[test]
+    fn a_pasted_currency_is_formatted_announced_and_committed() {
+        play(Story::NumberInput, vec![
+            s("click:Currency", "Use a currency field"),
+            s("click:@Set to 200", "Start at two hundred dollars"),
+            s("a11y-focus:@Amount", "Enter the currency editor"),
+            s("key:ctrl-a", "Select the formatted dollar amount"),
+            s("key:Backspace", "Clear the current draft"),
+            s("paste:1,024", "Format and announce the pasted amount while focus stays put")
+                .check(C::text("@Amount", "$1,024.00")).check(C::announced("$1,024.00"))
+                .check(C::text("#Ids::Value", "Chosen: 1024")),
+        ]);
+    }
+
+    #[test]
+    fn validation_keeps_off_step_numbers_and_requires_a_value_on_submit() {
+        let mut steps = vec![
+            s("click:Range validation", "Keep an out-of-range draft and validate it on commit")
+                .check(C::says("Amount", "required")).check(C::never_says("Amount", "invalid")),
+        ];
+        for (input, display, invalid) in [
+            ("type:1024", "1,024", true), ("type:30", "30", false),
+            ("type:2", "2", true), ("type:31", "31", true),
+            ("key:Backspace", "Amount", true), ("type:30", "30", false),
+        ] {
+            steps.push(s("a11y-focus:@Amount", "Enter the editor"));
+            steps.push(s("key:ctrl-a", "Replace the existing value"));
+            steps.push(s(input, "Edit the number"));
+            let blur = s("key:Tab", "Preserve the entry and validate it").check(C::text("@Amount", display));
+            steps.push(if invalid {
+                blur.check(C::says("Amount", "invalid")).check(C::described("Amount", "Enter a number in the allowed range and step."))
+            } else { blur.check(C::never_says("Amount", "invalid")) });
+            if invalid {
+                steps.push(s("click:@Submit", "Return focus to the invalid editor without submitting")
+                    .check(C::focused("@Amount")).check(C::text("#Ids::Count", "Submitted 0 times")));
+            }
+        }
+        steps.push(s("click:@Submit", "Submit the valid value").check(C::text("#Ids::Count", "Submitted 1 times")));
+        play(Story::NumberInput, steps);
     }
 
 }

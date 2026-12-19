@@ -127,6 +127,7 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::Increase => "Augmenter".into(),
             exhaustive::KitMessageRef::Decrease => "Diminuer".into(),
             exhaustive::KitMessageRef::NumberField => "Champ numérique".into(),
+            exhaustive::KitMessageRef::NumberRangeError => "Saisissez un nombre dans la plage et le pas autorisés.".into(),
             exhaustive::KitMessageRef::Required => "obligatoire".into(),
             exhaustive::KitMessageRef::ChooseAnOption => "Choisissez l’une de ces options.".into(),
             exhaustive::KitMessageRef::SearchRequired => "Saisissez un terme de recherche.".into(),

@@ -394,7 +394,9 @@ fn a_tooltip_waits_then_shows_above_and_a_slider_moves() {
     let (tip, target) = (app.bounds("Save changes"), app.bounds(Tips::Target));
     assert!(tip.bottom() <= target.y, "above its element: {tip:?} {target:?}");
     app.hover(Tips::Away);
-    assert!(!app.exists("Save changes"), "gone when the pointer leaves");
+    assert!(!app.accessibility().iter().any(|node| node.role == Role::Tooltip));
+    app.advance(craft_ui::motion::Motion::Fast.ms());
+    assert!(!app.exists("Save changes"), "gone after the exit fade");
 
     app.click(Role::Slider.labeled(""));
     app.press(Key::Right);

@@ -1185,6 +1185,34 @@ mod tree {
     }
 
     #[test]
+    fn tree_sections_have_named_row_groups_and_a_visible_heading() {
+        play(Story::Tree, vec![
+            s("click:Named tree sections", "Show one labelled section and one section named by its heading")
+                .check(C::aria_tree("- treegrid \"Files\":\n  - rowgroup \"Media\":\n    - row \"Photos\"\n  - rowgroup \"Work files\":\n    - row:\n      - rowheader \"Work files\"\n    - row \"Projects\""))
+                .check(C::never_says("Media", "labelled by"))
+                .check(C::says("Work files", "labelled by")),
+        ]);
+    }
+
+    #[test]
+    fn tree_section_items_keep_their_levels_and_sibling_positions() {
+        play(Story::Tree, vec![
+            s("click:Named tree sections", "Two groups contain leaves and open folders")
+                .check(C::aria("row \"Photos\" [level=1]")).check(C::position("Photos", 1, 1))
+                .check(C::aria("row \"Projects\" [expanded] [level=1]")).check(C::position("Projects", 1, 1))
+                .check(C::aria("row \"Planning\" [expanded] [level=2]")).check(C::position("Planning", 1, 3))
+                .check(C::aria("row \"Milestones\" [level=3]")).check(C::position("Milestones", 1, 1))
+                .check(C::aria("row \"Designs\" [level=2]")).check(C::position("Designs", 2, 3))
+                .check(C::aria("row \"Reports\" [level=2]")).check(C::position("Reports", 3, 3)),
+            s("click:Photos", "Start on the first section's file").check(C::active("Photos")),
+            s("key:Down", "Arrow Down skips the heading row").check(C::active("Projects")),
+            s("key:Down", "The branch remains in the same collection").check(C::active("Planning")),
+            s("key:Left", "A folder still closes in its section")
+                .check(C::expanded("Planning", false)).check(C::hides("@Milestones")).check(C::position("Designs", 2, 3)),
+        ]);
+    }
+
+    #[test]
     fn current_route_ancestors_follow_navigation_even_when_collapsed() {
         play(Story::Tree, vec![
             s("click:Current route path", "Show the current page in a nested, collapsed branch")

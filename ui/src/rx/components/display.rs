@@ -780,7 +780,8 @@ pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Tex
 /// once when the keyboard focuses the element, and goes `close_delay` after
 /// the pointer leaves both the element and the bubble (which it may move
 /// onto), when the element loses focus, or when a scroll moves the element.
-/// While shown, the bubble (role `tooltip`) describes its element.
+/// The first tooltip fades in and the last fades out. Warm tooltips replace
+/// each other instantly. While shown, the bubble describes its element.
 pub struct Tooltip { pub(super) tip: crate::rx::Text, delay: Option<f64>, close_delay: f64 }
 
 impl Tooltip {
@@ -800,29 +801,69 @@ impl Tooltip {
 /// How long after the last tooltip goes the next one still shows at once.
 const TOOLTIP_COOLDOWN_MS: f64 = 500.0;
 
+#[derive(Clone, Copy)]
+struct TooltipSequence {
+    /// Cancels the current wait or dismisses the most recently shown tooltip.
+    owner: Option<crate::rx::HandlerId<()>>,
+    /// Infinite while a tooltip is open, then the end of its cooldown.
+    warm_until: f64,
+}
+
 crate::local::window_local! {
-    // How many tooltips show, and until when a new one shows at once.
-    static TOOLTIPS: core::cell::Cell<(usize, f64)> = const { core::cell::Cell::new((0, f64::NEG_INFINITY)) };
+    static TOOLTIPS: core::cell::Cell<TooltipSequence> = const {
+        core::cell::Cell::new(TooltipSequence { owner: None, warm_until: f64::NEG_INFINITY })
+    };
 }
 
 #[crate::view]
 fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) -> bool + 'b) {
+    use crate::motion::Motion;
     let Tooltip { tip, delay, close_delay } = t;
     crate::rx::view(move |cx| {
         let (hovered, over_tip, focused, open) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
         // Each enter or leave starts a new wait: an older one does nothing.
         let wait: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
-        // Whether this one counts among those showing.
-        let counted: Rc<core::cell::Cell<bool>> = Rc::new(core::cell::Cell::new(false));
-        let shown = counted.clone();
-        cx.on_cleanup(move |_| if shown.get() { TOOLTIPS.with(|t| { let (n, _) = t.get(); t.set((n.saturating_sub(1), crate::tasks::now() + TOOLTIP_COOLDOWN_MS)) }) });
-        let (on_show, on_hide) = (counted.clone(), counted);
+        let leaving = cx.input(false);
+        let duration = cx.alloc(core::cell::Cell::new(0.0));
+        let opacity = cx.animated_from(None, move |cx| if cx[open] { 1.0 } else { 0.0 }, move |_| duration.get());
+        let dismiss_on_swap = cx.handler(move |cx, _: &()| {
+            wait.set(wait.get() + 1);
+            duration.set(0.0);
+            cx[over_tip] = false;
+            cx[leaving] = false;
+            cx[open] = false;
+        });
+        cx.on_cleanup(move |_| TOOLTIPS.with(|slot| {
+            let current = slot.get();
+            if current.owner == Some(dismiss_on_swap) {
+                let warm_until = current.warm_until.min(crate::tasks::now() + TOOLTIP_COOLDOWN_MS);
+                slot.set(TooltipSequence { owner: None, warm_until });
+            }
+        }));
+        let claim = move |cx: &mut Ui<'b>, warm_until| {
+            let previous = TOOLTIPS.with(|slot| slot.replace(TooltipSequence { owner: Some(dismiss_on_swap), warm_until }));
+            if let Some(other) = previous.owner.filter(|id| *id != dismiss_on_swap) {
+                cx.call(crate::rx::local(other), &());
+            }
+            previous.warm_until
+        };
         let show: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
-            if !on_show.get() { on_show.set(true); TOOLTIPS.with(|t| { let (n, until) = t.get(); t.set((n + 1, until)) }); }
+            if cx[open] { return; }
+            let warmed_until = claim(cx, f64::INFINITY);
+            let instant = crate::tasks::now() < warmed_until;
+            duration.set(if instant { 0.0 } else { Motion::Fast.ms() });
+            cx[leaving] = false;
             cx[open] = true;
         });
-        let hide: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
-            if on_hide.replace(false) { TOOLTIPS.with(|t| { let (n, _) = t.get(); t.set((n.saturating_sub(1), crate::tasks::now() + TOOLTIP_COOLDOWN_MS)) }); }
+        let hide: &'b dyn Fn(&mut Ui<'b>, Motion) = cx.alloc(move |cx: &mut Ui<'b>, motion: Motion| {
+            if !cx[open] { return; }
+            TOOLTIPS.with(|slot| if slot.get().owner == Some(dismiss_on_swap) {
+                slot.set(TooltipSequence { owner: Some(dismiss_on_swap), warm_until: crate::tasks::now() + TOOLTIP_COOLDOWN_MS });
+            });
+            let fade = motion.ms();
+            duration.set(fade);
+            cx[over_tip] = false;
+            cx[leaving] = fade > 0.0;
             cx[open] = false;
         });
         let wanted = move |cx: &Ctx<'b>| cx[hovered] || cx[over_tip] || cx[focused];
@@ -834,8 +875,11 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
             let run = wait.get() + 1;
             wait.set(run);
             if cx[open] || !when(cx) { return; }
-            let warm = TOOLTIPS.with(|t| { let (n, until) = t.get(); n > 0 || crate::tasks::now() < until });
+            let warm = TOOLTIPS.with(|slot| crate::tasks::now() < slot.get().warm_until);
             if warm || delay <= 0.0 { show(cx); return; }
+            // A different trigger may open before this wait expires, for
+            // example when Tab moves focus while the pointer stays still.
+            claim(cx, f64::NEG_INFINITY);
             cx.task(crate::tasks::sleep(delay), move |cx, ()| if wait.get() == run && wanted(cx) { show(cx) });
         });
         // Something let go: it goes once nothing holds it, after the
@@ -843,8 +887,8 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
         let leave: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
             let run = wait.get() + 1;
             wait.set(run);
-            if close_delay <= 0.0 { cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { hide(cx) }); }
-            else { cx.task(crate::tasks::sleep(close_delay), move |cx, ()| if wait.get() == run && !wanted(cx) { hide(cx) }); }
+            if close_delay <= 0.0 { cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { hide(cx, Motion::Fast) }); }
+            else { cx.task(crate::tasks::sleep(close_delay), move |cx, ()| if wait.get() == run && !wanted(cx) { hide(cx, Motion::Fast) }); }
         });
         // Anchored to the element through its own slot, if it has one.
         let anchor = match element.node_ref { Some(slot) => slot, None => cx.node_ref() };
@@ -858,13 +902,23 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
             });
         // While shown, it describes its element.
         let described = element.semantics.as_ref().is_some_and(|s| s.description.is_some() || s.description_rule.is_some());
-        if !described { element = element.aria_description_with(move |cx| if cx[open] { tip.clone() } else { crate::rx::Text::default() }); }
+        let described_by_ref = element.semantics.as_ref().is_some_and(|s| s.description_source.is_some());
+        let tooltip = cx.node_ref();
+        if described_by_ref {
+            element = element.aria_also_described_by_ref(tooltip);
+        } else if !described {
+            element = element.aria_described_by_ref(tooltip);
+        }
         let surface = cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip));
         let this = cx.this();
-        div().child(element).child(crate::rx::show(move |cx| cx[open]).then(move |_| {
-            crate::rx::portal(div().role(Role::Tooltip).closes_on_scroll().place(crate::rx::At::anchored(anchor, crate::graph::Placement::Top).gap(crate::style::px(6.0)))
+        div().child(element).child(crate::rx::show(move |cx| cx[open] || (cx[leaving] && cx[opacity] > 0.0)).then(move |_| {
+            let open = open.within();
+            let opacity = opacity.within();
+            crate::rx::portal(div().role(Role::Tooltip).node_ref(tooltip.within())
+                .inert(move |cx| !cx[open]).style_with(move |cx, s| s.opacity(cx[opacity]))
+                .closes_on_scroll().place(crate::rx::At::anchored(anchor, crate::graph::Placement::Top).gap(crate::style::px(6.0)))
                 .on(crate::rx::Hover, move |cx, &on| { cx[over_tip] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
-                .on(crate::rx::Dismiss, move |cx, _| { crate::rx::enter(cx, this, |cx| hide(cx)); })
+                .on(crate::rx::Dismiss, move |cx, _| { crate::rx::enter(cx, this, |cx| hide(cx, Motion::Instant)); })
                 .child(crate::rx::row().items_center().gap_2().look(surface).px_2().py_1().text_xs().text_no_wrap().child(tip.element())))
         }))
     })

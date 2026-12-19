@@ -91,6 +91,7 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::Increase => "Erhöhen",
     KitMessage::Decrease => "Verringern",
     KitMessage::NumberField => "Zahlenfeld",
+    KitMessage::NumberRangeError => "Geben Sie eine Zahl im zulässigen Bereich und in der vorgesehenen Schrittweite ein.",
     KitMessage::Page(a0) => "Seite {a0}",
     KitMessage::Pagination => "Seitennavigation",
     KitMessage::Breadcrumb => "Brotkrümelnavigation",
