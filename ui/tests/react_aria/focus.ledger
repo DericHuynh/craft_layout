@@ -1,13 +1,13 @@
 focus/FocusScope.test.js::FocusScope > focus containment > should contain focus within the scope	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
 focus/FocusScope.test.js::FocusScope > focus containment > should work with nested elements	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
-focus/FocusScope.test.js::FocusScope > focus containment > should skip non-tabbable elements	gap	untested: Tab inside a modal skips disabled and skip-tab elements
+focus/FocusScope.test.js::FocusScope > focus containment > should skip non-tabbable elements	ported	gallery/tests/cases/overlays.rs::modal_tab_skips_unavailable_controls_and_selects_the_field_it_reaches
 focus/FocusScope.test.js::FocusScope > focus containment > should only skip content editable which are false	n/a	DOM contenteditable attribute; craft_ui has no contenteditable
 focus/FocusScope.test.js::FocusScope > focus containment > should do nothing if a modifier key is pressed	ported	gallery/tests/cases/overlays.rs::tab_stays_in_the_dialog
 focus/FocusScope.test.js::FocusScope > focus containment > should work with multiple focus scopes	gap	missing: sibling containing scopes, the one focus enters becomes the active one (craft_ui only has a modal stack)
-focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope when re-entering the browser	gap	untested: the window losing and regaining focus keeps focus where it was inside a modal
+focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope when re-entering the browser	ported	gallery/tests/cases/overlays.rs::the_modal_keeps_its_last_focus_on_window_reentry
 focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope on focus out	ported	gallery/tests/cases/overlays.rs::focus_scope_containment_with_removable_content
 focus/FocusScope.test.js::FocusScope > focus containment > focus properly moves into child iframe on click	n/a	iframes; craft_ui has no nested documents
-focus/FocusScope.test.js::FocusScope > focus containment > should select all text in input when tabbing	gap	untested: Tab into a text field selects its text (browser behavior React Aria keeps when wrapping)
+focus/FocusScope.test.js::FocusScope > focus containment > should select all text in input when tabbing	ported	gallery/tests/cases/overlays.rs::modal_tab_skips_unavailable_controls_and_selects_the_field_it_reaches
 focus/FocusScope.test.js::FocusScope > focus restoration > should restore focus to the previously focused node on unmount	ported	tests/kit.rs::focus_moves_in_cycles_inside_and_returns_to_the_trigger
 focus/FocusScope.test.js::FocusScope > focus restoration > should restore focus to the previously focused node after a child with autoFocus unmounts	gap	untested: restore to the opener after an auto-focused child of the scope unmounts
 focus/FocusScope.test.js::FocusScope > focus restoration > should move focus after the previously focused node when tabbing away from a scope with autoFocus	gap	untested: Tab out of a non-modal scope (popover/menu) lands on the element after its trigger
@@ -21,7 +21,7 @@ focus/FocusScope.test.js::FocusScope > focus restoration > focusable first in sc
 focus/FocusScope.test.js::FocusScope > focus restoration > should not not restore focus when active element is outside the scope	gap	untested: closing a scope does not take back focus that already moved outside it
 focus/FocusScope.test.js::FocusScope > focus restoration > should allow restoration to be overridden with a custom event	n/a	DOM CustomEvent override of restoration
 focus/FocusScope.test.js::FocusScope > focus restoration > should not bubble focus scope restoration event out of nested focus scopes	n/a	DOM event bubbling between nested scopes
-focus/FocusScope.test.js::FocusScope > restore focus target > loses focus to the body when the element focused at mount was removed	gap	untested: the opener removed while open, closing leaves focus nowhere
+focus/FocusScope.test.js::FocusScope > restore focus target > loses focus to the body when the element focused at mount was removed	ported	gallery/tests/cases/overlays.rs::closing_after_removing_the_opener_leaves_focus_unassigned
 focus/FocusScope.test.js::FocusScope > restore focus target > restores focus to the given ref (trigger removed: %s)	ported	gallery/tests/cases/overlays.rs::restores_to_explicit_target_even_with_removed_opener
 focus/FocusScope.test.js::FocusScope > restore focus target > restores focus to the default target when the ref is empty	ported	gallery/tests/cases/overlays.rs::explicit_focus_restoration_and_fallback
 focus/FocusScope.test.js::FocusScope > restore focus target > restores focus according to a function that returns %s	gap	missing: a restore-focus callback choosing where focus returns
@@ -49,8 +49,8 @@ focus/FocusScope.test.js::FocusScope > skips radio buttons that are in the same 
 focus/FocusScope.test.js::FocusScope > skips radio buttons that are in the same group and are not the selectable one backwards outside of a form	gap	untested: Shift+Tab inside a modal stops only at a radio group's chosen radio, outside a form
 focus/FocusScope.test.js::FocusScope > handles forms with a single radio button without crashing	n/a	DOM form edge case (crash guard for a lone input[type=radio])
 focus/FocusScope.test.js::FocusScope > nested focus scopes > should make child FocusScopes the active scope regardless of DOM structure	gap	untested: a modal opened from a modal becomes the active scope for Tab
-focus/FocusScope.test.js::FocusScope > nested focus scopes > should lock tab navigation inside direct child focus scope	gap	untested: Tab stays inside a dialog opened from a dialog
-focus/FocusScope.test.js::FocusScope > nested focus scopes > should lock tab navigation inside nested child focus scope	gap	untested: Tab stays inside a dialog opened two levels deep
+focus/FocusScope.test.js::FocusScope > nested focus scopes > should lock tab navigation inside direct child focus scope	ported	gallery/tests/cases/overlays.rs::each_nested_dialog_has_its_own_tab_order_and_restores_its_opener
+focus/FocusScope.test.js::FocusScope > nested focus scopes > should lock tab navigation inside nested child focus scope	ported	gallery/tests/cases/overlays.rs::each_nested_dialog_has_its_own_tab_order_and_restores_its_opener
 focus/FocusScope.test.js::FocusScope > nested focus scopes > should not lock tab navigation inside a nested focus scope without contain	gap	untested: a non-modal scope (menu) inside a modal does not trap Tab
 focus/FocusScope.test.js::FocusScope > nested focus scopes > should not lock tab navigation inside a nested focus scope with restore and not contain	gap	untested: a non-modal restoring scope inside a modal does not trap Tab
 focus/FocusScope.test.js::FocusScope > nested focus scopes > should restore to the correct scope on unmount	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted

@@ -550,15 +550,16 @@ crate::local::window_local! {
 }
 
 crate::local::window_local! {
-    // Shift+Tab is moving focus back (the focus it gives is being
-    // delivered).
-    static TABBING_BACK: Cell<bool> = Cell::new(false);
+    // The direction of Tab while it delivers focus (true: backwards).
+    static TAB_DIRECTION: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// Whether the focus being given came from Shift+Tab, moving back: a
 /// collection entered that way focuses its last selected item, or its last
 /// (React Aria's `useSelectableCollection` on focus).
-pub fn tabbing_back() -> bool { TABBING_BACK.with(Cell::get) }
+pub fn tabbing_back() -> bool { TAB_DIRECTION.with(Cell::get) == Some(true) }
+
+pub(crate) fn tabbing() -> bool { TAB_DIRECTION.with(Cell::get).is_some() }
 
 /// The held press is a drag: its release delivers no click (a dragged
 /// shape is not also clicked, nor the board under it).
@@ -1029,17 +1030,21 @@ pub(crate) fn focus(target: Option<El>) {
 pub(crate) fn focus_with(target: Option<El>, visible: bool) {
     // All focus requests (including app code and accessibility actions)
     // respect the active modal, not only keyboard traversal.
+    let clearing = target.is_none();
     let target = graph::with(|g| {
         let target = match target { Some(el) if !g.focus_exposed(el) => g.focus.focused.filter(|&f| g.focus_exposed(f)), other => other };
         match (target, g.top_modal()) {
             (Some(el), Some(modal)) if !g.scope_contains(modal, el) =>
                 g.focus.focused.filter(|&f| g.focus_exposed(f) && g.scope_contains(modal, f)).or_else(|| g.entry_focus(modal)).or(Some(modal)),
+            (None, Some(modal)) => g.focus.focused
+                .filter(|&f| g.scope_contains(modal, f) && g.focus_exposed(f) && g.data(f).is_some_and(graph::Graph::takes_focus))
+                .or_else(|| g.entry_focus(modal)).or(Some(modal)),
             _ => target,
         }
     }).flatten();
     let previous = graph::with(|graph| {
         let previous = graph.focus.focused;
-        if let Some(target) = target {
+        if let Some(target) = target && !(clearing && previous == Some(target)) {
             graph.set_state_bit(target, FOCUS_VISIBLE, visible);
         }
         if previous == target {
@@ -1248,10 +1253,10 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
             order.get(crate::routing::tab_next(index, order.len(), previous && !next)).copied()
         })
         .flatten();
-        TABBING_BACK.with(|b| b.set(back));
+        TAB_DIRECTION.with(|b| b.set(Some(back)));
         focus(next);
         settle();
-        TABBING_BACK.with(|b| b.set(false));
+        TAB_DIRECTION.with(|b| b.set(None));
     } else if kit(crate::keymap::KitAction::NextLandmark) || kit(crate::keymap::KitAction::PreviousLandmark) {
         crate::focus::landmark(kit(crate::keymap::KitAction::NextLandmark));
     } else if kit(crate::keymap::KitAction::MainLandmark) {

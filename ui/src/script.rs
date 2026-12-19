@@ -50,6 +50,8 @@ pub enum Check {
     Focused(&'static str),
     /// The target does not have keyboard focus.
     Unfocused(&'static str),
+    /// No element in the window has focus.
+    NoFocus,
     /// The target's text has this in it.
     Contains(&'static str, &'static str),
     /// The control named this (its accessible name, or `#Id`) is selected
@@ -164,6 +166,8 @@ impl Check {
     pub const fn focused(target: &'static str) -> Check { Check::Focused(target) }
     /// The target does not have keyboard focus.
     pub const fn unfocused(target: &'static str) -> Check { Check::Unfocused(target) }
+    /// Checks that the window has no focused element.
+    pub const fn no_focus() -> Check { Check::NoFocus }
 
     /// The target's text has `part` in it.
     pub const fn contains(target: &'static str, part: &'static str) -> Check { Check::Contains(target, part) }
@@ -316,6 +320,14 @@ impl Check {
             }
             Check::Focused(target) => if harness.exists(target_of(target)) && harness.is_focused(target_of(target)) { Ok(()) } else { Err(alloc::format!("{target} does not have focus")) },
             Check::Unfocused(target) => if !harness.exists(target_of(target)) { Err(missing(harness, target)) } else if harness.is_focused(target_of(target)) { Err(alloc::format!("{target} has focus")) } else { Ok(()) },
+            Check::NoFocus => {
+                harness.enter_window();
+                if crate::graph::with(|graph| graph.focus.focused.is_none()).unwrap_or(true) {
+                    Ok(())
+                } else {
+                    Err(String::from("an element still has focus"))
+                }
+            }
             Check::Aria(line) => {
                 let snapshot = harness.aria_snapshot();
                 if snapshot.lines().any(|l| l.contains(line)) { Ok(()) } else { Err(alloc::format!("no line of the ARIA snapshot has {line:?}:\n{snapshot}")) }
@@ -434,6 +446,7 @@ impl core::fmt::Display for Check {
             Check::Hides(target) => write!(f, "{target} is gone"),
             Check::Focused(target) => write!(f, "{target} has focus"),
             Check::Unfocused(target) => write!(f, "{target} does not have focus"),
+            Check::NoFocus => f.write_str("nothing has focus"),
             Check::Contains(target, part) => write!(f, "{target} contains {part:?}"),
             Check::Selected(name) => write!(f, "{name} is selected"),
             Check::Checked(name, on) => write!(f, "{name} is {}", if on { "checked" } else { "not checked" }),

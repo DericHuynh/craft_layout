@@ -85,6 +85,8 @@ struct Options<'b> {
     code: bool,
     /// Tab types a tab (code, or `tab_types`).
     tab_types: bool,
+    /// Selects all of the value when Tab brings keyboard focus to the field.
+    select_on_tab: bool,
     /// Its text drawn in styled runs (syntax colors).
     highlight: Option<Box<dyn Fn(&Ctx<'b>, &str) -> crate::rx::Text + 'b>>,
     /// The first row shown (several lines), the app's to read and write.
@@ -190,6 +192,8 @@ impl<'b> TextInput<'b> {
     /// editor ([`code`](Self::code) fields do this already). Shift+Tab and
     /// Ctrl+Tab still move focus, so the keyboard can always leave.
     pub fn tab_types(mut self) -> Self { self.options.tab_types = true; self }
+    /// Selects the value when Tab or Shift+Tab moves focus into the field.
+    pub fn select_all_on_tab(mut self) -> Self { self.options.select_on_tab = true; self }
     /// Several lines that grow with the text from [`multiline`](Self::multiline)'s
     /// rows up to `rows`, then scroll (the kit's `max_height`).
     pub fn grows_to(mut self, rows: u32) -> Self { self.options.max_rows = Some(rows); self.options.rows.get_or_insert(1); self }
@@ -794,6 +798,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let affixed = options.prefix.is_some() || options.suffix.is_some() || (options.input_kind == crate::editing::InputKind::Search && !options.plain);
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
+    let select_on_tab = options.select_on_tab;
     let leave_up_down = options.leave_up_down;
     let leave_home_end = options.leave_home_end;
     let search = !plain && options.search_field;
@@ -1274,7 +1279,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
             if !on && cx[touch.menu] { cx[touch.menu] = false; }
-            if on { ACTIVE.with(|a| a.set(Some(erased))); claim_copy(erased); }
+            if on {
+                if select_on_tab && crate::events::tabbing() { ed.select_all(cx); }
+                ACTIVE.with(|a| a.set(Some(erased)));
+                claim_copy(erased);
+            }
             else {
                 // Leaving the field keeps what was being composed, as a
                 // native field does (a number field reads its draft now).

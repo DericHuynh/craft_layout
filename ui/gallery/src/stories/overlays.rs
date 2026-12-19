@@ -33,20 +33,54 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let centered = cx.input(false);
     let (restore, missing) = (cx.input(false), cx.input(false));
     let (actions, removed, opener_removed) = (cx.input(false), cx.input(false), cx.input(false));
+    let (tab_keys, nested, radio) = (cx.input(false), cx.input(false), cx.input(0u8));
+    let note = cx.input(String::from("A note"));
+    let plan = cx.input(Some(1u8));
     let target = cx.node_ref();
     let opener = cx.node_ref();
     let canvas = rx::column().gap_3().items_start()
         .child(rx::show(move |cx| !cx[opener_removed]).then(move |_| Button::new(M::EditProfile).outline().id(Ids::Subject).node_ref(opener).on_click(move |cx| { cx[removed] = false; cx[open] = true; }).into()))
-        .child(dynamic(move |cx| (cx[centered], cx[restore]), move |_, (centered, restore)| {
+        .child(dynamic(move |cx| (cx[centered], cx[restore], cx[tab_keys], cx[nested], cx[radio]), move |_, (centered, restore, tab_keys, nested, radio)| {
             let d = Dialog::new(open).title(M::ProfileTitle)
-                .content(move |_| {
-                    rx::column().gap_2().child(TextInput::new(name).label(M::DisplayName))
+                .content(move |cx| {
+                    let mut body = rx::column().gap_2().child(TextInput::new(name).label(M::DisplayName))
                         .child(rx::show(move |cx| cx[actions]).then(move |_| {
                             rx::column()
                                 .child(Button::new(M::FocusOutside).on_click(move |cx| { if let Some(el) = cx[opener] { el.focus(); } }))
                                 .child(rx::show(move |cx| !cx[removed]).then(move |_| Button::new(M::RemoveFocused).on_click(move |cx| cx[removed] = true).into()))
+                                .child(rx::show(move |cx| restore && !cx[missing]).then(move |_| {
+                                    Button::new(M::RemoveRestorationTarget).on_click(move |cx| cx[missing] = true).into()
+                                }))
                                 .child(Button::new(M::RemoveOpener).on_click(move |cx| cx[opener_removed] = true)).into()
-                        })).into()
+                        }));
+                    if tab_keys {
+                        body = body.child(Button::new(M::DisabledControl).disabled(|_| true))
+                            .child(rx::button().tab_stop(|_| false).child(rx::label(M::ProgrammaticFocusOnly)))
+                            .child(rx::button().hidden().child(rx::label(M::HiddenControl)))
+                            .child(TextInput::new(note).label(M::ProfileNote).select_all_on_tab());
+                    }
+                    if radio != 0 {
+                        let choices = RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise);
+                        let choices: rx::View<'_> = if radio == 1 { Form::new().child(choices).into() } else { choices.into() };
+                        body = body.child(choices);
+                    }
+                    if nested {
+                        let child_open = cx.input(false);
+                        body = body.child(Button::new(M::Preferences).outline().on_click(move |cx| cx[child_open] = true))
+                            .child(Dialog::new(child_open).title(M::Preferences).centered().not_closable().keyboard(true)
+                                .content_element(move |cx| {
+                                    let note = cx.input(String::from("Notes"));
+                                    let advanced = cx.input(false);
+                                    rx::column().gap_2()
+                                        .child(TextInput::new(note).label(M::ProfileNote))
+                                        .child(Button::new(M::AdvancedSettings).on_click(move |cx| cx[advanced] = true))
+                                        .child(Dialog::new(advanced).title(M::AdvancedSettings).centered().not_closable().keyboard(true)
+                                            .content_element(|_| rx::column().gap_2()
+                                                .child(Button::new(M::FirstPermission))
+                                                .child(Button::new(M::SecondPermission))))
+                                }));
+                    }
+                    body.into()
                 })
                 .footer_element(move |_| rx::row().gap_2().justify_end()
                     .child(Button::new(M::CancelIt).ghost().on_click(move |cx| cx[open] = false))
@@ -54,11 +88,15 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let d = if restore { d.restore_focus_to(target) } else { d };
             if centered { d.centered().into() } else { d.into() }
         }))
-        .child(rx::show(move |cx| cx[restore] && !cx[missing]).then(move |_| Button::new(M::NextPerson).node_ref(target).into()))
+        .child(rx::show(move |cx| cx[restore] && !cx[missing]).then(move |_| Button::new(M::NextPerson).id(Ids::Beside).node_ref(target).into()))
         .child(said(move |cx| match &cx[saved] { Some(n) => M::SavedName(n.clone()), None => M::NothingChosen }))
         .into();
     let code = cx.derive(move |cx| format!("Dialog::new(open).title(\"Profile\"){}\n    .content(|_| TextInput::new(name).label(\"Display name\").into())\n    .footer(|_| row()\n        .child(Button::new(\"Cancel\").ghost())\n        .child(Button::new(\"Save\").primary()).into())", if cx[centered] { ".centered()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions)] }
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions),
+        bool_arg(tab_keys, Arg::TabKeys), bool_arg(nested, Arg::Nested),
+        choice(radio, Arg::Choose, &[M::ModeNone, M::DialogRadioForm, M::DialogRadioStandalone]),
+    ] }
 }
 
 pub(super) const ALERT_DIALOG: Spec = Spec {

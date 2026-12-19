@@ -97,6 +97,92 @@ mod dialog {
         ]);
     }
 
+    #[test]
+    fn closing_after_removing_the_opener_leaves_focus_unassigned() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Actions", "Enable the control that removes the opener"),
+            s("click:@Edit profile", "Open the dialog from its trigger"),
+            s("click:@Remove opener", "Remove the trigger while the dialog is open"),
+            s("key:Escape", "Close the dialog after the opener is gone").check(C::hides("@Edit profile")).check(C::no_focus()),
+        ]);
+    }
+
+    #[test]
+    fn removing_an_explicit_restore_target_while_open_restores_the_opener() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Actions", "Enable the control that removes the restore target"),
+            s("click:#Arg::ChildFocus", "Use an explicit restoration target").check(C::shows("#Ids::Beside")),
+            s("click:@Edit profile", "Open the dialog"),
+            s("click:@Remove restoration target", "Remove the alternate target outside the dialog"),
+            s("key:Escape", "Fall back to the original trigger").check(C::hides("#Ids::Beside")).check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn modal_tab_skips_unavailable_controls_and_selects_the_field_it_reaches() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::TabKeys", "Add controls with different Tab behavior"),
+            s("click:@Edit profile", "Open the modal").check(C::focused("@Display name"))
+                .check(C::aria("button \"Disabled control\" [disabled]")).check(C::no_aria("button \"Hidden control\"")),
+            s("key:Tab", "Skip the disabled, hidden, and programmatic-only controls").check(C::focused("@Profile note")),
+            s("key:Delete", "Delete clears all of the note selected on Tab").check(C::caret("|")),
+            s("type:Another note", "Give the note a new value"),
+            s("key:Tab", "Focus the next tabbable control").check(C::focused("@Cancel")),
+            s("key:shift-Tab", "Go back to the note").check(C::focused("@Profile note")),
+            s("key:Delete", "Shift+Tab also selects the whole value").check(C::caret("|")),
+            s("key:shift-Tab", "Reverse traversal also skips the excluded controls").check(C::focused("@Display name")),
+        ]);
+    }
+
+    #[test]
+    fn the_modal_keeps_its_last_focus_on_window_reentry() {
+        play(Story::Dialog, vec![
+            s("click:@Edit profile", "Open the modal").check(C::focused("@Display name")),
+            s("key:Tab", "Move focus off its first field").check(C::focused("@Cancel")),
+            s("deactivate", "Leave the window"),
+            s("blur", "The host loses focus while the modal is open"),
+            s("activate", "Return to the window").check(C::focused("@Cancel")).check(C::ring("@Cancel", true)),
+            s("key:Tab", "Resume Tab traversal from the last focused control").check(C::focused("@Save")),
+            s("key:Escape", "Close and return to the opener").check(C::focused("@Edit profile")),
+        ]);
+    }
+
+    #[test]
+    fn only_the_selected_radio_is_a_tab_stop_inside_and_outside_forms() {
+        let mut steps = Vec::new();
+        for setting in ["click:Radio group in a form", "click:Radio group outside a form"] {
+            steps.extend([
+                s(setting, "Set the radio group's form context"),
+                s("click:@Edit profile", "Open the dialog before the radio group").check(C::focused("@Display name")),
+                s("key:Tab", "Tab enters at the selected radio").check(C::focused("@Team")).check(C::checked("Team", true)),
+                s("key:Tab", "Tab skips the other radios").check(C::focused("@Cancel")),
+                s("key:shift-Tab", "Shift+Tab returns to the selected radio").check(C::focused("@Team")),
+                s("key:shift-Tab", "Shift+Tab leaves the group").check(C::focused("@Display name")),
+                s("key:Escape", "Close the dialog"),
+            ]);
+        }
+        play(Story::Dialog, steps);
+    }
+
+    #[test]
+    fn each_nested_dialog_has_its_own_tab_order_and_restores_its_opener() {
+        play(Story::Dialog, vec![
+            s("click:#Arg::Nested", "Include two levels of nested dialogs"),
+            s("click:@Edit profile", "Open the outer dialog"),
+            s("click:@Preferences", "Open the child dialog").check(C::focused("@Profile note")).check(C::no_aria("dialog \"Profile\"")),
+            s("key:Tab", "Tab stays in the child dialog").check(C::focused("@Advanced settings")),
+            s("key:Tab", "Wrap inside the child").check(C::focused("@Profile note")),
+            s("key:shift-Tab", "Wrap back to its last control").check(C::focused("@Advanced settings")),
+            s("key:Enter", "Open the third dialog").check(C::focused("@First permission")).check(C::no_aria("dialog \"Preferences\"")),
+            s("key:Tab", "The third dialog has its own next control").check(C::focused("@Second permission")),
+            s("key:Tab", "The third dialog wraps on itself").check(C::focused("@First permission")),
+            s("key:shift-Tab", "Reverse traversal also stays in the third dialog").check(C::focused("@Second permission")),
+            s("key:Escape", "Close the third dialog and restore its own trigger").check(C::focused("@Advanced settings")),
+            s("key:Escape", "Close the second dialog and restore its trigger").check(C::focused("@Preferences")),
+            s("key:Escape", "Close the outer dialog and restore its trigger").check(C::focused("@Edit profile")),
+        ]);
+    }
+
 }
 
 mod alert_dialog {
