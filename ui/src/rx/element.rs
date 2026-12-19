@@ -1080,6 +1080,12 @@ impl<'b> Element<'b> {
         if self.semantics_part().role.is_none() { self.semantics_part().role = Some(crate::a11y::Role::Status); }
         self
     }
+    /// A live region that announces a change immediately.
+    pub fn live_assertive(self) -> Self {
+        let mut element = self.live();
+        element.semantics_part().declared.live_assertive = true;
+        element
+    }
     /// A state (`Disabled`, `Selected`, `Checked`…) that follows `f`: what
     /// assistive technology reads, and state styles match.
     /// In state `key` while `f` holds: a kit state (`State::Checked`, which

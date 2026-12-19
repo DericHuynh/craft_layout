@@ -763,6 +763,7 @@ pub fn pointer_leave() {
 
 /// A button went down at `(x, y)`.
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+    if crate::rx::drag::accessible_dragging() { return; }
     TOUCHING.with(|t| t.set(false));
     set_focus_modality(crate::focus::Modality::Pointer);
     press(x, y, button, modifiers);
@@ -850,6 +851,7 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
 /// A button went up at `(x, y)`. A press and release on the same element is
 /// a click on it.
 pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
+    if crate::rx::drag::accessible_dragging() { return; }
     release(x, y, button, modifiers);
     if AFTER_PRESS.with(|pending| !pending.borrow().is_empty()) { settle(); }
 }
@@ -976,7 +978,12 @@ pub(crate) fn click_from(target: El, modifiers: Modifiers) {
 
 pub(crate) fn a11y_click(target: El) {
     set_focus_modality(crate::focus::Modality::Virtual);
-    click_from(target, Modifiers::default());
+    if crate::rx::drag::activate_accessible(target) {
+        if current_press().is_some() { cancel_press(); }
+        settle();
+    } else {
+        click_from(target, Modifiers::default());
+    }
 }
 
 /// The wheel scrolled by `delta` at `(x, y)`. Scroll containers under the
@@ -1102,6 +1109,7 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
             _ => target,
         }
     }).flatten();
+    if !crate::rx::drag::allow_accessible_focus(target) { return; }
     let previous = graph::with(|graph| {
         let previous = graph.focus.focused;
         if let Some(target) = target && !(clearing && previous == Some(target)) {
@@ -1435,6 +1443,7 @@ const FLING_STOP: f32 = 0.02;
 /// A finger went down at `(x, y)` at time `t` (milliseconds): a press, as
 /// a button's, until it moves past `TOUCH_SLOP`. It stops a fling.
 pub fn touch_down(x: f32, y: f32, t: f64) {
+    if crate::rx::drag::accessible_dragging() { return; }
     FLING.with(|f| f.borrow_mut().take());
     TOUCHING.with(|t| t.set(true));
     set_focus_modality(crate::focus::Modality::Pointer);

@@ -45,7 +45,7 @@ impl ElementRef {
 
     /// Whether this element is visible and in the active focus scope.
     pub(crate) fn exposed_to_focus(&self) -> bool {
-        graph::with(|g| g.focus_exposed(self.0) && g.top_modal().is_none_or(|modal| g.scope_contains(modal, self.0))).unwrap_or(false)
+        graph::with(|g| g.focus_exposed(self.0) && g.containing_scope().is_none_or(|scope| g.scope_contains(scope, self.0))).unwrap_or(false)
     }
 
     /// Focus the first focusable element in it (itself, if it takes

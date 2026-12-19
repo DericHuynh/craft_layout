@@ -3316,6 +3316,44 @@ mod listbox {
     const CAT_URL: &str = "https://example.com/cat";
     const DOG_URL: &str = "https://example.com/dog";
 
+    fn positioned_list_drop(setup: &'static str, drag: &'static str, expected: &'static str) {
+        play(Story::Listbox, vec![
+            s("click:drop by position", "Show a drag source and a receiving list"),
+            s(setup, "Set up the receiving list"),
+            s(drag, "Drop Cat on the chosen part of the list").check(C::text("#Ids::DropTarget", expected)),
+        ]);
+    }
+
+    #[test]
+    fn a_horizontal_list_drops_before_from_the_left() {
+        positioned_list_drop("click:#Arg::Horizontal", "drag:@Cat -> @Kangaroo @left", "Dropped before Kangaroo");
+    }
+
+    #[test]
+    fn a_horizontal_list_drops_after_from_the_right() {
+        positioned_list_drop("click:#Arg::Horizontal", "drag:@Cat -> @Kangaroo @right", "Dropped after Kangaroo");
+    }
+
+    #[test]
+    fn an_empty_vertical_list_drops_on_the_collection() {
+        play(Story::Listbox, vec![
+            s("click:drop by position", "Show a drag source and a receiving list"),
+            s("click:#Arg::Long", "Use a virtualized list"),
+            s("click:#Arg::Empty", "Empty the receiving list"),
+            s("drag:@Cat -> #Ids::Subject", "Drop on the empty list").check(C::text("#Ids::DropTarget", "Dropped on the collection")),
+        ]);
+    }
+
+    #[test]
+    fn an_empty_horizontal_list_drops_on_the_collection() {
+        play(Story::Listbox, vec![
+            s("click:drop by position", "Show a drag source and a receiving list"),
+            s("click:#Arg::Horizontal", "Set the receiving list horizontally"),
+            s("click:#Arg::Empty", "Empty the receiving list"),
+            s("drag:@Cat -> #Ids::Subject", "Drop on the empty list").check(C::text("#Ids::DropTarget", "Dropped on the collection")),
+        ]);
+    }
+
     #[test]
     fn linked_options_open_with_pointer_and_keyboard_without_selecting() {
         for mode in ["click:none", "click:single", "click:multiple"] {
@@ -4642,6 +4680,69 @@ mod code_editor {
 mod grid_list {
     use super::*;
 
+    fn positioned_grid_drop(rtl: bool, drag: &'static str, expected: &'static str) {
+        let mut steps = vec![
+            s("click:drop by position", "Show a drag source and a receiving grid"),
+            s("click:#Arg::GridLayout", "Lay out two items per line"),
+        ];
+        if rtl { steps.push(s("click:#Arg::Rtl", "Lay out the grid right to left")); }
+        steps.extend([
+            s(drag, "Hold Cat near the item's edge")
+                .check(C::drawn("@Insert between Dog and Kangaroo", true)),
+            s("release", "Use the indicated insertion position")
+                .check(C::text("#Ids::DropTarget", expected))
+                .check(C::hides("@Insert between Dog and Kangaroo")),
+        ]);
+        play(Story::GridList, steps);
+    }
+
+    #[test]
+    fn a_grid_drops_before_from_the_left_in_ltr() {
+        positioned_grid_drop(false, "drag-hold:@Cat -> @Kangaroo @left", "Dropped before Kangaroo");
+    }
+
+    #[test]
+    fn a_grid_drops_after_from_the_right_in_ltr() {
+        positioned_grid_drop(false, "drag-hold:@Cat -> @Dog @right", "Dropped after Dog");
+    }
+
+    #[test]
+    fn a_grid_drops_before_from_the_right_in_rtl() {
+        positioned_grid_drop(true, "drag-hold:@Cat -> @Kangaroo @right", "Dropped before Kangaroo");
+    }
+
+    #[test]
+    fn a_grid_drops_after_from_the_left_in_rtl() {
+        positioned_grid_drop(true, "drag-hold:@Cat -> @Dog @left", "Dropped after Dog");
+    }
+
+    #[test]
+    fn an_empty_grid_drops_on_the_collection() {
+        play(Story::GridList, vec![
+            s("click:drop by position", "Show a drag source and a receiving grid"),
+            s("click:#Arg::GridLayout", "Lay out two items per line"),
+            s("click:a message", "Empty the receiving grid"),
+            s("drag:@Cat -> #Ids::Subject", "Drop on the empty grid").check(C::text("#Ids::DropTarget", "Dropped on the collection")),
+        ]);
+    }
+
+    #[test]
+    fn a_scrolled_single_column_grid_drops_before_from_the_top_in_either_direction() {
+        for rtl in [false, true] {
+            let mut steps = vec![
+                s("click:drop by position", "Show a drag source and a receiving grid"),
+                s("click:#Arg::Long", "Use a virtualized grid with a single column"),
+            ];
+            if rtl { steps.push(s("click:#Arg::Rtl", "Lay out the grid right to left")); }
+            steps.extend([
+                s("scroll:#Ids::Subject:112", "Scroll to rows beyond the first viewport"),
+                s("drag:@Cat -> @Animal 8 @top", "Drop Cat at the measured top edge of the row")
+                    .check(C::text("#Ids::DropTarget", "Dropped before Animal 8")),
+            ]);
+            play(Story::GridList, steps);
+        }
+    }
+
     /// Into the list from the button before it.
     fn tab_in() -> Vec<Step> {
         vec![s("click:Clear selection", "Start at the button before the list"), s("key:Tab", "Tab into the list")]
@@ -4964,9 +5065,11 @@ mod grid_list {
         play(Story::GridList, vec![
             s("click:Drag with the handle", "Only the grip may start a drag"),
             s("drag:Cat -> Dog @bottom", "Dragging the row content cannot start")
-                .check(C::text("#Ids::Count", "Drag starts: 0")).check(C::text("#Ids::Value", "Order: Cat, Dog, Kangaroo")),
+                .check(C::text("#Ids::Count", "Drag starts: 0")).check(C::text("#Ids::Group", "Drag ends: 0"))
+                .check(C::text("#Ids::Value", "Order: Cat, Dog, Kangaroo")),
             s("drag:@Drag Cat -> Dog @bottom", "Dragging the named grip moves Cat")
-                .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo")),
+                .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::Group", "Drag ends: 1"))
+                .check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo")),
         ]);
     }
 
@@ -5003,6 +5106,24 @@ mod grid_list {
     }
 
     #[test]
+    fn touching_image_content_selects_a_grid_row_without_dragging_it() {
+        for handle in [false, true] {
+            let mut steps = vec![s("click:#Arg::Actions", "Give the row an action and image content")];
+            if handle { steps.push(s("click:Drag with the handle", "Only the grip can start a drag")); }
+            let mut held = s("wait:250", "A long press on the image selects the row without acting or dragging")
+                .check(C::aria("row \"Cat\" [selected]"))
+                .check(C::text(if handle { "#Ids::Control" } else { "#Ids::Count" }, "No action yet"));
+            if handle { held = held.check(C::text("#Ids::Count", "Drag starts: 0")).check(C::text("#Ids::Group", "Drag ends: 0")); }
+            steps.extend([
+                s("touch-hold:@Cat picture", "Press the image with a finger").check(C::aria("img \"Cat picture\"")),
+                held,
+                s("release", "Release the image and preserve its row selection").check(C::aria("row \"Cat\" [selected]")),
+            ]);
+            play(Story::GridList, steps);
+        }
+    }
+
+    #[test]
     fn a_draggable_grid_selects_on_mouse_down_only_when_the_handle_owns_dragging() {
         play(Story::GridList, vec![
             s("click:Drag with the row", "The whole row is draggable"),
@@ -5026,6 +5147,60 @@ mod grid_list {
                 s("key:Escape", "Cancel from the keyboard").check(C::announced("Drop canceled.")),
             ],
         ].concat());
+    }
+
+    #[test]
+    fn a_grid_exposes_custom_drop_indicators_and_draws_only_the_active_one() {
+        play(Story::GridList, [
+            vec![s("click:Customize drop indicators", "Use a reorderable grid with custom insertion markers")],
+            tab_in(),
+            vec![
+                s("key:Right", "Reach Cat's drag handle"),
+                s("key:Enter", "Expose each insertion position as an accessible control")
+                    .check(C::aria("button \"Insert before Cat\""))
+                    .check(C::aria("button \"Insert between Cat and Dog\""))
+                    .check(C::aria("button \"Insert between Dog and Kangaroo\""))
+                    .check(C::aria("button \"Insert after Kangaroo\""))
+                    .check(C::shows("Custom insertion marker"))
+                    .check(C::drawn("@Insert before Cat", false))
+                    .check(C::focused("@Insert between Cat and Dog"))
+                    .check(C::drawn("@Insert between Cat and Dog", true))
+                    .check(C::drawn("@Insert between Dog and Kangaroo", false))
+                    .check(C::drawn("@Insert after Kangaroo", false)),
+                s("key:Down", "Move the active indicator after Dog")
+                    .check(C::focused("@Insert between Dog and Kangaroo"))
+                    .check(C::drawn("@Insert between Cat and Dog", false))
+                    .check(C::drawn("@Insert between Dog and Kangaroo", true)),
+                s("key:Enter", "Apply the reorder and remove the indicators")
+                    .check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo"))
+                    .check(C::no_aria("button \"Insert between Dog and Kangaroo\"")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn a_grid_drop_indicator_can_be_activated_by_assistive_technology() {
+        play(Story::GridList, vec![
+            s("click:Customize drop indicators", "Use a reorderable grid with custom insertion markers"),
+            s("a11y-activate:@Drag Cat", "Activate the drag handle through the accessibility tree")
+                .check(C::focused("@Insert before Cat")),
+            s("a11y-activate:@Insert after Kangaroo", "Activate another exposed drop indicator")
+                .check(C::text("#Ids::Value", "Order: Dog, Kangaroo, Cat"))
+                .check(C::no_aria("button \"Insert after Kangaroo\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_custom_grid_drag_preview_keeps_the_row_offset_when_dragging_by_the_handle() {
+        play(Story::GridList, vec![
+            s("click:Customize the drag preview", "Use a custom preview with drag handles at the far edge"),
+            s("hover:@Cat", "Bring the first and second rows fully into view"),
+            s("press:@Drag Cat", "Press the handle at the end of Cat's row"),
+            s("hover:@Drag Dog", "Move vertically to the corresponding point on Dog's handle")
+                .check(C::text("#Ids::Count", "Drag starts: 1"))
+                .check(C::same_origin("Preview of Cat", "@Dog")),
+            s("release", "Finish the drag and remove the preview").check(C::hides("Preview of Cat")),
+        ]);
     }
 
     #[test]

@@ -90,6 +90,8 @@ pub enum Check {
     VisibleIn(&'static str, &'static str),
     /// The target's entire bounds are inside the named viewport.
     EntirelyVisibleIn(&'static str, &'static str),
+    /// Two targets start at the same top-left point within one logical pixel.
+    SameOrigin(&'static str, &'static str),
     /// The control named this is this place of this many in its set
     /// ("2 of 3"), as assistive technology reads it.
     Position(&'static str, usize, usize),
@@ -217,6 +219,8 @@ impl Check {
     pub const fn visible_in(target: &'static str, viewport: &'static str) -> Check { Check::VisibleIn(target, viewport) }
     /// The target fits within the viewport to the nearest logical pixel.
     pub const fn entirely_visible_in(target: &'static str, viewport: &'static str) -> Check { Check::EntirelyVisibleIn(target, viewport) }
+    /// The target and reference share their top-left point.
+    pub const fn same_origin(target: &'static str, reference: &'static str) -> Check { Check::SameOrigin(target, reference) }
     /// The control named `name` is `place` of `of` in its set.
     pub const fn position(name: &'static str, place: usize, of: usize) -> Check { Check::Position(name, place, of) }
     /// The item named `name` is the active one (focused, or the focused
@@ -377,6 +381,15 @@ impl Check {
                 let entirely = overlap.width + 1.0 >= bounds.width && overlap.height + 1.0 >= bounds.height;
                 if visible && (!matches!(self, Check::EntirelyVisibleIn(..)) || entirely) { Ok(()) }
                 else { Err(alloc::format!("{target} has bounds {bounds:?} with visible portion {overlap:?} in {viewport}")) }
+            }
+            Check::SameOrigin(target, reference) => {
+                for selector in [target, reference] {
+                    if !harness.exists(target_of(selector)) { return Err(missing(harness, selector)); }
+                }
+                let a = harness.bounds(target_of(target));
+                let b = harness.bounds(target_of(reference));
+                if (a.x - b.x).abs() <= 1.0 && (a.y - b.y).abs() <= 1.0 { Ok(()) }
+                else { Err(alloc::format!("{target} starts at ({}, {}), and {reference} starts at ({}, {})", a.x, a.y, b.x, b.y)) }
             }
             Check::NoAria(line) => {
                 let snapshot = harness.aria_snapshot();
@@ -539,6 +552,7 @@ impl core::fmt::Display for Check {
             Check::Drawn(target, true) => write!(f, "{target} is drawn"),
             Check::VisibleIn(target, viewport) => write!(f, "{target} is visible inside {viewport}"),
             Check::EntirelyVisibleIn(target, viewport) => write!(f, "all of {target} is visible inside {viewport}"),
+            Check::SameOrigin(target, reference) => write!(f, "{target} and {reference} start at the same point"),
             Check::Drawn(target, false) => write!(f, "{target} is visually hidden"),
             Check::Position(name, place, of) => write!(f, "{name} is {place} of {of}"),
             Check::Active(name) => write!(f, "{name} is the active item"),

@@ -287,6 +287,40 @@ fn a_listbox_reorders_by_the_pointer() {
     assert!(!app.accessibility().iter().any(|n| n.role_description == "drop indicator"), "no indicator once it is over");
 }
 
+#[test]
+fn a_rtl_grid_draws_its_insertion_marker_at_the_target_edge() {
+    use craft_ui::rx::{components::GridList, drag::DragAndDrop};
+    use craft_ui::style::{Dir, LayoutDefaults, layout_defaults};
+
+    let inserted = Rc::new(RefCell::new(Vec::new()));
+    let received = inserted.clone();
+    let mut app = Harness::rx(480.0, 220.0, move |_| {
+        let source = Listbox::new().items(["Cat"]).drag_and_drop(DragAndDrop::new().draggable(|_, _| true));
+        let grid = GridList::new().items(vec!["Dog", "Kangaroo"]).grid_layout(2).rtl(true)
+            .drag_and_drop(DragAndDrop::new().on_insert(move |_, event| received.borrow_mut().push(event.target.clone())));
+        let content: rx::View<'_> = rx::column().gap_4().child(source).child(grid).into();
+        let layout = LayoutDefaults { dir: Dir::Rtl, dir_auto: false, ..layout_defaults() };
+        craft_ui::env::provide(craft_ui::env::Layout, layout, move |_| content)
+    });
+    let dog = app.bounds(Role::Row.labeled("Dog"));
+    let kangaroo = app.bounds(Role::Row.labeled("Kangaroo"));
+    assert!(kangaroo.center().0 < dog.center().0);
+    let indicator = Role::Button.labeled("Insert between Dog and Kangaroo");
+    for (drag, edge) in [
+        ("drag-hold:@Cat -> @Kangaroo @right", kangaroo.right()),
+        ("drag-hold:@Cat -> @Dog @left", dog.x),
+    ] {
+        send(&mut app, drag);
+        let marker = app.bounds(indicator);
+        assert!((marker.center().0 - edge).abs() <= 1.0, "{marker:?} at {edge}");
+        assert_eq!(marker.width, 2.0);
+        assert!(marker.height >= dog.height - 1.0);
+        send(&mut app, "release");
+        assert!(!app.exists(indicator));
+    }
+    assert_eq!(*inserted.borrow(), [DropTarget::before("Kangaroo"), DropTarget::after("Dog")]);
+}
+
 /// RA ListBox keyboard drag and drop: Enter starts (announced), the
 /// target is an indicator that takes focus, named by the options beside
 /// it; the arrows go through the targets; Enter drops (announced), focus

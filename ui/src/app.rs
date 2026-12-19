@@ -1179,13 +1179,9 @@ impl crate::input::Host for Harness {
             }
             Input::DragTo { from, to, edge, touch, hold } => {
                 let edged = |this: &Self, target: &Target<'_>, edge: crate::input::Edge| -> Result<(f32, f32), String> {
-                    let (x, y) = at(this, target)?;
+                    let point = at(this, target)?;
                     let b = Self::row_bounds(target).ok_or_else(|| Self::miss(target))?;
-                    Ok(match edge {
-                        crate::input::Edge::Center => (x, y),
-                        crate::input::Edge::Top => (x, b.y + 2.0),
-                        crate::input::Edge::Bottom => (x, b.y + b.height - 2.0),
-                    })
+                    Ok(edge.point(b, point))
                 };
                 let (x0, y0) = at(self, &from)?;
                 let (x1, y1) = edged(self, &to, edge)?;
@@ -1246,9 +1242,9 @@ impl crate::input::Host for Harness {
                 events::pointer_up(at.0, at.1, MouseButton::Left, keys);
             }
             Input::DropOn(to, edge, paths) => {
-                let (x, y) = at(self, &to)?;
+                let point = at(self, &to)?;
                 let b = Self::row_bounds(&to).ok_or_else(|| Self::miss(&to))?;
-                let y = match edge { crate::input::Edge::Center => y, crate::input::Edge::Top => b.y + 2.0, crate::input::Edge::Bottom => b.y + b.height - 2.0 };
+                let (x, y) = edge.point(b, point);
                 if !events::drop_data(x, y, events::DragData::Files(paths)) { return Err(alloc::format!("nothing at {x},{y} takes files")); }
                 settle();
             }

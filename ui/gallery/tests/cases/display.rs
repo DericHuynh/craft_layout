@@ -1469,6 +1469,173 @@ mod table {
         ]);
     }
 
+    #[test]
+    fn a_table_row_has_a_named_drag_button() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the table with a drag button in each row")
+                .check(C::aria("table \"Draggable files\""))
+                .check(C::aria("button \"Drag Games\""))
+                .check(C::aria("button \"Drag Projects\""))
+                .check(C::aria("button \"Drag Reports\"")),
+        ]);
+    }
+
+    #[test]
+    fn only_the_table_drag_handle_starts_pointer_dragging_in_handle_mode() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the draggable files"),
+            s("click:Drag by the handle", "Limit drag initiation to the grip"),
+            s("drag:text=Games -> @Projects @bottom", "Try to drag by the row header with the mouse")
+                .check(C::text("#Ids::Count", "Drag starts: 0")),
+            s("touch-hold:text=Games", "Hold a finger on the same row header"),
+            s("wait:250", "The long press cannot start a drag").check(C::text("#Ids::Count", "Drag starts: 0")),
+            s("touch-move:@Projects", "Move across the next row"),
+            s("release", "Neither row-header gesture reordered the table")
+                .check(C::text("#Ids::Inner", "Order: Games, Projects, Reports")),
+            s("drag-hold:@Drag Games -> @Projects @bottom", "Drag the named Games grip below Projects")
+                .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::DropTarget", "Games")),
+            s("release", "Drop Games below Projects")
+                .check(C::text("#Ids::Inner", "Order: Projects, Games, Reports")),
+        ]);
+    }
+
+    #[test]
+    fn clicking_a_table_drag_handle_leaves_selection_unchanged() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the draggable files"),
+            s("click:Drag by the handle", "Give drag initiation to the grip"),
+            s("click:@Drag Games", "Click the grip without moving the pointer")
+                .check(C::text("#Ids::Group", "0 selected")).check(C::text("#Ids::Control", "Selection changes: 0"))
+                .check(C::says("Games", "selection state unselected")).check(C::text("#Ids::Count", "Drag starts: 0")),
+            s("click:text=Projects", "Select Projects through its row header")
+                .check(C::aria("row \"Projects\" [selected]")).check(C::text("#Ids::Control", "Selection changes: 1")),
+            s("click:@Drag Games", "Pressing another row's grip preserves that selection")
+                .check(C::aria("row \"Projects\" [selected]")).check(C::text("#Ids::Group", "1 selected"))
+                .check(C::says("Games", "selection state unselected")).check(C::text("#Ids::Control", "Selection changes: 1")),
+        ]);
+    }
+
+    #[test]
+    fn a_table_drag_handle_can_start_and_cancel_a_keyboard_drag() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the draggable files"),
+            s("click:Drag by the handle", "Use grips for pointer drags"),
+            s("click:Before the draggable files", "Start just before the table"),
+            s("key:Tab", "Tab into Games").check(C::active("Games")),
+            s("key:Right", "Right reaches Games's grip").check(C::focused("@Drag Games")),
+            s("key:Enter", "Enter starts dragging Games")
+                .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::DropTarget", "Games"))
+                .check(C::focused("@Insert between Games and Projects")).check(C::announced("Started dragging.")),
+            s("key:Escape", "Escape cancels the drag and preserves the order")
+                .check(C::announced("Drop canceled.")).check(C::text("#Ids::Inner", "Order: Games, Projects, Reports")),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_table_row_keeps_the_insertion_positions_on_both_sides() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the draggable files"),
+            s("click:Disabled project row", "Disable Projects").check(C::aria("row \"Projects\" [disabled]")),
+            s("click:Before the draggable files", "Start just before the table"),
+            s("key:Tab", "Tab into Games"),
+            s("key:Right", "Reach Games's grip"),
+            s("key:Enter", "Start dragging before the disabled row").check(C::focused("@Insert between Games and Projects")),
+            s("key:Down", "Move after the disabled row").check(C::focused("@Insert between Projects and Reports")),
+            s("key:Down", "Continue to the end").check(C::focused("@Insert after Reports")),
+            s("key:Escape", "Cancel the drag"),
+        ]);
+    }
+
+    #[test]
+    fn disabled_table_dragging_disables_the_grips_and_the_row_sources() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the draggable files"),
+            s("click:Disable dragging", "Disable drag initiation throughout the table")
+                .check(C::aria("button \"Drag Games\" [disabled]"))
+                .check(C::aria("button \"Drag Projects\" [disabled]"))
+                .check(C::aria("button \"Drag Reports\" [disabled]")),
+            s("drag:text=Games -> @Projects @bottom", "Try to drag the row body")
+                .check(C::text("#Ids::Count", "Drag starts: 0"))
+                .check(C::text("#Ids::Inner", "Order: Games, Projects, Reports")),
+        ]);
+    }
+
+    #[test]
+    fn a_table_can_still_select_all_when_dragging_is_disabled() {
+        play(Story::Table, vec![
+            s("click:File drag handles", "Open the draggable files"),
+            s("click:Disable dragging", "Turn off dragging while keeping selection")
+                .check(C::checked("Select all rows", false)).check(C::text("#Ids::Group", "0 selected")),
+            s("click:@Select all rows", "Check the header control")
+                .check(C::checked("Select all rows", true)).check(C::text("#Ids::Group", "3 selected"))
+                .check(C::aria("row \"Games\" [selected]"))
+                .check(C::aria("row \"Projects\" [selected]"))
+                .check(C::aria("row \"Reports\" [selected]")),
+        ]);
+    }
+
+    #[test]
+    fn a_table_selects_the_item_inserted_by_a_keyboard_drop() {
+        play(Story::Table, vec![
+            s("click:Transfer files between tables", "Open the source and receiving tables")
+                .check(C::text("#Ids::Group", "0 selected")),
+            s("click:Before the draggable files", "Start just before the source"),
+            s("key:Tab", "Tab into the source table"),
+            s("key:Right", "Reach the Games grip"),
+            s("key:Enter", "Start dragging Games").check(C::focused("@Insert between Games and Studio")),
+            s("key:Tab", "Move the drag to the receiving table").check(C::focused("@Drop on")),
+            s("key:Down", "Move before its first row").check(C::focused("@Insert before Projects")),
+            s("key:Enter", "Drop Games before Projects"),
+            s("wait:240", "Wait for the app to insert and select the dropped file")
+                .check(C::text("#Ids::Inner", "Order: Games, Projects, Reports"))
+                .check(C::text("#Ids::Group", "1 selected")).check(C::aria("row \"Games\" [selected]")),
+        ]);
+    }
+
+    #[test]
+    fn dragging_below_the_last_table_row_inserts_after_it() {
+        play(Story::Table, vec![
+            s("click:Transfer files between tables", "Open the source and receiving tables"),
+            s("drag:text=Games -> @Receiving files @bottom", "Drop into the empty space below Reports"),
+            s("wait:240", "The insertion callback targets the last row")
+                .check(C::text("#Ids::DropTarget", "After Reports"))
+                .check(C::text("#Ids::Inner", "Order: Projects, Reports, Games")),
+        ]);
+    }
+
+    #[test]
+    fn a_table_exposes_accessible_drop_buttons_for_each_accepting_row() {
+        play(Story::Table, vec![
+            s("click:Transfer files between tables", "Open the source and receiving tables"),
+            s("click:Drop on a receiving row", "Let the destination rows take drops"),
+            s("click:Before the draggable files", "Start just before the source"),
+            s("key:Tab", "Tab into the source table"),
+            s("key:Right", "Reach the Games grip"),
+            s("key:Enter", "Expose all accepting rows and focus its first drop button")
+                .check(C::aria("button \"Drop on Projects\""))
+                .check(C::aria("button \"Drop on Reports\""))
+                .check(C::focused("@Drop on Projects"))
+                .check(C::drawn("@Drop on Projects", true)).check(C::drawn("@Drop on Reports", false)),
+            s("key:Enter", "Drop Games on Projects")
+                .check(C::text("#Ids::DropTarget", "On Projects")).check(C::text("#Ids::Count", "Received Games")),
+        ]);
+    }
+
+    #[test]
+    fn a_table_exposes_an_accessible_drop_button_for_its_root() {
+        play(Story::Table, vec![
+            s("click:Transfer files between tables", "Open the source and receiving tables"),
+            s("click:Drop on the receiving table", "Let the receiving table take drops on its root"),
+            s("click:Before the draggable files", "Start just before the source"),
+            s("key:Tab", "Tab into the source table"),
+            s("key:Right", "Reach the Games grip"),
+            s("key:Enter", "Focus the receiving table's drop button")
+                .check(C::aria("button \"Drop on\"")).check(C::focused("@Drop on")),
+            s("key:Enter", "Drop Games on the receiving table")
+                .check(C::text("#Ids::Count", "Received Games")).check(C::no_aria("button \"Drop on\"")),
+        ]);
+    }
+
     /// RA Table: should support select all with Mod+A; should not select
     /// all with Mod+A when selection mode is single
     #[test]

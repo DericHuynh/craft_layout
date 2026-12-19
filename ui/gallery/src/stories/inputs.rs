@@ -1393,6 +1393,41 @@ fn listbox_drop_targets<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
         .into()
 }
 
+/// Drop targets for a list or grid, with the receiving item and edge reported.
+fn positioned_drops<'b>(cx: &mut rx::Ui<'b>, columns: Option<usize>, horizontal: bool, rtl: bool, empty: bool, windowed: bool) -> rx::View<'b> {
+    use craft_ui::a11y::Orientation;
+    use craft_ui::rx::collection::{DropPosition, DropTarget, Mode};
+    let outcome = cx.input(None::<DropTarget<u16>>);
+    let source = Listbox::labeled(|_, key: &u16| animal(*key)).items([0]).mode(Mode::None)
+        .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true));
+    let drop = rx::drag::DragAndDrop::new()
+        .on_insert(move |cx, event| cx[outcome] = Some(event.target.clone()))
+        .on_item_drop(move |cx, event| cx[outcome] = Some(DropTarget::on(event.key)))
+        .on_root_drop(move |cx, _| cx[outcome] = Some(DropTarget::Root));
+    let items = 1..if empty { 1 } else if windowed { 32 } else { 5 };
+    let orientation = if horizontal { Orientation::Horizontal } else { Orientation::Vertical };
+    let target: rx::View<'b> = if let Some(columns) = columns {
+        let grid = GridList::labeled(|_, key: &u16| animal(*key)).label(L::MoreAnimals).id(Ids::Subject)
+            .items(items.collect()).grid_layout(columns).orientation(orientation).rtl(rtl)
+            .drag_and_drop(drop).mode(Mode::None).h(px(160.0));
+        if windowed { grid.virtualized(36.0).into() } else { grid.into() }
+    } else {
+        let list = Listbox::labeled(|_, key: &u16| animal(*key)).label(L::MoreAnimals).id(Ids::Subject)
+            .items(items).orientation(orientation).rtl(rtl).drag_and_drop(drop).mode(Mode::None).h(px(120.0));
+        if windowed { list.virtualized(36.0).into() } else { list.into() }
+    };
+    let sample = rx::column().gap_3().w_full().child(source).child(target)
+        .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| match cx[outcome].as_ref() {
+            Some(DropTarget::Item(key, DropPosition::Before)) => G::DroppedBefore(animal_name(*key)),
+            Some(DropTarget::Item(key, DropPosition::After)) => G::DroppedAfter(animal_name(*key)),
+            Some(DropTarget::Item(key, DropPosition::On)) => G::DragResult(animal_name(*key), animal_name(0)),
+            Some(DropTarget::Root) => G::DroppedOnCollection,
+            None => G::NoDrop,
+        })))
+        .into();
+    super::directed(rtl, sample)
+}
+
 fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
@@ -1406,6 +1441,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]), (cx[named], cx[auto_focus], cx[timing], cx[all], cx[grouped], cx[dialog], cx[links], cx[separator], cx[focus_on_select]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
         .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links, separator, focus_on_select))| {
+            if drag == 12 { return positioned_drops(cx, None, horizontal, rtl, empty, long); }
             if drag >= 3 { return listbox_drop_targets(cx, drag); }
             if focus_on_select {
                 let trigger = cx.node_ref();
@@ -1532,6 +1568,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[drag] == 12 { return String::from("Listbox::labeled(|_, key| animal(*key))\n    .on_insert(insert_between)\n    .on_item_drop(drop_on_item)\n    .on_root_drop(drop_on_list)"); }
         let mut code = String::from(if cx[all] { "let picked = cx.input(Picked::All);\nListbox::labeled" } else if cx[preselected] { "let picked = cx.input(Picked::from_iter([1, 2]));\nListbox::labeled" } else { "let picked = cx.input(Picked::none());\nListbox::labeled" });
         code += "(|_, i| animal(i))\n    .label(\"Favorite animal\")";
         code += if cx[pages] { "\n    .load(cx.async_items(|_| (), |_, from| load_page(from)))" } else if cx[grouped] { "\n    .sections(|_| vec![ListSection::titled(\"Mammals\", 0..4), ListSection::titled(\"Other animals\", [4])])" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
@@ -1569,7 +1606,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(preselected, Arg::Preselected),
         choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists, M::DropOnOptions, M::DropOnList,
             M::DropOnLoadingList, M::DropPageTargets, M::DropPageUnavailable, M::DropPageUnavailableEnds, M::DropScrollLongList,
-            M::DropAfterSelection, M::DropOnSelection]),
+            M::DropAfterSelection, M::DropOnSelection, M::DropByPosition]),
         bool_arg(refuses_drop, Arg::Disabled),
         bool_arg(pages, Arg::InPages),
         bool_arg(layout, Arg::GridLayout),
@@ -1625,11 +1662,20 @@ pub enum GridListMsg {
     #[text("Drag with the handle")] DragHandle,
     #[text("Drop on another grid's row")] DragToRow,
     #[text("Drop on another grid")] DragToGrid,
+    #[text("Customize drop indicators")] CustomIndicators,
+    #[text("Custom insertion marker")] CustomInsertionMarker,
+    #[text("Customize the drag preview")] CustomPreview,
+    #[text("Preview of {0}")] PreviewOf(String),
+    #[text("Cat picture")] CatPicture,
     #[text("Drag {0}")] DragAnimal(String),
     #[text("Drag starts: {0}")] DragStarts(u64),
+    #[text("Drag ends: {0}")] DragEnds(u64),
     #[text("Order: {0}")] DragOrder(String),
     #[text("Keep all rows selected")] PreserveSelection,
     #[text("Dropped on {0}: {1}")] DragResult(String, String),
+    #[text("Dropped before {0}")] DroppedBefore(String),
+    #[text("Dropped after {0}")] DroppedAfter(String),
+    #[text("Dropped on the collection")] DroppedOnCollection,
     #[text("Nothing dropped yet")] NoDrop,
     #[text("Reordered within a section")] ReorderedSection,
     #[text("Moved between sections")] MovedSection,
@@ -1639,6 +1685,14 @@ use GridListMsg as G;
 /// The animal of key `i`, as words in a message.
 fn animal_name(i: u16) -> String {
     match ANIMALS.get(i as usize) { Some(_) => String::from(["Cat", "Dog", "Kangaroo", "Panda", "Snake"][i as usize]), None => format!("Animal {}", i + 1) }
+}
+
+fn grid_cat_picture<'b>() -> rx::View<'b> {
+    rx::view(|cx| {
+        let image = craft_ui::image::add(2, 2, alloc::vec![97, 70, 45, 255, 178, 144, 110, 255, 178, 144, 110, 255, 97, 70, 45, 255]);
+        cx.on_cleanup(move |_| craft_ui::image::remove(image));
+        rx::div().image(image).size_6().rounded_md().aria_label(G::CatPicture)
+    })
 }
 
 fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -1657,6 +1711,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
         .child(dynamic(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release),
             (autofocus, all, required, links, dialog, tags, composites, drag, drag_disabled))| {
+            if drag == 7 { return positioned_drops(cx, Some(if layout { 2 } else { 1 }), horizontal, rtl, empty != 0, long); }
             if drag != 0 { return grid_list_drag(cx, drag, horizontal, sections, all, long, drag_disabled, actions); }
             if dialog {
                 return rx::column().child(Button::new(G::OpenDialog).on_click(move |cx| cx[opened] = true))
@@ -1700,6 +1755,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     let mut line = rx::row().flex_1().items_center().gap_2()
                         .child(rx::div().flex_1().text_no_wrap().child(rx::label(animal(i))))
                         .child(Button::new(G::About(name)).ghost().on_click(move |cx| cx[shown] = Some(i)));
+                    if i == 0 && actions { line = line.child(grid_cat_picture()); }
                     if i == 2 { line = line.child(TextInput::new(notes).placeholder(G::Notes).label(G::Notes).w(px(120.0))); }
                     line.into()
                 })
@@ -1774,6 +1830,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[drag] == 7 { return String::from("GridList::labeled(|_, key| animal(*key))\n    .drag_and_drop(targets)"); }
         let mut code = String::from("let picked = cx.input(Picked::none());\nGridList::labeled(|_, i| animal(i))\n    .label(\"Animals\")");
         code += if cx[pages] { "\n    .loading(|cx| pages.is_loading(cx))\n    .on_load_more(|cx| pages.load_more(cx))" } else if cx[sections] { "\n    .sections(|_| vec![ListSection::titled(\"Mammals\", …), ListSection::titled(\"Others\", [4])])" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] > 0 { "\n    .items([])" } else { "\n    .items(0..5)" };
         code += "\n    .selection(picked)";
@@ -1822,7 +1879,8 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(composites, Arg::Combo),
         bool_arg(drag_disabled, Arg::Disabled),
         (Arg::Drag, TabBar::new(drag).pill().wrap().id(Arg::Drag).tab(0, M::DragOff)
-            .tab(1, G::DragRow).tab(2, G::DragHandle).tab(3, G::DragToRow).tab(4, G::DragToGrid).into()),
+            .tab(1, G::DragRow).tab(2, G::DragHandle).tab(3, G::DragToRow).tab(4, G::DragToGrid)
+            .tab(5, G::CustomIndicators).tab(6, G::CustomPreview).tab(7, M::DropByPosition).into()),
         (Arg::AutoFocus, TabBar::new(autofocus).pill().wrap().id(Arg::AutoFocus)
             .tab(0, G::KeepFocus).tab(1, G::FocusGrid).tab(2, G::FocusFirstRow).tab(3, G::FocusLastRow).into()),
     ] }
@@ -1836,12 +1894,20 @@ fn grid_list_drag<'b>(cx: &mut rx::Ui<'b>, drag: u8, horizontal: bool, sections:
     let others = cx.input(alloc::vec![3u16, 4]);
     let picked = cx.input(if all { Picked::All } else { Picked::none() });
     let starts = cx.input(0u64);
+    let ends = cx.input(0u64);
     let acted = cx.input(None::<u16>);
     let dropped = cx.input(None::<(String, String)>);
     let section_changed = cx.input(None::<bool>);
-    let mut source = rx::drag::DragAndDrop::new().on_drag_start(move |cx, _| cx[starts] += 1);
-    if drag == 2 { source = source.pointer_from_handle(); }
-    if drag <= 2 {
+    let mut source = rx::drag::DragAndDrop::new()
+        .on_drag_start(move |cx, _| cx[starts] += 1).on_drag_end(move |cx, _| cx[ends] += 1);
+    if drag == 2 || drag == 6 { source = source.pointer_from_handle(); }
+    if drag == 5 { source = source.render_drop_indicator(|_, _| rx::label(G::CustomInsertionMarker).into()); }
+    if drag == 6 {
+        source = source.render_drag_preview(|_, keys| {
+            rx::label(G::PreviewOf(keys.iter().copied().map(animal_name).collect::<alloc::vec::Vec<_>>().join(", "))).into()
+        });
+    }
+    if drag <= 2 || drag >= 5 {
         source = source.on_reorder(move |cx, event| {
             cx[order] = event.apply(&cx[order]);
             if sections { cx[section_changed] = Some(false); }
@@ -1869,10 +1935,14 @@ fn grid_list_drag<'b>(cx: &mut rx::Ui<'b>, drag: u8, horizontal: bool, sections:
         .row(move |row| {
             let key = row.key;
             let mut content = rx::row().items_center().gap_1();
+            if drag == 6 {
+                content = content.flex_1().child(rx::div().flex_1().child(rx::label(animal(key))));
+            }
             if let Some(handle) = row.states().drag_handle(G::DragAnimal(animal_name(key))) {
                 content = content.child(handle);
             }
-            content.child(rx::label(animal(key))).into()
+            if key == 0 && actions { content = content.child(grid_cat_picture()); }
+            if drag == 6 { content.into() } else { content.child(rx::label(animal(key))).into() }
         }).drag_and_drop(source);
     if horizontal { list = list.orientation(craft_ui::a11y::Orientation::Horizontal); }
     if long { list = list.virtualized(36.0).h(px(140.0)); }
@@ -1895,6 +1965,7 @@ fn grid_list_drag<'b>(cx: &mut rx::Ui<'b>, drag: u8, horizontal: bool, sections:
     }
     stage
         .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| G::DragStarts(cx[starts]))))
+        .child(rx::div().id(Ids::Group).text_sm().child(rx::text(move |cx| G::DragEnds(cx[ends]))))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| G::DragOrder(cx[order].iter().copied().map(animal_name).collect::<alloc::vec::Vec<_>>().join(", ")))))
         .child(rx::div().id(Ids::DropTarget).text_sm().child(rx::text(move |cx| match &cx[dropped] {
             Some((target, items)) => G::DragResult(target.clone(), items.clone()),

@@ -166,6 +166,14 @@ pub struct DropOffer {
 
 pub(crate) type DropOperationRule<'b> = Box<dyn Fn(&Ctx<'b>, DropOffer) -> DropOperation + 'b>;
 type ItemPredicate<'b, K> = &'b dyn Fn(&Ctx<'b>, &K) -> bool;
+type IndicatorContent<'b, K> = Box<dyn for<'c> Fn(&mut Ui<'c>, &DropTarget<K>) -> crate::rx::View<'c> + 'b>;
+type PreviewContent<'b, K> = Box<dyn for<'c> Fn(&mut Ui<'c>, &[K]) -> crate::rx::View<'c> + 'b>;
+
+#[derive(Clone, PartialEq)]
+struct Preview<K> {
+    keys: Vec<K>,
+    title: String,
+}
 
 /// How a collection takes part in drag and drop: which of its items drag,
 /// what drops it takes, and what it does with them (React Aria's
@@ -177,6 +185,10 @@ pub struct DragAndDrop<'b, K: 'static> {
     pub(crate) drag_items: Option<Box<dyn Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b>>,
     pub(crate) drags: bool,
     pub(crate) pointer_from_handle: bool,
+    /// The cell role for keyboard drop indicators exposed as sibling rows.
+    pub(crate) indicator_cell: Option<Role>,
+    indicator_content: Option<IndicatorContent<'b, K>>,
+    preview_content: Option<PreviewContent<'b, K>>,
     pub(crate) operations: Operations,
     pub(crate) preferred: Option<DropOperation>,
     pub(crate) drop_operation: Option<DropOperationRule<'b>>,
@@ -207,6 +219,9 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
             drag_items: None,
             drags: false,
             pointer_from_handle: false,
+            indicator_cell: None,
+            indicator_content: None,
+            preview_content: None,
             operations: Operations::ALL,
             preferred: None,
             drop_operation: None,
@@ -229,6 +244,17 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
     pub fn draggable(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.drags = true; self.draggable = Some(Box::new(f)); self }
     /// Start pointer drags on the row's drag handle rather than across its content.
     pub fn pointer_from_handle(mut self) -> Self { self.pointer_from_handle = true; self }
+    /// Supplies the content of each drop indicator while retaining its name,
+    /// focus behavior, and keyboard controls.
+    pub fn render_drop_indicator(mut self, f: impl for<'c> Fn(&mut Ui<'c>, &DropTarget<K>) -> crate::rx::View<'c> + 'b) -> Self {
+        self.indicator_content = Some(Box::new(f));
+        self
+    }
+    /// Renders the dragged keys at the source row's offset from the pointer.
+    pub fn render_drag_preview(mut self, f: impl for<'c> Fn(&mut Ui<'c>, &[K]) -> crate::rx::View<'c> + 'b) -> Self {
+        self.preview_content = Some(Box::new(f));
+        self
+    }
     /// Builds the dragged data from the carried keys. By default each item
     /// offers its collection label as `text/plain`.
     pub fn drag_items(mut self, f: impl Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b) -> Self {
@@ -343,6 +369,13 @@ pub(crate) struct Wiring<'b, K: 'static> {
     pub role: Role,
 }
 
+fn coarse_pointer(cx: &Ctx<'_>) -> bool {
+    crate::env::get(cx, crate::env::Pref(crate::condition::Pref::CoarsePointer))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragInput { Pointer, Keyboard, Accessible }
+
 /// What a zone is told by the drag going on.
 #[derive(Clone, Debug)]
 pub(crate) enum Call {
@@ -352,6 +385,12 @@ pub(crate) enum Call {
     Leave,
     /// Drop on its target.
     Drop,
+    /// Start an assistive-technology drag on a mounted row.
+    AccessibleStart(ElementRef),
+    /// Show the eligible destinations as assistive-technology controls.
+    AccessibleExplore,
+    /// Move to the permanent control for a root drop, or to the source.
+    AccessibleFocus { source: bool },
     /// A keyboard drag comes to it. The initial target uses its collection's
     /// last focus or selection. Tab and Shift+Tab use the first or last target.
     Arrive { from: u64, forward: Option<bool> },
@@ -373,8 +412,9 @@ struct Session {
     data: Vec<DragItem>,
     /// What it may do where it drops.
     ops: Operations,
-    /// From the keyboard.
-    keyboard: bool,
+    input: DragInput,
+    /// The element a screen-reader user activates to cancel.
+    origin_element: Option<ElementRef>,
     /// The zone the pointer (or the keyboard's target) is in.
     over: Option<u64>,
     /// The modifiers held.
@@ -389,6 +429,9 @@ struct Entry {
     id: u64,
     call: HandlerId<Call>,
     root: Rc<Cell<Option<ElementRef>>>,
+    accessible_sources: Rc<RefCell<Vec<ElementRef>>>,
+    accessible_root: Rc<Cell<Option<ElementRef>>>,
+    live: Rc<Cell<Option<ElementRef>>>,
 }
 
 crate::local::window_local! {
@@ -399,6 +442,73 @@ crate::local::window_local! {
 
 /// Whether a drag is going on in the window.
 pub fn dragging() -> bool { SESSION.with(|s| s.borrow().is_some()) }
+
+pub(crate) fn accessible_dragging() -> bool {
+    SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.input == DragInput::Accessible))
+}
+
+/// The sources with an activation action and, during an accessible drag,
+/// the source, drop controls and live announcements to expose.
+pub(crate) fn accessibility_nodes() -> (Vec<crate::graph::El>, Option<Vec<crate::graph::El>>) {
+    let origin = SESSION.with(|s| s.borrow().as_ref().filter(|s| s.input == DragInput::Accessible).map(|s| (s.source, s.origin_element)));
+    ZONES.with(|zones| {
+        let zones = zones.borrow();
+        let sources = zones.iter().flat_map(|entry| entry.accessible_sources.borrow().clone()).map(|node| node.0).collect();
+        let exposed = origin.map(|(source, origin)| {
+            let announcements = zones.iter().filter(|entry| entry.id == source || entry.accessible_root.get().is_some())
+                .filter_map(|entry| entry.live.get());
+            origin.into_iter().chain(zones.iter().filter_map(|entry| entry.accessible_root.get()))
+                .chain(announcements).map(|node| node.0).collect()
+        });
+        (sources, exposed)
+    })
+}
+
+fn accessible_zone(target: ElementRef, source: bool) -> Option<u64> {
+    ZONES.with(|zones| zones.borrow().iter().find(|entry| {
+        if source { entry.accessible_sources.borrow().contains(&target) } else { entry.accessible_root.get() == Some(target) }
+    }).map(|entry| entry.id))
+}
+
+pub(crate) fn activate_accessible(target: crate::graph::El) -> bool {
+    let target = ElementRef(target);
+    if accessible_dragging() {
+        let origin = SESSION.with(|s| s.borrow().as_ref().and_then(|s| s.origin_element));
+        if origin == Some(target) {
+            finish_session(false);
+        } else if target.exposed_to_focus() && let Some(id) = accessible_zone(target, false) {
+            send(id, Call::AccessibleFocus { source: false });
+            target.focus();
+            finish_session(true);
+        }
+        return true;
+    }
+    if !dragging() && target.exposed_to_focus() && let Some(id) = accessible_zone(target, true) {
+        send(id, Call::AccessibleStart(target));
+        return true;
+    }
+    false
+}
+
+/// A virtual drag limits focus to the source and available drop controls.
+pub(crate) fn allow_accessible_focus(target: Option<crate::graph::El>) -> bool {
+    let Some((source, origin, over)) = SESSION.with(|s| {
+        s.borrow().as_ref().filter(|s| s.input == DragInput::Accessible).map(|s| (s.source, s.origin_element, s.over))
+    }) else { return true; };
+    let Some(target) = target.map(ElementRef).filter(ElementRef::exposed_to_focus) else { return false; };
+    let is_origin = Some(target) == origin;
+    let id = if is_origin { Some(source) } else { accessible_zone(target, false) };
+    let Some(id) = id else { return false; };
+    if over != Some(id) { send(id, Call::AccessibleFocus { source: is_origin }); }
+    true
+}
+
+fn finish_session(drop: bool) {
+    let Some((source, over)) = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.over))) else { return; };
+    if drop && let Some(over) = over { send(over, Call::Drop); }
+    send(source, Call::Finished);
+    send_all(Call::End);
+}
 
 fn send(id: u64, call: Call) {
     let entry = ZONES.with(|z| z.borrow().iter().find(|e| e.id == id).cloned());
@@ -472,8 +582,21 @@ fn placed_zones() -> Vec<(u64, ElementRef)> {
 /// A target can become inert or hidden without unmounting. Once layout and
 /// state settle, advance an active keyboard drag to the next exposed target.
 pub(crate) fn recover_hidden_keyboard_target() -> bool {
-    let Some((source, target)) = SESSION.with(|s| s.borrow().as_ref().filter(|s| s.keyboard)
-        .and_then(|s| s.over.map(|target| (s.source, target)))) else { return false; };
+    let Some((source, target, input, origin)) = SESSION.with(|s| s.borrow().as_ref().filter(|s| s.input != DragInput::Pointer)
+        .and_then(|s| s.over.map(|target| (s.source, target, s.input, s.origin_element)))) else { return false; };
+    if input == DragInput::Accessible {
+        let available: Vec<_> = ZONES.with(|zones| zones.borrow().iter().filter_map(|entry| Some((entry.id, entry.accessible_root.get()?))).collect());
+        let focused = if source == target { origin } else { available.iter().find(|(id, _)| *id == target).map(|&(_, el)| el) };
+        if focused.is_some_and(|el| el.exposed_to_focus()) { return false; }
+        if let Some((_, el)) = available.into_iter().find(|&(_, el)| el.exposed_to_focus()) {
+            el.focus();
+        } else if let Some(origin) = origin.filter(ElementRef::exposed_to_focus) {
+            origin.focus();
+        } else {
+            finish_session(false);
+        }
+        return true;
+    }
     let exposed = ZONES.with(|z| z.borrow().iter().find(|entry| entry.id == target).and_then(|entry| entry.root.get()))
         .is_some_and(|root| root.exposed_to_focus());
     if exposed { return false; }
@@ -543,17 +666,16 @@ impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
             .disabled(move |cx| !zone.draggable(crate::rx::outer(cx), &key))
             .child(crate::rx::icon(crate::components::IconName::GripVertical).size_4())
             .on(crate::rx::Click, move |cx, event| {
+                event.stop_propagation();
                 if crate::events::current_press().is_some() { return; }
                 let drag = drag.clone();
-                if crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &drag, true, Modifiers::default())).unwrap_or(false) {
-                    event.stop_propagation();
-                }
+                crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &drag, DragInput::Keyboard, Modifiers::default()));
             });
         let key = self.key.clone();
         handle = handle.on(crate::rx::KeyDown, move |cx, event| {
             if event.key != Key::Enter || event.repeat || event.modifiers != Modifiers::default() { return; }
             let key = key.clone();
-            if crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &key, true, Modifiers::default())).unwrap_or(false) {
+            if crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &key, DragInput::Keyboard, Modifiers::default())).unwrap_or(false) {
                 event.stop_propagation();
             }
         });
@@ -575,10 +697,16 @@ pub(crate) struct Zone<'b, K: 'static> {
     /// The keyboard drag's target is in this zone.
     keyboard: Input<'b, bool>,
     announce: Input<'b, String>,
-    preview: Input<'b, Option<String>>,
+    preview: Input<'b, Option<Preview<K>>>,
+    preview_offset: Cell<(f32, f32)>,
     point: Input<'b, (f32, f32)>,
     root: Input<'b, Option<ElementRef>>,
     root_cell: Rc<Cell<Option<ElementRef>>>,
+    accessible_sources: Rc<RefCell<Vec<ElementRef>>>,
+    accessible_root: Rc<Cell<Option<ElementRef>>>,
+    live: Rc<Cell<Option<ElementRef>>>,
+    explore: Input<'b, bool>,
+    live_node: Input<'b, Option<ElementRef>>,
     rows: RefCell<BTreeMap<K, ElementRef>>,
     this: Option<Scope<'b>>,
     press: RefCell<Option<Press<K>>>,
@@ -618,6 +746,8 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
     let members = cx.members(move |cx| cx[dragged].clone());
     let (keyboard, announce, preview, point, this, waiting) =
         (cx.input(false), cx.input(String::new()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.this(), cx.input(false));
+    let explore = cx.input(accessible_dragging());
+    let live_node = cx.node_ref();
     let zone: &'b Zone<'b, K> = cx.alloc(Zone {
         id,
         cfg,
@@ -629,9 +759,15 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
         keyboard,
         announce,
         preview,
+        preview_offset: Cell::new((0.0, 0.0)),
         point,
         root,
         root_cell: Rc::new(Cell::new(None)),
+        accessible_sources: Rc::new(RefCell::new(Vec::new())),
+        accessible_root: Rc::new(Cell::new(None)),
+        live: Rc::new(Cell::new(None)),
+        explore,
+        live_node,
         rows: RefCell::new(BTreeMap::new()),
         this,
         press: RefCell::new(None),
@@ -644,7 +780,10 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
         settled: Cell::new(None),
     });
     let call = cx.handler(move |cx, call: &Call| zone.on_call(cx, call));
-    ZONES.with(|z| z.borrow_mut().push(Entry { id, call, root: zone.root_cell.clone() }));
+    ZONES.with(|z| z.borrow_mut().push(Entry {
+        id, call, root: zone.root_cell.clone(), live: zone.live.clone(),
+        accessible_root: zone.accessible_root.clone(), accessible_sources: zone.accessible_sources.clone(),
+    }));
     let settled = cx.handler(move |cx, _: &()| if let Some(k) = zone.refocus.take() {
         let row = zone.rows.borrow().get(&k).copied();
         (zone.w.focus)(cx, &k, row);
@@ -652,6 +791,7 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
     });
     zone.settled.set(Some(settled));
     cx.effect(move |cx| cx[zone.root], move |_, r| zone.root_cell.set(r));
+    cx.effect(move |cx| cx[zone.live_node], move |_, node| zone.live.set(node));
     // Items new after a drop from elsewhere are selected and focused.
     cx.effect(move |cx| if cx[zone.waiting] { Some(zone.keys_now(cx)) } else { None }, move |cx, keys| {
         let Some(keys) = keys else { return };
@@ -665,22 +805,22 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
         }
     });
     cx.on_cleanup(move |_| {
-        let drag = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.over, s.keyboard)));
-        let order = if drag.is_some_and(|(source, target, keyboard)| source != id && target == Some(id) && keyboard) {
+        let drag = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.over, s.input)));
+        let order = if drag.is_some_and(|(source, target, input)| source != id && target == Some(id) && input == DragInput::Keyboard) {
             zones_in_order()
         } else { Vec::new() };
         ZONES.with(|z| z.borrow_mut().retain(|e| e.id != id));
-        let Some((source, target, keyboard)) = drag else { return; };
+        let Some((source, target, input)) = drag else { return; };
         if source == id {
             SESSION.with(|s| { s.borrow_mut().take(); });
             send_all(Call::End);
-        } else if target == Some(id) && keyboard {
+        } else if target == Some(id) && input == DragInput::Keyboard {
             let after = order.iter().position(|&entry| entry == id).map_or(0, |i| i + 1);
             for &candidate in order[after..].iter().chain(&order[..after]) {
                 if candidate != id && candidate != source { send(candidate, Call::Arrive { from: id, forward: Some(true) }); }
             }
             if order.contains(&source) { send(source, Call::Arrive { from: id, forward: Some(true) }); }
-        } else if target == Some(id) {
+        } else if target == Some(id) && input == DragInput::Pointer {
             SESSION.with(|s| { if let Some(s) = s.borrow_mut().as_mut() { s.over = None; } });
         }
     });
@@ -780,20 +920,41 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         }
     }
 
+    /// In a grid, an insertion moves along a line of items.
+    fn inserts_horizontally(&self) -> bool {
+        (self.w.orientation == Orientation::Horizontal) != self.w.line_len.is_some()
+    }
+
     /// The target under a window point.
     fn target_at(&self, cx: &Ctx<'b>, inc: &Incoming<K>, x: f32, y: f32) -> Option<DropTarget<K>> {
         if self.operation(cx, inc) == DropOperation::Cancel { return None; }
-        let horizontal = self.w.orientation == Orientation::Horizontal;
+        let grid = self.w.line_len.is_some();
+        let horizontal = self.inserts_horizontally();
         let rtl = horizontal && self.w.rtl.holds(cx);
-        let mut rows: Vec<(K, f32, f32)> = self.rows.borrow().iter().map(|(k, r)| {
+        let (at, across) = if horizontal { (if rtl { -x } else { x }, y) } else { (y, x) };
+        let mut rows: Vec<(K, f32, f32)> = self.rows.borrow().iter().filter_map(|(k, r)| {
             let b = r.bounds();
-            if horizontal { (k.clone(), if rtl { -(b.x + b.width) } else { b.x }, b.width) } else { (k.clone(), b.y, b.height) }
-        }).filter(|r| r.2 > 0.0).collect();
-        rows.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal));
-        let at = if horizontal { if rtl { -x } else { x } } else { y };
+            let (start, length, cross_start, cross_length) = if horizontal {
+                (if rtl { -b.right() } else { b.x }, b.width, b.y, b.height)
+            } else {
+                (b.y, b.height, b.x, b.width)
+            };
+            (length > 0.0 && (!grid || (across >= cross_start && across < cross_start + cross_length)))
+                .then(|| (k.clone(), start, length))
+        }).collect();
+        let rows = if grid {
+            // Compare only items on the line under the pointer, then use
+            // the nearer item if the pointer is between two items.
+            let distance = |row: &(K, f32, f32)| (row.1 - at).max(at - row.1 - row.2).max(0.0);
+            rows.iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))
+                .map_or(&[][..], core::slice::from_ref)
+        } else {
+            rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+            &rows[..]
+        };
         self.with_flow(cx, |flow| {
             let valid = |t: &DropTarget<K>| self.valid(cx, flow, inc, t);
-            let t = dnd::target_at(&rows, at, &valid);
+            let t = dnd::target_at(rows, at, &valid);
             if valid(&t) { return Some(t); }
             let root = DropTarget::Root;
             valid(&root).then_some(root)
@@ -823,7 +984,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     }
 
     /// Starts a drag of `key` (with the selection, when it is selected).
-    fn start(&'b self, cx: &mut Ui<'b>, key: &K, keyboard: bool, modifiers: Modifiers) -> bool {
+    fn start(&'b self, cx: &mut Ui<'b>, key: &K, input: DragInput, modifiers: Modifiers) -> bool {
         if SESSION.with(|s| s.borrow().is_some()) || !self.draggable(cx, key) { return false; }
         let selected = (self.w.selected)(cx);
         let keys: Vec<K> = if selected.contains(key) { selected.into_iter().filter(|k| self.draggable(cx, k)).collect() } else { alloc::vec![key.clone()] };
@@ -832,11 +993,21 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             || keys.iter().map(|k| DragItem::text("text/plain", (self.w.text)(cx, k))).collect(),
             |f| f(cx, &keys),
         );
-        SESSION.with(|s| *s.borrow_mut() = Some(Session { source: self.id, keys: Rc::new(keys.clone()), origin: Box::new(key.clone()), data, ops: self.cfg.operations, keyboard, over: None, modifiers, result: DropOperation::Cancel }));
+        let origin_element = self.rows.borrow().get(key).copied();
+        SESSION.with(|s| *s.borrow_mut() = Some(Session {
+            source: self.id, keys: Rc::new(keys.clone()), origin: Box::new(key.clone()), data,
+            ops: self.cfg.operations, input, origin_element, over: None, modifiers, result: DropOperation::Cancel,
+        }));
         cx[self.dragged] = keys.iter().cloned().collect();
         if cx[self.waiting] { cx[self.waiting] = false; }
         if let Some(f) = &self.cfg.on_drag_start { f(cx, &keys); }
-        if keyboard {
+        if input == DragInput::Accessible {
+            self.say(cx, if coarse_pointer(cx) { KitMessage::DragStartedTouch } else { KitMessage::DragStartedAccessible });
+            cx[self.keyboard] = true;
+            SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); });
+            send_all(Call::AccessibleExplore);
+            if let Some(origin) = origin_element { origin.focus(); }
+        } else if input == DragInput::Keyboard {
             self.say(cx, KitMessage::DragStarted);
             SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.over = Some(self.id); });
             self.arrive(cx, None);
@@ -847,7 +1018,15 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 }
             }
         } else {
-            cx[self.preview] = Some(shown);
+            let offset = match (self.cfg.preview_content.as_ref(), origin_element, self.press.borrow().as_ref()) {
+                (Some(_), Some(row), Some(press)) => {
+                    let bounds = row.bounds();
+                    (press.from.0 - bounds.x, press.from.1 - bounds.y)
+                }
+                _ => (0.0, 0.0),
+            };
+            self.preview_offset.set(offset);
+            cx[self.preview] = Some(Preview { keys, title: shown });
         }
         true
     }
@@ -961,6 +1140,22 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.result = op; });
                 if keyboard { self.say(cx, if op == DropOperation::Cancel { KitMessage::DropCanceled } else { KitMessage::DropComplete }); }
             }
+            Call::AccessibleStart(element) => {
+                let key = self.rows.borrow().iter().find(|(_, row)| *row == element).map(|(key, _)| key.clone());
+                if let Some(key) = key { self.start(cx, &key, DragInput::Accessible, Modifiers::default()); }
+            }
+            Call::AccessibleExplore => {
+                cx[self.explore] = accessible_dragging();
+            }
+            Call::AccessibleFocus { source } => {
+                if !accessible_dragging() { return; }
+                let target = if *source { None } else { Some(DropTarget::Root) };
+                if !*source && !self.can_drop_root(cx) { return; }
+                let was = SESSION.with(|s| s.borrow_mut().as_mut().and_then(|s| s.over.replace(self.id)));
+                if let Some(was) = was && self.id != was { send(was, Call::Leave); }
+                cx[self.keyboard] = true;
+                self.aim(cx, target);
+            }
             Call::Arrive { from, forward } => {
                 // Zone handlers can run after the key handler returns. Only
                 // the first candidate that accepts the drag takes it.
@@ -972,6 +1167,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             }
             Call::End => {
                 self.scroll_at.set(None);
+                if cx[self.explore] { cx[self.explore] = false; }
                 self.rest(cx, None);
                 if cx[self.target].is_some() { cx[self.target] = None; }
                 if cx[self.keyboard] { cx[self.keyboard] = false; }
@@ -984,7 +1180,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let keys: Vec<K> = session.keys.downcast_ref::<Vec<K>>().cloned().unwrap_or_default();
                 let internal = session.over == Some(self.id);
                 if let Some(f) = &self.cfg.on_drag_end { f(cx, &DragEnd { keys: keys.clone(), operation: session.result, internal }); }
-                if session.result == DropOperation::Cancel && session.keyboard {
+                if session.result == DropOperation::Cancel && session.input != DragInput::Pointer {
                     // Back where it started.
                     self.say(cx, KitMessage::DropCanceled);
                     if cx[self.root].is_some_and(|root| root.exposed_to_focus())
@@ -1048,10 +1244,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
 
     /// Ends the drag: drops where it is (`drop`), else cancels.
     fn finish(&'b self, drop: bool) {
-        let (source, over) = match SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.over))) { Some(x) => x, None => return };
-        if drop && let Some(over) = over { send(over, Call::Drop); }
-        send(source, Call::Finished);
-        send_all(Call::End);
+        finish_session(drop);
     }
 
     fn next_zone(&self, forward: bool) {
@@ -1064,6 +1257,22 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         }
     }
 
+    fn next_accessible_zone(&self, forward: bool) {
+        let order = zones_in_order();
+        let Some(i) = order.iter().position(|&id| id == self.id) else { return };
+        let n = order.len();
+        let source = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.source, s.origin_element)));
+        for step in 1..n {
+            let next = order[if forward { (i + step) % n } else { (i + n - step) % n }];
+            let target = if let Some((_, origin)) = source.filter(|&(id, _)| id == next) { origin }
+                else { ZONES.with(|zones| zones.borrow().iter().find(|entry| entry.id == next)?.accessible_root.get()) };
+            if let Some(target) = target.filter(ElementRef::exposed_to_focus) {
+                target.focus();
+                break;
+            }
+        }
+    }
+
     /// The single target's accessible control also activates a keyboard drop.
     pub(crate) fn activate_root(&'b self, cx: &Ctx<'b>) {
         if cx[self.keyboard] && cx[self.target] == Some(DropTarget::Root) { self.finish(true); }
@@ -1071,8 +1280,44 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
 
     pub(crate) fn root_targeted(&self, cx: &Ctx<'b>) -> bool { self.which.is(cx, &Some(DropTarget::Root)) }
 
+    /// Whether an indicator takes focus in this zone during a keyboard drag.
+    pub(crate) fn has_keyboard_target(&self, cx: &Ctx<'b>) -> bool { cx[self.keyboard] && cx[self.target].is_some() }
+
+    fn indicator_shown(&self, cx: &Ctx<'b>, target: &DropTarget<K>) -> bool {
+        if self.which.is(cx, &Some(target.clone())) { return true; }
+        if self.cfg.indicator_cell.is_none() || !cx[self.keyboard] { return false; }
+        let Some(inc) = self.incoming() else { return false; };
+        self.with_flow(cx, |flow| {
+            if !self.valid(cx, flow, &inc, target) { return false; }
+            match target {
+                // Neighbors share an insertion point within each section.
+                // Prefer the next row's leading edge unless the current drop
+                // target uses the previous row's trailing edge.
+                DropTarget::Item(key, DropPosition::Before) => {
+                    let before = flow.prev(key).filter(|prev| flow.same_section(prev, key) != Some(false));
+                    !before.is_some_and(|prev| self.which.is(cx, &Some(DropTarget::after(prev))))
+                }
+                DropTarget::Item(key, DropPosition::After) => {
+                    let after = flow.next(key).filter(|next| flow.same_section(key, next) != Some(false));
+                    after.is_none_or(|next| !self.valid(cx, flow, &inc, &DropTarget::before(next)))
+                }
+                _ => true,
+            }
+        })
+    }
+
+    fn can_drop_root(&self, cx: &Ctx<'b>) -> bool {
+        let Some(inc) = self.incoming() else { return false; };
+        self.operation(cx, &inc) != DropOperation::Cancel
+            && self.with_flow(cx, |flow| self.valid(cx, flow, &inc, &DropTarget::Root))
+    }
+
     pub(crate) fn root_drop_hint(&self, cx: &Ctx<'b>) -> Text {
-        if cx[self.keyboard] && self.root_targeted(cx) { Text::from(KitMessage::DropHint) } else { Text::default() }
+        if cx[self.explore] && self.can_drop_root(cx) {
+            Text::from(if coarse_pointer(cx) { KitMessage::DropTouchHint } else { KitMessage::DropClickHint })
+        }
+        else if cx[self.keyboard] && self.root_targeted(cx) { Text::from(KitMessage::DropHint) }
+        else { Text::default() }
     }
 
     /// The pointer pressed a row.
@@ -1087,7 +1332,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let ready = self.press.borrow().as_ref().is_some_and(|p| !p.started && p.number.is_some() && p.number == crate::events::current_press());
                 if ready && crate::events::keep_touch() {
                     let (k, from) = { let p = self.press.borrow(); let p = p.as_ref().expect("pressed"); (p.key.clone(), p.from) };
-                    if self.start(cx, &k, false, Modifiers::default()) {
+                    if self.start(cx, &k, DragInput::Pointer, Modifiers::default()) {
                         if let Some(p) = self.press.borrow_mut().as_mut() { p.started = true; }
                         crate::events::press_dragged();
                         self.moved(cx, from, Modifiers::default());
@@ -1103,7 +1348,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let Some((started, touch, key, from)) = state else { return };
         if !started {
             if touch || libm::hypotf(at.0 - from.0, at.1 - from.1) <= crate::events::DRAG_SLOP { return; }
-            if !self.start(cx, &key, false, modifiers) { self.press.replace(None); return; }
+            if !self.start(cx, &key, DragInput::Pointer, modifiers) { self.press.replace(None); return; }
             if let Some(p) = self.press.borrow_mut().as_mut() { p.started = true; }
         }
         crate::events::press_dragged();
@@ -1113,7 +1358,8 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// The drag's pointer is at `at`: the preview follows, and the zone
     /// under it hears.
     fn moved(&'b self, cx: &mut Ui<'b>, at: (f32, f32), modifiers: Modifiers) {
-        cx[self.point] = at;
+        let offset = self.preview_offset.get();
+        cx[self.point] = (at.0 - offset.0, at.1 - offset.1);
         let now = zone_at(at.0, at.1);
         let was = SESSION.with(|s| s.borrow_mut().as_mut().map(|s| { s.modifiers = modifiers; core::mem::replace(&mut s.over, now) })).flatten();
         if let Some(was) = was && Some(was) != now { send(was, Call::Leave); }
@@ -1131,14 +1377,23 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// A key while the collection has focus: a drag's when one goes on
     /// here, or Enter starting one. Whether it took the key.
     pub(crate) fn keys(&'b self, cx: &mut Ui<'b>, event: &KeyEvent) -> bool {
-        let session = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.keyboard, s.over)));
+        let session = SESSION.with(|s| s.borrow().as_ref().map(|s| (s.input, s.over)));
         match session {
-            Some((false, _)) if event.key == Key::Escape => {
+            Some((DragInput::Pointer, _)) if event.key == Key::Escape => {
                 // A pointer drag let go of.
                 self.finish(false);
                 true
             }
-            Some((true, _)) if cx[self.keyboard] => {
+            Some((DragInput::Accessible, _)) if cx[self.keyboard] => {
+                match event.key {
+                    Key::Escape => self.finish(false),
+                    Key::Enter | Key::Space => self.finish(cx[self.target].is_some()),
+                    Key::Tab => self.next_accessible_zone(!event.modifiers.shift),
+                    _ => return false,
+                }
+                true
+            }
+            Some((DragInput::Keyboard, _)) if cx[self.keyboard] => {
                 let Some(inc) = self.incoming() else { return false };
                 let current = cx[self.target].clone();
                 if current.is_none() && inc.internal && matches!(event.key, Key::Enter | Key::Space) {
@@ -1174,7 +1429,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 // An item with an action runs it on Enter, and drags on Alt+Enter.
                 let alt = event.modifiers.alt;
                 if (self.w.acts)(cx, &k) != alt || event.modifiers.control || event.modifiers.platform || event.modifiers.shift { return false; }
-                self.start(cx, &k, true, Modifiers::default())
+                self.start(cx, &k, DragInput::Keyboard, Modifiers::default())
             }
         }
     }
@@ -1191,8 +1446,11 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         cx.effect(move |cx| {
             if cx[self.keyboard] && self.root_targeted(cx) { cx[control] } else { None }
         }, move |_, target| if let Some(target) = target { target.focus(); });
+        cx.effect(move |cx| {
+            if cx[self.explore] && self.can_drop_root(cx) { cx[control] } else { None }
+        }, move |_, root| self.accessible_root.set(root));
         if let Some(can_drop) = &self.cfg.root_droppable {
-            cx.effect(move |cx| !can_drop(cx) && self.root_targeted(cx), move |_, disabled| if disabled { self.finish(false); });
+            cx.effect(move |cx| !can_drop(cx) && self.root_targeted(cx), move |_, disabled| if disabled && !accessible_dragging() { self.finish(false); });
         }
         self.attach(el, Some(control))
     }
@@ -1217,20 +1475,27 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         });
         let live = {
             use crate::view::arrange::{ItemBuilder, OverlayItem};
-            let mut d = div().live().w(crate::style::px(1.0)).h(crate::style::px(1.0)).overflow_hidden().pointer_events_none()
+            let mut d = div().live().node_ref(zone.live_node).w(crate::style::px(1.0)).h(crate::style::px(1.0)).overflow_hidden().pointer_events_none()
                 .child(crate::rx::text(move |cx| Text::data(cx[zone.announce].clone())));
             d.style.refine(&OverlayItem::out_of_flow().left(crate::style::px(0.0)).top(crate::style::px(0.0)).into_spec().base);
             d
         };
         let preview = crate::rx::show(move |cx| cx[zone.preview].clone()).then(move |row| {
             let item = row.item;
-            crate::rx::portal(div().place(crate::rx::At::at_point(zone.point, crate::graph::Placement::BottomStart))
-                .pointer_events_none().px_2().py_1().rounded_md().shadow_lg().text_sm()
-                .bg(crate::theme::colors().popover).text_color(crate::theme::colors().popover_foreground)
-                .child(crate::rx::text(move |cx| Text::data(cx[item].clone()))))
+            let container = div().place(crate::rx::At::at_point(zone.point, crate::graph::Placement::BottomStart)).pointer_events_none();
+            let container = match &zone.cfg.preview_content {
+                Some(render) => {
+                    let keys = row.cx[item].keys.clone();
+                    container.child(render(row.cx, &keys))
+                }
+                None => container.px_2().py_1().rounded_md().shadow_lg().text_sm()
+                    .bg(crate::theme::colors().popover).text_color(crate::theme::colors().popover_foreground)
+                    .child(crate::rx::text(move |cx| Text::data(cx[item].title.clone()))),
+            };
+            crate::rx::portal(container)
         });
         if control.is_none() {
-            el = el.child(crate::rx::show(move |cx| zone.root_targeted(cx)).then(move |row| zone.indicator(row.cx, DropTarget::Root)));
+            el = el.child(crate::rx::show(move |cx| zone.indicator_shown(cx, &DropTarget::Root)).then(move |row| zone.indicator(row.cx, DropTarget::Root)));
         }
         el.child(live).child(preview)
     }
@@ -1244,13 +1509,35 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let zone = self;
         let me = cx.node_ref();
         let keyboard = self.keyboard;
-        cx.effect(move |cx| cx[me].is_some() && crate::rx::outer(cx)[keyboard], move |cx, on| if on && let Some(el) = cx[me] { el.focus(); });
+        let which = self.which;
+        let target = Some(t.clone());
+        let active = move |cx: &Ctx<'c>| which.is(cx, &target);
+        let focused = active.clone();
+        cx.effect(move |cx| cx[me].is_some() && crate::rx::outer(cx)[keyboard] && focused(cx), move |cx, on| if on && let Some(el) = cx[me] { el.focus(); });
         let label_target = t.clone();
-        let mut d = div().role(self.w.role).focusable().tab_stop(|_| false).node_ref(me).pointer_events_none()
+        let role = self.cfg.indicator_cell.map_or(self.w.role, |_| Role::Button);
+        let button = div().role(role).focusable().tab_stop(|_| false).node_ref(me).pointer_events_none()
             .aria_label_with(move |cx| Text::data(zone.label(crate::rx::outer(cx), &label_target)))
             .aria_role_description(KitMessage::DropIndicator)
             .aria_description_with(move |cx| if crate::rx::outer(cx)[keyboard] { Text::from(KitMessage::DropHint) } else { Text::default() });
-        let horizontal = self.w.orientation == Orientation::Horizontal;
+        let button = match &self.cfg.indicator_content {
+            Some(render) => button.child(render(cx, &t)),
+            None => button,
+        };
+        let mut d = if let Some(cell_role) = self.cfg.indicator_cell {
+            let clicked = t.clone();
+            let button = button.size_full().on(crate::rx::Click, move |cx, event| {
+                if !crate::rx::outer(cx)[keyboard] || crate::events::current_press().is_some() { return; }
+                let target = clicked.clone();
+                crate::rx::enter(cx, zone.this, move |cx| {
+                    zone.aim(cx, Some(target));
+                    zone.finish(true);
+                });
+                event.stop_propagation();
+            });
+            div().role(Role::Row).pointer_events_none().child(div().role(cell_role).size_full().child(button))
+        } else { button };
+        let horizontal = self.inserts_horizontally();
         let px = crate::style::px;
         let at = match t.position() {
             None | Some(DropPosition::On) => {
@@ -1262,12 +1549,13 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let edge = if p == DropPosition::Before { -1.0 } else { 0.0 };
                 if horizontal {
                     d = d.w(px(2.0));
-                    let line = move |rtl| {
-                        let at = OverlayItem::out_of_flow().top(px(0.0)).bottom(px(0.0));
-                        if (p == DropPosition::Before) != rtl { at.left(px(-1.0)) } else { at.right(px(-1.0)) }
-                    };
+                    // The layout's own direction mirrors logical insets.
+                    let mirrored = super::components::rtl_here();
                     d = d.style_with(move |cx, mut s| {
-                        s.refine(&line(zone.w.rtl.holds(crate::rx::outer(cx))).into_spec().base);
+                        let left = (p == DropPosition::Before) != zone.w.rtl.holds(crate::rx::outer(cx));
+                        let line = OverlayItem::out_of_flow().top(px(0.0)).bottom(px(0.0));
+                        let line = if left != mirrored { line.left(px(-1.0)) } else { line.right(px(-1.0)) };
+                        s.refine(&line.into_spec().base);
                         s
                     });
                     OverlayItem::out_of_flow()
@@ -1279,7 +1567,20 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             }
         };
         d.style.refine(&at.into_spec().base);
-        d
+        if self.cfg.indicator_cell.is_some() { d.style_with(move |cx, s| if active(cx) { s } else { s.visually_hidden() }) } else { d }
+    }
+
+    /// A transparent layout wrapper puts the targets beside the data row
+    /// in the collection's accessibility tree.
+    pub(crate) fn wrap_row_indicators<'c>(&'b self, row: Element<'c>, key: K) -> Element<'c> where 'b: 'c {
+        let indicator = |position| {
+            let target = DropTarget::Item(key.clone(), position);
+            let shown = target.clone();
+            crate::rx::show(move |cx| self.indicator_shown(crate::rx::outer(cx), &shown))
+                .then(move |row| self.indicator(row.cx, target.clone()))
+        };
+        div().child(indicator(DropPosition::Before)).child(row)
+            .child(indicator(DropPosition::On)).child(indicator(DropPosition::After))
     }
 
     /// A row of item `key`, its element `me`: it drags, shows it is
@@ -1316,11 +1617,26 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let k = key.clone();
         el = el.style_with(move |cx, s| if members.is(cx, &k) { s.opacity(0.5) } else { s });
         // The indicators at it: before, on and after.
-        let which = self.which;
-        for p in [DropPosition::Before, DropPosition::On, DropPosition::After] {
-            let t = DropTarget::Item(key.clone(), p);
-            let shown = t.clone();
-            el = el.child(crate::rx::show(move |cx| which.is(cx, &Some(shown.clone()))).then(move |row| zone.indicator(row.cx, t.clone())));
+        if self.cfg.indicator_cell.is_none() {
+            let which = self.which;
+            for p in [DropPosition::Before, DropPosition::On, DropPosition::After] {
+                let t = DropTarget::Item(key.clone(), p);
+                let shown = t.clone();
+                el = el.child(crate::rx::show(move |cx| which.is(cx, &Some(shown.clone()))).then(move |row| zone.indicator(row.cx, t.clone())));
+            }
+        }
+        if self.cfg.drags {
+            let key = key.clone();
+            let registered: &'c Cell<Option<ElementRef>> = cx.alloc(Cell::new(None));
+            cx.effect(move |cx| {
+                let outer = crate::rx::outer(cx);
+                if zone.draggable(outer, &key) && !(zone.w.acts)(outer, &key) { cx[me] } else { None }
+            }, move |_, next| {
+                let mut sources = zone.accessible_sources.borrow_mut();
+                if let Some(previous) = registered.replace(next) { sources.retain(|&el| el != previous); }
+                if let Some(next) = next { sources.push(next); }
+            });
+            cx.on_cleanup(move |_| if let Some(el) = registered.take() { zone.accessible_sources.borrow_mut().retain(|&source| el != source); });
         }
         if self.cfg.drags && !self.cfg.pointer_from_handle { self.pointer_source(el, key, touch_selects) } else { el }
     }
@@ -1358,6 +1674,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// What a draggable row says after its name: how to drag it.
     pub(crate) fn hint(&self, cx: &Ctx<'b>, key: &K) -> Option<Text> {
         if !self.draggable(cx, key) { return None; }
-        Some(Text::from(if (self.w.acts)(cx, key) { KitMessage::DragHintAlt } else { KitMessage::DragHint }))
+        if (self.w.acts)(cx, key) { return Some(Text::from(KitMessage::DragHintAlt)); }
+        if cx[self.explore] && self.members.is(cx, key) {
+            return Some(Text::from(if coarse_pointer(cx) { KitMessage::DragCancelTouchHint } else { KitMessage::DragCancelHint }));
+        }
+        Some(Text::from(if coarse_pointer(cx) { KitMessage::DragTouchHint } else { KitMessage::DragHint }))
     }
 }

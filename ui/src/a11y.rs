@@ -418,6 +418,8 @@ pub struct Declared {
     pub labelled_by: Option<crate::name::NameId>,
     /// Keep the element's own name before the name of its referenced label.
     pub label_source_keeps_own: bool,
+    /// A live region interrupts instead of waiting for speech to finish.
+    pub live_assertive: bool,
     /// While it is invalid, it holds back the submit of the form it is in
     /// (native validation), which then focuses it.
     pub blocks_submit: bool,
@@ -654,6 +656,8 @@ pub struct A11yNode {
     pub also_labelled_by: Option<u64>,
     /// The element's own name when it comes before a referenced label.
     pub own_label: Option<String>,
+    /// A live region uses assertive announcements.
+    pub live_assertive: bool,
     /// The exposed node supplying this element's description (aria-describedby).
     pub described_by: Option<u64>,
     /// How an editable combobox completes text.
@@ -954,7 +958,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     out.push_str(&alloc::format!(",\"x\":{},\"y\":{},\"w\":{},\"h\":{}", b.x, b.y, b.width, b.height));
     out.push_str(&alloc::format!(",\"focusable\":{},\"focused\":{}", node.focusable, node.focused));
     if node.live {
-        out.push_str(",\"live\":\"polite\"");
+        out.push_str(if node.live_assertive { ",\"live\":\"assertive\"" } else { ",\"live\":\"polite\"" });
     }
     if node.mixed {
         out.push_str(",\"checked\":\"mixed\"");

@@ -1714,6 +1714,20 @@ pub enum KitMessage {
     #[text("Press Alt + Enter to start dragging.")] DragHintAlt,
     /// The keyboard hint on the focused drop target.
     #[text("Press Enter to drop.")] DropHint,
+    /// A gesture hint on a draggable item when the host uses touch.
+    #[text("Double tap to start dragging.")] DragTouchHint,
+    /// The action to cancel a drag started by assistive technology.
+    #[text("Dragging. Click to cancel drag.")] DragCancelHint,
+    /// The gesture to cancel a drag started by assistive technology.
+    #[text("Dragging. Double tap to cancel drag.")] DragCancelTouchHint,
+    /// The action to drop at a destination during an assistive drag.
+    #[text("Click to drop.")] DropClickHint,
+    /// The gesture to drop during an assistive drag on touch devices.
+    #[text("Double tap to drop.")] DropTouchHint,
+    /// The announcement when a drag starts through an accessibility API.
+    #[text("Started dragging. Navigate to a drop target, then click or press Enter to drop.")] DragStartedAccessible,
+    /// The announcement when an assistive drag starts on a touch device.
+    #[text("Started dragging. Navigate to a drop target, then double tap to drop.")] DragStartedTouch,
     /// A drag's preview carrying several items.
     #[text("{0} items")] DraggedItems(usize),
     /// A collection's row while its next page loads.

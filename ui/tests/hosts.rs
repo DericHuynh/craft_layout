@@ -28,6 +28,8 @@ fn every_input_reads_back_from_its_text() {
         "wait:16", "resize:800x600", "move:12,30", "move:12,30:shift", "down:12,30:left", "up:12,30:right:ctrl+cmd",
         "wheel:5,6:0,40", "touch:start:3,4:100", "touch:cancel:0,0:0", "compose:に", "commit:日本", "paste:copied text",
         "drop:10,10:/tmp/a.txt|/tmp/b.png",
+        "drag:@Source -> @Target @left", "drag-hold:@Source -> @Target @right",
+        "drop-on:/tmp/a.txt -> @Target @left", "drop-on:/tmp/a.txt -> @Target @right",
     ] {
         let input = Input::parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
         assert_eq!(input.to_string(), line);

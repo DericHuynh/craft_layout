@@ -26,12 +26,30 @@ class El {
   remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this); this.parentElement = null; }
   contains(x) { for (let e = x; e; e = e.parentElement) if (e === this) return true; return false; }
   focus() { globalThis.document.activeElement = this; for (const f of this.listeners.focus || []) f({}); }
-  fire(t) { for (const f of this.listeners[t] || []) f({ preventDefault() {}, stopPropagation() {} }); }
+  fire(t, fields = {}) { for (const f of this.listeners[t] || []) f({ ...fields, preventDefault() {}, stopPropagation() {} }); }
 }
 // DOM writes, to check that a sync that changes nothing writes nothing.
 let writes = 0;
 globalThis.document = { createElement: (t) => new El(t), activeElement: null };
 const { applyAccessibility } = await import('../web/craft-canvas.js');
+
+// Android TalkBack sends pointer events followed by an activation click with detail 1.
+if (process.argv[2] === '--touch-activate') {
+  const [path, targetId] = process.argv.slice(3);
+  const layer = new El('div');
+  const actions = [];
+  applyAccessibility(layer, JSON.parse(readFileSync(path, 'utf8')), (...args) => actions.push(args));
+  const target = layer._craft.get(Number(targetId));
+  if (target?.style.pointerEvents !== 'none') throw Error('missing pointer-transparent accessibility control');
+  const event = { pointerId: 1, width: 1, height: 1, pressure: 0, detail: 0, pointerType: 'mouse' };
+  target.fire('pointerdown', event);
+  target.fire('pointerup', event);
+  if (actions.length) throw Error('the pointer events unexpectedly activated the mirror');
+  target.fire('click', { ...event, detail: 1 });
+  if (actions.length !== 1) throw Error('the activation click did not generate exactly one action');
+  console.log(actions[0].join(' '));
+  process.exit(0);
+}
 
 // The whole tree (bounds in window coordinates) and the first update a
 // mirror gets (bounds relative to parents).

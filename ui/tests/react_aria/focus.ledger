@@ -8,7 +8,7 @@ focus/FocusScope.test.js::FocusScope > focus containment > should restore focus 
 focus/FocusScope.test.js::FocusScope > focus containment > should restore focus to the last focused element in the scope on focus out	ported	gallery/tests/cases/overlays.rs::focus_scope_containment_with_removable_content
 focus/FocusScope.test.js::FocusScope > focus containment > focus properly moves into child iframe on click	n/a	iframes; craft_ui has no nested documents
 focus/FocusScope.test.js::FocusScope > focus containment > should select all text in input when tabbing	ported	gallery/tests/cases/overlays.rs::modal_tab_skips_unavailable_controls_and_selects_the_field_it_reaches
-focus/FocusScope.test.js::FocusScope > focus restoration > should restore focus to the previously focused node on unmount	ported	tests/kit.rs::focus_moves_in_cycles_inside_and_returns_to_the_trigger
+focus/FocusScope.test.js::FocusScope > focus restoration > should restore focus to the previously focused node on unmount	ported	gallery/tests/cases/overlays.rs::focus_goes_in_and_back
 focus/FocusScope.test.js::FocusScope > focus restoration > should restore focus to the previously focused node after a child with autoFocus unmounts	ported	gallery/tests/cases/overlays.rs::closing_a_scope_restores_its_opener_after_a_child_autofocuses
 focus/FocusScope.test.js::FocusScope > focus restoration > should move focus after the previously focused node when tabbing away from a scope with autoFocus	ported	gallery/tests/cases/overlays.rs::a_scope_resumes_tabbing_from_its_opener_after_a_child_autofocuses
 focus/FocusScope.test.js::FocusScope > focus restoration > should move focus before the previously focused node when tabbing away from a scope with Shift+Tab	ported	gallery/tests/cases/overlays.rs::a_scope_resumes_tabbing_from_its_opener_after_a_child_autofocuses
@@ -31,7 +31,7 @@ focus/FocusScope.test.js::FocusScope > restore focus target > restores focus to 
 focus/FocusScope.test.js::FocusScope > restore focus target > does not move focus to the given ref when the user moved focus elsewhere	ported	gallery/tests/cases/overlays.rs::an_explicit_restore_target_is_skipped_after_focus_leaves_the_scope
 focus/FocusScope.test.js::FocusScope > restoreFocus without contain > does not restore focus from a later dialog to the panel trigger (panel restoreFocus: %s)	gap	untested: a dialog opened after a non-modal panel does not restore focus to the panel's trigger
 focus/FocusScope.test.js::FocusScope > restoreFocus without contain > tabs out of a popover to the element after its trigger (panel restoreFocus: %s)	gap	untested: Tab out of a popover goes to the element after its trigger
-focus/FocusScope.test.js::FocusScope > auto focus > should auto focus the first tabbable element in the scope on mount	ported	tests/kit.rs::focus_moves_in_cycles_inside_and_returns_to_the_trigger
+focus/FocusScope.test.js::FocusScope > auto focus > should auto focus the first tabbable element in the scope on mount	ported	gallery/tests/cases/overlays.rs::tab_leaves_a_restoring_scope_after_its_opener
 focus/FocusScope.test.js::FocusScope > auto focus > should do nothing if something is already focused in the scope	ported	gallery/tests/cases/overlays.rs::a_scope_with_entry_focus_preserves_an_autofocused_child
 focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward	ported	gallery/tests/cases/layout.rs::on_past_what_takes_no_focus
 focus/FocusScope.test.js::FocusScope > focus manager > should move focus forward and wrap around	ported	gallery/tests/cases/layout.rs::round

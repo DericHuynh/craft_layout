@@ -1070,6 +1070,149 @@ mod drop_zone {
     }
 
     #[test]
+    fn assistive_drag_follows_focus_and_drops_by_activation() {
+        play(Story::DropZone, vec![
+            s("click:Two available destinations", "Expose two named destinations"),
+            s("a11y-activate:@Drag this note", "Start by assistive activation and keep focus on the source")
+                .check(C::focused("@Drag this note")).check(C::described("Drag this note", "Dragging. Click to cancel drag."))
+                .check(C::announced("Navigate to a drop target, then click or press Enter to drop.")),
+            s("a11y-focus:@Drop notes here", "Focus the first destination through the accessibility API")
+                .check(C::focused("@Drop notes here")).check(C::outline("#Ids::DropTarget", true)),
+            s("a11y-focus:@Backup target", "Focus the second destination")
+                .check(C::focused("@Backup target")).check(C::outline("#Ids::DropTarget", false))
+                .check(C::described("Backup target", "Click to drop.")),
+            s("a11y-activate:@Backup target", "Activate the focused destination to complete the drag")
+                .check(C::focused("@Backup target")).check(C::text("#Ids::Value", "Drag this note"))
+                .check(C::announced("Drop complete.")).check(C::never_says("Backup target", "described")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_exposes_its_source_and_destinations() {
+        play(Story::DropZone, vec![
+            s("click:Two available destinations", "Mount an unrelated control and two destinations")
+                .check(C::aria("button \"Other control\"")),
+            s("a11y-activate:@Drag this note", "Only the drag's controls remain exposed")
+                .check(C::aria("option \"Drag this note\"")).check(C::aria("button \"Drop notes here\""))
+                .check(C::aria("button \"Backup target\"")).check(C::no_aria("button \"Other control\""))
+                .check(C::no_aria("button \"Use sample\"")),
+            s("a11y-activate:@Drag this note", "Activate the source to cancel and expose the normal controls")
+                .check(C::focused("@Drag this note")).check(C::aria("button \"Other control\""))
+                .check(C::text("#Ids::Inner", "Canceled")).check(C::announced("Drop canceled.")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_keeps_focus_when_an_unrelated_control_requests_it() {
+        play(Story::DropZone, vec![
+            s("a11y-activate:@Drag this note", "Start an assistive drag").check(C::focused("@Drag this note")),
+            s("a11y-focus:#Ids::Control", "An unrelated control tries to take focus before there is a destination")
+                .check(C::focused("@Drag this note")),
+            s("a11y-focus:@Drop notes here", "Focus a valid target").check(C::focused("@Drop notes here")),
+            s("a11y-focus:#Ids::Control", "Keep focus on the current destination")
+                .check(C::focused("@Drop notes here")),
+            s("key:Escape", "Cancel and restore source focus").check(C::focused("@Drag this note")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_keeps_focus_when_every_control_is_blurred() {
+        play(Story::DropZone, vec![
+            s("a11y-activate:@Drag this note", "The source remains focused at the start")
+                .check(C::focused("@Drag this note")),
+            s("blur", "Blurring leaves focus on the source").check(C::focused("@Drag this note")),
+            s("a11y-focus:@Drop notes here", "Focus the valid destination").check(C::focused("@Drop notes here")),
+            s("blur", "Blurring leaves focus on the valid destination").check(C::focused("@Drop notes here")),
+            s("key:Escape", "Cancel").check(C::announced("Drop canceled.")),
+        ]);
+    }
+
+    #[test]
+    fn physical_clicks_do_not_start_or_complete_an_assistive_drag() {
+        play(Story::DropZone, vec![
+            s("click:@Drag this note", "A physical click only focuses the draggable item")
+                .check(C::focused("@Drag this note")).check(C::text("#Ids::Group", "0")),
+            s("a11y-activate:@Drag this note", "Assistive activation begins the drag")
+                .check(C::text("#Ids::Group", "1")),
+            s("a11y-focus:@Drop notes here", "Focus the destination").check(C::focused("@Drop notes here")),
+            s("click:#Ids::DropTarget", "A physical click leaves the drop pending")
+                .check(C::focused("@Drop notes here")).check(C::text("#Ids::Value", "Nothing dropped")),
+            s("click:#Ids::Control", "A physical click elsewhere also leaves it pending")
+                .check(C::focused("@Drop notes here")).check(C::text("#Ids::Value", "Nothing dropped")),
+            s("a11y-activate:@Drop notes here", "Assistive activation completes the drag")
+                .check(C::text("#Ids::Value", "Drag this note")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_exposes_a_destination_mounted_during_the_drag() {
+        play(Story::DropZone, vec![
+            s("click:Add a destination during the drag", "Start with only one destination")
+                .check(C::no_aria("button \"Backup target\"")),
+            s("a11y-activate:@Drag this note", "The source schedules another destination while dragging"),
+            s("wait:1700", "The newly mounted destination becomes available")
+                .check(C::aria("button \"Backup target\"")).check(C::described("Backup target", "Click to drop.")),
+            s("a11y-focus:@Backup target", "Focus the new destination")
+                .check(C::focused("@Backup target")),
+            s("a11y-activate:@Backup target", "Drop on it").check(C::text("#Ids::Value", "Drag this note")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_hides_unrelated_controls_mounted_during_the_drag() {
+        play(Story::DropZone, vec![
+            s("click:Add an unrelated control during the drag", "Start without the unrelated control"),
+            s("a11y-activate:@Drag this note", "Schedule a new unrelated control while dragging"),
+            s("wait:1700", "It renders but stays out of the accessibility tree")
+                .check(C::shows("New unrelated control")).check(C::no_aria("button \"New unrelated control\"")),
+            s("a11y-activate:@Drag this note", "Cancel and expose the new control")
+                .check(C::aria("button \"New unrelated control\"")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_recovers_focus_when_its_destination_unmounts() {
+        play(Story::DropZone, vec![
+            s("click:#Arg::Removable", "Configure the first destination to disappear"),
+            s("a11y-activate:@Drag this note", "Start an assistive drag"),
+            s("a11y-focus:@Drop notes here", "Focus that destination before the scheduled removal")
+                .check(C::focused("@Drop notes here")),
+            s("wait:1700", "Focus advances to the remaining destination")
+                .check(C::no_aria("button \"Drop notes here\"")).check(C::focused("@Backup target")),
+            s("a11y-activate:@Backup target", "Drop there").check(C::text("#Ids::Value", "Drag this note")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_recovers_focus_when_its_destination_is_hidden() {
+        play(Story::DropZone, vec![
+            s("click:Hide the backup after starting", "Keep the backup mounted when its accessibility exposure changes"),
+            s("a11y-activate:@Drag this note", "Start an assistive drag"),
+            s("a11y-focus:@Backup target", "Focus the backup before it becomes hidden")
+                .check(C::focused("@Backup target")),
+            s("wait:1700", "The backup is inaccessible, and focus advances to the other destination")
+                .check(C::no_aria("button \"Backup target\"")).check(C::focused("@Drop notes here")),
+            s("a11y-activate:@Drop notes here", "Complete the drag on the exposed destination")
+                .check(C::text("#Ids::Value", "Drag this note")),
+        ]);
+    }
+
+    #[test]
+    fn assistive_drag_announces_touch_specific_instructions() {
+        play(Story::DropZone, vec![
+            s("click:Use touch instructions", "Simulate a host whose main pointing device uses touch"),
+            s("a11y-focus:@Drag this note", "Focus the source through assistive technology")
+                .check(C::described("Drag this note", "Double tap to start dragging.")),
+            s("a11y-activate:@Drag this note", "Start with the screen reader’s touch activation")
+                .check(C::described("Drag this note", "Dragging. Double tap to cancel drag."))
+                .check(C::described("Drop notes here", "Double tap to drop."))
+                .check(C::announced("Navigate to a drop target, then double tap to drop.")),
+            s("a11y-activate:@Drop notes here", "Activate the destination")
+                .check(C::text("#Ids::Value", "Drag this note")),
+        ]);
+    }
+
+    #[test]
     fn keyboard_drops_preserve_custom_formats_and_item_boundaries() {
         let mut steps = Vec::new();
         for (configure, expected) in [

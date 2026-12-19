@@ -515,6 +515,15 @@ pub(super) const DROP_ZONE: Spec = Spec {
     parts: drop_zone,
 };
 
+#[messages]
+pub enum DropZoneMsg {
+    #[text("Two available destinations")] BothTargets,
+    #[text("Add a destination during the drag")] AddTarget,
+    #[text("Add an unrelated control during the drag")] AddOther,
+    #[text("New unrelated control")] NewOther,
+    #[text("Use touch instructions")] TouchInstructions,
+}
+
 fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::{DropOperation, Mode, Operations};
     let (disabled, named) = (cx.input(false), cx.input(false));
@@ -544,7 +553,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     });
     let canvas = rx::column().items_start().gap_3()
         .child(nested)
-        .child(rx::show(move |cx| cx[visibility] < 4).then(move |_| rx::column().items_start().gap_3()
+        .child(rx::show(move |cx| !matches!(cx[visibility], 4 | 5)).then(move |_| rx::column().items_start().gap_3()
         .child(rx::div().inert(move |cx| cx[visibility] == 3 && cx[hidden])
             .child(dynamic(move |cx| (cx[copy_only], cx[formats]), move |_, (copy, format)| {
             let mut drag = rx::drag::DragAndDrop::new().draggable(move |cx, _| cx[drag_enabled])
@@ -556,9 +565,10 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     }
                     if cx[visibility] == 3 {
                         cx[hidden] = true;
-                    } else if cx[visibility] == 2 {
+                    } else if matches!(cx[visibility], 2 | 7 | 8) {
+                        let sample = cx[visibility];
                         cx.task(craft_ui::tasks::sleep(1400.0), move |cx, ()| {
-                            if cx[visibility] == 2 { cx[hidden] = true; }
+                            if cx[visibility] == sample { cx[hidden] = true; }
                         });
                     }
                 })
@@ -602,12 +612,19 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             zone.into()
         }))))
         .child(rx::div().inert(move |cx| cx[visibility] == 2 && cx[hidden]).child(
-            rx::show(move |cx| cx[remove_target] || cx[visibility] != 0).then(move |_| DropZone::new(M::DropBackupTarget)
+            rx::show(move |cx| cx[remove_target] || match cx[visibility] {
+                0 => false,
+                7 => cx[hidden],
+                _ => true,
+            }).then(move |_| DropZone::new(M::DropBackupTarget)
                 .on_drop(move |cx, drop| {
                     cx[received] = Some(drop.items.texts.join(", "));
                     cx[operation] = Some(drop.operation);
                 }).into())))
-        .child(Button::new(M::ClipboardOther).outline()).into()))
+        .child(Button::new(M::ClipboardOther).outline().id(Ids::Control))
+        .child(rx::show(move |cx| cx[visibility] == 8 && cx[hidden])
+            .then(move |_| Button::new(DropZoneMsg::NewOther).id(Ids::Beside).into()))
+        .into()))
         .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].as_ref().map(|value| rx::Text::data(value.clone())).unwrap_or_else(|| M::DropNothing.into()))))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| match cx[operation] {
             Some(DropOperation::Copy) => M::DropCopied,
@@ -622,8 +639,9 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             Some(DropOperation::Cancel) => M::DropCanceled,
             _ => M::DropNothing,
         })))
-        .child(rx::div().id(Ids::Group).child(rx::text(move |cx| rx::Text::data(format!("{}", cx[starts])))))
-        .into();
+        .child(rx::div().id(Ids::Group).child(rx::text(move |cx| rx::Text::data(format!("{}", cx[starts])))));
+    let canvas = rx::View::from(canvas).provide_rule(craft_ui::env::Pref(craft_ui::condition::Pref::CoarsePointer),
+        move |cx| cx[visibility] == 9 || craft_ui::env::get(cx, craft_ui::env::Pref(craft_ui::condition::Pref::CoarsePointer)));
     let code = cx.derive(move |cx| {
         let named = if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" };
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
@@ -634,7 +652,10 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[M::DropDefaultOperation, M::DropCopyOperation, M::DropMoveOperation, M::DropRefuseOperation, M::DropCopyOnlyOffer]),
         choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]),
         bool_arg(remove_target, Arg::Removable),
-        choice(visibility, Arg::DropVisibility, &[M::DropShowAll, M::DropFirstHidden, M::DropHideBackup, M::DropHideSource, M::DropNestedTargets, M::DropContainingTarget]),
+        (Arg::DropVisibility, TabBar::new(visibility).pill().wrap().id(Arg::DropVisibility)
+            .tab(0, M::DropShowAll).tab(1, M::DropFirstHidden).tab(2, M::DropHideBackup).tab(3, M::DropHideSource)
+            .tab(4, M::DropNestedTargets).tab(5, M::DropContainingTarget).tab(6, DropZoneMsg::BothTargets)
+            .tab(7, DropZoneMsg::AddTarget).tab(8, DropZoneMsg::AddOther).tab(9, DropZoneMsg::TouchInstructions).into()),
     ] }
 }
 

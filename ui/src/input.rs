@@ -216,6 +216,22 @@ pub enum Edge {
     Top,
     /// Just inside its bottom edge.
     Bottom,
+    /// Just inside its left edge.
+    Left,
+    /// Just inside its right edge.
+    Right,
+}
+
+impl Edge {
+    pub(crate) fn point(self, b: crate::paint::Bounds, (x, y): (f32, f32)) -> (f32, f32) {
+        match self {
+            Edge::Center => (x, y),
+            Edge::Top => (x, b.y + 2.0),
+            Edge::Bottom => (x, b.bottom() - 2.0),
+            Edge::Left => (b.x + 2.0, y),
+            Edge::Right => (b.right() - 2.0, y),
+        }
+    }
 }
 
 /// A target with an edge after it: `TARGET @top`.
@@ -223,6 +239,8 @@ fn edged(text: &str) -> (Target<'_>, Edge) {
     let text = text.trim();
     if let Some(t) = text.strip_suffix(" @top") { return (target(t.trim()), Edge::Top); }
     if let Some(t) = text.strip_suffix(" @bottom") { return (target(t.trim()), Edge::Bottom); }
+    if let Some(t) = text.strip_suffix(" @left") { return (target(t.trim()), Edge::Left); }
+    if let Some(t) = text.strip_suffix(" @right") { return (target(t.trim()), Edge::Right); }
     (target(text), Edge::Center)
 }
 
@@ -409,12 +427,12 @@ impl<'a> Input<'a> {
                 Input::ReplaceText { start, end, selection, text: Cow::Borrowed(parts.next().ok_or(usage)?) }
             }
             "drag" | "drag-hold" | "long-press-drag" => {
-                let (from, to) = rest.split_once(" -> ").ok_or("drag:FROM -> TO[ @top|@bottom]")?;
+                let (from, to) = rest.split_once(" -> ").ok_or("drag:FROM -> TO[ @top|@bottom|@left|@right]")?;
                 let (to, edge) = edged(to);
                 Input::DragTo { from: target(from.trim()), to, edge, touch: verb == "long-press-drag", hold: verb == "drag-hold" }
             }
             "drop-on" => {
-                let (paths, to) = rest.split_once(" -> ").ok_or("drop-on:PATH|PATH -> TARGET[ @top|@bottom]")?;
+                let (paths, to) = rest.split_once(" -> ").ok_or("drop-on:PATH|PATH -> TARGET[ @top|@bottom|@left|@right]")?;
                 let (to, edge) = edged(to);
                 Input::DropOn(to, edge, paths.split('|').filter(|p| !p.is_empty()).map(String::from).collect())
             }
@@ -627,7 +645,13 @@ impl fmt::Display for Input<'_> {
 
 /// An edge's suffix in the text form.
 fn edge_name(f: &mut fmt::Formatter<'_>, edge: Edge) -> fmt::Result {
-    match edge { Edge::Center => Ok(()), Edge::Top => f.write_str(" @top"), Edge::Bottom => f.write_str(" @bottom") }
+    f.write_str(match edge {
+        Edge::Center => "",
+        Edge::Top => " @top",
+        Edge::Bottom => " @bottom",
+        Edge::Left => " @left",
+        Edge::Right => " @right",
+    })
 }
 
 /// A key's name in the text form.

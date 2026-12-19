@@ -89,20 +89,20 @@ rac/Table.test.js::Table > should support nested collections with colliding keys
 rac/Table.test.js::Table > colSpan > should render table with colSpans	ported	gallery/tests/cases/display.rs::merged_table_cells_expose_their_spans_and_logical_indices
 rac/Table.test.js::Table > colSpan > should focus to the same colIndex when moving focus up or down	ported	gallery/tests/cases/display.rs::table_navigation_keeps_the_logical_column_through_spanning_cells
 rac/Table.test.js::Table > colSpan > should throw error if number of cells do not match column count	n/a	React error on mismatched cells
-rac/Table.test.js::Table > drag and drop > should support drag button slot	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should support drag button slot	ported	gallery/tests/cases/display.rs::a_table_row_has_a_named_drag_button
 rac/Table.test.js::Table > drag and drop > pointerDragSource > should allow dragging from anywhere on the row by default	ported	gallery/tests/cases/display.rs::rows_reorder_by_drag
-rac/Table.test.js::Table > drag and drop > pointerDragSource > should only allow pointer dragging from the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > pointerDragSource > should not select the row when clicking the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > pointerDragSource > should support keyboard dragging via the drag button when set to "handle"	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should only allow pointer dragging from the drag button when set to "handle"	ported	gallery/tests/cases/display.rs::only_the_table_drag_handle_starts_pointer_dragging_in_handle_mode
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should not select the row when clicking the drag button when set to "handle"	ported	gallery/tests/cases/display.rs::clicking_a_table_drag_handle_leaves_selection_unchanged
+rac/Table.test.js::Table > drag and drop > pointerDragSource > should support keyboard dragging via the drag button when set to "handle"	ported	gallery/tests/cases/display.rs::a_table_drag_handle_can_start_and_cancel_a_keyboard_drag
 rac/Table.test.js::Table > drag and drop > should render drop indicators	ported	gallery/tests/cases/display.rs::rows_reorder_by_drag
-rac/Table.test.js::Table > drag and drop > should not skip drop positions before/after a disabled item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > should support dropping on rows	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > should support dropping on the root	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > should support disabled drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > should allow selection even when drag and drop is disabled	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/display.rs::a_disabled_table_row_keeps_the_insertion_positions_on_both_sides
+rac/Table.test.js::Table > drag and drop > should support dropping on rows	ported	gallery/tests/cases/display.rs::a_table_exposes_accessible_drop_buttons_for_each_accepting_row
+rac/Table.test.js::Table > drag and drop > should support dropping on the root	ported	gallery/tests/cases/display.rs::a_table_exposes_an_accessible_drop_button_for_its_root
+rac/Table.test.js::Table > drag and drop > should support disabled drag and drop	ported	gallery/tests/cases/display.rs::disabled_table_dragging_disables_the_grips_and_the_row_sources
+rac/Table.test.js::Table > drag and drop > should allow selection even when drag and drop is disabled	ported	gallery/tests/cases/display.rs::a_table_can_still_select_all_when_dragging_is_disabled
 rac/Table.test.js::Table > drag and drop > support drop target keyboard navigation	ported	gallery/tests/cases/display.rs::rows_reorder_by_drag
-rac/Table.test.js::Table > drag and drop > should select dropped item	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
-rac/Table.test.js::Table > drag and drop > should target the last row when dragging past the end of the table	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
+rac/Table.test.js::Table > drag and drop > should select dropped item	ported	gallery/tests/cases/display.rs::a_table_selects_the_item_inserted_by_a_keyboard_drop
+rac/Table.test.js::Table > drag and drop > should target the last row when dragging past the end of the table	ported	gallery/tests/cases/display.rs::dragging_below_the_last_table_row_inserts_after_it
 rac/Table.test.js::Table > column resizing > Column resizer accepts data attributes	n/a	data attributes and styles
 rac/Table.test.js::Table > should support overriding table style	n/a	data attributes and styles
 rac/Table.test.js::Table > links > %s [each] > should support links with selectionMode="none"	ported	gallery/tests/cases/display.rs::table_row_links_navigate_without_selection

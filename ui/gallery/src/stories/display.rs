@@ -406,6 +406,8 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 10 => return table_dialog_sample(cx),
                 11 => return table_tags_sample(cx),
                 12 => return table_links_sample(cx),
+                13 => return table_drag_handle_sample(cx),
+                14 => return table_transfer_sample(cx),
                 _ => return table_keyboard_sample(cx, sample, cells, empty.within()),
             }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
@@ -455,6 +457,8 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             10 => return String::from("Table::new(files)\n    .column(file_column)\n    .column(|c| c.view(\"Actions\", |cx, _| open_permission_dialogs(cx)))"),
             11 => return String::from("Table::new(files).selection(chosen).tab_keys()\n    .column(file_column)\n    .column(|c| c.view(\"Tags\", |_, _| TagGroup::new(tags).label(\"Games tags\").into()))"),
             12 => return String::from("Table::new(files).row_href(file_url)\n    .column(file_column)"),
+            13 => return String::from("Table::new(files)\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| {\n        row.drag_handle(\"Drag file\").into()\n    }))\n    .column(file_column)\n    .drag_and_drop(drag.pointer_from_handle())"),
+            14 => return String::from("Table::new(destination).selection(selected).on_insert(insert_files)"),
             _ => {}
         }
         if cx[sample] == 7 {
@@ -495,7 +499,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(3, TableSample::RemoveRow).tab(4, TableSample::RequiredSelection)
             .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged)
             .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
-            .tab(12, TableSample::Links).into()),
+            .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
@@ -551,6 +555,29 @@ enum TableSample {
     #[text("Replace one linked row")] ReplaceOneLink,
     #[text("Replace multiple linked rows")] ReplaceMultipleLinks,
     #[text("Before the linked files")] BeforeLinks,
+    #[text("File drag handles")] DragHandles,
+    #[text("Draggable files")] DraggableFiles,
+    #[text("Drag")] DragColumn,
+    #[text("Drag by the whole row")] DragWholeRow,
+    #[text("Drag by the handle")] DragByHandle,
+    #[text("Disabled project row")] DisabledProjectRow,
+    #[text("Disable dragging")] DisableDragging,
+    #[text("Before the draggable files")] BeforeDraggableFiles,
+    #[text("Drag {0}")] DragFile(String),
+    #[text("Drag starts: {0}")] DragStarts(usize),
+    #[text("Selection changes: {0}")] SelectionChanges(usize),
+    #[text("Order: {0}")] DragOrder(String),
+    #[text("Transfer files between tables")] TransferFiles,
+    #[text("Receiving files")] ReceivingFiles,
+    #[text("Insert between receiving rows")] InsertBetweenReceivingRows,
+    #[text("Drop on a receiving row")] DropOnReceivingRow,
+    #[text("Drop on the receiving table")] DropOnReceivingTable,
+    #[text("Before {0}")] InsertBefore(String),
+    #[text("After {0}")] InsertAfter(String),
+    #[text("On {0}")] DropOnFile(String),
+    #[text("At the end of the table")] InsertAtEnd,
+    #[text("Received {0}")] ReceivedFile(String),
+    #[text("No insertions yet")] NoInsertions,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -659,6 +686,142 @@ fn table_links_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             };
             rx::div().h(px(160.0)).w_full().child(links).into()
         })).into()
+}
+
+fn table_drag_handle_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    const FILES: [&str; 3] = ["Games", "Projects", "Reports"];
+    let files = cx.keyed::<usize, &'static str>();
+    for (key, name) in FILES.into_iter().enumerate() { cx.insert(files, key, name); }
+    let order = cx.input(alloc::vec![0, 1, 2]);
+    let ordered = cx.sort_by(files, move |cx, name| cx[order].iter().position(|&key| FILES[key] == *name));
+    let handle = cx.input(0u8);
+    let chosen = cx.input(alloc::vec::Vec::<usize>::new());
+    let selection_changes = cx.input(0usize);
+    let starts = cx.input(0usize);
+    let last_drag = cx.input(None::<usize>);
+    rx::column().items_start().gap_2().w_full()
+        .child(TabBar::new(handle).pill().wrap().w_full().tab(0, TableSample::DragWholeRow).tab(1, TableSample::DragByHandle)
+            .tab(2, TableSample::DisabledProjectRow).tab(3, TableSample::DisableDragging))
+        .child(Button::new(TableSample::BeforeDraggableFiles))
+        .child(dynamic(move |cx| cx[handle], move |_, by_handle| {
+            let mut drag = rx::drag::DragAndDrop::new().on_reorder(move |cx, event| cx[order] = event.apply(&cx[order]))
+                .on_drag_start(move |cx, keys| { cx[starts] += 1; cx[last_drag] = keys.first().copied(); });
+            if by_handle == 1 || by_handle == 2 { drag = drag.pointer_from_handle(); }
+            if by_handle == 3 { drag = drag.draggable(|_, _| false); }
+            let selection = Binding::split(move |cx| cx[chosen].clone(), move |cx, next| {
+                cx[chosen] = next;
+                cx[selection_changes] += 1;
+            });
+            let mut table = Table::new(ordered).label(TableSample::DraggableFiles)
+                .row_label(|_, name| Text::untranslated(*name))
+                .column(|c| c.view_with_row(TableSample::DragColumn, |_, _, row| {
+                    row.drag_handle(TableSample::DragFile(String::from(FILES[*row.key()]))).into()
+                }).width(px(56.0)))
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0))
+                .drag_and_drop(drag);
+            table = if by_handle == 3 { table.checked(chosen) } else { table.selection(selection) };
+            if by_handle == 2 { table = table.disabled(|_, key| *key == 1); }
+            rx::div().h(px(180.0)).w_full().child(table).into()
+        }))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::DragStarts(cx[starts]))))
+        .child(rx::div().id(Ids::Control).child(rx::text(move |cx| TableSample::SelectionChanges(cx[selection_changes]))))
+        .child(rx::div().id(Ids::Group).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len()))))
+        .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| Text::data(cx[last_drag].map_or("", |key| FILES[key])))))
+        .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| {
+            TableSample::DragOrder(cx[order].iter().map(|&key| FILES[key]).collect::<alloc::vec::Vec<_>>().join(", "))
+        }))).into()
+}
+
+fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use rx::collection::dnd::{self, DropOperation, DropPosition, DropTarget};
+    const FILES: [&str; 4] = ["Games", "Projects", "Reports", "Studio"];
+    let source = cx.keyed::<usize, &'static str>();
+    let destination = cx.keyed::<usize, &'static str>();
+    for (key, name) in FILES.into_iter().enumerate() {
+        cx.insert(if key == 0 || key == 3 { source } else { destination }, key, name);
+    }
+    let source_order = cx.input(alloc::vec![0, 3]);
+    let destination_order = cx.input(alloc::vec![1, 2]);
+    let source_rows = cx.sort_by(source, move |cx, name| cx[source_order].iter().position(|&key| FILES[key] == *name));
+    let destination_rows = cx.sort_by(destination, move |cx, name| cx[destination_order].iter().position(|&key| FILES[key] == *name));
+    let placement = cx.input(0u8);
+    let picked = cx.input(alloc::vec::Vec::<usize>::new());
+    let last_drop = cx.input(None::<DropTarget<usize>>);
+    let received = cx.input(None::<usize>);
+    let this = cx.this();
+    let insert = move |cx: &mut rx::Ui<'b>, keys: alloc::vec::Vec<usize>, target: DropTarget<usize>| {
+        let mut order = cx[destination_order].clone();
+        for key in &keys {
+            if order.contains(key) { continue; }
+            cx.insert(destination, *key, FILES[*key]);
+            order.push(*key);
+        }
+        cx[destination_order] = dnd::reorder(&order, &keys, &target);
+        cx[last_drop] = Some(target);
+    };
+    rx::column().w_full().items_start().gap_2()
+        .child(TabBar::new(placement).pill().wrap().w_full().tab(0, TableSample::InsertBetweenReceivingRows)
+            .tab(1, TableSample::DropOnReceivingRow).tab(2, TableSample::DropOnReceivingTable))
+        .child(Button::new(TableSample::BeforeDraggableFiles))
+        .child(dynamic(move |cx| cx[placement], move |_, placement| {
+            let from = rx::drag::DragAndDrop::new().on_drag_end(move |cx, event| {
+                if event.operation == DropOperation::Move && !event.internal {
+                    rx::enter(cx, this, |cx| {
+                        for key in &event.keys { cx.remove(source, key); }
+                        cx[source_order].retain(|key| !event.keys.contains(key));
+                    });
+                }
+            });
+            let from = if placement == 0 { from.on_reorder(move |cx, event| cx[source_order] = event.apply(&cx[source_order])) }
+                else { from.draggable(|_, _| true) };
+            let table = Table::new(source_rows).label(TableSample::DraggableFiles).actions_only()
+                .row_label(|_, name| Text::untranslated(*name))
+                .column(|c| c.view_with_row(TableSample::DragColumn, |_, _, row| {
+                    row.drag_handle(TableSample::DragFile(String::from(FILES[*row.key()]))).into()
+                }).width(px(56.0)))
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0))
+                .drag_and_drop(from);
+            let onto = rx::drag::DragAndDrop::new();
+            let onto = match placement {
+                0 => onto.on_root_drop(move |cx, event| {
+                    rx::enter(cx, this, |cx| insert(cx, event.items.keys.clone(), DropTarget::Root));
+                })
+                    .on_insert(move |cx, event| {
+                        let (keys, target) = (event.items.keys.clone(), event.target.clone());
+                        rx::enter(cx, this, move |cx| {
+                            cx.task(craft_ui::tasks::sleep(200.0), move |cx, ()| insert(cx, keys, target));
+                        });
+                    }),
+                1 => onto.on_item_drop(move |cx, event| {
+                    cx[last_drop] = Some(DropTarget::on(event.key));
+                    cx[received] = event.items.keys.first().copied();
+                }),
+                _ => onto.on_root_drop(move |cx, event| {
+                    cx[last_drop] = Some(DropTarget::Root);
+                    cx[received] = event.items.keys.first().copied();
+                }),
+            };
+            let receiving = Table::new(destination_rows).label(TableSample::ReceivingFiles).selection(picked)
+                .row_label(|_, name| Text::untranslated(*name))
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0))
+                .drag_and_drop(onto);
+            rx::column().child(rx::div().h(px(140.0)).w_full().child(table))
+                .child(rx::div().h(px(200.0)).w_full().child(receiving)).into()
+        }))
+        .child(rx::div().id(Ids::Group).child(rx::text(move |cx| TableSample::SelectedCount(cx[picked].len()))))
+        .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| match &cx[last_drop] {
+            Some(DropTarget::Item(key, DropPosition::Before)) => TableSample::InsertBefore(String::from(FILES[*key])),
+            Some(DropTarget::Item(key, DropPosition::After)) => TableSample::InsertAfter(String::from(FILES[*key])),
+            Some(DropTarget::Item(key, DropPosition::On)) => TableSample::DropOnFile(String::from(FILES[*key])),
+            Some(DropTarget::Root) => TableSample::InsertAtEnd,
+            None => TableSample::NoInsertions,
+        })))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| {
+            cx[received].map_or(Text::default(), |key| TableSample::ReceivedFile(String::from(FILES[key])).into())
+        })))
+        .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| {
+            TableSample::DragOrder(cx[destination_order].iter().map(|&key| FILES[key]).collect::<alloc::vec::Vec<_>>().join(", "))
+        }))).into()
 }
 
 fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

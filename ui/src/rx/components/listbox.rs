@@ -989,7 +989,8 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)> = if hover { Some(cx.alloc(hovered)) } else { None };
     let list_ref = list_ref.unwrap_or_else(|| cx.node_ref());
     // Drag and drop: the listbox is a zone, its options its rows.
-    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
+    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|mut cfg| {
+        cfg.indicator_cell = grid.map(|_| Role::GridCell);
         let w = crate::rx::drag::Wiring {
             flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn crate::rx::collection::Flow<K>)| {
                 use crate::rx::collection::dnd::Paged;
@@ -1469,10 +1470,13 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
             crate::rx::enter(cx, this, move |cx| toggle(cx, key));
         });
     }
-    if let Some(n) = lines {
-        // A grid layout's item: a share of its line.
-        el = if horizontal { el.h(crate::style::px(40.0)) } else { el.w(crate::style::Length::Frac(1.0 / n as f32)) };
-    }
+    let sized = |row: crate::rx::Element<'c>| match lines {
+        // A grid layout's item takes a share of its line.
+        Some(_) if horizontal => row.h(crate::style::px(40.0)),
+        Some(n) => row.w(crate::style::Length::Frac(1.0 / n as f32)),
+        None => row,
+    };
+    if grid.is_none() || zone.is_none() { el = sized(el); }
     el.style.refine(&look.base);
     let (f, m, o) = (is_focused.clone(), is_member.clone(), is_off.clone());
     el = el.style_with(move |cx, mut s| {
@@ -1509,7 +1513,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
     // A grid's row holds one cell, its content and its controls.
     let mut cell = crate::rx::row().flex_1().min_w_0().items_center().gap_2().role(Role::GridCell);
     if g.checkboxes && mode != Mode::None {
-        let (get, k) = (is_member.clone(), row_key);
+        let (get, k) = (is_member.clone(), row_key.clone());
         let check = super::Checkbox::new(Binding::split(move |cx| get(cx), move |cx, _| {
             let k = k.clone();
             crate::rx::enter(cx, this, move |cx| toggle(cx, k));
@@ -1520,7 +1524,11 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
     }
     // A disabled row's controls are disabled with it.
     let cell: View<'c> = cell.child(content).into();
-    el.child(crate::env::provide_rule(crate::env::Disabled, move |cx: &Ctx<'c>| is_off(cx), move |_| cell))
+    let el = el.child(crate::env::provide_rule(crate::env::Disabled, move |cx: &Ctx<'c>| is_off(cx), move |_| cell));
+    match zone {
+        Some(zone) => sized(zone.wrap_row_indicators(el.flex_1(), row_key)),
+        None => el,
+    }
 }
 
 /// A windowed listbox's rows' extents, as paging reads them.

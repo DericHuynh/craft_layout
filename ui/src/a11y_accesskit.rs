@@ -173,7 +173,7 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
             node.set_url(href.as_str());
         }
         if n.live {
-            node.set_live(accesskit::Live::Polite);
+            node.set_live(if n.live_assertive { accesskit::Live::Assertive } else { accesskit::Live::Polite });
         }
         if let Some(id) = n.element_id {
             node.set_author_id(alloc::format!("{id}"));

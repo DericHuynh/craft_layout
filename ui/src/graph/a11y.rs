@@ -68,6 +68,23 @@ impl Graph<'_> {
         // A modal hides the content behind it. Notifications in the top layer
         // remain exposed, including ones mounted after the modal opens.
         let top = self.top_modal();
+        let (drag_sources, drag_controls) = crate::rx::drag::accessibility_nodes();
+        let drag_sources: hashbrown::HashSet<_> = drag_sources.into_iter().collect();
+        let drag_visible = drag_controls.map(|controls| {
+            let mut visible = hashbrown::HashSet::new();
+            for control in controls {
+                visible.extend(self.path(control));
+                if let Some(extra) = self.data(control).and_then(|node| node.extra()) {
+                    if extra.live { visible.extend(self.children(control)); }
+                    if let Some(semantics) = extra.semantics.as_deref() {
+                        for source in semantics.label_source.into_iter().chain([semantics.description_source]).flatten() {
+                            visible.extend(self.path(source.0));
+                        }
+                    }
+                }
+            }
+            visible
+        });
         // (element, nearest exposed ancestor, whether an ancestor names it)
         let mut stack = Vec::new();
         if let Some(modal) = top {
@@ -87,7 +104,7 @@ impl Graph<'_> {
         let mut named_by_controller = hashbrown::HashSet::new();
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
-            if !Self::exposed(data) {
+            if !Self::exposed(data) || drag_visible.as_ref().is_some_and(|visible| !visible.contains(&el)) {
                 continue;
             }
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
@@ -99,7 +116,8 @@ impl Graph<'_> {
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
                 lenders.push((el, s.declared.has_popup, s.expanded));
             }
-            let clickable = data.handlers().is_some_and(|handlers| !handlers.get().click.is_empty());
+            let clickable = drag_sources.contains(&el)
+                || data.handlers().is_some_and(|handlers| !handlers.get().click.is_empty());
             let role = semantics.and_then(|s| s.role).or(if data.focusable && clickable {
                 Some(Role::Button)
             } else if data.scroll().is_some() {
@@ -184,6 +202,7 @@ impl Graph<'_> {
                     labelled_by: None,
                     also_labelled_by: None,
                     own_label: None,
+                    live_assertive: declared.live_assertive,
                     described_by: None,
                     autocomplete: declared.autocomplete,
                     editable_text: declared.editable_text,

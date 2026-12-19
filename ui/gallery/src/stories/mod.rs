@@ -703,6 +703,7 @@ pub enum StoryMsg {
     #[text("cell focus")] ArgCellFocus,
     #[text("drag and drop")] ArgDrag,
     #[text("drop on options")] DropOnOptions,
+    #[text("drop by position")] DropByPosition,
     #[text("drop on a list")] DropOnList,
     #[text("drop into a loading list")] DropOnLoadingList,
     #[text("page through insertion targets")] DropPageTargets,

@@ -58,6 +58,7 @@ pub struct RowState<'b, K: 'static> {
     selection: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     cursor: crate::rx::Which<'b, Option<K>>,
     off: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
+    zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
 }
 
 impl<K: Clone> Clone for RowState<'_, K> {
@@ -73,6 +74,12 @@ impl<'b, K: Ord + Clone + 'static> RowState<'b, K> {
     pub fn is_focused<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.cursor.is(cx, &Some(self.key.clone())) }
     /// Whether the row is disabled.
     pub fn is_disabled<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { (self.off)(crate::rx::outer(cx), &self.key) }
+    /// A named grip for this row. Add it to a cell built with
+    /// [`Columns::view_with_row`]. The grip receives clicks and can be
+    /// the only place on the row that starts a pointer drag.
+    pub fn drag_handle<'c>(&self, label: impl Into<Text>) -> Option<crate::rx::Element<'c>> where 'b: 'c {
+        crate::rx::drag::RowStates::new(self.zone, self.key.clone()).drag_handle(label)
+    }
 }
 
 /// A text cell: given the collection and a row's key, its words (read in
@@ -721,7 +728,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, &PointerEvent, bool) = cx.alloc(press);
     // Drag and drop: the table is a zone, its body rows its items.
     let handle_cell: &'b core::cell::Cell<Option<crate::rx::ListHandle<'b, K>>> = cx.alloc(core::cell::Cell::new(None));
-    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
+    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|mut cfg| {
+        cfg.indicator_cell = Some(Role::Cell);
         let w = crate::rx::drag::Wiring {
             flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| {
                 rows.follow(cx);
@@ -755,7 +763,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             focus_root: true,
             role: Role::Row,
         };
-        crate::rx::drag::zone(cx, cfg, w)
+        crate::rx::drag::zone_at_node(cx, cfg, w, root_ref)
     });
     let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
     let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, selectable_rows: mode != Mode::None, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
@@ -786,7 +794,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
         let me = GridKey::Column(i);
         let mut cell = active_outline(cell_box(i..i + 1, widths, aligns, grows).role(Role::ColumnHeader)).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
-            .aria_active_descendant(move |cx| focus.is(cx, &Some(me.clone())))
+            .aria_active_descendant(move |cx| focus.is(cx, &Some(me.clone())) && zone.is_none_or(|zone| !zone.has_keyboard_target(cx)))
             .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
         if can_sort {
             cell = cell.cursor_pointer().gap_1()
@@ -1086,7 +1094,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     let Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, selectable_rows, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
-    let state = RowState { key: k.clone(), selection: members, cursor, off };
+    let state = RowState { key: k.clone(), selection: members, cursor, off, zone };
     let lead = usize::from(checks);
     let st = state.clone();
     let is_selected = move |cx: &Ctx<'c>| st.is_selected(cx);
@@ -1095,7 +1103,9 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     let st = state.clone();
     let is_off = move |cx: &Ctx<'c>| st.is_disabled(cx);
     let me = GridKey::Row(k.clone());
-    let row_focused = move |cx: &Ctx<'c>| focus.is(cx, &Some(me.clone()));
+    // The focused drop button speaks for itself during a keyboard drag.
+    let announces_cursor = move |cx: &Ctx<'c>| zone.is_none_or(|zone| !zone.has_keyboard_target(crate::rx::outer(cx)));
+    let row_focused = move |cx: &Ctx<'c>| focus.is(cx, &Some(me.clone())) && announces_cursor(cx);
     let kk = k.clone();
     let (sel, cur, o) = (is_selected.clone(), is_cursor.clone(), is_off.clone());
     let mut line = active_outline(crate::rx::row().role(Role::Row)).min_h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border)
@@ -1162,9 +1172,10 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         let last_child = &*cx.alloc(core::cell::Cell::new(None));
         let child_focus = child_modes[i];
         let role = if row_headers[i] { Role::RowHeader } else { Role::Cell };
+        let active = has_focus.clone();
         let mut cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm().node_ref(cell_ref)
             .aria_structure(Structure { col_index: Some(lead + i + 1), col_span: (span > 1).then_some(span), ..Structure::default() })
-            .aria_active_descendant(has_focus.clone())
+            .aria_active_descendant(move |cx| active(cx) && announces_cursor(cx))
             .on(crate::rx::Click, { let me = me.clone(); move |cx, event| {
                 event.stop_propagation();
                 // A click on a control in the cell is the control's.
@@ -1216,7 +1227,10 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         }
         line = line.child(cell);
     }
-    line
+    match zone {
+        Some(zone) => zone.wrap_row_indicators(line, k),
+        None => line,
+    }
 }
 
 fn previous_control(cell: crate::view::ElementRef) -> Option<crate::view::ElementRef> {

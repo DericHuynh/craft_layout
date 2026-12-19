@@ -362,10 +362,17 @@ export async function run(canvas, source, options = {}) {
   // (`craft_touch`, kind 0 move, 1 down, 2 up, 3 cancel). Only the primary
   // finger counts.
   const touch = (e) => e.pointerType === 'touch' && k.craft_touch;
+  let primaryTouchDown = false;
   // Every touch gesture is the app's: the browser neither pans, zooms nor
   // takes the touch away (a pointercancel mid-pan, which would stop it
   // without its fling).
   canvas.style.touchAction = 'none';
+  // A native drag started during a touch would cancel the app's press or
+  // long-press selection. Mouse and assistive-technology events retain
+  // their normal browser behavior.
+  canvas.addEventListener('dragstart', (e) => {
+    if (primaryTouchDown) e.preventDefault();
+  });
   canvas.addEventListener('pointermove', (e) => {
     if (touch(e)) { if (e.isPrimary) k.craft_touch(0, ...point(e), e.timeStamp); return; }
     // No button held (kind 4) ends a press whose release fell outside.
@@ -379,7 +386,13 @@ export async function run(canvas, source, options = {}) {
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
     canvas.focus();
-    if (touch(e)) { if (e.isPrimary) k.craft_touch(1, ...point(e), e.timeStamp); return; }
+    if (touch(e)) {
+      if (e.isPrimary) {
+        primaryTouchDown = true;
+        k.craft_touch(1, ...point(e), e.timeStamp);
+      }
+      return;
+    }
     // A pen's contact area (a mouse's is zero): a release whose area still
     // covers what it pressed presses it.
     k.craft_pointer(6, e.pointerType === 'mouse' ? 0 : e.width || 0, e.pointerType === 'mouse' ? 0 : e.height || 0, 0, 0);
@@ -387,7 +400,10 @@ export async function run(canvas, source, options = {}) {
   });
   canvas.addEventListener('pointerup', (e) => {
     if (touch(e)) {
-      if (e.isPrimary) k.craft_touch(2, ...point(e), e.timeStamp);
+      if (e.isPrimary) {
+        primaryTouchDown = false;
+        k.craft_touch(2, ...point(e), e.timeStamp);
+      }
     } else {
       k.craft_pointer(2, ...point(e), button(e), modifiers(e));
     }
@@ -396,7 +412,10 @@ export async function run(canvas, source, options = {}) {
   });
   canvas.addEventListener('pointercancel', (e) => {
     if (touch(e)) {
-      if (e.isPrimary) k.craft_touch(3, ...point(e), e.timeStamp);
+      if (e.isPrimary) {
+        primaryTouchDown = false;
+        k.craft_touch(3, ...point(e), e.timeStamp);
+      }
     } else {
       k.craft_pointer(5, ...point(e), button(e), modifiers(e));
     }
