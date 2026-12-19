@@ -805,6 +805,34 @@ mod toast {
     }
 }
 
+mod live_announcer {
+    use super::*;
+
+    #[test]
+    fn clearing_one_live_log_keeps_the_other_priority() {
+        for (clear, polite, assertive) in [
+            ("click:@Clear assertive announcements",
+                "- log \"Polite announcements\":\n  - /children: equal\n  - text: Draft saved",
+                "- log \"Assertive announcements\":\n  - /children: equal"),
+            ("click:@Clear polite announcements",
+                "- log \"Polite announcements\":\n  - /children: equal",
+                "- log \"Assertive announcements\":\n  - /children: equal\n  - text: Connection lost"),
+        ] {
+            play(Story::LiveAnnouncer, vec![
+                see("Both live logs are ready")
+                    .check(C::aria("log \"Assertive announcements\""))
+                    .check(C::aria("log \"Polite announcements\"")),
+                s("click:@Announce both messages", "Add one message to each log")
+                    .check(C::announced("Connection lost")).check(C::announced("Draft saved"))
+                    .check(C::aria_tree("- log \"Assertive announcements\":\n  - /children: equal\n  - text: Connection lost"))
+                    .check(C::aria_tree("- log \"Polite announcements\":\n  - /children: equal\n  - text: Draft saved")),
+                s(clear, "Clear one priority")
+                    .check(C::aria_tree(polite)).check(C::aria_tree(assertive)),
+            ]);
+        }
+    }
+}
+
 mod table {
     use super::*;
 
@@ -1673,6 +1701,35 @@ mod table {
                 .check(C::aria("button \"Drop on\"")).check(C::focused("@Drop on")),
             s("key:Enter", "Drop Games on the receiving table")
                 .check(C::text("#Ids::Count", "Received Games")).check(C::no_aria("button \"Drop on\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_table_long_touch_reveals_the_selection_checkboxes() {
+        play(Story::Table, vec![
+            s("click:Touch selection", "Open a table whose rows have actions and replace selection")
+                .check(C::no_aria("- checkbox")).check(C::structure("Games", "column 1")),
+            s("press:text=Games", "Press the first row with a mouse"),
+            s("wait:550", "Holding a mouse button keeps the checkbox column hidden").check(C::no_aria("- checkbox")),
+            s("release", "Release the mouse"),
+            s("key:Escape", "Clear the mouse selection").check(C::text("#Ids::Count", "0 selected")),
+            s("tap:text=Games", "A short touch runs the row's action")
+                .check(C::text("#Ids::Control", "File actions: 1")).check(C::no_aria("- checkbox")),
+            s("touch-hold:text=Games", "Hold a finger on the first row"),
+            s("wait:250", "Select Games and show the checkboxes for the whole table")
+                .check(C::aria("row \"Games row\" [selected]"))
+                .check(C::aria("checkbox \"Select all rows\""))
+                .check(C::aria("checkbox \"Games row\" [checked]"))
+                .check(C::aria("checkbox \"Projects row\""))
+                .check(C::aria("checkbox \"Reports row\""))
+                .check(C::structure("Games", "column 2")).check(C::text("#Ids::Control", "File actions: 1")),
+            s("release", "Release without running the action").check(C::text("#Ids::Control", "File actions: 1")),
+            s("tap:text=Projects", "A short touch now adds Projects to the selection")
+                .check(C::text("#Ids::Count", "2 selected")).check(C::text("#Ids::Control", "File actions: 1")),
+            s("key:Escape", "Clearing the selection restores the original columns and touch behavior")
+                .check(C::no_aria("- checkbox")).check(C::structure("Games", "column 1")),
+            s("tap:text=Reports", "A new tap runs the row action again")
+                .check(C::text("#Ids::Control", "File actions: 2")),
         ]);
     }
 

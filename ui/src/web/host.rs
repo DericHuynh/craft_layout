@@ -14,6 +14,7 @@ use core::cell::RefCell;
 #[derive(Default)]
 struct Host {
     app: Option<WebApp>,
+    language: Option<crate::intl::Language>,
     frame: (usize, usize),
     glyph: usize,
     a11y: String,
@@ -64,9 +65,12 @@ fn key(code: u32) -> Option<Key> {
 pub fn start(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) {
     // The old app is dropped outside the host's borrow: its cleanups are
     // user code.
-    let old = with_host(|host| host.app.take());
+    let (old, language) = with_host(|host| (host.app.take(), host.language.clone()));
     drop(old);
-    let app = WebApp::rx(width, height, app);
+    let app = WebApp::rx(width, height, move |cx| {
+        if let Some(language) = language { crate::env::set_system_language(language); }
+        app(cx)
+    });
     with_host(|host| host.app = Some(app));
 }
 
@@ -485,6 +489,18 @@ pub fn pref(code: u32, on: bool) {
     }
 }
 
+/// Update from the browser's language, before startup or on `languagechange`.
+pub fn language(tag: &str) {
+    let Ok(language) = crate::intl::Language::parse(tag) else { return; };
+    with_host(|host| {
+        if let Some(app) = &mut host.app {
+            app.harness();
+            crate::env::set_system_language(language.clone());
+        }
+        host.language = Some(language);
+    });
+}
+
 /// Switch the tool locale before the app starts: 0 translated, 1 identity,
 /// 2 pseudo.
 pub fn locale(code: u32) {
@@ -611,6 +627,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_locale(code: u32) {
                 h::locale(code)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_language(tag: &str) {
+                h::language(tag)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_pref(code: u32, on: u32) {

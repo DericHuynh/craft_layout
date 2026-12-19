@@ -62,6 +62,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         }
         if let Some(id) = n.described_by {
             node.set_described_by([Some(id), n.also_described_by].into_iter().flatten().map(NodeId).collect::<Vec<_>>());
+        }
+        if let Some(id) = n.details {
+            node.set_details(alloc::vec![NodeId(id)]);
         } else if !n.description.is_empty() {
             node.set_description(n.description.as_str());
         }
@@ -217,6 +220,7 @@ fn role(role: Role) -> accesskit::Role {
         Role::AlertDialog => A::AlertDialog,
         Role::Alert => A::Alert,
         Role::Status => A::Status,
+        Role::Log => A::Log,
         Role::MenuBar => A::MenuBar,
         Role::Toolbar => A::Toolbar,
         Role::Searchbox => A::SearchInput,

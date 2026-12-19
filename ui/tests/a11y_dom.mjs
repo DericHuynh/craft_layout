@@ -75,6 +75,16 @@ const swatch = find((e) => e.attrs.role === 'img' && e.attrs['aria-label'] === '
 if (!swatch.id || swatch.attrs['aria-labelledby'] !== [swatch.id, help.id].join(' ')) {
   fail('the swatch did not retain its own name before the referenced text');
 }
+const calendar = find((e) => e.attrs.role === 'application' && e.attrs['aria-label'] === 'Appointment date', 'calendar application');
+const bookingName = find((e) => e.textContent === 'Booking schedule', 'booking name');
+const bookingDetails = find((e) => e.attrs['aria-label'] === 'Booking guidelines', 'booking details');
+if (!calendar.id || calendar.attrs['aria-labelledby'] !== [calendar.id, bookingName.id].join(' ') ||
+    calendar.attrs['aria-describedby'] !== help.id || calendar.attrs['aria-details'] !== bookingDetails.id) {
+  fail('the calendar lost an accessible label, description or details reference');
+}
+if (save.attrs['aria-details'] !== bookingDetails.id) {
+  fail('multiple descriptions must not replace a structured details reference');
+}
 const visibleThumb = find((e) => e.attrs['aria-label'] === 'Visible minimum Visible range', 'slider with a visible label');
 const visibleCaption = find((e) => e.textContent === 'Visible minimum', 'visible slider label');
 const visibleRange = find((e) => e.attrs['aria-label'] === 'Visible range', 'visibly labelled slider group');
@@ -115,8 +125,8 @@ walkOrder(layer);
 // A nested element sits where its node is: placed relative to the element
 // it is nested in, which is itself placed (the boxes are the layer's).
 for (const n of nodes) {
-  let el = all.find((e) => e.parentElement && (e.textContent === n.name || e.attrs['aria-label'] === n.name) && n.name);
-  if (!el) continue;
+  const el = layer._craft.get(n.id);
+  if (!n.name || !el?.parentElement) continue;
   let x = 0, y = 0;
   for (let e = el; e && e !== layer; e = e.parentElement) { x += parseFloat(e.style.left); y += parseFloat(e.style.top); }
   if (Math.abs(x - n.x) > 0.01 || Math.abs(y - n.y) > 0.01) fail(`${n.name} placed at ${x},${y}, its node at ${n.x},${n.y}`);

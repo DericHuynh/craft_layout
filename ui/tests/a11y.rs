@@ -33,15 +33,26 @@ fn the_tree_names_roles_and_follows_focus() {
         let (help, extra_help) = (cx.node_ref(), cx.node_ref());
         let single = cx.input([50.0]);
         let pair = cx.input([50.0, 70.0]);
+        let booking_name = cx.node_ref();
+        let booking_details = cx.node_ref();
+        let booking = cx.input(None::<craft_ui::intl::Date>);
         column()
             .child(column().role(Role::Heading(1)).child(Text::untranslated("Settings")))
             .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(help).child(Text::untranslated("Plain words"))))
             .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(extra_help).child(Text::untranslated("More help"))))
             .child(rx::button().id(Ids::Save).w_16().h_8().aria_description(Text::untranslated("Save changes"))
-                .aria_described_by_ref(help).aria_also_described_by_ref(extra_help)
+                .aria_described_by_ref(help).aria_also_described_by_ref(extra_help).aria_details_ref(booking_details)
                 .on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::untranslated("Close")).child(Text::untranslated("×")))
             .child(rx::div().role(Role::Image).size_6().aria_label(Text::untranslated("vibrant red")).aria_labelled_by_ref_with_own(help))
+            .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(booking_name)
+                .child(Text::untranslated("Booking schedule"))))
+            .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Group).node_ref(booking_details)
+                .aria_label(Text::untranslated("Booking guidelines"))
+                .child(rx::div().role(Role::Heading(2)).child(Text::untranslated("Allow 24 hours")))))
+            .child(rx::components::Calendar::new(booking).label(Text::untranslated("Appointment date"))
+                .description(Text::untranslated("Pick an appointment")).labelled_by_ref(booking_name)
+                .described_by_ref(help).details_ref(booking_details))
             .child(rx::components::RangeSlider::new(single, [Text::untranslated("Visible minimum")])
                 .label(Text::untranslated("Visible range")).label_thumbs_by_group().visible_thumb_labels())
             .child(rx::components::RangeSlider::new(pair, [Text::untranslated("Low"), Text::untranslated("High")])
@@ -66,6 +77,15 @@ fn the_tree_names_roles_and_follows_focus() {
     let swatch = find(Role::Image, "vibrant red Plain words");
     assert_eq!(swatch.labelled_by, Some(help.id));
     assert_eq!(swatch.own_label.as_deref(), Some("vibrant red"));
+    let booking_name = find(Role::Text, "Booking schedule");
+    let booking_details = find(Role::Group, "Booking guidelines");
+    let calendar = find(Role::Application, "Appointment date Booking schedule");
+    assert_eq!(calendar.own_label.as_deref(), Some("Appointment date"));
+    assert_eq!(calendar.labelled_by, Some(booking_name.id));
+    assert_eq!(calendar.described_by, Some(help.id));
+    assert_eq!(calendar.description, "Plain words");
+    assert_eq!(calendar.details, Some(booking_details.id));
+    assert_eq!(save.details, Some(booking_details.id));
     let caption = find(Role::Text, "Visible minimum");
     let visible_group = find(Role::Group, "Visible range");
     let visible_thumb = find(Role::Slider, "Visible minimum Visible range");
@@ -91,9 +111,13 @@ fn the_tree_names_roles_and_follows_focus() {
         let native = craft_ui::a11y::to_accesskit(&update, 1.0, true);
         let native_save = &native.nodes.iter().find(|(id, _)| id.0 == save.id).unwrap().1;
         assert_eq!(native_save.described_by().iter().map(|id| id.0).collect::<Vec<_>>(), vec![help.id, extra_help.id]);
+        assert_eq!(native_save.details().first().map(|id| id.0), Some(booking_details.id));
         let image = &native.nodes.iter().find(|(id, _)| id.0 == swatch.id).unwrap().1;
         assert_eq!(image.label(), Some("vibrant red Plain words"));
         assert_eq!(image.labelled_by().first().map(|id| id.0), Some(help.id));
+        let calendar = &native.nodes.iter().find(|(id, _)| id.0 == calendar.id).unwrap().1;
+        assert_eq!(calendar.details().first().map(|id| id.0), Some(booking_details.id));
+        assert_eq!(calendar.described_by().first().map(|id| id.0), Some(help.id));
         let native_thumb = &native.nodes.iter().find(|(id, _)| id.0 == visible_thumb.id).unwrap().1;
         assert_eq!(native_thumb.label().unwrap(), "Visible minimum Visible range");
         assert_eq!(native_thumb.labelled_by().iter().map(|id| id.0).collect::<Vec<_>>(), vec![caption.id, visible_group.id]);
@@ -111,11 +135,18 @@ fn the_tree_names_roles_and_follows_focus() {
     let save_without_help = web.harness().accessibility().into_iter().find(|n| n.id == save.id).unwrap();
     assert_eq!(save_without_help.described_by, None);
     assert_eq!(save_without_help.also_described_by, None);
+    assert_eq!(save_without_help.details, None);
     assert_eq!(save_without_help.description, "Save changes");
     let swatch_without_help = web.harness().accessibility().into_iter().find(|n| n.id == swatch.id).unwrap();
     assert_eq!(swatch_without_help.name, "vibrant red");
     assert_eq!(swatch_without_help.labelled_by, None);
     assert_eq!(swatch_without_help.own_label, None);
+    let calendar_without_sources = web.harness().accessibility().into_iter().find(|n| n.id == calendar.id).unwrap();
+    assert_eq!(calendar_without_sources.name, "Appointment date");
+    assert_eq!(calendar_without_sources.description, "Pick an appointment");
+    assert_eq!(calendar_without_sources.labelled_by, None);
+    assert_eq!(calendar_without_sources.described_by, None);
+    assert_eq!(calendar_without_sources.details, None);
     web.a11y_action(save.id, 1);
     assert!(web.harness().accessibility().iter().any(|n| n.id == save.id && n.focused));
 }

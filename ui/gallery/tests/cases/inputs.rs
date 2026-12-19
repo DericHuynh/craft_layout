@@ -1510,6 +1510,121 @@ mod calendar {
     use super::*;
 
     #[test]
+    fn calendar_exposes_its_label_description_and_structured_details() {
+        play(Story::Calendar, vec![
+            s("click:Calendar references", "Open the calendar with visible naming and help elements")
+                .check(C::aria(r#"application "Appointment date Booking schedule""#))
+                .check(C::labelled_by("#Ids::Control", "text", "Booking schedule"))
+                .check(C::described_by("#Ids::Control", "text", "Choose a day for your visit."))
+                .check(C::details("#Ids::Control", "group", "Booking guidelines")),
+            s("click:@Hide calendar references", "Remove the reference targets")
+                .check(C::aria(r#"application "Appointment date""#))
+                .check(C::described("#Ids::Control", "Use the calendar to pick an appointment."))
+                .check(C::no_aria(r#"group "Booking guidelines""#)),
+        ]);
+    }
+
+    #[test]
+    fn calendar_day_bounds_limit_day_navigation_and_year_options() {
+        play(Story::Calendar, vec![
+            s("click:Maximum date", "Open the calendar with this date limit")
+                .check(C::says("Next", "disabled")),
+            s("click:@June 2026", "Open the months"),
+            s("click:@2026", "Show the allowed years in calendar order")
+                .check(C::aria_tree(r#"- application "Calendar":
+  - button "2007"
+  - button "2008"
+  - button "2009"
+  - button "2010"
+  - button "2011"
+  - button "2012"
+  - button "2013"
+  - button "2014"
+  - button "2015"
+  - button "2016"
+  - button "2017"
+  - button "2018"
+  - button "2019"
+  - button "2020"
+  - button "2021"
+  - button "2022"
+  - button "2023"
+  - button "2024"
+  - button "2025"
+  - button "2026""#))
+                .check(C::no_aria(r#"button "2006""#)).check(C::no_aria(r#"button "2027""#)),
+        ]);
+        play(Story::Calendar, vec![
+            s("click:Minimum date", "Open the calendar with this date limit")
+                .check(C::says("Previous", "disabled")),
+            s("click:@June 2020", "Open the months"),
+            s("click:@2020", "Show the allowed years in calendar order")
+                .check(C::aria_tree(r#"- application "Calendar":
+  - button "2020"
+  - button "2021"
+  - button "2022"
+  - button "2023"
+  - button "2024"
+  - button "2025"
+  - button "2026"
+  - button "2027"
+  - button "2028"
+  - button "2029"
+  - button "2030"
+  - button "2031"
+  - button "2032"
+  - button "2033"
+  - button "2034"
+  - button "2035"
+  - button "2036"
+  - button "2037"
+  - button "2038"
+  - button "2039""#))
+                .check(C::no_aria(r#"button "2019""#)).check(C::no_aria(r#"button "2040""#)),
+        ]);
+        play(Story::Calendar, vec![
+            s("click:Both date bounds", "Open the calendar with this date limit")
+                .check(C::says("Next", "disabled")),
+            s("click:@June 2026", "Open the months"),
+            s("click:@2026", "Show the allowed years in calendar order")
+                .check(C::aria_tree(r#"- application "Calendar":
+  - button "2020"
+  - button "2021"
+  - button "2022"
+  - button "2023"
+  - button "2024"
+  - button "2025"
+  - button "2026""#))
+                .check(C::no_aria(r#"button "2019""#)).check(C::no_aria(r#"button "2027""#)),
+        ]);
+        play(Story::Calendar, vec![
+            s("click:Cross-year bounds", "Open February with a limit on its third day")
+                .check(C::says("Next", "disabled"))
+                .check(C::says("Tuesday, February 4, 2025", "disabled")),
+            s("a11y-focus:@Saturday, February 1, 2025", "Focus the calendar's selected keyboard entry point"),
+            s("key:Right", "Move to February 2").check(C::focused("@Sunday, February 2, 2025")),
+            s("key:Right", "Move to the last selectable day").check(C::focused("@Monday, February 3, 2025")),
+            s("key:Right", "The keyboard cannot leave the date range")
+                .check(C::focused("@Monday, February 3, 2025")),
+            s("key:Enter", "The end date is included").check(C::text("#Ids::Subject", "Picked: Feb 3, 2025")),
+            s("click:@February 2025", "Open the months"),
+            s("click:@2025", "The year picker only offers the two years in the range")
+                .check(C::aria_tree(r#"- application "Calendar":
+  - button "2024"
+  - button "2025""#))
+                .check(C::no_aria(r#"button "2023""#)).check(C::no_aria(r#"button "2026""#)),
+            s("click:@2024", "Return to the year containing the first allowed month")
+                .check(C::says("Jul", "disabled")),
+            s("click:@Aug", "Open the first allowed month").check(C::says("Previous", "disabled"))
+                .check(C::says("Friday, August 2, 2024", "disabled")),
+            s("a11y-focus:@Saturday, August 3, 2024", "Focus the lower bound"),
+            s("key:Left", "The day before the minimum cannot receive focus")
+                .check(C::focused("@Saturday, August 3, 2024")),
+            s("key:Enter", "The first day is included").check(C::text("#Ids::Subject", "Picked: Aug 3, 2024")),
+        ]);
+    }
+
+    #[test]
     fn two_months_have_named_grids_and_page_together() {
         play(Story::Calendar, vec![
             s("click:Two named months", "Open the two-month appointment calendar")
@@ -2733,6 +2848,32 @@ mod otp_input {
 
 mod time_field {
     use super::*;
+
+    #[test]
+    fn system_language_changes_direction_in_the_mounted_time_field() {
+        play(Story::TimeField, vec![
+            s("click:System language preview", "Open the live system-language preview")
+                .check(C::text("#Ids::Group", "en-US ltr")),
+            s("click:@Use Hebrew as the system language", "Update the host to a right-to-left language")
+                .check(C::text("#Ids::Group", "he-IL rtl")),
+            s("click:@Use Portuguese as the system language", "Return to a left-to-right language")
+                .check(C::text("#Ids::Group", "pt-PT ltr")),
+        ]);
+    }
+
+    #[test]
+    fn a_time_field_with_an_explicit_locale_survives_system_language_changes() {
+        play(Story::TimeField, vec![
+            s("click:System language preview", "Expose a time field with an explicit French locale")
+                .check(C::text("#Ids::Inner", "fr-FR ltr")).check(C::aria("group \"Heure locale\"")),
+            s("click:@Use Hebrew as the system language", "The inherited field follows the host and the French field stays left to right")
+                .check(C::text("#Ids::Group", "he-IL rtl")).check(C::text("#Ids::Inner", "fr-FR ltr"))
+                .check(C::aria("group \"Heure locale\"")),
+            s("click:@Use Portuguese as the system language", "The French field retains its locale and translated label")
+                .check(C::text("#Ids::Group", "pt-PT ltr")).check(C::text("#Ids::Inner", "fr-FR ltr"))
+                .check(C::aria("group \"Heure locale\"")),
+        ]);
+    }
 
     #[test]
     fn typed_day_periods_follow_the_fields_region() {
@@ -4938,6 +5079,69 @@ mod listbox {
             s("key:Enter", "Start the drag from Dog").check(C::announced("Started dragging.")),
             s("key:End", "Move the drop indicator").check(C::active("Insert after Snake")),
             s("key:Escape", "Restore focus to Dog").check(C::focused("@Dog")).check(C::text("#Ids::Value", "Selected: 2")),
+        ]);
+    }
+
+    #[test]
+    fn select_all_stays_active_when_a_second_page_arrives() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::InPages", "Use asynchronous pages"),
+            s("click:#Arg::Removable", "Open the collection data controls"),
+            s("wait:1800", "Wait for the first two animals").check(C::position("Cat", 1, 2)),
+            s("click:@Select all animals", "Select the collection before loading more")
+                .check(C::text("#Ids::Value", "Selected: all")).check(C::selected("Cat")).check(C::selected("Dog")),
+            s("click:@Load next animals", "Keep select-all active while the page is pending")
+                .check(C::text("#Ids::Value", "Selected: all")).check(C::aria("option \"Loading more…\"")),
+            s("wait:1800", "Both newly loaded animals arrive selected")
+                .check(C::position("Kangaroo", 3, 4)).check(C::selected("Kangaroo")).check(C::selected("Snake"))
+                .check(C::selected("Cat")).check(C::text("#Ids::Value", "Selected: all")),
+        ]);
+    }
+
+    #[test]
+    fn select_all_survives_removing_every_loaded_item_before_the_next_page() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::InPages", "Use asynchronous pages"),
+            s("click:#Arg::Removable", "Open the collection data controls"),
+            s("wait:1800", "Wait for the first page").check(C::position("Dog", 2, 2)),
+            s("click:@Select all animals", "Select the loaded page and future items"),
+            s("click:@Remove all loaded animals", "Clear the visible page while the collection still has more")
+                .check(C::no_aria("option \"Cat\"")).check(C::no_aria("option \"Dog\""))
+                .check(C::shows("No animals")).check(C::text("#Ids::Value", "Selected: all")),
+            s("click:@Load next animals", "Request the next page"),
+            s("wait:1800", "The new first row and the rest of its page arrive selected")
+                .check(C::position("Kangaroo", 1, 2)).check(C::selected("Kangaroo")).check(C::selected("Snake"))
+                .check(C::text("#Ids::Value", "Selected: all")),
+        ]);
+    }
+
+    #[test]
+    fn select_all_survives_async_filter_results() {
+        play(Story::Listbox, vec![
+            s("click:a search field", "Turn on searching"),
+            s("click:#Arg::Removable", "Start a remote filtered load"),
+            s("click:@Select all animals", "Select all while the first query is pending")
+                .check(C::aria("option \"Loading more…\"")).check(C::text("#Ids::Value", "Selected: all")),
+            s("wait:1800", "The initial filtered option is automatically selected")
+                .check(C::selected("Dog")).check(C::no_aria("option \"Cat\"")),
+            s("click:@Find an animal", "Focus the search field"),
+            s("key:ctrl-a", "Select the first query"),
+            s("type:cat", "Request a different filtered result").check(C::text("#Ids::Value", "Selected: all")),
+            s("wait:1800", "The replacement result is selected and the old result is gone")
+                .check(C::selected("Cat")).check(C::no_aria("option \"Dog\""))
+                .check(C::text("#Ids::Value", "Selected: all")),
+        ]);
+    }
+
+    #[test]
+    fn removing_a_list_item_keeps_the_collection_selected() {
+        play(Story::Listbox, vec![
+            s("click:#Arg::Removable", "Open controls for the local collection"),
+            s("click:@Select all animals", "Select every option")
+                .check(C::selected("Cat")).check(C::selected("Dog")).check(C::selected("Kangaroo")),
+            s("click:@Remove first animal", "Remove Cat from the underlying collection")
+                .check(C::no_aria("option \"Cat\"")).check(C::position("Dog", 1, 2))
+                .check(C::selected("Dog")).check(C::selected("Kangaroo")).check(C::text("#Ids::Value", "Selected: all")),
         ]);
     }
 

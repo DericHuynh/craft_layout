@@ -75,9 +75,9 @@ rac/Menu.test.tsx::Menu > Submenus > should restore focus to menu trigger if sub
 rac/Menu.test.tsx::Menu > Submenus > should restore focus to nested submenu trigger if nested submenu is closed with Escape key	ported	gallery/tests/cases/actions.rs::opening_nested_submenus_preserves_their_focus_chain
 rac/Menu.test.tsx::Menu > Submenus > should not close the menu when clicking on a element within the submenu tree	ported	gallery/tests/cases/actions.rs::clicking_a_nested_trigger_keeps_the_menu_tree_open_until_an_action_is_chosen
 rac/Menu.test.tsx::Menu > Submenus > should support sections	ported	gallery/tests/cases/actions.rs::visible_and_explicit_section_names_are_exposed_in_their_menu
-rac/Menu.test.tsx::Menu > Subdialog > should contain focus for subdialogs	gap	missing: a menu item that opens a dialog (subdialog) which contains focus
-rac/Menu.test.tsx::Menu > Subdialog > should support nested subdialogs	gap	missing: nested subdialogs from menu items
-rac/Menu.test.tsx::Menu > Subdialog > should close all subdialogs if interacting outside the root menu	gap	missing: a press outside the root menu closes every subdialog
+rac/Menu.test.tsx::Menu > Subdialog > should contain focus for subdialogs	ported	gallery/tests/cases/actions.rs::a_menu_subdialog_contains_tab_focus_in_its_form
+rac/Menu.test.tsx::Menu > Subdialog > should support nested subdialogs	ported	gallery/tests/cases/actions.rs::nested_menu_subdialogs_restore_focus_one_level_at_a_time
+rac/Menu.test.tsx::Menu > Subdialog > should close all subdialogs if interacting outside the root menu	ported	gallery/tests/cases/actions.rs::a_press_outside_an_ordinary_menu_closes_all_subdialogs
 rac/Menu.test.tsx::Menu > portalContainer > should render the menu in the portal container	n/a	portal container and custom pressable trigger
 rac/Menu.test.tsx::Menu > should support custom Pressable trigger	n/a	portal container and custom pressable trigger
 rac/Menu.test.tsx::Menu > contains focus within the menu	ported	gallery/tests/cases/actions.rs::a_containing_menu_retains_focus_on_tab_until_dismissed
@@ -86,8 +86,8 @@ rac/Menu.test.tsx::Menu > should support press events on menu items with closeOn
 rac/Menu.test.tsx::Menu > should support press events on menu items when dragging and releasing	ported	gallery/tests/cases/actions.rs::a_held_mouse_can_return_to_the_trigger_or_release_on_a_menu_item
 rac/Menu.test.tsx::Menu > should support press events on menu items when using keyboard	n/a	React press-event callbacks on items
 rac/Menu.test.tsx::Menu > should support press events on menu items when using keyboard and closeOnSelect: false	n/a	React press-event callbacks on items
-rac/Menu.test.tsx::Menu > submenutrigger non menu content > opens popover and does not call onAction	gap	missing: a submenu trigger whose content is a popover dialog, not a menu
-rac/Menu.test.tsx::Menu > submenutrigger non menu content > should auto focus the Popover if in keyboard modality	gap	missing: such a popover takes focus when opened from the keyboard
+rac/Menu.test.tsx::Menu > submenutrigger non menu content > opens popover and does not call onAction	ported	gallery/tests/cases/actions.rs::a_pointer_opened_menu_dialog_keeps_the_item_focused_without_an_action
+rac/Menu.test.tsx::Menu > submenutrigger non menu content > should auto focus the Popover if in keyboard modality	ported	gallery/tests/cases/actions.rs::a_keyboard_opened_menu_dialog_focuses_itself_and_returns_to_its_item
 rac/Menu.test.tsx::Menu > async loading > should render the loading element when isLoading is true	ported	gallery/tests/cases/actions.rs::empty_and_loading_menus_expose_the_correct_status
 rac/Menu.test.tsx::Menu > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
 rac/Menu.test.tsx::Menu > async loading > should properly render the renderEmptyState if menu is empty	ported	gallery/tests/cases/actions.rs::empty_and_loading_menus_expose_the_correct_status

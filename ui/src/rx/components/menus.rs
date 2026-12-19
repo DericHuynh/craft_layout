@@ -11,11 +11,16 @@ use crate::rx::collection::Mode;
 
 enum Entry<'b> {
     Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>, radio: bool, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra<'b> },
-    /// An item that opens a menu beside it.
-    Submenu { label: crate::rx::Text, menu: PopupMenu<'b>, disabled: bool, dialog: bool },
+    /// An item that opens a menu or dialog beside it.
+    Submenu { label: crate::rx::Text, child: Submenu<'b>, disabled: bool },
     Section { title: crate::rx::Text, heading: bool, items: PopupMenu<'b> },
     Separator,
     Label(crate::rx::Text),
+}
+
+enum Submenu<'b> {
+    Menu { menu: PopupMenu<'b>, dialog: bool },
+    Dialog { title: crate::rx::Text, content: super::overlays::Part<'b> },
 }
 
 /// A menu's entries, after the kit's `PopupMenu`.
@@ -68,18 +73,26 @@ impl<'b> PopupMenu<'b> {
     /// an item inside closes every menu. At the window's edge it opens on
     /// the other side.
     pub fn submenu(mut self, label: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
-        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: false, dialog: false });
+        self.entries.push(Entry::Submenu { label: label.into(), child: Submenu::Menu { menu: build(PopupMenu::new()), dialog: false }, disabled: false });
         self
     }
     /// A submenu displayed as unavailable, which cannot be opened.
     pub fn disabled_submenu(mut self, label: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
-        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: true, dialog: false });
+        self.entries.push(Entry::Submenu { label: label.into(), child: Submenu::Menu { menu: build(PopupMenu::new()), dialog: false }, disabled: true });
         self
     }
     /// Opens a searchable menu in a dialog alongside its parent item.
     pub fn subdialog(mut self, label: impl Into<crate::rx::Text>, search: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
         let menu = build(PopupMenu::new().searchable(search).contain_focus());
-        self.entries.push(Entry::Submenu { label: label.into(), menu, disabled: false, dialog: true });
+        self.entries.push(Entry::Submenu { label: label.into(), child: Submenu::Menu { menu, dialog: true }, disabled: false });
+        self
+    }
+    /// A menu item that opens a named dialog beside it. The dialog builds
+    /// its own content on each opening. Keyboard activation moves focus
+    /// inside, and Tab stays within the dialog once focus enters it.
+    pub fn dialog_item(mut self, label: impl Into<crate::rx::Text>, title: impl Into<crate::rx::Text>, content: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
+        let child = Submenu::Dialog { title: title.into(), content: Box::new(content) };
+        self.entries.push(Entry::Submenu { label: label.into(), child, disabled: false });
         self
     }
     /// Groups items under a visible heading that gives the group its accessible name.
@@ -138,6 +151,13 @@ impl<'b> PopupMenu<'b> {
     fn shown(&self) -> &[Entry<'b>] {
         let end = self.entries.iter().rposition(|e| matches!(e, Entry::Item { .. } | Entry::Submenu { .. } | Entry::Section { .. })).map_or(0, |at| at + 1);
         &self.entries[..end]
+    }
+    fn has_dialog_item(&self) -> bool {
+        self.entries.iter().any(|entry| match entry {
+            Entry::Submenu { child: Submenu::Dialog { .. }, disabled: false, .. } => true,
+            Entry::Submenu { child: Submenu::Menu { menu, .. }, disabled: false, .. } | Entry::Section { items: menu, .. } => menu.has_dialog_item(),
+            _ => false,
+        })
     }
     fn panel_rows<'m>(&'m self, parent: ItemPolicy, out: &mut Vec<PanelRow<'m, 'b>>) {
         let policy = ItemPolicy {
@@ -453,6 +473,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
             if outcome.handled { event.stop_propagation(); }
         });
     if !matches!(anchor, MenuAnchor::Inline) {
+        if parent.is_none() && menu.has_dialog_item() { overlay = overlay.role(Role::Dialog).named_by_anchor(); }
         overlay = overlay.on(crate::rx::Dismiss, move |cx, _| {
             let press = crate::events::current_press();
             cx[dismissed_by] = press;
@@ -619,12 +640,12 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 if let Some(name) = &extra.name { row = row.aria_label(name.clone()); }
                 content.push(row.into());
             }
-            Entry::Submenu { label: text, menu: sub, disabled, dialog } => {
+            Entry::Submenu { label: text, child, disabled } => {
                 let at = index;
                 index += 1;
                 let item = refs[at];
                 let return_to = if search.is_some() { cx.input(None) } else { item };
-                let dialog = dialog.then_some(text);
+                let is_content_dialog = matches!(child, Submenu::Dialog { .. });
                 let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item)
                     .part(crate::name::Part::Item(at as u32)).aria_haspopup(crate::a11y::Popup::Menu)
                     .child(div().text_no_wrap().child(text.element()).flex_1())
@@ -678,7 +699,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                             }
                             cx[return_to] = cx[item].filter(|el| el.is_focused()).or(cx[search.field]);
                         }
-                        cx[by_key] = true;
+                        cx[by_key] = !is_content_dialog || crate::events::current_press().is_none();
                         cx[sub_open] = true;
                     })
                     .on(crate::rx::KeyDown, move |cx, event| {
@@ -690,11 +711,45 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                         }
                     });
                 row = row.child(crate::rx::show(move |cx| cx[sub_open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
-                    // Choosing inside closes this submenu and every menu above.
-                    let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));
                     let sub_open: Input<'_, bool> = sub_open.within();
-                    let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
-                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { return_to: return_to.within(), by_key: by_key.within(), contain_focus, dialog }), None, None, Some(sub_ref.within())))
+                    let return_to = return_to.within();
+                    let by_key = by_key.within();
+                    let sub_ref = sub_ref.within();
+                    let item = item.within();
+                    match child {
+                        Submenu::Menu { menu, dialog } => {
+                            // Choosing inside closes this submenu and every menu above.
+                            let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));
+                            let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
+                            let parent = Parent { return_to, by_key, contain_focus, dialog: dialog.then_some(text) };
+                            crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Beside(item), sub_place, sub_dismissed.within(), close_all, shown, Some(parent), None, None, Some(sub_ref)))
+                        }
+                        Submenu::Dialog { title, content } => {
+                            // Give the dialog focus on keyboard entry unless its content asked for it.
+                            cx.effect(move |cx| cx[by_key] && cx[sub_ref].is_some(), move |cx, go| if go {
+                                cx.on_settled(move |cx| {
+                                    if cx[sub_open] && let Some(panel) = cx[sub_ref]
+                                        && !panel.is_focused() && panel.focused_inside().is_none() { panel.focus(); }
+                                });
+                            });
+                            let mut panel = div().part(crate::name::Part::Content).role(Role::Dialog).aria_label(title.clone())
+                                .node_ref(sub_ref).focusable().tab_stop(|_| false).keeps_focus_on_press()
+                                .containing_focus_scope().restore_focus_to(return_to)
+                                .place(crate::rx::At::anchored(item, crate::graph::Placement::RightStart).gap(crate::style::px(4.0)))
+                                .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover)).p_3()
+                                .inert(move |cx| shown.leaving(cx)).style_with(move |cx, style| style.opacity(shown.progress(cx)));
+                            panel.semantics_part().declared.menu_dismissal = Some(crate::a11y::MenuDismissal::Menu);
+                            panel.overlay_part().dismiss = Some(Box::new(move |cx, cause| {
+                                cx[sub_open] = false;
+                                // If a pointer-opened dialog kept focus on its trigger, Escape belongs to that menu.
+                                if matches!(cause, crate::events::DismissCause::Escape)
+                                    && cx[return_to].is_some_and(|trigger| trigger.is_focused()) { close(cx.nested()); }
+                            }));
+                            let dismiss = || div().role(Role::Button).visually_hidden().pointer_events_none().aria_label(crate::strings::KitMessage::Dismiss)
+                                .on(crate::rx::Click, move |cx, event| { cx[sub_open] = false; event.stop_propagation(); });
+                            crate::rx::portal(panel.child(dismiss()).child(content(cx.nested())).child(dismiss()))
+                        }
+                    }
                 }));
                 content.push(row.into());
             }

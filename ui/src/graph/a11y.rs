@@ -77,7 +77,7 @@ impl Graph<'_> {
                 if let Some(extra) = self.data(control).and_then(|node| node.extra()) {
                     if extra.live { visible.extend(self.children(control)); }
                     if let Some(semantics) = extra.semantics.as_deref() {
-                        for source in semantics.label_source.into_iter().chain(semantics.description_source).flatten() {
+                        for source in semantics.label_source.into_iter().chain(semantics.description_source).chain([semantics.details_source]).flatten() {
                             visible.extend(self.path(source.0));
                         }
                     }
@@ -100,6 +100,7 @@ impl Graph<'_> {
         let mut links = Vec::new();
         let mut labels = Vec::new();
         let mut descriptions = Vec::new();
+        let mut details = Vec::new();
         let mut single_stop_toolbars = Vec::new();
         let mut named_by_controller = hashbrown::HashSet::new();
         while let Some((el, parent, named_above)) = stack.pop() {
@@ -115,6 +116,7 @@ impl Graph<'_> {
             if let Some(s) = semantics && s.description_source.iter().any(Option::is_some) {
                 descriptions.push((el, s.description_source));
             }
+            if let Some(source) = semantics.and_then(|s| s.details_source) { details.push((el, source.0)); }
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
                 lenders.push((el, s.declared.has_popup, s.expanded));
             }
@@ -207,6 +209,7 @@ impl Graph<'_> {
                     live_assertive: declared.live_assertive,
                     described_by: None,
                     also_described_by: None,
+                    details: None,
                     autocomplete: declared.autocomplete,
                     editable_text: declared.editable_text,
                     rtl: data.rtl(),
@@ -251,7 +254,7 @@ impl Graph<'_> {
         }
         // Resolve node refs against this exposed tree. An old reference,
         // a hidden target, or an overlay fading out must never dangle.
-        if !links.is_empty() || !lenders.is_empty() || !labels.is_empty() || !descriptions.is_empty() {
+        if !links.is_empty() || !lenders.is_empty() || !labels.is_empty() || !descriptions.is_empty() || !details.is_empty() {
             let mut index: hashbrown::HashMap<El, usize> = out.iter().enumerate().map(|(i, n)| (n.element, i)).collect();
             let labels: Vec<_> = labels.into_iter().filter_map(|(el, sources, keeps_own)| {
                 let &el = index.get(&el)?;
@@ -299,6 +302,10 @@ impl Graph<'_> {
                 out[el].described_by = Some(first);
                 out[el].also_described_by = extra;
                 out[el].description = words;
+            }
+            for (el, detail) in details {
+                let (Some(&el), Some(&detail)) = (index.get(&el), index.get(&detail)) else { continue };
+                if el != detail { out[el].details = Some(out[detail].id); }
             }
             for (lender, popup, expanded) in lenders {
                 // Disabled controls have no focus but still own the disclosure.
@@ -424,12 +431,19 @@ impl Graph<'_> {
         out.extend(anchored.iter().filter(|(to, _)| *to == el).map(|&(_, root)| root));
     }
 
-    /// If `el` is in a live region, the region's text is announced when it
-    /// differs from what the region last said.
+    /// Announce the changed entry in a live log. Other live regions
+    /// announce their full text when it changes.
     pub(super) fn announce_from(&mut self, el: El) {
         let mut at = Some(el);
         while let Some(current) = at {
-            if self.data(current).and_then(|data| data.extra()).is_some_and(|extra| extra.live) {
+            if let Some(extra) = self.data(current).and_then(|data| data.extra()).filter(|extra| extra.live) {
+                if extra.semantics.as_deref().and_then(|semantics| semantics.role) == Some(crate::a11y::Role::Log) {
+                    if let Some(data) = self.data(el) && !data.text().is_empty() {
+                        let entry = String::from(data.text());
+                        self.a11y.announcements.push(entry);
+                    }
+                    return;
+                }
                 let mut words = Vec::new();
                 let mut stack = alloc::vec![current];
                 while let Some(node) = stack.pop() {

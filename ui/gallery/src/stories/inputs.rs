@@ -700,6 +700,20 @@ pub(super) const CALENDAR: Spec = Spec {
     parts: calendar,
 };
 
+#[messages]
+enum CalendarSample {
+    #[text("Maximum date")] Maximum,
+    #[text("Minimum date")] Minimum,
+    #[text("Both date bounds")] Both,
+    #[text("Cross-year bounds")] CrossYear,
+    #[text("Calendar references")] References,
+    #[text("Booking schedule")] Booking,
+    #[text("Choose a day for your visit.")] Description,
+    #[text("Use the calendar to pick an appointment.")] DefaultDescription,
+    #[text("Booking guidelines")] Details,
+    #[text("Allow at least 24 hours before an appointment.")] Rules,
+    #[text("Hide calendar references")] Hide,
+}
 fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::intl::{Date, DatePart, DateStyle, Weekday};
     // A fixed today, so its tests hold on any day.
@@ -707,6 +721,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let sunday = cx.input(0u8);
     let value = cx.input(None::<Date>);
     let days = cx.input(None::<DateRange>);
+    let bounded = cx.input(None::<Date>);
     let separate = cx.input(alloc::vec::Vec::<Date>::new());
     let selected = Date::new(2020, 2, 3).expect("February 3, 2020");
     let initial_day = cx.input(Some(selected));
@@ -720,12 +735,45 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let shown = cx.input(today);
     let june = cx.input(Date::new(2019, 6, 5).expect("June 5, 2019"));
     let april = cx.input(Date::new(2026, 4, 1).expect("April 1, 2026"));
-    let showing = move |cx: &rx::Ctx<'b>| [shown, june, april, shown][usize::from(cx[example])];
+    let showing = move |cx: &rx::Ctx<'b>| [shown, june, april, shown].get(usize::from(cx[example])).copied().unwrap_or(shown);
     let durations = [CalendarDuration::Month, CalendarDuration::Days(2), CalendarDuration::Days(3), CalendarDuration::Weeks(1), CalendarDuration::Weeks(2)];
     let turns = cx.input(0usize);
     let canvas = rx::column().gap_3().items_start()
-        .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |_, (sunday, range, invalid, example, many, layout)| {
+        .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
+            if example == 8 {
+                let label = cx.node_ref();
+                let described = cx.node_ref();
+                let details = cx.node_ref();
+                let visible = cx.input(true);
+                return rx::column().gap_2()
+                    .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::div().role(Role::Text)
+                        .node_ref(label).child(rx::label(CalendarSample::Booking))))
+                    .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::div().role(Role::Text)
+                        .node_ref(described).child(rx::label(CalendarSample::Description))))
+                    .child(Calendar::new(bounded).today(today).id(Ids::Control).label(M::CalendarAppointmentDate)
+                        .description(CalendarSample::DefaultDescription).labelled_by_ref(label)
+                        .described_by_ref(described).details_ref(details))
+                    .child(rx::show(move |cx| cx[visible]).then_element(move |_| rx::column().role(Role::Group)
+                        .node_ref(details).aria_label(CalendarSample::Details)
+                        .child(rx::div().role(Role::Heading(2)).child(rx::label(CalendarSample::Details)))
+                        .child(rx::label(CalendarSample::Rules))))
+                    .child(rx::show(move |cx| cx[visible]).then(move |_| Button::new(CalendarSample::Hide).outline()
+                        .on_click(move |cx| cx[visible] = false).into())).into();
+            }
+            if example >= 4 {
+                let maximum = Date::new(2026, 6, 30).expect("June 30, 2026");
+                let minimum = Date::new(2020, 6, 30).expect("June 30, 2020");
+                let calendar = Calendar::new(bounded).today(today).first_day_of_week(first).id(Ids::Control);
+                return match example {
+                    4 => calendar.month(maximum).max_date(maximum).into(),
+                    5 => calendar.month(minimum).min_date(minimum).into(),
+                    6 => calendar.month(maximum).min_date(minimum).max_date(maximum).into(),
+                    _ => calendar.month(Date::new(2025, 2, 1).expect("February 1, 2025"))
+                        .min_date(Date::new(2024, 8, 3).expect("August 3, 2024"))
+                        .max_date(Date::new(2025, 2, 3).expect("February 3, 2025")).into(),
+                };
+            }
             if layout == 1 {
                 let april = Date::new(2026, 4, 1).expect("April 1, 2026");
                 return if range {
@@ -771,12 +819,14 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| {
             use craft_ui::rx::components::DateValue;
-            let picked = if cx[many] { cx[separate].written() }
+            let picked = if cx[example] >= 4 { cx[bounded].written() }
+                else if cx[many] { cx[separate].written() }
                 else if cx[range] { cx[days].written() }
                 else { cx[value].map(|day| craft_ui::intl::date(day, DateStyle::Medium)) };
             picked.map_or(M::NothingPicked, M::Picked)
         })))
         .child(rx::row().gap_2().items_center()
+            .style_with(move |cx, s| if cx[example] >= 4 { s.hidden() } else { s })
             .child(Button::new(M::TodayButton).outline().with_size(craft_ui::components::Size::Small).on_click(move |cx| {
                 let shown = showing(cx);
                 cx[shown] = today;
@@ -786,14 +836,25 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
                 .child(rx::text(move |cx| M::MonthShown(craft_ui::intl::date_part(cx[showing(cx)], DatePart::MonthYear), cx[turns])))))
         .into();
-    let code = cx.derive(move |cx| format!(
+    let code = cx.derive(move |cx| {
+        match cx[example] {
+            4 => return String::from("Calendar::new(day).max_date(Date::new(2026, 6, 30)?)"),
+            5 => return String::from("Calendar::new(day).min_date(Date::new(2020, 6, 30)?)"),
+            6 => return String::from("Calendar::new(day).min_date(first).max_date(last)"),
+            7 => return String::from("Calendar::new(day).min_date(Date::new(2024, 8, 3)?)\n    .max_date(Date::new(2025, 2, 3)?)"),
+            8 => return String::from("Calendar::new(day).label(\"Appointment date\")\n    .labelled_by_ref(heading).described_by_ref(help).details_ref(guidelines)"),
+            _ => {}
+        }
+        format!(
         "let day = cx.input(None::<Date>);\nlet month = cx.input(today);\nCalendar::new(day)\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{})\n    .visible_month(month)\n    .visible_duration(CalendarDuration::{:?})\n    .on_month_change(|cx, first| …)",
         if cx[sunday] == 1 { "Sunday" } else { "Monday" },
         durations[usize::from(cx[duration])],
-    ));
+    ) });
     Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday]),
         choice(duration, Arg::Kind, &[M::CalendarMonth, M::CalendarTwoDays, M::CalendarThreeDays, M::CalendarOneWeek, M::CalendarTwoWeeks]),
-        choice(example, Arg::Sample, &[M::CalendarSeptember, M::CalendarJune, M::CalendarApril, M::CalendarLimitedRange]),
+        choice(example, Arg::Sample, &[M::CalendarSeptember.into(), M::CalendarJune.into(), M::CalendarApril.into(),
+            M::CalendarLimitedRange.into(), CalendarSample::Maximum.into(), CalendarSample::Minimum.into(),
+            CalendarSample::Both.into(), CalendarSample::CrossYear.into(), CalendarSample::References.into()] as &[Text]),
         choice(layout, Arg::GridLayout, &[M::CalendarSingleMonth, M::CalendarNamedMonths, M::CalendarSelectedFirst, M::CalendarSelectedCenter, M::CalendarSelectedLast]),
         bool_arg(range, Arg::Range), bool_arg(many, Arg::PickMany), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
 }
@@ -1141,6 +1202,52 @@ pub(super) const TIME_FIELD: Spec = Spec {
     parts: time_field,
 };
 
+#[messages]
+pub enum TimeLocaleMsg {
+    #[text("Use Hebrew as the system language")] UseHebrew,
+    #[text("Use Portuguese as the system language")] UsePortuguese,
+    #[text("Local time")] LocalTime,
+}
+
+craft_ui::translations! { pub LocaleFrench for TimeLocaleMsg as "fr-FR" {
+    TimeLocaleMsg::UseHebrew => "Utiliser l’hébreu comme langue du système",
+    TimeLocaleMsg::UsePortuguese => "Utiliser le portugais comme langue du système",
+    TimeLocaleMsg::LocalTime => "Heure locale",
+}}
+
+fn locale_time<'b>(cx: &mut rx::Ui<'b>, label: impl Into<Text>, status: Ids) -> rx::View<'b> {
+    let time = cx.input(Time::new(9, 30));
+    let field = cx.bounds_cell();
+    let readout = cx.bounds_cell();
+    rx::row().gap_2().items_center()
+        .child(rx::div().bounds(field).child(TimeField::new(time).label(label)))
+        .child(rx::div().w(px(90.0)).bounds(readout).child(rx::text(move |cx| {
+            let tag = craft_ui::env::get(cx, craft_ui::env::Region).tag();
+            let direction = if cx[field].x > cx[readout].x { "rtl" } else { "ltr" };
+            Text::data(format!("{tag} {direction}"))
+        }).id(status))).into()
+}
+
+fn locale_preview<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use craft_ui::{env, language};
+    let region = env::window(env::Region);
+    let layout = env::window(env::Layout);
+    env::set_system_language(language!("en-US"));
+    cx.on_cleanup(move |_| {
+        env::set(env::Region, region);
+        env::set(env::Layout, layout);
+    });
+    rx::column().gap_2()
+        .child(Button::new(TimeLocaleMsg::UseHebrew).outline().on_click(|_| env::set_system_language(language!("he-IL"))))
+        .child(Button::new(TimeLocaleMsg::UsePortuguese).outline().on_click(|_| env::set_system_language(language!("pt-PT"))))
+        .child(locale_time(cx, M::StartTime, Ids::Group))
+        .child(env::provide(env::Region, language!("fr-FR"), move |_| {
+            env::refine(env::Messages::<TimeLocaleMsg>::KEY, LocaleFrench, move |cx| {
+                locale_time(cx, TimeLocaleMsg::LocalTime, Ids::Inner)
+            })
+        })).into()
+}
+
 fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let time = cx.input(None::<Time>);
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
@@ -1148,7 +1255,8 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (readonly, disabled, invalid, required) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let languages = ["en-US", "fr-FR", "de-DE", "ar-EG", "zh-TW", "ja-JP", "ko-KR"];
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
-        .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required], cx[locale]), move |_, (precision, cycle, required, locale)| {
+        .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required], cx[locale]), move |cx, (precision, cycle, required, locale)| {
+            if usize::from(locale) == languages.len() { return locale_preview(cx); }
             let region = craft_ui::intl::Language::parse(languages[usize::from(locale)]).expect("the story supplies valid regions");
             craft_ui::env::provide(craft_ui::env::Region, region, move |_| {
                 let t = TimeField::new(time).precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
@@ -1166,7 +1274,7 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| format!("TimeField::new(start)\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]));
     Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid), bool_arg(required, Arg::Required),
-        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean])] }
+        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean, M::TimeLocalePreview])] }
 }
 
 pub(super) const DATE_FIELD: Spec = Spec {
@@ -1458,6 +1566,9 @@ pub enum ListboxMsg {
     #[text("Select Dog and Kangaroo")] SelectTwo,
     #[text("Select all animals")] SelectAll,
     #[text("Selected: all")] SelectedAll,
+    #[text("Load next animals")] LoadNext,
+    #[text("Remove first animal")] RemoveFirst,
+    #[text("Remove all loaded animals")] RemoveLoaded,
     #[text("Selected: {0}")] SelectedCount(usize),
     #[text("No action yet")] NoAction,
     #[text("More animals")] MoreAnimals,
@@ -1594,6 +1705,52 @@ fn positioned_drops<'b>(cx: &mut rx::Ui<'b>, columns: Option<usize>, horizontal:
     super::directed(rtl, sample)
 }
 
+fn listbox_data<'b>(cx: &mut rx::Ui<'b>, pages: bool, search: bool) -> rx::View<'b> {
+    use craft_ui::rx::collection::{Mode, Picked};
+    let picked = cx.input(Picked::<u16>::none());
+    let order = cx.input(alloc::vec![0u16, 1, 2]);
+    let query = cx.input(String::from(if search { "dog" } else { "" }));
+    let loaded = (pages || search).then(|| cx.async_items(move |cx| cx[query].clone(), move |query, cursor: Option<u16>| async move {
+        craft_ui::tasks::sleep(1800.0).await;
+        if search {
+            let items = ["cat", "dog", "kangaroo", "panda", "snake"].into_iter().enumerate()
+                .filter_map(|(key, animal)| animal.contains(&query).then_some(key as u16)).collect();
+            rx::Page::last(items)
+        } else if cursor.is_some() {
+            rx::Page::last(alloc::vec![2, 4])
+        } else {
+            rx::Page::more(alloc::vec![0, 1], 2)
+        }
+    }));
+    let mut list = Listbox::labeled(|_, key: &u16| animal(*key)).label(L::FavoriteAnimal)
+        .sections(move |cx| alloc::vec![ListSection::new(loaded.map_or(&cx[order], |source| source.get(cx)).clone())])
+        .mode(Mode::Multiple).selection(picked).empty(L::NoAnimals).id(Ids::Subject);
+    if let Some(loaded) = loaded { list = list.loading(move |cx| loaded.is_loading(cx)); }
+    if search {
+        list = list.search(query).autocomplete().matching(|_, _, _| true).placeholder(L::FindAnimal);
+    }
+    let mut sample = rx::column().w_full().gap_2().items_start()
+        .child(Button::new(L::SelectAll).outline().on_click(move |cx| cx[picked] = Picked::All))
+        .child(list)
+        .child(rx::text(move |cx| match &cx[picked] {
+            Picked::All => L::SelectedAll,
+            Picked::Keys(keys) => L::SelectedCount(keys.len()),
+        }).id(Ids::Value));
+    if let Some(loaded) = loaded {
+        if !search {
+            sample = sample
+                .child(Button::new(L::RemoveLoaded).outline().disabled(move |cx| loaded.get(cx).is_empty())
+                    .on_click(move |cx| cx[loaded.items].clear()))
+                .child(Button::new(L::LoadNext).outline().disabled(move |cx| loaded.is_loading(cx) || !loaded.has_more(cx))
+                    .on_click(move |cx| loaded.load_more(cx)));
+        }
+    } else {
+        sample = sample.child(Button::new(L::RemoveFirst).outline().disabled(move |cx| cx[order].is_empty())
+            .on_click(move |cx| { cx[order].remove(0); }));
+    }
+    sample.into()
+}
+
 fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
@@ -1603,10 +1760,11 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (named, auto_focus, timing) = (cx.input(false), cx.input(false), cx.input(0u8));
     let (all, grouped) = (cx.input(false), cx.input(false));
     let (dialog, links) = (cx.input(false), cx.input(false));
-    let (separator, focus_on_select) = (cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]), (cx[named], cx[auto_focus], cx[timing], cx[all], cx[grouped], cx[dialog], cx[links], cx[separator], cx[focus_on_select]));
+    let (separator, focus_on_select, removable) = (cx.input(false), cx.input(false), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]), (cx[named], cx[auto_focus], cx[timing], cx[all], cx[grouped], cx[dialog], cx[links], cx[separator], cx[focus_on_select], cx[removable]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links, separator, focus_on_select))| {
+        .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links, separator, focus_on_select, removable))| {
+            if removable { return listbox_data(cx, pages, search != 0); }
             if drag == 12 { return positioned_drops(cx, None, horizontal, rtl, empty, long); }
             if drag >= 3 { return listbox_drop_targets(cx, drag); }
             if focus_on_select {
@@ -1734,6 +1892,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[removable] { return String::from("Listbox::labeled(|_, key| animal(*key))\n    .selection(picked)\n    .sections(|cx| visible_animals(cx))"); }
         if cx[drag] == 12 { return String::from("Listbox::labeled(|_, key| animal(*key))\n    .on_insert(insert_between)\n    .on_item_drop(drop_on_item)\n    .on_root_drop(drop_on_list)"); }
         let mut code = String::from(if cx[all] { "let picked = cx.input(Picked::All);\nListbox::labeled" } else if cx[preselected] { "let picked = cx.input(Picked::from_iter([1, 2]));\nListbox::labeled" } else { "let picked = cx.input(Picked::none());\nListbox::labeled" });
         code += "(|_, i| animal(i))\n    .label(\"Favorite animal\")";
@@ -1774,6 +1933,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             M::DropOnLoadingList, M::DropPageTargets, M::DropPageUnavailable, M::DropPageUnavailableEnds, M::DropScrollLongList,
             M::DropAfterSelection, M::DropOnSelection, M::DropByPosition]),
         bool_arg(refuses_drop, Arg::Disabled),
+        bool_arg(removable, Arg::Removable),
         bool_arg(pages, Arg::InPages),
         bool_arg(layout, Arg::GridLayout),
         (Arg::Searchable, TabBar::new(search).pill().wrap().id(Arg::Searchable)

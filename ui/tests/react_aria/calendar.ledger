@@ -19,7 +19,7 @@ rac/Calendar.test.js::Calendar > should render with default classes	n/a	class na
 rac/Calendar.test.js::Calendar > should render with custom classes	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support DOM props	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support custom render function	n/a	class names, DOM props, render functions and slots
-rac/Calendar.test.js::Calendar > should support aria props on the Calendar	gap	missing: labelled-by, description and details references on the calendar application group
+rac/Calendar.test.js::Calendar > should support aria props on the Calendar	ported	gallery/tests/cases/inputs.rs::calendar_exposes_its_label_description_and_structured_details
 rac/Calendar.test.js::Calendar > should support custom CalendarGridHeader	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support slot	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support multi-month calendars	ported	gallery/tests/cases/inputs.rs::two_months_have_named_grids_and_page_together
@@ -49,7 +49,7 @@ rac/Calendar.test.js::Calendar > should support day view	ported	gallery/tests/ca
 rac/Calendar.test.js::Calendar > should handle changing the visible duration	ported	gallery/tests/cases/inputs.rs::changing_duration_keeps_the_current_date
 rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHeading with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
 rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	gap	missing: non-Gregorian calendar systems (custom calendars) in headings and the announced range
-rac/Calendar.test.js::Calendar > supports minValue and maxValue	gap	missing: day-granular minimum and maximum dates (craft_ui bounds by whole years); untested: the previous/next buttons disabled at the bounds
+rac/Calendar.test.js::Calendar > supports minValue and maxValue	ported	gallery/tests/cases/inputs.rs::calendar_day_bounds_limit_day_navigation_and_year_options
 rac/Calendar.test.js::Calendar > should render the final supported year once	n/a	year dropdown option-list duplication; craft_ui's year pages end at the last year (tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back)
 rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	gap	missing: resolving and announcing today in the requested time zone
 rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by clicking two dates	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx

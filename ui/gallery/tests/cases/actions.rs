@@ -1760,6 +1760,134 @@ mod menu {
     }
 }
 
+mod menu_subdialogs {
+    use super::*;
+    use craft_ui::a11y::Popup;
+    use craft_ui::events::Key;
+    use craft_ui::prelude::{Harness, Role};
+
+    const TRIGGER: &str = "Menu button";
+    const SHARE: &str = "Share…";
+    const NESTED: &str = "Nested subdialog";
+    const DELETE: &str = "Delete…";
+    const PERMISSION: &str = "Contact your administrator for permissions to delete.";
+
+    fn ordinary_menu(variant: &str, run: impl Fn(&mut Harness)) {
+        for (name, width, height) in SIZES {
+            craft_ui::trace::section(0, name);
+            let mut app = Harness::rx(width, height, story_page(Story::Menu));
+            app.click(Role::Tab.labeled(variant));
+            run(&mut app);
+        }
+    }
+
+    fn dialogs(app: &Harness, expected: &[&str]) {
+        let nodes = app.accessibility();
+        let names = nodes.iter().filter(|node| node.role == Role::Dialog).map(|node| node.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, expected);
+    }
+
+    fn branch(app: &Harness, label: &str, expanded: bool) {
+        let node = app.accessibility().into_iter().find(|node| node.role == Role::MenuItem && node.name == label).unwrap();
+        assert_eq!(node.has_popup, Some(Popup::Menu));
+        assert_eq!(node.expanded, Some(expanded));
+    }
+
+    /// React Aria Subdialog: forward and reverse Tab stay in the form once entered.
+    #[test]
+    fn a_menu_subdialog_contains_tab_focus_in_its_form() {
+        ordinary_menu("Menu form dialog", |app| {
+            dialogs(app, &[]);
+            app.click(Role::Button.labeled(TRIGGER));
+            dialogs(app, &[TRIGGER]);
+            assert_eq!(app.accessibility().iter().filter(|node| node.role == Role::MenuItem).count(), 5);
+            branch(app, SHARE, false);
+            app.hover(Role::MenuItem.labeled(SHARE));
+            dialogs(app, &[TRIGGER, "Sign up"]);
+            branch(app, SHARE, true);
+            app.click(Role::TextInput.labeled("First name"));
+            assert!(app.is_focused(Role::TextInput.labeled("First name")));
+            app.press(Key::Tab);
+            assert!(app.is_focused(Role::TextInput.labeled("Last name")));
+            app.press(Key::Tab);
+            assert!(app.is_focused(Role::TextInput.labeled("First name")));
+        });
+    }
+
+    fn open_nested(app: &mut Harness) {
+        app.click(Role::Button.labeled(TRIGGER));
+        branch(app, SHARE, false);
+        app.hover(Role::MenuItem.labeled(SHARE));
+        dialogs(app, &[TRIGGER, "Share options"]);
+        assert!(app.exists(Role::Button.labeled("Test")));
+        assert_eq!(app.accessibility().iter().filter(|node| node.role == Role::Menu).count(), 2);
+        branch(app, NESTED, false);
+        app.hover(Role::MenuItem.labeled(NESTED));
+        dialogs(app, &[TRIGGER, "Share options", "Contact"]);
+        branch(app, NESTED, true);
+        assert!(app.is_focused(Role::TextInput.labeled("Email")));
+    }
+
+    /// React Aria Subdialog: Escape unwinds the nested layers in order.
+    #[test]
+    fn nested_menu_subdialogs_restore_focus_one_level_at_a_time() {
+        ordinary_menu("Nested menu dialogs", |app| {
+            open_nested(app);
+            app.press(Key::Escape);
+            dialogs(app, &[TRIGGER, "Share options"]);
+            assert!(app.is_focused(Role::MenuItem.labeled(NESTED)));
+            app.press(Key::Escape);
+            dialogs(app, &[TRIGGER]);
+            assert!(app.is_focused(Role::MenuItem.labeled(SHARE)), "{}", app.aria_snapshot());
+        });
+    }
+
+    /// React Aria Subdialog: a press outside the menu closes the whole chain.
+    #[test]
+    fn a_press_outside_an_ordinary_menu_closes_all_subdialogs() {
+        ordinary_menu("Nested menu dialogs", |app| {
+            open_nested(app);
+            app.click(Role::Button.labeled("Outside menu"));
+            dialogs(app, &[]);
+            assert!(!app.accessibility().iter().any(|node| node.role == Role::Menu));
+        });
+    }
+
+    /// React Aria SubmenuTrigger with non-menu content, opened by pointer.
+    #[test]
+    fn a_pointer_opened_menu_dialog_keeps_the_item_focused_without_an_action() {
+        ordinary_menu("Menu information dialog", |app| {
+            app.click(Role::Button.labeled(TRIGGER)).click(Role::MenuItem.labeled(DELETE));
+            dialogs(app, &[TRIGGER, "Delete permissions"]);
+            assert!(app.exists(PERMISSION));
+            assert_eq!(app.text("#Ids::Count"), "Actions: 0");
+            assert!(app.is_focused(Role::MenuItem.labeled(DELETE)), "{}", app.aria_snapshot());
+            app.press(Key::Escape);
+            dialogs(app, &[]);
+            assert!(app.is_focused(Role::Button.labeled(TRIGGER)));
+            app.click(Role::Button.labeled(TRIGGER)).click(Role::MenuItem.labeled("Open"));
+            assert_eq!(app.text("#Ids::Count"), "Actions: 1");
+        });
+    }
+
+    /// React Aria SubmenuTrigger with non-menu content, opened by keyboard.
+    #[test]
+    fn a_keyboard_opened_menu_dialog_focuses_itself_and_returns_to_its_item() {
+        ordinary_menu("Menu information dialog", |app| {
+            app.focus(Role::Button.labeled(TRIGGER)).press(Key::Down);
+            assert!(app.is_focused(Role::MenuItem.labeled(DELETE)), "{}", app.aria_snapshot());
+            app.press(Key::Enter);
+            dialogs(app, &[TRIGGER, "Delete permissions"]);
+            assert!(app.exists(PERMISSION));
+            assert_eq!(app.text("#Ids::Count"), "Actions: 0");
+            assert!(app.is_focused(Role::Dialog.labeled("Delete permissions")));
+            app.press(Key::Escape);
+            dialogs(app, &[TRIGGER]);
+            assert!(app.is_focused(Role::MenuItem.labeled(DELETE)), "{}", app.aria_snapshot());
+        });
+    }
+}
+
 mod menu_autocomplete {
     use super::*;
     use craft_ui::a11y::State;

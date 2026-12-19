@@ -339,6 +339,7 @@ pub(crate) struct Semantics<'b> {
     pub(crate) controls: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
     pub(crate) label_source: Option<Box<dyn Fn(&Ctx<'b>) -> [Option<crate::view::ElementRef>; 2] + 'b>>,
     pub(crate) description_source: Option<Box<dyn Fn(&Ctx<'b>) -> [Option<crate::view::ElementRef>; 2] + 'b>>,
+    pub(crate) details_source: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
     /// Its description, following cells (`aria_description_with`).
     pub(crate) description_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
@@ -957,6 +958,12 @@ impl<'b> Element<'b> {
             let first = previous.as_ref().and_then(|source| source(cx)[0]);
             [first, cx[target]]
         }));
+        self
+    }
+    /// Links to an exposed element with structured supplemental information
+    /// (`aria-details`). Its content stays separate from the accessible description.
+    pub fn aria_details_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.semantics_part().details_source = Some(Box::new(move |cx| cx[target]));
         self
     }
     /// Its accessible name following cells: an element whose content

@@ -280,7 +280,7 @@ impl Graph<'_> {
                     let fallback_scope = self.focus.modals[..at].iter().rev().map(|&(scope, ..)| scope)
                         .find(|&scope| self.scope_contains(scope, el) || opener.is_some_and(|opener| self.scope_contains(scope, opener)));
                     self.focus.focus_return = Some(crate::focus::Return { target, visible, fallback_scope, callback: Some(callback) });
-                } else if kind != FocusScope::Contain && let Some(target) = target {
+                } else if (kind != FocusScope::Contain || explicit.is_some()) && let Some(target) = target {
                     self.focus.focus_return = Some(crate::focus::Return::to(target, visible));
                 }
             }

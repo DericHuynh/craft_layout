@@ -290,6 +290,46 @@ pub(super) const TOAST: Spec = Spec {
     parts: toast,
 };
 
+pub(super) const LIVE_ANNOUNCER: Spec = Spec {
+    group: Group::Display, title: M::LiveAnnouncerStory, name: "LiveAnnouncer", key: "live announcer polite assertive", icon: IconName::Bell,
+    about: M::LiveAnnouncerAbout, parts: live_announcer,
+};
+
+#[messages]
+enum Announcement {
+    #[text("Announce both messages")] Send,
+    #[text("Clear polite announcements")] ClearPolite,
+    #[text("Clear assertive announcements")] ClearAssertive,
+    #[text("Polite announcements")] Polite,
+    #[text("Assertive announcements")] Assertive,
+    #[text("Draft saved")] Saved,
+    #[text("Connection lost")] Lost,
+}
+
+fn live_announcer<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let announcements = LiveAnnouncer::new(cx);
+    let canvas = rx::column().gap_2().items_start()
+        .child(Button::new(Announcement::Send).on_click(move |cx| {
+            announcements.announce(cx, LivePriority::Assertive, Announcement::Lost);
+            announcements.announce(cx, LivePriority::Polite, Announcement::Saved);
+        }))
+        .child(Button::new(Announcement::ClearPolite).outline().on_click(move |cx| announcements.clear(cx, LivePriority::Polite)))
+        .child(Button::new(Announcement::ClearAssertive).outline().on_click(move |cx| announcements.clear(cx, LivePriority::Assertive)))
+        .child(announcements.region(LivePriority::Polite, Announcement::Polite))
+        .child(announcements.region(LivePriority::Assertive, Announcement::Assertive))
+        .into();
+    let code = cx.derive(|_| String::from(concat!(
+        "let announcements = LiveAnnouncer::new(cx);\n",
+        "rx::column()\n",
+        "    .child(Button::new(\"Announce\").on_click(move |cx|\n",
+        "        announcements.announce(cx, LivePriority::Polite, \"Draft saved\")))\n",
+        "    .child(Button::new(\"Clear\").on_click(move |cx|\n",
+        "        announcements.clear(cx, LivePriority::Polite)))\n",
+        "    .child(announcements.region(LivePriority::Polite, \"Polite announcements\"))",
+    )));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
 /// What the toast's button asks for: the canvas undoes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Trash { Undo }
@@ -416,6 +456,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 12 => return table_links_sample(cx),
                 13 => return table_drag_handle_sample(cx),
                 14 => return table_transfer_sample(cx),
+                15 => return table_touch_selection_sample(cx),
                 _ => return table_keyboard_sample(cx, sample, cells, empty.within()),
             }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
@@ -467,6 +508,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             12 => return String::from("Table::new(files).row_href(file_url)\n    .column(file_column)"),
             13 => return String::from("Table::new(files)\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| {\n        row.drag_handle(\"Drag file\").into()\n    }))\n    .column(file_column)\n    .drag_and_drop(drag.pointer_from_handle())"),
             14 => return String::from("Table::new(destination).selection(selected).on_insert(insert_files)"),
+            15 => return String::from("Table::new(files)\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .on_activate(open_file)\n    .select_on_long_press()"),
             _ => {}
         }
         if cx[sample] == 7 {
@@ -507,7 +549,8 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(3, TableSample::RemoveRow).tab(4, TableSample::RequiredSelection)
             .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged)
             .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
-            .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles).into()),
+            .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles)
+            .tab(15, TableSample::TouchSelection).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
@@ -586,6 +629,9 @@ enum TableSample {
     #[text("At the end of the table")] InsertAtEnd,
     #[text("Received {0}")] ReceivedFile(String),
     #[text("No insertions yet")] NoInsertions,
+    #[text("Touch selection")] TouchSelection,
+    #[text("Touch selection files")] TouchSelectionFiles,
+    #[text("File actions: {0}")] FileActions(usize),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -830,6 +876,22 @@ fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| {
             TableSample::DragOrder(cx[destination_order].iter().map(|&key| FILES[key]).collect::<alloc::vec::Vec<_>>().join(", "))
         }))).into()
+}
+
+fn table_touch_selection_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let files = cx.keyed::<usize, &'static str>();
+    for (key, name) in ["Games", "Projects", "Reports"].into_iter().enumerate() { cx.insert(files, key, name); }
+    let chosen = cx.input(alloc::vec::Vec::<usize>::new());
+    let actions = cx.input(0usize);
+    let table = Table::new(files).label(TableSample::TouchSelectionFiles)
+        .selection(chosen).behavior(rx::collection::Behavior::Replace).select_on_long_press()
+        .on_activate(move |cx, _| cx[actions] += 1)
+        .row_label(|_, name| Text::data(format!("{name} row")))
+        .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0));
+    rx::column().w_full().gap_2()
+        .child(rx::div().w_full().h(px(180.0)).child(table))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len()))))
+        .child(rx::div().id(Ids::Control).child(rx::text(move |cx| TableSample::FileActions(cx[actions])))).into()
 }
 
 fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

@@ -1,2 +1,2 @@
-live-announcer/LiveAnnouncer.test.ts::LiveAnnouncer > clears %s announcements	gap	missing: an imperative announcer with polite and assertive priorities whose queued messages can be cleared (craft_ui has polite live regions only)
+live-announcer/LiveAnnouncer.test.ts::LiveAnnouncer > clears %s announcements	ported	gallery/tests/cases/display.rs::clearing_one_live_log_keeps_the_other_priority
 live-announcer/LiveAnnouncer.test.ts::LiveAnnouncer > clears announcements without assigning innerHTML	n/a	DOM innerHTML assignment

@@ -176,6 +176,12 @@ column().child(Button::new(t("Save")).on_click(move |cx| {
     toasts.push(cx, craft_ui::components::Notification::success(t("Saved")));
 })).child(toaster_at(toasts, ToastPosition::BottomRight))
 
+// LiveAnnouncer
+let announcements = LiveAnnouncer::new(cx);
+column().child(Button::new(t("Announce")).on_click(move |cx| {
+    announcements.announce(cx, LivePriority::Polite, t("Draft saved"));
+})).child(announcements.region(LivePriority::Polite, t("Polite announcements")))
+
 // Table
 let names = cx.keyed::<u32, String>();
 cx.insert(names, 1, "Ada".into());

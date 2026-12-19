@@ -315,6 +315,70 @@ fn searched_menu_demo<'b>(cx: &mut rx::Ui<'b>, kind: u8) -> rx::View<'b> {
         .into()
 }
 
+#[craft_ui::messages]
+enum MenuDialogMsg {
+    #[text("Menu form dialog")] Form,
+    #[text("Nested menu dialogs")] Nested,
+    #[text("Menu information dialog")] Information,
+    #[text("Menu button")] Trigger,
+    #[text("Outside menu")] Outside,
+    #[text("Open")] Open,
+    #[text("Rename…")] Rename,
+    #[text("Duplicate")] Duplicate,
+    #[text("Share…")] Share,
+    #[text("Delete…")] Delete,
+    #[text("Delete permissions")] Permissions,
+    #[text("Contact your administrator for permissions to delete.")] PermissionMessage,
+    #[text("Sign up")] SignUp,
+    #[text("First name")] FirstName,
+    #[text("Last name")] LastName,
+    #[text("Share options")] ShareOptions,
+    #[text("Nested subdialog")] NestedSubdialog,
+    #[text("Contact")] Contact,
+    #[text("Email")] Email,
+    #[text("Contact number")] ContactNumber,
+    #[text("Submit")] Submit,
+    #[text("B")] B,
+    #[text("C")] C,
+    #[text("Test")] Test,
+    #[text("Actions: {0}")] Actions(usize),
+}
+
+fn ordinary_menu_dialog_demo<'b>(cx: &mut rx::Ui<'b>, kind: u8) -> rx::View<'b> {
+    use MenuDialogMsg as D;
+    let actions = cx.input(0usize);
+    let count = move |cx: &mut rx::Ui<'b>| cx[actions] += 1;
+    let menu = DropdownMenu::new().trigger(Button::new(D::Trigger).outline()).menu(move |menu| {
+        if kind == 9 {
+            return menu.dialog_item(D::Delete, D::Permissions, |_| rx::div().w(px(178.0))
+                .child(rx::label(D::PermissionMessage)).into()).item(D::Open, count);
+        }
+        let mut menu = menu.item(D::Open, count).item(D::Rename, count).item(D::Duplicate, count);
+        menu = if kind == 7 {
+            menu.dialog_item(D::Share, D::SignUp, |cx| {
+                let first = cx.input(String::new());
+                let last = cx.input(String::new());
+                rx::column().w(px(178.0)).gap_2().child(rx::div().font_semibold().child(rx::label(D::SignUp)))
+                    .child(TextInput::new(first).label(D::FirstName)).child(TextInput::new(last).label(D::LastName)).into()
+            })
+        } else {
+            menu.dialog_item(D::Share, D::ShareOptions, |_| {
+                let submenu = PopupMenu::new().dialog_item(D::NestedSubdialog, D::Contact, |cx| {
+                    let email = cx.input(String::new());
+                    let number = cx.input(String::new());
+                    rx::column().w(px(178.0)).gap_2().child(rx::div().font_semibold().child(rx::label(D::Contact)))
+                        .child(TextInput::new(email).label(D::Email).auto_focus())
+                        .child(TextInput::new(number).label(D::ContactNumber)).child(Button::new(D::Submit)).into()
+                }).item(D::B, |_| {}).item(D::C, |_| {});
+                rx::column().gap_2().child(submenu).child(Button::new(D::Test)).into()
+            })
+        };
+        menu.item(D::Delete, count)
+    });
+    rx::column().items_start().gap_3().child(Button::new(D::Outside)).child(menu)
+        .child(rx::text(move |cx| D::Actions(cx[actions])).id(Ids::Count)).into()
+}
+
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::Mode;
     let destructive = cx.input(true);
@@ -338,6 +402,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ), cx[searched]);
     let menus = rx::row().gap_3().items_start()
         .child(dynamic(args, move |_, ((destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections, links, contain), searched)| {
+            if searched >= 7 { return rx::view(move |cx| ordinary_menu_dialog_demo(cx, searched)); }
             if searched != 0 { return rx::view(move |cx| searched_menu_demo(cx, searched)); }
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
@@ -416,6 +481,14 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[searched] >= 7 {
+            let (item, title) = match cx[searched] {
+                7 => ("Share…", "Sign up"),
+                8 => ("Share…", "Share options"),
+                _ => ("Delete…", "Delete permissions"),
+            };
+            return format!("DropdownMenu::new()\n    .trigger(Button::new(\"Menu button\"))\n    .menu(|menu| menu.dialog_item({item:?}, {title:?}, |cx| …))");
+        }
         if cx[searched] != 0 { return String::from("PopupMenu::new().searchable(\"Search actions\")\n    .item(\"Foo\", |cx| …)"); }
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
         let loading = if cx[loading] { "\n        .loading(|_| true)" } else { "" };
@@ -455,7 +528,8 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         (Arg::Searchable, TabBar::new(searched).pill().wrap().id(Arg::Searchable)
             .tab(0, SearchMenuMsg::Standard).tab(1, SearchMenuMsg::Autocomplete).tab(2, SearchMenuMsg::Submenus)
             .tab(3, SearchMenuMsg::Subdialogs).tab(4, SearchMenuMsg::Mixed)
-            .tab(5, SearchMenuMsg::AfterButtons).tab(6, SearchMenuMsg::BeforeButtons).into()),
+            .tab(5, SearchMenuMsg::AfterButtons).tab(6, SearchMenuMsg::BeforeButtons)
+            .tab(7, MenuDialogMsg::Form).tab(8, MenuDialogMsg::Nested).tab(9, MenuDialogMsg::Information).into()),
         bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
         bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),

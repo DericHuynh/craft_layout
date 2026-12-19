@@ -871,6 +871,11 @@ export async function run(canvas, source, options = {}) {
   // A tool locale for scripts and layout checks: `?locale=identity|pseudo`.
   const locale = { identity: 1, pseudo: 2 }[new URLSearchParams(location.search).get('locale')];
   if (locale && k.craft_locale) k.craft_locale(locale);
+  if (k.craft_language) {
+    const updateLanguage = () => k.craft_language(navigator.language);
+    updateLanguage();
+    window.addEventListener('languagechange', updateLanguage);
+  }
   // `?flash`: update flashes on from the start (before the app starts, so
   // a toggle for them starts on too).
   if (new URLSearchParams(location.search).has('flash') && k.craft_flash_updates) k.craft_flash_updates(true);
@@ -1192,6 +1197,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-readonly', node.readOnly ? 'true' : undefined);
     attr(el, 'aria-required', node.required ? 'true' : undefined);
     attr(el, 'aria-live', node.live);
+    attr(el, 'aria-relevant', node.role === 'log' && node.live ? 'additions' : undefined);
     attr(el, 'aria-valuetext', editableCombo ? undefined : node.valueText);
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
     attr(el, 'aria-orientation', node.orientation);
@@ -1220,6 +1226,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftOwnLabel = node.ownLabel == null ? null : node.id;
     el._craftDescribedBy = node.describedBy;
     el._craftAlsoDescribedBy = node.alsoDescribedBy;
+    el._craftDetails = node.details;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
     if (node.role === 'row') attr(el, 'data-href', rowHref);
     // An anchor without a target is no link to the browser: say it is one.
@@ -1271,6 +1278,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     const description = idOf(el._craftDescribedBy);
     const extraDescription = idOf(el._craftAlsoDescribedBy);
     attr(el, 'aria-describedby', description && extraDescription ? `${description} ${extraDescription}` : description || extraDescription);
+    attr(el, 'aria-details', idOf(el._craftDetails));
     const labels = [el._craftOwnLabel, el._craftLabelledBy, el._craftAlsoLabelledBy].map(idOf).filter(Boolean);
     attr(el, 'aria-labelledby', labels.join(' ') || undefined);
   }

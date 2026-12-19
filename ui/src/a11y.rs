@@ -141,6 +141,8 @@ pub enum Role {
     /// A live region whose changes are announced politely: a result
     /// count, the selected result (`Element::live`).
     Status,
+    /// A live record of additions, such as an announcement queue (`log`).
+    Log,
     /// An application's menu bar: its items open menus.
     MenuBar,
     /// A row of controls the arrow keys move between (`Toolbar`).
@@ -222,11 +224,11 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 61] = [
+        const ROLES: [Role; 62] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Meter, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
-            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
+            Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::Log, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
             Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox, Role::Tooltip, Role::Application,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
@@ -250,6 +252,7 @@ impl Role {
             Role::AlertDialog => "alertdialog",
             Role::Alert => "alert",
             Role::Status => "status",
+            Role::Log => "log",
             Role::MenuBar => "menubar",
             Role::Toolbar => "toolbar",
             Role::Searchbox => "searchbox",
@@ -559,6 +562,7 @@ pub struct Semantics {
     /// The mounted element that supplies this node's accessible name.
     pub(crate) label_source: [Option<crate::view::ElementRef>; 2],
     pub(crate) description_source: [Option<crate::view::ElementRef>; 2],
+    pub(crate) details_source: Option<crate::view::ElementRef>,
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
     /// The current item of its set (`aria-current="page"`,
@@ -662,6 +666,8 @@ pub struct A11yNode {
     pub described_by: Option<u64>,
     /// A second exposed node supplying this element's description in reading order.
     pub also_described_by: Option<u64>,
+    /// The exposed node with structured supplemental information (aria-details).
+    pub details: Option<u64>,
     /// How an editable combobox completes text.
     pub autocomplete: Option<Autocomplete>,
     /// An editable numeric text field, rather than a segmented spin button.
@@ -983,6 +989,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     if let Some(name) = &node.own_label { out.push_str(",\"ownLabel\":"); escape(out, name); }
     if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     if let Some(id) = node.also_described_by { out.push_str(&alloc::format!(",\"alsoDescribedBy\":{id}")); }
+    if let Some(id) = node.details { out.push_str(&alloc::format!(",\"details\":{id}")); }
     if node.editable_text { out.push_str(",\"editableText\":true"); }
     if let Some(a) = node.autocomplete {
         out.push_str(",\"autocomplete\":");

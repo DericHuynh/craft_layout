@@ -130,7 +130,7 @@ rac/Table.test.js::Table > async loading > accepts a user defined scrollRef	n/a	
 rac/Table.test.js::Table > async loading > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer, scroll ref and virtualizer sentinel
 rac/Table.test.js::Table > async loading > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer, scroll ref and virtualizer sentinel
 rac/Table.test.js::Table > async loading > virtualized > should have the correct row indicies after loading more items	ported	gallery/tests/cases/display.rs::an_asynchronous_page_updates_table_indices_without_numbering_the_loader
-rac/Table.test.js::Table > with pointer events > should show checkboxes on long press	gap	missing: a long touch press on a row shows the selection checkboxes
+rac/Table.test.js::Table > with pointer events > should show checkboxes on long press	ported	gallery/tests/cases/display.rs::a_table_long_touch_reveals_the_selection_checkboxes
 rac/Table.test.js::Table > contexts > should not propagate the checkbox context from selection into other cells	n/a	React context leakage
 rac/Table.test.js::Table > Suspense > should support React Suspense without transitions	n/a	React Suspense
 rac/Table.test.js::Table > Suspense > should support React Suspense with transitions	n/a	React Suspense

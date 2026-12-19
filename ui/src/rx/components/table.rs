@@ -273,6 +273,7 @@ pub struct Table<'b, K: 'static, V: 'static> {
     load_more: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     tab_keys: bool,
     press_up: bool,
+    touch_selection: bool,
     style: StyleRefinement,
 }
 
@@ -290,7 +291,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
             on_activate: None, row_href: None, on_row_click: None, checked: None, checked_one: false, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
             focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, search_text: None, row_label: None, page: None, mac: None,
-            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, style: StyleRefinement::default(),
+            empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, touch_selection: false, style: StyleRefinement::default(),
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
@@ -361,6 +362,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// default) or replace (Ctrl adds, Shift extends, a double click or
     /// Enter acts).
     pub fn behavior(mut self, behavior: Behavior) -> Self { self.logic.behavior = behavior; self }
+
+    /// With multiple replace selection, holding an actionable row with a
+    /// finger selects it and shows checkboxes until the selection is empty.
+    pub fn select_on_long_press(mut self) -> Self { self.touch_selection = true; self }
     /// Rows `f` holds disabled: never selected, and passed over by the
     /// keys (or focused still, with [`DisabledBehavior::Selection`]).
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
@@ -476,6 +481,8 @@ struct Shared<'b, K: 'static, V: 'static> {
     spans: &'b [Option<SpanByKey<'b, K>>],
     row_headers: &'b [bool],
     checks: bool,
+    touch_checks: Option<crate::rx::Input<'b, bool>>,
+    touch_select: Option<TouchSelect<'b, K>>,
     selectable_rows: bool,
     focus: crate::rx::Which<'b, Option<GridKey<K>>>,
     cursor: crate::rx::Which<'b, Option<K>>,
@@ -490,6 +497,11 @@ struct Shared<'b, K: 'static, V: 'static> {
     steer: &'b core::cell::Cell<Option<bool>>,
     root_ref: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
     set_focus: &'b dyn Fn(&mut Ui<'b>, GridKey<K>),
+}
+
+struct TouchSelect<'b, K> {
+    accepts: &'b dyn Fn(&Ctx<'b>, &K) -> bool,
+    begin: &'b dyn Fn(&mut Ui<'b>, K),
 }
 
 /// A cell of column `i`: its width (the least, for one that grows) and
@@ -539,7 +551,7 @@ fn active_outline(el: crate::rx::Element<'_>) -> crate::rx::Element<'_> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, style: _ } = table;
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style: _ } = table;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -559,9 +571,12 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     // press replaces it, and it is never emptied by a press or Escape.
     let coupled = !checks && selection.is_none() && logic.mode != Mode::None;
     if coupled { logic.behavior = Behavior::Replace; logic.disallow_empty = true; }
-    let select_on_focus = logic.behavior == Behavior::Replace;
+    let replaces = logic.behavior == Behavior::Replace;
     let escape = escape.unwrap_or(if coupled { Escape::Keep } else { Escape::Clear });
     let mode = logic.mode;
+    let touch_checks = (touch_selection && !checks && replaces && mode == Mode::Multiple).then(|| cx.input(false));
+    let touch_mode = move |cx: &Ctx<'b>| touch_checks.is_some_and(|visible| cx[visible]);
+    let select_on_focus = move |cx: &Ctx<'b>| replaces && !touch_mode(cx);
     let disabled_behavior = logic.disabled_behavior;
     let logic: &'b RefCell<SelectionLogic<K>> = cx.alloc(RefCell::new(logic));
     let search: &'b RefCell<Typeahead<GridKey<K>>> = cx.alloc(RefCell::new(Typeahead::new()));
@@ -608,7 +623,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         range
     });
     let columns_n = texts.len();
-    let lead = usize::from(checks);
+    let lead = move |cx: &Ctx<'b>| usize::from(checks || touch_mode(cx));
     let headings = sorters.iter().any(Option::is_some) || bounds.iter().any(|(_, max)| max.is_finite());
     let keys: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = &**cx.alloc(keys);
     // Whether a column sorts the rows now.
@@ -692,6 +707,25 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         write(cx, &picked);
     };
     let toggle: &'b dyn Fn(&mut Ui<'b>, K, bool) = cx.alloc(toggle);
+    let touch_select = touch_checks.map(|visible| {
+        cx.effect(move |cx| cx[visible] && read(cx).is_empty(), move |cx, cleared| if cleared {
+            logic.borrow_mut().behavior = Behavior::Replace;
+            cx[visible] = false;
+        });
+        let accepts: &'b dyn Fn(&Ctx<'b>, &K) -> bool = cx.alloc(move |cx: &Ctx<'b>, key: &K| {
+            !cx[visible] && has_action(key) && selectable(cx, key)
+        });
+        let begin: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(move |cx: &mut Ui<'b>, key: K| {
+            let target = if focus_mode == FocusMode::Cell && columns_n > 0 { GridKey::Cell(key.clone(), 0) } else { GridKey::Row(key.clone()) };
+            set_focus(cx, target);
+            toggle(cx, key, false);
+            if !read(cx).is_empty() {
+                logic.borrow_mut().behavior = Behavior::Toggle;
+                cx[visible] = true;
+            }
+        });
+        TouchSelect { accepts, begin }
+    });
     // A row or cell pressed with the pointer (React Aria's
     // `useSelectableItem`): focus to it; then the row is selected when the
     // press is not its action, and the action runs when it is. A second
@@ -713,7 +747,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         let mut picked = read(cx);
         let acts = |k: &K| has_action(k) && !logic.borrow().is_disabled(off(cx, k));
         let p = { let l = logic.borrow(); ItemPress::of(&k, &l, &picked, &|k| selectable(cx, k), &acts) };
-        if p.selects && !p.primary && !selected_down {
+        let acts_on_press = p.primary || (touch_checks.is_some() && event.touch && p.secondary);
+        if p.selects && !acts_on_press && !selected_down {
             if down { downed.mark(&k); }
             let toggle = if mac { modifiers.platform } else { modifiers.control };
             let by = if event.touch { Pointer::Touch } else { Pointer::Mouse };
@@ -722,7 +757,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             write(cx, &picked);
         }
         if down { return; }
-        if p.primary || (p.secondary && again) { activate(cx, &k); }
+        if acts_on_press || (p.secondary && again) { activate(cx, &k); }
         if !modifiers.shift && let Some(f) = on_row_click { crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
     };
     let press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, &PointerEvent, bool) = cx.alloc(press);
@@ -766,14 +801,14 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         crate::rx::drag::zone_at_node(cx, cfg, w, root_ref)
     });
     let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, selectable_rows: mode != Mode::None, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, touch_checks, touch_select, selectable_rows: mode != Mode::None, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
     let mut header_row = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).bg(colors.muted.opacity(0.4))
         .aria_structure(Structure { row_index: Some(1), ..Structure::default() });
     let mut resize_handles = Vec::with_capacity(columns_n);
-    if checks {
+    if checks || touch_checks.is_some() {
         let mut header = check_box().role(Role::ColumnHeader).aria_structure(Structure { col_index: Some(1), ..Structure::default() });
         if mode == Mode::Multiple {
             // Every row selected (none shown: not), or some.
@@ -787,6 +822,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 .disabled(move |cx| { rows.follow(cx); rows.len(cx) == 0 });
             header = header.child(all_box);
         }
+        if let Some(visible) = touch_checks { header = header.style_with(move |cx, s| if cx[visible] { s } else { s.hidden() }); }
         header_row = header_row.child(header);
     }
     for (i, heading) in names.into_iter().enumerate() {
@@ -799,7 +835,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if can_sort {
             cell = cell.cursor_pointer().gap_1()
                 .aria_structure_with(move |cx| Structure {
-                    col_index: Some(lead + i + 1),
+                    col_index: Some(lead(cx) + i + 1),
                     sort: way(cx).map(|w| if w == SortOrder::Ascending { crate::a11y::Sort::Ascending } else { crate::a11y::Sort::Descending }),
                     ..Structure::default()
                 })
@@ -815,8 +851,10 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                         .then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())
                         .otherwise(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())).into()
                 })));
+        } else if touch_checks.is_some() {
+            cell = cell.aria_structure_with(move |cx| Structure { col_index: Some(lead(cx) + i + 1), ..Structure::default() });
         } else {
-            cell = cell.aria_structure(Structure { col_index: Some(lead + i + 1), ..Structure::default() });
+            cell = cell.aria_structure(Structure { col_index: Some(usize::from(checks) + i + 1), ..Structure::default() });
         }
         // The width grip, over the heading's end.
         let from = cx.input(0.0f32);
@@ -924,7 +962,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         // The cells' controls are reached by the keys below, not by Tab's
         // own order: Tab leaves the table.
         .state(State::ArrowsOnly, |_| true)
-        .aria_structure_with(move |cx| { rows.follow(cx); Structure { row_count: Some(rows.len(cx) + 1), col_count: Some(columns_n + lead), ..Structure::default() } })
+        .aria_structure_with(move |cx| { rows.follow(cx); Structure { row_count: Some(rows.len(cx) + 1), col_count: Some(columns_n + lead(cx)), ..Structure::default() } })
         .on(crate::rx::Focus, move |cx, &on| {
             if !on || !crate::events::focus_is_visible() || focus_of(cx).is_some() { return; }
             let target = {
@@ -943,7 +981,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             if let Some(target) = target {
                 if let Some(k) = target.row() {
                     handle.scroll_to(cx, k, crate::rx::Align::Nearest);
-                    if select_on_focus && mode != Mode::None {
+                    if select_on_focus(cx) && mode != Mode::None {
                         let picked = read(cx);
                         if picked.is_empty() && selectable(cx, k) {
                             let mut next = picked;
@@ -1020,7 +1058,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 event.stop_propagation();
                 return;
             }
-            let options = KeyOptions { wrap: false, escape, select_on_focus, no_select_all: false, typeahead, from_field: false, rtl, mac };
+            let options = KeyOptions { wrap: false, escape, select_on_focus: select_on_focus(cx), no_select_all: false, typeahead, from_field: false, rtl, mac };
             let mut picked = read(cx).map_keys();
             let before = picked.clone();
             let outcome = {
@@ -1071,10 +1109,9 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
     if let Some(loading) = loading {
         root = root.aria_busy(loading).child(crate::rx::show(move |cx| loading(cx)).then(move |_| {
-            let columns = columns_n + lead;
             let message = crate::strings::KitMessage::LoadingMore;
             let cell = crate::rx::row().role(Role::RowHeader).items_center().gap_2().px_3().min_h_10()
-                .aria_structure(Structure { col_span: Some(columns.max(1)), ..Structure::default() })
+                .aria_structure_with(move |cx| Structure { col_span: Some((columns_n + lead(crate::rx::outer(cx))).max(1)), ..Structure::default() })
                 .text_sm().text_color(crate::theme::colors().muted_foreground)
                 .child(super::spinner().role(Role::ProgressBar).aria_label(crate::strings::KitMessage::Loading))
                 .child(crate::rx::label(message.clone()));
@@ -1091,11 +1128,11 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 /// A body row, for its key.
 #[crate::view]
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) {
-    let Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, selectable_rows, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
+    let Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, touch_checks, ref touch_select, selectable_rows, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off, zone };
-    let lead = usize::from(checks);
+    let lead = move |cx: &Ctx<'c>| usize::from(checks || touch_checks.is_some_and(|visible| cx[visible]));
     let st = state.clone();
     let is_selected = move |cx: &Ctx<'c>| st.is_selected(cx);
     let st = state.clone();
@@ -1139,11 +1176,23 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             crate::rx::enter(cx, this, move |cx| press(cx, g, event, true));
         } });
     }
+    if let Some(touch_select) = touch_select {
+        let (accepts, begin) = (touch_select.accepts, touch_select.begin);
+        let eligibility = k.clone();
+        let target = k.clone();
+        line = line.on_long_press_when(crate::events::LONG_PRESS_MS, move |cx, touch| {
+            touch && zone.is_none_or(|zone| !zone.owns_pointer_press())
+                && cx[me].and_then(|row| row.focused_inside()).is_none() && accepts(crate::rx::outer(cx), &eligibility)
+        }, move |cx| {
+            let key = target.clone();
+            crate::rx::enter(cx, this, move |cx| begin(cx, key));
+        });
+    }
     if let Some(z) = zone {
-        line = z.row(cx, line, k.clone(), me);
+        line = z.row_with_touch_selection(cx, line, k.clone(), me, touch_select.as_ref().map(|select| select.accepts));
         if let Some(hint) = z.hint(crate::rx::outer(cx), &k) { line = line.aria_description(hint); }
     }
-    if checks {
+    if checks || touch_checks.is_some() {
         let (get, set, extend) = (state.clone(), k.clone(), k.clone());
         let mut mine = super::Checkbox::new(Binding::split(move |cx| get.is_selected(cx), move |cx, _| {
             let key = set.clone();
@@ -1156,8 +1205,10 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let key = k.clone();
             mine = mine.accessibility_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
         }
-        line = line.child(check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
-            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine));
+        let mut column = check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine);
+        if let Some(visible) = touch_checks { column = column.style_with(move |cx, s| if cx[visible] { s } else { s.hidden() }); }
+        line = line.child(column);
     }
     for columns in cell_ranges(spans, &k) {
         let i = columns.start;
@@ -1173,8 +1224,11 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         let child_focus = child_modes[i];
         let role = if row_headers[i] { Role::RowHeader } else { Role::Cell };
         let active = has_focus.clone();
-        let mut cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm().node_ref(cell_ref)
-            .aria_structure(Structure { col_index: Some(lead + i + 1), col_span: (span > 1).then_some(span), ..Structure::default() })
+        let structure = move |leading| Structure { col_index: Some(leading + i + 1), col_span: (span > 1).then_some(span), ..Structure::default() };
+        let cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm().node_ref(cell_ref);
+        let cell = if touch_checks.is_some() { cell.aria_structure_with(move |cx| structure(lead(cx))) }
+            else { cell.aria_structure(structure(usize::from(checks))) };
+        let mut cell = cell
             .aria_active_descendant(move |cx| active(cx) && announces_cursor(cx))
             .on(crate::rx::Click, { let me = me.clone(); move |cx, event| {
                 event.stop_propagation();
@@ -1184,7 +1238,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
                 crate::rx::enter(cx, this, move |cx| press(cx, g, event, false));
             } })
             .on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let me = me.clone(); move |cx, event| {
-                if !on_down { return; }
+                if !on_down || (touch_select.is_some() && event.touch) { return; }
                 event.stop_propagation();
                 if !super::DownPress::<K>::selects_down() || cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
                 let g = me.clone();

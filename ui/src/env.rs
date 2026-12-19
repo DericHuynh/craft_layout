@@ -468,6 +468,19 @@ impl EnvKey for Region {
     }
 }
 
+/// The host's language, used for formatting and the window's default direction.
+/// A provided region or translation still applies within its own subtree.
+pub fn set_system_language(language: crate::intl::Language) {
+    use crate::style::Dir;
+    let rtl = crate::strings::right_to_left(&language.tag()) || crate::strings::locale() == crate::strings::Locale::PseudoRtl;
+    set(Region, language);
+    let dir = if rtl { Dir::Rtl } else { Dir::Ltr };
+    if let Some(mut layout) = crate::graph::with(|graph| graph.layout_defaults) && layout.dir != dir {
+        layout.dir = dir;
+        set(Layout, layout);
+    }
+}
+
 /// The layout defaults (how items shrink, stretch and keep their content);
 /// a subtree's with [`provide`].
 pub struct Layout;

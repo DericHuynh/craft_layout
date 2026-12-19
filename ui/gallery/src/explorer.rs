@@ -365,7 +365,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Tabs => &["kit::tabs::*", "rx_components::a_tab_bar_*", "rx_components::message_and_icon_tabs_*"],
         ToggleGroup => &["rx_components::a_button_group_*"],
         Toggle => &["kit::toggle::*"],
-        Clipboard | DropZone => &[],
+        Clipboard | DropZone | LiveAnnouncer => &[],
         Separator => &["kit::separator::*"],
         NumberInput => &["kit::number_input::*"],
         Tag => &["kit::tag::*"],

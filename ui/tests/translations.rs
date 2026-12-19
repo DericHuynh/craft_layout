@@ -136,6 +136,31 @@ fn another_crates_enum_is_shown_through_a_message() {
 #[messages] pub enum Side { #[text("start")] Start, #[text("end")] End }
 craft_ui::translations! { pub Arabic for Side as "ar" { Side::Start => "بداية", Side::End => "نهاية" } }
 
+#[test]
+fn browser_language_changes_flip_only_the_inherited_layout() {
+    use craft_ui::{language, web::WebApp};
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    enum Id { Start, End, FixedStart, FixedEnd }
+    impl Names<kind::Id> for Id {}
+
+    let mut app = WebApp::rx(300.0, 200.0, |_| {
+        env::set_system_language(language!("he-IL"));
+        column()
+            .child(row().w(px(300.0)).child(label(Side::Start).id(Id::Start)).child(label(Side::End).id(Id::End)))
+            .child(env::refine(env::Messages::<TaskMsg>::KEY, German, |_| row().w(px(300.0))
+                .child(label(TaskMsg::Title).id(Id::FixedStart)).child(label(TaskMsg::Save).id(Id::FixedEnd))))
+            .into()
+    });
+    for (locale, rtl) in [("he-IL", true), ("en-US", false), ("he-IL", true), ("ja-JP", false), ("pt-PT", false)] {
+        let h = app.harness();
+        env::set_system_language(craft_ui::intl::Language::parse(locale).unwrap());
+        assert_eq!(env::window(env::Region).tag(), locale);
+        assert_eq!(h.bounds(Id::Start).x > h.bounds(Id::End).x, rtl);
+        assert!(h.bounds(Id::FixedStart).x < h.bounds(Id::FixedEnd).x);
+        assert_eq!(h.text(Id::FixedStart), "Aufgaben");
+    }
+}
+
 /// A translation written right to left lays its subtree out that way.
 #[test]
 fn a_right_to_left_translation_lays_its_subtree_out_right_to_left() {

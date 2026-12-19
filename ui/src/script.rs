@@ -111,6 +111,8 @@ pub enum Check {
     LabelledBy(&'static str, &'static str, &'static str),
     /// A node's accessible description comes from the given node.
     DescribedBy(&'static str, &'static str, &'static str),
+    /// The first element exposes a structured details relation to the named target.
+    Details(&'static str, &'static str, &'static str),
     /// A node exposes this link destination.
     Href(&'static str, &'static str),
     /// Where the control named the first stands in a tree or a grid says
@@ -239,6 +241,8 @@ impl Check {
     pub const fn labelled_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::LabelledBy(name, role, target) }
     /// Checks an accessible description's source element.
     pub const fn described_by(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::DescribedBy(name, role, target) }
+    /// Checks the actual aria-details relationship, resolving the target id.
+    pub const fn details(name: &'static str, role: &'static str, target: &'static str) -> Check { Check::Details(name, role, target) }
     /// The accessible node named `name` exposes the link destination `url`.
     pub const fn href(name: &'static str, url: &'static str) -> Check { Check::Href(name, url) }
     /// Where the control named `name` stands in a tree or a grid says
@@ -475,14 +479,18 @@ impl Check {
                     None => Err(alloc::format!("no mark {mark:?}: readonly, invalid or required")),
                 }
             }
-            Check::LabelledBy(name, role, target) | Check::DescribedBy(name, role, target) => {
+            Check::LabelledBy(name, role, target) | Check::DescribedBy(name, role, target) | Check::Details(name, role, target) => {
                 let nodes = harness.accessibility();
                 let is_source = |n: &crate::a11y::A11yNode| match name.strip_prefix('#') {
                     Some(id) => n.element_id.is_some_and(|e| alloc::format!("{e}") == id),
                     None => n.name == name,
                 };
                 let found = nodes.iter().filter(|n| is_source(n)).any(|n| {
-                    let references = if matches!(self, Check::DescribedBy(..)) { [n.described_by, None] } else { [n.labelled_by, n.also_labelled_by] };
+                    let references = match self {
+                        Check::DescribedBy(..) => [n.described_by, n.also_described_by],
+                        Check::Details(..) => [n.details, None],
+                        _ => [n.labelled_by, n.also_labelled_by],
+                    };
                     references.into_iter().flatten().any(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))
                 });
                 if found { Ok(()) } else { Err(alloc::format!("{self} does not hold")) }
@@ -562,6 +570,7 @@ impl core::fmt::Display for Check {
             Check::Controls(name, role, target) => write!(f, "{name} controls {role} {target}"),
             Check::LabelledBy(name, role, target) => write!(f, "{name} is labelled by {role} {target}"),
             Check::DescribedBy(name, role, target) => write!(f, "{name} is described by {role} {target}"),
+            Check::Details(name, role, target) => write!(f, "{name} has details in {role} {target}"),
             Check::Href(name, url) => write!(f, "{name} links to {url}"),
             Check::Structure(name, part) => write!(f, "{name} says {part}"),
             Check::State(target, state, on) => {
