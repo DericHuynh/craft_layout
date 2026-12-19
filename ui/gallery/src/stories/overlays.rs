@@ -167,7 +167,7 @@ fn dialog_stack<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     rx::column().gap_2().items_start()
         .child(Button::new(M::OpenLowerDialog).on_click(move |cx| cx[lower] = true))
         .child(rx::column().id(Ids::Scroller).h(px(110.0)).w(px(180.0)).scroll_y().scroll_offset(offset).child(lines(M::FolderN)))
-        .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::DialogScrollPosition(cx[offset].1.round() as u64))))
+        .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::DialogScrollPosition(libm::roundf(cx[offset].1) as u64))))
         .child(Dialog::new(lower).title(M::LowerDialog).id(StackDialog::Lower).centered()
             .content_element(move |_| rx::column().child(Button::new(M::OpenUpperDialog).on_click(move |cx| cx[upper] = true))))
         .child(Dialog::new(upper).title(M::UpperDialog).id(StackDialog::Upper).centered()
