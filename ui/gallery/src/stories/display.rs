@@ -457,6 +457,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 13 => return table_drag_handle_sample(cx),
                 14 => return table_transfer_sample(cx),
                 15 => return table_touch_selection_sample(cx),
+                16 => return table_tree_sample(cx, rtl),
                 _ => return table_keyboard_sample(cx, sample, cells, empty.within()),
             }
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
@@ -509,6 +510,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             13 => return String::from("Table::new(files)\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| {\n        row.drag_handle(\"Drag file\").into()\n    }))\n    .column(file_column)\n    .drag_and_drop(drag.pointer_from_handle())"),
             14 => return String::from("Table::new(destination).selection(selected).on_insert(insert_files)"),
             15 => return String::from("Table::new(files)\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .on_activate(open_file)\n    .select_on_long_press()"),
+            16 => return String::from("Table::new(files)\n    .column(file_name)\n    .column(file_type)\n    .column(modified_date)\n    .tree(TableTree::new(0, hierarchy).default_expanded([games]))"),
             _ => {}
         }
         if cx[sample] == 7 {
@@ -550,7 +552,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged)
             .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
             .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles)
-            .tab(15, TableSample::TouchSelection).into()),
+            .tab(15, TableSample::TouchSelection).tab(16, TableSample::FileHierarchy).into()),
         text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
         bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
@@ -632,6 +634,17 @@ enum TableSample {
     #[text("Touch selection")] TouchSelection,
     #[text("Touch selection files")] TouchSelectionFiles,
     #[text("File actions: {0}")] FileActions(usize),
+    #[text("File hierarchy")] FileHierarchy,
+    #[text("File tree")] FileTree,
+    #[text("Start collapsed")] StartCollapsed,
+    #[text("Default expansion")] DefaultExpansion,
+    #[text("Controlled expansion")] ControlledExpansion,
+    #[text("Apply expansion request")] ApplyExpansion,
+    #[text("Before the file tree")] BeforeFileTree,
+    #[text("Type")] FileType,
+    #[text("Date modified")] FileDate,
+    #[text("Expansion changes: {0}")] ExpansionChanges(usize),
+    #[text("Selection changes: {0}")] TreeSelectionChanges(usize),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -892,6 +905,73 @@ fn table_touch_selection_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(rx::div().w_full().h(px(180.0)).child(table))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len()))))
         .child(rx::div().id(Ids::Control).child(rx::text(move |cx| TableSample::FileActions(cx[actions])))).into()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TreeFile {
+    name: &'static str,
+    kind: &'static str,
+    date: &'static str,
+    parent: Option<usize>,
+}
+
+const TREE_FILES: [TreeFile; 10] = [
+    TreeFile { name: "Games", kind: "Folder", date: "6/7/2023", parent: None },
+    TreeFile { name: "Mario Kart", kind: "Game", date: "8/27/1992", parent: Some(0) },
+    TreeFile { name: "Tetris", kind: "Game", date: "1/27/1988", parent: Some(0) },
+    TreeFile { name: "Pac-Man", kind: "Game", date: "5/22/1980", parent: Some(0) },
+    TreeFile { name: "Applications", kind: "Folder", date: "4/7/2025", parent: None },
+    TreeFile { name: "Photoshop", kind: "Application", date: "2/19/1990", parent: Some(4) },
+    TreeFile { name: "Premiere", kind: "Application", date: "9/24/2003", parent: Some(4) },
+    TreeFile { name: "Lightroom", kind: "Application", date: "10/18/2017", parent: Some(4) },
+    TreeFile { name: "2024 Financial Report", kind: "PDF Document", date: "12/30/2024", parent: None },
+    TreeFile { name: "Job Posting", kind: "Text Document", date: "1/18/2025", parent: None },
+];
+
+fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
+    use alloc::collections::BTreeSet;
+    let mode = cx.input(0u8);
+    let files = cx.keyed::<usize, TreeFile>();
+    for (key, file) in TREE_FILES.into_iter().enumerate() { cx.insert(files, key, file); }
+    rx::column().w_full().items_start().gap_2()
+        .child(TabBar::new(mode).pill().wrap().w_full().tab(0, TableSample::StartCollapsed)
+            .tab(1, TableSample::DefaultExpansion).tab(2, TableSample::ControlledExpansion))
+        .child(dynamic(move |cx| cx[mode], move |cx, mode| {
+            let applied = cx.input(BTreeSet::from([0usize]));
+            let requested = cx.input(BTreeSet::<usize>::new());
+            let expansion_changes = cx.input(0usize);
+            let chosen = cx.input(alloc::vec::Vec::<usize>::new());
+            let selection_changes = cx.input(0usize);
+            let tree = TableTree::new(0, |_| TREE_FILES.iter().enumerate().map(|(key, file)| (key, file.parent)).collect());
+            let tree = match mode {
+                1 => tree.default_expanded([0]),
+                2 => tree.expanded(Binding::split(move |cx| cx[applied].clone(), |_, _| {})),
+                _ => tree,
+            }.on_expanded_change(move |cx, keys| {
+                cx[requested] = keys.clone();
+                cx[expansion_changes] += 1;
+            });
+            let selection = Binding::split(move |cx| cx[chosen].clone(), move |cx, keys| {
+                cx[chosen] = keys;
+                cx[selection_changes] += 1;
+            });
+            let table = Table::new(files).tree(tree).label(TableSample::FileTree).rtl(rtl).selection(selection)
+                .row_label(|_, file| Text::data(format!("{} row", file.name)))
+                .column(|c| c.text(TableSample::FileName, |_, file| Text::untranslated(file.name)).row_header().flex(1.0))
+                .column(|c| c.text(TableSample::FileType, |_, file| Text::untranslated(file.kind)).width(px(82.0)))
+                .column(|c| c.text(TableSample::FileDate, |_, file| Text::untranslated(file.date)).width(px(92.0)));
+            let names = |keys: &mut dyn Iterator<Item = usize>| keys.map(|key| TREE_FILES[key].name).collect::<alloc::vec::Vec<_>>().join(", ");
+            let mut contents = rx::column().w_full().items_start().gap_1();
+            if mode == 2 {
+                contents = contents.child(Button::new(TableSample::ApplyExpansion).outline().on_click(move |cx| cx[applied] = cx[requested].clone()));
+            }
+            contents.child(Button::new(TableSample::BeforeFileTree).outline())
+                .child(rx::div().w_full().h(px(448.0)).child(table))
+                .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| TableSample::ExpansionChanges(cx[expansion_changes]))))
+                .child(rx::div().id(Ids::Control).child(rx::text(move |cx| Text::data(names(&mut cx[requested].iter().copied())))))
+                .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::TreeSelectionChanges(cx[selection_changes]))))
+                .child(rx::div().id(Ids::DropTarget).child(rx::text(move |cx| Text::data(names(&mut cx[chosen].iter().copied()))))).into()
+        })).into()
 }
 
 fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

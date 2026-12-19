@@ -24,7 +24,7 @@ use crate::alloc_prelude::*;
 #[allow(unused_imports)]
 use craft_planes::Order as _;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::ops::Range;
@@ -90,6 +90,40 @@ type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c En
 type Sorter<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K, &K) -> core::cmp::Ordering + 'b>;
 type SpanByKey<'b, K> = Box<dyn Fn(&K) -> usize + 'b>;
 type RowHref<'b, K> = dyn Fn(&K) -> Option<crate::url::Url<'static>> + 'b;
+type Hierarchy<'b, K> = Box<dyn Fn(&Ctx<'b>) -> Vec<(K, Option<K>)> + 'b>;
+
+/// The hierarchy and expansion of a tree table, ordered parent before child.
+pub struct TableTree<'b, K: 'static> {
+    column: usize,
+    hierarchy: Hierarchy<'b, K>,
+    expanded: Binding<'b, BTreeSet<K>>,
+}
+
+impl<'b, K: Ord + 'static> TableTree<'b, K> {
+    /// `column` is the zero-based tree column. `rows` supplies each row key
+    /// and its parent, with `None` for the top level, in preorder.
+    pub fn new(column: usize, rows: impl Fn(&Ctx<'b>) -> Vec<(K, Option<K>)> + 'b) -> Self {
+        Self { column, hierarchy: Box::new(rows), expanded: Binding::own(BTreeSet::new()) }
+    }
+
+    /// Starts with these branches open.
+    pub fn default_expanded(mut self, keys: impl IntoIterator<Item = K>) -> Self {
+        self.expanded = Binding::own(keys.into_iter().collect());
+        self
+    }
+
+    /// Keeps the open branches in the app's binding.
+    pub fn expanded(mut self, keys: impl IntoBinding<'b, BTreeSet<K>>) -> Self {
+        self.expanded = keys.into_binding();
+        self
+    }
+
+    /// Observes expansion changes requested by the tree table.
+    pub fn on_expanded_change(mut self, f: impl Fn(&mut Ui<'b>, &BTreeSet<K>) + 'b) -> Self {
+        self.expanded = self.expanded.on_change(f);
+        self
+    }
+}
 
 /// A column of a [`Table`] of `V`s keyed by `K`, made in
 /// [`Table::column`] from [`Columns`].
@@ -263,6 +297,7 @@ pub struct Table<'b, K: 'static, V: 'static> {
     typeahead: bool,
     search_text: Option<CellText<'b, K, V>>,
     row_label: Option<CellText<'b, K, V>>,
+    tree: Option<TableTree<'b, K>>,
     page: Option<usize>,
     mac: Option<bool>,
     empty: Option<Text>,
@@ -290,7 +325,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
         Table {
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, columns: Vec::new(), selected: None, sort: None,
             on_activate: None, row_href: None, on_row_click: None, checked: None, checked_one: false, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
-            focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, search_text: None, row_label: None, page: None, mac: None,
+            focus_mode: FocusMode::Row, escape: None, rtl: false, typeahead: true, search_text: None, row_label: None, tree: None, page: None, mac: None,
             empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, touch_selection: false, style: StyleRefinement::default(),
         }
     }
@@ -304,6 +339,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// A column, made from [`Columns`]:
     /// `.column(|c| c.field(Msg::Title, |issue| issue.title).sortable().width(px(240.0)))`.
     pub fn column(mut self, make: impl FnOnce(Columns<'b, K, V>) -> Column<'b, K, V>) -> Self { self.columns.push(make(Columns(core::marker::PhantomData))); self }
+    /// Presents these rows as a treegrid with an expandable tree column.
+    pub fn tree(mut self, tree: TableTree<'b, K>) -> Self { self.tree = Some(tree); self }
     /// The focused row's key, kept where the app says: by default the one
     /// selected row.
     pub fn selected(mut self, key: impl IntoBinding<'b, Option<K>>) -> Self { self.selected = Some(key.into_binding()); self }
@@ -427,6 +464,7 @@ controls! {
 /// keys with an index of their places.
 enum RowsOf<'b, K: 'static> {
     Ordered(&'b TableOrder<'b, K>),
+    Nested(&'b super::tree::Shown<'b, K>),
     Plain(crate::rx::Derived<'b, Vec<K>>, crate::rx::Derived<'b, BTreeMap<K, usize>>),
 }
 
@@ -438,20 +476,64 @@ impl<K> Copy for RowsOf<'_, K> {}
 impl<'b, K: Ord + Clone + 'static> RowsOf<'b, K> {
     /// Follows any change of the rows (in a rule).
     fn follow(self, cx: &Ctx<'b>) {
-        match self { RowsOf::Ordered(o) => { o.stamp(cx); } RowsOf::Plain(keys, _) => { let _ = &cx[keys]; } }
+        match self {
+            RowsOf::Ordered(o) => { o.stamp(cx); }
+            RowsOf::Nested(o) => { o.stamp(cx); }
+            RowsOf::Plain(keys, _) => { let _ = &cx[keys]; }
+        }
     }
     fn place(self, cx: &Ctx<'b>, key: &K) -> Option<usize> {
-        match self { RowsOf::Ordered(o) => o.place(cx, key), RowsOf::Plain(_, at) => cx[at].get(key).copied() }
+        match self { RowsOf::Ordered(o) => o.place(cx, key), RowsOf::Nested(o) => o.place(cx, key), RowsOf::Plain(_, at) => cx[at].get(key).copied() }
     }
     fn len(self, cx: &Ctx<'b>) -> usize {
-        match self { RowsOf::Ordered(o) => o.len(cx), RowsOf::Plain(keys, _) => cx[keys].len() }
+        match self { RowsOf::Ordered(o) => o.len(cx), RowsOf::Nested(o) => o.len(cx), RowsOf::Plain(keys, _) => cx[keys].len() }
     }
     fn keys_at(self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K> {
         match self {
             RowsOf::Ordered(o) => o.keys_at(cx, a, b),
+            RowsOf::Nested(o) => o.keys_at(cx, a, b),
             RowsOf::Plain(keys, _) => { let k = &cx[keys]; k[a.min(k.len())..b.min(k.len())].to_vec() }
         }
     }
+}
+
+struct TableHierarchy<'b, K: 'static> {
+    column: usize,
+    expanded: Bound<'b, BTreeSet<K>>,
+    shown: &'b super::tree::Shown<'b, K>,
+}
+
+impl<'b, K: Ord + Clone + 'static> TableHierarchy<'b, K> {
+    fn read<R>(&self, cx: &Ctx<'b>, f: impl FnOnce(&collection::TreeOutline<K>) -> R) -> R {
+        let _ = cx[self.shown.shown];
+        f(&self.shown.tree.borrow())
+    }
+
+    fn branch(&self, cx: &Ctx<'b>, key: &K) -> Option<bool> {
+        self.read(cx, |tree| tree.is_folder(key).then(|| cx[self.expanded].contains(key)))
+    }
+
+    fn set_expanded(&self, cx: &mut Ui<'b>, key: K, expanded: bool) {
+        if self.branch(cx, &key).is_none_or(|was| was == expanded) { return; }
+        if expanded { cx[self.expanded].insert(key); }
+        else { cx[self.expanded].remove(&key); }
+    }
+}
+
+/// A column sort orders the siblings, retaining each child's own parent.
+fn sort_tree_rows<K: Ord + Clone>(rows: Vec<(K, Option<K>)>, sort: impl Fn(&mut Vec<K>)) -> Vec<(K, Option<K>)> {
+    let mut children = BTreeMap::<Option<K>, Vec<K>>::new();
+    for (key, parent) in rows { children.entry(parent).or_default().push(key); }
+    for siblings in children.values_mut() { sort(siblings); }
+    let mut stack: Vec<_> = children.remove(&None).unwrap_or_default().into_iter().rev().map(|key| (key, None)).collect();
+    let mut ordered = Vec::new();
+    while let Some((key, parent)) = stack.pop() {
+        if let Some(next) = children.remove(&Some(key.clone())) {
+            stack.extend(next.into_iter().rev().map(|child| (child, Some(key.clone()))));
+        }
+        ordered.push((key, parent));
+    }
+    ordered
 }
 
 /// The rows as a selection and a delegate read them, now.
@@ -470,6 +552,8 @@ impl<K: Ord + Clone + 'static> OrderOf<K> for RowsNow<'_, '_, K> {
 struct Shared<'b, K: 'static, V: 'static> {
     collection: Keyed<'b, K, V>,
     rows: RowsOf<'b, K>,
+    tree: Option<&'b TableHierarchy<'b, K>>,
+    rtl: bool,
     texts: &'b [Option<CellText<'b, K, V>>],
     row_label: Option<&'b CellText<'b, K, V>>,
     row_href: Option<&'b RowHref<'b, K>>,
@@ -551,7 +635,7 @@ fn active_outline(el: crate::rx::Element<'_>) -> crate::rx::Element<'_> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style: _ } = table;
+    let Table { collection, keys, order: source_order, columns, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style: _ } = table;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -635,12 +719,33 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             list.sort_by(|a, b| { let o = by(cx, collection, a, b); if way == SortOrder::Descending { o.reverse() } else { o } });
         }
     };
-    let rows: RowsOf<'b, K> = match source_order {
-        Some(inner) => {
+    let tree: Option<&'b TableHierarchy<'b, K>> = tree.map(|TableTree { column, hierarchy, expanded }| {
+        let expanded = cx.place(expanded);
+        let outline: &'b RefCell<collection::TreeOutline<K>> = cx.alloc(RefCell::new(collection::TreeOutline::new()));
+        let built = cx.derive(move |cx| {
+            let available: BTreeSet<_> = keys(cx).into_iter().collect();
+            let nodes = hierarchy(cx).into_iter().filter(|(key, _)| available.contains(key)).collect::<Vec<_>>();
+            let nodes = if sorting(cx) { sort_tree_rows(nodes, |siblings| sort_keys(cx, siblings)) } else { nodes };
+            let mut tree = outline.borrow_mut();
+            tree.rebuild(nodes);
+            tree.stamp()
+        });
+        let shown = cx.derive(move |cx| {
+            let _ = cx[built];
+            let mut tree = outline.borrow_mut();
+            tree.set_expanded(&cx[expanded]);
+            tree.stamp()
+        });
+        let shown = cx.alloc(super::tree::Shown { tree: outline, shown });
+        &*cx.alloc(TableHierarchy { column, expanded, shown })
+    });
+    let rows: RowsOf<'b, K> = match (tree, source_order) {
+        (Some(tree), _) => RowsOf::Nested(tree.shown),
+        (None, Some(inner)) => {
             let sorted = cx.derive(move |cx| if sorting(cx) { let mut list = keys(cx); sort_keys(cx, &mut list); list } else { Vec::new() });
             RowsOf::Ordered(cx.alloc(TableOrder { inner, sorting, sorted, st: RefCell::new(Synced::default()) }))
         }
-        None => {
+        (None, None) => {
             let list = cx.derive(move |cx| { let mut list = keys(cx); sort_keys(cx, &mut list); list });
             let at = cx.derive(move |cx| cx[list].iter().enumerate().map(|(i, k)| (k.clone(), i)).collect::<BTreeMap<_, _>>());
             RowsOf::Plain(list, at)
@@ -767,9 +872,12 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         cfg.indicator_cell = Some(Role::Cell);
         let w = crate::rx::drag::Wiring {
             flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| {
-                rows.follow(cx);
-                let keys = rows.keys_at(cx, 0, rows.len(cx));
-                f(&collection::dnd::Flat(&keys))
+                if let Some(tree) = tree { tree.read(cx, |outline| f(outline)); }
+                else {
+                    rows.follow(cx);
+                    let keys = rows.keys_at(cx, 0, rows.len(cx));
+                    f(&collection::dnd::Flat(&keys));
+                }
             }),
             text: cx.alloc(move |cx: &Ctx<'b>, k: &K| match texts.iter().flatten().next() { Some(f) => f(cx, collection, k).words(), None => alloc::string::String::new() }),
             focused: cx.alloc(move |cx: &Ctx<'b>| cx[cursor_key].clone()),
@@ -788,8 +896,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             reveal: cx.alloc(move |cx: &mut Ui<'b>, k: &K| if let Some(h) = handle_cell.get() { h.scroll_to(cx, k, crate::rx::Align::Nearest); }),
             acts: cx.alloc(move |cx: &Ctx<'b>, k: &K| has_action(k) && !off(cx, k)),
             disabled: off,
-            folder: None,
-            expand: None,
+            folder: tree.map(|tree| &*cx.alloc(move |cx: &Ctx<'b>, key: &K| tree.branch(cx, key)) as &'b dyn Fn(&Ctx<'b>, &K) -> Option<bool>),
+            expand: tree.map(|tree| &*cx.alloc(move |cx: &mut Ui<'b>, key: &K| tree.set_expanded(cx, key.clone(), true)) as &'b dyn Fn(&mut Ui<'b>, &K)),
             scroll_by: Some(cx.alloc(move |cx: &mut Ui<'b>, dy: f32| handle_cell.get().is_some_and(|h| h.scroll_by(cx, dy)))),
             orientation: crate::a11y::Orientation::Vertical,
             line_len: None,
@@ -801,7 +909,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         crate::rx::drag::zone_at_node(cx, cfg, w, root_ref)
     });
     let set_focus_now: &'b dyn Fn(&mut Ui<'b>, GridKey<K>) = cx.alloc(set_focus);
-    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, touch_checks, touch_select, selectable_rows: mode != Mode::None, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
+    let shared: &'b Shared<'b, K, V> = cx.alloc(Shared { collection, rows, tree, rtl, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, touch_checks, touch_select, selectable_rows: mode != Mode::None, focus, cursor, members, off, press, on_down: !press_up && zone.is_none(), toggle, this, zone, child_modes, steer, root_ref, set_focus: set_focus_now });
 
     // The header: a heading per column, sortable ones pressable, each with
     // a grip at its end to change its width.
@@ -916,6 +1024,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     });
     let source = match rows {
         RowsOf::Ordered(o) => crate::rx::virtual_list::Source::Order(Box::new(o)),
+        RowsOf::Nested(o) => crate::rx::virtual_list::Source::Order(Box::new(super::tree::Shown { tree: o.tree, shown: o.shown })),
         RowsOf::Plain(list, _) => crate::rx::virtual_list::Source::Keys(Box::new(move |cx| cx[list].clone())),
     };
     let body = crate::rx::virtual_list::windowed(cx, source, ROW, row_fn);
@@ -943,10 +1052,13 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if let Some(place) = place { old_place.replace(Some((key, place))); return; }
         let Some((was, place)) = old_place.take() else { return };
         if was != key { return; }
-        let near = {
+        let parent = tree.and_then(|tree| tree.read(cx, |outline| {
+            outline.ancestors(&key).into_iter().rev().find(|k| outline.is_shown(k) && !off(cx, k))
+        }));
+        let near = parent.or_else(|| {
             let current = RowsNow { rows, cx };
             GridDelegate::new(&current, columns_n).disabled(&|k| off(cx, k), disabled_behavior).row_near(place)
-        };
+        });
         if let Some(k) = near {
             if cx[header].is_none() { handle.scroll_to(cx, &k, crate::rx::Align::Nearest); }
             cx[cursor_key] = Some(k);
@@ -958,7 +1070,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let search_text = search_text.map(|f| &*cx.alloc(f)).or_else(|| texts.iter().find_map(Option::as_ref));
     let empty_now = move |cx: &Ctx<'b>| { rows.follow(cx); rows.len(cx) == 0 && !loading.is_some_and(|f| f(cx)) };
 
-    let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden().node_ref(root_ref).group(FocusGroup::Table)
+    let mut root = crate::rx::column().size_full().role(if tree.is_some() { Role::TreeGrid } else { Role::Table })
+        .focusable().overflow_hidden().node_ref(root_ref).group(FocusGroup::Table)
         // The cells' controls are reached by the keys below, not by Tab's
         // own order: Tab leaves the table.
         .state(State::ArrowsOnly, |_| true)
@@ -1002,6 +1115,15 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             // A cell's controls (React Aria's grid with focusable children).
             let root_el = cx[root_ref];
             let inside = root_el.and_then(|r| r.focused_inside());
+            if let Some(tree) = tree && bare && inside.is_none() && let Some(GridKey::Row(key)) = focus_of(cx)
+                && let Some(expanded) = tree.branch(cx, &key) {
+                let open = match event.key { Key::Right => Some(!rtl), Key::Left => Some(rtl), _ => None };
+                if let Some(open) = open.filter(|open| *open != expanded) {
+                    tree.set_expanded(cx, key, open);
+                    event.stop_propagation();
+                    return;
+                }
+            }
             let cell_at = match focus_of(cx) {
                 Some(GridKey::Cell(k, c)) if c < columns_n => Some(cell_range.map_or(c, |range| range(&k, c).start)),
                 _ => None,
@@ -1128,7 +1250,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
 /// A body row, for its key.
 #[crate::view]
 fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::rx::Sub<'c, 'b>, k: K, s: &'b Shared<'b, K, V>) {
-    let Shared { collection, rows, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, touch_checks, ref touch_select, selectable_rows, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
+    let Shared { collection, rows, tree, rtl, texts, row_label, row_href, views, widths, aligns, grows, wraps, spans, row_headers, checks, touch_checks, ref touch_select, selectable_rows, focus, cursor, members, off, press, on_down, toggle, this, zone, child_modes, steer, root_ref, set_focus } = *s;
     let colors = crate::theme::colors();
     let entry = &*cx.alloc(collection.entry(k.clone()));
     let state = RowState { key: k.clone(), selection: members, cursor, off, zone };
@@ -1149,7 +1271,15 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         .state(State::Disabled, is_off.clone())
         // Focus stays on the table; the focused row (or cell) is announced.
         .aria_active_descendant(row_focused)
-        .aria_structure_with(move |cx| { let cx = crate::rx::outer(cx); rows.follow(cx); Structure { row_index: rows.place(cx, &kk).map(|i| i + 2), ..Structure::default() } })
+        .aria_structure_with(move |cx| {
+            let cx = crate::rx::outer(cx);
+            rows.follow(cx);
+            Structure {
+                row_index: rows.place(cx, &kk).map(|i| i + 2),
+                level: tree.and_then(|tree| tree.read(cx, |outline| outline.level(&kk))),
+                ..Structure::default()
+            }
+        })
         .when(State::Hover, move |s| s.bg(colors.list_hover))
         .style_with(move |cx, s| {
             if o(cx) { return s.opacity(0.5); }
@@ -1168,6 +1298,14 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     if let Some(href) = row_href.and_then(|href| href(&k)) { line = line.href(href.as_str()); }
     let me = cx.node_ref();
     line = line.node_ref(me);
+    if let Some(tree) = tree {
+        let key = k.clone();
+        line = line.aria_set_position_with(move |cx| tree.read(crate::rx::outer(cx), |outline| outline.position(&key)));
+        let key = k.clone();
+        cx.effect(move |cx| cx[me].map(|el| (el, tree.branch(crate::rx::outer(cx), &key))), move |_, update| {
+            if let Some((el, expanded)) = update { crate::graph::set(el.0, crate::graph::Attr::Expanded(expanded)); }
+        });
+    }
     if on_down {
         line = line.on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let k = k.clone(); move |cx, event| {
             // A press on the row's checkbox is the checkbox's.
@@ -1205,7 +1343,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let key = k.clone();
             mine = mine.accessibility_label_with(move |cx| label(crate::rx::outer(cx), collection, &key));
         }
-        let mut column = check_box().role(Role::Cell).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
+        let mut column = check_box().role(if tree.is_some() { Role::GridCell } else { Role::Cell }).aria_structure(Structure { col_index: Some(1), ..Structure::default() })
             .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine);
         if let Some(visible) = touch_checks { column = column.style_with(move |cx, s| if cx[visible] { s } else { s.hidden() }); }
         line = line.child(column);
@@ -1213,6 +1351,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
     for columns in cell_ranges(spans, &k) {
         let i = columns.start;
         let span = columns.len();
+        let tree_column = tree.filter(|tree| columns.contains(&tree.column));
         let has_focus = {
             let k = k.clone();
             let columns = columns.clone();
@@ -1222,7 +1361,8 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
         let cell_ref = cx.node_ref();
         let last_child = &*cx.alloc(core::cell::Cell::new(None));
         let child_focus = child_modes[i];
-        let role = if row_headers[i] { Role::RowHeader } else { Role::Cell };
+        let role = if row_headers[i] || tree_column.is_some() { Role::RowHeader }
+            else if tree.is_some() { Role::GridCell } else { Role::Cell };
         let active = has_focus.clone();
         let structure = move |leading| Structure { col_index: Some(leading + i + 1), col_span: (span > 1).then_some(span), ..Structure::default() };
         let cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm().node_ref(cell_ref);
@@ -1270,6 +1410,41 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             if child_focus && let Some(c) = cell_destination(el, last_child.get(), first) { c.focus(); return; }
             if let Some(root) = crate::rx::outer(cx)[root_ref] && root.focused_inside().is_some() { root.focus(); }
         });
+        if let Some(tree) = tree_column {
+            let key = k.clone();
+            cell = cell.style_with(move |cx, style| {
+                let level = tree.read(crate::rx::outer(cx), |outline| outline.level(&key).unwrap_or(1));
+                let inset = crate::style::px(12.0 + 16.0 * level.saturating_sub(1) as f32);
+                if rtl { style.pr(inset) } else { style.pl(inset) }
+            });
+            let open_key = k.clone();
+            let branch = move |cx: &Ctx<'c>| tree.branch(crate::rx::outer(cx), &open_key);
+            let button_key = k.clone();
+            let outline = branch.clone();
+            let open = branch.clone();
+            let button = div().size_6().items_center().justify_center().role(Role::Button)
+                .style_with(move |cx, s| if outline(cx).is_some() { s } else { s.hidden() })
+                .disabled(is_off.clone())
+                .aria_label_with(move |cx| {
+                    use crate::strings::KitMessage;
+                    if branch(cx) == Some(true) { KitMessage::Collapse } else { KitMessage::Expand }
+                })
+                .aria_labelled_by_ref_with_own(cell_ref)
+                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation())
+                .on(crate::rx::Click, move |cx, event| {
+                    event.stop_propagation();
+                    let key = button_key.clone();
+                    crate::rx::enter(cx, this, move |cx| {
+                        if let Some(open) = tree.branch(cx, &key) {
+                            set_focus(cx, GridKey::Row(key.clone()));
+                            tree.set_expanded(cx, key, !open);
+                        }
+                    });
+                })
+                .child(crate::rx::show(move |cx| open(cx) == Some(true)).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).size_4().into())
+                    .otherwise(move |_| crate::rx::icon(if rtl { crate::components::IconName::ChevronLeft } else { crate::components::IconName::ChevronRight }).size_4().into()));
+            cell = cell.child(div().size_6().flex_shrink_0().child(button));
+        }
         if let Some(f) = &texts[i] {
             // Following this row's entry alone.
             let k = k.clone();

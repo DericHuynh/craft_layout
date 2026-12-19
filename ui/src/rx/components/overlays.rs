@@ -28,6 +28,7 @@ pub struct Popover<'b> {
     dismiss_labelled_by: Option<crate::name::NameId>,
     restore_callback: Option<crate::focus::RestoreCallback>,
     outside_press: Option<OutsidePress<'b>>,
+    isolate_accessibility: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -41,13 +42,16 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, isolate_accessibility: false, id: None, style: StyleRefinement::default() } }
     /// It holds a dialog (React Aria's `Popover` with a `Dialog`): a dialog
     /// named by its trigger's words (or [`label`](Self::label)); focus goes
     /// into it as it opens and back to the trigger as it closes; a hidden
     /// Dismiss button at its start and end closes it for screen-reader
     /// users.
     pub fn dialog(mut self) -> Self { self.dialog = true; self }
+    /// Only expose this popover to assistive technology while focus is inside it.
+    /// A popover that is also a dialog starts with focus on the dialog.
+    pub fn isolate_accessibility(mut self) -> Self { self.isolate_accessibility = true; self }
     /// Choose where focus goes when this popover's dialog closes.
     pub fn restore_focus_with(mut self, choose: impl Fn(crate::focus::RestoreContext) -> crate::focus::Restore + 'static) -> Self {
         self.restore_callback = Some(Rc::new(choose));
@@ -89,7 +93,7 @@ impl Default for Popover<'_> {
 impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, id, style } = p;
+            let Popover { trigger, content, placement, offset, open, dialog, label, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = p;
             let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
             let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
@@ -116,6 +120,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
                 }));
+                if isolate_accessibility { panel = panel.isolate_overlay_accessibility(crate::a11y::OverlayAccessibility::Panel); }
                 panel.style.refine(style);
                 // A hidden button that closes it, for screen-reader users.
                 let dismiss = move || {
@@ -125,6 +130,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 };
                 if dialog {
                     panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
+                    if isolate_accessibility { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
                     panel = match label { Some(l) => panel.aria_label(l.clone()), None => panel.named_by_anchor() };
                     panel.overlay_part().restore_callback = restore_callback.clone();
                 }
@@ -752,7 +758,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
             let (hovered, over_card, focused, within, dismissed) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
             let open = cx.bound_or(open, false);
             let off = cx.disabled_flag(disabled);
-            let (anchor, card) = (cx.node_ref(), cx.node_ref());
+            let (anchor, card, hint) = (cx.node_ref(), cx.node_ref(), cx.node_ref());
             let delay = delay.unwrap_or_else(crate::components::tooltip::tooltip_delay);
             // Each enter or leave starts a new wait: an older one does nothing.
             let wait: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
@@ -768,7 +774,7 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
                 wait.set(run);
                 cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { cx[open] = false });
             });
-            let trigger = trigger.node_ref(anchor)
+            let trigger = trigger.node_ref(anchor).aria_also_described_by_ref(hint)
                 .aria_haspopup(crate::a11y::Popup::Dialog).aria_controls(card)
                 .state(State::Expanded, move |cx| cx[open])
                 .on(crate::rx::Hover, move |cx, &on| {
@@ -789,7 +795,11 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
             let (content, style) = (cx.alloc(content), cx.alloc(style));
             let (label, surface) = (cx.alloc(label), cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard)));
             let this = cx.this();
-            div().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+            let hint = crate::rx::show(move |cx| !off.holds(cx)).then_element(move |_| {
+                div().role(Role::Text).aria_only_with_touch().visually_hidden().node_ref(hint.within())
+                    .child(crate::rx::label(crate::strings::KitMessage::LongPressPreview))
+            });
+            div().child(trigger).child(hint).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
                 let mut card_el = div().look(surface).p_4().w_64().node_ref(card).role(Role::Dialog).closes_on_scroll()
                     .place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0)))
                     .on(crate::rx::Hover, move |cx, &on| { cx[over_card] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })

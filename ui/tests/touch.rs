@@ -3,6 +3,7 @@
 //! clicks.
 
 use craft_ui::prelude::*;
+use craft_ui::events::{Modifiers, MouseButton};
 use craft_ui::web::WebApp;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -71,6 +72,26 @@ fn a_swipe_flings_on() {
     now += 500.0;
     app.frame(now);
     assert_eq!(settled, offset(&mut app), "the fling stops");
+}
+
+#[test]
+fn a_mouse_press_stops_a_touch_fling() {
+    let mut app = app(Rc::new(Cell::new(0)));
+    app.frame(0.0);
+    app.touch(1, 150.0, 350.0, 0.0);
+    for k in 1..=6 {
+        app.touch(0, 150.0, 350.0 - 30.0 * k as f32, 10.0 * k as f64);
+    }
+    app.touch(2, 150.0, 170.0, 60.0);
+    let lifted = offset(&mut app);
+    app.frame(76.0);
+    let coasting = offset(&mut app);
+    assert!(coasting > lifted, "touch scrolling must still be coasting");
+
+    app.pointer_down(150.0, 170.0, MouseButton::Left, Modifiers::default());
+    app.frame(476.0);
+    assert_eq!(offset(&mut app), coasting);
+    app.pointer_up(150.0, 170.0, MouseButton::Left, Modifiers::default());
 }
 
 #[test]

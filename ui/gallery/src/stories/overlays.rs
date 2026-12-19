@@ -216,6 +216,7 @@ pub(super) const POPOVER: Spec = Spec {
 
 fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let unread = cx.input(false);
+    let example = cx.input(0u8);
     let (named, dismiss) = (cx.input(false), cx.input(0u8));
     let (scope, scope_open, scope_focus, between) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
     let (explicit, siblings) = (cx.input(false), cx.input(false));
@@ -223,6 +224,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (scope_opener, opener_removed, restore_with, parent_scope) = (cx.node_ref(), cx.input(false), cx.input(0u8), cx.input(false));
     let popover_destination = cx.node_ref();
     let (protect_beside, beside) = (cx.input(false), cx.node_ref());
+    let isolate = cx.input(false);
     let restore_report = rx::HostCell::new(None);
     let report = restore_report.clone();
     // Lines under the trigger and beside it, to scroll.
@@ -230,7 +232,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::row().gap_4().items_start()
             // The trigger in a scroll area of its own: scrolling it closes the popover.
             .child(rx::column().id(Ids::Scroller).h(px(140.0)).w(px(180.0)).scroll_y().gap_2().p_1()
-                .child(dynamic(move |cx| (cx[named], cx[dismiss], cx[restore_with], cx[protect_beside]), move |cx, (named, dismiss, restore_with, protect_beside)| {
+                .child(dynamic(move |cx| (cx[named], cx[dismiss], cx[restore_with], cx[protect_beside], cx[isolate]), move |cx, (named, dismiss, restore_with, protect_beside, isolate)| {
                     let mut p = Popover::new().dialog().trigger(Button::new(M::Filters).outline().icon(IconName::Filter).id(Ids::Subject))
                         .content_element(move |_| rx::column().p_3().gap_2()
                             .child(rx::div().id(Ids::Heading).text_sm().font_semibold().child(rx::label(M::FilterBy)))
@@ -238,6 +240,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                             // Its own scrolling list: scrolling it keeps it open.
                             .child(rx::column().id(Ids::Inner).h(px(60.0)).scroll_y().gap_1().child(lines(M::LabelN))));
                     if named { p = p.label(M::FilterOptions); }
+                    if isolate { p = p.isolate_accessibility(); }
                     if protect_beside {
                         p = p.should_close_on_outside_press(move |cx, target| {
                             !cx[beside].zip(target).is_some_and(|(outside, pressed)| outside.contains(pressed))
@@ -307,7 +310,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if parent_scope { root = root.restoring_focus_scope(); }
         root.into()
     });
-    let canvas = rx::column().child(filters.style_with(move |cx, s| if cx[scope] { s.hidden() } else { s }))
+    let ordinary = rx::column().child(filters.style_with(move |cx, s| if cx[scope] { s.hidden() } else { s }))
         .child(rx::div().style_with(move |cx, s| if cx[scope] && !cx[siblings] { s } else { s.hidden() }).child(scope_demo)
             .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match restore_report.get(cx) {
                 Some((calls, modality, target)) => M::ScopeRestoreReport(calls, modality.into(), target.into()),
@@ -332,8 +335,27 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .child(rx::column().gap_2().containing_focus_scope()
                     .child(Button::new(M::SecondScopeFirst).node_ref(second)).child(Button::new(M::SecondScopeSecond))
                     .child(Button::new(M::SecondScopeLast))).into()
-        })).into();
+        }));
+    let canvas = rx::column()
+        .child(ordinary.style_with(move |cx, style| if cx[example] == 0 { style } else { style.hidden() }))
+        .child(dynamic(move |cx| cx[example], move |cx, mode| {
+            rx::div().on(rx::KeyDown, move |cx, event| {
+                if event.is(craft_ui::events::Key::Escape) {
+                    cx[example] = 0;
+                    event.stop_propagation();
+                }
+            }).child(focus_example(cx, mode)).into()
+        }))
+        .into();
     let code = cx.derive(move |cx| {
+        match cx[example] {
+            1..=3 => return "column().containing_focus_scope()\n    .child(parent)\n    .child(portal(child_scope))".into(),
+            4..=5 => return "column().containing_focus_scope()\n    .child(parent)\n    .child(child_scope)".into(),
+            6 => return "column().child(before)\n    .child(in_scope)\n    .child(after)".into(),
+            7..=9 => return "column().child(popover_trigger)\n    .child(panel)\n    .child(portal(restoring_scope))".into(),
+            10 => return "// Mount the dialog as a sibling while closing the menu.".into(),
+            _ => {}
+        }
         if cx[scope] {
             return match cx[scope_focus] {
                 0 => "column().focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
@@ -348,8 +370,13 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             match cx[dismiss] { 1 => "\n    .dismiss_label(\"Close filters\")", 2 => "\n    .dismiss_labelled_by(Ids::Heading)", _ => "" })
     });
     Parts { canvas, code, controls: alloc::vec![
+        choice(example, Arg::Sample, &[
+            FocusCopy::Filters, FocusCopy::LaterPortal, FocusCopy::NonContainingPortal, FocusCopy::ContainingPortal,
+            FocusCopy::InlineScope, FocusCopy::RestoringInline, FocusCopy::NoOpener,
+            FocusCopy::IndependentPanel, FocusCopy::RestoringPanel, FocusCopy::CallbackPanel, FocusCopy::Replacement,
+        ]),
         bool_arg(named, Arg::Label), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading]),
-        bool_arg(protect_beside, Arg::OutsideFilter),
+        bool_arg(protect_beside, Arg::OutsideFilter), bool_arg(isolate, Arg::IsolateAccessibility),
         bool_arg(scope, Arg::RestoringScope), choice(scope_focus, Arg::AutoFocus, &[M::ScopeDefaultFocus, M::ScopeFocusFirst, M::ScopeFocusLast, M::ScopeFocusOutside, M::ScopeEnterWithFocusedChild]),
         bool_arg(between, Arg::ScopeBetween), bool_arg(explicit, Arg::ChildFocus),
         bool_arg(parent_scope, Arg::Contain), bool_arg(siblings, Arg::Multiple), choice(restore_with, Arg::Action, &[
@@ -357,6 +384,151 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             M::ScopeRestoreSkip, M::ScopeRestoreFallback,
         ]),
     ] }
+}
+
+#[messages]
+enum FocusCopy {
+    #[text("Filter popover")] Filters,
+    #[text("Delayed portal")] LaterPortal,
+    #[text("Non-containing portal")] NonContainingPortal,
+    #[text("Containing portal")] ContainingPortal,
+    #[text("Inline scope")] InlineScope,
+    #[text("Restoring inline scope")] RestoringInline,
+    #[text("Scope without opener")] NoOpener,
+    #[text("Independent panel")] IndependentPanel,
+    #[text("Restoring panel")] RestoringPanel,
+    #[text("Panel with callback")] CallbackPanel,
+    #[text("Replacement dialog")] Replacement,
+    #[text("Outside the scope")] Outside,
+    #[text("Parent control")] Parent,
+    #[text("Child one")] ChildFirst,
+    #[text("Child two")] ChildSecond,
+    #[text("Child three")] ChildThird,
+    #[text("Before the scope")] Before,
+    #[text("Inside the scope")] Inside,
+    #[text("After the scope")] After,
+    #[text("Mount scope")] Mount,
+    #[text("Open sample popover")] OpenPopover,
+    #[text("After popover")] AfterPopover,
+    #[text("Panel")] Panel,
+    #[text("Panel action")] PanelAction,
+    #[text("Popover action")] PopoverAction,
+    #[text("Save")] Save,
+    #[text("Delete Alpha")] DeleteAlpha,
+    #[text("Delete Beta")] DeleteBeta,
+    #[text("Rows")] Rows,
+    #[text("Confirm deletion")] ConfirmDeletion,
+    #[text("Extra control")] Extra,
+    #[text("Open sample menu")] OpenMenu,
+    #[text("Open replacement dialog")] OpenDialog,
+    #[text("Close replacement dialog")] CloseDialog,
+}
+
+fn focus_example<'b>(cx: &mut rx::Ui<'b>, mode: u8) -> rx::View<'b> {
+    match mode {
+        1..=5 => nested_focus_example(cx, mode),
+        6 => {
+            let mounted = cx.input(false);
+            rx::column().gap_2().items_start()
+                .child(rx::div().id(Ids::Control).p_2().border_1().on(rx::Click, move |cx, _| cx[mounted] = true).child(rx::label(FocusCopy::Mount)))
+                .child(Button::new(FocusCopy::Before))
+                .child(rx::show(move |cx| cx[mounted]).then(|_| {
+                    rx::div().restoring_focus_scope().child(Button::new(FocusCopy::Inside)).into()
+                }))
+                .child(Button::new(FocusCopy::After)).into()
+        }
+        7..=9 => independent_panel_focus(cx, mode),
+        10 => replacement_dialog_focus(cx),
+        _ => ().into(),
+    }
+}
+
+fn nested_focus_example<'b>(cx: &mut rx::Ui<'b>, mode: u8) -> rx::View<'b> {
+    use craft_ui::events::Key;
+    let mounted = cx.input(mode != 1);
+    let mut parent = Button::new(FocusCopy::Parent);
+    if mode != 1 { parent = parent.auto_focus(); }
+    let portal = rx::portal(rx::show(move |cx| cx[mounted]).then(move |_| {
+        let panel = rx::column().place(rx::At::overlay(|at| at.right(px(12.0)).top(px(56.0)))).p_2().gap_2()
+            .bg(colors().background).border_1()
+            .child(Button::new(FocusCopy::ChildFirst)).child(Button::new(FocusCopy::ChildSecond));
+        if matches!(mode, 1 | 3) { panel.containing_focus_scope().into() } else { panel.into() }
+    }));
+    let inline = rx::column().gap_2().items_start()
+        .child(Button::new(FocusCopy::ChildFirst)).child(Button::new(FocusCopy::ChildSecond)).child(Button::new(FocusCopy::ChildThird));
+    let children: rx::View<'b> = match mode {
+        4 => inline.into(),
+        5 => inline.restoring_focus_scope().into(),
+        _ => portal,
+    };
+    rx::column().items_start().gap_2().child(Button::new(FocusCopy::Outside))
+        .child(rx::column().items_start().gap_2().containing_focus_scope()
+            .on(rx::KeyDown, move |cx, event| {
+                if event.is(Key::Home) {
+                    cx[mounted] = true;
+                    event.stop_propagation();
+                }
+            }).child(parent).child(rx::div().child(rx::div().child(children)))
+        ).into()
+}
+
+fn independent_panel_focus<'b>(cx: &mut rx::Ui<'b>, mode: u8) -> rx::View<'b> {
+    use craft_ui::a11y::Role;
+    use craft_ui::focus::Restore;
+    let (panel_open, popover_open, deleting, removed) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let rows = cx.node_ref();
+    rx::column().items_start().gap_2()
+        .child(Button::new(FocusCopy::OpenPopover).on_click(move |cx| cx[popover_open] = !cx[popover_open]))
+        .child(Button::new(FocusCopy::AfterPopover))
+        .child(Button::new(FocusCopy::Panel).on_click(move |cx| cx[panel_open] = !cx[panel_open]))
+        .child(rx::show(move |cx| cx[panel_open]).then(move |_| {
+            let panel = rx::div().child(Button::new(FocusCopy::PanelAction));
+            match mode {
+                8 => panel.restoring_focus_scope().into(),
+                9 => panel.restoring_focus_scope().restore_focus_with(|_| Restore::Skip).into(),
+                _ => panel.into(),
+            }
+        }))
+        .child(Button::new(FocusCopy::Save))
+        .child(rx::column().items_start().gap_2().role(Role::List).aria_label(FocusCopy::Rows).focusable().tab_stop(|_| false).node_ref(rows)
+            .child(rx::show(move |cx| !cx[removed]).then(move |_| {
+                rx::div().role(Role::ListItem)
+                    .child(Button::new(FocusCopy::DeleteAlpha).on_click(move |cx| cx[deleting] = true)).into()
+            }))
+            .child(rx::div().role(Role::ListItem).child(Button::new(FocusCopy::DeleteBeta))))
+        .child(rx::show(move |cx| cx[popover_open]).then(move |_| {
+            rx::portal(rx::column().place(rx::At::overlay(|at| at.right(px(12.0)).top(px(56.0)))).p_2()
+                .border_1().bg(colors().background).restoring_focus_scope()
+                .child(Button::new(FocusCopy::PopoverAction)))
+        }))
+        .child(rx::show(move |cx| cx[deleting]).then(move |rx::Row { cx, .. }| {
+            let rows = cx[rows];
+            rx::column().modal().role(Role::Dialog).restore_focus_with(move |info| {
+                info.default_target.or(rows).map_or(Restore::Skip, Restore::Target)
+            }).child(Button::new(FocusCopy::ConfirmDeletion).on_click(move |cx| {
+                cx[removed] = true;
+                cx[deleting] = false;
+            })).into()
+        })).into()
+}
+
+fn replacement_dialog_focus<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    let (menu, dialog) = (cx.input(false), cx.input(false));
+    rx::column().items_start().gap_2()
+        .child(Button::new(FocusCopy::Extra).auto_focus())
+        .child(rx::column().items_start().gap_2()
+            .child(Button::new(FocusCopy::OpenMenu).on_click(move |cx| cx[menu] = true))
+            .child(rx::show(move |cx| cx[menu]).then(move |_| {
+                rx::portal(rx::column().modal().role(craft_ui::a11y::Role::Menu)
+                    .child(Button::new(FocusCopy::OpenDialog).on_click(move |cx| {
+                        cx[menu] = false;
+                        cx[dialog] = true;
+                    })))
+            }))
+        ).child(rx::div().child(rx::show(move |cx| cx[dialog]).then(move |_| {
+            rx::portal(rx::column().modal().role(craft_ui::a11y::Role::Dialog)
+                .child(Button::new(FocusCopy::CloseDialog).on_click(move |cx| cx[dialog] = false)))
+        }))).into()
 }
 
 pub(super) const TOOLTIP: Spec = Spec {

@@ -160,11 +160,11 @@ rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in ro
 rac/Table.test.js::Table > keyboardNavigationBehavior='tab' and textfields in row > focusMode='child' > Shift+Tab from a focusMode="child" child skips the cell and does not return to it	ported	gallery/tests/cases/display.rs::with_tab_keys_a_cell_can_send_focus_straight_to_its_controls
 rac/Table.test.js::Table > cells with focusable children in arrow navigation mode > default focusMode: ArrowRight crosses from last child to first child of next cell, ArrowLeft reverses	ported	gallery/tests/cases/display.rs::the_arrows_go_through_a_cells_controls
 rac/Table.test.js::Table > cells with focusable children in arrow navigation mode > focusMode='cell' > arrow navigation with focusMode="cell": cell element stays focused on navigate, arrows enter/exit children within cell	ported	gallery/tests/cases/display.rs::a_cell_that_keeps_focus_is_entered_by_right
-rac/Treeble.test.js::Treeble > renders a treegrid	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
-rac/Treeble.test.js::Treeble > should support defaultExpandedKeys	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
-rac/Treeble.test.js::Treeble > should support expandedKeys	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
-rac/Treeble.test.js::Treeble > supports keyboard navigation of flattened rows	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
-rac/Treeble.test.js::Treeble > supports keyboard navigation of cells	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
-rac/Treeble.test.js::Treeble > supports selection	gap	missing: a tree table (treegrid with expandable rows, aria-level and expanded, row and cell navigation, selection)
+rac/Treeble.test.js::Treeble > renders a treegrid	ported	gallery/tests/cases/display.rs::tree_table_exposes_branches_and_sibling_positions
+rac/Treeble.test.js::Treeble > should support defaultExpandedKeys	ported	gallery/tests/cases/display.rs::tree_table_default_expansion_still_reports_later_changes
+rac/Treeble.test.js::Treeble > should support expandedKeys	ported	gallery/tests/cases/display.rs::tree_table_reports_controlled_expansion_without_opening_the_branch
+rac/Treeble.test.js::Treeble > supports keyboard navigation of flattened rows	ported	gallery/tests/cases/display.rs::tree_table_arrows_follow_the_visible_row_order
+rac/Treeble.test.js::Treeble > supports keyboard navigation of cells	ported	gallery/tests/cases/display.rs::tree_table_arrows_open_branches_and_traverse_cells
+rac/Treeble.test.js::Treeble > supports selection	ported	gallery/tests/cases/display.rs::tree_table_extends_selection_through_expanded_child_rows
 rac/Treeble.test.js::Treeble > should support drag and drop	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)
 rac/Treeble.test.js::Treeble > should properly walk through nested levels of drop positioning	gap	missing: drag and drop of collection items, by pointer, keyboard and screen reader (drop indicators, drop positions, announcements)

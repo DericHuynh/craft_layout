@@ -57,13 +57,15 @@ impl Graph<'_> {
     }
 
     /// The Tab stops in order (inside an open modal, its own, with the
-    /// overlays anchored inside it), and,
+    /// overlays opened inside it), and,
     /// when `from` is among the elements Tab passes but is not a stop
     /// itself (a landmark F6 focused, an element left out of Tab's
     /// order), how many stops come before it: Tab goes on from there.
     pub(crate) fn tab_order_from(&self, from: Option<El>, backwards: bool) -> (Vec<El>, Option<usize>) {
         use crate::a11y::Role;
-        let anchored = self.anchored_overlays();
+        let portals = self.children(self.overlay).into_iter()
+            .filter_map(|root| self.overlay_focus_owner(root).map(|owner| (owner, root)))
+            .collect::<Vec<_>>();
         let mut candidates = Vec::new();
         let mut selected_groups = hashbrown::HashSet::new();
         let root = self.containing_scope().unwrap_or(self.body);
@@ -91,7 +93,7 @@ impl Graph<'_> {
                 semantics.filter(|s| s.declared.roving_radios).map(|_| el)
             } else { group };
             let out = out || data.state & ARROWS_ONLY != 0;
-            stack.extend(self.reading_children(el, &anchored).into_iter().rev().map(|child| {
+            stack.extend(self.reading_children(el, &portals).into_iter().rev().map(|child| {
                 // A popup can be read under an opener in a radio group,
                 // while its controls belong to a separate scope.
                 let group = group.filter(|_| self.parent(child) != Some(self.overlay));
@@ -226,7 +228,16 @@ impl Graph<'_> {
         self.focus.landmark_last.extend(around.into_iter().map(|landmark| (landmark, el)));
     }
 
-    /// Logical scope membership includes portals anchored inside the scope.
+    /// The focus owner of a portal is its anchor or the element that mounted
+    /// it. An unpositioned portal keeps its logical focus ancestry.
+    fn overlay_focus_owner(&self, root: El) -> Option<El> {
+        let data = self.data(root)?;
+        let valid = |&owner: &El| self.data(owner).is_some() && !self.contains(root, owner);
+        data.anchor().and_then(|anchor| anchor.to).filter(valid)
+            .or_else(|| data.extra()?.opened_by.filter(valid))
+    }
+
+    /// Logical scope membership follows portals back to their owners.
     pub(crate) fn scope_contains(&self, scope: El, mut el: El) -> bool {
         let mut seen = Vec::new();
         loop {
@@ -235,7 +246,7 @@ impl Graph<'_> {
             let path = self.path(el);
             if path.contains(&scope) { return true; }
             let Some(root) = path.iter().find(|&&at| self.parent(at) == Some(self.overlay)) else { return false; };
-            let Some(to) = self.data(*root).and_then(|d| d.anchor()).and_then(|a| a.to) else { return false; };
+            let Some(to) = self.overlay_focus_owner(*root) else { return false; };
             el = to;
         }
     }
@@ -247,8 +258,13 @@ impl Graph<'_> {
     }
 
     pub(super) fn enter_focus_scope(&mut self, el: El, kind: FocusScope) {
-        let opener = self.focus.focused;
-        let visible = opener.and_then(|at| self.data(at)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
+        let (opener, visible) = match self.focus.focused {
+            Some(at) => (Some(at), self.data(at).is_some_and(|data| data.state & FOCUS_VISIBLE != 0)),
+            // An independent scope may open in the same update that removes
+            // its focused trigger with the previous scope. The pending return
+            // remembers where focus came from before that trigger existed.
+            None => self.focus.focus_return.as_ref().map_or((None, false), |restore| (restore.target, restore.visible)),
+        };
         self.focus.modals.push((el, opener, visible, kind));
         if matches!(kind, FocusScope::Modal | FocusScope::Enter) {
             self.focus.modal_focus = Some((el, visible));
@@ -269,7 +285,10 @@ impl Graph<'_> {
             // Closing a lower scope while another is open must not strand
             // that scope's opener in a removed tree.
             let rebase: Vec<_> = self.focus.modals.iter().enumerate().filter_map(|(i, &(_, from, ..))| from.filter(|&from| self.scope_contains(el, from)).map(|_| i)).collect();
-            for i in rebase { self.focus.modals[i].1 = opener; }
+            for i in rebase {
+                self.focus.modals[i].1 = opener;
+                self.focus.modals[i].2 = visible;
+            }
             if inside {
                 let setup = self.focus.scope_setup.get(&el);
                 let explicit = setup.and_then(|scope| scope.restore_to);

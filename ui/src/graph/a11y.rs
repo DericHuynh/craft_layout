@@ -3,6 +3,11 @@
 #[allow(unused_imports)]
 use super::*;
 
+struct AccessibleOverlay {
+    roots: hashbrown::HashSet<El>,
+    paths: hashbrown::HashSet<El>,
+}
+
 impl Graph<'_> {
     /// The words of the element `el` is named by first (its
     /// `aria-labelledby`): of those whose id ends in `by`, the nearest to
@@ -68,6 +73,8 @@ impl Graph<'_> {
         // A modal hides the content behind it. Notifications in the top layer
         // remain exposed, including ones mounted after the modal opens.
         let top = self.top_modal();
+        let isolation = self.overlay_accessibility(top, &anchored);
+        let touch = self.focus.modality == crate::focus::Modality::Pointer && crate::events::pressed_by_touch();
         let (drag_sources, drag_controls) = crate::rx::drag::accessibility_nodes();
         let drag_sources: hashbrown::HashSet<_> = drag_sources.into_iter().collect();
         let drag_visible = drag_controls.map(|controls| {
@@ -85,15 +92,15 @@ impl Graph<'_> {
             }
             visible
         });
-        // (element, nearest exposed ancestor, whether an ancestor names it)
+        // (element, nearest exposed ancestor, names suppressed, inside an exposed subtree)
         let mut stack = Vec::new();
         if let Some(modal) = top {
             stack.extend(self.children(self.overlay).into_iter().rev().filter(|&el| {
                 !self.scope_contains(modal, el) && self.data(el).and_then(|d| d.extra())
                     .and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.declared.top_layer)
-            }).map(|el| (el, None, false)));
+            }).map(|el| (el, None, false, true)));
         }
-        stack.push((top.unwrap_or(self.body), None::<u64>, false));
+        stack.push((top.unwrap_or(self.body), None::<u64>, false, isolation.is_none()));
         // Wrappers lending their popup and expanded state to the first
         // control inside them.
         let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();
@@ -103,12 +110,18 @@ impl Graph<'_> {
         let mut details = Vec::new();
         let mut single_stop_toolbars = Vec::new();
         let mut named_by_controller = hashbrown::HashSet::new();
-        while let Some((el, parent, named_above)) = stack.pop() {
+        while let Some((el, parent, named_above, kept)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
             if !Self::exposed(data) || drag_visible.as_ref().is_some_and(|visible| !visible.contains(&el)) {
                 continue;
             }
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
+            if !touch && semantics.is_some_and(|s| s.declared.touch_only) { continue; }
+            let kept = kept || semantics.is_some_and(|s| s.declared.top_layer)
+                || isolation.as_ref().is_some_and(|scope| scope.roots.contains(&el));
+            if !kept && isolation.as_ref().is_some_and(|scope| !scope.paths.contains(&el)) {
+                continue;
+            }
             if let Some(target) = semantics.and_then(|s| s.controls) { links.push((el, target.0)); }
             if let Some(s) = semantics && s.label_source.iter().any(Option::is_some) {
                 labels.push((el, s.label_source, s.declared.label_source_keeps_own));
@@ -122,7 +135,7 @@ impl Graph<'_> {
             }
             let clickable = drag_sources.contains(&el)
                 || data.handlers().is_some_and(|handlers| !handlers.get().click.is_empty());
-            let role = semantics.and_then(|s| s.role).or(if data.focusable && clickable {
+            let role = if !kept { None } else { semantics.and_then(|s| s.role).or(if data.focusable && clickable {
                 Some(Role::Button)
             } else if data.scroll().is_some() {
                 Some(Role::ScrollRegion)
@@ -132,7 +145,7 @@ impl Graph<'_> {
                 Some(Role::Group)
             } else {
                 None
-            });
+            }) };
             // Text inside what its words already name (a button's label,
             // a decoration's mark) is not read again.
             let role = if named_above && role == Some(Role::Text) { None } else { role };
@@ -235,7 +248,7 @@ impl Graph<'_> {
             // Text in an anchored overlay belongs to that overlay. An
             // item's name must not suppress the headings of its submenu.
             stack.extend(kids.iter().map(|&child| {
-                (child, next_parent, names_children && self.parent(child) != Some(self.overlay))
+                (child, next_parent, names_children && self.parent(child) != Some(self.overlay), kept)
             }));
             stack[from..].reverse();
         }
@@ -329,6 +342,49 @@ impl Graph<'_> {
         }
         crate::a11y::relate(&mut out);
         out
+    }
+
+    /// The frontmost isolated overlay, its retained subtrees, and the paths
+    /// for reaching them through both ordinary children and anchored portals.
+    fn overlay_accessibility(&self, top: Option<El>, anchored: &[(El, El)]) -> Option<AccessibleOverlay> {
+        use crate::a11y::OverlayAccessibility;
+        let (panel, trigger) = self.children(self.overlay).into_iter().rev().find_map(|panel| {
+            let data = self.data(panel)?;
+            let mode = data.extra()?.semantics.as_deref()?.declared.isolate_overlay?;
+            if !self.focus_exposed(panel) || top.is_some_and(|modal| !self.scope_contains(modal, panel)) {
+                return None;
+            }
+            let trigger = data.anchor().and_then(|anchor| anchor.to);
+            if self.focus.focused.is_some_and(|focus| {
+                !self.scope_contains(panel, focus) && !trigger.is_some_and(|trigger| self.scope_contains(trigger, focus))
+            }) {
+                return None;
+            }
+            Some((panel, match mode {
+                OverlayAccessibility::Panel => None,
+                OverlayAccessibility::PanelAndTrigger => trigger,
+            }))
+        })?;
+        let mut scope = AccessibleOverlay { roots: [Some(panel), trigger].into_iter().flatten().collect(), paths: hashbrown::HashSet::new() };
+        let mut pending: Vec<_> = scope.roots.iter().copied().collect();
+        let mut visited = hashbrown::HashSet::new();
+        while let Some(el) = pending.pop() {
+            let Some(data) = self.data(el) else { continue };
+            if !Self::exposed(data) || !visited.insert(el) { continue; }
+            self.reading_children_into(el, anchored, &mut pending);
+            if let Some(s) = data.extra().and_then(|extra| extra.semantics.as_deref()) {
+                for source in s.label_source.into_iter().chain(s.description_source).chain([s.details_source]).flatten() {
+                    if scope.roots.insert(source.0) { pending.push(source.0); }
+                }
+            }
+        }
+        for &root in &scope.roots {
+            scope.paths.extend(self.path(root));
+        }
+        for &(opener, panel) in anchored.iter().rev() {
+            if scope.paths.contains(&panel) { scope.paths.extend(self.path(opener)); }
+        }
+        Some(scope)
     }
 
     /// Shown and there for the user: visible and not inert.

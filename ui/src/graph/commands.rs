@@ -69,6 +69,8 @@ pub(crate) enum Attr {
     Value(Option<[f32; 3]>),
     /// Its place in its set and the set's size, for assistive technology.
     SetPosition(Option<(usize, usize)>),
+    /// Whether a row's branch is expanded, when the row has children.
+    Expanded(Option<bool>),
     /// Where it stands in a tree or a grid (`Element::aria_structure_with`).
     Structure(crate::a11y::Structure),
     /// Whether Tab stops at a focusable element.
@@ -170,6 +172,11 @@ impl Graph<'_> {
             Attr::SetPosition(at) => {
                 if let Some(data) = self.data_mut(el) {
                     data.extra_mut().semantics.get_or_insert_with(Default::default).declared.set_position = at;
+                }
+            }
+            Attr::Expanded(expanded) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).expanded = expanded;
                 }
             }
             Attr::Label(text, key) => {

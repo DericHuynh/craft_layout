@@ -426,6 +426,21 @@ mod popover {
     use super::*;
 
     #[test]
+    fn an_isolated_popover_hides_the_surrounding_page_until_dismissed() {
+        play(Story::Popover, vec![
+            s("click:#Arg::IsolateAccessibility", "Enable accessibility isolation")
+                .check(C::aria("button \"Before scope\"")),
+            s("click:Filters", "Read the focused dialog and its controls")
+                .check(C::aria("dialog \"Filters\"")).check(C::focused("@Filters"))
+                .check(C::aria("checkbox \"Only unread\"")).check(C::no_aria("button \"Filters\""))
+                .check(C::no_aria("button \"Before scope\"")),
+            s("key:Escape", "Dismiss the popover and restore the rest of the page")
+                .check(C::no_aria("dialog \"Filters\"")).check(C::aria("button \"Before scope\""))
+                .check(C::focused("@Filters")),
+        ]);
+    }
+
+    #[test]
     fn tab_leaves_a_restoring_scope_after_its_opener() {
         play(Story::Popover, vec![
             s("click:#Arg::RestoringScope", "Show controls on either side of the opener"),
@@ -753,6 +768,124 @@ mod popover {
 
 }
 
+mod focus_scope_examples {
+    use super::*;
+
+    #[test]
+    fn a_later_portaled_scope_takes_focus_when_it_is_requested() {
+        play(Story::Popover, vec![
+            s("click:@Delayed portal", "Select the example with a delayed portal"),
+            s("a11y-focus:@Parent control", "Activate the parent scope").check(C::focused("@Parent control")),
+            s("key:Home", "Mount a nested scope in the separate overlay layer")
+                .check(C::aria("button \"Child one\"")).check(C::focused("@Parent control")),
+            s("a11y-focus:@Child one", "The newly mounted portal can take focus")
+                .check(C::focused("@Child one")),
+        ]);
+    }
+
+    #[test]
+    fn a_non_containing_portal_allows_focus_back_to_the_parent() {
+        play(Story::Popover, vec![
+            s("click:@Non-containing portal", "The parent scope takes focus").check(C::focused("@Parent control")),
+            s("a11y-focus:@Child one", "Focus can enter the portal").check(C::focused("@Child one")),
+            s("key:Tab", "Tab reaches the next control in the same portal").check(C::focused("@Child two")),
+            s("key:Tab", "The portal belongs to the parent's Tab order").check(C::focused("@Parent control")),
+            s("a11y-focus:@Child one", "Move focus back into the child scope"),
+            s("a11y-focus:@Parent control", "The child scope allows focus to return to the parent").check(C::focused("@Parent control")),
+        ]);
+    }
+
+    #[test]
+    fn a_containing_portal_keeps_focus_in_the_child_scope_once_entered() {
+        play(Story::Popover, vec![
+            s("click:@Containing portal", "The parent scope takes focus").check(C::focused("@Parent control")),
+            s("a11y-focus:@Child one", "The child scope becomes active").check(C::focused("@Child one")),
+            s("a11y-focus:@Parent control", "An app focus request cannot escape the containing portal").check(C::focused("@Child one")),
+            s("key:Tab", "Tab moves through the child scope").check(C::focused("@Child two")),
+            s("key:Tab", "Tab wraps within the child portal").check(C::focused("@Child one")),
+        ]);
+    }
+
+    #[test]
+    fn inline_non_containing_scopes_share_the_parent_tab_order() {
+        for (pick, description) in [
+            ("click:@Inline scope", "Open the inline example without restoration"),
+            ("click:@Restoring inline scope", "Open the inline example with restoration"),
+        ] {
+            play(Story::Popover, vec![
+                s(pick, description).check(C::focused("@Parent control")),
+                s("key:Tab", "Tab reaches the first child").check(C::focused("@Child one")),
+                s("key:Tab", "Tab reaches the second child").check(C::focused("@Child two")),
+                s("key:Tab", "Tab reaches the third child").check(C::focused("@Child three")),
+                s("key:Tab", "Tab wraps to the parent control").check(C::focused("@Parent control")),
+                s("key:shift-Tab", "Shift+Tab wraps to the third child").check(C::focused("@Child three")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn a_scope_without_an_opener_tabs_in_tree_order() {
+        play(Story::Popover, vec![
+            s("click:@Scope without opener", "Select the scope that can mount without an opener"),
+            s("click:#Ids::Control", "Mount the scope by pressing a non-focusable region")
+                .check(C::no_focus()),
+            s("a11y-focus:@Inside the scope", "Set focus directly on its child"),
+            s("key:Tab", "Tab follows tree order after the scope").check(C::focused("@After the scope")),
+            s("a11y-focus:@Inside the scope", "Set focus on the same child again"),
+            s("key:shift-Tab", "Shift+Tab follows tree order before the scope").check(C::focused("@Before the scope")),
+        ]);
+    }
+
+    fn panels() -> [&'static str; 3] {
+        ["click:@Independent panel", "click:@Restoring panel", "click:@Panel with callback"]
+    }
+
+    #[test]
+    fn a_later_dialog_restores_to_its_rows_after_deleting_its_opener() {
+        for sample in panels() {
+            play(Story::Popover, vec![
+                s(sample, "Select a panel focus restoration policy"),
+                s("click:@Panel", "Open the independent panel"),
+                s("click:@Panel action", "Put focus in the independent panel"),
+                s("click:@Delete Alpha", "Open the delete dialog from a row")
+                    .check(C::focused("@Confirm deletion")),
+                s("click:@Confirm deletion", "Remove the opening row and close the dialog")
+                    .check(C::no_aria("button \"Delete Alpha\"")).check(C::aria("button \"Delete Beta\""))
+                    .check(C::aria("button \"Panel action\"")).check(C::focused("@Rows")).check(C::unfocused("@Panel")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn popover_tabs_out_after_its_trigger_regardless_of_independent_panel_policy() {
+        for sample in panels() {
+            play(Story::Popover, vec![
+                s(sample, "Select a panel focus restoration policy"),
+                s("click:@Open sample popover", "Open the popover"),
+                s("click:@Panel", "Open another panel while the popover is mounted"),
+                s("click:@Panel action", "Focus the other panel"),
+                s("click:@Save", "Move focus outside both scopes"),
+                s("click:@Popover action", "Move focus into the popover"),
+                s("key:Tab", "Tab continues after the popover trigger").check(C::focused("@After popover")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn an_independent_replacement_dialog_restores_the_removed_menu_items_trigger() {
+        play(Story::Popover, vec![
+            s("click:@Replacement dialog", "Open the sibling scope example"),
+            s("a11y-focus:@Extra control", "Give an earlier control focus for disambiguation"),
+            s("key:Tab", "Reach the menu opener").check(C::focused("@Open sample menu")),
+            s("key:Enter", "Open the menu from its trigger").check(C::focused("@Open replacement dialog")),
+            s("key:Enter", "Close the menu and open an independent dialog in the same update")
+                .check(C::no_aria("button \"Open replacement dialog\"")).check(C::focused("@Close replacement dialog")),
+            s("key:Enter", "Closing the replacement dialog returns to the original trigger")
+                .check(C::focused("@Open sample menu")).check(C::unfocused("@Extra control")),
+        ]);
+    }
+}
+
 mod tooltip {
     use super::*;
 
@@ -1033,8 +1166,25 @@ mod hover_card {
         ]);
     }
 
-    /// RAC PreviewTrigger: long press (touch): opens on long press and
-    /// moves focus into the popover
+    /// RAC PreviewTrigger: only describe the long press interaction during touch.
+    #[test]
+    fn the_preview_hint_is_described_only_during_touch_interaction() {
+        play(Story::HoverCard, vec![
+            s("click:Previous", "Start before the preview trigger"),
+            s("key:Tab", "Reach the preview by keyboard without the touch instructions")
+                .check(C::focused("#Ids::Subject")).check(C::no_aria("Long press to open preview")),
+            s("tap:4,4", "Use touch elsewhere in the page")
+                .check(C::aria("text: Long press to open preview"))
+                .check(C::described_by("#Ids::Subject", "text", "Long press to open preview")),
+            s("click:4,4", "Switch from touch to a mouse and clear the touch instructions")
+                .check(C::no_aria("Long press to open preview")),
+            s("tap:4,4", "Restore the instructions by touch")
+                .check(C::described_by("#Ids::Subject", "text", "Long press to open preview")),
+            s("key:Tab", "Return to the keyboard and clear the touch instructions")
+                .check(C::no_aria("Long press to open preview")),
+        ]);
+    }
+
     #[test]
     fn a_long_press_opens_it_with_focus_inside() {
         play(Story::HoverCard, vec![

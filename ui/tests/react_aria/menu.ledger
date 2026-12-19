@@ -54,7 +54,7 @@ rac/Menu.test.tsx::Menu > should support focus ring	ported	gallery/tests/cases/a
 rac/Menu.test.tsx::Menu > should support press state	n/a	press render-state data attribute
 rac/Menu.test.tsx::Menu > should support selection state	ported	gallery/tests/cases/actions.rs::checked_and_radio_items
 rac/Menu.test.tsx::Menu > should support section-level selection	ported	gallery/tests/cases/actions.rs::each_section_keeps_its_own_selection_while_arrows_cross_sections
-rac/Menu.test.tsx::Menu > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	gap	missing: Escape clears a menu's selection, with an option not to
+rac/Menu.test.tsx::Menu > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/actions.rs::an_inline_menu_keeps_its_selection_on_escape
 rac/Menu.test.tsx::Menu > should support disabled state	ported	tests/kit.rs::checked_items_report_their_state
 rac/Menu.test.tsx::Menu > should support isDisabled prop on items	ported	tests/kit.rs::checked_items_report_their_state
 rac/Menu.test.tsx::Menu > should support onAction on items	ported	tests/kit.rs::item_click_fires_once_from_rows_without_an_id

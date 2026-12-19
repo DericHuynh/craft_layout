@@ -4,7 +4,7 @@ overlays/DismissButton.test.tsx::DismissButton > should accept an aria-labelledb
 overlays/DismissButton.test.tsx::DismissButton > should accept an aria-labelledby and aria-label	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
 overlays/Overlay.test.js::Overlay > restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::an_anchored_overlay_uses_the_callback_destination
 overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [button]	ported	tests/kit.rs::behind_a_modal_is_hidden_from_assistive_technology
-overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except multiple elements	gap	missing: hiding everything outside a non-modal popup (combobox or select list) while its field stays exposed
+overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except multiple elements	ported	gallery/tests/cases/inputs.rs::an_isolated_select_exposes_its_trigger_and_list_and_restores_the_page
 overlays/ariaHideOutside.test.js::ariaHideOutside > should not traverse into an already hidden container	n/a	DOM aria-hidden attribute bookkeeping
 overlays/ariaHideOutside.test.js::ariaHideOutside > should not overwrite an existing aria-hidden prop	n/a	DOM aria-hidden attribute bookkeeping
 overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added outside while active	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
@@ -106,4 +106,4 @@ rac/PreviewTrigger.test.js::PreviewTrigger > does not reopen when closed via the
 rac/PreviewTrigger.test.js::PreviewTrigger > does not open when disabled	ported	gallery/tests/cases/overlays.rs::a_disabled_one_never_opens
 rac/PreviewTrigger.test.js::PreviewTrigger > supports controlled open state	n/a	React controlled open state
 rac/PreviewTrigger.test.js::PreviewTrigger > long press (touch) > opens on long press and moves focus into the popover	ported	gallery/tests/cases/overlays.rs::a_long_press_opens_it_with_focus_inside
-rac/PreviewTrigger.test.js::PreviewTrigger > long press (touch) > only describes the long press interaction when using touch	gap	missing: the long-press affordance described to assistive technology only for touch
+rac/PreviewTrigger.test.js::PreviewTrigger > long press (touch) > only describes the long press interaction when using touch	ported	gallery/tests/cases/overlays.rs::the_preview_hint_is_described_only_during_touch_interaction

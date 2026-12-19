@@ -177,6 +177,11 @@ impl<K: Ord + Clone> TreeOutline<K> {
     /// The folder `key` is in.
     pub fn parent(&self, key: &K) -> Option<&K> { self.nodes.get(key)?.parent.as_ref() }
 
+    /// The root of the branch containing `key`.
+    pub(crate) fn branch_root(&self, key: &K) -> Option<&K> {
+        self.roots.get(*self.nodes.get(key)?.path.first()? as usize)
+    }
+
     /// The items under `key`, in order.
     pub fn children(&self, key: &K) -> &[K] { self.nodes.get(key).map_or(&[], |n| &n.children) }
 

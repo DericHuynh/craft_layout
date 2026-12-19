@@ -266,6 +266,10 @@ enum SearchMenuMsg {
     #[text("First entry")] FirstEntry,
     #[text("More entries")] MoreEntries,
     #[text("Last entry")] LastEntry,
+    #[text("Isolated menu")] IsolatedMenu,
+    #[text("Bottom tray menu")] BottomTray,
+    #[text("File operations")] FileOperations,
+    #[text("Additional actions")] AdditionalActions,
     #[text("Deep details")] DeepDetails,
     #[text("Open search menu")] Open,
     #[text("Search menu dialog")] Dialog,
@@ -379,6 +383,17 @@ fn ordinary_menu_dialog_demo<'b>(cx: &mut rx::Ui<'b>, kind: u8) -> rx::View<'b> 
         .child(rx::text(move |cx| D::Actions(cx[actions])).id(Ids::Count)).into()
 }
 
+fn isolated_menu_demo<'b>(tray: bool) -> rx::View<'b> {
+    use SearchMenuMsg as S;
+    let menu = DropdownMenu::new().trigger(Button::new(S::FileOperations).outline())
+        .menu(|menu| menu.accessibility_label(S::AdditionalActions).section(S::FirstEntry, |group| {
+            group.item(S::Foo, |_| {}).item(S::Bar, |_| {}).item(S::Baz, |_| {})
+        }));
+    let menu = if tray { menu.tray() } else { menu.isolate_accessibility() };
+    rx::column().items_start().gap_3()
+        .child(menu).child(rx::div().role(Role::Separator).aria_label(S::Outside).w_full().h(px(1.0)).bg(colors().border)).into()
+}
+
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::Mode;
     let destructive = cx.input(true);
@@ -402,6 +417,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ), cx[searched]);
     let menus = rx::row().gap_3().items_start()
         .child(dynamic(args, move |_, ((destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections, links, contain), searched)| {
+            if searched >= 10 { return isolated_menu_demo(searched == 11); }
             if searched >= 7 { return rx::view(move |cx| ordinary_menu_dialog_demo(cx, searched)); }
             if searched != 0 { return rx::view(move |cx| searched_menu_demo(cx, searched)); }
             let item = move |label: M, icon: IconName| {
@@ -481,6 +497,10 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[searched] >= 10 {
+            let presentation = if cx[searched] == 11 { ".tray()" } else { ".isolate_accessibility()" };
+            return format!("DropdownMenu::new(){presentation}\n    .trigger(Button::new(\"File operations\"))\n    .menu(|menu| menu.accessibility_label(\"Additional actions\").item(\"Foo\", |_| {{}}))");
+        }
         if cx[searched] >= 7 {
             let (item, title) = match cx[searched] {
                 7 => ("Share…", "Sign up"),
@@ -529,7 +549,8 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .tab(0, SearchMenuMsg::Standard).tab(1, SearchMenuMsg::Autocomplete).tab(2, SearchMenuMsg::Submenus)
             .tab(3, SearchMenuMsg::Subdialogs).tab(4, SearchMenuMsg::Mixed)
             .tab(5, SearchMenuMsg::AfterButtons).tab(6, SearchMenuMsg::BeforeButtons)
-            .tab(7, MenuDialogMsg::Form).tab(8, MenuDialogMsg::Nested).tab(9, MenuDialogMsg::Information).into()),
+            .tab(7, MenuDialogMsg::Form).tab(8, MenuDialogMsg::Nested).tab(9, MenuDialogMsg::Information)
+            .tab(10, SearchMenuMsg::IsolatedMenu).tab(11, SearchMenuMsg::BottomTray).into()),
         bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
         bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),

@@ -1195,6 +1195,102 @@ mod tree {
     }
 
     #[test]
+    fn tree_drag_reorders_siblings_and_moves_between_sections_onto_a_leaf() {
+        play(Story::Tree, vec![
+            s("click:Drag across tree sections", "Show the two drag and drop sections")
+                .check(C::aria("rowgroup \"Media\"")).check(C::aria("rowgroup \"Work files\""))
+                .check(C::text("#Ids::Value", "No tree drop yet")),
+            s("drag-hold:Projects -> Reports @bottom", "Target the indicator after a sibling in the same section")
+                .check(C::shows("@Insert after Reports")),
+            s("release", "Dropping here calls reorder with the source and insertion position")
+                .check(C::text("#Ids::Value", "Reordered Projects after Reports")),
+            s("drag-hold:Photos -> Planning", "Target an expanded branch's leaf in the other section")
+                .check(C::shows("@Drop on Planning")),
+            s("release", "Dropping onto a leaf calls move with the cross-section target")
+                .check(C::text("#Ids::Value", "Moved Photos onto Planning")),
+        ]);
+    }
+
+    #[test]
+    fn tree_drag_handles_have_names_and_belong_to_their_rows() {
+        play(Story::Tree, vec![
+            s("click:Tree drop indicators", "Show a tree with named drag controls")
+                .check(C::aria_tree("- treegrid \"Files\":\n  - row \"Projects\":\n    - button \"Drag Projects\"\n  - row \"Reports\":\n    - button \"Drag Reports\""))
+                .check(C::says("Drag Projects", "described \"Press Enter to start dragging.")),
+        ]);
+    }
+
+    #[test]
+    fn a_tree_can_limit_mouse_and_touch_drags_to_the_handle() {
+        play(Story::Tree, vec![
+            s("click:Drag a tree by its handle", "Choose a tree whose handles start pointer drags"),
+            s("drag:Cat -> Dog @bottom", "Mouse drag on row content leaves its order")
+                .check(C::text("#Ids::Count", "Tree drag starts: 0")).check(C::text("#Ids::Group", "Tree drag ends: 0")),
+            s("long-press-drag:Cat -> Dog @bottom", "Touch drag on row content leaves its order")
+                .check(C::text("#Ids::Count", "Tree drag starts: 0")).check(C::text("#Ids::Value", "Tree order: Cat, Dog, Kangaroo")),
+            s("drag-hold:@Drag Cat -> Dog @bottom", "The named handle starts the same pointer gesture")
+                .check(C::text("#Ids::Count", "Tree drag starts: 1")).check(C::shows("@Insert between Dog and Kangaroo")),
+            s("release", "Dropping the dragged row applies its move and ends the session")
+                .check(C::text("#Ids::Group", "Tree drag ends: 1")).check(C::text("#Ids::Value", "Tree order: Dog, Cat, Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_tree_handle_starts_a_keyboard_drag_in_handle_only_mode() {
+        play(Story::Tree, vec![
+            s("click:Drag a tree by its handle", "Choose handle-only dragging"),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Tree keyboard focus starts on Cat").check(C::active("Cat")),
+            s("key:Right", "Move focus to Cat's drag handle").check(C::focused("@Drag Cat")),
+            s("key:Enter", "Start a drag directly with the handle")
+                .check(C::focused("@Insert between Cat and Dog")).check(C::text("#Ids::Count", "Tree drag starts: 1")),
+            s("key:Escape", "Cancel without changing the tree")
+                .check(C::announced("Drop canceled.")).check(C::text("#Ids::Value", "Tree order: Cat, Dog, Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_tree_exposes_custom_drop_indicators_and_draws_the_active_one() {
+        play(Story::Tree, vec![
+            s("click:Tree drop indicators", "Use custom indicator content"),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Enter the tree"),
+            s("key:Right", "Reach the Projects drag handle").check(C::focused("@Drag Projects")),
+            s("key:Enter", "Expose the three insertion controls")
+                .check(C::aria("button \"Insert before Projects\""))
+                .check(C::aria("button \"Insert between Projects and Reports\""))
+                .check(C::aria("button \"Insert after Reports\""))
+                .check(C::shows("Tree insertion marker"))
+                .check(C::drawn("@Insert before Projects", false))
+                .check(C::focused("@Insert between Projects and Reports"))
+                .check(C::drawn("@Insert between Projects and Reports", true))
+                .check(C::drawn("@Insert after Reports", false)),
+            s("key:Down", "Move the active insertion point after Reports")
+                .check(C::focused("@Insert after Reports"))
+                .check(C::drawn("@Insert between Projects and Reports", false))
+                .check(C::drawn("@Insert after Reports", true)),
+            s("key:Enter", "Drop Projects after Reports")
+                .check(C::text("#Ids::Value", "Tree order: Reports, Projects"))
+                .check(C::no_aria("button \"Insert after Reports\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_tree_drag_visits_both_edges_of_a_disabled_row() {
+        play(Story::Tree, vec![
+            s("click:Tree drops beside a disabled row", "Dog stays disabled during the drag")
+                .check(C::aria("row \"Dog\" [disabled]")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Enter the tree on Cat"),
+            s("key:Right", "Reach Cat's drag handle").check(C::focused("@Drag Cat")),
+            s("key:Enter", "The first target is before the disabled row").check(C::focused("@Insert between Cat and Dog")),
+            s("key:Down", "The second target is after the disabled row").check(C::focused("@Insert between Dog and Kangaroo")),
+            s("key:Down", "The next target is at the end").check(C::focused("@Insert after Kangaroo")),
+            s("key:Escape", "Cancel the reorder").check(C::text("#Ids::Value", "Tree order: Cat, Dog, Kangaroo")),
+        ]);
+    }
+
+    #[test]
     fn tree_section_items_keep_their_levels_and_sibling_positions() {
         play(Story::Tree, vec![
             s("click:Named tree sections", "Two groups contain leaves and open folders")

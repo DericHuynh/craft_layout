@@ -466,7 +466,7 @@ pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
 pub use sidebar::{Sidebar, SidebarEdge, SidebarGroup, SidebarItem, SidebarTrigger};
 pub use tag_group::TagGroup;
-pub use table::{Column, Columns, RowState, SortOrder, Table};
+pub use table::{Column, Columns, RowState, SortOrder, Table, TableTree};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
 pub use tree::{Tree, TreeItem, TreeNavigationState, TreeSection};

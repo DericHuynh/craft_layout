@@ -1008,9 +1008,10 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
     let (required, submitted) = (cx.input(false), cx.input(0u64));
-    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus], cx[required]);
+    let isolate = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus], cx[required], cx[isolate]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(dynamic(args, move |cx, (search, clear, off, many, empty, allow, closing, auto, required)| {
+        .child(dynamic(args, move |cx, (search, clear, off, many, empty, allow, closing, auto, required, isolate)| {
             let trigger = cx.node_ref();
             let items: alloc::vec::Vec<String> = if empty { alloc::vec![] } else { LANGUAGES.map(String::from).to_vec() };
             let label = rx::div().id(Ids::Control).child(Label::new(M::Language).for_control(trigger));
@@ -1021,6 +1022,7 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 let s = match closing { 1 => s.close_on_select(false), 2 => s.close_on_select(true), _ => s };
                 let s = if auto { s.auto_focus() } else { s };
                 let s = if required { s.required() } else { s };
+                let s = if isolate { s.isolate_accessibility() } else { s };
                 if off { s.disabled(|_| true).into_view() } else { s.into_view() }
             }}; }
             let select = if many { dress!(Select::labeled(several, |_, s: &String| Text::data(s.clone()))) } else { dress!(Select::labeled(chosen, |_, s: &String| Text::data(s.clone()))) };
@@ -1039,6 +1041,7 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 field.into()
             }
         }))
+        .child(rx::show(move |cx| cx[isolate]).then(|_| Button::new(M::SelectLanguageHelp).outline().into()))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| if cx[many] {
                 if cx[several].is_empty() { M::NothingChosen } else { M::Chosen(cx[several].join(", ")) }
@@ -1057,11 +1060,12 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[auto_focus] { s += "\n    .auto_focus()"; }
         if cx[disabled] { s += "\n    .disabled(|_| true)"; }
         if cx[required] { s += "\n    .required()"; }
+        if cx[isolate] { s += "\n    .isolate_accessibility()"; }
         s
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany),
-        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus), bool_arg(required, Arg::Required),
+        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus), bool_arg(required, Arg::Required), bool_arg(isolate, Arg::IsolateAccessibility),
     ] }
 }
 

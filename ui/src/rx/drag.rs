@@ -185,6 +185,8 @@ pub struct DragAndDrop<'b, K: 'static> {
     pub(crate) drag_items: Option<Box<dyn Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b>>,
     pub(crate) drags: bool,
     pub(crate) pointer_from_handle: bool,
+    /// Whether a tree move may make a leaf into a branch.
+    pub(crate) move_onto_item: bool,
     /// The cell role for keyboard drop indicators exposed as sibling rows.
     pub(crate) indicator_cell: Option<Role>,
     indicator_content: Option<IndicatorContent<'b, K>>,
@@ -219,6 +221,7 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
             drag_items: None,
             drags: false,
             pointer_from_handle: false,
+            move_onto_item: false,
             indicator_cell: None,
             indicator_content: None,
             preview_content: None,
@@ -906,7 +909,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             DropTarget::Item(k, DropPosition::On) => {
                 if dragged(k) || inside_dragged(k) || (self.w.disabled)(cx, k) { return false; }
                 if c.item_droppable.as_ref().is_some_and(|f| !f(cx, k)) { return false; }
-                c.on_item_drop.is_some() || (inc.internal && c.on_move.is_some() && self.w.folder.is_some_and(|f| f(cx, k).is_some()))
+                c.on_item_drop.is_some() || (inc.internal && c.on_move.is_some() && self.move_onto(cx, k))
             }
             DropTarget::Item(k, _) => {
                 if inside_dragged(k) { return false; }
@@ -914,10 +917,14 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 if c.on_move.is_some() { return true; }
                 // A reorder stays among siblings within the same section.
                 c.on_reorder.is_some() && inc.keys.as_ref().is_none_or(|keys| keys.iter().all(|source| {
-                    flow.same_section(source, k).unwrap_or_else(|| flow.parent(source) == flow.parent(k))
+                    flow.same_section(source, k) != Some(false) && flow.parent(source) == flow.parent(k)
                 }))
             }
         }
+    }
+
+    fn move_onto(&self, cx: &Ctx<'b>, key: &K) -> bool {
+        self.cfg.move_onto_item || self.w.folder.is_some_and(|folder| folder(cx, key).is_some())
     }
 
     /// In a grid, an insertion moves along a line of items.
@@ -1080,11 +1087,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let internal = inc.internal;
         let keys = items.keys.clone();
         let before = (!internal).then(|| self.keys_now(cx).into_iter().collect());
-        let folder = |cx: &Ctx<'b>, k: &K| self.w.folder.is_some_and(|f| f(cx, k).is_some());
         match &t {
             DropTarget::Root => if let Some(f) = &c.on_root_drop { f(cx, &RootDrop { items, internal, operation }) },
             DropTarget::Item(k, DropPosition::On) => {
-                if internal && c.on_move.is_some() && folder(cx, k) && let Some(f) = &c.on_move {
+                if internal && self.move_onto(cx, k) && let Some(f) = &c.on_move {
                     f(cx, &Move { keys: keys.clone(), target: t.clone(), operation });
                 } else if let Some(f) = &c.on_item_drop {
                     f(cx, &ItemDrop { items, key: k.clone(), internal, operation });
@@ -1093,7 +1099,9 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             DropTarget::Item(k, _) => {
                 if internal {
                     let reorder_within_section = c.on_reorder.is_some()
-                        && self.with_flow(cx, |flow| keys.iter().all(|source| flow.same_section(source, k) == Some(true)));
+                        && self.with_flow(cx, |flow| keys.iter().all(|source| {
+                            flow.same_section(source, k) == Some(true) && flow.parent(source) == flow.parent(k)
+                        }));
                     if !reorder_within_section && let Some(f) = &c.on_move {
                         f(cx, &Move { keys: keys.clone(), target: t.clone(), operation });
                     } else if let Some(f) = &c.on_reorder {

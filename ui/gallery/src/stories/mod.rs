@@ -935,6 +935,8 @@ pub enum StoryMsg {
     #[text("Stay on trigger")] ScopeFocusOutside,
     #[text("Enter with last child focused")] ScopeEnterWithFocusedChild,
     #[text("Show tag tooltips")] ArgTagTooltips,
+    #[text("Read only the open popup")] ArgIsolateAccessibility,
+    #[text("Language help")] SelectLanguageHelp,
     #[text("Feed in the morning")] CatTooltip,
     #[text("Vet appointment on Friday")] DogTooltip,
     #[text("Add dialog content")] AddDialogContent,
@@ -989,6 +991,18 @@ pub enum StoryMsg {
     #[text("Current route path")] TreeCurrentRoutePath,
     #[text("{0} contains the current page")] TreeRouteAncestor(String),
     #[text("Named tree sections")] TreeNamedSections,
+    #[text("Drag across tree sections")] TreeSectionDrops,
+    #[text("Reordered {0} after {1}")] TreeReorderedAfter(String, String),
+    #[text("Moved {0} onto {1}")] TreeMovedOnto(String, String),
+    #[text("No tree drop yet")] TreeNoDrop,
+    #[text("Tree drop indicators")] TreeDragIndicators,
+    #[text("Drag a tree by its handle")] TreeHandleOnly,
+    #[text("Tree drops beside a disabled row")] TreeDropNextToDisabled,
+    #[text("Drag {0}")] TreeDragItem(String),
+    #[text("Tree insertion marker")] TreeInsertionMarker,
+    #[text("Tree order: {0}")] TreeDropOrder(String),
+    #[text("Tree drag starts: {0}")] TreeDragStarts(usize),
+    #[text("Tree drag ends: {0}")] TreeDragEnds(usize),
     #[text("Media")] TreeMedia,
     #[text("Photos")] TreePhotos,
     #[text("Work files")] TreeWorkFiles,
@@ -1114,7 +1128,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, FocusTitle, OutsideFilter, BackdropFilter, OnlyMain, Decorative, Invalid, LabelledBy, CellControls, TagTooltips, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween, NewestFirst, DropVisibility }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, Multiline, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, ClosePartial, Cut, Wrap, TabTypes, Rows, Scale, SelectionMode, Replace, Horizontal, KeysOf, EscapeKeeps, Actions, Long, Manual, Rtl, FocusWrap, Submenu, PickMany, Preselected, CellFocus, DiffLayout, Structural, Sample, LiveEdit, Drag, InPages, Lazy, Async, Reorder, MoveInto, Search, Removable, OnRelease, AllowsEmpty, Closing, Current, LongPress, KeepsFocus, CancelOnExit, Main, Aside, SecondNav, Tabbable, Skip, TabKeys, ChildFocus, GridLayout, Sections, Mac, Repeats, Composing, DisableOnPress, AutoFocus, FocusTitle, OutsideFilter, BackdropFilter, OnlyMain, IsolateAccessibility, Decorative, Invalid, LabelledBy, CellControls, TagTooltips, TipDelay, CloseDelay, NamedBy, DismissName, Validation, GroupValidation, BoxValidation, RowControls, Links, Meter, CloseOnSelect, TabAvailability, Panels, Nested, SecondMenu, CopyText, PasteText, LinkedTabs, RestoringScope, ScopeBetween, NewestFirst, DropVisibility }
 
 impl Names<kind::Id> for Arg {}
 
@@ -1147,7 +1161,7 @@ impl Arg {
             Arg::Mac => M::ArgMac, Arg::Repeats => M::ArgRepeats, Arg::Composing => M::ArgComposing, Arg::DisableOnPress => M::ArgDisableOnPress, Arg::AutoFocus => M::ArgAutoFocus, Arg::RestoringScope => M::ArgRestoringScope, Arg::ScopeBetween => M::ArgScopeBetween, Arg::NewestFirst => M::ArgNewestFirst, Arg::OnlyMain => M::ArgOnlyMain, Arg::Decorative => M::ArgDecorative, Arg::Invalid => M::ArgInvalid, Arg::LabelledBy => M::ArgLabelledBy,
             Arg::CellControls => M::ArgCellControls,
             Arg::TipDelay => M::ArgTipDelay, Arg::CloseDelay => M::ArgCloseDelay, Arg::NamedBy => M::ArgNamedBy, Arg::DismissName => M::ArgDismissName,
-            Arg::TagTooltips => M::ArgTagTooltips,
+            Arg::TagTooltips => M::ArgTagTooltips, Arg::IsolateAccessibility => M::ArgIsolateAccessibility,
             Arg::Validation => M::ArgValidation, Arg::GroupValidation => M::ArgGroupValidation, Arg::BoxValidation => M::ArgBoxValidation,
             Arg::RowControls => M::ArgRowControls, Arg::Links => M::ArgLinks, Arg::LinkedTabs => M::ArgLinkedTabs,
         }

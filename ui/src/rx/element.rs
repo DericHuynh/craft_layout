@@ -994,6 +994,16 @@ impl<'b> Element<'b> {
         self.semantics_part().declared.multiselectable = true;
         self
     }
+    pub(crate) fn isolate_overlay_accessibility(mut self, scope: crate::a11y::OverlayAccessibility) -> Self {
+        self.semantics_part().declared.isolate_overlay = Some(scope);
+        self
+    }
+
+    pub(crate) fn aria_only_with_touch(mut self) -> Self {
+        self.semantics_part().declared.touch_only = true;
+        self
+    }
+
     /// Keep this portal's root readable by assistive technology while a modal is open.
     /// For notifications, which can appear after the modal opens.
     pub fn aria_top_layer(mut self) -> Self {

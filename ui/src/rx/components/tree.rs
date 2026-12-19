@@ -186,6 +186,7 @@ pub struct Tree<'b, K: 'static> {
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     dnd: Option<crate::rx::drag::DragAndDrop<'b, K>>,
+    drag_handles: Option<Box<dyn Fn(&K) -> Text + 'b>>,
     on_expand: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     loading: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     loading_rows: Option<Box<LoadingRows<'b, K>>>,
@@ -256,10 +257,16 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
             items, selected: selected.into_binding(), expanded: None, confirm: None, action: None, row_href: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: None, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
-            dnd: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false, empty: None,
+            dnd: None, drag_handles: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false, empty: None,
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
+    /// Names the drag control at the start of each row. With dragging
+    /// configured, the row's navigation keys reach the control and Enter starts a drag.
+    pub fn drag_handles(mut self, label: impl Fn(&K) -> Text + 'b) -> Self {
+        self.drag_handles = Some(Box::new(label));
+        self
+    }
     /// Runs `f` with a folder as it opens: the place to load the items of
     /// a [`lazy`](TreeItem::lazy) one.
     pub fn on_expand(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_expand = Some(Box::new(f)); self }
@@ -419,6 +426,7 @@ struct Rows<'b, K: 'static> {
     this: Option<crate::rx::Scope<'b>>,
     look: &'b crate::recipe::Look,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
+    drag_handles: Option<&'b dyn Fn(&K) -> Text>,
     loading: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
     controls: Option<&'b RowControls<'b, K>>,
     steer: &'b Cell<bool>,
@@ -440,7 +448,7 @@ struct Rows<'b, K: 'static> {
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, action, row_href, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up, empty } = tree;
+    let Tree { items, selected, expanded, confirm, action, row_href, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, drag_handles, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up, empty } = tree;
     let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
     let current = current.map(|f| cx.derive(f));
     let nav = current.is_some();
@@ -452,7 +460,8 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             (items, Some(sections))
         }
     };
-    let grid = controls.is_some() || nav || checkboxes.is_some() || loading_rows.is_some() || row_href.is_some() || sections.is_some();
+    let drag_handles = drag_handles.filter(|_| dnd.as_ref().is_some_and(|cfg| cfg.drags)).map(|label| &**cx.alloc(label));
+    let grid = controls.is_some() || nav || checkboxes.is_some() || loading_rows.is_some() || row_href.is_some() || sections.is_some() || drag_handles.is_some();
     let rtl = match rtl { Some(super::Prop::Const(on)) => super::Flag::constant(on), other => cx.flag(other) };
     let permanently_disabled = matches!(all_disabled, Some(super::Prop::Const(true)));
     let disabled = all_disabled.is_some();
@@ -634,9 +643,16 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     }
     // Drag and drop: the tree is a zone, its rows its items; a drag
     // resting on a closed folder opens it.
-    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
+    let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|mut cfg| {
+        cfg.move_onto_item = section_roots.is_some();
+        cfg.indicator_cell = grid.then_some(Role::GridCell);
         let w = crate::rx::drag::Wiring {
-            flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| { let _ = cx[shown]; f(&*outline.borrow()) }),
+            flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn collection::Flow<K>)| {
+                let _ = cx[shown];
+                let tree = outline.borrow();
+                if let Some(roots) = section_roots { f(&SectionDropFlow { tree: &tree, roots: &cx[roots] }); }
+                else { f(&*tree); }
+            }),
             text: cx.alloc(move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).map(|i| i.label.words()).unwrap_or_default()),
             focused: cx.alloc(move |cx: &Ctx<'b>| cx[focused].clone()),
             selected: cx.alloc(move |cx: &Ctx<'b>| {
@@ -664,7 +680,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             focus_root: true,
             role: if grid { Role::Row } else { Role::TreeItem },
         };
-        crate::rx::drag::zone(cx, cfg, w)
+        crate::rx::drag::zone_at_node(cx, cfg, w, root_ref)
     });
     // A row's checkbox: the row in or out of the selection.
     let check: Option<&'b dyn Fn(&mut Ui<'b>, K)> = has_boxes.then(|| &*cx.alloc(move |cx: &mut Ui<'b>, k: K| {
@@ -673,7 +689,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
         write(cx, &picked);
     }) as &'b dyn Fn(&mut Ui<'b>, K));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, drag_handles, loading, on_down: !press_up && zone.is_none(), controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
 
     let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref).group(FocusGroup::Tree)
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -825,7 +841,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             if let Some(k) = outcome.action { act(cx, &k); }
             if outcome.handled { event.stop_propagation(); }
         });
-    if action.is_some() || row_href.is_some() || sections.is_some() {
+    if action.is_some() || row_href.is_some() || sections.is_some() || drag_handles.is_some() {
         root = root.on(crate::rx::Focus, move |cx, &on| {
             if !on || cx[focused].is_some() || !crate::events::focus_is_visible() { return; }
             let _ = cx[shown];
@@ -936,7 +952,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 /// A row of the tree, for its key.
 #[crate::view]
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) {
-    let Rows { tree, built, section_roots, infos, which, members, open, press, on_down, toggle, this, look, zone, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
+    let Rows { tree, built, section_roots, infos, which, members, open, press, on_down, toggle, this, look, zone, drag_handles, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -1096,6 +1112,10 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
                 if let Some(f) = confirm { crate::rx::enter(cx, this, move |cx| if !all_disabled.holds(cx) && !info(cx, &k).is_some_and(|i| i.disabled) { f(cx, &k) }); }
             });
     }
+    if let Some(label) = drag_handles
+        && let Some(handle) = crate::rx::drag::RowStates::new(zone, key.clone()).drag_handle(label(&key)) {
+        item = item.child(handle.flex_shrink_0());
+    }
     item = item.child(chevron)
         .child(icon)
         .child(label.flex_1())
@@ -1117,7 +1137,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         }
         item = item.child(slot);
     }
-    item
+    if grid && let Some(zone) = zone { zone.wrap_row_indicators(item, key) } else { item }
 }
 
 /// Rows that are rendered without adding progress indicators to the outline.
@@ -1131,6 +1151,25 @@ enum TreeLine<K> {
 struct SectionPosition {
     section: usize,
     sibling_position: (usize, usize),
+}
+
+struct SectionDropFlow<'a, K> {
+    tree: &'a TreeOutline<K>,
+    roots: &'a BTreeMap<K, SectionPosition>,
+}
+
+impl<K: Ord + Clone> collection::Flow<K> for SectionDropFlow<'_, K> {
+    fn first(&self) -> Option<K> { self.tree.first().cloned() }
+    fn last(&self) -> Option<K> { self.tree.last().cloned() }
+    fn next(&self, key: &K) -> Option<K> { self.tree.next(key).cloned() }
+    fn prev(&self, key: &K) -> Option<K> { self.tree.prev(key).cloned() }
+    fn depth(&self, key: &K) -> usize { self.tree.level(key).unwrap_or(1).saturating_sub(1) }
+    fn parent(&self, key: &K) -> Option<K> { self.tree.parent(key).cloned() }
+    fn same_section(&self, a: &K, b: &K) -> Option<bool> {
+        let a = self.roots.get(self.tree.branch_root(a)?)?;
+        let b = self.roots.get(self.tree.branch_root(b)?)?;
+        Some(a.section == b.section)
+    }
 }
 
 fn section_rows<'b, K: Ord + Clone + 'static>(
@@ -1256,9 +1295,9 @@ impl<'b, K: Ord + Clone + 'static> TreeWindow<'b, K> {
 
 /// What a windowed tree shows, as its window reads it: the outline's
 /// rows, and their splices as folders open and close.
-struct Shown<'b, K: 'static> {
-    tree: &'b RefCell<TreeOutline<K>>,
-    shown: crate::rx::Derived<'b, u64>,
+pub(super) struct Shown<'b, K: 'static> {
+    pub(super) tree: &'b RefCell<TreeOutline<K>>,
+    pub(super) shown: crate::rx::Derived<'b, u64>,
 }
 
 impl<'b, K: Ord + Clone + 'static> craft_planes::Order<K, crate::rx::Brand<'b>> for Shown<'b, K> {

@@ -39,11 +39,15 @@ fn create_with(kind: NodeKind, parent: El, style: impl FnOnce(&mut crate::graph:
     graph::with(|graph| {
         let style = style(graph);
         let el = graph.create_shared(kind, parent, before, style)?;
-        // A portal's top element: it goes on to where it was opened.
-        if let Some(opener) = opener && graph.overlay == parent {
-            let extra = graph.data_mut(el)?.extra_mut();
-            extra.opened_by = Some(opener);
-            extra.opened_under = crate::rx::context::subtree_theme();
+        // A portal's top element returns to where it was opened. A row
+        // mounted later in the overlay inherits the owner from its marker.
+        if graph.overlay == parent {
+            let owner = opener.or_else(|| before.and_then(|marker| graph.data(marker)?.extra()?.opened_by));
+            if let Some(owner) = owner {
+                let extra = graph.data_mut(el)?.extra_mut();
+                extra.opened_by = Some(owner);
+                extra.opened_under = crate::rx::context::subtree_theme();
+            }
         }
         Some(el)
     }).flatten()

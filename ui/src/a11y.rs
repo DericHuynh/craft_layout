@@ -390,6 +390,10 @@ pub struct Declared {
     pub multiselectable: bool,
     /// This portal remains in the accessibility tree above a modal.
     pub top_layer: bool,
+    /// Expose this input hint while the current pointer interaction uses touch.
+    pub(crate) touch_only: bool,
+    /// Restrict accessibility to an open overlay and, when needed, its trigger.
+    pub(crate) isolate_overlay: Option<OverlayAccessibility>,
     /// Tab treats this toolbar as one stop, remembering its last control.
     pub(crate) toolbar_tab_stop: bool,
     /// Its level in a hierarchy (`aria-level`): a tree item's depth, a
@@ -442,6 +446,12 @@ pub struct Declared {
     pub menu_release_item: bool,
     /// Tab enters each run of unchecked radios from the direction of travel.
     pub roving_radios: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverlayAccessibility {
+    Panel,
+    PanelAndTrigger,
 }
 
 /// How a menu tree handles presses outside it.

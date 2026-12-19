@@ -30,6 +30,7 @@ pub struct PopupMenu<'b> {
     selection: Option<Mode>,
     close_on_select: Option<bool>,
     contain_focus: bool,
+    accessibility_label: Option<crate::rx::Text>,
     empty: Option<crate::rx::Text>,
     loading: Option<super::Rule<'b, bool>>,
     search: Option<crate::rx::Text>,
@@ -39,7 +40,7 @@ pub struct PopupMenu<'b> {
 impl<'b> PopupMenu<'b> {
     /// An empty menu.
     pub fn new() -> Self {
-        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, empty: None, loading: None, search: None, focus_search: false }
+        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, accessibility_label: None, empty: None, loading: None, search: None, focus_search: false }
     }
     /// How checked items behave as a selection. Single selection closes on
     /// a click or Enter. Multiple selection stays open on click and closes
@@ -51,6 +52,8 @@ impl<'b> PopupMenu<'b> {
     /// Keeps focus in the open menu on Tab and Shift+Tab. Escape still
     /// dismisses the menu and returns focus to its trigger.
     pub fn contain_focus(mut self) -> Self { self.contain_focus = true; self }
+    /// An accessible name for the menu itself.
+    pub fn accessibility_label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(label.into()); self }
     /// Adds a search field that filters entries while keeping keyboard focus.
     pub fn searchable(mut self, label: impl Into<crate::rx::Text>) -> Self { self.search = Some(label.into()); self }
     /// Gives the search field focus when the menu appears.
@@ -273,7 +276,18 @@ impl<'b> From<PopupMenu<'b>> for View<'b> {
 }
 
 /// A trigger that opens a menu below it, after the kit's `DropdownMenu`.
-pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, disabled: Option<super::Prop<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct DropdownMenu<'b> {
+    trigger: Option<View<'b>>,
+    menu: PopupMenu<'b>,
+    open: Option<super::Binding<'b, bool>>,
+    disabled: Option<super::Prop<'b, bool>>,
+    presentation: DropdownPresentation,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+#[derive(Clone, Copy)]
+enum DropdownPresentation { Popup, Isolated, Tray }
 
 /// Styles the box around its trigger (the menu opens under it).
 impl<'b> Styled for DropdownMenu<'b> {
@@ -281,8 +295,15 @@ impl<'b> Styled for DropdownMenu<'b> {
 }
 
 impl<'b> DropdownMenu<'b> {
+    /// Present the menu at the bottom of the window, with focus contained
+    /// and the surrounding page hidden from assistive technology.
+    pub fn tray(mut self) -> Self { self.presentation = DropdownPresentation::Tray; self }
+
+    /// Expose only the open menu to assistive technology while focus is inside it.
+    pub fn isolate_accessibility(mut self) -> Self { self.presentation = DropdownPresentation::Isolated; self }
+
     /// A dropdown with no trigger and an empty menu.
-    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, disabled: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, disabled: None, presentation: DropdownPresentation::Popup, id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says: the app reads
     /// it, and writes it to open or close the menu.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
@@ -301,7 +322,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
         let style = core::mem::take(&mut d.style);
         let disabled = d.disabled.take();
         let view = super::restyle(crate::rx::view(move |cx| {
-            let DropdownMenu { trigger, menu, open, id, .. } = d;
+            let DropdownMenu { trigger, menu, open, presentation, id, .. } = d;
             let disabled = cx.disabled_flag(None);
             let open = cx.bound_or(open, false);
             let dismissed_by = cx.input(None::<u64>);
@@ -345,7 +366,12 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open] && !disabled.holds(cx) && menu.can_open(cx)).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                 let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
-                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), open, dismissed_by.within(), close, shown, None, None, Some(entrance.within()), Some(panel_ref.within())))
+                let placement = match presentation {
+                    DropdownPresentation::Popup => MenuAnchor::Element(anchor.within()),
+                    DropdownPresentation::Isolated => MenuAnchor::Isolated(anchor.within()),
+                    DropdownPresentation::Tray => MenuAnchor::Tray,
+                };
+                crate::rx::portal(menu_panel(cx, menu, this, placement, open, dismissed_by.within(), close, shown, None, None, Some(entrance.within()), Some(panel_ref.within())))
             }));
             root.id = id;
             root
@@ -432,7 +458,9 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let (back, on) = if rtl { (crate::keymap::KitAction::Right, crate::keymap::KitAction::Left) } else { (crate::keymap::KitAction::Left, crate::keymap::KitAction::Right) };
     // The submenus open here: hovering another item closes them.
     let subs: &'c core::cell::RefCell<Vec<Input<'c, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
-    let contain_focus = menu.contain_focus || parent.is_some_and(|parent| parent.contain_focus);
+    let tray = matches!(anchor, MenuAnchor::Tray);
+    let isolate = matches!(anchor, MenuAnchor::Isolated(_));
+    let contain_focus = menu.contain_focus || tray || parent.is_some_and(|parent| parent.contain_focus);
     let mut overlay = div().part(crate::name::Part::Content)
         .min_w(crate::style::px(menu.min_width)).max_h(crate::style::relative(1.0))
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -480,7 +508,9 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
             cx[open] = false;
             if press.is_none() && let Some(parent) = parent && let Some(el) = cx[parent.return_to] { el.focus(); }
         });
-        overlay = if let Some(parent) = parent { overlay.keeps_focus_outside().restore_focus_to(parent.return_to) } else { overlay.focus_scope() };
+        overlay = if let Some(parent) = parent { overlay.keeps_focus_outside().restore_focus_to(parent.return_to) }
+            else if tray { overlay.modal() } else { overlay.focus_scope() };
+        if isolate { overlay = overlay.isolate_overlay_accessibility(crate::a11y::OverlayAccessibility::Panel); }
         overlay.semantics_part().declared.menu_dismissal = Some(if matches!(anchor, MenuAnchor::Point(_)) {
             crate::a11y::MenuDismissal::Context
         } else {
@@ -489,15 +519,21 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     }
     overlay = match anchor {
         MenuAnchor::Inline => overlay,
-        MenuAnchor::Element(to) => overlay.place(crate::rx::At::anchored(to, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0))),
+        MenuAnchor::Tray => overlay.place(crate::rx::At::overlay(|at| at.left_0().right_0().bottom_0())),
+        MenuAnchor::Element(to) | MenuAnchor::Isolated(to) => overlay.place(crate::rx::At::anchored(to, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0))),
         MenuAnchor::Point(at) => overlay.place(crate::rx::At::at_point(at, crate::graph::Placement::BottomStart)),
         MenuAnchor::Beside(to) => overlay.place(crate::rx::At::anchored(to, crate::graph::Placement::RightStart).gap(crate::style::px(4.0))),
     };
     // A menu taller than the window fits it and scrolls: its last item
     // stays reachable.
-    let mut panel = div().role(Role::Menu).look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu))
+    let surface = if tray { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Menu };
+    let mut panel = div().role(Role::Menu).look(&kit::<crate::looks::Surface>(&surface))
         .p_1().min_h_0().flex_shrink_1().overflow_y_scroll()
         .aria_busy(move |cx| menu.is_loading(crate::rx::outer(cx)));
+    if let Some(label) = &menu.accessibility_label { panel = panel.aria_label(label.clone()); }
+    if (isolate || tray) && !menu.focus_search && entrance.is_some_and(|kind| cx[kind] == Entrance::Pointer) {
+        panel = panel.focusable().tab_stop(|_| false).auto_focus();
+    }
     if let Some(slot) = search.map(|search| search.panel).or(panel_ref) { panel = panel.node_ref(slot); }
     let mut groups = alloc::vec![(panel, 0usize)];
     let mut index = 0;
@@ -910,6 +946,8 @@ enum Entrance { Pointer, First, Last }
 enum MenuAnchor<'b> {
     Inline,
     Element(Input<'b, Option<crate::view::ElementRef>>),
+    Isolated(Input<'b, Option<crate::view::ElementRef>>),
+    Tray,
     Point(Input<'b, (f32, f32)>),
     /// Beside a menu's item: a submenu.
     Beside(Input<'b, Option<crate::view::ElementRef>>),

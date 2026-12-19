@@ -1733,6 +1733,126 @@ mod table {
         ]);
     }
 
+    #[test]
+    fn tree_table_exposes_branches_and_sibling_positions() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the file tree with its folders collapsed")
+                .check(C::aria("treegrid \"File tree\""))
+                .check(C::structure("File tree", "5 rows"))
+                .check(C::expanded("Games row", false)).check(C::expanded("Applications row", false))
+                .check(C::structure("Games row", "level 1")).check(C::position("Games row", 1, 4))
+                .check(C::structure("Applications row", "level 1")).check(C::position("Applications row", 2, 4))
+                .check(C::structure("2024 Financial Report row", "level 1")).check(C::position("2024 Financial Report row", 3, 4))
+                .check(C::structure("Job Posting row", "level 1")).check(C::position("Job Posting row", 4, 4))
+                .check(C::aria("row \"2024 Financial Report row\" [level=1]"))
+                .check(C::aria("row \"Job Posting row\" [level=1]"))
+                .check(C::aria("rowheader \"Games\"")).check(C::aria("gridcell \"Folder\""))
+                .check(C::aria("button \"Expand Games\""))
+                .check(C::labelled_by("Expand Games", "rowheader", "Games"))
+                .check(C::never_says("Expand Games", "tab stop"))
+                .check(C::no_aria("row \"Mario Kart row\"")),
+            s("click:@Expand Games", "A pointer can open the Games folder")
+                .check(C::expanded("Games row", true)).check(C::structure("Mario Kart row", "level 2")),
+            s("tap:@Collapse Games", "A touch can close the folder")
+                .check(C::expanded("Games row", false)).check(C::no_aria("row \"Mario Kart row\"")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_default_expansion_still_reports_later_changes() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Default expansion", "Games starts open")
+                .check(C::expanded("Games row", true)).check(C::expanded("Applications row", false))
+                .check(C::structure("File tree", "8 rows"))
+                .check(C::structure("Mario Kart row", "level 2")).check(C::position("Mario Kart row", 1, 3))
+                .check(C::structure("Tetris row", "level 2")).check(C::position("Tetris row", 2, 3))
+                .check(C::structure("Pac-Man row", "level 2")).check(C::position("Pac-Man row", 3, 3))
+                .check(C::text("#Ids::Inner", "Expansion changes: 0")),
+            s("click:@Expand Applications", "Opening a second folder keeps the first open and reports both keys")
+                .check(C::expanded("Games row", true)).check(C::expanded("Applications row", true))
+                .check(C::structure("File tree", "11 rows"))
+                .check(C::structure("Photoshop row", "level 2")).check(C::position("Photoshop row", 1, 3))
+                .check(C::position("Premiere row", 2, 3)).check(C::position("Lightroom row", 3, 3))
+                .check(C::text("#Ids::Inner", "Expansion changes: 1")).check(C::text("#Ids::Control", "Games, Applications")),
+            s("click:@Collapse Applications", "Closing Applications reports only Games and removes those children")
+                .check(C::expanded("Games row", true)).check(C::expanded("Applications row", false))
+                .check(C::structure("File tree", "8 rows")).check(C::no_aria("row \"Photoshop row\""))
+                .check(C::text("#Ids::Inner", "Expansion changes: 2")).check(C::text("#Ids::Control", "Games")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_reports_controlled_expansion_without_opening_the_branch() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Controlled expansion", "Games is the only externally expanded branch")
+                .check(C::expanded("Games row", true)).check(C::expanded("Applications row", false))
+                .check(C::structure("File tree", "8 rows")).check(C::position("Mario Kart row", 1, 3)),
+            s("click:@Expand Applications", "The table requests both keys and waits for the app's value")
+                .check(C::text("#Ids::Inner", "Expansion changes: 1")).check(C::text("#Ids::Control", "Games, Applications"))
+                .check(C::expanded("Applications row", false)).check(C::no_aria("row \"Photoshop row\""))
+                .check(C::structure("File tree", "8 rows")),
+            s("click:@Apply expansion request", "The app's update reveals the requested children")
+                .check(C::expanded("Applications row", true)).check(C::position("Photoshop row", 1, 3))
+                .check(C::structure("File tree", "11 rows")).check(C::text("#Ids::Inner", "Expansion changes: 1")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_arrows_follow_the_visible_row_order() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Default expansion", "Expand Games by default"),
+            s("click:@Before the file tree", "Start before the tree table"),
+            s("key:Tab", "Enter on the first root").check(C::active("Games row")),
+            s("key:Down", "Go to its first child").check(C::active("Mario Kart row")),
+            s("key:Down", "Go to the second child").check(C::active("Tetris row")),
+            s("key:Down", "Go to the third child").check(C::active("Pac-Man row")),
+            s("key:Down", "Go to the next root").check(C::active("Applications row")),
+            s("key:Down", "Skip hidden children").check(C::active("2024 Financial Report row")),
+            s("key:Down", "Go to the last visible root").check(C::active("Job Posting row")),
+            s("key:Down", "Moving down at the end stays on the last row").check(C::active("Job Posting row")),
+            s("key:Home", "Return to the first root").check(C::active("Games row")),
+            s("key:End", "Go to the last root").check(C::active("Job Posting row")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_arrows_open_branches_and_traverse_cells() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:@Before the file tree", "Start outside the hierarchy"),
+            s("key:Tab", "Enter with Games collapsed").check(C::active("Games row")).check(C::expanded("Games row", false)),
+            s("key:Right", "Open Games without moving into a cell").check(C::active("Games row")).check(C::expanded("Games row", true)),
+            s("key:Right", "Enter the row heading").check(C::active("Games")),
+            s("key:Right", "Move to the type cell").check(C::active("Folder")),
+            s("key:Right", "Move to the date cell").check(C::active("6/7/2023")),
+            s("key:Right", "Wrap back to the row").check(C::active("Games row")),
+            s("key:Left", "Collapse Games without leaving the row").check(C::active("Games row")).check(C::expanded("Games row", false)),
+            s("key:Left", "Move backward into the last cell").check(C::active("6/7/2023")),
+            s("key:Left", "Move backward to the type cell").check(C::active("Folder")),
+            s("key:Left", "Move backward to the row heading").check(C::active("Games")),
+            s("key:Left", "Wrap backward to the row").check(C::active("Games row")),
+        ]);
+    }
+
+    #[test]
+    fn tree_table_extends_selection_through_expanded_child_rows() {
+        play(Story::Table, vec![
+            s("click:File hierarchy", "Open the tree table"),
+            s("click:Default expansion", "Games starts open"),
+            s("click:@Before the file tree", "Start before the tree table"),
+            s("key:Tab", "Focus Games").check(C::active("Games row")),
+            s("key:Space", "Select Games alone").check(C::selected("Games row"))
+                .check(C::text("#Ids::Count", "Selection changes: 1")),
+            s("shift-click:@Tetris row", "Extend selection through the first two children")
+                .check(C::selected("Games row")).check(C::selected("Mario Kart row")).check(C::selected("Tetris row"))
+                .check(C::says("Pac-Man row", "selection state unselected"))
+                .check(C::text("#Ids::Count", "Selection changes: 2")).check(C::text("#Ids::DropTarget", "Games, Mario Kart, Tetris")),
+        ]);
+    }
+
     /// RA Table: should support select all with Mod+A; should not select
     /// all with Mod+A when selection mode is single
     #[test]

@@ -1021,6 +1021,7 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     /// A field above the options that filters them.
     searchable: bool,
+    isolate_accessibility: bool,
     /// Whether its list is open, and its search text: the app's when bound.
     open: Option<super::Binding<'b, bool>>,
     query: Option<super::Binding<'b, String>>,
@@ -1065,7 +1066,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, required: false, node_ref: None, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, isolate_accessibility: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, required: false, node_ref: None, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
     /// A button in the trigger, while something is chosen, that clears it;
     /// Backspace or Delete on the focused trigger clear it too.
@@ -1102,6 +1103,9 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// A field above the options filters them as you type; Enter in it
     /// takes the first match.
     pub fn searchable(mut self, on: bool) -> Self { self.searchable = on; self }
+    /// Expose the trigger and choices to assistive technology while the list is open.
+    /// Page controls outside the popup remain available to pointer input.
+    pub fn isolate_accessibility(mut self) -> Self { self.isolate_accessibility = true; self }
     /// Whether its list is open, kept where the app says: the app reads it,
     /// and writes it to open or close the list.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
@@ -1126,7 +1130,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 #[crate::view]
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, required, node_ref, size, id, style, parts } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, isolate_accessibility, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, required, node_ref, size, id, style, parts } = s;
     let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -1340,6 +1344,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 event.stop_propagation();
             })
             .child(listbox);
+        let list = if isolate_accessibility { list.isolate_overlay_accessibility(crate::a11y::OverlayAccessibility::PanelAndTrigger) } else { list };
         crate::rx::portal(list)
     }));
     if let Some(error_ref) = error_ref {

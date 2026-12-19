@@ -1701,6 +1701,10 @@ pub enum KitMessage {
     #[text("Expand {0}")] ExpandRow(String),
     /// A tree folder's chevron, named for its row: it closes the folder.
     #[text("Collapse {0}")] CollapseRow(String),
+    /// Action of a separate disclosure button whose row names it.
+    #[text("Expand")] Expand,
+    /// Action of a separate disclosure button whose row names it.
+    #[text("Collapse")] Collapse,
     /// A drop indicator before a collection's first item.
     #[text("Insert before {0}")] InsertBefore(String),
     /// A drop indicator between two items.
@@ -1710,6 +1714,7 @@ pub enum KitMessage {
     /// What a drop target is, read with its name.
     #[text("drop indicator")] DropIndicator,
     /// How to drag an item from the keyboard.
+    #[text("Long press to open preview")] LongPressPreview,
     #[text("Press Enter to start dragging.")] DragHint,
     /// How to drag an item whose Enter runs its action.
     #[text("Press Alt + Enter to start dragging.")] DragHintAlt,

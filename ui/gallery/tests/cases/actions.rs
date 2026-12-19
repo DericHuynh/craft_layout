@@ -1309,6 +1309,35 @@ mod menu {
     use super::*;
 
     #[test]
+    fn an_isolated_dropdown_focuses_the_menu_and_hides_its_surroundings() {
+        let outside = "separator \"Outside actions\"";
+        play(Story::Menu, vec![
+            s("click:Isolated menu", "Show an isolated menu and a separator").check(C::aria(outside)),
+            s("click:@File operations", "Open the menu and hide the separator")
+                .check(C::aria("menu \"Additional actions\"")).check(C::focused("@Additional actions"))
+                .check(C::aria("menuitem \"Foo\"")).check(C::no_aria(outside)),
+            s("key:Escape", "Close the menu and restore the separator")
+                .check(C::no_aria("menu \"Additional actions\"")).check(C::aria(outside))
+                .check(C::focused("@File operations")),
+        ]);
+    }
+
+    #[test]
+    fn a_menu_tray_focuses_the_menu_and_hides_its_surroundings() {
+        let outside = "separator \"Outside actions\"";
+        play(Story::Menu, vec![
+            s("click:Bottom tray menu", "Show the tray trigger and separator").check(C::aria(outside)),
+            s("tap:@File operations", "Open the tray by touch at the bottom of the window")
+                .check(C::aria("menu \"Additional actions\"")).check(C::focused("@Additional actions"))
+                .check(C::near("@Additional actions", Side::Bottom))
+                .check(C::aria("menuitem \"Foo\"")).check(C::no_aria(outside)),
+            s("key:Escape", "Close the tray and restore the separator")
+                .check(C::no_aria("menu \"Additional actions\"")).check(C::aria(outside))
+                .check(C::focused("@File operations")),
+        ]);
+    }
+
+    #[test]
     fn menu_links_keep_their_address_and_role_in_every_selection_mode() {
         let mut steps = vec![s("click:#Arg::Links", "Use a menu with two destinations")];
         for (mode, tree) in [
@@ -1450,6 +1479,33 @@ mod menu {
             s("key:Enter", "Choose Date and close").check(C::expanded("File", false)),
             s("key:Down", "Reopen on the new selection").check(C::focused("@Date")).check(C::checked("Date", true)),
         ]);
+    }
+
+    /// React Aria Menu: an inline multiple-selection menu keeps its checked item on Escape.
+    #[test]
+    fn an_inline_menu_keeps_its_selection_on_escape() {
+        use craft_ui::events::Key;
+        use craft_ui::prelude::{Harness, Role, Text};
+        use craft_ui::rx::{self, collection::Mode, components::PopupMenu};
+        for (size, width, height) in SIZES {
+            craft_ui::trace::section(0, size);
+            let mut app = Harness::rx(width, height, |cx| {
+                let selected = cx.input([false; 3]);
+                let menu = ["Cat", "Dog", "Kangaroo"].into_iter().enumerate().fold(PopupMenu::new().selection_mode(Mode::Multiple), |menu, (index, label)| {
+                    menu.check_item(Text::untranslated(label), move |cx| cx[selected][index], move |cx| cx[selected][index] = !cx[selected][index])
+                });
+                rx::column().child(menu).into()
+            });
+            let cat = Role::MenuItemCheckbox.labeled("Cat");
+            let checked = |app: &Harness| app.accessibility().into_iter()
+                .find(|node| node.role == Role::MenuItemCheckbox && node.name == "Cat").unwrap().checked;
+            assert_eq!(checked(&app), Some(false));
+            app.click(cat);
+            assert_eq!(checked(&app), Some(true));
+            app.press(Key::Escape);
+            assert_eq!(checked(&app), Some(true));
+            assert!(app.is_focused(cat));
+        }
     }
 
     #[test]

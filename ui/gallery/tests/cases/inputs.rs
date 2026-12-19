@@ -2185,6 +2185,20 @@ mod select {
     use super::*;
 
     #[test]
+    fn an_isolated_select_exposes_its_trigger_and_list_and_restores_the_page() {
+        play(Story::Select, vec![
+            s("click:#Arg::IsolateAccessibility", "Enable accessibility isolation")
+                .check(C::aria("button \"Language help\"")),
+            s("click:#Ids::Subject", "Open the list and keep it and its trigger exposed")
+                .check(C::aria("combobox \"Language\"")).check(C::aria("option \"Rust\""))
+                .check(C::no_aria("button \"Language help\"")),
+            s("key:Escape", "Dismiss the list and expose the page again")
+                .check(C::no_aria("option \"Rust\"")).check(C::aria("button \"Language help\""))
+                .check(C::focused("#Ids::Subject")),
+        ]);
+    }
+
+    #[test]
     fn a_required_select_links_its_validation_message() {
         play(Story::Select, vec![
             s("click:#Arg::Required", "Require a choice").check(C::marked("#Ids::Subject", "required"))

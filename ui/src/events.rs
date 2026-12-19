@@ -764,6 +764,7 @@ pub fn pointer_leave() {
 /// A button went down at `(x, y)`.
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     if crate::rx::drag::accessible_dragging() { return; }
+    FLING.with(|f| f.borrow_mut().take());
     TOUCHING.with(|t| t.set(false));
     set_focus_modality(crate::focus::Modality::Pointer);
     press(x, y, button, modifiers);
