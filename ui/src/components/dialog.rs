@@ -30,6 +30,8 @@ pub enum CloseReason {
     Backdrop,
     /// The close button in the corner.
     CloseButton,
+    /// A touch swipe towards the sheet's edge.
+    Swipe,
     /// Cancel or OK, in an alert dialog.
     Action,
 }

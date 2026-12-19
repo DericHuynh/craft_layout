@@ -131,7 +131,7 @@ impl Graph<'_> {
         let (order, before) = self.tab_order_from(from, backwards);
         if order.is_empty() { return None; }
         let mut target = order[next_index(&order, before, from)];
-        let Some(from) = from else { return Some(target) };
+        let Some(from) = from else { return Some(self.enter_toolbar_by_tab(target, &order)) };
         for &(scope, opener, _, kind) in self.focus.modals.iter().rev() {
             if !matches!(kind, FocusScope::Enter | FocusScope::Restore)
                 || !self.scope_contains(scope, from) || self.scope_contains(scope, target)
@@ -148,7 +148,38 @@ impl Graph<'_> {
                 target = next;
             }
         }
-        Some(target)
+        if let Some(toolbar) = self.toolbar_tab_group(from) && self.contains(toolbar, target) {
+            let at = order.iter().position(|&el| el == target).unwrap_or_else(|| next_index(&order, before, Some(from)));
+            let mut stops = (0..order.len()).map(|offset| {
+                let i = if backwards { at + order.len() - offset } else { at + offset };
+                order[i % order.len()]
+            });
+            target = stops.find(|&el| !self.contains(toolbar, el)).unwrap_or(from);
+        }
+        Some(self.enter_toolbar_by_tab(target, &order))
+    }
+
+    /// The outermost single-stop toolbar containing a control.
+    pub(super) fn toolbar_tab_group(&self, el: El) -> Option<El> {
+        self.path(el).into_iter().rfind(|&at| self.data(at).and_then(|node| node.extra())
+            .and_then(|extra| extra.semantics.as_deref()).is_some_and(|s| s.declared.toolbar_tab_stop))
+    }
+
+    fn enter_toolbar_by_tab(&self, target: El, order: &[El]) -> El {
+        let Some(toolbar) = self.toolbar_tab_group(target) else { return target };
+        self.toolbar_tab_stop(toolbar, order).unwrap_or(target)
+    }
+
+    pub(super) fn toolbar_tab_stop(&self, toolbar: El, order: &[El]) -> Option<El> {
+        self.data(toolbar).and_then(Node::extra).and_then(|extra| extra.last_toolbar_control)
+            .filter(|&last| self.contains(toolbar, last) && order.contains(&last))
+            .or_else(|| order.iter().copied().find(|&el| self.contains(toolbar, el)))
+    }
+
+    pub(crate) fn remember_in_toolbar(&mut self, el: El) {
+        if let Some(toolbar) = self.toolbar_tab_group(el) && let Some(node) = self.data_mut(toolbar) {
+            node.extra_mut().last_toolbar_control = Some(el);
+        }
     }
 
     /// The elements under `root` it exposes, in reading order, that pass

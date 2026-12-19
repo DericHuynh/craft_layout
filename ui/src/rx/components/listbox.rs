@@ -278,6 +278,8 @@ struct GridRows {
     /// A mouse press selects as the button comes up, not down (React
     /// Aria's `shouldSelectOnPressUp`).
     press_up: bool,
+    /// The grid itself takes focus on mount.
+    auto_focus_root: bool,
 }
 
 impl<'b, K: 'static> Styled for Listbox<'b, K> {
@@ -562,9 +564,21 @@ impl<'b, K: Ord + Clone + 'static> GridList<'b, K> {
     /// A mouse press selects as the button comes up, not as it goes down
     /// (React Aria's `shouldSelectOnPressUp`).
     pub fn select_on_press_up(self) -> Self { self.rows(|g| g.press_up = true) }
+    /// Focus the grid itself when it mounts, leaving its rows unselected.
+    pub fn auto_focus_root(mut self) -> Self {
+        self.list.auto_focus = None;
+        self.rows(|g| g.auto_focus_root = true)
+    }
+    /// Focus a row when the grid mounts.
+    pub fn auto_focus(mut self, at: AutoFocus) -> Self {
+        self.list.auto_focus = Some(at);
+        self.rows(|g| g.auto_focus_root = false)
+    }
     /// Builds each row's content beside its checkbox: its text, and its
     /// controls.
     pub fn row(self, f: impl for<'a, 'c, 'p> Fn(OptionRow<'a, 'c, 'p, 'b, K>) -> View<'c> + 'b) -> Self { GridList { list: self.list.option(f) } }
+    /// A destination for rows that also navigate on activation.
+    pub fn row_href(self, href: impl Fn(&K) -> Option<crate::url::Url<'b>> + 'b) -> Self { GridList { list: self.list.option_href(href) } }
     /// The selection, kept where the app says ([`Listbox::selection`]).
     pub fn selection<S: SelectionValue<K>>(self, value: impl IntoBinding<'b, S>) -> Self { GridList { list: self.list.selection(value) } }
     /// Its rows' drag and drop.
@@ -609,8 +623,6 @@ impl<'b, K: Ord + Clone + 'static> GridList<'b, K> {
         /// Only the rows in view mount, each `estimate` tall until
         /// measured; each says its place among the rows.
         virtualized(estimate: f32);
-        /// A row takes focus as the list shows.
-        auto_focus(at: AutoFocus);
         /// Laid out in lines of `n` rows, a grid.
         grid_layout(n: usize);
         /// Loading while `f` holds.
@@ -670,7 +682,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let disabled_behavior = logic.disabled_behavior;
     let select_on_focus = select_on_focus.unwrap_or(logic.behavior == Behavior::Replace);
     let toggle_links = logic.behavior == Behavior::Toggle;
-    let can_select = move |cx: &Ctx<'b>, k: &K| !off(cx, k) && !(toggle_links && is_link(k));
+    let can_select = move |cx: &Ctx<'b>, k: &K| !off(cx, k) && !(grid.is_none() && toggle_links && is_link(k));
     let can_act = move |cx: &Ctx<'b>, k: &K| (is_link(k) || action.is_some()) && !(disabled_behavior == DisabledBehavior::All && off(cx, k));
     let checks = marks == Marks::Checks;
     let mode = logic.mode;
@@ -841,6 +853,13 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             let Some(k) = target else { return };
             done.set(true);
             if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k.clone()); }
+            if grid.is_some() && select_on_focus && mode != Mode::None {
+                let mut picked = read(cx);
+                if !picked.has(&k, |_| true) {
+                    logic.borrow_mut().replace(&mut picked, &k, |item| selectable(cx, item));
+                    write(cx, &picked);
+                }
+            }
             if !virtual_focus {
                 match handle.get() {
                     Some(h) => { h.focus(cx, &Line::Item(k)); }
@@ -859,7 +878,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     // A mouse press can select as it goes down; the click that
     // ends it does the rest.
     let downed: &'b super::DownPress<K> = cx.alloc(super::DownPress::new());
-    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers, down: bool| {
+    let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers, by: Pointer, down: bool| {
         // As an autocomplete, focus stays in (or goes back to) the field.
         if autocomplete && virtual_focus && let Some(el) = cx[field_ref] { el.focus(); }
         if logic.borrow().is_disabled(off(cx, &k)) { return; }
@@ -888,7 +907,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if down && p.selects && !p.primary { downed.mark(&k); }
         if p.selects && !p.primary && !picked_by_focus && !selected_down {
             let toggle = if mac { modifiers.platform } else { modifiers.control };
-            let press = Press { by: Pointer::Mouse, shift: modifiers.shift, toggle };
+            let press = Press { by, shift: modifiers.shift, toggle };
             let order = SelectionOrder { visible: &cx[outline], all: &|| all(cx) };
             logic.borrow_mut().press(&mut picked, &k, press, &order, |k| can_select(cx, k));
             write(cx, &picked);
@@ -897,7 +916,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if p.primary || (p.secondary && again) { activate(cx, &k); }
         if let Some(f) = pressed { f(cx, &k); }
     };
-    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool) = cx.alloc(press);
+    let press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, Pointer, bool) = cx.alloc(press);
     // A grid list's row checkbox: toggles its row, whatever presses do.
     let toggle = move |cx: &mut Ui<'b>, k: K| {
         let mut picked = read(cx);
@@ -908,7 +927,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let toggle: &'b dyn Fn(&mut Ui<'b>, K) = cx.alloc(toggle);
     // A touch hold enters selection mode in a toggle list that normally
     // takes an action on its first tap.
-    let long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = if grid.is_none() && !checks && mode == Mode::Multiple && toggle_links && action.is_some() {
+    let long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool> = if !checks && mode == Mode::Multiple && toggle_links && action.is_some() {
         Some(cx.alloc(move |cx: &Ctx<'b>, key: &K| selectable(cx, key) && read(cx).is_empty()))
     } else {
         None
@@ -943,8 +962,11 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         }
         cx[focused] = Some(k.clone());
         let mut picked = read(cx);
+        // A grid's pointer handler owns selection, including modified
+        // mouse presses and touch. Focus arriving first cannot replace it.
+        let pointer_selects = (grid.is_some() || press_up) && crate::events::current_press().is_some();
         if select_on_focus && mode != Mode::None && !picked.has(&k, |_| true)
-            && !(press_up && crate::events::current_press().is_some()) {
+            && !pointer_selects {
             logic.borrow_mut().replace(&mut picked, &k, |k| selectable(cx, k));
             write(cx, &picked);
             if crate::events::current_press().is_some() { focus_picked.replace(Some(k)); }
@@ -965,6 +987,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         rove(cx, &k);
     };
     let hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)> = if hover { Some(cx.alloc(hovered)) } else { None };
+    let list_ref = list_ref.unwrap_or_else(|| cx.node_ref());
     // Drag and drop: the listbox is a zone, its options its rows.
     let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
         let w = crate::rx::drag::Wiring {
@@ -1007,16 +1030,15 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             rtl: super::Flag::constant(rtl),
             mac,
             focus_root: virtual_focus && !outside_field && query.is_none(),
-            role: Role::Option,
+            role: if grid.is_some() { Role::Row } else { Role::Option },
         };
-        crate::rx::drag::zone(cx, cfg, w)
+        crate::rx::drag::zone_at_node(cx, cfg, w, list_ref)
     });
     let rows: &'b Rows<'b, K> = cx.alloc(Rows { text, option_name, option_href, off, checked, description, option, outline, which, members, entry, entered, press, press_up, long_press, hovered, steer, this, mode, checks, virtual_focus, announcement, look: option_look, zone, grid, tabs, toggle, reached, lines, horizontal: orientation == Orientation::Horizontal });
 
 
     // The listbox's own element: options in named groups, or a window of
     // titles and options.
-    let list_ref = list_ref.unwrap_or_else(|| cx.node_ref());
     let item_role = if grid.is_some() { Role::Row } else { Role::Option };
     let mut list = if orientation == Orientation::Horizontal { crate::rx::row().aria_orientation(Orientation::Horizontal) } else { crate::rx::column() }
         .role(if grid.is_some() { Role::Grid } else { Role::Listbox }).node_ref(list_ref);
@@ -1030,7 +1052,12 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         // options that come while it has focus take it.
         let held = cx.input(false);
         let own_stop = empty_view.is_none();
-        list = list.focusable().tab_stop(move |cx| own_stop && entry.is(cx, &None)).on(crate::rx::Focus, move |cx, on| cx[held] = *on);
+        list = list.focusable().tab_stop(move |cx| own_stop && entry.is(cx, &None))
+            .on(crate::rx::Focus, move |cx, on| {
+                let waiting = *on && cx[outline].is_empty();
+                if cx[held] != waiting { cx[held] = waiting; }
+            });
+        if grid.is_some_and(|g| g.auto_focus_root) { list = list.auto_focus(); }
         cx.effect(move |cx| if cx[held] {
             let o = &cx[outline];
             (0..o.len()).filter_map(|i| o.key_at(i)).find(|k| !off(cx, k)).cloned()
@@ -1063,7 +1090,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                     Line::Divider(_) => divider().into(),
                     Line::Title(g) => div().look(title_look).child(crate::rx::text(move |cx| cx[shown].get(g).and_then(|s| s.title.clone()).unwrap_or_else(|| Text::data(String::new())))).into(),
                     Line::Item(k) => option_row(row.cx, k, true, rows),
-                    Line::Loader => loader_row(item_role),
+                    Line::Loader => loader_row(item_role, move |cx| crate::rx::outer(cx)[outline].is_empty()),
                 }
             });
             let h = window.handle();
@@ -1119,7 +1146,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                 }
             });
             list = list.child(groups);
-            if let Some(loading) = loading { list = list.child(crate::rx::show(move |cx| loading(cx)).then(move |_| loader_row(item_role))); }
+            if let Some(loading) = loading { list = list.child(crate::rx::show(move |cx| loading(cx)).then(move |_| loader_row(item_role, |_| false))); }
         }
     }
     if let Some(loading) = loading { list = list.aria_busy(loading); }
@@ -1127,18 +1154,42 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         // A status, read out as it shows: a search that finds nothing is
         // heard.
         let empty: &'b Text = cx.alloc(empty);
-        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && !loading.is_some_and(|f| f(cx))).then(move |_| div().look(&empty_look).live().child(crate::rx::label(empty.clone())).into()));
+        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && (grid.is_some() || !loading.is_some_and(|f| f(cx))))
+            .then(move |_| {
+                let message = div().look(&empty_look).live().child(crate::rx::label(empty.clone()));
+                if grid.is_some() {
+                    div().role(Role::Row).aria_label(empty.clone()).child(div().role(Role::GridCell).child(message)).into()
+                } else {
+                    message.into()
+                }
+            }));
     }
     if let Some(f) = empty_view {
-        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && !loading.is_some_and(|f| f(cx))).then(move |row| f(row.cx)));
+        list = list.child(crate::rx::show(move |cx| cx[outline].is_empty() && (grid.is_some() || !loading.is_some_and(|f| f(cx))))
+            .then(move |row| {
+                let content = f(row.cx);
+                if grid.is_some() { div().role(Role::Row).child(div().role(Role::GridCell).child(content)).into() }
+                else { content }
+            }));
     }
 
     if let Some(z) = zone { list = z.wrap(list); }
     let mut root = crate::rx::column().gap_1().on(crate::rx::KeyDown, move |cx, event| {
         // A drag's keys first, and Enter starting one.
         if let Some(z) = zone && z.keys(cx, event) { event.stop_propagation(); return; }
-        // A text field inside (a row's, the empty state's) keeps its keys.
         let list_el = cx[list_ref];
+        // A toolbar or combobox occupies one place in a grid's Tab order.
+        // Tabbing out resumes outside the row instead of visiting another
+        // control in the same composite.
+        if tabs && event.key == Key::Tab && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.platform
+            && let Some(list) = list_el
+            && [Role::Toolbar, Role::Combobox].into_iter().any(|role| list.focused_in_role(role).is_some())
+            && let Some(row) = list.focused_in_role(Role::Row)
+        {
+            let moved = if event.modifiers.shift { row.focus(); true } else { row.tab_past(true) };
+            if moved { event.stop_propagation(); return; }
+        }
+        // A text field inside (a row's, the empty state's) keeps its keys.
         if list_el.and_then(|l| l.focused_inside()).is_some_and(|el| el.edits_text()) { return; }
         if !virtual_focus && cx[field_ref].is_some_and(|el| el.is_focused()) { return; }
         // A grid list's row, and the control in it focus is on.
@@ -1274,7 +1325,7 @@ struct Rows<'b, K: 'static> {
     members: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     entry: crate::rx::Which<'b, Option<K>>,
     entered: &'b dyn Fn(&mut Ui<'b>, K),
-    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool),
+    press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, Pointer, bool),
     press_up: bool,
     long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
     hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
@@ -1296,11 +1347,22 @@ struct Rows<'b, K: 'static> {
 
 /// The row that shows the next page loading: no option the keys reach.
 #[crate::view]
-fn loader_row<'c>(role: Role) {
-    crate::rx::row().items_center().gap_2().px_2().py_1p5().role(role).aria_label(crate::strings::KitMessage::LoadingMore)
+fn loader_row<'c>(role: Role, first: impl Fn(&Ctx<'c>) -> bool + 'c) {
+    let line = crate::rx::row().items_center().gap_2().px_2().py_1p5()
         .text_sm().text_color(crate::theme::colors().muted_foreground)
         .child(super::spinner())
-        .child(crate::rx::label(crate::strings::KitMessage::LoadingMore))
+        .child(crate::rx::label(crate::strings::KitMessage::LoadingMore));
+    let loading = crate::strings::KitMessage::LoadingMore;
+    if role == Role::Row {
+        crate::rx::row().role(role).aria_label(loading)
+            .aria_structure_with(move |cx| crate::a11y::Structure {
+                row_index: first(cx).then_some(1),
+                ..Default::default()
+            })
+            .child(line.role(Role::GridCell))
+    } else {
+        line.role(role).aria_label(loading)
+    }
 }
 
 /// An option, for its key; `set` declares its place in the whole set (a
@@ -1324,7 +1386,8 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         .state(State::Disabled, is_off.clone())
         .look(&look.interactions());
     if let Some(href) = option_href.and_then(|href| href(&key)) { el = el.href(href.as_str()); }
-    el = if checks { el.state(State::Selected, is_focused.clone()) } else { el.state(State::Selected, is_member.clone()) };
+    if checks { el = el.state(State::Selected, is_focused.clone()); }
+    else if grid.is_none() || mode != Mode::None { el = el.state(State::Selected, is_member.clone()); }
     if check_column { el = el.state(State::Checked, is_checked.clone()); }
     if virtual_focus {
         let focused = is_focused.clone();
@@ -1382,22 +1445,26 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
         // A click on a control in a grid's row is the control's.
         if grid.is_some() && cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
         let (k, m) = (k.clone(), event.modifiers);
-        crate::rx::enter(cx, this, move |cx| press(cx, k, m, false));
+        let pointer = if grid.is_some() && event.touch { Pointer::Touch } else { Pointer::Mouse };
+        crate::rx::enter(cx, this, move |cx| press(cx, k, m, pointer, false));
     });
     // A row that drags selects as the press ends (React Aria's draggable
     // items), so a drag starts from what was selected.
-    if !press_up && zone.is_none() {
+    if !press_up && zone.is_none_or(|zone| zone.pointer_from_handle()) {
         let k = key.clone();
         el = el.on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
             if !super::DownPress::<K>::selects_down() || cx[me].and_then(|row| row.focused_inside()).is_some() { return; }
             let (k, m) = (k.clone(), event.modifiers);
-            crate::rx::enter(cx, this, move |cx| press(cx, k, m, true));
+            crate::rx::enter(cx, this, move |cx| press(cx, k, m, Pointer::Mouse, true));
         });
     }
-    if let Some(can_hold) = long_press.filter(|_| zone.is_none()) {
+    let touch_selects = long_press.filter(|_| grid.is_some() || zone.is_none());
+    if let Some(can_hold) = touch_selects {
         let eligibility_key = key.clone();
         let toggle_key = key.clone();
-        el = el.on_long_press_when(500.0, move |cx, touch| touch && can_hold(crate::rx::outer(cx), &eligibility_key), move |cx| {
+        el = el.on_long_press_when(crate::events::LONG_PRESS_MS, move |cx, touch| {
+            touch && zone.is_none_or(|zone| !zone.owns_pointer_press()) && can_hold(crate::rx::outer(cx), &eligibility_key)
+        }, move |cx| {
             let key = toggle_key.clone();
             crate::rx::enter(cx, this, move |cx| toggle(cx, key));
         });
@@ -1420,7 +1487,7 @@ fn option_row<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>
     }
     el = el.node_ref(me);
     if let Some(z) = zone {
-        el = z.row(cx, el, key.clone(), me);
+        el = z.row_with_touch_selection(cx, el, key.clone(), me, touch_selects);
         if description.is_none() {
             let k = key.clone();
             el = el.aria_description_with(move |cx| z.hint(crate::rx::outer(cx), &k).unwrap_or_default());

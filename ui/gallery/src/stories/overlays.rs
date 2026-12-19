@@ -338,31 +338,74 @@ pub(super) const SHEET: Spec = Spec {
     parts: sheet,
 };
 
+#[craft_ui::messages]
+enum SheetExample {
+    #[text("Top")] Top,
+    #[text("With trigger")] WithTrigger,
+    #[text("Controlled without trigger")] Controlled,
+    #[text("Uncontrolled without trigger")] Uncontrolled,
+    #[text("Controlled with trigger")] ControlledTrigger,
+    #[text("Apply requested close")] Apply,
+    #[text("Sheet close requests: {0}")] Requests(u64),
+    #[text("Trigger changes: {0}")] TriggerChanges(u64),
+}
+
 fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let open = cx.input(false);
     let edge = cx.input(1u8);
+    let mode = cx.input(0u8);
     let dismissible = cx.input(true);
     let restore_with = cx.input(false);
-    let destination = cx.node_ref();
-    let canvas = rx::column().gap_3().items_start()
-        .child(Button::new(M::ShowCart).outline().id(Ids::Subject).on_click(move |cx| cx[open] = true))
-        .child(Button::new(M::ScopeBefore).outline().node_ref(destination))
-        .child(dynamic(move |cx| (cx[edge], cx[restore_with]), move |cx, (edge, restore_with)| {
-            let mut sheet = Sheet::new(open).edge([Edge::Left, Edge::Right, Edge::Bottom][edge as usize]).size(px(280.0)).title(M::YourCart)
-                .on_close_request(move |cx, reason| cx[dismissible] || reason != craft_ui::components::CloseReason::Backdrop)
-                .content_element(|_| rx::div().text_sm().child(rx::label(M::TwoItems)));
-            if restore_with {
-                let destination = cx[destination];
-                sheet = sheet.restore_focus_with(move |_| destination.map_or(craft_ui::focus::Restore::Default, craft_ui::focus::Restore::Target));
-            }
-            sheet.into()
-        }))
-        .into();
+    let canvas = dynamic(move |cx| (cx[edge], cx[mode], cx[restore_with]), move |cx, (edge, mode, restore_with)| {
+        let open = cx.input(mode != 0);
+        let requested = cx.input(0u64);
+        let trigger_changes = cx.input(0u64);
+        let destination = cx.node_ref();
+        let binding = match mode {
+            0 => open.into_binding().on_change(move |cx, &opening| if !opening { cx[requested] += 1; }),
+            2 => Binding::own(true).on_change(move |cx, &opening| if !opening { cx[requested] += 1; }),
+            _ => Binding::split(move |cx| cx[open], move |cx, opening| if !opening { cx[requested] += 1; }),
+        };
+        let controlled = matches!(mode, 1 | 3);
+        let mut canvas = rx::column().gap_3().items_start();
+        if matches!(mode, 0 | 3) {
+            canvas = canvas.child(Button::new(M::ShowCart).outline().id(Ids::Subject).on_click(move |cx| {
+                cx[trigger_changes] += 1;
+                cx[open] = true;
+            }));
+        }
+        let edge = [Edge::Left, Edge::Right, Edge::Bottom, Edge::Top][edge as usize];
+        let mut sheet = Sheet::new(binding).edge(edge).size(px(280.0)).title(M::YourCart)
+            .on_close_request(move |cx, reason| cx[dismissible] || reason != craft_ui::components::CloseReason::Backdrop)
+            .content_element(move |_| {
+                let body = rx::div().text_sm().child(rx::label(M::TwoItems));
+                if controlled { body.child(Button::new(SheetExample::Apply).on_click(move |cx| cx[open] = false)) } else { body }
+            });
+        if restore_with {
+            let other = alloc::rc::Rc::new(core::cell::Cell::new(None));
+            let observed = other.clone();
+            cx.effect(move |cx| cx[destination], move |_, target| observed.set(target));
+            sheet = sheet.restore_focus_with(move |_| other.get().map_or(craft_ui::focus::Restore::Default, craft_ui::focus::Restore::Target));
+        }
+        canvas.child(Button::new(M::ScopeBefore).outline().node_ref(destination))
+            .child(rx::div().id(Ids::Value).child(rx::text(move |cx| SheetExample::Requests(cx[requested]))))
+            .child(rx::div().id(Ids::Count).child(rx::text(move |cx| SheetExample::TriggerChanges(cx[trigger_changes]))))
+            .child(sheet).into()
+    });
     let code = cx.derive(move |cx| {
         let backdrop = if cx[dismissible] { "" } else { "\n    .on_close_request(|_, reason| reason != CloseReason::Backdrop)" };
-        format!("Sheet::new(open).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\"){backdrop}\n    .content(|_| items())", ["Left", "Right", "Bottom"][cx[edge] as usize])
+        let binding = match cx[mode] {
+            0 => "open.into_binding().on_change(report)",
+            2 => "Binding::own(true).on_change(report)",
+            _ => "Binding::split(|cx| cx[open], report_request)",
+        };
+        let restore = if cx[restore_with] { "\n    .restore_focus_with(restore)" } else { "" };
+        format!("Sheet::new({binding}).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\"){backdrop}{restore}\n    .content(|_| items())", ["Left", "Right", "Bottom", "Top"][cx[edge] as usize])
     });
-    Parts { canvas, code, controls: alloc::vec![choice(edge, Arg::SheetEdge, &[M::LeftEdge, M::RightEdge, M::BottomEdge]), bool_arg(dismissible, Arg::Dismissible), bool_arg(restore_with, Arg::Action)] }
+    Parts { canvas, code, controls: alloc::vec![
+        choice(edge, Arg::SheetEdge, &[Text::from(M::LeftEdge), Text::from(M::RightEdge), Text::from(M::BottomEdge), Text::from(SheetExample::Top)]),
+        choice(mode, Arg::Source, &[SheetExample::WithTrigger, SheetExample::Controlled, SheetExample::Uncontrolled, SheetExample::ControlledTrigger]),
+        bool_arg(dismissible, Arg::Dismissible), bool_arg(restore_with, Arg::Action),
+    ] }
 }
 
 pub(super) const CONTEXT_MENU: Spec = Spec {

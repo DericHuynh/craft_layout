@@ -700,6 +700,7 @@ pub struct Slider<'b> {
     orientation: crate::a11y::Orientation,
     /// Its value shown beside it.
     show_value: bool,
+    format_value: Option<Box<dyn Fn(f32) -> crate::rx::Text + 'b>>,
     color_track: Option<(Bound<'b, crate::style::Hsla>, super::ColorChannel)>,
     disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
@@ -718,7 +719,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, color_track: None, disabled: None, name: None, caption: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, orientation: crate::a11y::Orientation::Horizontal, show_value: false, format_value: None, color_track: None, disabled: None, name: None, caption: None, node_ref: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -732,6 +733,11 @@ impl<'b> Slider<'b> {
     pub fn orientation(mut self, orientation: crate::a11y::Orientation) -> Self { self.orientation = orientation; self }
     /// Its value shown beside it, with as many decimals as its step has.
     pub fn show_value(mut self) -> Self { self.show_value = true; self }
+    /// Formats the announced value and the optional visible readout.
+    pub fn format_value<T: Into<crate::rx::Text>>(mut self, format: impl Fn(f32) -> T + 'b) -> Self {
+        self.format_value = Some(Box::new(move |value| format(value).into()));
+        self
+    }
     pub(super) fn color_track(mut self, color: Bound<'b, crate::style::Hsla>, channel: super::ColorChannel) -> Self {
         self.color_track = Some((color, channel));
         self
@@ -751,13 +757,14 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, orientation, show_value, color_track, disabled, name, caption, node_ref, size, id, style } = s;
+        let Slider { value, min, max, step, orientation, show_value, format_value, color_track, disabled, name, caption, node_ref, size, id, style } = s;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let caption_ref = caption.as_ref().map(|_| cx.node_ref());
             let node_ref = node_ref.or_else(|| caption_ref.map(|_| cx.node_ref()));
+            let format_value = format_value.map(|format| &**cx.alloc(format));
             let value = cx.place(value);
-            let get = move |cx: &Ctx<'b>| cx[value].clone();
+            let get = move |cx: &Ctx<'b>| snap(cx[value], min, max, step);
             let set = move |cx: &mut Ui<'b>, v: f32| cx[value] = v;
             
             use crate::components::slider::{snap, value_at};
@@ -841,9 +848,12 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
                 .state(State::Dragging, move |cx| cx[dragging]).when(State::Dragging, move |mut s| { s.refine(&held); s });
             let thumb = if let Some((color, channel)) = color_track {
-                root = root.aria_value_text(move |cx| crate::rx::Text::data(channel.display(cx[value])));
+                if format_value.is_none() {
+                    root = root.aria_value_text(move |cx| crate::rx::Text::data(channel.display(cx[value])));
+                }
                 thumb.style_with(move |cx, s| s.bg(crate::style::Rgba::from(cx[color])))
             } else { thumb };
+            if let Some(format) = format_value { root = root.aria_value_text(move |cx| format(cx[value])); }
             let thumb = sized::maybe(thumb, size, sized::indicator)
                 .place(crate::rx::At::overlay_with(move |cx, at| {
                     if vertical { at.left(crate::style::relative(0.5)).top(crate::style::relative(1.0 - cx[share])) }
@@ -860,7 +870,10 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 root = crate::rx::row().items_center().gap_3()
                     .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
                     .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
-                        .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])))));
+                        .child(crate::rx::text(move |cx| format_value.map_or_else(
+                            || crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])),
+                            |format| format(cx[value]),
+                        ))));
             }
             if let (Some(caption), Some(caption_ref), Some(slot)) = (caption, caption_ref, node_ref) {
                 let label = super::Label::new(caption).for_control(slot);

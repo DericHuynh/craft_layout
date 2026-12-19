@@ -1482,6 +1482,8 @@ pub enum KitMessage {
     #[text("Resize")] ResizeHandle,
     /// A calendar's name.
     #[text("Calendar")] Calendar,
+    /// A named calendar followed by the visible date range in its grid.
+    #[text("{0}, {1}")] CalendarGridName(String, String),
     /// Names the current day in a calendar grid.
     #[text("Today, {0}")] TodayDate(String),
     /// A date picker's field while nothing is picked.
@@ -1500,6 +1502,14 @@ pub enum KitMessage {
     #[text("yyyy")] DateYearPlaceholder,
     /// A required date field's message.
     #[text("Enter a complete date.")] DateRequired,
+    /// A required date range's message.
+    #[text("Enter a complete date range.")] DateRangeRequired,
+    /// The start of an editable date range.
+    #[text("Start date")] StartDate,
+    /// The end of an editable date range.
+    #[text("End date")] EndDate,
+    /// Opens the calendar beside an editable date.
+    #[text("Open calendar")] OpenCalendar,
     /// A sidebar's trigger, which opens and closes it.
     #[text("Toggle sidebar")] ToggleSidebar,
     /// A table's checkbox that checks every row.

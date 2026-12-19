@@ -341,6 +341,64 @@ mod toolbar {
             code_says(&[".disabled(|_| true)"]),
         ].concat());
     }
+
+    #[test]
+    fn tab_restores_the_last_tool_without_redirecting_pointer_or_accessibility_focus() {
+        for example in ["click:Keyboard entry with kit buttons", "click:Keyboard entry with native buttons"] {
+            play(Story::Toolbar, vec![
+                s(example, "Use a one-stop toolbar with this button kind")
+                    .check(C::says("First tool", "tab stop")).check(C::never_says("Second tool", "tab stop")),
+                s("click:@Second tool", "Click the second tool directly").check(C::focused("@Second tool"))
+                    .check(C::says("Second tool", "tab stop")).check(C::never_says("First tool", "tab stop")),
+                s("key:Tab", "Tab once to leave the toolbar").check(C::focused("@After tools")),
+                s("click:@First tool", "A pointer may focus the first tool").check(C::focused("@First tool")),
+                s("click:@After tools", "Focus the control after the toolbar"),
+                s("key:shift-Tab", "Keyboard reentry restores the most recent tool").check(C::focused("@First tool")),
+                s("key:Right", "Focus the second tool using an arrow").check(C::focused("@Second tool")),
+                s("key:Tab", "Tab again leaves the toolbar").check(C::focused("@After tools")),
+                s("a11y-activate:@First tool", "An accessibility action may explicitly focus the first tool").check(C::focused("@First tool")),
+                s("key:Down", "Returning to keyboard interaction leaves the explicit focus intact").check(C::focused("@First tool")),
+                s("key:shift-Tab", "The toolbar has one stop in the reverse direction too").check(C::focused("@Before tools")),
+                s("key:Tab", "Reenter on the control last focused through accessibility").check(C::focused("@First tool")),
+            ]);
+        }
+    }
+
+    #[test]
+    fn arrow_focus_reveals_each_tool_in_the_scroll_viewport() {
+        play(Story::Toolbar, vec![
+            s("click:Scrolling tools", "Show two tools wider than their viewport"),
+            s("click:@Before tools", "Focus the button before the scroller"),
+            s("key:Tab", "Enter on the first tool without scrolling").check(C::focused("@First tool"))
+                .check(C::text("#Ids::Value", "Start in view")),
+            s("key:Right", "Reveal the far tool by moving focus").check(C::focused("@Last tool"))
+                .check(C::text("#Ids::Value", "End revealed")),
+            s("key:Left", "Reveal the first tool again by moving focus back").check(C::focused("@First tool"))
+                .check(C::text("#Ids::Value", "Start in view")),
+        ]);
+    }
+
+    #[test]
+    fn toolbar_arrows_preserve_the_roles_and_keys_of_mixed_controls() {
+        play(Story::Toolbar, vec![
+            s("click:Mixed tools", "Show a text field next to buttons, a checkbox and a link")
+                .check(C::aria("toolbar \"Tools\"")).check(C::aria("textbox \"Input before toolbar\""))
+                .check(C::aria("button \"B\"")).check(C::aria("button \"U\"")).check(C::aria("button \"I\""))
+                .check(C::aria("checkbox \"Night mode\"")).check(C::aria("link \"Help\"")),
+            s("click:@Input before toolbar", "Focus the preceding text field"),
+            s("type:abc", "Type in the field"),
+            s("key:Left", "Move its caret without entering the toolbar").check(C::focused("@Input before toolbar")).check(C::caret("ab|c")),
+            s("key:Tab", "Enter the toolbar on Bold").check(C::focused("@B")),
+            s("key:Space", "Toggle Bold without moving focus").check(C::says("B", "pressed")).check(C::focused("@B")),
+            s("key:Right", "Move to Underline").check(C::focused("@U")),
+            s("key:Right", "Move to Italic").check(C::focused("@I")),
+            s("key:Right", "Move to the Night mode checkbox").check(C::focused("@Night mode")).check(C::checked("Night mode", false)),
+            s("key:Space", "Toggle the checkbox").check(C::checked("Night mode", true)).check(C::focused("@Night mode")),
+            s("key:Right", "Move to Help").check(C::focused("@Help")),
+            s("key:Right", "Arrows stop at the last tool").check(C::focused("@Help")),
+            s("key:Enter", "Activate the link with its own key").check(C::opened("https://example.com/toolbar-help")),
+        ]);
+    }
 }
 
 mod resizable {

@@ -390,6 +390,13 @@ pub enum StoryMsg {
     #[text("June 2019 calendar")] CalendarJune,
     #[text("April 2026 calendar")] CalendarApril,
     #[text("Week-limited range calendar")] CalendarLimitedRange,
+    #[text("One month")] CalendarSingleMonth,
+    #[text("Two named months")] CalendarNamedMonths,
+    #[text("Selected month first")] CalendarSelectedFirst,
+    #[text("Selected month centered")] CalendarSelectedCenter,
+    #[text("Selected month last")] CalendarSelectedLast,
+    #[text("Appointment date")] CalendarAppointmentDate,
+    #[text("Trip dates")] CalendarTripDates,
     #[text("Picked: {0}")] Picked(String),
     #[text("Picked: nothing")] NothingPicked,
     #[text("Sidebar")] SidebarStory,
@@ -944,6 +951,11 @@ pub enum StoryMsg {
     #[text("Load files after a delay")] TreeDeferred,
     #[text("Load folders on expansion")] TreeExpandLoads,
     #[text("Rows disabled for selection")] TreeSelectionDisabled,
+    #[text("Loading more tree rows")] TreeLoadingMore,
+    #[text("Loading an empty tree")] TreeLoadingEmpty,
+    #[text("Loading more files")] TreeRootLoading,
+    #[text("Loading more examples")] TreeBranchLoading,
+    #[text("Finish loading files")] TreeFinishLoading,
     #[text("No files")] TreeNoFiles,
     #[text("Before files")] TreeBefore,
     #[text("After files")] TreeAfter,
@@ -1108,7 +1120,7 @@ struct Parts<'b> {
 
 /// A choice among `options`, as pills, going on to more lines on a
 /// narrow screen.
-fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg, rx::View<'b>) {
+fn choice<'b, T: Clone + Into<Text>>(value: rx::Input<'b, u8>, arg: Arg, options: &[T]) -> (Arg, rx::View<'b>) {
     let mut tabs = rx::components::TabBar::new(value).pill().wrap().id(arg);
     for (i, option) in options.iter().enumerate() { tabs = tabs.tab(i as u8, option.clone()); }
     (arg, tabs.into())

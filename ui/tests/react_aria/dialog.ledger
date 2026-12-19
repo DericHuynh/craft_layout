@@ -60,11 +60,11 @@ rac/Sheet.test.js::Sheet > does not close when interacting outside a non-dismiss
 rac/Sheet.test.js::Sheet > supports controlled open state	n/a	React controlled open state
 rac/Sheet.test.js::Sheet > visibility > observes the sheet content visibility	n/a	IntersectionObserver visibility tracking
 rac/Sheet.test.js::Sheet > visibility > marks the sheet as expanded only when fully visible	n/a	IntersectionObserver visibility tracking
-rac/Sheet.test.js::Sheet > visibility > closes when the sheet is swiped out of view	gap	missing: swiping a sheet out of view dismisses it (and tells the app)
-rac/Sheet.test.js::Sheet > visibility > calls onOpenChange when a controlled sheet without a trigger is swiped out of view	gap	missing: swiping a sheet out of view dismisses it (and tells the app)
-rac/Sheet.test.js::Sheet > visibility > closes an uncontrolled sheet without a trigger when swiped out of view	gap	missing: swiping a sheet out of view dismisses it (and tells the app)
-rac/Sheet.test.js::Sheet > visibility > calls the overlay onOpenChange when a controlled sheet inside a trigger is swiped out of view	gap	missing: swiping a sheet out of view dismisses it (and tells the app)
-rac/Sheet.test.js::Sheet > visibility > does not close before the sheet has become visible	gap	missing: swiping a sheet out of view dismisses it (and tells the app)
+rac/Sheet.test.js::Sheet > visibility > closes when the sheet is swiped out of view	ported	gallery/tests/cases/overlays.rs::an_outward_swipe_dismisses_a_sheet_and_restores_its_trigger
+rac/Sheet.test.js::Sheet > visibility > calls onOpenChange when a controlled sheet without a trigger is swiped out of view	ported	gallery/tests/cases/overlays.rs::a_controlled_sheet_without_a_trigger_reports_a_swipe_before_the_app_closes_it
+rac/Sheet.test.js::Sheet > visibility > closes an uncontrolled sheet without a trigger when swiped out of view	ported	gallery/tests/cases/overlays.rs::an_uncontrolled_sheet_without_a_trigger_dismisses_by_swipe
+rac/Sheet.test.js::Sheet > visibility > calls the overlay onOpenChange when a controlled sheet inside a trigger is swiped out of view	ported	gallery/tests/cases/overlays.rs::a_swipe_requests_a_controlled_sheet_close_without_invoking_its_trigger
+rac/Sheet.test.js::Sheet > visibility > does not close before the sheet has become visible	ported	gallery/tests/cases/overlays.rs::a_sheet_does_not_dismiss_before_its_entrance_lands
 rac/Sheet.test.js::Sheet > visibility > processes the latest entry when multiple entries are delivered in a single callback	n/a	IntersectionObserver entry handling
 rac/Sheet.test.js::Sheet > visibility > does not close when the latest entry has a positive intersection ratio	n/a	IntersectionObserver entry handling
 rac/Sheet.test.js::Sheet > snap points > renders a snap marker for each snap point with the first as the initial position	n/a	snap points, stacking timelines and animations

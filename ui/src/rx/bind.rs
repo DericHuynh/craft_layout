@@ -44,7 +44,7 @@ pub(super) struct Families {
     pub(super) label: Family<super::Text, El>,
     pub(super) value_text: Family<super::Text, El>,
     pub(super) controls: Family<Option<crate::view::ElementRef>, El>,
-    pub(super) label_source: Family<Option<crate::view::ElementRef>, El>,
+    pub(super) label_source: Family<[Option<crate::view::ElementRef>; 2], El>,
     pub(super) description_source: Family<Option<crate::view::ElementRef>, El>,
     pub(super) description: Family<super::Text, El>,
     pub(super) value: Family<Option<[f32; 3]>, El>,
@@ -160,7 +160,7 @@ pub(super) fn install(root: &mut Ctx<'static>) {
             graph::set(at.to, graph::Attr::Label(ElementText::Owned(text.clone().into_words()), key));
         }, around),
         controls: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::Controls(*target)), around),
-        label_source: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::LabelSource(*target)), around),
+        label_source: root.bindings_around(|_, at, targets: &[Option<crate::view::ElementRef>; 2]| graph::set(at.to, graph::Attr::LabelSource(*targets)), around),
         description_source: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::DescriptionSource(*target)), around),
         value_text: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))), around),
         description: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::Description(ElementText::Owned(text.clone().into_words()))), around),

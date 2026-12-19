@@ -193,7 +193,7 @@ enum Bind<'b> {
     Value(SiteOf<'b, Option<[f32; 3]>, El>),
     Position(SiteOf<'b, Option<(usize, usize)>, El>),
     Controls(SiteOf<'b, Option<crate::view::ElementRef>, El>),
-    LabelSource(SiteOf<'b, Option<crate::view::ElementRef>, El>),
+    LabelSource(SiteOf<'b, [Option<crate::view::ElementRef>; 2], El>),
     DescriptionSource(SiteOf<'b, Option<crate::view::ElementRef>, El>),
     Structure(SiteOf<'b, crate::a11y::Structure, El>),
     Text(SiteOf<'b, super::Text, El>),
@@ -382,7 +382,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     if set_position_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if structure_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if let Some(f) = controls { binds.push(Bind::Controls(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, target: &Option<crate::view::ElementRef>| graph::set(*el, graph::Attr::Controls(*target))))); }
-    if let Some(f) = label_source { binds.push(Bind::LabelSource(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, target: &Option<crate::view::ElementRef>| graph::set(*el, graph::Attr::LabelSource(*target))))); }
+    if let Some(f) = label_source { binds.push(Bind::LabelSource(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, targets: &[Option<crate::view::ElementRef>; 2]| graph::set(*el, graph::Attr::LabelSource(*targets))))); }
     if let Some(f) = description_source { binds.push(Bind::DescriptionSource(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, target: &Option<crate::view::ElementRef>| graph::set(*el, graph::Attr::DescriptionSource(*target))))); }
     if let Some(f) = structure_rule { binds.push(Bind::Structure(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, s: &crate::a11y::Structure| graph::set(*el, graph::Attr::Structure(*s))))); }
     if let Some(f) = set_position_rule { binds.push(Bind::Position(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, p: &Option<(usize, usize)>| graph::set(*el, graph::Attr::SetPosition(*p))))); }

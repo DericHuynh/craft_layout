@@ -174,6 +174,48 @@ mod slider {
     }
 
     #[test]
+    fn a_visible_thumb_label_names_the_slider_before_its_group() {
+        play(Story::Slider, vec![
+            s("click:Visible thumb label", "Show a named group and a visible thumb label")
+                .check(C::aria("group \"Volume\"")).check(C::aria("slider \"Minimum Volume\""))
+                .check(C::labelled_by("Minimum Volume", "text", "Minimum")).check(C::labelled_by("Minimum Volume", "group", "Volume"))
+                .check(C::value("Minimum Volume", 50.0)).check(C::says("Minimum Volume", "range 10..200")),
+            s("click:Minimum", "The visible thumb label focuses the slider").check(C::focused("@Minimum Volume"))
+                .check(C::value("Minimum Volume", 50.0)),
+            s("key:Right", "The thumb follows its declared step").check(C::value("Minimum Volume", 52.0)),
+        ]);
+    }
+
+    #[test]
+    fn explicit_thumb_names_precede_the_group_and_keep_neighbor_bounds() {
+        play(Story::Slider, vec![
+            s("click:Explicit thumb labels", "Give both thumbs an explicit name under the same group")
+                .check(C::aria_tree("- group \"Volume\":\n  - slider \"Minimum Volume\"\n  - slider \"Maximum Volume\""))
+                .check(C::labelled_by("Minimum Volume", "group", "Volume"))
+                .check(C::labelled_by("Maximum Volume", "group", "Volume"))
+                .check(C::value("Minimum Volume", 50.0)).check(C::value("Maximum Volume", 70.0))
+                .check(C::says("Minimum Volume", "range 10..70")).check(C::says("Maximum Volume", "range 50..200")),
+            s("click:@Minimum Volume", "Focus the first thumb"),
+            s("key:Right", "Move by two and update the other thumb's minimum")
+                .check(C::value("Minimum Volume", 52.0)).check(C::says("Maximum Volume", "range 52..200")),
+        ]);
+    }
+
+    #[test]
+    fn a_currency_formatter_follows_the_value_and_clamps_to_the_range() {
+        play(Story::Slider, vec![
+            s("click:Formatted currency", "Start at 50 on a 10 to 200 track")
+                .check(C::value("Price", 50.0)).check(C::says("Price", "value text \"$50.00\"")).check(C::shows("$50.00")),
+            s("click:Set price to 100", "Update the controlled value")
+                .check(C::value("Price", 100.0)).check(C::says("Price", "value text \"$100.00\"")),
+            s("click:Set price above the range", "Clamp the visual and announced value at the upper bound")
+                .check(C::value("Price", 200.0)).check(C::says("Price", "value text \"$200.00\"")),
+            s("click:Set price below the range", "Clamp the visual and announced value at the lower bound")
+                .check(C::value("Price", 10.0)).check(C::says("Price", "value text \"$10.00\"")),
+        ]);
+    }
+
+    #[test]
     fn two_thumbs_have_independent_names_and_neighbor_bounds() {
         play(Story::Slider, vec![
             s("click:Two thumbs", "Show two individually named sliders")
@@ -1344,6 +1386,67 @@ mod form {
 
 mod calendar {
     use super::*;
+
+    #[test]
+    fn two_months_have_named_grids_and_page_together() {
+        play(Story::Calendar, vec![
+            s("click:Two named months", "Open the two-month appointment calendar")
+                .check(C::aria_tree("- application \"Appointment date\":\n  - heading \"April 2026\"\n  - grid \"Appointment date, April 2026\"\n  - heading \"May 2026\"\n  - grid \"Appointment date, May 2026\""))
+                .check(C::no_aria("grid \"Appointment date, June 2026\"")),
+            s("click:@Thursday, April 30, 2026", "Focus the last day of April"),
+            s("key:Right", "Move focus to the next grid without changing the page")
+                .check(C::focused("@Friday, May 1, 2026"))
+                .check(C::aria("grid \"Appointment date, April 2026\"")),
+            s("click:@Next", "Move both displayed months forward")
+                .check(C::no_aria("grid \"Appointment date, May 2026\""))
+                .check(C::aria("grid \"Appointment date, June 2026\""))
+                .check(C::aria("grid \"Appointment date, July 2026\"")).check(C::focused("@Next")),
+            s("key:Tab", "Tab reaches the focused date on the new page")
+                .check(C::focused("@Wednesday, July 1, 2026")).check(C::ring("@Wednesday, July 1, 2026", true)),
+            s("click:@Wednesday, July 1, 2026", "Select the visible date by pointer")
+                .check(C::aria("gridcell \"1\" [selected]")),
+            s("click:@Previous", "Move both displayed months back")
+                .check(C::aria("grid \"Appointment date, April 2026\""))
+                .check(C::aria("grid \"Appointment date, May 2026\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_range_can_span_two_named_month_grids() {
+        play(Story::Calendar, vec![
+            s("click:#Arg::Range", "Enable range selection"),
+            s("click:Two named months", "Open the two-month trip calendar")
+                .check(C::aria_tree("- application \"Trip dates\":\n  - heading \"April 2026\"\n  - grid \"Trip dates, April 2026\"\n  - heading \"May 2026\"\n  - grid \"Trip dates, May 2026\""))
+                .check(C::no_aria("grid \"Trip dates, June 2026\"")),
+            s("click:@Thursday, April 30, 2026", "Start the range in the first grid"),
+            s("key:Right", "Cross into the second grid").check(C::focused("@Friday, May 1, 2026")),
+            s("key:Space", "Finish the range in the second grid")
+                .check(C::text("#Ids::Subject", "Picked: Apr 30, 2026 – May 1, 2026")),
+        ]);
+    }
+
+    fn calendars_align_the_initial_month(as_range: bool) {
+        let mut steps = Vec::new();
+        if as_range { steps.push(s("click:#Arg::Range", "Enable range selection")); }
+        steps.extend([
+            s("click:Selected month first", "Place the selected February at the start")
+                .check(C::aria_tree("- application \"Calendar\":\n  - grid \"February 2020\"\n  - grid \"March 2020\"\n  - grid \"April 2020\""))
+                .check(C::no_aria("grid \"January 2020\"")),
+            s("click:Selected month centered", "Place the selected February in the middle")
+                .check(C::aria_tree("- application \"Calendar\":\n  - grid \"January 2020\"\n  - grid \"February 2020\"\n  - grid \"March 2020\""))
+                .check(C::no_aria("grid \"April 2020\"")),
+            s("click:Selected month last", "Place the selected February at the end")
+                .check(C::aria_tree("- application \"Calendar\":\n  - grid \"December 2019\"\n  - grid \"January 2020\"\n  - grid \"February 2020\""))
+                .check(C::no_aria("grid \"March 2020\"")),
+        ]);
+        play(Story::Calendar, steps);
+    }
+
+    #[test]
+    fn a_calendar_aligns_its_initial_date_in_a_month_span() { calendars_align_the_initial_month(false); }
+
+    #[test]
+    fn a_range_calendar_aligns_its_initial_date_in_a_month_span() { calendars_align_the_initial_month(true); }
 
     fn short_calendar(duration: &'static str, range: &'static str, keys: &[(&'static str, &'static str, &'static str)]) {
         let mut steps = vec![
@@ -2529,6 +2632,103 @@ mod date_field {
 
 mod date_picker {
     use super::*;
+
+    fn editable_picker(is_range: bool) -> Vec<craft_ui::script::Step> {
+        let mut steps = vec![s("click:#Arg::LiveEdit", "Show editable calendar segments")];
+        if is_range { steps.push(s("click:#Arg::Range", "Edit both dates in the range")); }
+        steps
+    }
+
+    #[test]
+    fn an_editable_date_picker_exposes_required_state() {
+        let mut steps = editable_picker(false);
+        steps.extend([
+            see("The date starts optional").check(C::marked("Birth date", "!required")),
+            s("click:#Arg::Required", "Require a date")
+                .check(C::marked("Birth date", "required")).check(C::marked("Month", "required")),
+        ]);
+        play(Story::DatePicker, steps);
+    }
+
+    #[test]
+    fn an_editable_date_range_picker_exposes_required_state() {
+        let mut steps = editable_picker(true);
+        steps.extend([
+            see("The range starts optional").check(C::marked("Trip dates", "!required")),
+            s("click:#Arg::Required", "Require both dates").check(C::marked("Trip dates", "required"))
+                .check(C::marked("Start date", "required")).check(C::marked("End date", "required")),
+        ]);
+        play(Story::DatePicker, steps);
+    }
+
+    #[test]
+    fn an_invalid_date_picker_links_the_error_and_focuses_the_first_segment() {
+        let mut steps = editable_picker(false);
+        steps.extend([
+            s("click:#Arg::Required", "Require a complete date").check(C::marked("Birth date", "!invalid")),
+            s("click:@Submit", "Validation links its error and gives the first segment focus")
+                .check(C::marked("Birth date", "invalid"))
+                .check(C::described_by("Birth date", "text", "Enter a complete date."))
+                .check(C::text("#Ids::Count", "Submissions: 0")).check(C::focused("@Month")),
+            s("type:09072026", "Fill the date while editing")
+                .check(C::described("Birth date", "Enter a complete date."))
+                .check(C::text("#Ids::Value", "Picked: Sep 7, 2026")),
+            s("key:Tab", "Move to the calendar button and clear the resolved error")
+                .check(C::marked("Birth date", "!invalid")).check(C::hides("Enter a complete date.")),
+            s("click:@Submit", "The completed date can be submitted").check(C::text("#Ids::Count", "Submissions: 1")),
+        ]);
+        play(Story::DatePicker, steps);
+    }
+
+    #[test]
+    fn an_invalid_date_range_picker_links_the_error_until_both_dates_are_edited() {
+        let mut steps = editable_picker(true);
+        steps.extend([
+            s("click:#Arg::Required", "Require a complete date range").check(C::marked("Trip dates", "!invalid")),
+            s("click:@Submit", "Validation links its error and focuses the start date")
+                .check(C::marked("Trip dates", "invalid"))
+                .check(C::described_by("Trip dates", "text", "Enter a complete date range."))
+                .check(C::text("#Ids::Count", "Submissions: 0")).check(C::focused("@Month")),
+            s("type:09072026", "Enter the start date").check(C::text("#Ids::Value", "Picked: Sep 7, 2026 –")),
+            s("key:Tab", "Move into the end date").check(C::described("Trip dates", "Enter a complete date range.")),
+            s("type:09112026", "Fill the end date while the error stays available")
+                .check(C::text("#Ids::Value", "Picked: Sep 7, 2026 – Sep 11, 2026"))
+                .check(C::described("Trip dates", "Enter a complete date range.")),
+            s("key:Tab", "Leave the two date inputs and clear the resolved error")
+                .check(C::marked("Trip dates", "!invalid")).check(C::hides("Enter a complete date range.")),
+            s("click:@Submit", "The complete range can be submitted").check(C::text("#Ids::Count", "Submissions: 1")),
+        ]);
+        play(Story::DatePicker, steps);
+    }
+
+    #[test]
+    fn a_disabled_date_picker_disables_the_segments_and_calendar_button() {
+        let mut steps = editable_picker(false);
+        steps.extend([
+            s("click:#Arg::Disabled", "Disable the date entry and its calendar trigger")
+                .check(C::says("Birth date", "disabled")).check(C::says("Open calendar", "disabled"))
+                .check(C::says("Month", "disabled")).check(C::says("Day", "disabled")).check(C::says("Year", "disabled")),
+            s("click:@Open calendar", "The disabled button cannot open the calendar")
+                .check(C::no_aria("grid \"September 2026\"")),
+            s("click:@Month", "The disabled input cannot take focus")
+                .check(C::unfocused("@Month")).check(C::text("#Ids::Value", "Picked: nothing")),
+        ]);
+        play(Story::DatePicker, steps);
+    }
+
+    #[test]
+    fn a_disabled_date_range_picker_disables_both_dates_and_its_button() {
+        let mut steps = editable_picker(true);
+        steps.extend([
+            s("click:#Arg::Disabled", "Disable both date inputs and the popup trigger")
+                .check(C::says("Trip dates", "disabled")).check(C::says("Open calendar", "disabled"))
+                .check(C::aria_tree("- group \"Trip dates\" [disabled]:\n  - group \"Start date\" [disabled]:\n    - spinbutton \"Month\" [disabled]\n    - spinbutton \"Day\" [disabled]\n    - spinbutton \"Year\" [disabled]\n  - group \"End date\" [disabled]:\n    - spinbutton \"Month\" [disabled]\n    - spinbutton \"Day\" [disabled]\n    - spinbutton \"Year\" [disabled]")),
+            s("click:@Open calendar", "The disabled range trigger cannot open the calendar")
+                .check(C::no_aria("grid \"September 2026\""))
+                .check(C::text("#Ids::Value", "Picked: nothing")),
+        ]);
+        play(Story::DatePicker, steps);
+    }
 
     #[test]
     fn single_and_range_pickers_can_stay_open_after_selection() {
@@ -4447,6 +4647,480 @@ mod grid_list {
         vec![s("click:Clear selection", "Start at the button before the list"), s("key:Tab", "Tab into the list")]
     }
 
+    #[test]
+    fn a_grid_can_take_focus_when_it_mounts() {
+        play(Story::GridList, vec![
+            s("click:Focus the grid", "Autofocus on the grid itself")
+                .check(C::focused("@Animals")).check(C::text("#Ids::Value", "Selected: 0")),
+            s("key:Down", "The first arrow enters the rows").check(C::focused("@Cat")),
+        ]);
+    }
+
+    #[test]
+    fn autofocus_leaves_a_grid_with_no_selection_empty() {
+        play(Story::GridList, vec![
+            s("click:none", "Turn off selection"),
+            s("click:#Arg::Replace", "Ask for selection to follow focus"),
+            s("click:Focus the first row", "Autofocus still reaches the first row")
+                .check(C::focused("@Cat")).check(C::never_says("Cat", "selection state"))
+                .check(C::text("#Ids::Value", "Selected: 0")),
+        ]);
+    }
+
+    #[test]
+    fn autofocus_preserves_the_all_selection_in_a_replacing_grid() {
+        play(Story::GridList, vec![
+            s("click:#Arg::Replace", "Ask for selection to follow focus"),
+            s("click:#Arg::Preselected", "Mount with all rows selected"),
+            s("click:Focus the first row", "First-row autofocus preserves All")
+                .check(C::focused("@Cat")).check(C::text("#Ids::Value", "Selected: all"))
+                .check(C::aria("row \"Cat\" [selected]")).check(C::aria("row \"Dog\" [selected]"))
+                .check(C::aria("row \"Kangaroo\" [selected]")).check(C::aria("row \"Panda\" [selected]"))
+                .check(C::aria("row \"Snake\" [selected]")),
+        ]);
+    }
+
+    #[test]
+    fn autofocus_selects_the_requested_row_in_a_replacing_grid() {
+        play(Story::GridList, vec![
+            s("click:single", "Allow a single selection"),
+            s("click:#Arg::Replace", "Ask for selection to follow focus"),
+            s("click:Focus the first row", "First-row autofocus selects Cat")
+                .check(C::focused("@Cat")).check(C::aria("row \"Cat\" [selected]"))
+                .check(C::text("#Ids::Value", "Selected: 1")),
+            s("click:Focus the last row", "Last-row autofocus selects Snake")
+                .check(C::focused("@Snake")).check(C::aria("row \"Snake\" [selected]"))
+                .check(C::no_aria("row \"Cat\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+        ]);
+    }
+
+    #[test]
+    fn escape_bubbles_when_a_grid_requires_a_selection() {
+        play(Story::GridList, [
+            vec![s("click:single", "Allow one selected row"), s("click:#Arg::Required", "Start with Cat selected and require a selection")],
+            tab_in(),
+            vec![
+                see("Cat is focused and selected").check(C::focused("@Cat")).check(C::aria("row \"Cat\" [selected]")),
+                s("key:Escape", "Escape reaches the parent and leaves Cat selected")
+                    .check(C::shows("Escape reached the page")).check(C::aria("row \"Cat\" [selected]"))
+                    .check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn modified_mouse_and_keyboard_presses_toggle_rows_in_a_replacing_grid() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::Replace", "Use multiple selection with replace behavior"),
+                s("click:#Arg::OnRelease", "Report the modified click on release"),
+                s("press:Kangaroo", "Press Kangaroo"),
+                s("release-with:ctrl", "Control-click selects Kangaroo").check(C::aria("row \"Kangaroo\" [selected]")),
+                s("press:Dog", "Press Dog"),
+                s("release-with:ctrl", "Control-click adds Dog without losing Kangaroo")
+                    .check(C::aria("row \"Dog\" [selected]")).check(C::aria("row \"Kangaroo\" [selected]"))
+                    .check(C::text("#Ids::Value", "Selected: 2")),
+                s("press:Dog", "Press Dog again"),
+                s("release-with:ctrl", "Control-click removes only Dog")
+                    .check(C::no_aria("row \"Dog\" [selected]")).check(C::aria("row \"Kangaroo\" [selected]")),
+                s("click:#Arg::OnRelease", "Remount with no selection for the keyboard"),
+            ],
+            tab_in(),
+            vec![
+                see("Keyboard entry selects Cat").check(C::aria("row \"Cat\" [selected]")),
+                s("key:ctrl-Down", "Move to Dog without changing selection").check(C::focused("@Dog")),
+                s("key:ctrl-Down", "Move to Kangaroo without changing selection").check(C::focused("@Kangaroo"))
+                    .check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:ctrl-Space", "Control-Space adds Kangaroo beside Cat")
+                    .check(C::aria("row \"Cat\" [selected]")).check(C::aria("row \"Kangaroo\" [selected]")),
+                s("key:ctrl-Up", "Return to Dog").check(C::focused("@Dog")),
+                s("key:ctrl-Space", "Control-Space adds Dog").check(C::text("#Ids::Value", "Selected: 3")),
+                s("key:ctrl-Space", "Control-Space removes only Dog")
+                    .check(C::no_aria("row \"Dog\" [selected]")).check(C::aria("row \"Cat\" [selected]"))
+                    .check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 2")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn plain_presses_replace_rows_with_mouse_and_keys_but_toggle_by_touch() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::Replace", "Use multiple selection with replace behavior"),
+                s("click:Kangaroo", "A plain mouse click selects Kangaroo").check(C::aria("row \"Kangaroo\" [selected]")),
+                s("click:Dog", "A plain click replaces the previous selection")
+                    .check(C::aria("row \"Dog\" [selected]")).check(C::no_aria("row \"Kangaroo\" [selected]")),
+                s("click:Dog", "Another click leaves Dog selected").check(C::aria("row \"Dog\" [selected]")),
+                s("click:#Arg::OnRelease", "Remount with no selection for the keyboard"),
+            ],
+            tab_in(),
+            vec![
+                s("key:Down", "Down replaces Cat with Dog").check(C::aria("row \"Dog\" [selected]")),
+                s("key:Down", "Down replaces Dog with Kangaroo").check(C::focused("@Kangaroo"))
+                    .check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+                s("key:Up", "Up replaces Kangaroo with Dog").check(C::aria("row \"Dog\" [selected]"))
+                    .check(C::no_aria("row \"Kangaroo\" [selected]")),
+                s("key:Space", "Space keeps Dog selected").check(C::aria("row \"Dog\" [selected]")),
+                s("click:Clear selection", "Clear the keyboard selection"),
+                s("tap:Kangaroo", "Touch selects Kangaroo").check(C::aria("row \"Kangaroo\" [selected]")),
+                s("tap:Dog", "A second touch adds Dog").check(C::aria("row \"Dog\" [selected]"))
+                    .check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 2")),
+                s("tap:Dog", "Another tap removes only Dog").check(C::no_aria("row \"Dog\" [selected]"))
+                    .check(C::aria("row \"Kangaroo\" [selected]")).check(C::text("#Ids::Value", "Selected: 1")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn grid_links_navigate_by_pointer_or_keyboard_with_no_selection() {
+        const URL: &str = "https://example.com/cat";
+        play(Story::GridList, [
+            vec![
+                s("click:none", "Turn selection off"),
+                s("click:#Arg::Links", "Add destinations to the first two rows")
+                    .check(C::aria("row \"Cat\"")).check(C::href("Cat", URL))
+                    .check(C::never_says("Cat", "selection state")),
+                s("click:Cat", "A pointer click navigates").check(C::opened_exactly(URL))
+                    .check(C::text("#Ids::Value", "Selected: 0")),
+            ],
+            tab_in(),
+            vec![
+                s("key:Enter", "Keyboard activation navigates to the same destination")
+                    .check(C::opened_exactly("https://example.com/cat https://example.com/cat"))
+                    .check(C::text("#Ids::Value", "Selected: 0")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn grid_links_toggle_selection_when_space_or_checkboxes_select() {
+        for mode in ["click:single", "click:multiple"] {
+            for keyboard in [false, true] {
+                let mut steps = vec![
+                    s(mode, "Set the grid's selection mode"),
+                    s("click:#Arg::Checkboxes", "Add selection checkboxes"),
+                    s("click:#Arg::Links", "Use rows with destinations").check(C::href("Cat", "https://example.com/cat")),
+                ];
+                if keyboard {
+                    steps.extend(tab_in());
+                    steps.push(s("key:Enter", "Enter on Cat navigates"));
+                } else {
+                    steps.push(s("click:Cat", "Clicking Cat with no selection navigates"));
+                }
+                steps.push(see("One navigation and no selection").check(C::opened_exactly("https://example.com/cat"))
+                    .check(C::text("#Ids::Value", "Selected: 0")));
+                steps.push(s("click:@Select row", "Cat's checkbox selects without navigating").check(C::aria("row \"Cat\" [selected]")));
+                if keyboard {
+                    steps.push(s("click:Clear selection", "Start before the list to give the row focus"));
+                    steps.push(s("key:Tab", "Tab to the last focused row"));
+                    steps.push(s("key:Space", "Select Cat again by keyboard").check(C::aria("row \"Cat\" [selected]")));
+                    steps.push(s("key:Down", "Focus Dog").check(C::focused("@Dog")));
+                    steps.push(s("key:Space", "Space selects Dog without navigating"));
+                } else {
+                    steps.push(s("click:Dog", "Clicking Dog in selection mode selects without navigating"));
+                }
+                steps.push(see("Dog is selected and no additional navigation occurred")
+                    .check(C::aria("row \"Dog\" [selected]")).check(C::opened_exactly("https://example.com/cat")));
+                play(Story::GridList, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn grid_links_with_replace_select_on_click_or_space_and_navigate_on_activation() {
+        for mode in ["click:single", "click:multiple"] {
+            for keyboard in [false, true] {
+                let mut steps = vec![
+                    s(mode, "Set the grid's selection mode"),
+                    s("click:#Arg::Replace", "Use replace selection"),
+                    s("click:#Arg::Links", "Use rows with destinations").check(C::href("Cat", "https://example.com/cat")),
+                ];
+                if keyboard {
+                    steps.extend(tab_in());
+                    steps.push(s("key:Space", "Space selects Cat without navigating"));
+                    if mode == "click:single" {
+                        steps.push(s("key:Space", "In single selection, Space again after the focus selection was toggled off"));
+                    }
+                } else {
+                    steps.push(s("click:Cat", "A single click selects Cat without navigating"));
+                }
+                steps.push(see("Cat is selected and no navigation has occurred").settle_ms(0.0)
+                    .check(C::aria("row \"Cat\" [selected]")).check(C::opened_exactly("")));
+                steps.push(if keyboard {
+                    s("key:Enter", "Enter on the selected row follows its destination")
+                } else {
+                    s("click:Cat", "The second click on the same row follows its destination")
+                }.check(C::opened_exactly("https://example.com/cat")));
+                play(Story::GridList, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn a_grid_inside_a_dialog_restores_the_focused_row_before_its_checkbox() {
+        play(Story::GridList, vec![
+            s("click:#Arg::Contain", "Use a grid inside a dialog"),
+            s("click:@Open animals dialog", "Open the dialog").check(C::aria("dialog \"Animals dialog\"")),
+            s("click:@Search animals", "Focus the field before the grid").check(C::focused("@Search animals")),
+            s("key:Tab", "Tab first enters the Cat row").check(C::focused("@Cat")),
+            s("key:Down", "Focus the Dog row").check(C::focused("@Dog")),
+            s("key:shift-Tab", "Shift-Tab returns to the search field").check(C::focused("@Search animals")),
+            s("key:Tab", "Focus goes straight back to Dog, with its selection checkbox untouched")
+                .check(C::focused("@Dog")).check(C::unfocused("@Select row")).check(C::no_aria("row \"Dog\" [selected]")),
+        ]);
+    }
+
+    #[test]
+    fn arrows_enter_and_leave_a_tag_group_inside_a_grid_row() {
+        play(Story::GridList, [
+            vec![s("click:#Arg::RowControls", "Put a tag group in the first row").check(C::aria("grid \"Animal tags\""))],
+            tab_in(),
+            vec![
+                see("Tab lands on the containing row").check(C::focused("@Cat")),
+                s("key:Right", "Right enters the tag group at its first tag").check(C::focused("@Tag 1")),
+                s("key:Right", "The tag group's Right focuses its second tag").check(C::focused("@Tag 2")),
+                s("key:Down", "Down leaves the horizontal tags for the next outer row").check(C::focused("@Dog")),
+                s("key:Tab", "Tab exits the grid").check(C::focused("@Select Dog")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn tabbing_into_tags_reaches_the_focused_tags_remove_button() {
+        play(Story::GridList, [
+            vec![
+                s("click:#Arg::RowControls", "Put a tag group in the first row"),
+                s("click:#Arg::TabKeys", "Use Tab to enter row contents"),
+            ],
+            tab_in(),
+            vec![
+                s("key:Right", "The outer row leaves Right alone").check(C::focused("@Cat")),
+                s("key:Tab", "Tab enters the tag group at the first tag").check(C::focused("@Tag 1")),
+                s("key:Right", "Focus the second tag").check(C::focused("@Tag 2")),
+                s("key:Tab", "Tab reaches the button inside the second tag")
+                    .check(C::within("@Tag 2", true)).check(C::unfocused("@Tag 2")),
+                s("key:Space", "Space asks to remove only the second tag").check(C::shows("Removed tag 2")),
+                s("key:shift-Tab", "Shift-Tab returns to the tag").check(C::focused("@Tag 2")),
+                s("key:shift-Tab", "Shift-Tab returns to the containing row").check(C::focused("@Cat")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn tab_exits_nested_combobox_and_toolbar_in_both_grid_navigation_styles() {
+        for (mode, next) in [("click:#Arg::TabKeys", "key:Down"), ("click:#Arg::GridLayout", "key:Right")] {
+            play(Story::GridList, [
+                vec![s("click:#Arg::Combo", "Use rows containing a combobox, a toolbar, and an input"),
+                    s(mode, "Make the contents of the focused row tabbable")],
+                tab_in(),
+                vec![
+                    s("key:Tab", "Tab enters the combobox input").check(C::focused("@Pick a name")),
+                    s("key:Tab", "Tab leaves the grid instead of moving to the next row").check(C::focused("@Select Dog")),
+                    s("key:shift-Tab", "Reenter on the combobox's containing row").check(C::focused("@Cat")),
+                    s(next, "Navigate to the toolbar's containing row").check(C::focused("@Dog")),
+                    s("key:Tab", "Tab enters the toolbar at Bold").check(C::focused("@Bold")),
+                    s("key:Tab", "Tab leaves the grid instead of stepping through toolbar buttons").check(C::focused("@Select Dog")),
+                    s("key:shift-Tab", "Reenter on the toolbar's containing row").check(C::focused("@Dog")),
+                ],
+            ].concat());
+        }
+    }
+
+    #[test]
+    fn a_grid_row_exposes_its_named_drag_handle() {
+        play(Story::GridList, vec![
+            s("click:Drag with the row", "Show the draggable grid")
+                .check(C::aria("row \"Cat\"")).check(C::aria("button \"Drag Cat\""))
+                .check(C::described("Drag Cat", "Press Enter to start dragging.")),
+        ]);
+    }
+
+    #[test]
+    fn a_drag_of_all_selected_grid_rows_starts_after_the_last_one() {
+        play(Story::GridList, vec![
+            s("click:Drag with the row", "Show the draggable grid"),
+            s("click:#Arg::Preselected", "Select every row as the grid mounts"),
+            s("click:@Keep all rows selected", "Start before the grid without clearing selection"),
+            s("key:Tab", "Tab to Cat").check(C::focused("@Cat")),
+            s("key:End", "Move to the last selected row").check(C::focused("@Kangaroo")),
+            s("key:Right", "Move to its drag handle").check(C::focused("@Drag Kangaroo")),
+            s("key:Enter", "The initial drop position is after the whole selection")
+                .check(C::focused("@Insert after Kangaroo")).check(C::text("#Ids::Count", "Drag starts: 1")),
+            s("key:Escape", "Cancel the drag without moving a row").check(C::text("#Ids::Value", "Order: Cat, Dog, Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_pointer_drag_can_start_from_grid_row_content_by_default() {
+        play(Story::GridList, vec![
+            s("click:Drag with the row", "Use the row itself as the drag source"),
+            s("drag:Cat -> Dog @bottom", "Drag Cat's content after Dog")
+                .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_grid_can_limit_pointer_dragging_to_the_handle() {
+        play(Story::GridList, vec![
+            s("click:Drag with the handle", "Only the grip may start a drag"),
+            s("drag:Cat -> Dog @bottom", "Dragging the row content cannot start")
+                .check(C::text("#Ids::Count", "Drag starts: 0")).check(C::text("#Ids::Value", "Order: Cat, Dog, Kangaroo")),
+            s("drag:@Drag Cat -> Dog @bottom", "Dragging the named grip moves Cat")
+                .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo")),
+        ]);
+    }
+
+    #[test]
+    fn a_grid_can_drag_by_touch_or_mouse_after_a_separate_long_press_selects() {
+        for (mode, mouse, touch) in [
+            ("click:Drag with the row", "press:Cat", "touch-hold:Cat"),
+            ("click:Drag with the handle", "press:@Drag Cat", "touch-hold:@Drag Cat"),
+        ] {
+            for touch_input in [false, true] {
+                let mut steps = vec![
+                    s(mode, "Choose whether the row body or just its handle can start a drag"),
+                    s("click:#Arg::Actions", "Also give the row an action"),
+                    s("touch-hold:Cat", "A first touch rests on the row to select it"),
+                    s("wait:250", "Selection starts without a drag or an action")
+                        .check(C::aria("row \"Cat\" [selected]")).check(C::text("#Ids::Count", "Drag starts: 0"))
+                        .check(C::text("#Ids::Control", "No action yet")),
+                    s("release", "Finish the touch selection"),
+                ];
+                if touch_input {
+                    steps.push(s(touch, "Start a new touch on the drag source"));
+                    steps.push(s("wait:250", "The new press starts a drag").check(C::text("#Ids::Count", "Drag starts: 1")));
+                    steps.push(s("touch-move:Dog", "Move the drag to Dog"));
+                } else {
+                    steps.push(s(mouse, "Press the drag source with a mouse"));
+                    steps.push(s("hover:Dog", "Move toward Dog while holding the mouse button")
+                        .check(C::text("#Ids::Count", "Drag starts: 1")));
+                }
+                steps.push(s("release", "Complete the drag with no row action")
+                    .check(C::text("#Ids::Count", "Drag starts: 1")).check(C::text("#Ids::Control", "No action yet")));
+                play(Story::GridList, steps);
+            }
+        }
+    }
+
+    #[test]
+    fn a_draggable_grid_selects_on_mouse_down_only_when_the_handle_owns_dragging() {
+        play(Story::GridList, vec![
+            s("click:Drag with the row", "The whole row is draggable"),
+            s("press:Cat", "Press Cat's content down").check(C::never_says("Cat", "selection state selected")),
+            s("release", "Release onto Cat").check(C::aria("row \"Cat\" [selected]")),
+            s("click:Drag with the handle", "The handle takes drags and the rest of each row can select immediately"),
+            s("press:Cat", "Press Cat's content down").check(C::aria("row \"Cat\" [selected]")),
+            s("release", "Release Cat").check(C::aria("row \"Cat\" [selected]")).check(C::text("#Ids::Count", "Drag starts: 0")),
+        ]);
+    }
+
+    #[test]
+    fn a_grid_drag_handle_starts_keyboard_dragging_in_handle_only_mode() {
+        play(Story::GridList, [
+            vec![s("click:Drag with the handle", "Use drag handles")],
+            tab_in(),
+            vec![
+                s("key:Right", "Reach the named handle from its row").check(C::focused("@Drag Cat")),
+                s("key:Enter", "Begin a drag from that handle").check(C::focused("@Insert between Cat and Dog"))
+                    .check(C::text("#Ids::Count", "Drag starts: 1")),
+                s("key:Escape", "Cancel from the keyboard").check(C::announced("Drop canceled.")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn a_disabled_grid_row_keeps_the_drop_positions_on_both_sides() {
+        play(Story::GridList, [
+            vec![s("click:Drag with the row", "Use the reorderable grid"),
+                s("click:#Arg::Disabled", "Disable Dog without hiding its insertion positions").check(C::aria("row \"Dog\" [disabled]"))],
+            tab_in(),
+            vec![
+                s("key:Right", "Reach the Cat handle"),
+                s("key:Enter", "The first target is before disabled Dog")
+                    .check(C::focused("@Insert between Cat and Dog")).check(C::says("Insert between Cat and Dog", "role description drop indicator")),
+                s("key:Down", "The next target is after disabled Dog").check(C::focused("@Insert between Dog and Kangaroo")),
+                s("key:Down", "Continue to the last position").check(C::focused("@Insert after Kangaroo")),
+                s("key:Escape", "Cancel the drag"),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn a_keyboard_grid_drag_can_drop_on_a_specific_row() {
+        play(Story::GridList, [
+            vec![s("click:Drop on another grid's row", "Use a grid whose rows take drops")],
+            tab_in(),
+            vec![
+                s("key:Right", "Reach the Cat drag handle"),
+                s("key:Enter", "The destination grid focuses its first accepting row indicator")
+                    .check(C::focused("@Drop on Panda")).check(C::says("Drop on Panda", "role description drop indicator")),
+                s("key:Enter", "Drop Cat on Panda").check(C::text("#Ids::DropTarget", "Dropped on Panda: Cat")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn a_keyboard_grid_drag_can_drop_on_the_whole_destination_grid() {
+        play(Story::GridList, [
+            vec![s("click:Drop on another grid", "Use a grid that takes the whole drop")],
+            tab_in(),
+            vec![
+                s("key:Right", "Reach the Cat drag handle"),
+                s("key:Enter", "Focus the destination grid's root drop control").check(C::focused("@Drop on")),
+                s("key:Enter", "Drop Cat on the grid").check(C::text("#Ids::DropTarget", "Dropped on the grid: Cat")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn a_horizontal_grid_drag_moves_its_drop_indicator_left_and_right() {
+        play(Story::GridList, [
+            vec![s("click:Drag with the row", "Use the reorderable grid"), s("click:#Arg::Horizontal", "Lay it out horizontally")],
+            tab_in(),
+            vec![
+                s("key:Enter", "Start dragging Cat").check(C::focused("@Insert between Cat and Dog")),
+                s("key:Right", "Right moves the indicator forward").check(C::focused("@Insert between Dog and Kangaroo")),
+                s("key:Left", "Left moves the indicator back").check(C::focused("@Insert between Cat and Dog")),
+                s("key:Right", "Choose the position after Dog"),
+                s("key:Enter", "Drop there").check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo")),
+            ],
+        ].concat());
+    }
+
+    #[test]
+    fn grid_rows_can_move_within_and_between_sections_by_pointer() {
+        play(Story::GridList, vec![
+            s("click:Drag with the row", "Use the reorderable grid"),
+            s("click:#Arg::Sections", "Group the rows into two named sections")
+                .check(C::aria("rowgroup \"Mammals\"")).check(C::aria("rowgroup \"Others\"")),
+            s("hover:@Cat", "Reveal the top of both sections before starting the drag"),
+            s("drag:@Dog -> @Cat @top", "Move Dog before Cat within Mammals")
+                .check(C::text("#Ids::Value", "Order: Dog, Cat, Kangaroo, Panda, Snake"))
+                .check(C::shows("Reordered within a section")),
+            s("drag:@Dog -> @Panda @top", "Move Dog before Panda in Others")
+                .check(C::text("#Ids::Value", "Order: Cat, Kangaroo, Dog, Panda, Snake"))
+                .check(C::shows("Moved between sections"))
+                .check(C::text("#Ids::Count", "Drag starts: 2")),
+        ]);
+    }
+
+    #[test]
+    fn a_virtual_grid_scrolls_the_focused_keyboard_drop_indicator_into_view() {
+        play(Story::GridList, [
+            vec![s("click:Drag with the row", "Use the reorderable grid"),
+                s("click:#Arg::Long", "Window the rows in a short viewport")],
+            tab_in(),
+            vec![
+                s("key:Enter", "Start dragging Cat").check(C::focused("@Insert between Cat and Dog")),
+                s("key:End", "Reveal and focus the drop target after the last row")
+                    .check(C::focused("@Insert after Animal 24")).check(C::visible_in("@Insert after Animal 24", "#Ids::Subject")),
+                s("key:Home", "Reveal the first drop target again")
+                    .check(C::focused("@Insert before Cat")).check(C::visible_in("@Insert before Cat", "#Ids::Subject")),
+                s("key:Escape", "Cancel the drag"),
+            ],
+        ].concat());
+    }
+
     /// RA GridList: should support disabled state; should support
     /// isDisabled prop on items
     #[test]
@@ -4629,6 +5303,36 @@ mod grid_list {
             vec![s("key:End", "End mounts the last and focuses it").check(C::active("Animal 200")).check(C::structure("Animal 200", "row 200"))],
             code_says(&[".virtualized(40.0)"]),
         ].concat());
+    }
+
+    #[test]
+    fn an_empty_grid_exposes_its_message_row_even_while_loading() {
+        play(Story::GridList, vec![
+            s("click:a message", "An empty grid exposes the empty-state row")
+                .check(C::aria("row \"No animals\"")).check(C::no_aria("row \"Loading more…\"")),
+            s("click:#Arg::InPages", "Before the first page, the loading row and empty message coexist")
+                .check(C::aria("row \"Loading more…\"")).check(C::aria("row \"No animals\"")),
+            s("wait:1500", "Loaded rows take the place of the empty state")
+                .check(C::aria("row \"Cat\"")).check(C::no_aria("row \"No animals\"")),
+        ]);
+    }
+
+    #[test]
+    fn virtual_grid_rows_keep_their_absolute_indices_when_a_page_arrives() {
+        play(Story::GridList, vec![
+            s("click:#Arg::InPages", "The first loading row occupies the first index")
+                .check(C::says("Loading more…", "row index 1")).check(C::no_aria("row \"Cat\"")),
+            s("wait:1500", "The data rows acquire their actual indices")
+                .check(C::structure("Cat", "row 1")).check(C::structure("Dog", "row 2"))
+                .check(C::no_aria("row \"Loading more…\"")),
+            s("click:Cat", "Focus the first loaded row"),
+            s("key:End", "Reach the end of the page and request the next one")
+                .check(C::structure("Animal 20", "row 20")).check(C::aria("row \"Loading more…\""))
+                .check(C::never_says("Loading more…", "row index")),
+            s("wait:3000", "The second page lands"),
+            s("key:Down", "The first newly loaded row follows the previous page")
+                .check(C::focused("@Animal 21")).check(C::structure("Animal 21", "row 21")),
+        ]);
     }
 
     /// RA GridList: async loading > should render the loading element when

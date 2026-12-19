@@ -145,6 +145,8 @@ pub trait Flow<K> {
     fn depth(&self, key: &K) -> usize { let _ = key; 0 }
     /// The folder `key` is in.
     fn parent(&self, key: &K) -> Option<K> { let _ = key; None }
+    /// Whether two items belong to the same section, for sectioned collections.
+    fn same_section(&self, a: &K, b: &K) -> Option<bool> { let _ = (a, b); None }
     /// The item a page on from `key` (`down`) or back: the ends by default.
     fn page(&self, key: &K, down: bool) -> Option<K> { let _ = key; if down { self.last() } else { self.first() } }
 }
@@ -154,6 +156,7 @@ impl<K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> Flow<K> for super::Outline<
     fn last(&self) -> Option<K> { super::Outline::last(self).cloned() }
     fn next(&self, key: &K) -> Option<K> { super::Outline::next(self, key).cloned() }
     fn prev(&self, key: &K) -> Option<K> { super::Outline::prev(self, key).cloned() }
+    fn same_section(&self, a: &K, b: &K) -> Option<bool> { Some(self.group_of(a)? == self.group_of(b)?) }
 }
 
 impl<K: Ord + Clone> Flow<K> for super::TreeOutline<K> {
@@ -186,6 +189,7 @@ impl<K: Clone> Flow<K> for Paged<'_, K> {
     fn prev(&self, key: &K) -> Option<K> { self.0.prev(key) }
     fn depth(&self, key: &K) -> usize { self.0.depth(key) }
     fn parent(&self, key: &K) -> Option<K> { self.0.parent(key) }
+    fn same_section(&self, a: &K, b: &K) -> Option<bool> { self.0.same_section(a, b) }
     fn page(&self, key: &K, down: bool) -> Option<K> {
         super::delegate::page(key, down, self.1, |k| if down { self.0.next(k) } else { self.0.prev(k) }, || if down { self.0.last() } else { self.0.first() })
     }

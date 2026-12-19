@@ -35,13 +35,13 @@ rac/DatePicker.test.js::DatePicker > should apply isPressed state to button when
 rac/DatePicker.test.js::DatePicker > should support data-open state	n/a	render-state data attributes
 rac/DatePicker.test.js::DatePicker > should support render props	n/a	class names, DOM props, render functions and slots
 rac/DatePicker.test.js::DatePicker > should support required render prop	n/a	class names, DOM props, render functions and slots
-rac/DatePicker.test.js::DatePicker > should support required state	gap	missing: a required date picker exposes aria-required
+rac/DatePicker.test.js::DatePicker > should support required state	ported	gallery/tests/cases/inputs.rs::an_editable_date_picker_exposes_required_state
 rac/DatePicker.test.js::DatePicker > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/DatePicker.test.js::DatePicker > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
-rac/DatePicker.test.js::DatePicker > supports validation errors	gap	missing: date picker validation: aria-invalid and an error message
+rac/DatePicker.test.js::DatePicker > supports validation errors	ported	gallery/tests/cases/inputs.rs::an_invalid_date_picker_links_the_error_and_focuses_the_first_segment
 rac/DatePicker.test.js::DatePicker > should support close on select = true	ported	tests/kit.rs::its_calendar_opens_picks_and_closes
 rac/DatePicker.test.js::DatePicker > should support close on select = false	ported	gallery/tests/cases/inputs.rs::single_and_range_pickers_can_stay_open_after_selection
-rac/DatePicker.test.js::DatePicker > should disable button and date input when DatePicker is disabled	gap	missing: a disabled date picker: its button and field disabled
+rac/DatePicker.test.js::DatePicker > should disable button and date input when DatePicker is disabled	ported	gallery/tests/cases/inputs.rs::a_disabled_date_picker_disables_the_segments_and_calendar_button
 rac/DatePicker.test.js::DatePicker > should clear contexts inside popover	n/a	React context isolation
 rac/DatePicker.test.js::DatePicker > should support autofill	n/a	browser autofill through a hidden input
 rac/DatePicker.test.js::DatePicker > does not crash for locales whose 12-hour time has no day period	n/a	regression guard for a JavaScript Intl formatting quirk (crash), not a behavior
@@ -52,14 +52,14 @@ rac/DateRangePicker.test.js::DateRangePicker > should apply isPressed state to b
 rac/DateRangePicker.test.js::DateRangePicker > should support data-open state	n/a	render-state data attributes
 rac/DateRangePicker.test.js::DateRangePicker > should support render props	n/a	class names, DOM props, render functions and slots
 rac/DateRangePicker.test.js::DateRangePicker > should support required render prop	n/a	class names, DOM props, render functions and slots
-rac/DateRangePicker.test.js::DateRangePicker > should support required state	gap	missing: a required date range picker exposes aria-required
+rac/DateRangePicker.test.js::DateRangePicker > should support required state	ported	gallery/tests/cases/inputs.rs::an_editable_date_range_picker_exposes_required_state
 rac/DateRangePicker.test.js::DateRangePicker > should support form value	n/a	HTML form submission (hidden input, form attribute, name/value)
 rac/DateRangePicker.test.js::DateRangePicker > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
-rac/DateRangePicker.test.js::DateRangePicker > supports validation errors	gap	missing: date range picker validation: aria-invalid and an error message
+rac/DateRangePicker.test.js::DateRangePicker > supports validation errors	ported	gallery/tests/cases/inputs.rs::an_invalid_date_range_picker_links_the_error_until_both_dates_are_edited
 rac/DateRangePicker.test.js::DateRangePicker > should support close on select = true	ported	tests/kit.rs::a_range_closes_once_whole
 rac/DateRangePicker.test.js::DateRangePicker > should support close on select = false	ported	gallery/tests/cases/inputs.rs::single_and_range_pickers_can_stay_open_after_selection
 rac/DateRangePicker.test.js::DateRangePicker > should set a placeholder time when closing	gap	missing: a date-and-time range picker (time segments beside the dates)
-rac/DateRangePicker.test.js::DateRangePicker > should disable button and date input when DatePicker is disabled	gap	missing: a disabled date picker: its button and field disabled
+rac/DateRangePicker.test.js::DateRangePicker > should disable button and date input when DatePicker is disabled	ported	gallery/tests/cases/inputs.rs::a_disabled_date_range_picker_disables_both_dates_and_its_button
 rac/DateRangePicker.test.js::DateRangePicker > should clear contexts inside popover	n/a	React context isolation
 rac/DateRangePicker.test.js::DateRangePicker > does not crash for locales whose 12-hour time has no day period	n/a	regression guard for a JavaScript Intl formatting quirk (crash), not a behavior
 rac/HiddenDateInput.test.js::<HiddenDateInput /> > should trigger onChange when input onchange is triggered (autofill)	n/a	the hidden native input behind autofill

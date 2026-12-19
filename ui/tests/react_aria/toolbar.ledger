@@ -6,9 +6,9 @@ rac/Toolbar.test.tsx::Toolbar > support render props	n/a	class names, data attri
 rac/Toolbar.test.tsx::Toolbar > renders dividers	ported	gallery/tests/cases/layout.rs::its_divider_is_exposed_across_the_toolbar
 rac/Toolbar.test.tsx::Toolbar > sets aria-label	ported	tests/kit.rs::snapshot_reports_the_toolbar_role_label_and_focus
 rac/Toolbar.test.tsx::Toolbar > supports keyboard navigation	ported	tests/kit.rs::arrow_keys_rove_focus_across_items
-rac/Toolbar.test.tsx::Toolbar > restores focus only on keyboard entry with %s buttons	gap	untested: Tab back into a toolbar returns to the item last focused there (keyboard entry only)
-rac/Toolbar.test.tsx::Toolbar > scrolls the newly focused item into view when navigating with arrow keys	gap	untested: an item reached by arrows scrolls into view
+rac/Toolbar.test.tsx::Toolbar > restores focus only on keyboard entry with %s buttons	ported	gallery/tests/cases/layout.rs::tab_restores_the_last_tool_without_redirecting_pointer_or_accessibility_focus
+rac/Toolbar.test.tsx::Toolbar > scrolls the newly focused item into view when navigating with arrow keys	ported	gallery/tests/cases/layout.rs::arrow_focus_reveals_each_tool_in_the_scroll_viewport
 rac/Toolbar.test.tsx::Toolbar > supports keyboard navigation with orientation vertical	ported	tests/kit.rs::a_vertical_toolbar_roves_with_up_and_down
 rac/Toolbar.test.tsx::Toolbar > supports RTL	ported	gallery/tests/cases/layout.rs::right_to_left
 rac/Toolbar.test.tsx::Toolbar > supports RTL with orientation vertical	ported	gallery/tests/cases/layout.rs::vertical_right_to_left
-rac/Toolbar.test.tsx::Toolbar > supports all the aria example children	gap	untested: a toolbar holding toggle buttons, a checkbox, a link and a field keeps each control's own keys and roles
+rac/Toolbar.test.tsx::Toolbar > supports all the aria example children	ported	gallery/tests/cases/layout.rs::toolbar_arrows_preserve_the_roles_and_keys_of_mixed_controls

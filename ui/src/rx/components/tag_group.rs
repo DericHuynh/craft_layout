@@ -278,6 +278,14 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     // The keys, from the focused tag (or its remove button).
     let keys: &'b dyn Fn(&mut Ui<'b>, &crate::events::KeyEvent) -> bool = cx.alloc(move |cx: &mut Ui<'b>, event: &crate::events::KeyEvent| {
         let Some(here) = cx[focused].clone().filter(|k| cx[all].contains(k)) else { return false };
+        // A containing grid gets the vertical arrows. The horizontal
+        // arrows still move among the nested tags.
+        if matches!(event.key, Key::Up | Key::Down) && cx[grid_ref].is_some_and(|grid| {
+            crate::graph::with(|g| g.path(grid.0).into_iter().skip(1).any(|el| {
+                g.data(el).and_then(|node| node.extra()).and_then(|extra| extra.semantics.as_deref())
+                    .is_some_and(|semantics| semantics.role == Some(Role::Grid))
+            })).unwrap_or(false)
+        }) { return false; }
         let m = event.modifiers;
         // Enter and Space on the remove button are the button's.
         if on_button.get() && matches!(event.key, Key::Enter | Key::Space | Key::Char(' ')) { return false; }
@@ -350,9 +358,18 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
 #[crate::view]
 fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'b Parts<'b, K>) {
     let (all, off, this, keys) = (p.all, p.off, p.this, p.keys);
+    let (entry, want) = (p.entry, p.want);
     let mut el = crate::rx::row().flex_wrap().gap_1p5().role(Role::Grid).focusable().node_ref(p.grid_ref)
         // The grid is a Tab stop itself only with no tag that takes focus.
         .tab_stop(move |cx| { let c = crate::rx::outer(cx); c[all].iter().all(|k| off(c, k)) })
+        // A containing grid can enter this collection by its arrow keys.
+        .on(crate::rx::Focus, move |cx, on| {
+            if *on {
+                crate::rx::enter(cx, this, move |cx| {
+                    if let Some(tag) = cx[entry].clone() { cx[want] = Some(tag); }
+                });
+            }
+        })
         .on(crate::rx::KeyDown, move |cx, event| {
             if crate::rx::enter(cx, this, move |cx| keys(cx, event)).unwrap_or(false) { event.stop_propagation(); }
         })

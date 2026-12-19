@@ -6,7 +6,7 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use super::{Spec, Group, Parts, Ids, Arg, M, choice, bool_arg, text_arg};
 
 
@@ -15,10 +15,61 @@ pub(super) const STEPPER: Spec = Spec {
     parts: stepper,
 };
 
+#[messages]
+enum WizardMessage {
+    #[text("Stepper")] Stepper,
+    #[text("Wizard")] Wizard,
+    #[text("Domain setup form")] DomainForm,
+    #[text("Project setup form")] ProjectForm,
+    #[text("Project setup")] Project,
+    #[text("Project with ordered steps")] ProjectOrdered,
+    #[text("Project with any step order")] ProjectRandom,
+    #[text("Setup")] Setup,
+    #[text("Domain")] Domain,
+    #[text("DNS")] Dns,
+    #[text("Advanced")] Advanced,
+    #[text("Review")] Review,
+    #[text("Domain panel")] DomainPanel,
+    #[text("DNS panel")] DnsPanel,
+    #[text("Advanced panel")] AdvancedPanel,
+    #[text("Review panel")] ReviewPanel,
+    #[text("Infer from the current step")] Inferred,
+    #[text("No completed steps")] None,
+    #[text("Unlisted step completed")] Unknown,
+    #[text("Domain completed")] First,
+    #[text("DNS completed")] Second,
+    #[text("Domain and DNS completed")] FirstTwo,
+    #[text("Advanced completed")] Third,
+    #[text("Domain name")] DomainName,
+    #[text("DNS record")] DnsRecord,
+    #[text("Sender email")] SenderEmail,
+    #[text("Enter a domain name.")] DomainError,
+    #[text("Enter a DNS record.")] DnsError,
+    #[text("Enter a valid email address.")] EmailError,
+    #[text("Finish")] Finish,
+    #[text("Email domain setup complete.")] DomainDone,
+    #[text("Project details")] Details,
+    #[text("Members")] Members,
+    #[text("Project name")] Name,
+    #[text("Member email")] Email,
+    #[text("Enter a name for the project.")] NameError,
+    #[text("Create project")] Create,
+    #[text("Created {0} for {1}.")] Created(String, String),
+}
+
+use WizardMessage as W;
+
 fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let current = cx.input(1usize);
     let (vertical, readonly, navigation, skip, disabled, empty) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| (cx[vertical], cx[readonly], cx[navigation], cx[skip]), move |_, (vertical, readonly, navigation, skip)| {
+    let (example, completion) = (cx.input(0u8), cx.input(0u8));
+    let (step_labels, autofocus, random) = (cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(560.0)).child(dynamic(move |cx| (cx[vertical], cx[readonly], cx[navigation], cx[skip], cx[example], cx[step_labels], cx[autofocus], cx[random], cx[completion] == 0), move |cx, (vertical, readonly, navigation, skip, example, step_labels, autofocus, random, infer)| {
+        if example > 1 { return wizard_forms(cx, example); }
+        if example == 1 {
+            let (current, completion, disabled) = (current.within(), completion.within(), disabled.within());
+            return wizard_steps(cx, current, completion, disabled, WizardExample { vertical, navigation, skip, labels: step_labels, autofocus, random, infer });
+        }
         let steps = [Step::new(M::Cart), if skip { Step::new(M::Shipping).disabled() } else { Step::new(M::Shipping) }, Step::new(M::Payment), Step::new(M::DoneStep)];
         if readonly { return ProgressList::new(move |cx| if cx[empty] { None } else { Some(cx[current]) }).steps(steps).into(); }
         let mut s = Stepper::new(current).steps(steps).disabled(move |cx| cx[disabled]);
@@ -27,8 +78,142 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     })).into();
     let step = cx.input(1.0f32);
     cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
-    let code = cx.derive(move |cx| format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()), bool_arg(vertical, Arg::Vertical), bool_arg(readonly, Arg::ReadOnly), bool_arg(navigation, Arg::Actions), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled), bool_arg(empty, Arg::Empty)] }
+    let code = cx.derive(move |cx| {
+        if cx[example] != 0 {
+            let completed = if cx[completion] != 0 || cx[example] > 1 { "\n    .completed(completed_steps)" } else { "" };
+            let free = if cx[random] || cx[example] == 5 { "\n    .allows_selecting_incomplete_steps()" } else { "" };
+            return format!("Stepper::new(current)\n    .steps(steps){completed}{free}\n    .panels(|cx, step| step_panel(cx, step))");
+        }
+        format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" })
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        (Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()),
+        bool_arg(vertical, Arg::Vertical), bool_arg(readonly, Arg::ReadOnly), bool_arg(navigation, Arg::Actions), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled), bool_arg(empty, Arg::Empty),
+        choice(example, Arg::Variant, &[W::Stepper, W::Wizard, W::DomainForm, W::ProjectForm, W::ProjectOrdered, W::ProjectRandom]),
+        choice(completion, Arg::Value, &[W::Inferred, W::None, W::Unknown, W::First, W::Second, W::FirstTwo, W::Third]),
+        bool_arg(step_labels, Arg::LabelledBy), bool_arg(autofocus, Arg::AutoFocus), bool_arg(random, Arg::AllowsEmpty),
+    ] }
+}
+
+struct WizardExample {
+    vertical: bool,
+    navigation: bool,
+    skip: bool,
+    labels: bool,
+    autofocus: bool,
+    random: bool,
+    infer: bool,
+}
+
+fn wizard_steps<'b>(cx: &mut rx::Ui<'b>, current: rx::Input<'b, usize>, completion: rx::Input<'b, u8>, disabled: rx::Input<'b, bool>, example: WizardExample) -> rx::View<'b> {
+    let WizardExample { vertical, navigation, skip, labels, autofocus, random, infer } = example;
+    let domain = cx.input(String::new());
+    let mut wizard = Stepper::new(current).label(W::Setup).disabled(move |cx| cx[disabled])
+        .panels(move |_, at| match at {
+            0 if autofocus && labels => Field::new(W::DomainName, TextInput::new(domain.within()).auto_focus()).into(),
+            0 if autofocus => TextInput::new(domain.within()).label(W::DomainName).auto_focus().into(),
+            _ => rx::label([W::DomainPanel, W::DnsPanel, W::AdvancedPanel, W::ReviewPanel][at].clone()).into(),
+        });
+    if !infer {
+        wizard = wizard.completed(move |cx| match cx[completion] {
+            2 => alloc::vec![99],
+            3 => alloc::vec![0],
+            4 => alloc::vec![1],
+            5 => alloc::vec![0, 1],
+            6 => alloc::vec![2],
+            _ => alloc::vec![],
+        });
+    }
+    if vertical { wizard = wizard.vertical(); }
+    if navigation { wizard = wizard.navigation_buttons(); }
+    if random { wizard = wizard.allows_selecting_incomplete_steps(); }
+    let mut captions = rx::column();
+    for (at, title) in [W::Domain, W::Dns, W::Advanced, W::Review].into_iter().enumerate() {
+        let step = Step::new(title.clone());
+        wizard = wizard.step(if at == 1 && skip { step.disabled() } else { step });
+        if labels {
+            let label = cx.node_ref();
+            captions = captions.child(rx::div().role(Role::Text).aria_label(title.clone()).node_ref(label).child(rx::label(title)));
+            wizard = wizard.step_labelled_by_ref(at, label);
+        }
+    }
+    let root = rx::column().gap_3().child(wizard);
+    if labels { root.child(captions).into() } else { root.into() }
+}
+
+fn email_address(value: &str) -> bool {
+    let Some((name, host)) = value.split_once('@') else { return false };
+    let Some((host, suffix)) = host.rsplit_once('.') else { return false };
+    !name.is_empty() && !host.is_empty() && !suffix.is_empty() && !value.chars().any(|ch| ch.is_whitespace()) && !host.contains('@') && !suffix.contains('@')
+}
+
+fn wizard_forms<'b>(cx: &mut rx::Ui<'b>, example: u8) -> rx::View<'b> {
+    let current = cx.input(0usize);
+    let (first, second, third) = (cx.input(String::new()), cx.input(String::new()), cx.input(String::new()));
+    let finished = cx.input(false);
+    let domain = example == 2;
+    let validated = example <= 3;
+    let random = example == 5;
+    let names = if domain { [W::Domain, W::Dns, W::Advanced] } else { [W::Details, W::Members, W::Review] };
+    let mut wizard = Stepper::new(current).steps(names.clone().map(Step::new)).label(if domain { W::Setup } else { W::Project });
+    if validated {
+        // Form submission, rather than step activation, is what advances
+        // these examples. Completed steps stay revisitable.
+        wizard = wizard.completed(move |cx| if cx[finished] { (0..3).collect() } else { (0..cx[current]).collect() });
+    } else {
+        wizard = wizard.completed(move |cx| {
+            let first_ok = !cx[first].trim().is_empty();
+            let mut completed = Vec::new();
+            if first_ok { completed.push(0); }
+            if email_address(&cx[second]) && (first_ok || random) { completed.push(1); }
+            completed
+        }).navigation_buttons();
+        if random { wizard = wizard.allows_selecting_incomplete_steps(); }
+    }
+    let wizard = wizard.panels(move |_, at| {
+        let (current, first, second, third, finished) = (current.within(), first.within(), second.within(), third.within(), finished.within());
+        let (field_name, value, error, email) = match (domain, at) {
+            (true, 0) => (W::DomainName, first, W::DomainError, false),
+            (true, 1) => (W::DnsRecord, second, W::DnsError, false),
+            (true, _) => (W::SenderEmail, third, W::EmailError, true),
+            (false, 0) => (W::Name, first, W::NameError, false),
+            (false, _) => (W::Email, second, W::EmailError, true),
+        };
+        let mut content = rx::column().gap_3();
+        if domain || at < 2 {
+            let field = Field::new(field_name, TextInput::new(value)).required();
+            let field = if validated {
+                field.error(move |cx| {
+                    let valid = if email { email_address(&cx[value]) } else { !cx[value].trim().is_empty() };
+                    (!valid).then(|| error.clone())
+                })
+            } else { field };
+            content = content.child(field);
+        } else {
+            content = content.child(rx::label(W::ReviewPanel));
+        }
+        let final_step = at == 2;
+        if validated {
+            let nav = rx::row().gap_2()
+                .child(Button::new(craft_ui::strings::KitMessage::Previous).disabled(move |_| at == 0).on_click(move |cx| cx[current] = at.saturating_sub(1)))
+                .child(Button::new(if !final_step { KitMessage::Next.into() } else if domain { Text::from(W::Finish) } else { W::Create.into() }).submit());
+            let form = Form::new().child(content).child(nav).on_submit(move |cx| {
+                if final_step { cx[finished] = true; } else { cx[current] = at + 1; }
+            });
+            rx::div().role(Role::Form).aria_label(names[at].clone()).child(form).into()
+        } else {
+            if final_step {
+                content = content.child(Button::new(W::Create).disabled(move |cx| cx[first].trim().is_empty() || !email_address(&cx[second]))
+                    .on_click(move |cx| cx[finished] = true));
+            }
+            content.into()
+        }
+    });
+    rx::column().gap_3().child(wizard).child(rx::show(move |cx| cx[finished]).then_element(move |_| {
+        rx::div().id(Ids::Value).role(Role::Status).live().child(rx::text(move |cx| {
+            if domain { W::DomainDone } else { W::Created(cx[first].clone(), cx[second].clone()) }
+        }))
+    })).into()
 }
 
 pub(super) const BREADCRUMB: Spec = Spec {
@@ -168,7 +353,7 @@ pub(super) const TREE: Spec = Spec {
 const FOLDERS: [&str; 3] = ["src", "ui", "remote"];
 
 fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    use craft_ui::rx::collection::{Escape, Picked};
+    use craft_ui::rx::collection::{Behavior, Escape, Picked};
     use alloc::string::ToString;
     let (many, rtl, long, keep, wrap) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (moves, lazy) = (cx.input(false), cx.input(false));
@@ -179,10 +364,12 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     // that are links (a navigation tree).
     let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release], cx[demo]));
+    let replace = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release], cx[demo], cx[replace]));
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
-        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo))| {
-            if demo > 0 { return tree_state_demo(cx, demo); }
+        .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace))| {
+            if matches!(demo, 6 | 7) { return tree_loading_demo(cx, demo == 7); }
+            if demo > 0 { return tree_state_demo(cx, demo, off); }
             let selected = cx.input(None::<String>);
             // In a navigation tree, the file shown: view.rs to start.
             let opened = cx.input(links.then(|| String::from("view.rs")));
@@ -225,6 +412,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if wrap { tree = tree.wrap(); }
             if long { tree = tree.virtualized(28.0); }
             if boxes { tree = tree.checkboxes(); }
+            if replace { tree = tree.behavior(Behavior::Replace); }
             if on_release { tree = tree.select_on_press_up(); }
             if links { tree = tree.navigation(move |cx| cx[opened].clone()); }
             if controls > 0 {
@@ -284,6 +472,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             2 => return String::from("Tree::new(selected, |_| Vec::new())\n    .empty_view(|_| column().child(docs_link).child(examples_link).into())"),
             4 => return String::from("Tree::new(selected, |cx| folders(cx))\n    .on_expand(|cx, folder| add_children(cx, folder))"),
             5 => return String::from("Tree::new(focused, |_| files())\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection)"),
+            6 | 7 => return String::from("Tree::new(focused, |_| files())\n    .loading_rows(|cx, parent| page_loading_label(cx, parent))\n    .empty(\"No files\")"),
             _ => {}
         }
         let mut code = String::from(if cx[long] {
@@ -300,6 +489,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[off] { code += "\n.disabled()"; }
         if cx[described] { code += "\n// TreeItem::new(\"src\", \"src\").name(\"Source code\").detail(\"2 items\")"; }
         if cx[boxes] { code += "\n.checkboxes()"; }
+        if cx[replace] { code += "\n.behavior(Behavior::Replace)"; }
         if cx[on_release] { code += "\n.select_on_press_up()"; }
         if cx[links] { code += "\n.navigation(|cx| cx[opened].clone()) // files are TreeItem::link()"; }
         if cx[controls] > 0 {
@@ -311,7 +501,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     Parts { canvas, code, controls: alloc::vec![
-        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled]),
+        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty]),
         bool_arg(moves, Arg::MoveInto),
         bool_arg(lazy, Arg::Lazy),
         bool_arg(many, Arg::PickMany),
@@ -322,13 +512,41 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(off, Arg::Disabled),
         bool_arg(described, Arg::Description),
         bool_arg(boxes, Arg::Checkboxes),
+        bool_arg(replace, Arg::Replace),
         bool_arg(links, Arg::Links),
         bool_arg(on_release, Arg::OnRelease),
         choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
     ] }
 }
 
-fn tree_state_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
+fn tree_loading_demo<'b>(cx: &mut rx::Ui<'b>, empty: bool) -> rx::View<'b> {
+    let focused = cx.input((!empty).then_some("Library"));
+    let loading = cx.input(true);
+    let tree = Tree::new(focused, move |_| {
+        let item = |name: &'static str| TreeItem::new(name, Text::untranslated(name));
+        if empty { return alloc::vec![]; }
+        alloc::vec![
+            item("Library").child(item("Examples").child(item("Snippet"))).child(item("Guide")),
+            item("License"),
+            item("Notices"),
+        ]
+    }).label(M::Files).id(Ids::Subject).empty(M::TreeNoFiles)
+      .loading_rows(move |cx, parent| {
+          if !cx[loading] { return None; }
+          match parent {
+              None => Some(M::TreeRootLoading.into()),
+              Some(&"Examples") => Some(M::TreeBranchLoading.into()),
+              _ => None,
+          }
+      });
+    rx::column().gap_2().items_start().w_full()
+        .child(Button::new(M::TreeBefore).outline())
+        .child(rx::div().w_full().child(tree))
+        .child(Button::new(M::TreeFinishLoading).outline().on_click(move |cx| cx[loading] = false))
+        .into()
+}
+
+fn tree_state_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8, disabled: rx::Input<'b, bool>) -> rx::View<'b> {
     use craft_ui::rx::collection::DisabledBehavior;
     let focused = cx.input(None::<&'static str>);
     let files = cx.input(false);
@@ -345,7 +563,7 @@ fn tree_state_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
         }
         if demo == 5 { return alloc::vec![item("Manual"), item("License").disabled(true)]; }
         if cx[files] { alloc::vec![item("Manual"), item("License")] } else { alloc::vec![] }
-    }).label(M::Files).id(Ids::Subject);
+    }).label(M::Files).id(Ids::Subject).disabled_when(move |cx| cx[disabled]);
     tree = if demo == 4 { tree.row_controls(|_, _| rx::View::empty()) } else { tree.checkboxes() };
     if demo == 2 {
         use craft_ui::url::Url;

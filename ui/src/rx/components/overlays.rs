@@ -257,6 +257,17 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 }
                 use crate::components::Edge;
                 let mut panel = div().role(role).gap_4().p_6().look(surface);
+                if let Some((edge, _)) = sheet {
+                    panel = panel.bind(move |handlers, cx| {
+                        let ready = Rc::new(core::cell::Cell::new(false));
+                        let change = ready.clone();
+                        cx.effect(move |cx| shown.progress(cx) == 1.0 && !shown.leaving(cx), move |_, shown| change.set(shown));
+                        let dismiss = cx.handler(move |cx, _: &()| close(cx.nested(), CloseReason::Swipe));
+                        handlers.sheet_swipe = Some(Box::new(crate::events::SheetSwipe { edge, ready,
+                            dismiss: Box::new(move || crate::rx::element::call(dismiss, &())),
+                        }));
+                    });
+                }
                 if let Some(submit) = submit { panel = panel.on(crate::rx::Submit, move |cx, _| { crate::rx::enter(cx, this, move |cx| submit(cx)); }); }
                 panel = match sheet {
                     None => panel.w(crate::style::px(width)).max_w(crate::style::relative(0.92)).max_h(crate::style::relative(0.9)),
@@ -604,6 +615,8 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
 
 /// A panel that slides in from an edge of the window, after the kit's
 /// `Sheet`: a [`Dialog`] seated on an edge, its body taking the height.
+/// A touch swipe towards that edge requests closure once the sheet is
+/// shown. If content takes the gesture as a scroll, the sheet stays open.
 pub struct Sheet<'b>(Dialog<'b>);
 
 /// Styles the sheet's panel (its dialog's card).

@@ -857,6 +857,64 @@ mod hover_card {
 mod sheet {
     use super::*;
 
+    #[test]
+    fn an_outward_swipe_dismisses_a_sheet_and_restores_its_trigger() {
+        play(Story::Sheet, vec![
+            s("click:@Show cart", "Open the sheet with its trigger").check(C::aria("dialog \"Your cart\"")),
+            s("touch-drag:@Your cart:30,0", "A short outward swipe keeps the sheet open")
+                .check(C::aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 0")),
+            s("touch-drag:@Your cart:220,0", "A long outward swipe closes the sheet and reports it once")
+                .check(C::no_aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 1")).check(C::focused("@Show cart")),
+        ]);
+    }
+
+    #[test]
+    fn a_controlled_sheet_without_a_trigger_reports_a_swipe_before_the_app_closes_it() {
+        play(Story::Sheet, vec![
+            s("click:Controlled without trigger", "Mount a standalone sheet already open")
+                .check(C::aria("dialog \"Your cart\"")),
+            s("touch-drag:@Your cart:220,0", "The swipe sends a close request to the app")
+                .check(C::aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 1")),
+            s("click:@Apply requested close", "The app closes the sheet")
+                .check(C::no_aria("dialog \"Your cart\"")).check(C::hides("@Show cart")).check(C::text("#Ids::Value", "Sheet close requests: 1")),
+        ]);
+    }
+
+    #[test]
+    fn an_uncontrolled_sheet_without_a_trigger_dismisses_by_swipe() {
+        play(Story::Sheet, vec![
+            s("click:Uncontrolled without trigger", "Mount a standalone sheet that starts open").check(C::aria("dialog \"Your cart\"")),
+            s("touch-drag:@Your cart:220,0", "The sheet updates its own state and reports the dismissal")
+                .check(C::no_aria("dialog \"Your cart\"")).check(C::hides("@Show cart")).check(C::text("#Ids::Value", "Sheet close requests: 1")),
+        ]);
+    }
+
+    #[test]
+    fn a_swipe_requests_a_controlled_sheet_close_without_invoking_its_trigger() {
+        play(Story::Sheet, vec![
+            s("click:Controlled with trigger", "Mount the controlled sheet alongside its separate trigger")
+                .check(C::aria("dialog \"Your cart\"")),
+            s("touch-drag:@Your cart:220,0", "Only the sheet receives the close request")
+                .check(C::aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 1"))
+                .check(C::text("#Ids::Count", "Trigger changes: 0")),
+            s("click:@Apply requested close", "Apply the controlled dismissal and expose the trigger again")
+                .check(C::no_aria("dialog \"Your cart\"")).check(C::aria("button \"Show cart\""))
+                .check(C::text("#Ids::Count", "Trigger changes: 0")),
+        ]);
+    }
+
+    #[test]
+    fn a_sheet_does_not_dismiss_before_its_entrance_lands() {
+        play(Story::Sheet, vec![
+            s("click:@Show cart", "Start opening the sheet").settle_ms(0.0),
+            s("wait:120", "Wait until the edge is on screen but still moving").settle_ms(0.0),
+            s("touch-drag:@Your cart:220,0", "A swipe beginning during the entrance is ignored")
+                .check(C::aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 0")),
+            s("touch-drag:@Your cart:220,0", "The same swipe dismisses the fully open sheet")
+                .check(C::no_aria("dialog \"Your cart\"")).check(C::text("#Ids::Value", "Sheet close requests: 1")),
+        ]);
+    }
+
     /// Open and close
     #[test]
     fn open_and_close() {

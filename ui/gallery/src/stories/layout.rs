@@ -193,13 +193,43 @@ pub(super) const TOOLBAR: Spec = Spec {
     parts: toolbar,
 };
 
+#[messages]
+enum ToolbarExample {
+    #[text("Formatting")] Formatting,
+    #[text("Keyboard entry with kit buttons")] KeyboardKit,
+    #[text("Keyboard entry with native buttons")] KeyboardNative,
+    #[text("Scrolling tools")] Scroll,
+    #[text("Mixed tools")] Mixed,
+    #[text("Tools")] Tools,
+    #[text("Before tools")] Before,
+    #[text("After tools")] After,
+    #[text("First tool")] First,
+    #[text("Second tool")] Second,
+    #[text("Last tool")] Last,
+    #[text("Start in view")] StartInView,
+    #[text("End revealed")] EndRevealed,
+    #[text("Input before toolbar")] InputBefore,
+    #[text("B")] Bold,
+    #[text("U")] Underline,
+    #[text("I")] Italic,
+    #[text("Night mode")] NightMode,
+    #[text("Help")] Help,
+}
+
 fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (bold, italic) = (cx.input(false), cx.input(false));
     let undone = cx.input(false);
+    let example = cx.input(0u8);
     let (vertical, rtl, disabled) = (cx.input(false), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[vertical], cx[rtl], cx[disabled]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[vertical], cx[rtl], cx[disabled], cx[example]);
     let canvas = rx::column().gap_3().items_start()
-        .child(dynamic(args, move |_, (vertical, rtl, disabled)| {
+        .child(dynamic(args, move |cx, (vertical, rtl, disabled, example)| {
+            match example {
+                1 | 2 => return toolbar_keyboard(cx, example == 2),
+                3 => return toolbar_scrolling(cx),
+                4 => return toolbar_mixed(cx),
+                _ => {}
+            }
             let mut bar = Toolbar::new().id(Ids::Subject)
                 .child(ToolbarGroup::new(M::TextStyle)
                     .child(Toggle::new(bold).icon(IconName::Bold).label(M::Bold))
@@ -208,17 +238,67 @@ fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .child(Button::new(M::UndoTool).icon(IconName::Undo).ghost().on_click(move |cx| cx[undone] = true));
             if disabled { bar = bar.child(Button::new(M::RedoStr).icon(IconName::Redo).ghost().disabled(|_| true)); }
             if vertical { bar = bar.vertical(); }
-            super::directed(rtl, bar.into())
+            rx::column().gap_3().items_start().child(super::directed(rtl, bar.into()))
+                .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[undone] { M::UndidIt } else { M::Waiting }))).into()
         }))
-        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[undone] { M::UndidIt } else { M::Waiting })))
         .into();
     let code = cx.derive(move |cx| {
-        let (vertical, rtl, disabled) = args(cx);
+        let (vertical, rtl, disabled, example) = args(cx);
+        if example > 0 {
+            let ends = if example >= 3 { ".no_wrap()" } else { "" };
+            return format!("Toolbar::new().roving_tab_stop(){ends}\n    .child(first)\n    .child(second)");
+        }
         super::directed_code(rtl, format!("Toolbar::new(){}\n    .child(ToolbarGroup::new(\"Text style\")\n        .child(Toggle::new(bold).icon(IconName::Bold))\n        .child(Toggle::new(italic).icon(IconName::Italic)))\n    .child(Separator::{}())\n    .child(Button::new(\"Undo\").icon(IconName::Undo)){}",
             if vertical { ".vertical()" } else { "" }, if vertical { "horizontal" } else { "vertical" },
             if disabled { "\n    .child(Button::new(\"Redo\").icon(IconName::Redo).disabled(|_| true))" } else { "" }))
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled)] }
+    use ToolbarExample as E;
+    let variants = TabBar::new(example).pill().wrap().id(Arg::Variant)
+        .tab(0, E::Formatting).tab(1, E::KeyboardKit).tab(2, E::KeyboardNative).tab(3, E::Scroll).tab(4, E::Mixed);
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), (Arg::Variant, variants.into())] }
+}
+
+fn toolbar_keyboard<'b>(cx: &mut rx::Ui<'b>, native: bool) -> rx::View<'b> {
+    use ToolbarExample as E;
+    let first = cx.node_ref();
+    let choose_first = move |cx: &mut rx::Ui<'b>| if let Some(first) = cx[first] { first.focus(); };
+    let mut tools = Toolbar::new().id(Ids::Subject).label(E::Tools).roving_tab_stop();
+    if native {
+        tools = tools.child(rx::button().node_ref(first).on(rx::Click, move |cx, _| choose_first(cx)).child(rx::label(E::First)))
+            .child(rx::button().child(rx::label(E::Second)));
+    } else {
+        tools = tools.child(Button::new(E::First).node_ref(first).on_click(choose_first))
+            .child(Button::new(E::Second));
+    }
+    rx::column().gap_3().items_start().child(Button::new(E::Before)).child(tools).child(Button::new(E::After)).into()
+}
+
+fn toolbar_scrolling<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use ToolbarExample as E;
+    let offset = cx.input((0.0, 0.0));
+    let tools = Toolbar::new().id(Ids::Subject).label(E::Tools).roving_tab_stop().no_wrap()
+        .child(Button::new(E::First).w(px(100.0)).flex_none())
+        .child(rx::div().w(px(220.0)).flex_none())
+        .child(Button::new(E::Last).w(px(100.0)).flex_none());
+    rx::column().gap_3().items_start()
+        .child(Button::new(E::Before))
+        .child(rx::row().id(Ids::Scroller).w(px(170.0)).scroll_x().scroll_offset(offset)
+            .child(tools.w(px(436.0)).flex_none()))
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| if cx[offset].0 > 8.0 { E::EndRevealed } else { E::StartInView })))
+        .into()
+}
+
+fn toolbar_mixed<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    use ToolbarExample as E;
+    let input = cx.input(String::new());
+    let (bold, underline, italic, night) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let tools = Toolbar::new().id(Ids::Subject).label(E::Tools).roving_tab_stop().no_wrap()
+        .child(Toggle::new(bold).label(E::Bold).icon(IconName::Bold))
+        .child(Toggle::new(underline).label(E::Underline).icon(IconName::Underline))
+        .child(Toggle::new(italic).label(E::Italic).icon(IconName::Italic))
+        .child(Checkbox::new(night).label(E::NightMode))
+        .child(Link::new(E::Help).href(craft_ui::url::Url::from_static("https://example.com/toolbar-help")));
+    rx::column().gap_3().items_start().child(TextInput::new(input).label(E::InputBefore)).child(tools).into()
 }
 
 pub(super) const RESIZABLE: Spec = Spec {

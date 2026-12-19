@@ -43,7 +43,7 @@ rac/Tree.test.tsx::Tree > should support dynamic trees	n/a	React dynamic collect
 rac/Tree.test.tsx::Tree > should support items with falsy keys	n/a	React dynamic collections and falsy keys
 rac/Tree.test.tsx::Tree > should render checkboxes for selection using %s	ported	gallery/tests/cases/navigation.rs::checkboxes_select_rows
 rac/Tree.test.tsx::Tree > should allow unslotted checkboxes in item content	n/a	unslotted checkbox in item content
-rac/Tree.test.tsx::Tree > should not render checkboxes for selection with selectionBehavior=replace	gap	missing: replace-behavior multiple selection in a tree without checkboxes
+rac/Tree.test.tsx::Tree > should not render checkboxes for selection with selectionBehavior=replace	ported	gallery/tests/cases/navigation.rs::replace_selection_uses_tree_rows_without_checkboxes
 rac/Tree.test.tsx::Tree > should support virtualizer	ported	gallery/tests/cases/navigation.rs::a_long_tree_builds_the_rows_in_view
 rac/Tree.test.tsx::Tree > general interactions > should support hover on rows	n/a	hover and press render-state data attributes
 rac/Tree.test.tsx::Tree > general interactions > should show hover state on draggable rows even when not selectable/actionable	n/a	hover and press render-state data attributes
@@ -72,12 +72,12 @@ rac/Tree.test.tsx::Tree > expanding and collapsing > should apply the proper att
 rac/Tree.test.tsx::Tree > empty state > should tab through interactive empty state (shift=%s)	ported	gallery/tests/cases/navigation.rs::tab_visits_an_empty_trees_links_in_both_directions
 rac/Tree.test.tsx::Tree > empty state > should navigate to rows that arrive while the empty tree is focused	ported	gallery/tests/cases/navigation.rs::an_empty_tree_keeps_focus_when_its_rows_arrive
 rac/Tree.test.tsx::Tree > empty state > should allow the user to tab to the empty tree	ported	gallery/tests/cases/navigation.rs::an_empty_tree_is_one_keyboard_stop
-rac/Tree.test.tsx::Tree > load more > should render the load more element with the expected attributes	gap	missing: a load-more row exposed to assistive technology
-rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using ArrowDown/ArrowUp	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
-rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using End	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
-rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using PageDown	gap	missing: a load-more row is skipped by Up/Down, End and PageDown
-rac/Tree.test.tsx::Tree > load more > should not render no results state and the loader at the same time	gap	missing: a loading row and an empty state are never shown together
-rac/Tree.test.tsx::Tree > loading sentinels > should render the loading elements when loading	gap	missing: a loading row exposed to assistive technology while more rows load
+rac/Tree.test.tsx::Tree > load more > should render the load more element with the expected attributes	ported	gallery/tests/cases/navigation.rs::load_more_rows_expose_their_level_and_progress
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using ArrowDown/ArrowUp	ported	gallery/tests/cases/navigation.rs::up_and_down_skip_a_nested_loading_row
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using End	ported	gallery/tests/cases/navigation.rs::end_skips_the_root_loading_row
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using PageDown	ported	gallery/tests/cases/navigation.rs::page_down_skips_the_root_loading_row
+rac/Tree.test.tsx::Tree > load more > should not render no results state and the loader at the same time	ported	gallery/tests/cases/navigation.rs::initial_loading_and_empty_states_do_not_overlap
+rac/Tree.test.tsx::Tree > loading sentinels > should render the loading elements when loading	ported	gallery/tests/cases/navigation.rs::loading_rows_follow_expanded_branches
 rac/Tree.test.tsx::Tree > loading sentinels > should render the sentinel but not the loading indicator when not loading	n/a	intersection observer and virtualizer sentinel
 rac/Tree.test.tsx::Tree > loading sentinels > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel
 rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer and virtualizer sentinel

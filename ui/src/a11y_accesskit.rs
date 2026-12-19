@@ -101,7 +101,9 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
             node.set_active_descendant(NodeId(id));
         }
         if let Some(id) = n.controls { node.set_controls(alloc::vec![NodeId(id)]); }
-        if let Some(id) = n.labelled_by { node.set_labelled_by(alloc::vec![NodeId(id)]); }
+        if let Some(id) = n.labelled_by {
+            node.set_labelled_by(core::iter::once(id).chain(n.also_labelled_by).map(NodeId).collect::<Vec<_>>());
+        }
         if let Some(a) = n.autocomplete {
             use crate::a11y::Autocomplete;
             node.set_auto_complete(match a {

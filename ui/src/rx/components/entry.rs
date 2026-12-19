@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 use super::{Control, Disable};
 use super::*;
+use crate::rx::Input;
 
 /// Stars, 0 to [`max`](Self::max), bound to a cell, after the kit's
 /// `Rating`: pointing previews a value, a click sets it (clicking the
@@ -116,19 +117,24 @@ impl Step {
 /// kit's `Stepper`: steps before it are done (a check), it is marked, the
 /// rest are to come. Each step is a button that moves to it; the arrow
 /// keys move between them, as in a [`Toolbar`]. Runs across, or down with
-/// [`vertical`](Self::vertical).
+/// [`vertical`](Self::vertical). With [`panels`](Self::panels), it is a
+/// wizard with tabs and a panel for the current step.
 pub struct Stepper<'b> {
     steps: Vec<Step>,
     value: super::Binding<'b, usize>,
     vertical: bool,
     completed: Option<Rule<'b, Vec<usize>>>,
-    limit_navigation: bool,
+    limit_navigation: Option<bool>,
     navigation_buttons: bool,
+    panels: Option<StepperPanel<'b>>,
+    step_labels: Vec<(usize, Input<'b, Option<crate::view::ElementRef>>)>,
     label: Option<crate::rx::Text>,
     disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
+
+type StepperPanel<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, usize) -> View<'c> + 'b>;
 
 impl Styled for Stepper<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -137,7 +143,7 @@ impl Styled for Stepper<'_> {
 impl<'b> Stepper<'b> {
     /// A stepper on the step at `current` (from 0).
     pub fn new(current: impl super::IntoBinding<'b, usize>) -> Self {
-        Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, completed: None, limit_navigation: false, navigation_buttons: false, label: None, disabled: None, id: None, style: StyleRefinement::default() }
+        Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, completed: None, limit_navigation: None, navigation_buttons: false, panels: None, step_labels: Vec::new(), label: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a step at the end.
     pub fn step(mut self, step: Step) -> Self { self.steps.push(step); self }
@@ -146,8 +152,25 @@ impl<'b> Stepper<'b> {
     /// Completed steps explicitly, for workflows where progress is not
     /// simply inferred from the current step.
     pub fn completed(mut self, f: impl Fn(&Ctx<'b>) -> Vec<usize> + 'b) -> Self { self.completed = Some(Box::new(f)); self }
-    /// Only allow navigation as far as the first unfinished enabled step.
-    pub fn limit_navigation(mut self) -> Self { self.limit_navigation = true; self }
+    /// Only allow navigation through the first enabled step after the
+    /// last completed step, as well as the current step.
+    pub fn limit_navigation(mut self) -> Self { self.limit_navigation = Some(true); self }
+    /// Allow visiting unfinished wizard steps in any order. Completion
+    /// follows [`completed`](Self::completed) if supplied.
+    pub fn allows_selecting_incomplete_steps(mut self) -> Self { self.limit_navigation = Some(false); self }
+    /// Build the content for the current step, from zero. Only that step's
+    /// panel is mounted. The steps become a tab list, and partial progress
+    /// limits navigation unless [`allows_selecting_incomplete_steps`](Self::allows_selecting_incomplete_steps) is used.
+    pub fn panels(mut self, build: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, usize) -> View<'c> + 'b) -> Self {
+        self.panels = Some(Box::new(build));
+        self
+    }
+    /// Name a step from an exposed element, after the wizard's completion announcement.
+    pub fn step_labelled_by_ref(mut self, step: usize, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
+        self.step_labels.retain(|(index, _)| *index != step);
+        self.step_labels.push((step, target));
+        self
+    }
     /// Show Previous and Next controls, skipping disabled steps.
     pub fn navigation_buttons(mut self) -> Self { self.navigation_buttons = true; self }
     /// Name the step navigation for assistive technology.
@@ -158,20 +181,27 @@ impl<'b> Stepper<'b> {
 
 impl<'b> From<Stepper<'b>> for View<'b> {
     fn from(s: Stepper<'b>) -> View<'b> {
-        let Stepper { steps, value, vertical, completed, limit_navigation, navigation_buttons, label, disabled, id, style } = s;
+        let Stepper { steps, value, vertical, completed, limit_navigation, navigation_buttons, panels, step_labels, label, disabled, id, style } = s;
         crate::rx::view(move |cx| {
             use crate::looks::{StepPhase, StepperOptions, StepperPart};
+            use crate::strings::KitMessage;
             let value = cx.place(value);
-            let get = move |cx: &Ctx<'b>| cx[value].clone();
+            let get = move |cx: &Ctx<'b>| cx[value];
             let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
-            
+
+            let wizard = panels.is_some();
+            let limit_navigation = limit_navigation.unwrap_or(wizard);
             let current = cx.derive(get);
             let disabled = cx.disabled_flag(disabled);
             let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
             let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
             let count = steps.len();
             let usable: &'b [bool] = cx.alloc(steps.iter().map(|s| !s.disabled).collect::<Vec<_>>());
-            let completed = cx.derive(move |cx| match &completed { Some(f) => f(cx), None => (0..cx[current]).collect() });
+            let completed = cx.derive(move |cx| match &completed {
+                Some(f) => f(cx),
+                None if limit_navigation || !wizard => (0..cx[current].min(count)).collect(),
+                None => Vec::new(),
+            });
             let frontier = cx.derive(move |cx| {
                 let after = cx[completed].iter().copied().filter(|&i| i < count).max().map_or(0, |i| i + 1);
                 (after..count).find(|&i| usable[i]).unwrap_or(count.saturating_sub(1))
@@ -181,14 +211,31 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                 if forward { (at.saturating_add(1)..count).find(|&i| available(cx, i)) } else { (0..at.min(count)).rev().find(|&i| available(cx, i)) }
             };
             let next = move |cx: &Ctx<'b>, forward: bool| next_from(cx, cx[current], forward);
-            let mut refs = Vec::new();
-            for _ in 0..count { refs.push(cx.node_ref()); }
+            let refs: Vec<_> = (0..count).map(|_| cx.node_ref()).collect();
             let refs: &'b [_] = cx.alloc(refs);
+            let tab_stop = cx.derive(move |cx| {
+                let current = cx[current];
+                if available(cx, current) { Some(current) } else { (0..count).find(|&at| available(cx, at)) }
+            });
+            let mut panel_views = Vec::new();
+            let mut panel_refs = alloc::vec![None; count];
+            if let Some(panels) = panels {
+                let panels = cx.alloc(panels);
+                for (at, panel_ref) in panel_refs.iter_mut().enumerate() {
+                    let target = cx.node_ref();
+                    *panel_ref = Some(target);
+                    panel_views.push(crate::rx::show(move |cx| cx[current] == at).then_element(move |crate::rx::Row { cx, .. }| {
+                        let content = panels(cx, at);
+                        div().role(Role::TabPanel).node_ref(target.within()).named_by_controller().child(content)
+                    }));
+                }
+            }
             // The toolbar's look down; across, one line that never wraps (a
             // line between steps would dangle at a line's end), the lines
             // level with the markers' middles.
             let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
-            let mut bar = roving(cx, row.role(Role::Toolbar).aria_label(label.unwrap_or_else(|| crate::strings::KitMessage::Steps.into())), vertical, disabled);
+            let row = row.role(if wizard { Role::TabList } else { Role::Toolbar }).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
+            let mut bar = super::bars::roving_with_wrap(cx, row, vertical, disabled, !wizard && !limit_navigation);
             for (at, step) in steps.into_iter().enumerate() {
                 let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at == now { StepPhase::Current } else if cx[completed].contains(&at) { StepPhase::Done } else { StepPhase::Next } };
                 let off = step.disabled;
@@ -204,11 +251,29 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                     } else { View::empty() });
                 let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(step.title.element()));
                 if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(d.element())); }
-                let mut button = crate::rx::row().role(Role::Button).focusable().look(&look(StepperPart::Step, StepPhase::Next))
+                let mut button = crate::rx::row().role(if wizard { Role::Tab } else { Role::Button }).focusable().look(&look(StepperPart::Step, StepPhase::Next))
                     .node_ref(refs[at]).aria_label(step.title.clone())
                     .aria_current(crate::a11y::CurrentKind::Step, move |cx| cx[current] == at)
                     .state(State::Selected, move |cx| phase(cx) == StepPhase::Current)
                     .child(marker).child(text);
+                let labelled_by = step_labels.iter().find(|(index, _)| *index == at).map(|(_, source)| *source);
+                if wizard {
+                    button = button.tab_stop(move |cx| !disabled.holds(cx) && cx[tab_stop] == Some(at));
+                    let title = step.title.clone();
+                    button = button.aria_label_with(move |cx| {
+                        let prefix = match phase(cx) {
+                            StepPhase::Current => None,
+                            StepPhase::Done => Some(KitMessage::StepCompleted.into()),
+                            StepPhase::Next => Some(KitMessage::StepIncomplete.into()),
+                        };
+                        let has_source = labelled_by.and_then(|source| cx[source]).is_some();
+                        crate::rx::text_input::joined(prefix.as_ref(), (!has_source).then_some(&title))
+                    });
+                    if let Some(target) = panel_refs[at] { button = button.aria_controls(target); }
+                }
+                if let Some(source) = labelled_by {
+                    button = if wizard { button.aria_labelled_by_ref_with_own(source) } else { button.aria_labelled_by_ref(source) };
+                }
                 let when_disabled: &'b StyleRefinement = cx.alloc(look(StepperPart::Step, StepPhase::Next).disabled);
                 if off {
                     button = button.state(State::Disabled, |_| true).style_with(move |_, s| { let mut s = s.opacity(0.5); s.refine(when_disabled); s });
@@ -235,17 +300,29 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             // rather than spill over its neighbors.
             let mut root = div();
             root = if vertical { root.child(bar) } else { root.scroll_x().child(bar) };
+            for panel in panel_views { root = root.child(panel); }
             if navigation_buttons {
-                let nav = |forward| Button::new(if forward { crate::strings::KitMessage::Next } else { crate::strings::KitMessage::Previous })
-                    .disabled(move |cx| disabled.holds(cx) || next(cx, forward).is_none())
-                    .on_click(move |cx| {
-                        if let Some(at) = next(cx, forward) {
+                let mut nav = |forward| {
+                    let control = cx.node_ref();
+                    Button::new(if forward { KitMessage::Next } else { KitMessage::Previous }).node_ref(control)
+                        .disabled(move |cx| disabled.holds(cx) || next(cx, forward).is_none())
+                        .on_click(move |cx| {
+                            if disabled.holds(cx) { return; }
+                            let Some(at) = next(cx, forward) else { return };
+                            let focused = cx[control].filter(|el| el.is_focused());
                             set(cx, at);
-                            // The new button may become disabled at an end.
-                            // Give focus to the step only in that case.
-                            if next_from(cx, at, forward).is_none() && let Some(el) = cx[refs[at]] { el.focus(); }
-                        }
-                    });
+                            if let Some(focused) = focused {
+                                cx.on_settled(move |cx| {
+                                    if cx[current] == at && next(cx, forward).is_none()
+                                        && crate::graph::with(|graph| graph.focus.focused.is_none_or(|el| el == focused.0)).unwrap_or(false)
+                                        && let Some(el) = cx[refs[at]]
+                                    {
+                                        el.focus();
+                                    }
+                                });
+                            }
+                        })
+                };
                 root = root.child(crate::rx::row().justify_between().child(nav(false)).child(nav(true)));
             }
             root.take_app_style(&style);

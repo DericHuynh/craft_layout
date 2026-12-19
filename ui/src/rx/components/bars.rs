@@ -15,6 +15,8 @@ use super::*;
 pub struct Toolbar<'b> {
     children: Vec<View<'b>>,
     vertical: bool,
+    single_tab_stop: bool,
+    focus_wrap: bool,
     disabled: Option<super::Prop<'b, bool>>,
     label: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
@@ -27,11 +29,17 @@ impl Styled for Toolbar<'_> {
 
 impl<'b> Toolbar<'b> {
     /// An empty horizontal toolbar.
-    pub fn new() -> Self { Toolbar { children: Vec::new(), vertical: false, disabled: None, label: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Toolbar { children: Vec::new(), vertical: false, single_tab_stop: false, focus_wrap: true, disabled: None, label: None, id: None, style: StyleRefinement::default() } }
     /// Adds a control at the end.
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
     /// Controls run down, and Up and Down move between them.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
+    /// Tab enters at the last focused tool, or the first available tool.
+    /// Tab then continues outside the toolbar. Each tool can still be
+    /// focused directly using the pointer or assistive technology.
+    pub fn roving_tab_stop(mut self) -> Self { self.single_tab_stop = true; self }
+    /// Arrow focus stops at the ends.
+    pub fn no_wrap(mut self) -> Self { self.focus_wrap = false; self }
 }
 
 impl<'b> Default for Toolbar<'b> {
@@ -40,10 +48,11 @@ impl<'b> Default for Toolbar<'b> {
 
 impl<'b> From<Toolbar<'b>> for View<'b> {
     fn from(t: Toolbar<'b>) -> View<'b> {
-        let Toolbar { children, vertical, disabled, label, id, style } = t;
+        let Toolbar { children, vertical, single_tab_stop, focus_wrap, disabled, label, id, style } = t;
         crate::rx::view(move |cx| {
             let disabled = cx.disabled_flag(disabled);
-            let mut bar = roving(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled);
+            let mut bar = roving_with_wrap(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled, focus_wrap);
+            bar.semantics_part().declared.toolbar_tab_stop = single_tab_stop;
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             for child in children { bar = bar.child(child); }
             bar.take_app_style(&style);
@@ -60,6 +69,10 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
 /// disabled ones and going round past the ends; Home and End go to the
 /// first and last. Nothing, while `disabled` holds.
 pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disabled: Flag<'b>) -> Element<'b> {
+    roving_with_wrap(cx, el, vertical, disabled, true)
+}
+
+pub(crate) fn roving_with_wrap<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disabled: Flag<'b>, wrap: bool) -> Element<'b> {
     use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
     let me = cx.input(None::<crate::view::ElementRef>);
     let rtl = super::rtl_here();
@@ -72,10 +85,13 @@ pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disab
         let Some(here) = here else { return };
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
         let delegate = LinearDelegate::new(&usable).orientation(orientation).rtl(rtl).along_only();
-        let options = KeyOptions::stops(true, false, rtl);
+        let options = KeyOptions::stops(wrap, false, rtl);
         let Some((key, modifiers)) = super::stop_key(event) else { return };
         let outcome = collection::on_stop_key(key, modifiers, &delegate, Some(here), &mut Typeahead::new(), 0.0, &options);
-        let Some(next) = outcome.focus else { return };
+        let Some(next) = outcome.focus else {
+            if !wrap && outcome.handled { event.stop_propagation(); }
+            return;
+        };
         if next != here { stops[next].0.focus(); }
         event.stop_propagation();
     })

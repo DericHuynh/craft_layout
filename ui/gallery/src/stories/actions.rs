@@ -246,6 +246,75 @@ pub(super) const MENU: Spec = Spec {
     parts: menu,
 };
 
+#[craft_ui::messages]
+enum SearchMenuMsg {
+    #[text("Action menu")] Standard,
+    #[text("Autocomplete menu")] Autocomplete,
+    #[text("Search actions")] Search,
+    #[text("Search with submenus")] Submenus,
+    #[text("Search with subdialogs")] Subdialogs,
+    #[text("Search with both panel types")] Mixed,
+    #[text("Search after dialog buttons")] AfterButtons,
+    #[text("Search before dialog buttons")] BeforeButtons,
+    #[text("Outside actions")] Outside,
+    #[text("After actions")] After,
+    #[text("Search branch")] SearchBranch,
+    #[text("Search deeper")] SearchDeeper,
+    #[text("Foo")] Foo,
+    #[text("Bar")] Bar,
+    #[text("Baz")] Baz,
+    #[text("First entry")] FirstEntry,
+    #[text("More entries")] MoreEntries,
+    #[text("Last entry")] LastEntry,
+    #[text("Deep details")] DeepDetails,
+    #[text("Open search menu")] Open,
+    #[text("Search menu dialog")] Dialog,
+    #[text("First action")] First,
+    #[text("Second action")] Second,
+    #[text("Parent keys: {0}")] ParentKeys(usize),
+}
+
+fn plain_searched_menu<'b>() -> PopupMenu<'b> {
+    use SearchMenuMsg as S;
+    PopupMenu::new().searchable(S::Search).item(S::Foo, |_| {}).disabled_item(S::Bar).item(S::Baz, |_| {})
+}
+
+fn searched_menu_demo<'b>(cx: &mut rx::Ui<'b>, kind: u8) -> rx::View<'b> {
+    use SearchMenuMsg as S;
+    if kind >= 5 {
+        let opened = cx.input(false);
+        let dialog = Dialog::new(opened).title(S::Dialog).not_closable().content_element(move |_| {
+            let buttons = rx::row().gap_2().child(Button::new(S::First)).child(Button::new(S::Second));
+            let searched = plain_searched_menu().auto_focus_search();
+            if kind == 5 { rx::column().gap_3().child(buttons).child(searched) }
+            else { rx::column().gap_3().child(searched).child(buttons) }
+        });
+        return rx::column().child(Button::new(S::Open).on_click(move |cx| cx[opened] = true)).child(dialog).into();
+    }
+    let menu = match kind {
+        1 => plain_searched_menu(),
+        2 => PopupMenu::new().searchable(S::Search).item(S::Foo, |_| {})
+            .submenu(S::Bar, |menu| menu.item(S::FirstEntry, |_| {})
+                .submenu(S::MoreEntries, |menu| menu.item(S::LastEntry, |_| {})))
+            .item(S::Baz, |_| {}),
+        3 => PopupMenu::new().searchable(S::Search).item(S::Foo, |_| {})
+            .subdialog(S::Bar, S::SearchBranch, |menu| menu.item(S::FirstEntry, |_| {})
+                .subdialog(S::MoreEntries, S::SearchDeeper, |menu| menu.item(S::LastEntry, |_| {})))
+            .item(S::Baz, |_| {}),
+        _ => PopupMenu::new().searchable(S::Search).item(S::Foo, |_| {})
+            .subdialog(S::Bar, S::SearchBranch, |menu| menu.item(S::FirstEntry, |_| {})
+                .submenu(S::MoreEntries, |menu| menu.item(S::LastEntry, |_| {})
+                    .subdialog(S::DeepDetails, S::SearchDeeper, |menu| menu.item(S::Foo, |_| {}))))
+            .item(S::Baz, |_| {}),
+    };
+    let keys = cx.input(0usize);
+    rx::column().items_start().gap_3()
+        .child(Button::new(S::Outside)).child(menu).child(Button::new(S::After))
+        .child(rx::text(move |cx| S::ParentKeys(cx[keys])).id(Ids::Count))
+        .on(rx::KeyDown, move |cx, _| cx[keys] += 1)
+        .into()
+}
+
 fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::rx::collection::Mode;
     let destructive = cx.input(true);
@@ -258,16 +327,18 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let sections = cx.input(false);
     let links = cx.input(false);
     let contain = cx.input(false);
+    let searched = cx.input(0u8);
     let (disabled, nested, skip, second, empty, loading) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let (selection, closing) = (cx.input(0u8), cx.input(0u8));
     let radio = cx.input(None::<usize>);
     let checks = cx.input([false; 3]);
-    let args = move |cx: &rx::Ctx<'b>| (
+    let args = move |cx: &rx::Ctx<'b>| ((
         cx[destructive], cx[icons], cx[submenu], cx[rtl], cx[nested], cx[skip],
         cx[empty], cx[selection], cx[closing], cx[sections], cx[links], cx[contain],
-    );
+    ), cx[searched]);
     let menus = rx::row().gap_3().items_start()
-        .child(dynamic(args, move |_, (destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections, links, contain)| {
+        .child(dynamic(args, move |_, ((destructive, icons, submenu, rtl, nested, skip, empty, selection, closing, sections, links, contain), searched)| {
+            if searched != 0 { return rx::view(move |cx| searched_menu_demo(cx, searched)); }
             let item = move |label: M, icon: IconName| {
                 let pick = label.clone();
                 let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
@@ -345,6 +416,7 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))))
         .into();
     let code = cx.derive(move |cx| {
+        if cx[searched] != 0 { return String::from("PopupMenu::new().searchable(\"Search actions\")\n    .item(\"Foo\", |cx| …)"); }
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
         let loading = if cx[loading] { "\n        .loading(|_| true)" } else { "" };
         let contain = if cx[contain] { "\n        .contain_focus()" } else { "" };
@@ -380,6 +452,10 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))
     });
     Parts { canvas, code, controls: alloc::vec![
+        (Arg::Searchable, TabBar::new(searched).pill().wrap().id(Arg::Searchable)
+            .tab(0, SearchMenuMsg::Standard).tab(1, SearchMenuMsg::Autocomplete).tab(2, SearchMenuMsg::Submenus)
+            .tab(3, SearchMenuMsg::Subdialogs).tab(4, SearchMenuMsg::Mixed)
+            .tab(5, SearchMenuMsg::AfterButtons).tab(6, SearchMenuMsg::BeforeButtons).into()),
         bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
         bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
         bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),

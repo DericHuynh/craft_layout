@@ -12,7 +12,7 @@ use crate::rx::collection::Mode;
 enum Entry<'b> {
     Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>, radio: bool, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra<'b> },
     /// An item that opens a menu beside it.
-    Submenu { label: crate::rx::Text, menu: PopupMenu<'b>, disabled: bool },
+    Submenu { label: crate::rx::Text, menu: PopupMenu<'b>, disabled: bool, dialog: bool },
     Section { title: crate::rx::Text, heading: bool, items: PopupMenu<'b> },
     Separator,
     Label(crate::rx::Text),
@@ -27,12 +27,14 @@ pub struct PopupMenu<'b> {
     contain_focus: bool,
     empty: Option<crate::rx::Text>,
     loading: Option<super::Rule<'b, bool>>,
+    search: Option<crate::rx::Text>,
+    focus_search: bool,
 }
 
 impl<'b> PopupMenu<'b> {
     /// An empty menu.
     pub fn new() -> Self {
-        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, empty: None, loading: None }
+        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, empty: None, loading: None, search: None, focus_search: false }
     }
     /// How checked items behave as a selection. Single selection closes on
     /// a click or Enter. Multiple selection stays open on click and closes
@@ -44,6 +46,10 @@ impl<'b> PopupMenu<'b> {
     /// Keeps focus in the open menu on Tab and Shift+Tab. Escape still
     /// dismisses the menu and returns focus to its trigger.
     pub fn contain_focus(mut self) -> Self { self.contain_focus = true; self }
+    /// Adds a search field that filters entries while keeping keyboard focus.
+    pub fn searchable(mut self, label: impl Into<crate::rx::Text>) -> Self { self.search = Some(label.into()); self }
+    /// Gives the search field focus when the menu appears.
+    pub fn auto_focus_search(mut self) -> Self { self.focus_search = true; self }
     /// The message shown and exposed as an unavailable item when the menu is empty.
     pub fn empty(mut self, text: impl Into<crate::rx::Text>) -> Self { self.empty = Some(text.into()); self }
     /// Shows a loading row and marks the menu busy while `rule` holds.
@@ -62,12 +68,18 @@ impl<'b> PopupMenu<'b> {
     /// an item inside closes every menu. At the window's edge it opens on
     /// the other side.
     pub fn submenu(mut self, label: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
-        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: false });
+        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: false, dialog: false });
         self
     }
     /// A submenu displayed as unavailable, which cannot be opened.
     pub fn disabled_submenu(mut self, label: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
-        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: true });
+        self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()), disabled: true, dialog: false });
+        self
+    }
+    /// Opens a searchable menu in a dialog alongside its parent item.
+    pub fn subdialog(mut self, label: impl Into<crate::rx::Text>, search: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self {
+        let menu = build(PopupMenu::new().searchable(search).contain_focus());
+        self.entries.push(Entry::Submenu { label: label.into(), menu, disabled: false, dialog: true });
         self
     }
     /// Groups items under a visible heading that gives the group its accessible name.
@@ -223,6 +235,23 @@ impl Default for PopupMenu<'_> {
     fn default() -> Self { Self::new() }
 }
 
+/// A menu can be shown directly, for example inside a dialog.
+impl<'b> From<PopupMenu<'b>> for View<'b> {
+    fn from(menu: PopupMenu<'b>) -> Self {
+        crate::rx::view(move |cx| {
+            let this = cx.this();
+            let menu = cx.alloc(menu);
+            let open = cx.input(true);
+            let open = cx.alloc(open);
+            let dismissed_by = cx.input(None::<u64>);
+            let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(|_| {}));
+            crate::rx::show(|_| true).then(move |row| {
+                menu_panel(row.cx, menu, this, MenuAnchor::Inline, open, dismissed_by.within(), close, row.presence, None, None, None, None)
+            })
+        })
+    }
+}
+
 /// A trigger that opens a menu below it, after the kit's `DropdownMenu`.
 pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, disabled: Option<super::Prop<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
@@ -352,10 +381,14 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let typeahead: &'c core::cell::RefCell<crate::rx::collection::Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::Typeahead::new()));
     let rtl = super::rtl_here();
     let delegate = move || crate::rx::collection::LinearDelegate::new(enabled).along_only();
+    let search = menu.search.as_ref().map(|_| MenuSearch::new(cx, enabled, words, panel_ref));
+    if menu.focus_search && let Some(search) = search {
+        cx.effect(move |cx| cx[search.field], move |_, field| if let Some(el) = field { el.focus(); });
+    }
     let focus = move |cx: &Ctx<'c>, i: usize| if let Some(el) = cx[refs[i]] { el.focus(); };
-    // Opened from the keyboard, a submenu's first item takes focus.
-    if let Some(Parent { by_key, .. }) = parent && let Some(first) = crate::rx::collection::Delegate::first(&delegate()) {
-        let r = refs[first];
+    // Opened from the keyboard, focus goes to the search field or first item.
+    let first = search.map(|search| search.field).or_else(|| crate::rx::collection::Delegate::first(&delegate()).map(|first| refs[first]));
+    if let Some(Parent { by_key, .. }) = parent && let Some(r) = first {
         cx.effect(move |cx| cx[by_key] && cx[r].is_some(), move |cx, go| if go { if let Some(el) = cx[r] { el.focus(); } });
     }
     // Opened by Up on its trigger, its last item takes focus (React Aria's
@@ -370,7 +403,9 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
             let Entry::Item { checked: Some(checked), .. } = entry else { return None; };
             (policy.selection != Mode::None && enabled[index] && checked(crate::rx::outer(cx))).then_some(index)
         });
-        if entrance == Entrance::Pointer { checked.last() } else { checked.into_iter().next() }
+        if matches!(anchor, MenuAnchor::Inline) { checked.into_iter().next().or_else(|| crate::rx::collection::Delegate::first(&delegate())) }
+        else if entrance == Entrance::Pointer { checked.last() }
+        else { checked.into_iter().next() }
     });
     // The way into a submenu and back out of it: Right and Left, the other
     // way round right to left.
@@ -380,8 +415,11 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let contain_focus = menu.contain_focus || parent.is_some_and(|parent| parent.contain_focus);
     let mut overlay = div().part(crate::name::Part::Content)
         .min_w(crate::style::px(menu.min_width)).max_h(crate::style::relative(1.0))
-        .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
         .on(crate::rx::KeyDown, move |cx, event| {
+            if search.is_some_and(|search| cx[search.focus.field]) {
+                if contain_focus && matches!(event.kit_action(), Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious)) { event.stop_propagation(); }
+                return;
+            }
             let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
             match event.kit_action() {
                 Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => {
@@ -390,9 +428,9 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 }
                 // Left (Right, right to left) leaves a submenu for the item
                 // that opened it.
-                Some(a) if a == back && let Some(Parent { item, .. }) = parent => {
+                Some(a) if a == back && let Some(Parent { return_to, .. }) = parent => {
                     cx[open] = false;
-                    if let Some(el) = cx[item] { el.focus(); }
+                    if let Some(el) = cx[return_to] { el.focus(); }
                     event.stop_propagation();
                     return;
                 }
@@ -414,13 +452,22 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
             if let Some(t) = outcome.focus { focus(cx, t); }
             if outcome.handled { event.stop_propagation(); }
         });
-    overlay = if parent.is_some() { overlay.keeps_focus_outside() } else { overlay.focus_scope() };
-    overlay.semantics_part().declared.menu_dismissal = Some(if matches!(anchor, MenuAnchor::Point(_)) {
-        crate::a11y::MenuDismissal::Context
-    } else {
-        crate::a11y::MenuDismissal::Menu
-    });
+    if !matches!(anchor, MenuAnchor::Inline) {
+        overlay = overlay.on(crate::rx::Dismiss, move |cx, _| {
+            let press = crate::events::current_press();
+            cx[dismissed_by] = press;
+            cx[open] = false;
+            if press.is_none() && let Some(parent) = parent && let Some(el) = cx[parent.return_to] { el.focus(); }
+        });
+        overlay = if let Some(parent) = parent { overlay.keeps_focus_outside().restore_focus_to(parent.return_to) } else { overlay.focus_scope() };
+        overlay.semantics_part().declared.menu_dismissal = Some(if matches!(anchor, MenuAnchor::Point(_)) {
+            crate::a11y::MenuDismissal::Context
+        } else {
+            crate::a11y::MenuDismissal::Menu
+        });
+    }
     overlay = match anchor {
+        MenuAnchor::Inline => overlay,
         MenuAnchor::Element(to) => overlay.place(crate::rx::At::anchored(to, crate::graph::Placement::BottomStart).gap(crate::style::px(4.0))),
         MenuAnchor::Point(at) => overlay.place(crate::rx::At::at_point(at, crate::graph::Placement::BottomStart)),
         MenuAnchor::Beside(to) => overlay.place(crate::rx::At::anchored(to, crate::graph::Placement::RightStart).gap(crate::style::px(4.0))),
@@ -430,10 +477,10 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     let mut panel = div().role(Role::Menu).look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu))
         .p_1().min_h_0().flex_shrink_1().overflow_y_scroll()
         .aria_busy(move |cx| menu.is_loading(crate::rx::outer(cx)));
-    if let Some(slot) = panel_ref { panel = panel.node_ref(slot); }
-    let mut groups = alloc::vec![panel];
+    if let Some(slot) = search.map(|search| search.panel).or(panel_ref) { panel = panel.node_ref(slot); }
+    let mut groups = alloc::vec![(panel, 0usize)];
     let mut index = 0;
-    for line in rows {
+    for (line_number, line) in rows.iter().enumerate() {
         let (entry, policy) = match line {
             PanelRow::Group(title, heading) => {
                 let group = div().role(Role::Group);
@@ -444,21 +491,36 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 } else {
                     group.aria_label((*title).clone())
                 };
-                groups.push(group);
+                groups.push((group, index));
                 continue;
             }
             PanelRow::EndGroup => {
-                let group = groups.pop().expect("a menu section is open");
-                groups.last_mut().unwrap().children.push(group.into());
+                let (mut group, start) = groups.pop().expect("a menu section is open");
+                if let Some(search) = search { group = search.show_when_any_match(group, start..index); }
+                groups.last_mut().unwrap().0.children.push(group.into());
                 continue;
             }
             PanelRow::Entry(entry, policy) => (*entry, *policy),
         };
-        let content = &mut groups.last_mut().unwrap().children;
+        let (group, group_start) = groups.last_mut().unwrap();
+        let content = &mut group.children;
         match entry {
             // A separator in a menu, as WAI-ARIA's: read as one, not chosen.
-            Entry::Separator => content.push(div().role(Role::Separator).look(&look(ListPart::Separator)).into()),
-            Entry::Label(text) => content.push(div().look(&look(ListPart::Label)).child(text.element()).into()),
+            Entry::Separator | Entry::Label(_) => {
+                let separator = matches!(entry, Entry::Separator);
+                let mut row = match entry {
+                    Entry::Label(text) => div().look(&look(ListPart::Label)).child(text.element()),
+                    _ => div().role(Role::Separator).look(&look(ListPart::Separator)),
+                };
+                if let Some(search) = search {
+                    let following = rows[line_number + 1..].iter()
+                        .take_while(|line| !matches!(line, PanelRow::Entry(Entry::Separator | Entry::Label(_), _) | PanelRow::EndGroup))
+                        .filter(|line| line.item().is_some()).count();
+                    row = search.show_when_any_match(row, index..index + following);
+                    if separator { row = search.show_when_any_match(row, *group_start..index); }
+                }
+                content.push(row.into());
+            }
             Entry::Section { .. } => unreachable!("sections are opened and closed as groups"),
             Entry::Item { label: text, on_click, disabled, checked, radio, action, extra } => {
                 let at = index;
@@ -484,13 +546,15 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 };
                 let mut row = crate::rx::row().items_center().role(role).node_ref(refs[at])
                     .on(crate::rx::Hover, move |cx, &over| if over {
-                        if let Some(el) = cx[refs[at]] { crate::events::focus_with(Some(el.0), false); }
+                        if let Some(search) = search { search.point(cx, at); }
+                        else if let Some(el) = cx[refs[at]] { crate::events::focus_with(Some(el.0), false); }
                         for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
                     })
                     .on(crate::rx::Focus, move |cx, &focused| if focused {
                         for open in subs.borrow().iter() { if cx[*open] { cx[*open] = false; } }
                     });
                 row.style.refine(&row_look.base);
+                if let Some(search) = search { row = search.row(row, at); }
                 if let Some(href) = &extra.href {
                     row = row.href(&href.text());
                     if role != Role::MenuItem { row = row.state(State::Checked, |_| false); }
@@ -511,10 +575,22 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                         if let Some((name, _)) = action { crate::rx::queue_action(*name); }
                     };
                     let selectable = checked.is_some() && policy.selection != Mode::None;
+                    if let Some(search) = search {
+                        search.keys.borrow_mut()[at] = Some(cx.alloc(move |cx: &mut Ui<'c>, submenu| {
+                            if submenu { return false; }
+                            activate(cx, true);
+                            true
+                        }));
+                    }
                     row.semantics_part().declared.menu_release_item = true;
-                    row = row.focusable().tab_stop(move |cx| cx[entry_at] == Some(at)).cursor_pointer().look(&row_look.interactions())
+                    row = if search.is_some() { row.focusable().tab_stop(|_| false).keeps_focus_on_press() }
+                        else { row.focusable().tab_stop(move |cx| cx[entry_at] == Some(at)) };
+                    row = row.cursor_pointer().look(&row_look.interactions())
                         .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
-                        .on(crate::rx::Click, move |cx, _| activate(cx, !selectable || policy.selection != Mode::Multiple))
+                        .on(crate::rx::Click, move |cx, event| {
+                            if !event.touch && let Some(search) = search && let Some(el) = cx[search.field] { crate::events::focus_with(Some(el.0), false); }
+                            activate(cx, !selectable || policy.selection != Mode::Multiple);
+                        })
                         .on(crate::rx::KeyDown, move |cx, e| {
                             let space = e.is(crate::events::Key::Space) || e.is(crate::events::Key::Char(' '));
                             if e.is(crate::events::Key::Enter) || space {
@@ -543,14 +619,17 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 if let Some(name) = &extra.name { row = row.aria_label(name.clone()); }
                 content.push(row.into());
             }
-            Entry::Submenu { label: text, menu: sub, disabled } => {
+            Entry::Submenu { label: text, menu: sub, disabled, dialog } => {
                 let at = index;
                 index += 1;
                 let item = refs[at];
+                let return_to = if search.is_some() { cx.input(None) } else { item };
+                let dialog = dialog.then_some(text);
                 let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item).aria_haspopup(crate::a11y::Popup::Menu)
                     .child(div().text_no_wrap().child(text.element()).flex_1())
                     .child(div().size_4().child(crate::rx::icon(if rtl { crate::components::IconName::ChevronLeft } else { crate::components::IconName::ChevronRight })).flex_shrink_0().ml_4());
                 row.style.refine(&row_look.base);
+                if let Some(search) = search { row = search.row(row, at); }
                 if *disabled {
                     row.style.refine(&row_look.disabled);
                     content.push(row.state(State::Disabled, |_| true).expanded(|_| false).into());
@@ -560,14 +639,29 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 let sub_ref = cx.node_ref();
                 let sub_dismissed = cx.input(None::<u64>);
                 let by_key = cx.input(false);
+                if let Some(search) = search {
+                    search.keys.borrow_mut()[at] = Some(cx.alloc(move |cx: &mut Ui<'c>, _| {
+                        cx[return_to] = cx[search.field];
+                        cx[by_key] = true;
+                        cx[sub_open] = true;
+                        true
+                    }));
+                    cx.effect(move |cx| cx[search.visible][at], move |cx, visible| if !visible { cx[sub_open] = false; });
+                }
                 subs.borrow_mut().push(sub_open);
                 let others = subs;
-                let mut row = row.focusable().tab_stop(move |cx| cx[entry_at] == Some(at)).cursor_pointer().look(&row_look.interactions())
+                row = if search.is_some() { row.focusable().tab_stop(|_| false).keeps_focus_on_press() }
+                    else { row.focusable().tab_stop(move |cx| cx[entry_at] == Some(at)) };
+                let mut row = row.cursor_pointer().look(&row_look.interactions())
                     .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
                     .aria_controls(sub_ref)
                     .expanded(move |cx| cx[sub_open])
                     .on(crate::rx::Hover, move |cx, &over| if over {
-                        if let Some(el) = cx[item] { crate::events::focus_with(Some(el.0), false); }
+                        if let Some(search) = search {
+                            if !cx[sub_open] { cx[return_to] = cx[item].filter(|el| el.is_focused()).or(cx[search.field]); }
+                            search.point(cx, at);
+                        }
+                        else if let Some(el) = cx[item] { crate::events::focus_with(Some(el.0), false); }
                         for open in others.borrow().iter() { if *open != sub_open && cx[*open] { cx[*open] = false; } }
                         cx[by_key] = false;
                         cx[sub_open] = true;
@@ -575,9 +669,20 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     .on(crate::rx::Focus, move |cx, &focused| if focused {
                         for open in others.borrow().iter() { if *open != sub_open && cx[*open] { cx[*open] = false; } }
                     })
-                    .on(crate::rx::Click, move |cx, _| { cx[by_key] = true; cx[sub_open] = true; })
+                    .on(crate::rx::Click, move |cx, event| {
+                        if let Some(search) = search {
+                            if !event.touch && crate::events::current_press().is_some() && let Some(el) = cx[search.field] {
+                                crate::events::focus_with(Some(el.0), false);
+                                search.point(cx, at);
+                            }
+                            cx[return_to] = cx[item].filter(|el| el.is_focused()).or(cx[search.field]);
+                        }
+                        cx[by_key] = true;
+                        cx[sub_open] = true;
+                    })
                     .on(crate::rx::KeyDown, move |cx, event| {
                         if event.kit_action() == Some(on) {
+                            if search.is_some() { cx[return_to] = cx[item]; }
                             cx[by_key] = true;
                             cx[sub_open] = true;
                             event.stop_propagation();
@@ -588,13 +693,13 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));
                     let sub_open: Input<'_, bool> = sub_open.within();
                     let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
-                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within(), contain_focus }), None, None, Some(sub_ref.within())))
+                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { return_to: return_to.within(), by_key: by_key.within(), contain_focus, dialog }), None, None, Some(sub_ref.within())))
                 }));
                 content.push(row.into());
             }
         }
     }
-    let mut panel = groups.pop().expect("the outer menu panel");
+    let (mut panel, _) = groups.pop().expect("the outer menu panel");
     if menu.loading.is_some() {
         panel = panel.child(crate::rx::show(move |cx| menu.is_loading(crate::rx::outer(cx))).then(move |_| {
             div().role(Role::MenuItem).disabled(|_| true).look(&look(ListPart::Label)).child(crate::rx::label(crate::strings::KitMessage::LoadingMore)).into()
@@ -603,13 +708,142 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     if menu.is_empty() && let Some(text) = &menu.empty {
         panel = panel.child(div().role(Role::MenuItem).disabled(|_| true).look(&look(ListPart::Label)).child(text.element()));
     }
+    if let (Some(search), Some(label)) = (search, &menu.search) {
+        // Give the affixed editor room even when the menu sizes to its
+        // contents. Its background can inherit a minimum from the menu's
+        // width while the editable child, a flexible row item, stays empty.
+        overlay = overlay.child(search.input(label.clone(), rtl, refs).w(crate::style::px(menu.min_width)));
+    }
+    if let Some(label) = parent.and_then(|parent| parent.dialog) { overlay = overlay.role(Role::Dialog).aria_label(label.clone()); }
     let dismiss = || div().role(Role::Button).visually_hidden().pointer_events_none().aria_label(crate::strings::KitMessage::Dismiss)
-        .on(crate::rx::Click, move |cx, event| { close(cx.nested()); event.stop_propagation(); });
+        .on(crate::rx::Click, move |cx, event| {
+            cx[open] = false;
+            if let Some(parent) = parent && let Some(el) = cx[parent.return_to] { el.focus(); }
+            event.stop_propagation();
+        });
     // In and out with a fade; inert while leaving.
-    overlay.child(dismiss().place(crate::rx::At::overlay(|at| at.top_0().left_0())))
-        .child(panel)
-        .child(dismiss().place(crate::rx::At::overlay(|at| at.bottom_0().left_0())))
-        .inert(move |cx| shown.leaving(cx)).style_with(move |cx, st| st.opacity(shown.progress(cx)))
+    if !matches!(anchor, MenuAnchor::Inline) { overlay = overlay.child(dismiss().place(crate::rx::At::overlay(|at| at.top_0().left_0()))); }
+    overlay = overlay.child(panel);
+    if !matches!(anchor, MenuAnchor::Inline) { overlay = overlay.child(dismiss().place(crate::rx::At::overlay(|at| at.bottom_0().left_0()))); }
+    overlay.inert(move |cx| shown.leaving(cx)).style_with(move |cx, st| st.opacity(shown.progress(cx)))
+}
+
+type SearchAction<'b> = &'b dyn Fn(&mut Ui<'b>, bool) -> bool;
+
+#[derive(Clone, Copy)]
+struct MenuSearch<'b> {
+    focus: crate::rx::text_input::MenuFocus<'b>,
+    query: Input<'b, String>,
+    field: Input<'b, Option<crate::view::ElementRef>>,
+    panel: Input<'b, Option<crate::view::ElementRef>>,
+    visible: crate::rx::Derived<'b, Vec<bool>>,
+    enabled: crate::rx::Derived<'b, Vec<bool>>,
+    pending: Input<'b, bool>,
+    pasted: Input<'b, usize>,
+    parked: Input<'b, Option<usize>>,
+    keys: &'b core::cell::RefCell<Vec<Option<SearchAction<'b>>>>,
+}
+
+impl<'b> MenuSearch<'b> {
+    fn new(cx: &mut crate::rx::Sub<'b, '_>, enabled: &'b [bool], words: &'b [String], panel: Option<Input<'b, Option<crate::view::ElementRef>>>) -> Self {
+        let focus = crate::rx::text_input::MenuFocus { active: cx.input(None), keyboard: cx.input(true), field: cx.input(false) };
+        let query = cx.input(String::new());
+        let visible = cx.derive(move |cx| {
+            let needle = crate::intl::fold(cx[query].trim());
+            words.iter().map(|words| needle.is_empty() || crate::intl::fold(words).contains(&needle)).collect::<Vec<_>>()
+        });
+        let matching = cx.derive(move |cx| cx[visible].iter().zip(enabled).map(|(visible, enabled)| *visible && *enabled).collect::<Vec<_>>());
+        let pending = cx.input(false);
+        let pasted = cx.input(0usize);
+        let parked = cx.input(None);
+        let previous = &*cx.alloc(core::cell::RefCell::new((String::new(), 0usize)));
+        let timer = &*cx.alloc(core::cell::Cell::new(0usize));
+        cx.effect(move |cx| (cx[query].clone(), cx[pasted]), move |cx, (value, revision)| {
+            let forward = {
+                let mut previous = previous.borrow_mut();
+                let forward = previous.1 == revision && value.len() > previous.0.len() && value.starts_with(&previous.0);
+                *previous = (value.clone(), revision);
+                forward
+            };
+            let first = forward.then(|| cx[matching].iter().position(|yes| *yes)).flatten();
+            cx[parked] = None;
+            cx[focus.active] = first;
+            cx[focus.keyboard] = true;
+            cx[pending] = first.is_some();
+            if let Some(first) = first {
+                let scheduled = timer.get().wrapping_add(1);
+                timer.set(scheduled);
+                cx.task(crate::tasks::sleep(500.0), move |cx, ()| {
+                    if timer.get() == scheduled && cx[query] == value && cx[pasted] == revision && cx[focus.active] == Some(first) { cx[pending] = false; }
+                });
+            }
+        });
+        Self { focus, query, field: cx.node_ref(), panel: panel.unwrap_or_else(|| cx.node_ref()), visible, enabled: matching, pending, pasted, parked, keys: cx.alloc(core::cell::RefCell::new(alloc::vec![None; words.len()])) }
+    }
+
+    fn point(self, cx: &mut Ui<'b>, at: usize) {
+        if !cx[self.focus.field] { return; }
+        cx[self.focus.keyboard] = false;
+        cx[self.focus.active] = Some(at);
+        cx[self.pending] = false;
+        cx[self.parked] = None;
+    }
+
+    fn row(self, row: crate::rx::Element<'b>, at: usize) -> crate::rx::Element<'b> {
+        row.style_with(move |cx, style| if cx[self.visible][at] { style } else { style.hidden() })
+            .aria_active_descendant(move |cx| cx[self.focus.active] == Some(at) && !cx[self.pending])
+            .state(State::Focus, move |cx| cx[self.focus.field] && cx[self.focus.active] == Some(at))
+            .state(State::FocusVisible, move |cx| cx[self.focus.field] && cx[self.focus.keyboard] && cx[self.focus.active] == Some(at))
+    }
+
+    fn show_when_any_match(self, row: crate::rx::Element<'b>, matches: core::ops::Range<usize>) -> crate::rx::Element<'b> {
+        row.style_with(move |cx, style| if cx[self.visible][matches.clone()].contains(&true) { style } else { style.hidden() })
+    }
+
+    fn input(self, label: crate::rx::Text, rtl: bool, refs: &'b [Input<'b, Option<crate::view::ElementRef>>]) -> crate::rx::text_input::TextInput<'b> {
+        crate::rx::text_input::TextInput::new(self.query).node_ref(self.field).placeholder(label)
+            .searching_list(self.panel, move |cx| cx[self.pasted] = cx[self.pasted].wrapping_add(1))
+            .menu_focus(self.focus, move |cx, event| {
+                use crate::events::Key;
+                use crate::rx::collection::{Delegate, LinearDelegate};
+                let modifiers = event.modifiers;
+                if modifiers.alt || modifiers.control || modifiers.platform || modifiers.shift { return false; }
+                match event.key {
+                    Key::Up | Key::Down | Key::Home | Key::End => {
+                        let delegate = LinearDelegate::new(&cx[self.enabled]);
+                        let from = cx[self.focus.active].or(cx[self.parked]);
+                        let next = match event.key {
+                            Key::Up => from.and_then(|from| delegate.above(&from)).or_else(|| delegate.last()),
+                            Key::Down => from.and_then(|from| delegate.below(&from)).or_else(|| delegate.first()),
+                            Key::Home => delegate.first(),
+                            _ => delegate.last(),
+                        };
+                        cx[self.focus.keyboard] = true;
+                        cx[self.focus.active] = next;
+                        cx[self.pending] = false;
+                        cx[self.parked] = None;
+                        if let Some(el) = next.and_then(|i| cx[refs[i]]) {
+                            crate::graph::with(|graph| graph.after_layout(crate::graph::AfterLayout::Reveal(el.0)));
+                        }
+                        true
+                    }
+                    Key::Left | Key::Right | Key::Enter => {
+                        if (event.key == Key::Enter || (event.key == Key::Left) == rtl)
+                            && let Some(at) = cx[self.focus.active]
+                            && let Some(action) = self.keys.borrow()[at]
+                            && (if event.repeat { event.key == Key::Enter } else { action(cx, event.key != Key::Enter) }) { return true; }
+                        if event.key != Key::Enter {
+                            if let Some(at) = cx[self.focus.active] { cx[self.parked] = Some(at); }
+                            cx[self.focus.active] = None;
+                            cx[self.focus.keyboard] = true;
+                            cx[self.pending] = false;
+                        }
+                        false
+                    }
+                    _ => false,
+                }
+            })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -618,6 +852,7 @@ enum Entrance { Pointer, First, Last }
 /// Where a menu opens: below an element, or at a point.
 #[derive(Clone, Copy)]
 enum MenuAnchor<'b> {
+    Inline,
     Element(Input<'b, Option<crate::view::ElementRef>>),
     Point(Input<'b, (f32, f32)>),
     /// Beside a menu's item: a submenu.
@@ -629,9 +864,10 @@ enum MenuAnchor<'b> {
 /// item takes focus).
 #[derive(Clone, Copy)]
 struct Parent<'b> {
-    item: Input<'b, Option<crate::view::ElementRef>>,
+    return_to: Input<'b, Option<crate::view::ElementRef>>,
     by_key: Input<'b, bool>,
     contain_focus: bool,
+    dialog: Option<&'b crate::rx::Text>,
 }
 
 /// An area whose menu opens where it is right-clicked, or from the

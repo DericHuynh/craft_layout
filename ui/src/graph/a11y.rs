@@ -76,6 +76,7 @@ impl Graph<'_> {
         let mut links = Vec::new();
         let mut labels = Vec::new();
         let mut descriptions = Vec::new();
+        let mut single_stop_toolbars = Vec::new();
         let mut named_by_controller = hashbrown::HashSet::new();
         while let Some((el, parent, named_above)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
@@ -84,8 +85,8 @@ impl Graph<'_> {
             }
             let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
             if let Some(target) = semantics.and_then(|s| s.controls) { links.push((el, target.0)); }
-            if let Some(s) = semantics && let Some(source) = s.label_source {
-                labels.push((el, source.0, s.declared.label_source_keeps_own));
+            if let Some(s) = semantics && s.label_source.iter().any(Option::is_some) {
+                labels.push((el, s.label_source, s.declared.label_source_keeps_own));
             }
             if let Some(source) = semantics.and_then(|s| s.description_source) { descriptions.push((el, source.0)); }
             if let Some(s) = semantics.filter(|s| s.declared.lends) {
@@ -129,6 +130,7 @@ impl Graph<'_> {
                 let Some(data) = self.data(el) else { continue };
                 let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
                 let declared = semantics.map(|s| s.declared).unwrap_or_default();
+                if declared.toolbar_tab_stop { single_stop_toolbars.push(el); }
                 if declared.named_by_controller || declared.named_by_anchor { named_by_controller.insert(el); }
                 // Named by another element's words, then its own.
                 let name = match declared.labelled_by.and_then(|by| self.labelled_by(el, by)) {
@@ -173,6 +175,7 @@ impl Graph<'_> {
                     has_popup: declared.has_popup,
                     controls: None,
                     labelled_by: None,
+                    also_labelled_by: None,
                     own_label: None,
                     described_by: None,
                     autocomplete: declared.autocomplete,
@@ -204,18 +207,40 @@ impl Graph<'_> {
             }));
             stack[from..].reverse();
         }
+        // The DOM mirror exposes the same sequential focus stop as a
+        // Tab press, while every tool remains individually focusable.
+        if !single_stop_toolbars.is_empty() {
+            let (order, _) = self.tab_order_from(None, false);
+            let mut skipped = hashbrown::HashSet::new();
+            for toolbar in single_stop_toolbars {
+                if self.toolbar_tab_group(toolbar) != Some(toolbar) { continue; }
+                let entry = self.toolbar_tab_stop(toolbar, &order);
+                let (members, _) = self.roving_items(toolbar);
+                skipped.extend(members.into_iter().map(|(el, _)| el).filter(|&el| Some(el) != entry));
+            }
+            for node in &mut out { if skipped.contains(&node.element) { node.skip_tab = true; } }
+        }
         // Resolve node refs against this exposed tree. An old reference,
         // a hidden target, or an overlay fading out must never dangle.
         if !links.is_empty() || !lenders.is_empty() || !labels.is_empty() || !descriptions.is_empty() {
             let mut index: hashbrown::HashMap<El, usize> = out.iter().enumerate().map(|(i, n)| (n.element, i)).collect();
-            let labels: Vec<_> = labels.into_iter().filter_map(|(el, label, keeps_own)| {
-                let (&el, &label) = (index.get(&el)?, index.get(&label)?);
-                let source = &out[label];
-                (el != label && !source.name.is_empty()).then(|| (el, source.id, source.name.clone(), source.label_message, keeps_own))
+            let labels: Vec<_> = labels.into_iter().filter_map(|(el, sources, keeps_own)| {
+                let &el = index.get(&el)?;
+                let mut targets = sources.into_iter().flatten().filter_map(|source| {
+                    let &label = index.get(&source.0)?;
+                    let node = &out[label];
+                    (el != label && !node.name.is_empty()).then_some(node)
+                });
+                let first = targets.next()?;
+                let second = targets.find(|node| node.id != first.id);
+                let name = second.map_or_else(|| first.name.clone(), |node| alloc::format!("{} {}", first.name, node.name));
+                let message = if second.is_none() { first.label_message } else { None };
+                Some((el, first.id, second.map(|node| node.id), name, message, keeps_own))
             }).collect();
-            for (el, source, name, message, keeps_own) in labels {
+            for (el, source, second, name, message, keeps_own) in labels {
                 let node = &mut out[el];
                 node.labelled_by = Some(source);
+                node.also_labelled_by = second;
                 if keeps_own && !node.name.is_empty() {
                     let own = core::mem::take(&mut node.name);
                     node.name = alloc::format!("{own} {name}");

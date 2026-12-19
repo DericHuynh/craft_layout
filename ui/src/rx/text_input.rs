@@ -38,8 +38,11 @@ struct Options<'b> {
     /// Filled with a handle to the field (to focus it: `Field` does on a
     /// click on its label).
     node_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
+    focus_state: Option<Input<'b, bool>>,
     /// Enter in the field (a form's submit).
     submit: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    menu_focus: Option<MenuFocus<'b>>,
+    menu_keys: Option<Box<dyn Fn(&mut Ui<'b>, &crate::events::KeyEvent) -> bool + 'b>>,
     /// Its hint, read after its name (else the placeholder's, when it has
     /// a label of its own).
     description: Option<crate::rx::Text>,
@@ -134,6 +137,29 @@ struct Options<'b> {
     mac: Option<bool>,
 }
 
+/// A search field can keep keyboard focus while its menu draws the focus ring.
+#[derive(Clone, Copy)]
+pub(crate) struct MenuFocus<'b> {
+    pub(crate) active: Input<'b, Option<usize>>,
+    pub(crate) keyboard: Input<'b, bool>,
+    pub(crate) field: Input<'b, bool>,
+}
+
+impl<'b> MenuFocus<'b> {
+    /// The graph updates physical focus bits before delivering focus and
+    /// keyboard events. Apply the virtual style even when its inputs have
+    /// not changed, so a retained menu highlight does not light both rings.
+    fn sync_style(self, cx: &Ctx<'b>, field: Input<'b, Option<crate::view::ElementRef>>) {
+        let Some(field) = cx[field] else { return };
+        let styled_focus = cx[self.field] && cx[self.active].is_none();
+        let visible = styled_focus && cx[self.keyboard];
+        crate::graph::with(|g| {
+            g.set_state_bit(field.0, crate::graph::FOCUS, styled_focus);
+            g.set_state_bit(field.0, crate::graph::FOCUS_VISIBLE, visible);
+        });
+    }
+}
+
 impl<'b> TextInput<'b> {
     /// A field over `value`: any writable place of `String` (an input, a
     /// model's field, an entry's) or a [`Binding`](crate::rx::components::Binding).
@@ -152,6 +178,7 @@ impl<'b> TextInput<'b> {
     }
     /// Reject proposed edits before changing the text, caret or undo history.
     pub fn accept(mut self, f: impl Fn(&str) -> bool + 'b) -> Self { self.options.accept = Some(Box::new(f)); self }
+    pub(crate) fn focus_state(mut self, focused: Input<'b, bool>) -> Self { self.options.focus_state = Some(focused); self }
     pub(crate) fn spin_button(mut self, step: f32, value: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b) -> Self {
         self.options.spin = Some((step, Box::new(value)));
         self
@@ -165,6 +192,11 @@ impl<'b> TextInput<'b> {
         self.options.search_list = Some(list);
         self.options.on_paste = Some(Box::new(on_paste));
         self.search().autocorrect(false).spellcheck(false).enter_action(crate::editing::EnterAction::Go)
+    }
+    pub(crate) fn menu_focus(mut self, focus: MenuFocus<'b>, keys: impl Fn(&mut Ui<'b>, &crate::events::KeyEvent) -> bool + 'b) -> Self {
+        self.options.menu_focus = Some(focus);
+        self.options.menu_keys = Some(Box::new(keys));
+        self.focus_state(focus.field)
     }
     /// What a search field's clear also does (Escape, or its clear
     /// button), after emptying it.
@@ -814,7 +846,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if rows.is_none() && cx[value].contains(['\n', '\r']) { let flat = one_line(&cx[value]).into_owned(); cx[value] = flat; }
     let len = cx[value].len();
     let (caret, anchor) = (cx.bound_or(options.caret.take(), len), cx.bound_or(options.anchor.take(), len));
-    let (preedit, focused) = (cx.input(String::new()), cx.input(false));
+    let preedit = cx.input(String::new());
+    let focused = options.focus_state.unwrap_or_else(|| cx.input(false));
+    let menu_focus = options.menu_focus;
+    let menu_keys = options.menu_keys.take();
     let history = cx.alloc(RefCell::new(History::default()));
     let plain = options.plain;
     let read_only = cx.flag(if plain { Some(crate::rx::components::Prop::Const(true)) } else { options.read_only.take() });
@@ -1144,6 +1179,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some(list) = options.search_list {
         root = root.aria_autocomplete(crate::a11y::Autocomplete::List).aria_controls(list);
     }
+    if let Some(focus) = menu_focus {
+        use crate::a11y::State;
+        root = root.state(State::Focus, move |cx| cx[focused] && cx[focus.active].is_none())
+            .state(State::FocusVisible, move |cx| cx[focused] && cx[focus.keyboard] && cx[focus.active].is_none())
+            .when(State::FocusVisible, |style| style.outline(2.0, crate::theme::colors().ring));
+    }
     if let Some((step, range)) = options.spin.take() {
         root.semantics_part().declared.editable_text = true;
         root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range);
@@ -1170,6 +1211,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // composed, so Enter submits, Tab leaves and an arrow moves past
             // what the field shows.
             ed.commit_preedit(cx);
+            let menu_handled = menu_keys.as_ref().is_some_and(|keys| keys(cx, event));
+            if let Some(focus) = menu_focus { focus.sync_style(cx, field_ref); }
+            if menu_handled { event.stop_propagation(); return; }
             // A key puts the touch bar away (typing goes on from the
             // selection).
             if cx[touch.menu] { cx[touch.menu] = false; }
@@ -1284,6 +1328,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // three its line (one line: all of it).
         .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
             if off.holds(cx) { return; }
+            if let Some(focus) = menu_focus {
+                cx[focus.active] = None;
+                cx[focus.keyboard] = false;
+            }
             // A finger's press shows the touch handles for what it
             // selects; a mouse's hides them.
             if cx[touch.shown] != event.touch { cx[touch.shown] = event.touch; }
@@ -1343,6 +1391,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         })
         .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
+            if let Some(focus) = menu_focus {
+                if on { cx[focus.keyboard] = crate::events::focus_is_visible(); }
+                focus.sync_style(cx, field_ref);
+            }
             if !on && cx[touch.menu] { cx[touch.menu] = false; }
             if on {
                 if select_on_tab && crate::events::tabbing() { ed.select_all(cx); }

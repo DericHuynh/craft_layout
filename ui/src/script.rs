@@ -86,12 +86,16 @@ pub enum Check {
     /// Whether the target is drawn bigger than a pixel (`false`: visually
     /// hidden, though still in the accessibility tree).
     Drawn(&'static str, bool),
+    /// The target's bounds intersect the named viewport.
+    VisibleIn(&'static str, &'static str),
     /// The control named this is this place of this many in its set
     /// ("2 of 3"), as assistive technology reads it.
     Position(&'static str, usize, usize),
     /// The item named this is the active one: it has focus, or the focused
     /// composite points at it as its active descendant.
     Active(&'static str),
+    /// The named composite points to an active descendant of this name.
+    ActiveDescendant(&'static str, &'static str),
     /// A live region has announced this (since the test began).
     Announced(&'static str),
     /// The control named the first opens a popup of the second kind
@@ -207,11 +211,15 @@ impl Check {
     /// The target is drawn (`true`), or is visually hidden: there, but no
     /// bigger than a pixel.
     pub const fn drawn(target: &'static str, on: bool) -> Check { Check::Drawn(target, on) }
+    /// Some of the target is within the named viewport's bounds.
+    pub const fn visible_in(target: &'static str, viewport: &'static str) -> Check { Check::VisibleIn(target, viewport) }
     /// The control named `name` is `place` of `of` in its set.
     pub const fn position(name: &'static str, place: usize, of: usize) -> Check { Check::Position(name, place, of) }
     /// The item named `name` is the active one (focused, or the focused
     /// composite's active descendant).
     pub const fn active(name: &'static str) -> Check { Check::Active(name) }
+    /// Checks the relationship even while another element has keyboard focus.
+    pub const fn active_descendant(owner: &'static str, target: &'static str) -> Check { Check::ActiveDescendant(owner, target) }
     /// A live region has announced `text`.
     pub const fn announced(text: &'static str) -> Check { Check::Announced(text) }
     /// The control named `name` opens a popup of kind `kind`
@@ -355,6 +363,14 @@ impl Check {
                 let b = harness.bounds(target_of(target));
                 if (b.width > 1.5 && b.height > 1.5) == want { Ok(()) } else { Err(alloc::format!("{target} is {} by {}", b.width, b.height)) }
             }
+            Check::VisibleIn(target, viewport) => {
+                for selector in [target, viewport] {
+                    if !harness.exists(target_of(selector)) { return Err(missing(harness, selector)); }
+                }
+                let overlap = harness.bounds(target_of(target)).intersect(&harness.bounds(target_of(viewport)));
+                if overlap.width > 0.0 && overlap.height > 0.0 { Ok(()) }
+                else { Err(alloc::format!("{target} is outside {viewport}")) }
+            }
             Check::NoAria(line) => {
                 let snapshot = harness.aria_snapshot();
                 if snapshot.lines().any(|l| l.contains(line)) { Err(alloc::format!("a line of the ARIA snapshot has {line:?}:\n{snapshot}")) } else { Ok(()) }
@@ -369,6 +385,13 @@ impl Check {
                 let active = match focused.active_descendant { Some(id) => all.iter().find(|n| n.id == id).unwrap_or(focused), None => focused };
                 let is = match name.strip_prefix('#') { Some(id) => active.element_id.is_some_and(|e| alloc::format!("{e}") == id), None => active.name == name };
                 if is { Ok(()) } else { Err(alloc::format!("the active item is {:?} ({:?}), not {name:?}", active.name, active.role)) }
+            }
+            Check::ActiveDescendant(owner, target) => {
+                let owner = named(owner, |node| node.active_descendant.is_some())?;
+                let nodes = harness.accessibility();
+                let active = nodes.iter().find(|node| Some(node.id) == owner.active_descendant);
+                if active.is_some_and(|node| node.name == target) { Ok(()) }
+                else { Err(alloc::format!("{} points to {:?}, not {target:?}", owner.name, active.map(|node| node.name.as_str()))) }
             }
             Check::Popup(name, kind) => {
                 let n = named(name, |n| n.has_popup.is_some())?;
@@ -439,8 +462,8 @@ impl Check {
                     None => n.name == name,
                 };
                 let found = nodes.iter().filter(|n| is_source(n)).any(|n| {
-                    let reference = if matches!(self, Check::DescribedBy(..)) { n.described_by } else { n.labelled_by };
-                    reference.is_some_and(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))
+                    let references = if matches!(self, Check::DescribedBy(..)) { [n.described_by, None] } else { [n.labelled_by, n.also_labelled_by] };
+                    references.into_iter().flatten().any(|id| nodes.iter().any(|t| t.id == id && t.role.aria() == role && t.name == target))
                 });
                 if found { Ok(()) } else { Err(alloc::format!("{self} does not hold")) }
             }
@@ -507,9 +530,11 @@ impl core::fmt::Display for Check {
             Check::AriaTree(template) => write!(f, "the accessibility tree matches:\n{template}"),
             Check::NoAria(line) => write!(f, "the accessibility tree has no {line}"),
             Check::Drawn(target, true) => write!(f, "{target} is drawn"),
+            Check::VisibleIn(target, viewport) => write!(f, "{target} is visible inside {viewport}"),
             Check::Drawn(target, false) => write!(f, "{target} is visually hidden"),
             Check::Position(name, place, of) => write!(f, "{name} is {place} of {of}"),
             Check::Active(name) => write!(f, "{name} is the active item"),
+            Check::ActiveDescendant(owner, target) => write!(f, "{owner} points to {target} as its active descendant"),
             Check::Announced(text) => write!(f, "{text:?} is announced"),
             Check::Popup(name, kind) => write!(f, "{name} opens a {kind}"),
             Check::Controls(name, role, target) => write!(f, "{name} controls {role} {target}"),
@@ -551,9 +576,12 @@ pub fn facts(n: &crate::a11y::A11yNode) -> Vec<String> {
         if on { out.push(String::from(fact)); }
     }
     if n.role == crate::a11y::Role::Button && let Some(on) = n.checked { out.push(String::from(if on { "pressed" } else { "not pressed" })); }
+    if let Some(selected) = n.selected { out.push(String::from(if selected { "selection state selected" } else { "selection state unselected" })); }
+    if let Some(row) = n.structure.row_index { out.push(alloc::format!("row index {row}")); }
     if n.controls.is_some() { out.push(String::from("controls")); }
     if n.multiselectable { out.push(String::from("multiselectable")); }
     if n.labelled_by.is_some() { out.push(String::from("labelled by")); }
+    if !n.role_description.is_empty() { out.push(alloc::format!("role description {}", n.role_description)); }
     if let Some(a) = n.autocomplete { out.push(alloc::format!("autocomplete {}", a.aria())); }
     if let Some([_, min, max]) = n.value { out.push(alloc::format!("range {min}..{max}")); }
     if let Some(text) = &n.value_text { out.push(alloc::format!("value text {text:?}")); }

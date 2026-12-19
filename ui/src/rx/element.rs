@@ -337,7 +337,7 @@ pub(crate) struct Semantics<'b> {
     /// Its value as text, for assistive technology.
     pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     pub(crate) controls: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
-    pub(crate) label_source: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
+    pub(crate) label_source: Option<Box<dyn Fn(&Ctx<'b>) -> [Option<crate::view::ElementRef>; 2] + 'b>>,
     pub(crate) description_source: Option<Box<dyn Fn(&Ctx<'b>) -> Option<crate::view::ElementRef> + 'b>>,
     /// Its description, following cells (`aria_description_with`).
     pub(crate) description_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
@@ -918,15 +918,27 @@ impl<'b> Element<'b> {
     /// While that node is unavailable, the element keeps its own name.
     pub fn aria_labelled_by_ref(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
         let semantics = self.semantics_part();
-        semantics.label_source = Some(Box::new(move |cx| cx[target]));
+        semantics.label_source = Some(Box::new(move |cx| [cx[target], None]));
         semantics.declared.label_source_keeps_own = false;
         self
     }
     /// Use this element's name followed by the name of the exposed node in 'target'.
     pub fn aria_labelled_by_ref_with_own(mut self, target: Input<'b, Option<crate::view::ElementRef>>) -> Self {
         let semantics = self.semantics_part();
-        semantics.label_source = Some(Box::new(move |cx| cx[target]));
+        semantics.label_source = Some(Box::new(move |cx| [cx[target], None]));
         semantics.declared.label_source_keeps_own = true;
+        self
+    }
+    /// Takes its accessible name from two exposed elements in the given
+    /// order. An unavailable source is skipped.
+    pub fn aria_labelled_by_refs(
+        mut self,
+        first: Input<'b, Option<crate::view::ElementRef>>,
+        second: Input<'b, Option<crate::view::ElementRef>>,
+    ) -> Self {
+        let semantics = self.semantics_part();
+        semantics.label_source = Some(Box::new(move |cx| [cx[first], cx[second]]));
+        semantics.declared.label_source_keeps_own = false;
         self
     }
     /// Takes its description from an exposed element (`aria-describedby`).

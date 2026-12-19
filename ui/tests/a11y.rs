@@ -20,6 +20,7 @@ enum Ids {
     Save,
     Close,
     Elsewhere,
+    ValueSlider,
 }
 
 impl Names<kind::Id> for Ids {}
@@ -30,6 +31,8 @@ fn the_tree_names_roles_and_follows_focus() {
     let mut web = WebApp::rx(400.0, 300.0, |cx| {
         let count = cx.input(0);
         let help = cx.node_ref();
+        let single = cx.input([50.0]);
+        let pair = cx.input([50.0, 70.0]);
         column()
             .child(column().role(Role::Heading(1)).child(Text::untranslated("Settings")))
             .child(show(move |cx| cx[count] == 0).then_element(move |_| column().role(Role::Text).node_ref(help).child(Text::untranslated("Plain words"))))
@@ -37,6 +40,10 @@ fn the_tree_names_roles_and_follows_focus() {
                 .on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::untranslated("Close")).child(Text::untranslated("×")))
             .child(rx::div().role(Role::Image).size_6().aria_label(Text::untranslated("vibrant red")).aria_labelled_by_ref_with_own(help))
+            .child(rx::components::RangeSlider::new(single, [Text::untranslated("Visible minimum")])
+                .label(Text::untranslated("Visible range")).label_thumbs_by_group().visible_thumb_labels())
+            .child(rx::components::RangeSlider::new(pair, [Text::untranslated("Low"), Text::untranslated("High")])
+                .label(Text::untranslated("Explicit range")).label_thumbs_by_group())
             .child(column().id(Ids::Docs).child(Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
             // A region away from the origin, a button in it: the mirror
@@ -55,6 +62,16 @@ fn the_tree_names_roles_and_follows_focus() {
     let swatch = find(Role::Image, "vibrant red Plain words");
     assert_eq!(swatch.labelled_by, Some(help.id));
     assert_eq!(swatch.own_label.as_deref(), Some("vibrant red"));
+    let caption = find(Role::Text, "Visible minimum");
+    let visible_group = find(Role::Group, "Visible range");
+    let visible_thumb = find(Role::Slider, "Visible minimum Visible range");
+    assert_eq!(visible_thumb.labelled_by, Some(caption.id));
+    assert_eq!(visible_thumb.also_labelled_by, Some(visible_group.id));
+    assert_eq!(visible_thumb.own_label, None);
+    let explicit_group = find(Role::Group, "Explicit range");
+    let explicit_thumb = find(Role::Slider, "Low Explicit range");
+    assert_eq!(explicit_thumb.labelled_by, Some(explicit_group.id));
+    assert_eq!(explicit_thumb.own_label.as_deref(), Some("Low"));
     find(Role::Button, "Close");
     let docs = find(Role::Link, "Docs");
     assert_eq!(docs.href.as_deref(), Some("https://example.com"));
@@ -71,6 +88,9 @@ fn the_tree_names_roles_and_follows_focus() {
         let image = &native.nodes.iter().find(|(id, _)| id.0 == swatch.id).unwrap().1;
         assert_eq!(image.label(), Some("vibrant red Plain words"));
         assert_eq!(image.labelled_by().first().map(|id| id.0), Some(help.id));
+        let native_thumb = &native.nodes.iter().find(|(id, _)| id.0 == visible_thumb.id).unwrap().1;
+        assert_eq!(native_thumb.label().unwrap(), "Visible minimum Visible range");
+        assert_eq!(native_thumb.labelled_by().iter().map(|id| id.0).collect::<Vec<_>>(), vec![caption.id, visible_group.id]);
     }
     std::fs::write(&path, format!("{{\"tree\":{json},\"update\":{}}}", update.to_json())).unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a11y_dom.mjs");
@@ -91,6 +111,41 @@ fn the_tree_names_roles_and_follows_focus() {
     assert_eq!(swatch_without_help.own_label, None);
     web.a11y_action(save.id, 1);
     assert!(web.harness().accessibility().iter().any(|n| n.id == save.id && n.focused));
+}
+
+#[test]
+fn slider_value_text_and_thumb_position_follow_the_same_normalized_value() {
+    use craft_ui::render::PaintOp;
+    let host = HostCell::new(50.0);
+    let from_host = host.clone();
+    let mut app = Harness::rx(400.0, 180.0, move |cx| {
+        let value = cx.input(from_host.peek());
+        cx.effect(move |cx| from_host.get(cx), move |cx, price| cx[value] = price);
+        rx::components::Slider::new(value).range(10.0, 200.0).step(10.0).w(px(240.0))
+            .id(Ids::ValueSlider).label(Text::untranslated("Price"))
+            .format_value(|value| Text::data(format!("${value:.2}"))).into()
+    });
+    let check = |app: &Harness, value: f32| {
+        let slider = app.accessibility().into_iter().find(|n| n.role == Role::Slider).unwrap();
+        assert_eq!(slider.value, Some([value, 10.0, 200.0]));
+        assert_eq!(slider.value_text, Some(format!("${value:.2}")));
+        let track = app.bounds(Ids::ValueSlider);
+        let thumb = app.paint_of(Ids::ValueSlider).ops.into_iter().find_map(|op| match op {
+            PaintOp::Quad { border, background: Some(_), bounds, .. } if border == [2.0; 4] => Some(bounds),
+            _ => None,
+        }).expect("the slider draws a bordered thumb");
+        let expected = track.x + track.width * (value - 10.0) / 190.0;
+        assert!((thumb.center().0 - expected).abs() <= 1.0, "thumb {thumb:?}, expected center {expected}");
+    };
+    check(&app, 50.0);
+    for (requested, shown) in [(100.0, 100.0), (500.0, 200.0), (0.0, 10.0), (7.0, 10.0)] {
+        host.set(requested);
+        app.advance(0.0);
+        check(&app, shown);
+    }
+    let track = app.bounds(Ids::ValueSlider);
+    app.click((track.x + track.width * 0.13, track.center().1));
+    check(&app, 30.0);
 }
 
 #[test]

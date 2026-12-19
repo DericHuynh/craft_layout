@@ -55,6 +55,17 @@ const swatch = find((e) => e.attrs.role === 'img' && e.attrs['aria-label'] === '
 if (!swatch.id || swatch.attrs['aria-labelledby'] !== [swatch.id, help.id].join(' ')) {
   fail('the swatch did not retain its own name before the referenced text');
 }
+const visibleThumb = find((e) => e.attrs['aria-label'] === 'Visible minimum Visible range', 'slider with a visible label');
+const visibleCaption = find((e) => e.textContent === 'Visible minimum', 'visible slider label');
+const visibleRange = find((e) => e.attrs['aria-label'] === 'Visible range', 'visibly labelled slider group');
+if (!visibleCaption.id || !visibleRange.id || visibleThumb.attrs['aria-labelledby'] !== [visibleCaption.id, visibleRange.id].join(' ')) {
+  fail('the slider did not refer to its visible thumb label before its group');
+}
+const explicitThumb = find((e) => e.attrs['aria-label'] === 'Low', 'slider with an explicit label');
+const explicitRange = find((e) => e.attrs['aria-label'] === 'Explicit range', 'explicitly labelled slider group');
+if (!explicitThumb.id || !explicitRange.id || explicitThumb.attrs['aria-labelledby'] !== [explicitThumb.id, explicitRange.id].join(' ')) {
+  fail('the slider did not refer to its own label before its group');
+}
 find((e) => e.tagName === 'BUTTON' && e.textContent === 'Close', 'button named by its label');
 const docs = find((e) => e.tagName === 'A' && e.href === 'https://example.com', 'link');
 if (save.tabIndex !== 0) fail('a button is not focusable');

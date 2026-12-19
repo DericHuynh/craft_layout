@@ -1104,6 +1104,12 @@ impl crate::input::Host for Harness {
                 if !allowed { return Err(alloc::format!("{target:?} has no accessibility activation action")); }
                 events::a11y_click(el);
             }
+            Input::A11yFocus(target) => {
+                settle();
+                let Some((Some(el), _)) = Self::find_in(&target, None) else { return Err(Self::miss(&target)); };
+                events::focus_element(el);
+                settle();
+            }
             Input::Click(target) | Input::RightClick(target) | Input::ShiftClick(target) => {
                 let button = if matches!(input, Input::RightClick(_)) { MouseButton::Right } else { MouseButton::Left };
                 let held = if matches!(input, Input::ShiftClick(_)) { Modifiers { shift: true, ..none } } else { none };

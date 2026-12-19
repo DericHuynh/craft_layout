@@ -262,6 +262,8 @@ pub(super) static TEXT_GENERATIONS: core::sync::atomic::AtomicU64 = core::sync::
 /// scrolling, drawings and anchoring.
 #[derive(Default)]
 pub(crate) struct Extra {
+    /// The control to revisit on keyboard entry into a toolbar.
+    pub(crate) last_toolbar_control: Option<El>,
     /// In the arena of the scope that mounted the element, which removes
     /// the element before freeing it.
     pub handlers: Option<Held<crate::events::Handlers<'static>>>,

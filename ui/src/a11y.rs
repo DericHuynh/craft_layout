@@ -383,6 +383,8 @@ impl CurrentKind {
 pub struct Declared {
     /// Which way it runs (`aria-orientation`).
     pub orientation: Option<Orientation>,
+    /// Tab treats this toolbar as one stop, remembering its last control.
+    pub(crate) toolbar_tab_stop: bool,
     /// More than one item can be selected at once (`aria-multiselectable`).
     pub multiselectable: bool,
     /// Its level in a hierarchy (`aria-level`): a tree item's depth, a
@@ -551,7 +553,7 @@ pub struct Semantics {
     /// The mounted element this control operates.
     pub(crate) controls: Option<crate::view::ElementRef>,
     /// The mounted element that supplies this node's accessible name.
-    pub(crate) label_source: Option<crate::view::ElementRef>,
+    pub(crate) label_source: [Option<crate::view::ElementRef>; 2],
     pub(crate) description_source: Option<crate::view::ElementRef>,
     /// Its content is loading (`aria-busy`, `State::Busy`).
     pub busy: bool,
@@ -646,6 +648,8 @@ pub struct A11yNode {
     pub controls: Option<u64>,
     /// The exposed node supplying this popup's name (aria-labelledby).
     pub labelled_by: Option<u64>,
+    /// The second element ID in this node's accessible name, when present.
+    pub also_labelled_by: Option<u64>,
     /// The element's own name when it comes before a referenced label.
     pub own_label: Option<String>,
     /// The exposed node supplying this element's description (aria-describedby).
@@ -738,7 +742,14 @@ pub(crate) fn relate(nodes: &mut [A11yNode]) {
         // An item that has the focus itself (a drop indicator in a
         // keyboard drag) points at no other item.
         let holds = focused.filter(|&f| !matches!(nodes[f].role, Role::Option | Role::Row | Role::TreeItem | Role::Cell | Role::GridCell));
-        let holder = holds.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c) || nodes[f].controls == Some(nodes[c].id))).or(composites.first().copied());
+        // A searchbox stays associated with its own item even while a
+        // submenu or subdialog temporarily takes keyboard focus.
+        let controller = composites.iter().copied().filter(|&c| nodes[c].role == Role::Menu).find_map(|c| {
+            nodes.iter().position(|node| node.role == Role::Searchbox && node.controls == Some(nodes[c].id))
+        });
+        let holder = controller
+            .or_else(|| holds.filter(|&f| composites.iter().any(|&c| c == f || around_focus.contains(&c) || nodes[f].controls == Some(nodes[c].id))))
+            .or(composites.first().copied());
         if let Some(holder) = holder {
             nodes[holder].active_descendant = Some(nodes[claim].id);
         }
@@ -960,6 +971,7 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if let Some(id) = node.controls { out.push_str(&alloc::format!(",\"controls\":{id}")); }
     if let Some(id) = node.labelled_by { out.push_str(&alloc::format!(",\"labelledBy\":{id}")); }
+    if let Some(id) = node.also_labelled_by { out.push_str(&alloc::format!(",\"alsoLabelledBy\":{id}")); }
     if let Some(name) = &node.own_label { out.push_str(",\"ownLabel\":"); escape(out, name); }
     if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     if node.editable_text { out.push_str(",\"editableText\":true"); }

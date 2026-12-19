@@ -25,6 +25,8 @@ pub enum Input<'a> {
     Click(Target<'a>),
     /// Activates a control through its accessibility action.
     A11yActivate(Target<'a>),
+    /// Moves focus through the accessibility API.
+    A11yFocus(Target<'a>),
     /// A right click on the element at a target.
     RightClick(Target<'a>),
     /// A click with Shift held, on the element at a target.
@@ -309,7 +311,8 @@ impl<'a> Input<'a> {
 ///   area; `touch-move:TARGET`, the finger held moving there;
 ///   `deactivate` and `activate`,
 ///   the window; `blur`, focus leaving the app;
-/// - `a11y-activate:TARGET`, activation through the accessibility tree;
+/// - `a11y-activate:TARGET` and `a11y-focus:TARGET`, activation and focus
+///   through the accessibility API;
 /// - a drag between targets: `drag:FROM -> TO`, `TO @top` or `TO @bottom`
 ///   for its edge, `long-press-drag:FROM -> TO` by a finger, `drag-hold:FROM -> TO`
 ///   held until `release`; files dropped on one: `drop-on:PATH|PATH -> TO`;
@@ -328,6 +331,7 @@ impl<'a> Input<'a> {
         Ok(match verb {
             "click" => Input::Click(target(rest)),
             "a11y-activate" => Input::A11yActivate(target(rest)),
+            "a11y-focus" => Input::A11yFocus(target(rest)),
             "right-click" => Input::RightClick(target(rest)),
             "shift-click" => Input::ShiftClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
@@ -524,6 +528,7 @@ impl fmt::Display for Input<'_> {
                 target(f, at)
             }
             Input::A11yActivate(at) => { f.write_str("a11y-activate:")?; target(f, at) }
+            Input::A11yFocus(at) => { f.write_str("a11y-focus:")?; target(f, at) }
             Input::RightClick(at) => {
                 f.write_str("right-click:")?;
                 target(f, at)

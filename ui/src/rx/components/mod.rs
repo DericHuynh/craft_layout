@@ -431,7 +431,7 @@ mod title_bar;
 mod tree;
 pub use bars::*;
 pub use button::*;
-pub use calendar::{Calendar, CalendarDuration, CalendarView, DatePicker, DateRange, DateValue};
+pub use calendar::{Calendar, CalendarDuration, CalendarSelectionAlignment, CalendarView, DatePicker, DateRange, DateValue};
 pub use date_field::DateField;
 pub use carousel::Carousel;
 pub use chart::{Chart, Sankey};

@@ -18,6 +18,8 @@ pub struct RangeSlider<'b, const N: usize> {
     orientation: Orientation,
     show_value: bool,
     label: Option<Text>,
+    label_thumbs_by_group: bool,
+    visible_thumb_labels: bool,
     id: Option<crate::name::NameId>,
     disabled: Option<Prop<'b, bool>>,
     style: StyleRefinement,
@@ -28,7 +30,8 @@ impl<'b, const N: usize> RangeSlider<'b, N> {
     pub fn new<T: Into<Text>>(values: impl IntoBinding<'b, [f32; N]>, names: [T; N]) -> Self {
         assert!(N != 0, "a range slider needs at least one thumb");
         Self { values: values.into_binding(), names: names.map(Into::into), range: (0.0, 100.0), step: 1.0,
-            orientation: Orientation::Horizontal, show_value: false, label: None, id: None, disabled: None, style: StyleRefinement::default() }
+            orientation: Orientation::Horizontal, show_value: false, label: None, label_thumbs_by_group: false,
+            visible_thumb_labels: false, id: None, disabled: None, style: StyleRefinement::default() }
     }
 
     /// The inclusive range of the track.
@@ -51,6 +54,12 @@ impl<'b, const N: usize> RangeSlider<'b, N> {
     /// The name of the group of sliders.
     pub fn label(mut self, label: impl Into<Text>) -> Self { self.label = Some(label.into()); self }
 
+    /// Appends the group's name to each thumb's accessible name.
+    pub fn label_thumbs_by_group(mut self) -> Self { self.label_thumbs_by_group = true; self }
+
+    /// Shows a label for every thumb. Pressing a label focuses its thumb.
+    pub fn visible_thumb_labels(mut self) -> Self { self.visible_thumb_labels = true; self }
+
     /// Shows and announces the values of all thumbs as they change.
     pub fn show_value(mut self) -> Self { self.show_value = true; self }
 }
@@ -69,7 +78,8 @@ impl<const N: usize> Styled for RangeSlider<'_, N> {
 
 impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
     fn from(slider: RangeSlider<'b, N>) -> View<'b> {
-        let RangeSlider { values, names, range: (min, max), step, orientation, show_value, label, id, disabled, style } = slider;
+        let RangeSlider { values, names, range: (min, max), step, orientation, show_value, label, label_thumbs_by_group,
+            visible_thumb_labels, id, disabled, style } = slider;
         crate::rx::view(move |cx| {
             let model = cx.place(values);
             let values = cx.derive(move |cx| {
@@ -101,6 +111,9 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
             });
             let track = cx.node_ref();
             let thumbs: [_; N] = core::array::from_fn(|_| cx.node_ref());
+            let group_name = if label_thumbs_by_group && label.is_some() { Some(track) } else { None };
+            let thumb_labels: Option<[_; N]> = visible_thumb_labels.then(|| core::array::from_fn(|_| cx.node_ref()));
+            let mut captions = crate::rx::row().gap_3().flex_wrap();
             let drag = cx.input(None::<(usize, f32)>);
             let colors = crate::theme::colors();
             let look = |part| kit::<crate::looks::Slider>(&part);
@@ -139,7 +152,7 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
             let digits = super::forms::slider_decimals(step) as u8;
             let format = move |value| crate::intl::Quantity::decimal(value as f64, digits).map(crate::intl::number).unwrap_or_default();
             for (index, name) in names.into_iter().enumerate() {
-                let thumb = div().role(Role::Slider).aria_label(name).focusable().node_ref(thumbs[index])
+                let mut thumb = div().role(Role::Slider).aria_label(name.clone()).focusable().node_ref(thumbs[index])
                     .look(&look(SliderPart::Thumb)).aria_orientation(orientation).aria_value_step(step)
                     .state(State::Disabled, move |cx| disabled.holds(cx))
                     .state(State::Dragging, move |cx| cx[drag].is_some_and(|(dragged, _)| index == dragged))
@@ -177,8 +190,17 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                         else { at.left(relative(if rtl { 1.0 - position } else { position })).top(relative(0.5)) }
                     }))
                     .place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y()));
+                if let Some(caption) = thumb_labels.map(|labels| labels[index]) {
+                    captions = captions.child(div().role(Role::Text).node_ref(caption)
+                        .child(super::Label::new(name).for_control(thumbs[index])));
+                    thumb = if let Some(group) = group_name { thumb.aria_labelled_by_refs(caption, group) }
+                        else { thumb.aria_labelled_by_ref(caption) };
+                } else if let Some(group) = group_name {
+                    thumb = thumb.aria_labelled_by_ref_with_own(group);
+                }
                 root = root.child(thumb);
             }
+            if visible_thumb_labels { root = crate::rx::column().gap_2().child(captions).child(root); }
             if show_value {
                 let output = div().role(Role::Status).live().text_sm().font_medium().tabular_nums()
                     .child(crate::rx::text(move |cx| {

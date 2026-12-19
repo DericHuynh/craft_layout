@@ -105,6 +105,20 @@ pub(super) const SLIDER: Spec = Spec {
     parts: slider,
 };
 
+#[messages]
+enum SliderSample {
+    #[text("Volume and ranges")] Default,
+    #[text("Visible thumb label")] Visible,
+    #[text("Explicit thumb labels")] Explicit,
+    #[text("Formatted currency")] Currency,
+    #[text("Minimum")] Minimum,
+    #[text("Maximum")] Maximum,
+    #[text("Price")] Price,
+    #[text("Set price to 100")] SetPrice,
+    #[text("Set price above the range")] SetAbove,
+    #[text("Set price below the range")] SetBelow,
+}
+
 fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(40.0f32);
     let step = cx.input(0u8);
@@ -112,12 +126,33 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let vertical = cx.input(false);
     let labelled = cx.input(false);
     let thumbs = cx.input(0u8);
+    let sample = cx.input(0u8);
+    let single = cx.input([50.0]);
+    let paired = cx.input([50.0, 70.0]);
+    let price = cx.input(50.0);
     let pair = cx.input([25.0, 75.0]);
     let triple = cx.input([25.0, 50.0, 75.0]);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs]), move |_, (step, shown, vertical, labelled, thumbs)| {
+        .child(dynamic(move |cx| (cx[step], cx[shown], cx[vertical], cx[labelled], cx[thumbs], cx[sample]), move |_, (step, shown, vertical, labelled, thumbs, sample)| {
             let step = [1.0, 10.0, 25.0][step as usize];
             let orientation = if vertical { craft_ui::a11y::Orientation::Vertical } else { craft_ui::a11y::Orientation::Horizontal };
+            if sample == 1 {
+                return RangeSlider::new(single, [SliderSample::Minimum]).range(10.0, 200.0).step(2.0)
+                    .label(M::Volume).label_thumbs_by_group().visible_thumb_labels().id(Ids::Subject).into();
+            }
+            if sample == 2 {
+                return RangeSlider::new(paired, [SliderSample::Minimum, SliderSample::Maximum]).range(10.0, 200.0).step(2.0)
+                    .label(M::Volume).label_thumbs_by_group().id(Ids::Subject).into();
+            }
+            if sample == 3 {
+                return rx::column().gap_2()
+                    .child(Slider::new(price).range(10.0, 200.0).step(10.0).label(SliderSample::Price).id(Ids::Subject)
+                        .format_value(|value| Text::data(format!("${value:.2}"))).show_value())
+                    .child(Button::new(SliderSample::SetPrice).outline().on_click(move |cx| cx[price] = 100.0))
+                    .child(Button::new(SliderSample::SetAbove).outline().on_click(move |cx| cx[price] = 500.0))
+                    .child(Button::new(SliderSample::SetBelow).outline().on_click(move |cx| cx[price] = 7.0))
+                    .into();
+            }
             if thumbs != 0 {
                 let range: rx::View<'_> = if thumbs == 1 {
                     let slider = RangeSlider::new(pair, [M::MinVolume, M::MaxVolume]).step(step).orientation(orientation).label(M::Volume).id(Ids::Subject);
@@ -136,10 +171,16 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let slider = if shown { slider.show_value() } else { slider };
             if labelled { slider.visible_label(M::Volume).into() } else { slider.label(M::Volume).into() }
         }))
-        .child(rx::show(move |cx| cx[thumbs] == 0).then(move |_| rx::div().text_sm().text_color(colors().muted_foreground)
+        .child(rx::show(move |cx| cx[thumbs] == 0 && cx[sample] == 0).then(move |_| rx::div().text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))).into()))
         .into();
     let code = cx.derive(move |cx| {
+        match cx[sample] {
+            1 => return String::from("RangeSlider::new(value, [\"Minimum\"])\n    .range(10.0, 200.0).step(2.0).label(\"Volume\")\n    .label_thumbs_by_group().visible_thumb_labels()"),
+            2 => return String::from("RangeSlider::new(values, [\"Minimum\", \"Maximum\"])\n    .range(10.0, 200.0).step(2.0).label(\"Volume\")\n    .label_thumbs_by_group()"),
+            3 => return String::from("Slider::new(price).range(10.0, 200.0).step(10.0).label(\"Price\")\n    .format_value(|value| Text::data(format!(\"${value:.2}\")))\n    .show_value()"),
+            _ => {}
+        }
         let step = [1, 10, 25][cx[step] as usize];
         let orientation = if cx[vertical] { ".orientation(Orientation::Vertical)" } else { "" };
         let output = if cx[shown] { ".show_value()" } else { "" };
@@ -157,6 +198,7 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(vertical, Arg::Vertical),
         bool_arg(labelled, Arg::Label),
         choice(thumbs, Arg::Range, &[M::OneThumb, M::TwoThumbs, M::ThreeThumbs]),
+        choice(sample, Arg::Sample, &[SliderSample::Default, SliderSample::Visible, SliderSample::Explicit, SliderSample::Currency]),
     ] }
 }
 
@@ -590,9 +632,13 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(None::<Date>);
     let days = cx.input(None::<DateRange>);
     let separate = cx.input(alloc::vec::Vec::<Date>::new());
+    let selected = Date::new(2020, 2, 3).expect("February 3, 2020");
+    let initial_day = cx.input(Some(selected));
+    let initial_range = cx.input(Some(DateRange { start: selected, end: Some(selected.add_days(7)) }));
     let (range, disabled, invalid) = (cx.input(false), cx.input(false), cx.input(false));
     let many = cx.input(false);
     let (duration, example) = (cx.input(0u8), cx.input(0u8));
+    let layout = cx.input(0u8);
     // The month shown, kept here: the calendar turns it, and so does the
     // app's Today button.
     let shown = cx.input(today);
@@ -602,8 +648,28 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let durations = [CalendarDuration::Month, CalendarDuration::Days(2), CalendarDuration::Days(3), CalendarDuration::Weeks(1), CalendarDuration::Weeks(2)];
     let turns = cx.input(0usize);
     let canvas = rx::column().gap_3().items_start()
-        .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many]), move |_, (sunday, range, invalid, example, many)| {
+        .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |_, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
+            if layout == 1 {
+                let april = Date::new(2026, 4, 1).expect("April 1, 2026");
+                return if range {
+                    Calendar::new(days).month(april).today(today).visible_months(2).label(M::CalendarTripDates).into()
+                } else {
+                    Calendar::new(value).month(april).today(today).visible_months(2).label(M::CalendarAppointmentDate).into()
+                };
+            }
+            if layout > 1 {
+                let alignment = match layout {
+                    2 => CalendarSelectionAlignment::Start,
+                    3 => CalendarSelectionAlignment::Center,
+                    _ => CalendarSelectionAlignment::End,
+                };
+                return if range {
+                    Calendar::new(initial_range).today(today).visible_months(3).selection_alignment(alignment).into()
+                } else {
+                    Calendar::new(initial_day).today(today).visible_months(3).selection_alignment(alignment).into()
+                };
+            }
             let shown = [shown, june, april, shown][usize::from(example)];
             if many {
                 let mut calendar = Calendar::new(separate).today(today).first_day_of_week(first).visible_month(shown)
@@ -652,6 +718,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday]),
         choice(duration, Arg::Kind, &[M::CalendarMonth, M::CalendarTwoDays, M::CalendarThreeDays, M::CalendarOneWeek, M::CalendarTwoWeeks]),
         choice(example, Arg::Sample, &[M::CalendarSeptember, M::CalendarJune, M::CalendarApril, M::CalendarLimitedRange]),
+        choice(layout, Arg::GridLayout, &[M::CalendarSingleMonth, M::CalendarNamedMonths, M::CalendarSelectedFirst, M::CalendarSelectedCenter, M::CalendarSelectedLast]),
         bool_arg(range, Arg::Range), bool_arg(many, Arg::PickMany), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
 }
 
@@ -961,15 +1028,39 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let september = Date::new(2026, 9, 1).unwrap_or_else(|| unreachable!("a date"));
     let (day, days) = (cx.input(None::<Date>), cx.input(None::<DateRange>));
     let (range, close) = (cx.input(false), cx.input(true));
+    let (editable, required, disabled) = (cx.input(false), cx.input(false), cx.input(false));
+    let submissions = cx.input(0usize);
     let canvas = rx::div().w_full().max_w(px(320.0))
-        .child(dynamic(move |cx| (cx[range], cx[close]), move |_, (range, close)| if range {
-            DatePicker::new(days).month(september).close_on_select(close).id(Ids::Subject).into()
-        } else {
-            DatePicker::new(day).month(september).close_on_select(close).id(Ids::Subject).into()
+        .child(dynamic(move |cx| (cx[range], cx[close], cx[editable], cx[required]), move |_, (range, close, editable, required)| {
+            if !editable {
+                return if range { DatePicker::new(days).month(september).close_on_select(close).id(Ids::Subject).into() }
+                else { DatePicker::new(day).month(september).close_on_select(close).id(Ids::Subject).into() };
+            }
+            let control: rx::View<'_> = if range {
+                let mut picker = DatePicker::new(days).editable().month(september).close_on_select(close)
+                    .label(M::CalendarTripDates).disabled(move |cx| cx[disabled]).id(Ids::Subject);
+                if required { picker = picker.required(); }
+                picker.into()
+            } else {
+                let mut picker = DatePicker::new(day).editable().month(september).close_on_select(close)
+                    .label(M::BirthDate).disabled(move |cx| cx[disabled]).id(Ids::Subject);
+                if required { picker = picker.required(); }
+                picker.into()
+            };
+            rx::column().gap_2().items_start()
+                .child(Form::new().on_submit(move |cx| cx[submissions] += 1).child(control)
+                    .child(Button::new(M::SubmitForm).submit()))
+                .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| {
+                    let selected = if range { cx[days].written() } else { cx[day].written() };
+                    selected.map_or(M::NothingPicked, M::Picked)
+                })))
+                .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::DateSubmissions(cx[submissions]))))
+                .into()
         }))
         .into();
     let code = cx.derive(move |cx| format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0}){2}", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" }, if cx[close] { "" } else { "\n    .close_on_select(false)" }));
-    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range), bool_arg(close, Arg::CloseOnSelect)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range), bool_arg(close, Arg::CloseOnSelect),
+        bool_arg(editable, Arg::LiveEdit), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
 }
 
 pub(super) const COLOR_PICKER: Spec = Spec {
@@ -1489,6 +1580,31 @@ pub enum GridListMsg {
     #[text("Import animals")] ImportAnimals,
     #[text("Search animals")] SearchAnimals,
     #[text("Select Dog")] SelectDog,
+    #[text("Leave focus alone")] KeepFocus,
+    #[text("Focus the grid")] FocusGrid,
+    #[text("Focus the first row")] FocusFirstRow,
+    #[text("Focus the last row")] FocusLastRow,
+    #[text("Escape reached the page")] EscapeReachedPage,
+    #[text("Open animals dialog")] OpenDialog,
+    #[text("Animals dialog")] AnimalsDialog,
+    #[text("Animal tags")] Tags,
+    #[text("Tag {0}")] NumberedTag(u64),
+    #[text("Removed tag {0}")] RemovedTag(u64),
+    #[text("Pick a name")] GridCombo,
+    #[text("Format an animal")] Toolbar,
+    #[text("Animal notes")] PlainField,
+    #[text("Drag with the row")] DragRow,
+    #[text("Drag with the handle")] DragHandle,
+    #[text("Drop on another grid's row")] DragToRow,
+    #[text("Drop on another grid")] DragToGrid,
+    #[text("Drag {0}")] DragAnimal(String),
+    #[text("Drag starts: {0}")] DragStarts(u64),
+    #[text("Order: {0}")] DragOrder(String),
+    #[text("Keep all rows selected")] PreserveSelection,
+    #[text("Dropped on {0}: {1}")] DragResult(String, String),
+    #[text("Nothing dropped yet")] NoDrop,
+    #[text("Reordered within a section")] ReorderedSection,
+    #[text("Moved between sections")] MovedSection,
 }
 use GridListMsg as G;
 
@@ -1503,10 +1619,31 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (mode, replace, checks, tabs, focusing, layout, horizontal, rtl) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
     let (keep, actions, empty, long, sections, pages) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]), (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages], cx[on_release]));
+    let (autofocus, all, required) = (cx.input(0u8), cx.input(false), cx.input(false));
+    let (links, dialog, tags, composites) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    let (drag, drag_disabled) = (cx.input(0u8), cx.input(false));
+    let opened = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| ((cx[mode], cx[replace], cx[checks], cx[tabs], cx[focusing], cx[layout], cx[horizontal], cx[rtl]),
+        (cx[keep], cx[actions], cx[empty], cx[long], cx[sections], cx[pages], cx[on_release]),
+        (cx[autofocus], cx[all], cx[required], cx[links], cx[dialog], cx[tags], cx[composites], cx[drag], cx[drag_disabled]));
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
-        .child(dynamic(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release))| {
-            let picked = cx.input(Picked::<u16>::none());
+        .child(dynamic(args, move |cx, ((mode, replace, checks, tabs, focusing, layout, horizontal, rtl), (keep, actions, empty, long, sections, pages, on_release),
+            (autofocus, all, required, links, dialog, tags, composites, drag, drag_disabled))| {
+            if drag != 0 { return grid_list_drag(cx, drag, horizontal, sections, all, long, drag_disabled, actions); }
+            if dialog {
+                return rx::column().child(Button::new(G::OpenDialog).on_click(move |cx| cx[opened] = true))
+                    .child(Dialog::new(opened).title(G::AnimalsDialog).content_element(move |cx| {
+                        let search = cx.input(String::new());
+                        let picked = cx.input(Picked::<u16>::none());
+                        rx::column().gap_2()
+                            .child(TextInput::new(search).label(G::SearchAnimals))
+                            .child(GridList::labeled(|_, i: &u16| animal(*i)).label(G::Animals)
+                                .items(alloc::vec![0, 1, 2]).selection(picked).mode(Mode::Multiple).checkboxes())
+                    })).into();
+            }
+            let picked = cx.input(if all { Picked::All } else if required { [0u16].into_iter().collect() } else { Picked::none() });
+            let escaped = cx.input(false);
+            let removed_tag = cx.input(None::<u8>);
             let acted = cx.input(None::<u16>);
             let shown = cx.input(None::<u16>);
             let notes = cx.input(String::new());
@@ -1514,9 +1651,23 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let mut list = GridList::labeled(|_, i: &u16| animal(*i)).label(G::Animals)
                 .selection(picked)
                 .mode([Mode::None, Mode::Single, Mode::Multiple][mode as usize])
-                .disabled(|_, i| *i == 3)
+                .disabled(move |_, i| !all && *i == 3)
                 .row(move |row| {
                     let i = row.key;
+                    if tags && i == 0 {
+                        let mut group = TagGroup::labeled(|_| alloc::vec![1u8, 2, 3], |_, key| G::NumberedTag(u64::from(*key))).label(G::Tags);
+                        if tabs { group = group.on_remove(move |cx, keys| cx[removed_tag] = keys.first().copied()); }
+                        return group.into();
+                    }
+                    if composites {
+                        return match i {
+                            0 => Combobox::labeled(row.cx.input(None::<&'static str>), |_, name| Text::untranslated(*name))
+                                .items(["Ada", "Grace"]).accessibility_label(G::GridCombo).into(),
+                            1 => Toolbar::new().label(G::Toolbar).child(Button::new(M::Bold)).child(Button::new(M::Italic)).into(),
+                            2 => TextInput::new(notes).label(G::PlainField).into(),
+                            _ => rx::label(animal(i)).into(),
+                        };
+                    }
                     let name = animal_name(i);
                     let mut line = rx::row().flex_1().items_center().gap_2()
                         .child(rx::div().flex_1().text_no_wrap().child(rx::label(animal(i))))
@@ -1531,6 +1682,20 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 list.items((0..count).collect())
             };
             if replace { list = list.behavior(Behavior::Replace); }
+            if required { list = list.disallow_empty(); }
+            if links {
+                list = list.row_href(|which| match which {
+                    0 => Some(craft_ui::url::Url::from_static("https://example.com/cat")),
+                    1 => Some(craft_ui::url::Url::from_static("https://example.com/dog")),
+                    _ => None,
+                });
+            }
+            list = match autofocus {
+                1 => list.auto_focus_root(),
+                2 => list.auto_focus(AutoFocus::First),
+                3 => list.auto_focus(AutoFocus::Last),
+                _ => list,
+            };
             if checks { list = list.checkboxes(); }
             if tabs { list = list.tab_keys(); }
             if focusing > 0 { list = list.child_focus(); }
@@ -1553,7 +1718,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if pages {
                 // Twenty animals a page, each page a second and a half after it is asked for.
                 let loaded = cx.async_items(|_| (), |_: (), from: Option<u16>| async move {
-                    craft_ui::tasks::sleep(1500.0).await;
+                    craft_ui::tasks::sleep(if from.is_none() { 1500.0 } else { 3000.0 }).await;
                     let from = from.unwrap_or(0);
                     let page: alloc::vec::Vec<u16> = (from..from + 20).collect();
                     if from + 20 >= 100 { rx::Page::last(page) } else { rx::Page::more(page, from + 20) }
@@ -1562,7 +1727,10 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             }
             let list = if rtl { super::directed(true, list.into_view()) } else { list.into_view() };
             rx::column().gap_2().w_full()
-                .child(Button::new(L::ClearSelection).outline().on_click(move |cx| cx[picked] = Picked::none()))
+                .on(rx::KeyDown, move |cx, event| {
+                    if event.is(craft_ui::events::Key::Escape) { cx[escaped] = true; }
+                })
+                .child(Button::new(L::ClearSelection).outline().on_click(move |cx| if !required { cx[picked] = Picked::none(); }))
                 .child(list)
                 .child(Button::new(G::SelectDog).outline().on_click(move |cx| cx[picked] = [1u16].into_iter().collect()))
                 .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[picked] {
@@ -1571,6 +1739,9 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 })))
                 .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[acted] { Some(i) => animal(i), None => L::NoAction })))
                 .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[shown] { Some(i) => G::Shown(animal_name(i)), None => G::NothingShown })))
+                .child(rx::show(move |cx| required && cx[escaped]).then(|_| rx::label(G::EscapeReachedPage).into()))
+                .child(rx::show(move |cx| cx[removed_tag].is_some()).then(move |_| rx::text(move |cx|
+                    G::RemovedTag(u64::from(cx[removed_tag].unwrap_or_default()))).into()))
                 .into()
         }))
         .into();
@@ -1581,6 +1752,9 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
         code += "\n    .disabled(|_, i| *i == 3)\n    .row(|row| row_with_its_buttons(row))";
         if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
+        if cx[required] { code += "\n    .disallow_empty()"; }
+        if cx[links] { code += "\n    .row_href(|i| destination(i))"; }
+        code += ["", "\n    .auto_focus_root()", "\n    .auto_focus(AutoFocus::First)", "\n    .auto_focus(AutoFocus::Last)"][cx[autofocus] as usize];
         if cx[checks] { code += "\n    .checkboxes()"; }
         if cx[tabs] { code += "\n    .tab_keys()"; }
         if cx[focusing] > 0 { code += "\n    .child_focus()"; }
@@ -1612,7 +1786,100 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(sections, Arg::Sections),
         bool_arg(pages, Arg::InPages),
         bool_arg(on_release, Arg::OnRelease),
+        bool_arg(all, Arg::Preselected),
+        bool_arg(required, Arg::Required),
+        bool_arg(links, Arg::Links),
+        bool_arg(dialog, Arg::Contain),
+        bool_arg(tags, Arg::RowControls),
+        bool_arg(composites, Arg::Combo),
+        bool_arg(drag_disabled, Arg::Disabled),
+        (Arg::Drag, TabBar::new(drag).pill().wrap().id(Arg::Drag).tab(0, M::DragOff)
+            .tab(1, G::DragRow).tab(2, G::DragHandle).tab(3, G::DragToRow).tab(4, G::DragToGrid).into()),
+        (Arg::AutoFocus, TabBar::new(autofocus).pill().wrap().id(Arg::AutoFocus)
+            .tab(0, G::KeepFocus).tab(1, G::FocusGrid).tab(2, G::FocusFirstRow).tab(3, G::FocusLastRow).into()),
     ] }
+}
+
+fn grid_list_drag<'b>(cx: &mut rx::Ui<'b>, drag: u8, horizontal: bool, sections: bool, all: bool, long: bool, disabled: bool, actions: bool) -> rx::View<'b> {
+    use craft_ui::rx::collection::{Mode, Picked};
+    use craft_ui::rx::collection::dnd::reorder as move_items;
+
+    let order = cx.input((0u16..if long { 24 } else if sections { 5 } else { 3 }).collect::<alloc::vec::Vec<_>>());
+    let others = cx.input(alloc::vec![3u16, 4]);
+    let picked = cx.input(if all { Picked::All } else { Picked::none() });
+    let starts = cx.input(0u64);
+    let acted = cx.input(None::<u16>);
+    let dropped = cx.input(None::<(String, String)>);
+    let section_changed = cx.input(None::<bool>);
+    let mut source = rx::drag::DragAndDrop::new().on_drag_start(move |cx, _| cx[starts] += 1);
+    if drag == 2 { source = source.pointer_from_handle(); }
+    if drag <= 2 {
+        source = source.on_reorder(move |cx, event| {
+            cx[order] = event.apply(&cx[order]);
+            if sections { cx[section_changed] = Some(false); }
+        });
+        if sections {
+            source = source.on_move(move |cx, event| {
+                let next = move_items(&cx[order], &event.keys, &event.target);
+                if let Some(anchor) = event.target.key() {
+                    let mut keys: alloc::vec::Vec<_> = cx[others].iter().copied().filter(|key| !event.keys.contains(key)).collect();
+                    if cx[others].contains(anchor) { keys.extend(event.keys.iter().copied()); }
+                    cx[others] = keys;
+                }
+                cx[order] = next;
+                cx[section_changed] = Some(true);
+            });
+        }
+    }
+    let mut list = GridList::labeled(|_, key: &u16| animal(*key)).label(G::Animals).id(Ids::Subject)
+        .selection(picked).mode(Mode::Multiple).disabled(move |_, key| disabled && *key == 1)
+        .sections(move |cx| {
+            if !sections { return alloc::vec![ListSection::new(cx[order].clone())]; }
+            let (mammals, others): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) = cx[order].iter().copied().partition(|key| !cx[others].contains(key));
+            alloc::vec![ListSection::titled(G::Mammals, mammals), ListSection::titled(G::Others, others)]
+        })
+        .row(move |row| {
+            let key = row.key;
+            let mut content = rx::row().items_center().gap_1();
+            if let Some(handle) = row.states().drag_handle(G::DragAnimal(animal_name(key))) {
+                content = content.child(handle);
+            }
+            content.child(rx::label(animal(key))).into()
+        }).drag_and_drop(source);
+    if horizontal { list = list.orientation(craft_ui::a11y::Orientation::Horizontal); }
+    if long { list = list.virtualized(36.0).h(px(140.0)); }
+    if actions { list = list.on_action(move |cx, key| cx[acted] = Some(*key)); }
+    let mut stage = rx::column().gap_2().w_full()
+        .child(if all { Button::new(G::PreserveSelection) } else { Button::new(L::ClearSelection).on_click(move |cx| cx[picked] = Picked::none()) })
+        .child(list);
+    if drag >= 3 {
+        let target = if drag == 3 {
+            rx::drag::DragAndDrop::new().on_item_drop(move |cx, event| {
+                cx[dropped] = Some((animal_name(event.key), event.items.texts.join(", ")));
+            })
+        } else {
+            rx::drag::DragAndDrop::new().on_root_drop(move |cx, event: &rx::drag::RootDrop<u16>| {
+                cx[dropped] = Some((String::from("the grid"), event.items.texts.join(", ")));
+            })
+        };
+        stage = stage.child(GridList::labeled(|_, key: &u16| animal(*key)).label(L::MoreAnimals)
+            .items(alloc::vec![3, 4]).mode(Mode::None).drag_and_drop(target));
+    }
+    stage
+        .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| G::DragStarts(cx[starts]))))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| G::DragOrder(cx[order].iter().copied().map(animal_name).collect::<alloc::vec::Vec<_>>().join(", ")))))
+        .child(rx::div().id(Ids::DropTarget).text_sm().child(rx::text(move |cx| match &cx[dropped] {
+            Some((target, items)) => G::DragResult(target.clone(), items.clone()),
+            None => G::NoDrop,
+        })))
+        .child(rx::div().id(Ids::Control).text_sm().child(rx::text(move |cx| match cx[acted] {
+            Some(key) => animal(key),
+            None => L::NoAction,
+        })))
+        .child(rx::show(move |cx| cx[section_changed].is_some()).then(move |_| {
+            rx::text(move |cx| if cx[section_changed].unwrap_or(false) { G::MovedSection } else { G::ReorderedSection }).into()
+        }))
+        .into()
 }
 
 pub(super) const CODE_EDITOR: Spec = Spec {

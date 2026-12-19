@@ -1617,6 +1617,304 @@ mod menu {
     }
 }
 
+mod menu_autocomplete {
+    use super::*;
+    use craft_ui::a11y::State;
+
+    const FIELD: &str = "Search actions";
+    const INPUT: &str = "@Search actions";
+    const FOO: &str = "@Foo";
+    const BAR: &str = "@Bar";
+    const BAZ: &str = "@Baz";
+
+    fn start(mode: &'static str) -> Vec<Step> {
+        vec![
+            s(mode, "Show a searchable menu"),
+            s("click:@Outside actions", "Begin before the search field"),
+            s("key:Tab", "Tab to the field").check(C::focused(INPUT)).check(C::active(FIELD)),
+        ]
+    }
+
+    fn standard(steps: Vec<Step>) {
+        play(Story::Menu, [start("click:@Autocomplete menu"), steps].concat());
+    }
+
+    fn to_branch(mode: &'static str) -> Vec<Step> {
+        [start(mode), vec![
+            s("key:Down", "Move to the first menu item").check(C::active("Foo")),
+            s("key:Down", "Move to the branch that opens another panel")
+                .check(C::active("Bar")).check(C::popup("Bar", "menu")).check(C::ring(BAR, true)),
+        ]].concat()
+    }
+
+    #[test]
+    fn hovering_a_menu_item_changes_the_searchbox_active_descendant() {
+        standard(vec![
+            s("click:@Search actions", "Use mouse modality while keeping focus in the field"),
+            s("hover:@Baz", "Move over Baz without moving keyboard focus")
+                .check(C::active("Baz")).check(C::focused(INPUT)).check(C::State(BAZ, State::Focus, true))
+                .check(C::ring(BAZ, false)).check(C::State(INPUT, State::Focus, false)),
+        ]);
+    }
+
+    #[test]
+    fn keyboard_navigation_moves_the_focus_ring_between_the_searchbox_and_the_menu() {
+        standard(vec![
+            see("The field shows keyboard focus before navigation").check(C::ring(INPUT, true)).check(C::outline(INPUT, true)),
+            s("key:Down", "Move the visible ring to the first menu item")
+                .check(C::active("Foo")).check(C::focused(INPUT)).check(C::ring(FOO, true)).check(C::outline(FOO, true))
+                .check(C::ring(INPUT, false)).check(C::State(INPUT, State::Focus, false)),
+            s("click:@Search actions", "Switch to pointer modality"),
+            s("hover:@Baz", "Highlight a menu item without a keyboard ring")
+                .check(C::State(BAZ, State::Focus, true)).check(C::ring(BAZ, false)).check(C::ring(INPUT, false)),
+            s("key:Tab", "Tab out of the search menu").check(C::focused("@After actions")),
+            s("key:shift-Tab", "Return to the search field from the keyboard").check(C::focused(INPUT)),
+            s("type:ba", "Search the menu and put the ring on the first enabled match").settle_ms(550.0)
+                .check(C::active("Baz")).check(C::ring(BAZ, true)).check(C::ring(INPUT, false)),
+            s("key:Left", "Move the caret and restore the field's ring")
+                .check(C::active(FIELD)).check(C::ring(INPUT, true)).check(C::caret("b|a")),
+            s("key:Down", "Return to menu navigation").check(C::active("Baz")).check(C::ring(BAZ, true)),
+            s("key:Backspace", "Deleting a character restores the field's ring")
+                .check(C::active(FIELD)).check(C::ring(INPUT, true)).check(C::ring(BAZ, false)),
+        ]);
+    }
+
+    #[test]
+    fn clicking_the_searchbox_after_hover_restores_its_focus_style() {
+        standard(vec![
+            s("click:@Search actions", "Focus the field by mouse").check(C::State(INPUT, State::Focus, true)),
+            s("hover:@Baz", "Move the focus style to an option").check(C::State(BAZ, State::Focus, true)).check(C::active("Baz")),
+            s("click:@Search actions", "Return the focus style to the field")
+                .check(C::active(FIELD)).check(C::State(INPUT, State::Focus, true)).check(C::ring(INPUT, false))
+                .check(C::State(BAZ, State::Focus, false)),
+        ]);
+    }
+
+    #[test]
+    fn returning_by_pointer_after_leaving_the_menu_restores_searchbox_focus_style() {
+        standard(vec![
+            s("hover:@Baz", "Show the item highlight").check(C::active("Baz")),
+            s("click:@Outside actions", "Focus a control outside the autocomplete")
+                .check(C::focused("@Outside actions")).check(C::State(INPUT, State::Focus, false)).check(C::ring(INPUT, false)),
+            s("click:@Search actions", "Start editing the search field again")
+                .check(C::active(FIELD)).check(C::State(INPUT, State::Focus, true)).check(C::ring(INPUT, false))
+                .check(C::State(BAZ, State::Focus, false)),
+        ]);
+    }
+
+    #[test]
+    fn clicking_the_searchbox_after_keyboard_navigation_removes_the_item_ring() {
+        standard(vec![
+            s("key:Down", "Highlight a menu item with the keyboard").check(C::active("Foo")).check(C::ring(FOO, true)),
+            s("click:@Search actions", "Refocus the field by pointer")
+                .check(C::active(FIELD)).check(C::State(INPUT, State::Focus, true)).check(C::ring(INPUT, false))
+                .check(C::State(FOO, State::Focus, false)).check(C::ring(FOO, false)),
+        ]);
+    }
+
+    #[test]
+    fn a_virtual_menu_hides_its_focus_style_while_focus_is_outside() {
+        standard(vec![
+            s("key:Down", "Highlight Foo without moving keyboard focus").check(C::ring(FOO, true)).check(C::active("Foo")),
+            s("key:Tab", "Leave the autocomplete")
+                .check(C::focused("@After actions")).check(C::State(FOO, State::Focus, false)).check(C::ring(FOO, false))
+                .check(C::State(INPUT, State::Focus, false)).check(C::ring(INPUT, false)),
+            s("key:shift-Tab", "Return to the previous virtual highlight")
+                .check(C::focused(INPUT)).check(C::active("Foo")).check(C::ring(FOO, true)).check(C::ring(INPUT, false)),
+        ]);
+    }
+
+    #[test]
+    fn a_search_with_only_disabled_results_keeps_the_ring_on_the_field() {
+        standard(vec![
+            s("type:Ba", "Show an enabled match and a disabled match").settle_ms(550.0)
+                .check(C::active("Baz")).check(C::ring(BAZ, true)).check(C::ring(INPUT, false)),
+            s("type:r", "Leave only the disabled match")
+                .check(C::aria("menuitem \"Bar\" [disabled]")).check(C::active(FIELD)).check(C::ring(BAR, false))
+                .check(C::State(INPUT, State::Focus, true)).check(C::ring(INPUT, true)),
+        ]);
+    }
+
+    #[test]
+    fn an_empty_menu_search_keeps_the_ring_on_the_field() {
+        standard(vec![
+            s("type:Q", "Filter every entry out").check(C::no_aria("menuitem")).check(C::active(FIELD))
+                .check(C::State(INPUT, State::Focus, true)).check(C::ring(INPUT, true)),
+        ]);
+    }
+
+    #[test]
+    fn deleting_before_the_announcement_restores_the_search_field_ring() {
+        standard(vec![
+            s("type:F", "Highlight Foo before announcing it to a screen reader").settle_ms(300.0)
+                .check(C::active(FIELD)).check(C::ring(FOO, true)).check(C::ring(INPUT, false)),
+            s("key:Backspace", "Delete while the announcement is still scheduled")
+                .check(C::active(FIELD)).check(C::State(INPUT, State::Focus, true)).check(C::ring(INPUT, true)).check(C::ring(FOO, false)),
+        ]);
+    }
+
+    #[test]
+    fn handled_menu_navigation_does_not_reach_the_searchbox_ancestors() {
+        play(Story::Menu, vec![
+            s("click:@Autocomplete menu", "Show the standalone search menu"),
+            s("click:@Search actions", "Focus the searchbox by pointer").check(C::focused(INPUT)).check(C::text("#Ids::Count", "Parent keys: 0")),
+            s("key:Down", "Handle Down within the searchbox")
+                .check(C::active("Foo")).check(C::text("#Ids::Count", "Parent keys: 0")),
+        ]);
+    }
+
+    fn dialog_tabs(mode: &'static str) {
+        play(Story::Menu, vec![
+            s(mode, "Choose where the menu sits in the dialog"),
+            s("click:@Open search menu", "Open the dialog and autofocus its searchbox").check(C::focused(INPUT)),
+            s("key:Tab", "Tab to the first action inside the dialog").check(C::focused("@First action")),
+            s("key:shift-Tab", "Return to the searchbox inside the dialog").check(C::focused(INPUT)),
+            s("key:shift-Tab", "Move back to the second action while staying in the dialog").check(C::focused("@Second action")),
+        ]);
+    }
+
+    #[test]
+    fn tabs_wrap_when_the_search_menu_follows_dialog_buttons() { dialog_tabs("click:@Search after dialog buttons"); }
+
+    #[test]
+    fn tabs_wrap_when_dialog_buttons_follow_the_search_menu() { dialog_tabs("click:@Search before dialog buttons"); }
+
+    #[test]
+    fn pressing_a_virtual_menu_trigger_opens_its_submenu() {
+        play(Story::Menu, [start("click:@Search with submenus"), vec![
+            see("Bar exposes a submenu").check(C::popup("Bar", "menu")).check(C::hides("@First entry")),
+            s("click:@Bar", "Open its submenu").check(C::expanded("Bar", true)).check(C::aria("menuitem \"First entry\"")),
+        ]].concat());
+    }
+
+    #[test]
+    fn hovering_a_virtual_menu_sibling_closes_the_submenu() {
+        play(Story::Menu, [start("click:@Search with submenus"), vec![
+            s("click:@Bar", "Open the submenu").check(C::shows("@First entry")),
+            s("hover:@Baz", "Hover the next item back in the virtual menu")
+                .check(C::hides("@First entry")).check(C::expanded("Bar", false)),
+        ]].concat());
+    }
+
+    #[test]
+    fn opening_a_submenu_keeps_the_parent_searchbox_active_descendant() {
+        play(Story::Menu, [to_branch("click:@Search with submenus"), vec![
+            s("key:Right", "Open the submenu and give its first item keyboard focus")
+                .check(C::focused("@First entry")).check(C::active_descendant(FIELD, "Bar"))
+                .check(C::State(BAR, State::Focus, false)).check(C::ring(BAR, false)),
+            s("key:Left", "Return to the same virtual item in the parent")
+                .check(C::focused(INPUT)).check(C::active("Bar")).check(C::State(BAR, State::Focus, true)).check(C::ring(BAR, true)),
+            s("key:Down", "Go on from the previous highlight").check(C::active("Baz")).check(C::ring(BAZ, true)),
+        ]].concat());
+    }
+
+    #[test]
+    fn escape_leaves_nested_submenus_one_level_at_a_time() {
+        play(Story::Menu, [to_branch("click:@Search with submenus"), vec![
+            s("key:Right", "Open the first submenu").check(C::focused("@First entry")),
+            s("key:Down", "Focus the nested submenu trigger").check(C::focused("@More entries")),
+            s("key:Right", "Open the next submenu").check(C::focused("@Last entry")),
+            s("key:Escape", "Return to the first submenu without closing it")
+                .check(C::hides("@Last entry")).check(C::focused("@More entries")).check(C::expanded("Bar", true)),
+            s("key:Escape", "Close the first submenu and focus its owner's search field")
+                .check(C::hides("@More entries")).check(C::focused(INPUT)).check(C::active("Bar")),
+        ]].concat());
+    }
+
+    #[test]
+    fn clicking_outside_closes_all_open_submenus_of_a_search_menu() {
+        play(Story::Menu, [start("click:@Search with submenus"), vec![
+            s("click:@Bar", "Open the first submenu").check(C::shows("@First entry")),
+            s("hover:@More entries", "Open the nested submenu by pointer").check(C::shows("@Last entry")),
+            s("click:@Outside actions", "Dismiss both submenus in one outside click")
+                .check(C::hides("@Last entry")).check(C::hides("@More entries")).check(C::aria("menuitem \"Bar\"")),
+        ]].concat());
+    }
+
+    #[test]
+    fn assistive_dismissal_closes_the_open_submenu_and_restores_the_searchbox() {
+        play(Story::Menu, [to_branch("click:@Search with submenus"), vec![
+            s("key:Right", "Open the submenu").check(C::focused("@First entry")),
+            s("a11y-activate:@Dismiss", "Dismiss this submenu through its accessibility action")
+                .check(C::hides("@First entry")).check(C::focused(INPUT)).check(C::active("Bar")),
+            s("a11y-focus:@Bar", "Move accessibility focus to the parent menu item itself").check(C::focused(BAR)),
+            s("a11y-activate:@Bar", "Open from the focused menu item").check(C::shows("@First entry")),
+            s("a11y-activate:@Dismiss", "Dismiss and return to the menu item")
+                .check(C::hides("@First entry")).check(C::focused(BAR)),
+        ]].concat());
+    }
+
+    #[test]
+    fn pointer_activation_opens_nested_search_subdialogs() {
+        play(Story::Menu, [start("click:@Search with subdialogs"), vec![
+            see("The trigger advertises the menu opened in the dialog").check(C::popup("Bar", "menu")),
+            s("click:@Bar", "Open the first subdialog").check(C::aria("dialog \"Bar\"")).check(C::shows("@Search branch")),
+            s("click:@More entries", "Open a deeper subdialog from its menu")
+                .check(C::aria("dialog \"Bar\"")).check(C::aria("dialog \"More entries\"")).check(C::shows("@Search deeper")),
+        ]].concat());
+    }
+
+    #[test]
+    fn hovering_a_sibling_closes_the_nested_subdialog_only() {
+        play(Story::Menu, [start("click:@Search with subdialogs"), vec![
+            s("click:@Bar", "Open the first subdialog").check(C::aria("dialog \"Bar\"")),
+            s("hover:@More entries", "Open a deeper subdialog by pointer").check(C::aria("dialog \"More entries\"")),
+            s("hover:@First entry", "Close the deeper subdialog by hovering its sibling")
+                .check(C::no_aria("dialog \"More entries\"")).check(C::aria("dialog \"Bar\"")),
+        ]].concat());
+    }
+
+    #[test]
+    fn a_virtual_focus_subdialog_keeps_tab_and_shift_tab_inside() {
+        play(Story::Menu, [to_branch("click:@Search with subdialogs"), vec![
+            s("key:Right", "Open the subdialog and focus its own searchbox").check(C::focused("@Search branch")),
+            s("key:Tab", "Keep forward tabbing inside the subdialog").check(C::focused("@Search branch")),
+            s("key:shift-Tab", "Keep backward tabbing inside the subdialog").check(C::focused("@Search branch")),
+        ]].concat());
+    }
+
+    #[test]
+    fn escape_leaves_nested_search_subdialogs_one_level_at_a_time() {
+        play(Story::Menu, [to_branch("click:@Search with subdialogs"), vec![
+            s("key:Right", "Open the first subdialog").check(C::focused("@Search branch")),
+            s("key:Down", "Highlight the first item"),
+            s("key:Down", "Highlight the next subdialog trigger").check(C::active("More entries")),
+            s("key:Right", "Open the next subdialog").check(C::focused("@Search deeper")),
+            s("key:Escape", "Return to the first subdialog and restore its previous highlight")
+                .check(C::focused("@Search branch")).check(C::active("More entries")).check(C::no_aria("dialog \"More entries\"")),
+            s("key:Escape", "Return to the root searchbox and keep its previous highlight")
+                .check(C::focused(INPUT)).check(C::active("Bar")).check(C::no_aria("dialog \"Bar\"")),
+        ]].concat());
+    }
+
+    #[test]
+    fn assistive_dismissal_closes_the_open_subdialog_and_restores_the_searchbox() {
+        play(Story::Menu, [to_branch("click:@Search with subdialogs"), vec![
+            s("key:Right", "Open the subdialog").check(C::focused("@Search branch")),
+            s("a11y-activate:@Dismiss", "Dismiss the subdialog through its accessibility action")
+                .check(C::no_aria("dialog \"Bar\"")).check(C::focused(INPUT)).check(C::active("Bar")),
+            s("a11y-focus:@Bar", "Move accessibility focus to the parent menu item itself").check(C::focused(BAR)),
+            s("a11y-activate:@Bar", "Open from the focused menu item").check(C::aria("dialog \"Bar\"")),
+            s("a11y-activate:@Dismiss", "Dismiss and return to the menu item")
+                .check(C::no_aria("dialog \"Bar\"")).check(C::focused(BAR)),
+        ]].concat());
+    }
+
+    #[test]
+    fn submenu_and_subdialog_can_open_each_other_with_the_keyboard() {
+        play(Story::Menu, [to_branch("click:@Search with both panel types"), vec![
+            s("key:Right", "Open a subdialog from the root menu").check(C::focused("@Search branch")),
+            s("key:Down", "Highlight the first item in the subdialog menu"),
+            s("key:Down", "Highlight the submenu trigger").check(C::active("More entries")),
+            s("key:Right", "Open a standard submenu within the subdialog").check(C::focused("@Last entry")),
+            s("key:Down", "Focus the submenu's subdialog trigger").check(C::focused("@Deep details")),
+            s("key:Right", "Open a subdialog from the submenu")
+                .check(C::aria("dialog \"Deep details\"")).check(C::focused("@Search deeper")),
+            s("key:Escape", "Return to the submenu trigger").check(C::focused("@Deep details")),
+        ]].concat());
+    }
+}
+
 mod toggle {
     use super::*;
 

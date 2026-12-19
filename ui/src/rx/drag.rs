@@ -165,6 +165,7 @@ pub struct DropOffer {
 }
 
 pub(crate) type DropOperationRule<'b> = Box<dyn Fn(&Ctx<'b>, DropOffer) -> DropOperation + 'b>;
+type ItemPredicate<'b, K> = &'b dyn Fn(&Ctx<'b>, &K) -> bool;
 
 /// How a collection takes part in drag and drop: which of its items drag,
 /// what drops it takes, and what it does with them (React Aria's
@@ -175,6 +176,7 @@ pub struct DragAndDrop<'b, K: 'static> {
     pub(crate) draggable: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     pub(crate) drag_items: Option<Box<dyn Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b>>,
     pub(crate) drags: bool,
+    pub(crate) pointer_from_handle: bool,
     pub(crate) operations: Operations,
     pub(crate) preferred: Option<DropOperation>,
     pub(crate) drop_operation: Option<DropOperationRule<'b>>,
@@ -204,6 +206,7 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
             draggable: None,
             drag_items: None,
             drags: false,
+            pointer_from_handle: false,
             operations: Operations::ALL,
             preferred: None,
             drop_operation: None,
@@ -224,6 +227,8 @@ impl<'b, K: 'static> DragAndDrop<'b, K> {
     }
     /// Its items drag (every one, or those `f` holds draggable).
     pub fn draggable(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.drags = true; self.draggable = Some(Box::new(f)); self }
+    /// Start pointer drags on the row's drag handle rather than across its content.
+    pub fn pointer_from_handle(mut self) -> Self { self.pointer_from_handle = true; self }
     /// Builds the dragged data from the carried keys. By default each item
     /// offers its collection label as `text/plain`.
     pub fn drag_items(mut self, f: impl Fn(&Ctx<'b>, &[K]) -> Vec<DragItem> + 'b) -> Self {
@@ -526,6 +531,34 @@ impl<'b, K: Ord + Clone + 'static> RowStates<'b, K> {
     pub fn is_dragging<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.zone.is_some_and(|z| z.members.is(cx, &self.key)) }
     /// Whether a drag is over the row's item, to drop on it.
     pub fn is_drop_target<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.zone.is_some_and(|z| z.which.is(cx, &Some(DropTarget::on(self.key.clone())))) }
+    /// A grip with its own drag action. Give it a label that describes
+    /// what it drags, such as "Drag Cat". Returns no control when dragging
+    /// is not configured on the collection.
+    pub fn drag_handle<'c>(&self, label: impl Into<Text>) -> Option<Element<'c>> where 'b: 'c {
+        let zone = self.zone.filter(|z| z.cfg.drags)?;
+        let key = self.key.clone();
+        let drag = key.clone();
+        let mut handle = div().role(Role::Button).aria_label(label).focusable().size_6()
+            .items_center().justify_center().aria_description(KitMessage::DragHint)
+            .disabled(move |cx| !zone.draggable(crate::rx::outer(cx), &key))
+            .child(crate::rx::icon(crate::components::IconName::GripVertical).size_4())
+            .on(crate::rx::Click, move |cx, event| {
+                if crate::events::current_press().is_some() { return; }
+                let drag = drag.clone();
+                if crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &drag, true, Modifiers::default())).unwrap_or(false) {
+                    event.stop_propagation();
+                }
+            });
+        let key = self.key.clone();
+        handle = handle.on(crate::rx::KeyDown, move |cx, event| {
+            if event.key != Key::Enter || event.repeat || event.modifiers != Modifiers::default() { return; }
+            let key = key.clone();
+            if crate::rx::enter(cx, zone.this, move |cx| zone.start(cx, &key, true, Modifiers::default())).unwrap_or(false) {
+                event.stop_propagation();
+            }
+        });
+        Some(if zone.cfg.pointer_from_handle { zone.pointer_source(handle, self.key.clone(), None) } else { handle.pointer_events_none() })
+    }
 }
 
 /// A collection's part in drag and drop: its cells, and what its rows
@@ -567,12 +600,24 @@ pub(crate) struct Zone<'b, K: 'static> {
 /// [`Zone::wrap`], its rows through [`Zone::row`], and its key handler
 /// asks [`Zone::keys`] first.
 pub(crate) fn zone<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, cfg: DragAndDrop<'b, K>, w: Wiring<'b, K>) -> &'b Zone<'b, K> {
+    let root = cx.node_ref();
+    zone_at_node(cx, cfg, w, root)
+}
+
+/// Reuses the collection's existing node reference for its drop zone.
+pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
+    cx: &mut Ui<'b>,
+    cfg: DragAndDrop<'b, K>,
+    w: Wiring<'b, K>,
+    root: Input<'b, Option<ElementRef>>,
+) -> &'b Zone<'b, K> {
     let id = NEXT.with(|n| { let id = n.get(); n.set(id + 1); id });
     let target = cx.input(None::<DropTarget<K>>);
     let which = cx.which(move |cx| cx[target].clone());
     let dragged = cx.input(BTreeSet::<K>::new());
     let members = cx.members(move |cx| cx[dragged].clone());
-    let (keyboard, announce, preview, point, root, this, waiting) = (cx.input(false), cx.input(String::new()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.node_ref(), cx.this(), cx.input(false));
+    let (keyboard, announce, preview, point, this, waiting) =
+        (cx.input(false), cx.input(String::new()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.this(), cx.input(false));
     let zone: &'b Zone<'b, K> = cx.alloc(Zone {
         id,
         cfg,
@@ -643,6 +688,14 @@ pub(crate) fn zone<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, cfg: DragAndDr
 }
 
 impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
+    pub(crate) fn pointer_from_handle(&self) -> bool { self.cfg.pointer_from_handle }
+
+    pub(crate) fn owns_pointer_press(&self) -> bool {
+        crate::events::current_press().is_some_and(|number| {
+            self.press.borrow().as_ref().is_some_and(|press| press.number == Some(number))
+        })
+    }
+
     /// Whether its items drag.
     pub(crate) fn drags(&self) -> bool { self.cfg.drags }
 
@@ -719,8 +772,10 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 if inside_dragged(k) { return false; }
                 if !inc.internal { return c.on_insert.is_some(); }
                 if c.on_move.is_some() { return true; }
-                // A reorder stays among its items' siblings.
-                c.on_reorder.is_some() && inc.keys.as_ref().and_then(|ks| ks.first()).is_none_or(|first| flow.parent(first) == flow.parent(k))
+                // A reorder stays among siblings within the same section.
+                c.on_reorder.is_some() && inc.keys.as_ref().is_none_or(|keys| keys.iter().all(|source| {
+                    flow.same_section(source, k).unwrap_or_else(|| flow.parent(source) == flow.parent(k))
+                }))
             }
         }
     }
@@ -856,10 +911,15 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                     f(cx, &ItemDrop { items, key: k.clone(), internal, operation });
                 }
             }
-            DropTarget::Item(..) => {
+            DropTarget::Item(k, _) => {
                 if internal {
-                    if let Some(f) = &c.on_move { f(cx, &Move { keys: keys.clone(), target: t.clone(), operation }); }
-                    else if let Some(f) = &c.on_reorder { f(cx, &Reorder { keys: keys.clone(), target: t.clone(), operation }); }
+                    let reorder_within_section = c.on_reorder.is_some()
+                        && self.with_flow(cx, |flow| keys.iter().all(|source| flow.same_section(source, k) == Some(true)));
+                    if !reorder_within_section && let Some(f) = &c.on_move {
+                        f(cx, &Move { keys: keys.clone(), target: t.clone(), operation });
+                    } else if let Some(f) = &c.on_reorder {
+                        f(cx, &Reorder { keys: keys.clone(), target: t.clone(), operation });
+                    }
                 } else if let Some(f) = &c.on_insert {
                     f(cx, &Insert { items, target: t.clone(), operation });
                 }
@@ -1226,6 +1286,18 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     /// dragged, holds the indicators of the targets at it, and is found
     /// by the pointer through `me`.
     pub(crate) fn row<'c>(&'b self, cx: &mut Ui<'c>, el: Element<'c>, key: K, me: Input<'c, Option<ElementRef>>) -> Element<'c> where 'b: 'c {
+        self.row_with_touch_selection(cx, el, key, me, None)
+    }
+
+    /// A touch selecting an item must end before the next touch may drag it.
+    pub(crate) fn row_with_touch_selection<'c>(
+        &'b self,
+        cx: &mut Ui<'c>,
+        el: Element<'c>,
+        key: K,
+        me: Input<'c, Option<ElementRef>>,
+        touch_selects: Option<ItemPredicate<'b, K>>,
+    ) -> Element<'c> where 'b: 'c {
         let zone = self;
         // Found under the pointer while mounted.
         let k = key.clone();
@@ -1250,22 +1322,37 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             let shown = t.clone();
             el = el.child(crate::rx::show(move |cx| which.is(cx, &Some(shown.clone()))).then(move |row| zone.indicator(row.cx, t.clone())));
         }
-        if self.cfg.drags {
-            let this = self.this;
-            let k = key.clone();
-            el = el.bind(move |h, cx| {
-                let k2 = k.clone();
-                let down = cx.handler(move |cx, e: &PointerEvent| { let k = k2.clone(); let at = e.position; crate::rx::enter(cx, this, move |cx| zone.pointer_down(cx, k, at)); });
-                let moved = cx.handler(move |cx, e: &PointerEvent| if e.pressed { let (at, m) = (e.position, e.modifiers); crate::rx::enter(cx, this, move |cx| zone.pointer_move(cx, at, m)); });
-                let up = cx.handler(move |cx, e: &PointerEvent| { let (at, m) = (e.position, e.modifiers); crate::rx::enter(cx, this, move |cx| zone.pointer_up(cx, at, m)); });
-                h.mouse_down.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(down, e))));
-                h.mouse_move.push(Box::new(move |e| crate::rx::element::call_handler(moved, e)));
-                h.mouse_up.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(up, e))));
-                // A finger on it pans until a long press starts a drag.
-                h.pans = true;
+        if self.cfg.drags && !self.cfg.pointer_from_handle { self.pointer_source(el, key, touch_selects) } else { el }
+    }
+
+    fn pointer_source<'c>(&'b self, el: Element<'c>, key: K, touch_selects: Option<ItemPredicate<'b, K>>) -> Element<'c> where 'b: 'c {
+        let zone = self;
+        let this = self.this;
+        el.bind(move |h, cx| {
+            let key = key.clone();
+            let down = cx.handler(move |cx, e: &PointerEvent| {
+                let key = key.clone();
+                let (at, touch) = (e.position, e.touch);
+                crate::rx::enter(cx, this, move |cx| {
+                    if !touch || !touch_selects.is_some_and(|selects| selects(cx, &key)) {
+                        zone.pointer_down(cx, key, at);
+                    }
+                });
             });
-        }
-        el
+            let moved = cx.handler(move |cx, e: &PointerEvent| if e.pressed {
+                let (at, m) = (e.position, e.modifiers);
+                crate::rx::enter(cx, this, move |cx| zone.pointer_move(cx, at, m));
+            });
+            let up = cx.handler(move |cx, e: &PointerEvent| {
+                let (at, m) = (e.position, e.modifiers);
+                crate::rx::enter(cx, this, move |cx| zone.pointer_up(cx, at, m));
+            });
+            h.mouse_down.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(down, e))));
+            h.mouse_move.push(Box::new(move |e| crate::rx::element::call_handler(moved, e)));
+            h.mouse_up.push((MouseButton::Left, Box::new(move |e| crate::rx::element::call_handler(up, e))));
+            // A finger on it pans until a long press starts a drag.
+            h.pans = true;
+        })
     }
 
     /// What a draggable row says after its name: how to drag it.

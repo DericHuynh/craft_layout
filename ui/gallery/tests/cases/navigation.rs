@@ -57,6 +57,271 @@ mod stepper {
         ]);
     }
 
+    fn wizard(first: bool) -> Vec<Step> {
+        let mut steps = vec![s("click:Wizard", "Use the stepper with linked wizard panels")];
+        if first {
+            steps.extend([
+                s("click:#Arg::Step", "Focus the current step control"),
+                s("key:Home", "Begin at Domain"),
+            ]);
+        }
+        steps
+    }
+
+    #[test]
+    fn a_wizard_tablist_controls_the_selected_panel() {
+        play(Story::Stepper, [wizard(true), vec![
+            see("The named list exposes all steps, including the unavailable ones")
+                .check(C::aria("tablist \"Setup\"")).check(C::selected("Domain"))
+                .check(C::aria("tab \"Not completed DNS\" [disabled]"))
+                .check(C::aria("tab \"Not completed Advanced\" [disabled]"))
+                .check(C::aria("tab \"Not completed Review\" [disabled]")),
+            see("Only the selected step has a mounted, linked panel")
+                .check(C::aria("tabpanel \"Domain\"")).check(C::controls("Domain", "tabpanel", "Domain"))
+                .check(C::shows("Domain panel")).check(C::hides("DNS panel")).check(C::hides("Advanced panel")).check(C::hides("Review panel")),
+        ]].concat());
+    }
+
+    #[test]
+    fn wizard_arrows_stop_at_the_completion_frontier_and_enter_selects() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:Domain and DNS completed", "Complete the first two steps"),
+            s("click:@Domain", "Focus the selected step"),
+            s("key:Right", "Focus DNS without selecting it").check(C::focused("@Completed DNS")).check(C::selected("Domain")),
+            s("key:Right", "Focus the next unfinished step").check(C::focused("@Not completed Advanced")).check(C::selected("Domain")),
+            s("key:Right", "Stop before the unavailable Review step").check(C::focused("@Not completed Advanced")).check(C::selected("Domain"))
+                .check(C::aria("tabpanel \"Domain\"")),
+            s("key:Enter", "Choose the focused step").check(C::selected("Advanced")).check(C::focused("@Advanced"))
+                .check(C::controls("Advanced", "tabpanel", "Advanced")).check(C::hides("Domain panel")),
+        ]].concat());
+    }
+
+    #[test]
+    fn inferred_completion_rewinds_when_an_earlier_step_is_selected() {
+        play(Story::Stepper, [wizard(false), vec![
+            s("click:#Arg::Step", "Focus the current step control"),
+            s("key:Home", "Begin at the first step"),
+            s("key:Right", "Advance the selected step to DNS"),
+            s("key:Right", "Advance to Advanced").check(C::selected("Advanced"))
+                .check(C::aria("tab \"Completed Domain\"")).check(C::aria("tab \"Completed DNS\""))
+                .check(C::aria("tab \"Not completed Review\" [disabled]")),
+            s("click:@Completed Domain", "Select the first step again").check(C::selected("Domain"))
+                .check(C::aria("tab \"Not completed DNS\" [disabled]"))
+                .check(C::aria("tab \"Not completed Advanced\" [disabled]"))
+                .check(C::aria("tab \"Not completed Review\" [disabled]")),
+        ]].concat());
+    }
+
+    #[test]
+    fn a_wizard_announces_completion_with_its_own_or_a_referenced_label() {
+        play(Story::Stepper, [wizard(false), vec![
+            see("The selected step has its name alone, while the others announce state")
+                .check(C::aria("tab \"Completed Domain\"")).check(C::selected("DNS")).check(C::aria("tab \"Not completed Advanced\"")),
+            s("click:#Arg::LabelledBy", "Name the steps from the visible captions")
+                .check(C::labelled_by("Completed Domain", "text", "Domain"))
+                .check(C::labelled_by("DNS", "text", "DNS"))
+                .check(C::labelled_by("Not completed Advanced", "text", "Advanced"))
+                .check(C::selected("DNS")),
+        ]].concat());
+    }
+
+    #[test]
+    fn autofocus_in_a_new_panel_wins_when_the_focused_previous_button_disables() {
+        for labels in [false, true] {
+            let mut script = wizard(false);
+            if labels { script.push(s("click:#Arg::LabelledBy", "Build the autofocus input inside a labelled field")); }
+            script.extend([
+                s("click:#Arg::Actions", "Show the previous and next buttons"),
+                s("click:#Arg::AutoFocus", "Let the Domain field request focus when mounted"),
+                s("click:@DNS", "Start on the second step").check(C::selected("DNS")),
+                s("key:Tab", "Reach the Previous button").check(C::focused("@Previous")),
+                s("a11y-activate:@Previous", "Activate without a pointer").check(C::selected("Domain"))
+                    .check(C::says("Previous", "disabled")).check(C::focused("@Domain name")),
+            ]);
+            play(Story::Stepper, script);
+        }
+    }
+
+    #[test]
+    fn empty_or_unknown_completion_only_allows_the_first_step() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:#Arg::Actions", "Show wizard navigation"),
+            s("click:No completed steps", "The app supplies an empty completion list")
+                .check(C::says("Next", "disabled")).check(C::never_says("Domain", "disabled"))
+                .check(C::says("Not completed DNS", "disabled")).check(C::says("Not completed Advanced", "disabled")).check(C::says("Not completed Review", "disabled")),
+            s("click:@Not completed DNS", "Try to choose the unavailable step").check(C::selected("Domain")),
+            s("click:Unlisted step completed", "An unknown completion key cannot unlock a step")
+                .check(C::says("Next", "disabled")).check(C::says("Not completed DNS", "disabled"))
+                .check(C::says("Not completed Advanced", "disabled")).check(C::says("Not completed Review", "disabled")),
+            s("click:@Not completed DNS", "Try the unavailable step again").check(C::selected("Domain")),
+        ]].concat());
+    }
+
+    #[test]
+    fn only_the_app_completes_steps_before_the_frontier() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:DNS completed", "Mark DNS complete without completing Domain")
+                .check(C::never_says("Domain", "disabled")).check(C::never_says("Completed DNS", "disabled"))
+                .check(C::never_says("Not completed Advanced", "disabled")).check(C::says("Not completed Review", "disabled")),
+            s("click:@Not completed Advanced", "Choose the first enabled step past the last completed one")
+                .check(C::selected("Advanced")).check(C::aria("tab \"Not completed Domain\""))
+                .check(C::aria("tab \"Completed DNS\"")).check(C::says("Not completed Review", "disabled")),
+        ]].concat());
+    }
+
+    #[test]
+    fn only_changes_to_app_completion_unlock_the_next_button() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:#Arg::Actions", "Show the previous and next controls"),
+            s("click:No completed steps", "Start with no progress").check(C::says("Next", "disabled")),
+            s("click:Domain completed", "The app finishes Domain").check(C::never_says("Next", "disabled"))
+                .check(C::never_says("Not completed DNS", "disabled")).check(C::says("Not completed Advanced", "disabled")),
+            s("click:@Next", "Go to DNS, which stays incomplete").check(C::selected("DNS"))
+                .check(C::aria("tab \"Completed Domain\"")).check(C::says("Next", "disabled")),
+            s("click:@Previous", "Going back leaves the existing completion in place").check(C::selected("Domain")).check(C::never_says("Next", "disabled")),
+            s("click:No completed steps", "The app invalidates Domain and disables forward movement")
+                .check(C::says("Next", "disabled")).check(C::says("Not completed DNS", "disabled")),
+        ]].concat());
+    }
+
+    #[test]
+    fn a_controlled_step_beyond_the_frontier_remains_available() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:#Arg::Actions", "Show the previous and next controls"),
+            s("click:Domain completed", "Only the first step is complete"),
+            s("click:#Arg::Step", "The application controls the selected step"),
+            s("key:Home", "Select the first step"),
+            s("key:Right", "Select DNS programmatically"),
+            s("key:Right", "Select Advanced beyond the completion frontier").check(C::selected("Advanced"))
+                .check(C::never_says("Completed Domain", "disabled")).check(C::never_says("Not completed DNS", "disabled"))
+                .check(C::never_says("Advanced", "disabled")).check(C::says("Not completed Review", "disabled"))
+                .check(C::never_says("Previous", "disabled")).check(C::says("Next", "disabled")),
+        ]].concat());
+    }
+
+    #[test]
+    fn completing_step_zero_unlocks_the_second_step() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:Domain completed", "Mark the current zero-indexed step complete").check(C::says("Domain", "current step"))
+                .check(C::never_says("Not completed DNS", "disabled")).check(C::says("Not completed Advanced", "disabled")),
+            s("click:@Not completed DNS", "The second step may be chosen")
+                .check(C::selected("DNS")).check(C::aria("tab \"Completed Domain\"")),
+        ]].concat());
+    }
+
+    #[test]
+    fn random_access_keeps_explicit_completion_without_requiring_it_to_advance() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:#Arg::Actions", "Show the previous and next controls"),
+            s("click:#Arg::AllowsEmpty", "Allow navigation in any order"),
+            s("click:Advanced completed", "Only the third step is completed").check(C::aria("tab \"Completed Advanced\""))
+                .check(C::never_says("Domain", "disabled")).check(C::never_says("Not completed DNS", "disabled"))
+                .check(C::never_says("Completed Advanced", "disabled")).check(C::never_says("Not completed Review", "disabled")),
+            s("click:@Next", "Move forward from the unfinished Domain step").check(C::selected("DNS"))
+                .check(C::aria("tab \"Not completed Domain\"")).check(C::aria("tab \"Completed Advanced\"")),
+        ]].concat());
+    }
+
+    #[test]
+    fn the_completion_frontier_skips_a_disabled_step() {
+        play(Story::Stepper, [wizard(true), vec![
+            s("click:#Arg::Actions", "Show the previous and next controls"),
+            s("click:#Arg::Skip", "Disable DNS"),
+            s("click:Domain completed", "The last completed step is immediately before the disabled step")
+                .check(C::says("Not completed DNS", "disabled")).check(C::never_says("Not completed Advanced", "disabled"))
+                .check(C::says("Not completed Review", "disabled")),
+            s("click:@Next", "Advance past DNS directly to Advanced").check(C::selected("Advanced")),
+        ]].concat());
+    }
+
+    #[test]
+    fn a_wizard_validates_each_mounted_form_and_preserves_earlier_values() {
+        play(Story::Stepper, vec![
+            s("click:Domain setup form", "Show the domain setup forms").check(C::selected("Domain"))
+                .check(C::says("Previous", "disabled")),
+            s("click:@Next", "An empty form cannot advance").check(C::selected("Domain"))
+                .check(C::marked("Domain name", "invalid")).check(C::focused("@Domain name")),
+            s("type:example.com", "Fill the domain name"),
+            s("click:@Next", "The valid domain opens the DNS form").check(C::selected("DNS"))
+                .check(C::aria("form \"DNS\"")).check(C::no_aria("form \"Domain\"")).check(C::no_aria("form \"Advanced\"")),
+            s("click:@Previous", "Go back to the previous form").check(C::selected("Domain")),
+            s("click:@Domain name", "Read the restored value"),
+            s("key:End", "The domain value has survived unmounting").check(C::caret("example.com|")),
+            s("click:@Next", "Return to DNS"),
+            s("click:@DNS record", "Focus the new field"),
+            s("type:verification=123", "Fill a DNS record"),
+            s("key:Enter", "Submit from the field to advance").check(C::selected("Advanced")),
+            s("click:@Sender email", "Focus the sender field"),
+            s("type:invalid-email", "Enter an invalid address"),
+            s("click:@Finish", "The invalid form cannot finish").check(C::selected("Advanced")).check(C::marked("Sender email", "invalid"))
+                .check(C::hides("Email domain setup complete.")),
+            s("key:ctrl-a", "Select the invalid address"),
+            s("type:sender@example.com", "Correct the address"),
+            s("click:@Finish", "Finish with the corrected address")
+                .check(C::text("#Ids::Value", "Email domain setup complete."))
+                .check(C::aria("tab \"Completed Domain\"")).check(C::aria("tab \"Completed DNS\"")),
+        ]);
+    }
+
+    #[test]
+    fn a_project_wizard_advances_only_on_valid_form_submission() {
+        play(Story::Stepper, vec![
+            s("click:Project setup form", "Show the project creation wizard").check(C::selected("Project details")),
+            s("click:@Next", "Reject an empty project name").check(C::selected("Project details")).check(C::marked("Project name", "invalid"))
+                .check(C::no_aria("textbox \"Member email\"")),
+            s("type:Website", "Fill the project name"),
+            s("click:@Next", "Advance to the next form").check(C::selected("Members")).check(C::no_aria("textbox \"Project name\"")),
+            s("click:@Member email", "Focus the members field"),
+            s("type:devon@example.com", "Provide the email"),
+            s("key:Enter", "Submit from the field").check(C::selected("Review")),
+            s("click:@Create project", "Create the project with both values")
+                .check(C::text("#Ids::Value", "Created Website for devon@example.com.")),
+        ]);
+    }
+
+    #[test]
+    fn editing_a_required_field_updates_ordered_wizard_completion_and_navigation() {
+        play(Story::Stepper, vec![
+            s("click:Project with ordered steps", "Show navigation controlled by field completion")
+                .check(C::says("Next", "disabled")).check(C::says("Not completed Members", "disabled")),
+            s("click:@Project name", "Focus the project name"),
+            s("type:Website", "Completing Details enables Members and Next").check(C::never_says("Next", "disabled")),
+            s("click:@Next", "Go to Members").check(C::selected("Members")).check(C::says("Next", "disabled")),
+            s("click:@Member email", "Focus the address"),
+            s("type:devon@example.com", "Completing Members enables Review").check(C::never_says("Next", "disabled")),
+            s("click:@Next", "Go to Review").check(C::selected("Review"))
+                .check(C::aria("tab \"Completed Project details\"")).check(C::aria("tab \"Completed Members\"")),
+            s("click:@Completed Project details", "Go back while retaining ordered completion").check(C::aria("tab \"Completed Members\"")),
+            s("click:@Project name", "Focus the project name again"),
+            s("key:ctrl-a", "Select the name"),
+            s("key:Backspace", "Clearing the first field invalidates both steps")
+                .check(C::says("Next", "disabled")).check(C::says("Not completed Members", "disabled")).check(C::says("Not completed Review", "disabled")),
+            s("type:Docs", "A valid name restores forward navigation").check(C::never_says("Next", "disabled")),
+            s("click:@Not completed Review", "Return directly to Review"),
+            s("click:@Create project", "Create with the updated name and stored email")
+                .check(C::text("#Ids::Value", "Created Docs for devon@example.com.")),
+        ]);
+    }
+
+    #[test]
+    fn random_access_wizard_forms_can_be_completed_out_of_order() {
+        play(Story::Stepper, vec![
+            s("click:Project with any step order", "Show a project wizard that allows any step order")
+                .check(C::never_says("Not completed Members", "disabled")).check(C::never_says("Not completed Review", "disabled")),
+            s("click:@Not completed Review", "Go straight to Review").check(C::selected("Review")).check(C::says("Create project", "disabled")),
+            s("click:@Not completed Members", "Complete Members before Project details"),
+            s("click:@Member email", "Focus the address"),
+            s("type:devon@example.com", "Fill the required email address"),
+            s("click:@Previous", "Go back to Details").check(C::selected("Project details")).check(C::aria("tab \"Completed Members\"")),
+            s("click:@Project name", "Focus the name"),
+            s("type:Website", "Fill the required project name"),
+            s("click:@Not completed Review", "Both steps are complete").check(C::aria("tab \"Completed Project details\""))
+                .check(C::aria("tab \"Completed Members\"")).check(C::never_says("Create project", "disabled")),
+            s("click:@Create project", "Create with the preserved values")
+                .check(C::text("#Ids::Value", "Created Website for devon@example.com.")),
+        ]);
+    }
+
 }
 
 mod breadcrumb {
@@ -272,6 +537,20 @@ mod tree {
             s("key:shift-Tab", "Shift+Tab reenters on the last link").check(C::focused("@Examples")),
             s("key:shift-Tab", "Then the first link").check(C::focused("@Read the docs")),
             s("key:shift-Tab", "Then the preceding button").check(C::focused("@Before files")),
+        ]);
+    }
+
+    #[test]
+    fn a_disabled_empty_tree_keeps_its_links_out_of_the_tab_order() {
+        play(Story::Tree, vec![
+            s("click:Empty tree with links", "Show the empty tree's links").check(C::aria("link \"Read the docs\"")),
+            s("click:#Arg::Disabled", "Disable the empty tree").check(C::no_aria("link \"Read the docs\""))
+                .check(C::no_aria("link \"Examples\"")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Tab skips the disabled empty tree").check(C::focused("@After files")),
+            s("click:#Arg::Disabled", "Reenable the empty tree"),
+            s("click:@Before files", "Start before the tree again"),
+            s("key:Tab", "The links work again").check(C::focused("@Read the docs")),
         ]);
     }
 
@@ -530,6 +809,84 @@ mod tree {
             s("wait:600", "Its children came").check(C::shows("notes.md")).check(C::structure("notes.md", "level 2")),
         ]);
     }
+
+    #[test]
+    fn load_more_rows_expose_their_level_and_progress() {
+        play(Story::Tree, vec![
+            s("click:Loading more tree rows", "Start both the root page and a nested page")
+                .check(C::aria("row \"Loading more files\" [level=1]")),
+            s("click:@Expand Library", "Open the outer branch"),
+            s("click:@Expand Examples", "Open the branch that is loading another page")
+                .check(C::aria("row \"Loading more examples\" [level=3]"))
+                .check(C::aria_tree("- treegrid \"Files\":\n  - row \"Snippet\"\n  - row \"Loading more examples\" [level=3]:\n    - gridcell:\n      - progressbar \"Loading more examples\"\n  - row \"Guide\"\n  - row \"Notices\"\n  - row \"Loading more files\" [level=1]:\n    - gridcell:\n      - progressbar \"Loading more files\"")),
+        ]);
+    }
+
+    #[test]
+    fn up_and_down_skip_a_nested_loading_row() {
+        play(Story::Tree, vec![
+            s("click:Loading more tree rows", "Start with the root loader mounted"),
+            s("click:@Expand Library", "Open the outer branch"),
+            s("click:@Expand Examples", "Expose the branch loader").check(C::aria("row \"Loading more examples\"")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Enter the tree").check(C::focused("#Ids::Subject")),
+            s("key:Home", "Go to the first item").check(C::active("Library")),
+            s("key:Down", "Go to the nested folder").check(C::active("Examples")),
+            s("key:Down", "Go to its child").check(C::active("Snippet")),
+            s("key:Down", "Skip the loader to the next real item").check(C::active("Guide")),
+            s("key:Up", "Skip the loader in reverse too").check(C::active("Snippet")),
+        ]);
+    }
+
+    #[test]
+    fn end_skips_the_root_loading_row() {
+        play(Story::Tree, vec![
+            s("click:Loading more tree rows", "Show the root loader after the last item").check(C::aria("row \"Loading more files\"")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Enter on the first item").check(C::active("Library")),
+            s("key:End", "End goes to the last real item").check(C::active("Notices")),
+            s("key:Up", "Up moves from that item").check(C::active("License")),
+        ]);
+    }
+
+    #[test]
+    fn page_down_skips_the_root_loading_row() {
+        play(Story::Tree, vec![
+            s("click:Loading more tree rows", "Show the root loader after the last item").check(C::aria("row \"Loading more files\"")),
+            s("click:@Before files", "Start before the tree"),
+            s("key:Tab", "Enter on the first item").check(C::active("Library")),
+            s("key:PageDown", "Page Down goes to the last real item").check(C::active("Notices")),
+            s("key:Up", "Up moves from that item").check(C::active("License")),
+        ]);
+    }
+
+    #[test]
+    fn initial_loading_and_empty_states_do_not_overlap() {
+        play(Story::Tree, vec![
+            s("click:Loading an empty tree", "The empty collection is still loading")
+                .check(C::says("Files", "busy")).check(C::hides("No files"))
+                .check(C::aria_tree("- treegrid \"Files\":\n  - row \"Loading more files\" [level=1]:\n    - gridcell:\n      - progressbar \"Loading more files\"")),
+            s("click:@Finish loading files", "The same collection now shows its empty state")
+                .check(C::never_says("Files", "busy")).check(C::no_aria("row \"Loading more files\""))
+                .check(C::aria_tree("- treegrid \"Files\":\n  - row [level=1]:\n    - gridcell \"No files\"")),
+        ]);
+    }
+
+    #[test]
+    fn loading_rows_follow_expanded_branches() {
+        play(Story::Tree, vec![
+            s("click:Loading more tree rows", "Only the root loader shows while the branch is collapsed")
+                .check(C::aria("row \"Loading more files\"")).check(C::no_aria("row \"Loading more examples\"")),
+            s("click:@Expand Library", "Show the nested folder, still closed")
+                .check(C::aria("row \"Examples\"")).check(C::no_aria("row \"Loading more examples\"")),
+            s("click:@Expand Examples", "The nested and root loaders now both show")
+                .check(C::aria("row \"Loading more files\"")).check(C::aria("row \"Loading more examples\"")),
+            s("click:@Collapse Library", "Collapsing the outer folder hides only the nested loader")
+                .check(C::aria("row \"Loading more files\"")).check(C::no_aria("row \"Loading more examples\"")),
+            s("click:@Finish loading files", "When loading finishes, neither loading row remains")
+                .check(C::no_aria("row \"Loading more files\"")).check(C::no_aria("row \"Loading more examples\"")),
+        ]);
+    }
     /// RA Tree: keyboard interactions > left and right arrows should
     /// navigate between interactive elements in the row; AriaTree: should
     /// have the base set of aria and data attributes
@@ -670,6 +1027,22 @@ mod tree {
             ],
             code_says(&[".checkboxes()"]),
         ].concat());
+    }
+
+    #[test]
+    fn replace_selection_uses_tree_rows_without_checkboxes() {
+        play(Story::Tree, vec![
+            s("click:#Arg::PickMany", "Allow several files to be selected"),
+            s("click:#Arg::Checkboxes", "Request selection checkboxes").check(C::aria("checkbox \"Select row\"")),
+            s("click:#Arg::Replace", "Use row replacement instead of selection checkboxes")
+                .check(C::aria("treegrid \"Files\"")).check(C::says("Files", "multiselectable"))
+                .check(C::no_aria("checkbox \"Select row\"")).check(C::text("#Ids::Count", "Selected: 0")),
+            s("click:@src", "The first row is selected without a checkbox")
+                .check(C::selected("src")).check(C::expanded("src", false)).check(C::text("#Ids::Count", "Selected: 1")),
+            s("click:@README.md", "A second plain press replaces the selected row")
+                .check(C::selected("README.md")).check(C::no_aria("row \"src\" [level=1] [selected]"))
+                .check(C::text("#Ids::Count", "Selected: 1")),
+        ]);
     }
 
     /// RA NavigationTree: renders a treegrid with default classes and

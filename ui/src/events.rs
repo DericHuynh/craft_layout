@@ -274,6 +274,7 @@ pub struct Handlers<'a> {
     pub(crate) focus: Vec<Box<dyn Fn(bool) + 'a>>,
     /// Focus came inside it, or left it (it or a descendant has focus).
     pub(crate) focus_within: Vec<Box<dyn Fn(bool) + 'a>>,
+    pub(crate) sheet_swipe: Option<Box<SheetSwipe<'a>>>,
     /// What it hands a drag that starts on it (`Element::drag_data`).
     pub(crate) drag: Vec<Box<dyn Fn(&DragSlot) + 'a>>,
     /// What it does with data dropped on it (`.on(Dropped, ..)`).
@@ -302,6 +303,12 @@ pub struct Handlers<'a> {
     pub(crate) focus_group: bool,
     /// It takes focus as it mounts (`Element::auto_focus`).
     pub(crate) auto_focus: bool,
+}
+
+pub(crate) struct SheetSwipe<'a> {
+    pub(crate) edge: crate::components::Edge,
+    pub(crate) ready: alloc::rc::Rc<Cell<bool>>,
+    pub(crate) dismiss: Box<dyn Fn() + 'a>,
 }
 
 impl Handlers<'_> {
@@ -1100,6 +1107,7 @@ pub(crate) fn focus_with(target: Option<El>, visible: bool) {
         graph.focus.focused = target;
         if let Some(target) = target {
             graph.remember_in_landmarks(target);
+            graph.remember_in_toolbar(target);
         }
         // Focus from the keyboard or the program scrolls the element into
         // view, as browsers do (`scrollIntoView({block: "nearest"})`),
@@ -1373,6 +1381,8 @@ struct Touch {
     /// The pressed element drags with moves (a slider, a text field's
     /// selection): the touch stays a press.
     keeps: bool,
+    /// A sheet that was fully shown when the touch began.
+    sheet: Option<El>,
     samples: Vec<(f64, f32, f32)>,
 }
 
@@ -1414,8 +1424,12 @@ pub fn touch_down(x: f32, y: f32, t: f64) {
     settle();
     unhover();
     press(x, y, MouseButton::Left, Modifiers::default());
-    let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty() && !h.pans));
-    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)], path: Vec::new() }));
+    let pressed = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default();
+    let keeps = pressed.iter().any(|&el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty() && !h.pans));
+    let sheet = if keeps { None } else {
+        pressed.into_iter().find(|&el| handlers_unplaced(el).is_some_and(|h| h.sheet_swipe.as_ref().is_some_and(|s| s.ready.get())))
+    };
+    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, sheet, samples: vec![(t, x, y)], path: Vec::new() }));
 }
 
 /// The finger moved to `(x, y)` at time `t`. Past the slop it pans: the
@@ -1461,10 +1475,42 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
 pub fn touch_up(x: f32, y: f32, t: f64) {
     let Some(touch) = TOUCH.with(|touch| touch.borrow_mut().take()) else { return };
     if !touch.panning {
-        pointer_up(x, y, MouseButton::Left, Modifiers::default());
+        if !finish_sheet_swipe(&touch, x, y) {
+            pointer_up(x, y, MouseButton::Left, Modifiers::default());
+        }
         return;
     }
     fling_on(touch, t);
+}
+
+/// Scroll and drag capture have the first claim to a touch. A remaining
+/// outward swipe consumes the press so it cannot also click a control.
+fn finish_sheet_swipe(touch: &Touch, x: f32, y: f32) -> bool {
+    use crate::components::Edge;
+    let Some(sheet) = touch.sheet.filter(|_| !touch.keeps) else { return false };
+    let captured = graph::with(|graph| !graph.pointer.press_cancelled
+        && graph.pointer.pressed.contains(&sheet)
+        && graph.pointer.drag.as_ref().is_none_or(|drag| drag.data.is_none())
+        && graph.focus_exposed(sheet)
+        && graph.top_modal().is_some_and(|modal| graph.scope_contains(modal, sheet))).unwrap_or(false);
+    if !captured { return false; }
+    let Some((handlers, bounds)) = handlers(sheet) else { return false };
+    let Some(swipe) = handlers.sheet_swipe.as_ref().filter(|swipe| swipe.ready.get()) else { return false };
+    let (dx, dy) = (x - touch.start.0, y - touch.start.1);
+    let (outward, across, extent) = match swipe.edge {
+        Edge::Left => (-dx, dy, bounds.width),
+        Edge::Right => (dx, dy, bounds.width),
+        Edge::Top => (-dy, dx, bounds.height),
+        Edge::Bottom => (dy, dx, bounds.height),
+    };
+    if outward <= TOUCH_SLOP || outward <= across.abs() { return false; }
+    cancel_press();
+    if outward >= (extent * 0.3).clamp(48.0, 120.0) {
+        TARGET.with(|target| target.set(Some(sheet)));
+        (swipe.dismiss)();
+        settle();
+    }
+    true
 }
 
 /// A pan's content coasts on at the finger's speed over the last 100 ms

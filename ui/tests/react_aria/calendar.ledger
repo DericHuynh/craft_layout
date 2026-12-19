@@ -22,8 +22,8 @@ rac/Calendar.test.js::Calendar > should support custom render function	n/a	class
 rac/Calendar.test.js::Calendar > should support aria props on the Calendar	gap	missing: labelled-by, description and details references on the calendar application group
 rac/Calendar.test.js::Calendar > should support custom CalendarGridHeader	n/a	class names, DOM props, render functions and slots
 rac/Calendar.test.js::Calendar > should support slot	n/a	class names, DOM props, render functions and slots
-rac/Calendar.test.js::Calendar > should support multi-month calendars	gap	missing: multi-month calendars (several grids, paged together)
-rac/Calendar.test.js::Calendar > should align the initial value $name	gap	missing: multi-month calendars (several grids, paged together)
+rac/Calendar.test.js::Calendar > should support multi-month calendars	ported	gallery/tests/cases/inputs.rs::two_months_have_named_grids_and_page_together
+rac/Calendar.test.js::Calendar > should align the initial value $name	ported	gallery/tests/cases/inputs.rs::a_calendar_aligns_its_initial_date_in_a_month_span
 rac/Calendar.test.js::Calendar > should support hover	n/a	hover render-state data attribute
 rac/Calendar.test.js::Calendar > should support focus ring	ported	gallery/tests/cases/inputs.rs::day_focus_follows_the_input_method
 rac/Calendar.test.js::Calendar > should support press state	n/a	render-state data attributes
@@ -68,8 +68,8 @@ rac/RangeCalendar.test.tsx::RangeCalendar > should support custom CalendarGridHe
 rac/RangeCalendar.test.tsx::RangeCalendar > should support slot	n/a	class names, DOM props, render functions and slots
 rac/RangeCalendar.test.tsx::RangeCalendar > should support custom render function	n/a	class names, DOM props, render functions and slots
 rac/RangeCalendar.test.tsx::RangeCalendar > should support render props	n/a	class names, DOM props, render functions and slots
-rac/RangeCalendar.test.tsx::RangeCalendar > should support multi-month calendars	gap	missing: multi-month calendars (several grids, paged together)
-rac/RangeCalendar.test.tsx::RangeCalendar > should align the initial value $name	gap	missing: multi-month calendars (several grids, paged together)
+rac/RangeCalendar.test.tsx::RangeCalendar > should support multi-month calendars	ported	gallery/tests/cases/inputs.rs::a_range_can_span_two_named_month_grids
+rac/RangeCalendar.test.tsx::RangeCalendar > should align the initial value $name	ported	gallery/tests/cases/inputs.rs::a_range_calendar_aligns_its_initial_date_in_a_month_span
 rac/RangeCalendar.test.tsx::RangeCalendar > should support hover	n/a	hover render-state data attribute
 rac/RangeCalendar.test.tsx::RangeCalendar > should support focus ring	ported	gallery/tests/cases/inputs.rs::range_day_focus_follows_the_input_method
 rac/RangeCalendar.test.tsx::RangeCalendar > should support press state	n/a	render-state data attributes

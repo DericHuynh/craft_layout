@@ -1196,6 +1196,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     el._craftActive = node.activeDescendant;
     el._craftControls = node.controls;
     el._craftLabelledBy = node.labelledBy;
+    el._craftAlsoLabelledBy = node.alsoLabelledBy;
     el._craftOwnLabel = node.ownLabel == null ? null : node.id;
     el._craftDescribedBy = node.describedBy;
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
@@ -1238,14 +1239,16 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   // An active descendant names an element by id, once every node of the
   // update has its element.
   for (const el of touched) {
-    for (const [name, id] of [['aria-activedescendant', el._craftActive], ['aria-controls', el._craftControls], ['aria-labelledby', el._craftLabelledBy], ['aria-describedby', el._craftDescribedBy]]) {
+    const idOf = (id) => {
       const target = id == null ? null : byId.get(id);
       if (target && !target.id) target.id = prefix + id;
-      if (target && name === 'aria-labelledby' && el._craftOwnLabel != null) {
-        if (!el.id) el.id = prefix + el._craftOwnLabel;
-        attr(el, name, el.id + ' ' + target.id);
-      } else attr(el, name, target ? target.id : undefined);
-    }
+      return target?.id;
+    };
+    attr(el, 'aria-activedescendant', idOf(el._craftActive));
+    attr(el, 'aria-controls', idOf(el._craftControls));
+    attr(el, 'aria-describedby', idOf(el._craftDescribedBy));
+    const labels = [el._craftOwnLabel, el._craftLabelledBy, el._craftAlsoLabelledBy].map(idOf).filter(Boolean);
+    attr(el, 'aria-labelledby', labels.join(' ') || undefined);
   }
   if (update.focus != null) {
     const el = byId.get(update.focus);

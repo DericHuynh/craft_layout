@@ -182,18 +182,6 @@ impl<'b> From<DateField<'b>> for View<'b> {
 fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'b> {
     let DateField { value, name, required, disabled, read_only, invalid, error, id, style: _ } = field;
     let value: Bound<'b, Option<Date>> = cx.place(value);
-    let initial = cx[value];
-    let parts = cx.input(Parts::of(initial));
-    let exported: &'b core::cell::Cell<Option<Date>> = cx.alloc(core::cell::Cell::new(initial));
-    cx.effect(move |cx| cx[value], move |cx, date| {
-        if exported.replace(date) != date { cx[parts] = Parts::of(date); }
-    });
-    let update = move |cx: &mut Ctx<'b>, next: Parts| {
-        cx[parts] = next;
-        let date = next.date();
-        exported.set(date);
-        if cx[value] != date { cx[value] = date; }
-    };
     let disabled = cx.disabled_flag(disabled);
     let read_only = cx.read_only_flag(read_only);
     let controlled = invalid.map(|rule| cx.val(rule));
@@ -204,7 +192,7 @@ fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'
     let focused = cx.input(false);
     let was_invalid = cx.input(false);
     let error_ref = cx.node_ref();
-    let needs_date = move |cx: &Ctx<'b>| required && cx[parts].date().is_none() && !disabled.holds(cx) && !read_only.holds(cx);
+    let needs_date = move |cx: &Ctx<'b>| required && cx[value].is_none() && !disabled.holds(cx) && !read_only.holds(cx);
     cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused]), move |cx, (attempted, missing, focused)| {
         let next = (attempted && missing) || (focused && cx[was_invalid]);
         if cx[was_invalid] != next { cx[was_invalid] = next; }
@@ -218,6 +206,49 @@ fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'
     };
     let wrong = move |cx: &Ctx<'b>| error_text(cx).is_some();
     let description = move |cx: &Ctx<'b>| error_text(cx).unwrap_or_default();
+    let invalid = &*cx.alloc(wrong);
+    let options = DateSegments { value, name: Some(name.unwrap_or_else(|| KitMessage::PickDate.into())),
+        required, disabled, read_only, invalid, error_ref };
+    let mut group = date_segments(cx, options).on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on);
+    group.id = id;
+    let mut root = crate::rx::column().gap_1();
+    if native {
+        // Form validity can block submission independently of the field's
+        // controlled error presentation. The visible group points to its error.
+        root = root.blocks_submit()
+            .state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
+    }
+    root.child(group).child(crate::rx::show(wrong).then(move |_| {
+        div().role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
+            .node_ref(crate::rx::In::within(error_ref))
+            .child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()
+    }))
+}
+
+pub(super) struct DateSegments<'b> {
+    pub value: Bound<'b, Option<Date>>,
+    pub name: Option<Text>,
+    pub required: bool,
+    pub disabled: super::Flag<'b>,
+    pub read_only: super::Flag<'b>,
+    pub invalid: &'b dyn Fn(&Ctx<'b>) -> bool,
+    pub error_ref: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
+}
+
+pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> crate::rx::Element<'b> {
+    let DateSegments { value, name, required, disabled, read_only, invalid, error_ref } = segments;
+    let initial = cx[value];
+    let parts = cx.input(Parts::of(initial));
+    let exported: &'b core::cell::Cell<Option<Date>> = cx.alloc(core::cell::Cell::new(initial));
+    cx.effect(move |cx| cx[value], move |cx, date| {
+        if exported.replace(date) != date { cx[parts] = Parts::of(date); }
+    });
+    let update = move |cx: &mut Ctx<'b>, next: Parts| {
+        cx[parts] = next;
+        let date = next.date();
+        exported.set(date);
+        if cx[value] != date { cx[value] = date; }
+    };
     let region = crate::intl::region();
     let pattern = pieces(&region);
     let refs: Vec<_> = pattern.iter().filter(|piece| matches!(piece, Piece::Part(_))).map(|_| cx.node_ref()).collect();
@@ -228,16 +259,15 @@ fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'
     let rtl = super::rtl_here();
     let look = super::kit::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field);
     let mut group = crate::rx::row().items_center().gap_0p5().look(&look).role(Role::Group)
-        .aria_label(name.unwrap_or_else(|| KitMessage::PickDate.into()))
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .state(State::ReadOnly, move |cx| read_only.holds(cx))
         .state(State::Required, move |_| required)
-        .state(State::Invalid, wrong)
+        .state(State::Invalid, invalid)
         .aria_described_by_ref(error_ref)
         .when(State::has(State::FocusVisible), move |s| s.outline(2.0, colors.ring))
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
-        .on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on)
         .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if !disabled.holds(cx) { focus(cx, 0) });
+    if let Some(name) = name { group = group.aria_label(name); }
     let mut typers: Vec<&'b dyn Fn(&mut Ctx<'b>, char) -> bool> = Vec::new();
     for piece in pattern {
         let part = match piece {
@@ -273,7 +303,7 @@ fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'
             .state(State::Disabled, move |cx| disabled.holds(cx))
             .state(State::ReadOnly, move |cx| read_only.holds(cx))
             .state(State::Required, move |_| required)
-            .state(State::Invalid, wrong)
+            .state(State::Invalid, invalid)
             .aria_described_by_ref(error_ref)
             .aria_value_text(number)
             .aria_value(move |cx| current(cx).map(|v| [v as f32, 1.0, part.max(cx[parts]) as f32]))
@@ -328,19 +358,7 @@ fn date_field<'b>(cx: &mut Ui<'b>, field: DateField<'b>) -> crate::rx::Element<'
             typers[at](cx, c);
         }
     });
-    group.id = id;
-    let mut root = crate::rx::column().gap_1();
-    if native {
-        // Form validity can block submission independently of the field's
-        // controlled error presentation. The visible group points to its error.
-        root = root.blocks_submit()
-            .state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
-    }
-    root.child(group).child(crate::rx::show(wrong).then(move |_| {
-        div().role(Role::Text).live().text_sm().text_color(colors.danger)
-            .node_ref(crate::rx::In::within(error_ref))
-            .child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()
-    }))
+    group
 }
 
 controls! {
