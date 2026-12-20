@@ -73,12 +73,23 @@ pub(super) fn captured() -> Contexts {
     CONTEXTS.with(|c| c.borrow().clone())
 }
 
+/// A lazy rule may first be read under a different provider. Even an
+/// empty captured context must shadow the caller's context in that case.
+#[inline]
+pub(super) fn with_captured<R>(contexts: &Contexts, f: impl FnOnce() -> R) -> R {
+    if CONTEXTS.with(|current| Rc::ptr_eq(&current.borrow(), contexts)) {
+        f()
+    } else {
+        with_contexts(contexts.clone(), f)
+    }
+}
+
 /// `f`, run under the context it was made in.
 pub(super) fn rule<'f, C: ?Sized, T>(f: impl Fn(&C) -> T + 'f) -> impl Fn(&C) -> T + 'f {
     let contexts = captured();
     move |cx| {
         let _rule = RuleRunning::enter();
-        if contexts.is_empty() { f(cx) } else { with_contexts(contexts.clone(), || f(cx)) }
+        with_captured(&contexts, || f(cx))
     }
 }
 

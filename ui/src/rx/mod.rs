@@ -89,6 +89,8 @@ macro_rules! controls {
 }
 
 mod root;
+pub mod access;
+pub use access::access;
 pub(crate) mod env;
 mod element;
 pub(crate) mod words;
@@ -117,8 +119,8 @@ pub use layout::CaretPlaces;
 pub(crate) use layout::{new_frame, sync_layout};
 pub use root::*;
 pub use element::*;
-pub use actions::NamedAction;
-pub(crate) use actions::{enabled, enabled_now};
+pub use actions::{ActionBuilder, Authorized, NamedAction, action};
+pub(crate) use actions::{enabled, enabled_now, authorized_handler};
 pub use context::*;
 pub use regions::*;
 pub use craft_macros::view;

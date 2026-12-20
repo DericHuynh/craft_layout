@@ -25,7 +25,7 @@ pub(super) struct At<D> {
 fn around<D: Target>(at: &At<D>, compute: &mut dyn FnMut()) {
     let _rule = super::context::RuleRunning::enter();
     let _within = crate::blame::Within::new(at.to.el(), D::WHAT);
-    super::template::in_row(at.row, || if at.contexts.is_empty() { compute() } else { super::context::with_contexts(at.contexts.clone(), || compute()) })
+    super::template::in_row(at.row, || super::context::with_captured(&at.contexts, compute))
 }
 
 /// A built text's element and what its delivery last sent.
@@ -276,7 +276,7 @@ impl<'b> Ui<'b> {
         self.0.site(table, keep, move |cx, slot, at: &D| {
             let _rule = super::context::RuleRunning::enter();
             let _within = crate::blame::Within::new(at.el(), D::WHAT);
-            super::template::in_row(super::template::Row::new(rows, slot), || if contexts.is_empty() { compute(cx, at) } else { super::context::with_contexts(contexts.clone(), || compute(cx, at)) })
+            super::template::in_row(super::template::Row::new(rows, slot), || super::context::with_captured(&contexts, || compute(cx, at)))
         }, deliver)
     }
 

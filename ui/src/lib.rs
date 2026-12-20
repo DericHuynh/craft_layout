@@ -401,7 +401,8 @@ pub mod prelude {
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
     pub use crate::rx::{Chain, Children, Ctx, Derived, Element, EntryRow, Template, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, rows, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, text_of, view};
     pub use crate::rx::components::{Binding, Changes, Control, Described, Disable, Labeled, Sizes};
-    pub use crate::rx::{At, Text, Component, dynamic, dynamic_element};
+    pub use crate::rx::access::{access, permission, Decision, Decisions, Permission};
+    pub use crate::rx::{At, Text, Component, action, dynamic, dynamic_element};
     pub use crate::rx::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
     pub use crate::env;
     pub use crate::rx::look;

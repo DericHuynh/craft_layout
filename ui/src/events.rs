@@ -1391,7 +1391,19 @@ pub(crate) fn run_actions_from(from: Option<El>, bound: &[crate::name::NameId]) 
         (from.or(graph.focus.focused).map(|el| graph.path(el)), root)
     })
     .unwrap_or_default();
-    start.into_iter().chain(core::iter::once(root)).any(|path| run_on(&path, bound))
+    let run_local = |names: &[crate::name::NameId]| {
+        !names.is_empty() && start.iter().chain(core::iter::once(&root)).any(|path| run_on(path, names))
+    };
+    // Preserve shortcut priority. A scoped binding ahead of a window
+    // command gets the first chance, even when both use the same key.
+    let mut first = 0;
+    for (i, &name) in bound.iter().enumerate() {
+        if let Some(handler) = crate::rx::authorized_handler(name) {
+            if run_local(&bound[first..i]) || handler() { return true; }
+            first = i + 1;
+        }
+    }
+    run_local(&bound[first..])
 }
 
 /// Runs the first of `bound` that an element of `path` handles, nearest

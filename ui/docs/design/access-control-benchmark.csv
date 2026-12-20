@@ -1,0 +1,101 @@
+run,step,framework,n,p50_us,p95_us
+Default A,admit,Craft,60,17697.94,32766.15
+Default A,blocked_click,Craft,120,50.84,110.95
+Default A,grant_one,Craft,120,993.82,1828.91
+Default A,next_page,Craft,60,19836.69,115306.73
+Default A,project_revoke,Craft,60,3114.04,27816.37
+Default A,publish,Craft,120,176.90,579.84
+Default A,replay_total,Craft,60,59500.35,174316.07
+Default A,revoke_one,Craft,120,1039.78,3643.35
+Default A,team_restore,Craft,120,3177.52,14830.41
+Default A,team_revoke,Craft,120,3277.44,6395.71
+Default A,admit,GPUI cached rows,60,11905.75,21554.36
+Default A,blocked_click,GPUI cached rows,120,6416.43,7891.72
+Default A,grant_one,GPUI cached rows,120,1882.60,2333.73
+Default A,next_page,GPUI cached rows,60,9136.96,10652.36
+Default A,project_revoke,GPUI cached rows,60,490.19,670.32
+Default A,publish,GPUI cached rows,120,6984.60,12707.38
+Default A,replay_total,GPUI cached rows,60,68271.39,91230.58
+Default A,revoke_one,GPUI cached rows,120,1886.06,2343.77
+Default A,team_restore,GPUI cached rows,120,2630.52,3359.21
+Default A,team_revoke,GPUI cached rows,120,2696.49,3311.19
+Default B,admit,Craft,60,17744.01,41258.88
+Default B,blocked_click,Craft,120,49.19,105.11
+Default B,grant_one,Craft,120,942.91,1450.51
+Default B,next_page,Craft,60,19237.44,114201.84
+Default B,project_revoke,Craft,60,2977.88,10311.51
+Default B,publish,Craft,120,173.27,1447.45
+Default B,replay_total,Craft,60,57525.18,296866.03
+Default B,revoke_one,Craft,120,960.90,2569.20
+Default B,team_restore,Craft,120,3126.79,4052.93
+Default B,team_revoke,Craft,120,3196.53,4758.36
+Default B,admit,GPUI cached rows,60,11972.92,21483.92
+Default B,blocked_click,GPUI cached rows,120,6381.70,7916.61
+Default B,grant_one,GPUI cached rows,120,1873.84,2303.29
+Default B,next_page,GPUI cached rows,60,9044.34,11033.49
+Default B,project_revoke,GPUI cached rows,60,480.58,615.41
+Default B,publish,GPUI cached rows,120,6790.54,10470.21
+Default B,replay_total,GPUI cached rows,60,67925.83,87938.31
+Default B,revoke_one,GPUI cached rows,120,1939.10,2463.25
+Default B,team_restore,GPUI cached rows,120,2632.58,3171.64
+Default B,team_revoke,GPUI cached rows,120,2671.27,3679.40
+1 thread A,admit,Craft,60,16628.15,19150.24
+1 thread A,blocked_click,Craft,120,49.17,73.35
+1 thread A,grant_one,Craft,120,896.45,1154.57
+1 thread A,next_page,Craft,60,17975.60,23311.94
+1 thread A,project_revoke,Craft,60,2659.75,4081.28
+1 thread A,publish,Craft,120,122.69,200.31
+1 thread A,replay_total,Craft,60,54938.65,65470.65
+1 thread A,revoke_one,Craft,120,920.39,1173.58
+1 thread A,team_restore,Craft,120,3057.02,3896.77
+1 thread A,team_revoke,Craft,120,3169.18,3722.94
+1 thread A,admit,GPUI cached rows,60,11871.05,16576.08
+1 thread A,blocked_click,GPUI cached rows,120,6285.85,7882.14
+1 thread A,grant_one,GPUI cached rows,120,1845.09,2311.56
+1 thread A,next_page,GPUI cached rows,60,9068.72,11490.69
+1 thread A,project_revoke,GPUI cached rows,60,501.77,646.82
+1 thread A,publish,GPUI cached rows,120,6823.34,10157.58
+1 thread A,replay_total,GPUI cached rows,60,67870.64,80510.88
+1 thread A,revoke_one,GPUI cached rows,120,1938.51,2300.15
+1 thread A,team_restore,GPUI cached rows,120,2643.63,3149.87
+1 thread A,team_revoke,GPUI cached rows,120,2704.04,3229.42
+2 threads,admit,Craft,60,17147.66,20499.93
+2 threads,blocked_click,Craft,120,48.73,101.74
+2 threads,grant_one,Craft,120,882.13,1451.36
+2 threads,next_page,Craft,60,18708.19,31280.36
+2 threads,project_revoke,Craft,60,2793.30,4863.76
+2 threads,publish,Craft,120,126.49,200.92
+2 threads,replay_total,Craft,60,55203.97,84804.72
+2 threads,revoke_one,Craft,120,923.82,1339.67
+2 threads,team_restore,Craft,120,3018.55,3946.10
+2 threads,team_revoke,Craft,120,3109.85,4231.09
+2 threads,admit,GPUI cached rows,60,11713.49,18146.38
+2 threads,blocked_click,GPUI cached rows,120,6232.99,9019.15
+2 threads,grant_one,GPUI cached rows,120,1808.07,2303.75
+2 threads,next_page,GPUI cached rows,60,8987.76,11442.60
+2 threads,project_revoke,GPUI cached rows,60,467.03,752.54
+2 threads,publish,GPUI cached rows,120,6995.95,11387.21
+2 threads,replay_total,GPUI cached rows,60,66625.62,87934.42
+2 threads,revoke_one,GPUI cached rows,120,1848.48,2519.60
+2 threads,team_restore,GPUI cached rows,120,2604.01,3293.22
+2 threads,team_revoke,GPUI cached rows,120,2656.18,3495.43
+1 thread B,admit,Craft,60,16886.61,20837.55
+1 thread B,blocked_click,Craft,120,49.09,73.68
+1 thread B,grant_one,Craft,120,892.61,1148.42
+1 thread B,next_page,Craft,60,18147.58,21908.36
+1 thread B,project_revoke,Craft,60,2701.30,4961.01
+1 thread B,publish,Craft,120,126.55,201.31
+1 thread B,replay_total,Craft,60,55173.96,64597.96
+1 thread B,revoke_one,Craft,120,923.39,1307.53
+1 thread B,team_restore,Craft,120,3069.00,3737.44
+1 thread B,team_revoke,Craft,120,3107.25,3934.25
+1 thread B,admit,GPUI cached rows,60,11658.31,16570.42
+1 thread B,blocked_click,GPUI cached rows,120,6163.66,7877.42
+1 thread B,grant_one,GPUI cached rows,120,1833.07,2192.83
+1 thread B,next_page,GPUI cached rows,60,8951.35,12397.32
+1 thread B,project_revoke,GPUI cached rows,60,468.62,627.07
+1 thread B,publish,GPUI cached rows,120,6893.24,10705.78
+1 thread B,replay_total,GPUI cached rows,60,66825.78,78961.32
+1 thread B,revoke_one,GPUI cached rows,120,1922.19,2199.15
+1 thread B,team_restore,GPUI cached rows,120,2600.04,3136.25
+1 thread B,team_revoke,GPUI cached rows,120,2633.39,3170.02

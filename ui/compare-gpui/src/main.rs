@@ -625,7 +625,13 @@ fn craft_breakdown(n: usize) {
     );
 }
 
+mod auth;
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--auth") {
+        auth::run(std::env::args().any(|arg| arg == "--quick"));
+        return;
+    }
     if std::env::args().any(|arg| arg == "--craft-profile") {
         craft_breakdown(2_000);
         return;

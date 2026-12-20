@@ -1172,9 +1172,13 @@ fn step_frames<'b>(cx: &mut crate::rx::Ui<'b>, frame: crate::rx::Input<'b, u64>,
     });
 }
 
-impl<'b> From<Spinner<'b>> for View<'b> {
-    fn from(s: Spinner<'b>) -> View<'b> {
+impl<'p: 'b, 'b> From<Spinner<'p>> for View<'b> {
+    fn from(s: Spinner<'p>) -> View<'b> {
         let Spinner { variant, paused, label, style } = s;
+        let paused = paused.map(|prop| match prop {
+            Prop::Const(value) => Prop::Const(value),
+            Prop::Rule(rule) => Prop::Rule(Box::new(move |cx| rule(crate::rx::outer(cx)))),
+        });
         crate::rx::view(move |cx| {
             let paused = cx.flag(paused);
             // The clock, or a still frame while paused.

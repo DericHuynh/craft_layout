@@ -57,7 +57,22 @@ pub trait Disable<'b>: Sized {
     fn disabled_slot(&mut self) -> &mut Option<Prop<'b, bool>>;
     /// Disabled while `f` holds (`.disabled(move |cx| cx[saving])`;
     /// always: `.disabled(|_| true)`).
-    fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { *self.disabled_slot() = Some(Prop::Rule(Box::new(f))); self }
+    /// Multiple disabled conditions and permission requirements compose.
+    fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        let slot = self.disabled_slot();
+        *slot = Some(match slot.take() {
+            Some(Prop::Const(true)) => Prop::Const(true),
+            Some(Prop::Rule(previous)) => Prop::Rule(Box::new(move |cx| previous(cx) || f(cx))),
+            _ => Prop::Rule(Box::new(f)),
+        });
+        self
+    }
+
+    /// Disable this control unless the current decision allows it. Use
+    /// [`crate::rx::action`] for a requirement shared across all ways to invoke an action.
+    fn requires<D: Into<super::access::Decision>>(self, decide: impl Fn(&Ctx<'b>) -> D + 'b) -> Self {
+        self.disabled(move |cx| !decide(cx).into().allows())
+    }
 }
 
 
