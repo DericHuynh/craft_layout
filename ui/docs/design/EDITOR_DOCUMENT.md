@@ -28,6 +28,22 @@ input tests as acceptance tests. Add randomized comparisons against a
 boundaries, CRLF, emoji, and mixed-direction text. See [the field's write
 path](../../src/rx/text_input.rs) and [the syntax edit journal](../../../syntax/src/doc.rs).
 
+The first implementation carries each committed replacement and its selection
+through the field's write path. The line index checks the claimed unchanged
+bytes against the bound value, then publishes the accepted range with the
+document revision. The highlighter can apply that range directly when it
+observed the previous revision and has parsed the old range. External writes,
+coalesced edits that differ from the last replacement, and skipped revisions
+use the snapshot comparison. The `String` binding and undo snapshots are
+still the storage for this phase.
+
+In the paired editor replay, this first step took 21.938 ms warm at the
+median versus 21.810 ms on the merged `main` build and 49.676 ms for GPUI.
+Cold medians were 31.588 ms and 32.965 ms for the two Craft builds. The
+replay used the fixed `046ed83` fixtures, 80 warm samples, and eight
+fresh processes per build. The first step establishes the edit handoff.
+The storage prototype still has the full document copies to address.
+
 ## 2. Prototype a persistent document buffer
 
 Compare a persistent rope with a balanced piece tree over immutable

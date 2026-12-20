@@ -513,6 +513,7 @@ pub(crate) use live::ViewportHighlight;
 #[cfg(feature = "syntax")]
 mod live {
     use super::{Language, Token};
+    use crate::rx::editor_viewport::{IndexedDocument, common_prefix, edit_bounds};
     use alloc::rc::Rc;
     use alloc::string::String;
     use alloc::sync::Arc;
@@ -570,6 +571,7 @@ mod live {
     pub(crate) struct ViewportHighlight {
         doc: Document,
         source: Arc<str>,
+        source_revision: Option<u64>,
         prefix: HighlightPrefix,
         highlighter: Rc<Highlighter>,
         captures: hashbrown::HashMap<NodeId, Vec<craft_syntax::highlight::Captured>>,
@@ -580,28 +582,43 @@ mod live {
     impl ViewportHighlight {
         pub(crate) fn new(language: Language) -> Option<Self> {
             let (lang, highlighter) = compiled(language)?;
-            Some(Self { doc: Document::parse(lang, String::new()), source: Arc::from(""), prefix: HighlightPrefix::default(), highlighter, captures: hashbrown::HashMap::new(), last_range: 0..0, tokens: Vec::new() })
+            Some(Self { doc: Document::parse(lang, String::new()), source: Arc::from(""), source_revision: None, prefix: HighlightPrefix::default(), highlighter, captures: hashbrown::HashMap::new(), last_range: 0..0, tokens: Vec::new() })
         }
 
-        pub(crate) fn tokens(&mut self, text: &Arc<str>, range: Range<usize>) -> &[(Range<usize>, Token)] {
+        pub(crate) fn tokens(&mut self, document: &IndexedDocument, range: Range<usize>) -> &[(Range<usize>, Token)] {
+            let text = &document.text;
             // A small amount of grammatical lookahead keeps a cut at the
             // viewport from ending immediately in a partial next line.
             let following = &text[range.end..];
             let wanted = range.end + following.match_indices('\n').nth(1).map_or(following.len(), |(at, _)| at + 1);
             let existing = self.doc.text();
+            let edit = document.edit_after(self.source_revision);
             let unchanged = if Arc::ptr_eq(&self.source, text) { true } else {
-                let start = crate::rx::editor_viewport::common_prefix(&self.source, text);
+                let start = edit.map_or_else(|| common_prefix(&self.source, text), |edit| edit.start);
                 let changed_lookahead = self.prefix.invalidate(start);
                 self.source = text.clone();
+                self.source_revision = Some(document.revision);
                 start > existing.len() && !changed_lookahead
             };
             if unchanged && wanted <= existing.len() && range == self.last_range { return &self.tokens; }
             if !unchanged || wanted > existing.len() {
                 let end = self.prefix.end(self.doc.language(), text, wanted);
                 let prefix = &text[..end];
-                if prefix != existing {
-                    let (start, suffix) = crate::rx::editor_viewport::edit_bounds(existing, prefix);
+                if unchanged {
+                    let start = existing.len();
+                    self.doc.edit(start..start, &prefix[start..]);
+                } else if let Some(edit) = edit.filter(|edit| edit.old_end <= existing.len() && edit.new_end <= end) {
+                    self.doc.edit(edit.old_range(), &prefix[edit.new_range()]);
+                    // A newline edit or a scroll may also move the end of
+                    // the prefix. The replacement already placed its tail.
+                    let parsed = self.doc.text().len();
+                    if parsed < end { self.doc.edit(parsed..parsed, &prefix[parsed..]); }
+                    if parsed > end { self.doc.edit(end..parsed, ""); }
+                } else if prefix != existing {
+                    let (start, suffix) = edit_bounds(existing, prefix);
                     self.doc.edit(start..existing.len() - suffix, &prefix[start..prefix.len() - suffix]);
+                }
+                if !self.doc.pending().is_empty() {
                     for node in self.doc.reparse().removed { self.captures.remove(&node); }
                     crate::stages::count("editor.parsed_prefix_bytes", prefix.len());
                 }
@@ -705,15 +722,25 @@ mod tests {
         for _ in 0..100 { text.push_str("fn offscreen() {}\n"); }
         let mut window = ViewportHighlight::new(Language::Rust).unwrap();
         let mut full = LiveHighlight::new(Language::Rust, &text).unwrap();
-        for edit in [false, true] {
-            if edit { text = text.replace("42;", "'x';"); }
+        let mut index = crate::rx::editor_viewport::LineIndex::default();
+        for (old, replacement) in [("", ""), ("42", "'x'"), ("'x'", "120")] {
+            if old == "'x'" {
+                text = text.replace("let raw", "let renamed");
+                index.update(&text, None);
+            }
+            let edit = (!old.is_empty()).then(|| {
+                let start = text.find(old).unwrap();
+                let old_end = start + old.len();
+                text.replace_range(start..old_end, replacement);
+                crate::rx::editor_viewport::ByteEdit { start, old_end, new_end: start + replacement.len() }
+            });
             let from = text.find("inside raw").unwrap();
             let to = text.find("}\n").unwrap();
             let expected: Vec<_> = full.tokens(&text).iter().filter_map(|(span, token)| {
                 let overlap = span.start.max(from)..span.end.min(to);
                 (overlap.start < overlap.end).then_some((overlap, *token))
             }).collect();
-            assert_eq!(window.tokens(&Arc::from(text.as_str()), from..to), expected);
+            assert_eq!(window.tokens(&index.update(&text, edit), from..to), expected);
         }
     }
 

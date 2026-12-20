@@ -160,7 +160,8 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             let viewport = core::cell::RefCell::new(None::<crate::highlight::ViewportHighlight>);
             let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
                 .preserve_bound_caret(controlled_caret)
-                .viewport_highlight(move |cx, text, range| {
+                .viewport_highlight(move |cx, document, range| {
+                    let text = &document.text;
                     let syntax = provided.unwrap_or_else(|| crate::env::get(cx, CodeHighlighting));
                     let Some(colors) = syntax.colors() else { return Text::styled_document(text.clone(), Vec::new()); };
                     if text.is_empty() || language == Language::Plain { return Text::styled_document(text.clone(), Vec::new()); }
@@ -170,7 +171,7 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
                         if viewport.is_none() { *viewport = crate::highlight::ViewportHighlight::new(language); }
                         if let Some(viewport) = viewport.as_mut() {
                             let _stage = crate::stages::span("editor.viewport_syntax");
-                            return crate::highlight::styled_document_tokens(text, viewport.tokens(text, range).iter().cloned(), &colors);
+                            return crate::highlight::styled_document_tokens(text, viewport.tokens(document, range).iter().cloned(), &colors);
                         }
                     }
                     crate::highlight::styled_viewport(language, text, range, &colors)
