@@ -136,12 +136,13 @@ pub(super) struct EditorViewport {
 impl EditorViewport {
     pub(super) fn new(first_visible: usize, rows: usize, total: usize) -> Option<Self> {
         // Reuse the shaped band as the first visible row moves within it.
-        const BAND: usize = 12;
+        // Taller editors reuse more rows between band boundaries.
+        let band = rows.div_ceil(2).clamp(12, 16);
         // Cover fractional scroll, glyph overhang, and pointer hits.
         const GUARD: usize = 2;
-        let height = rows + BAND - 1;
+        let height = rows + band - 1;
         if total <= height + 2 * GUARD { return None; }
-        let first = first_visible.min(total - 1) / BAND * BAND;
+        let first = first_visible.min(total - 1) / band * band;
         Some(Self { band: first.saturating_sub(GUARD)..(first + height + GUARD).min(total) })
     }
 

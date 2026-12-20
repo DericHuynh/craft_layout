@@ -48,6 +48,52 @@ Trace spans nest, so parent and child durations cannot be summed. Set
 `EDITOR_FRAME_CHECK=1` to check incremental frames against full repaints in a
 correctness run.
 
+## Replay after edit transactions
+
+Two batches ran the unchanged replay on the fixed `046ed83` checkout,
+with release builds pinned to one logical AMD EPYC 9V74 CPU and one Craft
+scene worker. Each binary contributed 160 warm and 16 fresh-process
+replays. The order rotated across runs. The Craft baseline is `main` at
+`10a0c2a`, which already includes edit transactions. Values are warm p50
+in milliseconds. The speedup divides the lower of the GPUI and Rune
+medians by Craft's median.
+
+| Operation | Craft | Main | GPUI | Rune | Speedup |
+|---|---:|---:|---:|---:|---:|
+| Start app | 0.672 | 0.695 | 0.531 | 1.353 | 0.79× |
+| Open UI project | 1.602 | 1.624 | 1.499 | 6.542 | 0.94× |
+| Open editor source | 1.070 | 1.024 | 3.523 | 35.625 | **3.29×** |
+| Scroll one wheel step | 0.204 | 0.470 | 1.558 | 0.657 | **3.22×** |
+| Commit one character | 0.693 | 0.693 | 1.332 | 0.848 | 1.22× |
+| Switch file | 1.047 | 1.012 | 2.812 | 37.791 | **2.69×** |
+| Reopen edited file | 0.984 | 0.940 | 2.304 | 20.758 | **2.34×** |
+| Switch project | 1.072 | 1.071 | 0.728 | 13.265 | 0.68× |
+| Open large source file | 1.180 | 1.138 | 3.235 | 52.028 | **2.74×** |
+| **Total timed replay** | **21.963** | **22.273** | **51.072** | **191.930** | **2.33×** |
+
+The larger reusable row band reduced the median wheel step by 57% from
+`main`. Its p95 was 0.638 ms, compared with 0.622 ms on `main`. The median
+warm replay improved by 1.4% over `main`, while its p95 rose from 25.445 ms
+to 32.029 ms. The first batch had a higher tail on several operations.
+The repeat run measured a 21.820 ms warm median and a 25.571 ms p95 for
+Craft, compared with 22.399 ms and 25.583 ms on `main`.
+
+Cold replay medians were 33.710 ms for Craft, 32.624 ms on `main`, 53.803 ms
+for GPUI, and 239.130 ms for Rune. Startup improved from 1.917 ms to 1.231 ms
+at the cold median. The full cold replay was 1.60× as fast as GPUI.
+
+Five warm operations meet the 2× target. Startup and project changes spend
+time building or laying out the scene, shaping labels, and painting. A
+character commit still flows through the `String` binding and refreshes
+viewport syntax and paint. The [large-file storage replay](storage/README.md)
+compares the persistent rope and piece tree in isolation. The application
+numbers above use the existing editor storage. See the [editor document
+plan](../../ui/docs/design/EDITOR_DOCUMENT.md) for the integration steps.
+
+The native editor, text, host, and paint checks passed 435 tests. The compact
+WASM library check and full-repaint comparison passed. The Craft replay
+also passed frame checking with four scene workers.
+
 ## Paired viewport cleanup replay
 
 The viewport cleanup and active-row paint fix used the same adapters,

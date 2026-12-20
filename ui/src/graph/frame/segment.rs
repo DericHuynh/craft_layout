@@ -321,8 +321,14 @@ impl Segment {
     }
 
     pub(crate) fn units(&self, out: &mut Vec<Unit>) {
+        self.units_in(0..self.ops.len(), out);
+    }
+
+    fn units_in(&self, ops: core::ops::Range<usize>, out: &mut Vec<Unit>) {
         out.clear();
-        for (i, op) in self.ops.iter().enumerate() {
+        let start = ops.start;
+        for (index, op) in self.ops[ops].iter().enumerate() {
+            let i = start + index;
             match *op {
                 PaintOp::Glyphs { start, end, .. } => out.extend((start..end).map(|glyph| Unit { op: i as u32, glyph })),
                 _ => out.push(Unit { op: i as u32, glyph: WHOLE }),
@@ -346,6 +352,24 @@ impl Segment {
 
     pub(crate) fn unit_opaque(&self, unit: Unit) -> (IRect, u32) {
         if unit.glyph == WHOLE { self.opaque[unit.op as usize] } else { (IRect::default(), 0) }
+    }
+}
+
+/// A matching run lets the unit diff skip all its glyphs. The positions
+/// use the same bitwise comparison as `same_unit`.
+fn same_op(a: &Segment, i: usize, b: &Segment, j: usize) -> bool {
+    match (&a.ops[i], &b.ops[j]) {
+        (PaintOp::Glyphs { start: a0, end: a1, .. }, PaintOp::Glyphs { start: b0, end: b1, .. }) => {
+            if a1 - a0 != b1 - b0 || a.origin != b.origin || run_style(&a.ops[i]) != run_style(&b.ops[j]) { return false; }
+            let a_range = *a0 as usize..*a1 as usize;
+            let b_range = *b0 as usize..*b1 as usize;
+            let positions = |left: &[f32], right: &[f32]| left[a_range.clone()].iter().zip(&right[b_range.clone()])
+                .all(|(x, y)| x.to_bits() == y.to_bits());
+            a.glyphs.ids[a_range.clone()] == b.glyphs.ids[b_range.clone()]
+                && positions(&a.glyphs.x, &b.glyphs.x) && positions(&a.glyphs.y, &b.glyphs.y)
+        }
+        (PaintOp::Glyphs { .. }, _) | (_, PaintOp::Glyphs { .. }) => false,
+        _ => a.footprints[i] == b.footprints[j] && a.ops[i] == b.ops[j],
     }
 }
 
@@ -414,8 +438,12 @@ pub(super) const WHOLE_OPS: usize = 24;
 pub(super) fn diff_damage(old: &Segment, new: &Segment, place: &Place, text: &mut TextSystem, scale: f32, scratch: &mut (Vec<Unit>, Vec<Unit>), out: &mut Vec<IRect>) {
     use crate::plan::{Side, common_ends, cover_all, paired_middle};
     let (a, b) = scratch;
-    old.units(a);
-    new.units(b);
+    let (old_end, new_end) = (old.ops.len(), new.ops.len());
+    let n = old_end.min(new_end);
+    let front = (0..n).take_while(|&i| same_op(old, i, new, i)).count();
+    let back = (0..n - front).take_while(|&i| same_op(old, old_end - 1 - i, new, new_end - 1 - i)).count();
+    old.units_in(front..old_end - back, a);
+    new.units_in(front..new_end - back, b);
     let eq = |i: usize, j: usize| same_unit(old, a[i], new, b[j]);
     // Equalities from the front and from the back, each up to its first
     // difference; `common_ends` (verified) takes the prefix and suffix.

@@ -64,6 +64,7 @@ impl Graph<'_> {
     /// (`widen_damage`), within `canvas`, over the scope's elements; all of
     /// `canvas` when that does not settle.
     pub(crate) fn widened(&mut self, mut rects: Vec<IRect>, canvas: IRect, scope: &WalkScope) -> Vec<IRect> {
+        if rects.is_empty() || rects.as_slice() == [canvas] { return rects; }
         for _ in 0..8 {
             let mut visit = CollectWalk {
                 tree: &self.tree,
@@ -83,7 +84,8 @@ impl Graph<'_> {
             if !sane {
                 break;
             }
-            let widened = crate::plan::widen::<crate::memory::Heap>(rects.clone(), &shapes, canvas);
+            let widened = if shapes.is_empty() { rects.clone() }
+                else { crate::plan::widen::<crate::memory::Heap>(rects.clone(), &shapes, canvas) };
             // Widened rectangles can come to cover others; a pass over a
             // covered one would draw its pixels twice.
             let mut normal = Vec::with_capacity(widened.len());

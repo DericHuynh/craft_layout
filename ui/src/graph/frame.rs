@@ -244,7 +244,13 @@ impl Graph<'_> {
             let candidates = core::mem::take(&mut self.candidates);
             for index in core::iter::once(None).chain((0..self.compositor.layers.len()).map(Some)) {
                 let tag = index.map(|i| i as u16);
-                let mine: Vec<Candidate> = candidates.iter().filter(|c| c.layer == tag).cloned().collect();
+                let damaged = index.map_or(&self.damage, |i| &self.compositor.layers[i].damage);
+                // Occlusion only trims candidates. An unconditional damage
+                // rectangle already covering one makes that walk redundant.
+                let mine: Vec<Candidate> = candidates.iter().filter(|c| {
+                    c.layer == tag && !damaged.iter().any(|rect| damage::includes_rect(rect, &c.rect))
+                }).cloned().collect();
+                if mine.is_empty() { continue; }
                 let scope = self.scope_of(index);
                 let bounds = if index.is_some() { UNCLIPPED } else { canvas };
                 for candidate in self.occlude_in(mine, &scope, bounds) {

@@ -559,19 +559,15 @@ impl WebApp {
     pub fn frame(&mut self, now: f64) -> Option<&[u32]> {
         self.harness.enter_window();
         self.advance_to(now);
-        if graph::with(|graph| graph.paint_dirty) != Some(true) {
-            return None;
-        }
         // Shifts travel as whole device pixels (`op::SHIFT`): the canvas
         // moves pixels exactly, as a composited layer does.
-        let frame = graph::with(|graph| graph.paint_frame())?;
+        let (frame, background) = graph::with(|graph| graph.paint_dirty.then(|| (graph.paint_frame(), graph.background))).flatten()?;
         // The wire carries no pixel moves (`Frame::moves`): the 2D canvas
         // draws shifts folded into coordinates, which a whole-pixel move
         // does not keep exactly, so its host leaves them off.
         #[cfg(feature = "std")]
         self.check(&frame);
         let _s = crate::stages::span("encode");
-        let background = graph::with(|graph| graph.background)?;
         self.frame.clear();
         encode_frame(&frame, background, &mut self.frame, &mut self.icons);
         self.layers.clear();
@@ -611,13 +607,9 @@ impl WebApp {
     pub fn frame_passes(&mut self, now: f64) -> Option<(crate::graph::Frame, crate::style::Rgba)> {
         self.harness.enter_window();
         self.advance_to(now);
-        if graph::with(|graph| graph.paint_dirty) != Some(true) {
-            return None;
-        }
-        let frame = graph::with(|graph| graph.paint_frame())?;
+        let (frame, background) = graph::with(|graph| graph.paint_dirty.then(|| (graph.paint_frame(), graph.background))).flatten()?;
         #[cfg(feature = "std")]
         self.check(&frame);
-        let background = graph::with(|graph| graph.background)?;
         Some((frame, background))
     }
 

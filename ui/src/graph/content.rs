@@ -183,12 +183,22 @@ impl Graph<'_> {
         let mut queue = core::mem::take(&mut self.text_queue);
         // Each once, in the order first queued, wrapping turned if it did
         // in any.
-        let mut at: hashbrown::HashMap<El, usize> = hashbrown::HashMap::with_capacity(queue.len());
         let mut once: Vec<(El, bool)> = Vec::with_capacity(queue.len());
-        for (el, turned) in queue.drain(..) {
-            match at.get(&el) {
-                Some(&i) => once[i].1 |= turned,
-                None => { at.insert(el, once.len()); once.push((el, turned)); }
+        if queue.len() <= 8 {
+            for (el, turned) in queue.drain(..) {
+                if let Some((_, previous)) = once.iter_mut().find(|(seen, _)| *seen == el) {
+                    *previous |= turned;
+                } else {
+                    once.push((el, turned));
+                }
+            }
+        } else {
+            let mut at: hashbrown::HashMap<El, usize> = hashbrown::HashMap::with_capacity(queue.len());
+            for (el, turned) in queue.drain(..) {
+                match at.get(&el) {
+                    Some(&i) => once[i].1 |= turned,
+                    None => { at.insert(el, once.len()); once.push((el, turned)); }
+                }
             }
         }
         let mut jobs: Vec<(El, bool, String, TextFormat, bool)> = Vec::with_capacity(once.len());
@@ -214,9 +224,10 @@ impl Graph<'_> {
             };
             jobs.push((el, turned, text, format, plain));
         }
-        // The paragraphs missing from the cache, shaped together.
+        // Batch misses when workers can share them. On one thread, the
+        // normal layout below shapes them with the instance's cached plans.
         #[cfg(feature = "std")]
-        {
+        if craft_scene::__threads() > 1 {
             let texts: Vec<(&str, TextFormat, &[(u32, u32)])> = jobs.iter().filter_map(|(el, _, text, format, plain)| {
                 let data = self.tree.context(*el)?;
                 if !data.text_spans().is_empty() || data.text_part.get().and_then(TextPart::viewport).is_some() { return None; }

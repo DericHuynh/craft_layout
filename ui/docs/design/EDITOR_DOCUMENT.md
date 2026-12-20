@@ -71,6 +71,13 @@ faster. The piece tree is the first integration candidate. The next
 measurement should account for complete-string materialization through
 the binding as well as direct reads of viewport ranges.
 
+Make the first integration exercise a complete edit and undo with a retained
+root. Pass snapshot ranges to the line and viewport consumers. Measure edits
+with and without a caller observing the full `String`, since a binding that
+exposes every revision as a whole string still needs a copy. Track added
+buffer retention after repeated large inserts and deletes with a full undo
+history before changing the storage default.
+
 ## 3. Resume syntax within a frame budget
 
 Start by letting the syntax engine read from snapshot ranges. Its
@@ -111,6 +118,13 @@ source](../../../syntax/src/parser.rs) and [the stitching design](../../../synta
   initial syntax, first layout, and first paint. Use those measurements
   to decide where to optimize cold startup. Track process and grammar
   initialization separately from the edit path.
+- Track the four remaining warm 2× targets independently. On the current
+  fixture they are 0.266 ms for startup, 0.750 ms for opening the first
+  project, 0.364 ms for switching projects, and 0.424 ms for committing a
+  character. Measure scene initialization on startup and explorer row
+  layout and paint on project changes. Measure syntax updates, row layout,
+  and paint on character commits so storage savings can be distinguished
+  from those costs.
 - Require full-repaint equivalence and preserve UTF-16 selection, IME,
   undo, clipboard, and accessibility behavior on the existing public
   API. Verify scaling on native and WASM before replacing the current
