@@ -182,11 +182,10 @@ fn palette(i: usize) -> Color {
     [c.chart_2, c.chart_3, c.chart_4, c.chart_5, c.chart_1][i % 5]
 }
 
-impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
-    fn from(mut chart: Chart<'b, T>) -> View<'b> {
-        let style = core::mem::take(&mut chart.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Chart { kind, rows, label, value, ohlc, color, ticks, name, id, style: _, primary, extra, scale, stacked, window } = chart;
+impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, T> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Chart { kind, rows, label, value, ohlc, color, ticks, name, id, style, primary, extra, scale, stacked, window } = self;
+        let root = {
             let ohlc: Option<&'b dyn Fn(&T) -> [f32; 4]> = match ohlc { Some(f) => Some(&**cx.alloc(f)), None => None };
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let value: &'b dyn Fn(&T) -> f32 = cx.alloc(value);
@@ -490,7 +489,8 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
             }
             root.id = id;
             explorer.wrap(root, describe)
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 
@@ -628,11 +628,10 @@ impl<'b, N: Clone + PartialEq + 'static> Sankey<'b, N> {
     }
 }
 
-impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
-    fn from(mut sankey: Sankey<'b, N>) -> View<'b> {
-        let style = core::mem::take(&mut sankey.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Sankey { links, label, name, id, style: _ } = sankey;
+impl<'b, N: Clone + PartialEq + 'static> crate::rx::Component<'b> for Sankey<'b, N> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Sankey { links, label, name, id, style } = self;
+        let root = {
             let label: &'b dyn Fn(&Ctx<'b>, &N) -> Text = cx.alloc(label);
             // The nodes in order of first mention, and the links by index.
             let graph = cx.derive(move |cx| {
@@ -718,7 +717,8 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                 let value = layout(cx).0.get(i).map_or(0.0, |n| n.value);
                 Text::data(alloc::format!("{} {}", label(cx, node).words(), number(value)))
             })
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

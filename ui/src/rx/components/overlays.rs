@@ -96,70 +96,68 @@ impl Default for Popover<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Popover<'b>> for View<'b> {
-    fn from(p: Popover<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, offset, open, dialog, label, labelled_by, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = p;
-            let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
-            let open = cx.bound_or(open, false);
-            // The press that closed it from outside: ending on the trigger,
-            // it does not open it again.
-            let dismissed_by = cx.input(None::<u64>);
-            let (anchor, target) = (cx.node_ref(), cx.node_ref());
-            let content = cx.alloc(content);
-            let should_close = &*cx.alloc(outside_press);
-            let surface = kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover);
-            let style = cx.alloc(style);
-            let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
-                let press = crate::events::current_press();
-                if press.is_some() && cx[dismissed_by] == press { return; }
-                // The trigger owns this click even though the wrapper
-                // receives it. Disabled and pending buttons still bubble.
-                if !cx[open] && let Some(anchor) = cx[anchor] {
-                    let (controls, _) = anchor.focus_stops();
-                    if !controls.is_empty() && controls.iter().all(|(_, enabled)| !enabled) { return; }
-                }
-                let now = !cx[open];
-                cx[open] = now;
-            });
-            if dialog { root = root.lend_to_control().aria_haspopup(crate::a11y::Popup::Dialog).expanded(move |cx| cx[open]).aria_controls(target); }
-            if let Some(trigger) = trigger { root = root.child(trigger); }
-            root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).closes_on_scroll();
-                panel.overlay_part().dismiss = Some(Box::new(move |cx, cause| {
-                    if let (crate::events::DismissCause::OutsidePress(hit), Some(should_close)) = (cause, should_close)
-                        && !should_close(crate::rx::outer(cx), hit) { return; }
-                    cx[dismissed_by] = crate::events::current_press();
-                    cx[open] = false;
-                }));
-                if isolate_accessibility { panel = panel.isolate_overlay_accessibility(crate::a11y::OverlayAccessibility::Panel); }
-                panel.style.refine(style);
-                // A hidden button that closes it, for screen-reader users.
-                let dismiss = move || {
-                    let mut b = div().role(Role::Button).visually_hidden().aria_label(dismiss_label.clone())
-                        .not_focusable("Screen-reader dismissal action. Escape dismisses the popover from the keyboard.")
-                        .on(crate::rx::Click, move |cx, _| cx[open] = false);
-                    if let Some(by) = dismiss_labelled_by { b.semantics_part().declared.labelled_by = Some(by); }
-                    b
-                };
-                if dialog {
-                    panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
-                    if isolate_accessibility { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
-                    if let Some(label) = label { panel = panel.aria_label(label.clone()); }
-                    if let Some(target) = labelled_by {
-                        panel = panel.aria_labelled_by_ref(target.within());
-                    } else if label.is_none() {
-                        panel = panel.named_by_anchor();
-                    }
-                    panel.overlay_part().restore_callback = restore_callback.clone();
-                }
-                if let Some(content) = content { panel = panel.child(content(cx)); }
-                if dialog { panel = panel.child(dismiss()); }
-                crate::rx::portal(panel)
+impl<'b> crate::rx::Component<'b> for Popover<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Popover { trigger, content, placement, offset, open, dialog, label, labelled_by, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = self;
+        let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
+        let open = cx.bound_or(open, false);
+        // The press that closed it from outside: ending on the trigger,
+        // it does not open it again.
+        let dismissed_by = cx.input(None::<u64>);
+        let (anchor, target) = (cx.node_ref(), cx.node_ref());
+        let content = cx.alloc(content);
+        let should_close = &*cx.alloc(outside_press);
+        let surface = kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Popover);
+        let style = cx.alloc(style);
+        let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
+            let press = crate::events::current_press();
+            if press.is_some() && cx[dismissed_by] == press { return; }
+            // The trigger owns this click even though the wrapper
+            // receives it. Disabled and pending buttons still bubble.
+            if !cx[open] && let Some(anchor) = cx[anchor] {
+                let (controls, _) = anchor.focus_stops();
+                if !controls.is_empty() && controls.iter().all(|(_, enabled)| !enabled) { return; }
+            }
+            let now = !cx[open];
+            cx[open] = now;
+        });
+        if dialog { root = root.lend_to_control().aria_haspopup(crate::a11y::Popup::Dialog).expanded(move |cx| cx[open]).aria_controls(target); }
+        if let Some(trigger) = trigger { root = root.child(trigger); }
+        root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+            let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).closes_on_scroll();
+            panel.overlay_part().dismiss = Some(Box::new(move |cx, cause| {
+                if let (crate::events::DismissCause::OutsidePress(hit), Some(should_close)) = (cause, should_close)
+                    && !should_close(crate::rx::outer(cx), hit) { return; }
+                cx[dismissed_by] = crate::events::current_press();
+                cx[open] = false;
             }));
-            root.id = id;
-            root
-        })
+            if isolate_accessibility { panel = panel.isolate_overlay_accessibility(crate::a11y::OverlayAccessibility::Panel); }
+            panel.style.refine(style);
+            // A hidden button that closes it, for screen-reader users.
+            let dismiss = move || {
+                let mut b = div().role(Role::Button).visually_hidden().aria_label(dismiss_label.clone())
+                    .not_focusable("Screen-reader dismissal action. Escape dismisses the popover from the keyboard.")
+                    .on(crate::rx::Click, move |cx, _| cx[open] = false);
+                if let Some(by) = dismiss_labelled_by { b.semantics_part().declared.labelled_by = Some(by); }
+                b
+            };
+            if dialog {
+                panel = panel.role(Role::Dialog).node_ref(target.within()).focus_scope().child(dismiss());
+                if isolate_accessibility { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
+                if let Some(label) = label { panel = panel.aria_label(label.clone()); }
+                if let Some(target) = labelled_by {
+                    panel = panel.aria_labelled_by_ref(target.within());
+                } else if label.is_none() {
+                    panel = panel.named_by_anchor();
+                }
+                panel.overlay_part().restore_callback = restore_callback.clone();
+            }
+            if let Some(content) = content { panel = panel.child(content(cx)); }
+            if dialog { panel = panel.child(dismiss()); }
+            crate::rx::portal(panel)
+        }));
+        root.id = id;
+        root
     }
 }
 
@@ -274,136 +272,134 @@ impl<'b> Dialog<'b> {
     }
 }
 
-impl<'b> From<Dialog<'b>> for View<'b> {
-    fn from(d: Dialog<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, id, style } = d;
-            let open = cx.place(open);
-            use crate::components::CloseReason;
-            // Every close goes through here, in the dialog's own scope.
-            let this = cx.this();
-            let request: &'b dyn Fn(&mut Ui<'b>, CloseReason) = cx.alloc(move |cx: &mut Ui<'b>, reason: CloseReason| {
-                let close = on_close_request.as_ref().is_none_or(|f| f(cx, reason));
-                if close { cx[open] = false; }
-            });
-            let close = crate::rx::callback_with(move |cx, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); });
-            // The default action, in the dialog's own scope as a close is.
-            let submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
-            use crate::components::DialogEntrance;
-            // A sheet slides from its edge; a dialog as its entrance says.
-            let motion = if sheet.is_some() && entrance != DialogEntrance::None { crate::motion::Motion::Dialog } else { entrance.motion() };
-            let (title, description, content, footer, style) = (cx.alloc(title), cx.alloc(description), cx.alloc(content), cx.alloc(footer), cx.alloc(style));
-            let should_close = &*cx.alloc(outside_press);
-            let surface = cx.alloc(kit::<crate::looks::Surface>(&if sheet.is_some() { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Dialog }));
-            crate::rx::show(move |cx| cx[open]).presence(motion).then(move |crate::rx::Row { cx, presence: shown, .. }| {
-                let mut header = div().gap_1p5();
-                let default_description = if description.is_some() && description_ref.is_none() { Some(cx.node_ref()) } else { None };
-                if close_button { header = header.pr_6(); }
-                if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(t.element())); }
-                if let Some(d) = description {
-                    let mut text = div().role(Role::Text).text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element());
-                    if let Some(source) = default_description { text = text.node_ref(source); }
-                    header = header.child(text);
-                }
-                use crate::components::Edge;
-                let mut panel = div().role(role).gap_4().p_6().look(surface);
-                if focus_title { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
-                if let Some((edge, _)) = sheet {
-                    panel = panel.bind(move |handlers, cx| {
-                        let ready = Rc::new(core::cell::Cell::new(false));
-                        let change = ready.clone();
-                        cx.effect(move |cx| shown.progress(cx) == 1.0 && !shown.leaving(cx), move |_, shown| change.set(shown));
-                        let dismiss = cx.handler(move |cx, _: &()| close(cx.nested(), CloseReason::Swipe));
-                        handlers.sheet_swipe = Some(Box::new(crate::events::SheetSwipe { edge, ready,
-                            dismiss: Box::new(move || crate::rx::element::call(dismiss, &())),
-                        }));
-                    });
-                }
-                if let Some(submit) = submit { panel = panel.on(crate::rx::Submit, move |cx, _| { crate::rx::enter(cx, this, move |cx| submit(cx)); }); }
-                panel = match sheet {
-                    None => panel.w(crate::style::px(width)).max_w(crate::style::relative(0.92)).max_h(crate::style::relative(0.9)),
-                    Some((Edge::Left | Edge::Right, size)) => panel.w(crate::style::px(size)),
-                    Some((_, size)) => panel.h(crate::style::px(size)),
-                };
-                // No title and no description: no header taking space.
-                if title.is_some() || description.is_some() { panel = panel.child(header); }
-                if let Some(t) = name.as_ref().or(title.as_ref()) { panel = panel.aria_label(t.clone()); }
-                // Its description is what assistive technology reads after
-                // the name (`aria-describedby`): an alert dialog's detail.
-                if let Some(d) = description { panel = panel.aria_description(d.clone()); }
-                if let Some(source) = description_ref.map(|source| source.within()).or(default_description) {
-                    panel = panel.aria_described_by_ref(source);
-                }
-                if let Some(content) = content {
-                    // A sheet's body takes the height between header and
-                    // footer, and scrolls what does not fit (a long menu
-                    // on a phone); a dialog's is its content's.
-                    let body = div().text_sm().child(content(cx));
-                    panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1().scroll_y()) } else { panel.child(body) };
-                }
-                if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
-                if close_button {
-                    let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
-                        .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
-                        .child(crate::rx::icon(crate::components::IconName::Close))
-                        .on(crate::rx::Click, move |cx, _| close(cx.nested(), CloseReason::CloseButton));
-                    // Centered on the title's line (24 px tall, at the top of the
-                    // padding box), near the corner.
-                    panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).center_anchor(crate::style::Axes::Y).right(crate::style::px(-8.0)))));
-                }
-                panel.style.refine(style);
-                panel.id = id;
-                // The entrance, played backwards on the way out: a fade, and
-                // a slide as a translation (paint only, not laid out again).
-                let distance = crate::theme::theme().motion.distance_short;
-                panel = panel.style_with(move |cx, mut s| {
-                    let progress = shown.progress(cx);
-                    if entrance == DialogEntrance::None || progress == 1.0 { return s; }
-                    let away = 1.0 - progress;
-                    let (x, y) = match (sheet, top) {
-                        (None, Some(top)) => (0.0, match entrance { DialogEntrance::SlideDown => -top * away, DialogEntrance::FadeSlide => -distance.min(top) * away, _ => 0.0 }),
-                        (None, None) => (0.0, 0.0),
-                        (Some((Edge::Left, size)), _) => (-size * away, 0.0),
-                        (Some((Edge::Right, size)), _) => (size * away, 0.0),
-                        (Some((Edge::Top, size)), _) => (0.0, -size * away),
-                        (Some((Edge::Bottom, size)), _) => (0.0, size * away),
-                    };
-                    s.opacity = Some(s.opacity.unwrap_or(1.0) * progress);
-                    if x != 0.0 || y != 0.0 {
-                        let translation = &mut s.rare.get_or_insert_with(Default::default).translate;
-                        if x != 0.0 { translation[0] = Some(translation[0].unwrap_or(0.0) + x); }
-                        if y != 0.0 { translation[1] = Some(translation[1].unwrap_or(0.0) + y); }
-                    }
-                    s
+impl<'b> crate::rx::Component<'b> for Dialog<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, id, style } = self;
+        let open = cx.place(open);
+        use crate::components::CloseReason;
+        // Every close goes through here, in the dialog's own scope.
+        let this = cx.this();
+        let request: &'b dyn Fn(&mut Ui<'b>, CloseReason) = cx.alloc(move |cx: &mut Ui<'b>, reason: CloseReason| {
+            let close = on_close_request.as_ref().is_none_or(|f| f(cx, reason));
+            if close { cx[open] = false; }
+        });
+        let close = crate::rx::callback_with(move |cx, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); });
+        // The default action, in the dialog's own scope as a close is.
+        let submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
+        use crate::components::DialogEntrance;
+        // A sheet slides from its edge; a dialog as its entrance says.
+        let motion = if sheet.is_some() && entrance != DialogEntrance::None { crate::motion::Motion::Dialog } else { entrance.motion() };
+        let (title, description, content, footer, style) = (cx.alloc(title), cx.alloc(description), cx.alloc(content), cx.alloc(footer), cx.alloc(style));
+        let should_close = &*cx.alloc(outside_press);
+        let surface = cx.alloc(kit::<crate::looks::Surface>(&if sheet.is_some() { crate::looks::SurfaceKind::Sheet } else { crate::looks::SurfaceKind::Dialog }));
+        crate::rx::show(move |cx| cx[open]).presence(motion).then(move |crate::rx::Row { cx, presence: shown, .. }| {
+            let mut header = div().gap_1p5();
+            let default_description = if description.is_some() && description_ref.is_none() { Some(cx.node_ref()) } else { None };
+            if close_button { header = header.pr_6(); }
+            if let Some(t) = title { header = header.child(div().text_lg().font_semibold().line_height(crate::style::px(24.0)).child(t.element())); }
+            if let Some(d) = description {
+                let mut text = div().role(Role::Text).text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element());
+                if let Some(source) = default_description { text = text.node_ref(source); }
+                header = header.child(text);
+            }
+            use crate::components::Edge;
+            let mut panel = div().role(role).gap_4().p_6().look(surface);
+            if focus_title { panel = panel.focusable().tab_stop(|_| false).auto_focus(); }
+            if let Some((edge, _)) = sheet {
+                panel = panel.bind(move |handlers, cx| {
+                    let ready = Rc::new(core::cell::Cell::new(false));
+                    let change = ready.clone();
+                    cx.effect(move |cx| shown.progress(cx) == 1.0 && !shown.leaving(cx), move |_, shown| change.set(shown));
+                    let dismiss = cx.handler(move |cx, _: &()| close(cx.nested(), CloseReason::Swipe));
+                    handlers.sheet_swipe = Some(Box::new(crate::events::SheetSwipe { edge, ready,
+                        dismiss: Box::new(move || crate::rx::element::call(dismiss, &())),
+                    }));
                 });
-                let backdrop_ref = cx.node_ref();
-                let backdrop = div().node_ref(backdrop_ref).bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx)))
-                    .on(crate::rx::Click, move |cx, _| {
-                        if backdrop_closes && !crate::events::overlay_handled_press()
-                            && should_close.as_ref().is_none_or(|test| test(crate::rx::outer(cx), cx[backdrop_ref]))
-                        {
-                            close(cx.nested(), CloseReason::Backdrop);
-                        }
-                    });
-                let mut layer = div().modal().size_full()
-                    // Leaving: no input, focus or reading.
-                    .inert(move |cx| shown.leaving(cx))
-                    .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.nested(), CloseReason::Escape) })
-                    .child(backdrop.place(crate::rx::At::overlay(|at| at.inset_0())))
-                    .child(panel.place(crate::rx::At::overlay(move |at| match sheet {
-                        None => match top {
-                            Some(top) => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::px(top)),
-                            None => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::relative(0.5)).translate_center_y(),
-                        },
-                        Some((Edge::Left, _)) => at.left(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
-                        Some((Edge::Right, _)) => at.right(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
-                        Some((Edge::Top, _)) => at.top(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
-                        Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
-                    })));
-                if let Some(target) = restore_focus { layer = layer.restore_focus_to(target.within()); }
-                layer.overlay_part().restore_callback = restore_callback.clone();
-                crate::rx::portal(layer)
-            })
+            }
+            if let Some(submit) = submit { panel = panel.on(crate::rx::Submit, move |cx, _| { crate::rx::enter(cx, this, move |cx| submit(cx)); }); }
+            panel = match sheet {
+                None => panel.w(crate::style::px(width)).max_w(crate::style::relative(0.92)).max_h(crate::style::relative(0.9)),
+                Some((Edge::Left | Edge::Right, size)) => panel.w(crate::style::px(size)),
+                Some((_, size)) => panel.h(crate::style::px(size)),
+            };
+            // No title and no description: no header taking space.
+            if title.is_some() || description.is_some() { panel = panel.child(header); }
+            if let Some(t) = name.as_ref().or(title.as_ref()) { panel = panel.aria_label(t.clone()); }
+            // Its description is what assistive technology reads after
+            // the name (`aria-describedby`): an alert dialog's detail.
+            if let Some(d) = description { panel = panel.aria_description(d.clone()); }
+            if let Some(source) = description_ref.map(|source| source.within()).or(default_description) {
+                panel = panel.aria_described_by_ref(source);
+            }
+            if let Some(content) = content {
+                // A sheet's body takes the height between header and
+                // footer, and scrolls what does not fit (a long menu
+                // on a phone); a dialog's is its content's.
+                let body = div().text_sm().child(content(cx));
+                panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1().scroll_y()) } else { panel.child(body) };
+            }
+            if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
+            if close_button {
+                let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
+                    .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
+                    .child(crate::rx::icon(crate::components::IconName::Close))
+                    .on(crate::rx::Click, move |cx, _| close(cx.nested(), CloseReason::CloseButton));
+                // Centered on the title's line (24 px tall, at the top of the
+                // padding box), near the corner.
+                panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).center_anchor(crate::style::Axes::Y).right(crate::style::px(-8.0)))));
+            }
+            panel.style.refine(style);
+            panel.id = id;
+            // The entrance, played backwards on the way out: a fade, and
+            // a slide as a translation (paint only, not laid out again).
+            let distance = crate::theme::theme().motion.distance_short;
+            panel = panel.style_with(move |cx, mut s| {
+                let progress = shown.progress(cx);
+                if entrance == DialogEntrance::None || progress == 1.0 { return s; }
+                let away = 1.0 - progress;
+                let (x, y) = match (sheet, top) {
+                    (None, Some(top)) => (0.0, match entrance { DialogEntrance::SlideDown => -top * away, DialogEntrance::FadeSlide => -distance.min(top) * away, _ => 0.0 }),
+                    (None, None) => (0.0, 0.0),
+                    (Some((Edge::Left, size)), _) => (-size * away, 0.0),
+                    (Some((Edge::Right, size)), _) => (size * away, 0.0),
+                    (Some((Edge::Top, size)), _) => (0.0, -size * away),
+                    (Some((Edge::Bottom, size)), _) => (0.0, size * away),
+                };
+                s.opacity = Some(s.opacity.unwrap_or(1.0) * progress);
+                if x != 0.0 || y != 0.0 {
+                    let translation = &mut s.rare.get_or_insert_with(Default::default).translate;
+                    if x != 0.0 { translation[0] = Some(translation[0].unwrap_or(0.0) + x); }
+                    if y != 0.0 { translation[1] = Some(translation[1].unwrap_or(0.0) + y); }
+                }
+                s
+            });
+            let backdrop_ref = cx.node_ref();
+            let backdrop = div().node_ref(backdrop_ref).bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx)))
+                .on(crate::rx::Click, move |cx, _| {
+                    if backdrop_closes && !crate::events::overlay_handled_press()
+                        && should_close.as_ref().is_none_or(|test| test(crate::rx::outer(cx), cx[backdrop_ref]))
+                    {
+                        close(cx.nested(), CloseReason::Backdrop);
+                    }
+                });
+            let mut layer = div().modal().size_full()
+                // Leaving: no input, focus or reading.
+                .inert(move |cx| shown.leaving(cx))
+                .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.nested(), CloseReason::Escape) })
+                .child(backdrop.place(crate::rx::At::overlay(|at| at.inset_0())))
+                .child(panel.place(crate::rx::At::overlay(move |at| match sheet {
+                    None => match top {
+                        Some(top) => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::px(top)),
+                        None => at.left(crate::style::relative(0.5)).translate_center_x().top(crate::style::relative(0.5)).translate_center_y(),
+                    },
+                    Some((Edge::Left, _)) => at.left(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
+                    Some((Edge::Right, _)) => at.right(crate::style::px(0.0)).top(crate::style::px(0.0)).bottom(crate::style::px(0.0)),
+                    Some((Edge::Top, _)) => at.top(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
+                    Some((Edge::Bottom, _)) => at.bottom(crate::style::px(0.0)).left(crate::style::px(0.0)).right(crate::style::px(0.0)),
+                })));
+            if let Some(target) = restore_focus { layer = layer.restore_focus_to(target.within()); }
+            layer.overlay_part().restore_callback = restore_callback.clone();
+            crate::rx::portal(layer)
         })
     }
 }
@@ -723,8 +719,10 @@ impl<'b> Sheet<'b> {
     pub fn backdrop_keeps_open(self) -> Self { Sheet(self.0.backdrop_keeps_open()) }
 }
 
-impl<'b> From<Sheet<'b>> for View<'b> {
-    fn from(s: Sheet<'b>) -> View<'b> { s.0.into() }
+impl<'b> crate::rx::Component<'b> for Sheet<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        crate::rx::Component::view(self.0, cx)
+    }
 }
 
 /// A card under a trigger, after React Aria's `PreviewTrigger` (the kit's
@@ -777,71 +775,69 @@ impl<'b> HoverCard<'b> {
     pub fn delay(mut self, ms: f64) -> Self { self.delay = Some(ms); self }
 }
 
-impl<'b> From<HoverCard<'b>> for View<'b> {
-    fn from(h: HoverCard<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let HoverCard { trigger, content, placement, open, disabled, label, labelled_by, delay, style } = h;
-            let (hovered, over_card, focused, within, dismissed) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-            let open = cx.bound_or(open, false);
-            let off = cx.disabled_flag(disabled);
-            let (anchor, card, hint) = (cx.node_ref(), cx.node_ref(), cx.node_ref());
-            let delay = delay.unwrap_or_else(crate::components::tooltip::tooltip_delay);
-            // Each enter or leave starts a new wait: an older one does nothing.
-            let wait: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
-            let wanted = move |cx: &Ctx<'b>| cx[hovered] || cx[over_card] || cx[focused] || cx[within];
-            let enter: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
-                let run = wait.get() + 1;
-                wait.set(run);
-                if cx[open] || cx[dismissed] || off.holds(cx) { return; }
-                cx.task(crate::tasks::sleep(delay), move |cx, ()| if wait.get() == run && wanted(cx) && !cx[dismissed] && !off.holds(cx) { cx[open] = true });
+impl<'b> crate::rx::Component<'b> for HoverCard<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let HoverCard { trigger, content, placement, open, disabled, label, labelled_by, delay, style } = self;
+        let (hovered, over_card, focused, within, dismissed) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+        let open = cx.bound_or(open, false);
+        let off = cx.disabled_flag(disabled);
+        let (anchor, card, hint) = (cx.node_ref(), cx.node_ref(), cx.node_ref());
+        let delay = delay.unwrap_or_else(crate::components::tooltip::tooltip_delay);
+        // Each enter or leave starts a new wait: an older one does nothing.
+        let wait: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+        let wanted = move |cx: &Ctx<'b>| cx[hovered] || cx[over_card] || cx[focused] || cx[within];
+        let enter: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
+            let run = wait.get() + 1;
+            wait.set(run);
+            if cx[open] || cx[dismissed] || off.holds(cx) { return; }
+            cx.task(crate::tasks::sleep(delay), move |cx, ()| if wait.get() == run && wanted(cx) && !cx[dismissed] && !off.holds(cx) { cx[open] = true });
+        });
+        let leave: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
+            let run = wait.get() + 1;
+            wait.set(run);
+            cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { cx[open] = false });
+        });
+        let trigger = trigger.node_ref(anchor).aria_also_described_by_ref(hint)
+            .aria_haspopup(crate::a11y::Popup::Dialog).aria_controls(card)
+            .state(State::Expanded, move |cx| cx[open])
+            .on(crate::rx::Hover, move |cx, &on| {
+                cx[hovered] = on;
+                if on { enter(cx) } else { cx[dismissed] = false; leave(cx) }
+            })
+            // Keyboard focus opens it after the delay, a pointer's does not.
+            .on(crate::rx::Focus, move |cx, &on| {
+                if on && crate::events::focus_is_visible() { cx[focused] = true; enter(cx) }
+                else if !on { cx[focused] = false; cx[dismissed] = false; leave(cx) }
+            })
+            // A long press (a finger's) opens it at once, focus inside.
+            .on_long_press(crate::events::LONG_PRESS_MS, move |cx| {
+                if off.holds(cx) { return; }
+                cx[open] = true;
+                cx.on_settled(move |cx| if let Some(r) = cx[card] && let Some(first) = crate::graph::with(|g| g.first_focusable(r.0)).flatten() { crate::events::focus_with(Some(first), true) });
             });
-            let leave: &'b dyn Fn(&mut Ui<'b>) = cx.alloc(move |cx: &mut Ui<'b>| {
-                let run = wait.get() + 1;
-                wait.set(run);
-                cx.on_settled(move |cx| if wait.get() == run && !wanted(cx) { cx[open] = false });
-            });
-            let trigger = trigger.node_ref(anchor).aria_also_described_by_ref(hint)
-                .aria_haspopup(crate::a11y::Popup::Dialog).aria_controls(card)
-                .state(State::Expanded, move |cx| cx[open])
-                .on(crate::rx::Hover, move |cx, &on| {
-                    cx[hovered] = on;
-                    if on { enter(cx) } else { cx[dismissed] = false; leave(cx) }
-                })
-                // Keyboard focus opens it after the delay, a pointer's does not.
-                .on(crate::rx::Focus, move |cx, &on| {
-                    if on && crate::events::focus_is_visible() { cx[focused] = true; enter(cx) }
-                    else if !on { cx[focused] = false; cx[dismissed] = false; leave(cx) }
-                })
-                // A long press (a finger's) opens it at once, focus inside.
-                .on_long_press(crate::events::LONG_PRESS_MS, move |cx| {
-                    if off.holds(cx) { return; }
-                    cx[open] = true;
-                    cx.on_settled(move |cx| if let Some(r) = cx[card] && let Some(first) = crate::graph::with(|g| g.first_focusable(r.0)).flatten() { crate::events::focus_with(Some(first), true) });
-                });
-            let (content, style) = (cx.alloc(content), cx.alloc(style));
-            let (label, surface) = (cx.alloc(label), cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard)));
-            let this = cx.this();
-            let hint = crate::rx::show(move |cx| !off.holds(cx)).then_element(move |_| {
-                div().role(Role::Text).aria_only_with_touch().visually_hidden().node_ref(hint.within())
-                    .child(crate::rx::label(crate::strings::KitMessage::LongPressPreview))
-            });
-            div().child(trigger).child(hint).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut card_el = div().look(surface).p_4().w_64().node_ref(card).role(Role::Dialog).closes_on_scroll()
-                    .place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0)))
-                    .on(crate::rx::Hover, move |cx, &on| { cx[over_card] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
-                    .on(crate::rx::FocusWithin, move |cx, &on| { cx[within] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
-                    // Escape or a press outside: closed until the trigger is left.
-                    .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed] = true; cx[within] = false; cx[open] = false; })
-                    .child(content(cx));
-                card_el = match (label, labelled_by) {
-                    (Some(l), _) => card_el.aria_label(l.clone()),
-                    (None, Some(by)) => { card_el.semantics_part().declared.labelled_by = Some(by); card_el }
-                    (None, None) => card_el.named_by_anchor(),
-                };
-                card_el.style.refine(style);
-                crate::rx::portal(card_el)
-            }))
-        })
+        let (content, style) = (cx.alloc(content), cx.alloc(style));
+        let (label, surface) = (cx.alloc(label), cx.alloc(kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::HoverCard)));
+        let this = cx.this();
+        let hint = crate::rx::show(move |cx| !off.holds(cx)).then_element(move |_| {
+            div().role(Role::Text).aria_only_with_touch().visually_hidden().node_ref(hint.within())
+                .child(crate::rx::label(crate::strings::KitMessage::LongPressPreview))
+        });
+        div().child(trigger).child(hint).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+            let mut card_el = div().look(surface).p_4().w_64().node_ref(card).role(Role::Dialog).closes_on_scroll()
+                .place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(6.0)))
+                .on(crate::rx::Hover, move |cx, &on| { cx[over_card] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
+                .on(crate::rx::FocusWithin, move |cx, &on| { cx[within] = on; if !on { crate::rx::enter(cx, this, |cx| leave(cx)); } })
+                // Escape or a press outside: closed until the trigger is left.
+                .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed] = true; cx[within] = false; cx[open] = false; })
+                .child(content(cx));
+            card_el = match (label, labelled_by) {
+                (Some(l), _) => card_el.aria_label(l.clone()),
+                (None, Some(by)) => { card_el.semantics_part().declared.labelled_by = Some(by); card_el }
+                (None, None) => card_el.named_by_anchor(),
+            };
+            card_el.style.refine(style);
+            crate::rx::portal(card_el)
+        }))
     }
 }
 
@@ -931,9 +927,9 @@ impl<'b> AlertDialog<'b> {
     pub fn keyboard(mut self, on: bool) -> Self { self.dialog = self.dialog.keyboard(on); self }
 }
 
-impl<'b> From<AlertDialog<'b>> for View<'b> {
-    fn from(a: AlertDialog<'b>) -> View<'b> {
-        crate::rx::view(move |cx| alert_dialog(cx, a))
+impl<'b> crate::rx::Component<'b> for AlertDialog<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        alert_dialog(cx, self)
     }
 }
 

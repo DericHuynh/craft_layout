@@ -1,4 +1,4 @@
-use super::{Binding, Changes, Control, IntoBinding, Labeled, Listbox, View, div};
+use super::{Binding, Changes, Control, IntoBinding, Labeled, Listbox, div};
 use crate::a11y::{Orientation, Role};
 use crate::rx::collection::Behavior;
 use crate::rx::{Input, Text, Ui};
@@ -47,19 +47,17 @@ impl Control for ColorSwatch<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.id }
 }
 
-impl<'b> From<ColorSwatch<'b>> for View<'b> {
-    fn from(swatch: ColorSwatch<'b>) -> View<'b> {
-        let ColorSwatch { color, color_name: custom, name, labelled_by, id, style } = swatch;
-        crate::rx::view(move |_| {
-            let color_name = custom.map_or_else(|| color_name(color), |name| name.words());
-            let name = name.map_or_else(|| color_name.clone(), |name| alloc::format!("{color_name}, {}", name.words()));
-            let mut swatch = div().size_6().rounded_sm().border_1().border_color(Sides::ALL, crate::theme::colors().border)
-                .bg(color).role(Role::Image).aria_label(Text::data(name));
-            if let Some(target) = labelled_by { swatch = swatch.aria_labelled_by_ref_with_own(target); }
-            swatch.take_app_style(&style);
-            swatch.id = id;
-            swatch
-        })
+impl<'b> crate::rx::Component<'b> for ColorSwatch<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ColorSwatch { color, color_name: custom, name, labelled_by, id, style } = self;
+        let color_name = custom.map_or_else(|| color_name(color), |name| name.words());
+        let name = name.map_or_else(|| color_name.clone(), |name| alloc::format!("{color_name}, {}", name.words()));
+        let mut swatch = div().size_6().rounded_sm().border_1().border_color(Sides::ALL, crate::theme::colors().border)
+            .bg(color).role(Role::Image).aria_label(Text::data(name));
+        if let Some(target) = labelled_by { swatch = swatch.aria_labelled_by_ref_with_own(target); }
+        swatch.take_app_style(&style);
+        swatch.id = id;
+        swatch
     }
 }
 
@@ -102,28 +100,26 @@ impl<'b> Changes<'b> for ColorSwatchPicker<'b> {
     fn value_slot(&mut self) -> &mut Binding<'b, Self::Value> { &mut self.value }
 }
 
-impl<'b> From<ColorSwatchPicker<'b>> for View<'b> {
-    fn from(picker: ColorSwatchPicker<'b>) -> View<'b> {
-        let ColorSwatchPicker { value, colors, name, labelled_by, id, style } = picker;
-        crate::rx::view(move |cx| {
-            let value = cx.place(value);
-            let colors: &'b [Rgba] = cx.alloc(colors);
-            let selected = Binding::split(
-                move |cx| colors.iter().position(|color| Some(*color) == cx[value]),
-                move |cx: &mut Ui<'b>, key: Option<usize>| {
-                    let color = key.and_then(|i| colors.get(i).copied());
-                    if cx[value] != color { cx[value] = color; }
-                },
-            );
-            let mut palette = Listbox::labeled(move |_, &i: &usize| Text::data(color_name(colors[i])))
-                .items(0..colors.len()).selection(selected).behavior(Behavior::Replace).disallow_empty()
-                .select_on_focus(false).orientation(Orientation::Horizontal)
-                .label(name.unwrap_or_else(|| ColorNameMessage::Palette.into()))
-                .option(move |row| ColorSwatch::new(colors[row.key]).into());
-            if let Some(source) = labelled_by { palette = palette.labelled_by_ref(source); }
-            *palette.id_slot() = id;
-            palette.style_mut().refine(&style);
-            palette
-        })
+impl<'b> crate::rx::Component<'b> for ColorSwatchPicker<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ColorSwatchPicker { value, colors, name, labelled_by, id, style } = self;
+        let value = cx.place(value);
+        let colors: &'b [Rgba] = cx.alloc(colors);
+        let selected = Binding::split(
+            move |cx| colors.iter().position(|color| Some(*color) == cx[value]),
+            move |cx: &mut Ui<'b>, key: Option<usize>| {
+                let color = key.and_then(|i| colors.get(i).copied());
+                if cx[value] != color { cx[value] = color; }
+            },
+        );
+        let mut palette = Listbox::labeled(move |_, &i: &usize| Text::data(color_name(colors[i])))
+            .items(0..colors.len()).selection(selected).behavior(Behavior::Replace).disallow_empty()
+            .select_on_focus(false).orientation(Orientation::Horizontal)
+            .label(name.unwrap_or_else(|| ColorNameMessage::Palette.into()))
+            .option(move |row| ColorSwatch::new(colors[row.key]).into());
+        if let Some(source) = labelled_by { palette = palette.labelled_by_ref(source); }
+        *palette.id_slot() = id;
+        palette.style_mut().refine(&style);
+        palette
     }
 }

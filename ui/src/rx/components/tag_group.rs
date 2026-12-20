@@ -178,8 +178,10 @@ impl<K: PartialEq + Clone> collection::OrderOf<K> for InOrder<'_, K> {
     fn len(&self) -> usize { self.0.len() }
 }
 
-impl<'b, K: Ord + Clone + 'static> From<TagGroup<'b, K>> for View<'b> {
-    fn from(g: TagGroup<'b, K>) -> View<'b> { crate::rx::view(move |cx| tag_group(cx, g)) }
+impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TagGroup<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        tag_group(cx, self)
+    }
 }
 
 fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) -> Element<'b> {

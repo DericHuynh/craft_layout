@@ -396,8 +396,10 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     }
 }
 
-impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
-    fn from(tree: Tree<'b, K>) -> View<'b> { crate::rx::view(move |cx| build(cx, tree)) }
+impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for Tree<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        build(cx, self)
+    }
 }
 
 

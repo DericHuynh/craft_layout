@@ -1,4 +1,4 @@
-use super::{Binding, Changes, Control, Disable, Field, IntoBinding, Labeled, Prop, TextInput, Ui, View, div, hex_code};
+use super::{Binding, Changes, Control, Disable, Field, IntoBinding, Labeled, Prop, TextInput, Ui, div, hex_code};
 use crate::events::Key;
 use crate::rx::{Ctx, Text};
 use crate::strings::KitMessage;
@@ -212,81 +212,79 @@ fn change_by(color: Option<Hsla>, channel: Option<ColorChannel>, step: f32) -> H
     }
 }
 
-impl<'b> From<ColorField<'b>> for View<'b> {
-    fn from(field: ColorField<'b>) -> View<'b> {
-        let ColorField { value, channel, label, disabled, read_only, invalid, required, id, style } = field;
-        crate::rx::view(move |cx| {
-            let value = cx.place(value);
-            let off = cx.disabled_flag(disabled);
-            let fixed = cx.read_only_flag(read_only);
-            let flagged = cx.invalid_flag(invalid);
-            let form = super::forms::form_here();
-            let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
-            let shows_error = super::forms::shows_now(form, native);
-            let missing = move |cx: &Ctx<'b>| required && !off.holds(cx) && !fixed.holds(cx) && cx[value].is_none();
-            let invalid_color = move |cx: &Ctx<'b>| shows_error(cx) && missing(cx);
-            let error = required.then(|| cx.node_ref());
-            let display = move |color: Option<Hsla>| color.map(|color| match channel {
-                Some(channel) => channel.display(channel.get(color)),
-                None => hex_code(Rgba::from(color)),
-            }).unwrap_or_default();
-            let initial = display(cx[value]);
-            let draft = cx.input(initial);
-            cx.effect(move |cx| (crate::rx::env::track(cx, crate::rx::env::Env::Region), cx[value]), move |cx, (_, color)| {
-                let display = display(color);
-                if cx[draft] != display { cx[draft] = display; }
+impl<'b> crate::rx::Component<'b> for ColorField<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ColorField { value, channel, label, disabled, read_only, invalid, required, id, style } = self;
+        let value = cx.place(value);
+        let off = cx.disabled_flag(disabled);
+        let fixed = cx.read_only_flag(read_only);
+        let flagged = cx.invalid_flag(invalid);
+        let form = super::forms::form_here();
+        let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+        let shows_error = super::forms::shows_now(form, native);
+        let missing = move |cx: &Ctx<'b>| required && !off.holds(cx) && !fixed.holds(cx) && cx[value].is_none();
+        let invalid_color = move |cx: &Ctx<'b>| shows_error(cx) && missing(cx);
+        let error = required.then(|| cx.node_ref());
+        let display = move |color: Option<Hsla>| color.map(|color| match channel {
+            Some(channel) => channel.display(channel.get(color)),
+            None => hex_code(Rgba::from(color)),
+        }).unwrap_or_default();
+        let initial = display(cx[value]);
+        let draft = cx.input(initial);
+        cx.effect(move |cx| (crate::rx::env::track(cx, crate::rx::env::Env::Region), cx[value]), move |cx, (_, color)| {
+            let display = display(color);
+            if cx[draft] != display { cx[draft] = display; }
+        });
+        let put = move |cx: &mut Ui<'b>, color: Option<Hsla>| {
+            let previous = cx[value];
+            let same = if channel.is_some() { previous == color } else { previous.map(hex_channels) == color.map(hex_channels) };
+            if !same { cx[value] = color; }
+            let display = display(cx[value]);
+            if cx[draft] != display { cx[draft] = display; }
+        };
+        let commit = move |cx: &mut Ui<'b>| {
+            if off.holds(cx) || fixed.holds(cx) { return; }
+            let text = cx[draft].trim();
+            if text.is_empty() { put(cx, None); return; }
+            let parsed = match channel {
+                Some(channel) => {
+                    let (decimal, group) = super::forms::number_marks();
+                    super::forms::parse_number(text.trim_end_matches(channel.suffix()), decimal, group)
+                        .map(|amount| channel.set(cx[value].unwrap_or(START), amount as f32))
+                }
+                None => Rgba::parse_hex(text).map(Hsla::from),
+            };
+            put(cx, parsed.or(cx[value]));
+        };
+        let label = label.unwrap_or_else(|| channel.map(ColorChannel::name).unwrap_or(KitMessage::HexCode).into());
+        let mut input = TextInput::new(draft).leave_up_down().autocapitalize(None).autocorrect(false).spellcheck(false)
+            .disabled(move |cx| off.holds(cx)).read_only_with(move |cx| fixed.holds(cx))
+            .invalid(move |cx| flagged.holds(cx) || invalid_color(cx))
+            .on_submit(move |cx| { commit(cx); if let Some(form) = form { form.submit(cx); } });
+        *input.id_slot() = id;
+        if let Some(error) = error { input = input.described_by_ref(error); }
+        if channel.is_none() {
+            input = input.accept(|value| {
+                let digits = value.strip_prefix('#').unwrap_or(value);
+                digits.len() <= 8 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
             });
-            let put = move |cx: &mut Ui<'b>, color: Option<Hsla>| {
-                let previous = cx[value];
-                let same = if channel.is_some() { previous == color } else { previous.map(hex_channels) == color.map(hex_channels) };
-                if !same { cx[value] = color; }
-                let display = display(cx[value]);
-                if cx[draft] != display { cx[draft] = display; }
-            };
-            let commit = move |cx: &mut Ui<'b>| {
-                if off.holds(cx) || fixed.holds(cx) { return; }
-                let text = cx[draft].trim();
-                if text.is_empty() { put(cx, None); return; }
-                let parsed = match channel {
-                    Some(channel) => {
-                        let (decimal, group) = super::forms::number_marks();
-                        super::forms::parse_number(text.trim_end_matches(channel.suffix()), decimal, group)
-                            .map(|amount| channel.set(cx[value].unwrap_or(START), amount as f32))
-                    }
-                    None => Rgba::parse_hex(text).map(Hsla::from),
-                };
-                put(cx, parsed.or(cx[value]));
-            };
-            let label = label.unwrap_or_else(|| channel.map(ColorChannel::name).unwrap_or(KitMessage::HexCode).into());
-            let mut input = TextInput::new(draft).leave_up_down().autocapitalize(None).autocorrect(false).spellcheck(false)
-                .disabled(move |cx| off.holds(cx)).read_only_with(move |cx| fixed.holds(cx))
-                .invalid(move |cx| flagged.holds(cx) || invalid_color(cx))
-                .on_submit(move |cx| { commit(cx); if let Some(form) = form { form.submit(cx); } });
-            *input.id_slot() = id;
-            if let Some(error) = error { input = input.described_by_ref(error); }
-            if channel.is_none() {
-                input = input.accept(|value| {
-                    let digits = value.strip_prefix('#').unwrap_or(value);
-                    digits.len() <= 8 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
-                });
-            } else { input = input.select_all_on_tab().input_kind(crate::editing::InputKind::Number); }
-            let mut field = Field::new(label, input);
-            if required { field = field.required(); }
-            let mut root = crate::rx::column().gap_1p5().on(crate::rx::FocusWithin, move |cx, &inside| if !inside { commit(cx); })
-                .on(crate::rx::KeyDown, move |cx, event| {
-                    if off.holds(cx) || fixed.holds(cx) || event.modifiers.alt || event.modifiers.control || event.modifiers.platform { return; }
-                    let by = match event.key { Key::Up => 1.0, Key::Down => -1.0, _ => return };
-                    let next = change_by(cx[value], channel, by);
-                    put(cx, Some(next));
-                    event.stop_propagation();
-                }).child(field);
-            if let Some(error) = error {
-                root = root.child(crate::rx::show(invalid_color).then(move |_| div().role(crate::a11y::Role::Text)
-                    .node_ref(error).live().text_sm().text_color(crate::theme::colors().danger)
-                    .child(crate::rx::label(KitMessage::ColorRequired)).into()));
-            }
-            root.take_app_style(&style);
-            root
-        })
+        } else { input = input.select_all_on_tab().input_kind(crate::editing::InputKind::Number); }
+        let mut field = Field::new(label, input);
+        if required { field = field.required(); }
+        let mut root = crate::rx::column().gap_1p5().on(crate::rx::FocusWithin, move |cx, &inside| if !inside { commit(cx); })
+            .on(crate::rx::KeyDown, move |cx, event| {
+                if off.holds(cx) || fixed.holds(cx) || event.modifiers.alt || event.modifiers.control || event.modifiers.platform { return; }
+                let by = match event.key { Key::Up => 1.0, Key::Down => -1.0, _ => return };
+                let next = change_by(cx[value], channel, by);
+                put(cx, Some(next));
+                event.stop_propagation();
+            }).child(field);
+        if let Some(error) = error {
+            root = root.child(crate::rx::show(invalid_color).then(move |_| div().role(crate::a11y::Role::Text)
+                .node_ref(error).live().text_sm().text_color(crate::theme::colors().danger)
+                .child(crate::rx::label(KitMessage::ColorRequired)).into()));
+        }
+        root.take_app_style(&style);
+        root
     }
 }

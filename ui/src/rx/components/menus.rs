@@ -274,18 +274,17 @@ impl Default for PopupMenu<'_> {
 }
 
 /// A menu can be shown directly, for example inside a dialog.
-impl<'b> From<PopupMenu<'b>> for View<'b> {
-    fn from(menu: PopupMenu<'b>) -> Self {
-        crate::rx::view(move |cx| {
-            let this = cx.this();
-            let menu = cx.alloc(menu);
-            let open = cx.input(true);
-            let open = cx.alloc(open);
-            let dismissed_by = cx.input(None::<u64>);
-            let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(|_| {}));
-            crate::rx::show(|_| true).then(move |row| {
-                menu_panel(row.cx, menu, this, MenuAnchor::Inline, open, dismissed_by.within(), close, row.presence, None, None, None, None)
-            })
+impl<'b> crate::rx::Component<'b> for PopupMenu<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let menu = self;
+        let this = cx.this();
+        let menu = cx.alloc(menu);
+        let open = cx.input(true);
+        let open = cx.alloc(open);
+        let dismissed_by = cx.input(None::<u64>);
+        let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(|_| {}));
+        crate::rx::show(|_| true).then(move |row| {
+            menu_panel(row.cx, menu, this, MenuAnchor::Inline, open, dismissed_by.within(), close, row.presence, None, None, None, None)
         })
     }
 }
@@ -332,11 +331,12 @@ impl Default for DropdownMenu<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<DropdownMenu<'b>> for View<'b> {
-    fn from(mut d: DropdownMenu<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for DropdownMenu<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let mut d = self;
         let style = core::mem::take(&mut d.style);
         let disabled = d.disabled.take();
-        let view = super::restyle(crate::rx::view(move |cx| {
+        let build = move |cx: &mut crate::rx::Ui<'b>| {
             let DropdownMenu { trigger, menu, open, presentation, id, .. } = d;
             let disabled = cx.disabled_flag(None);
             let open = cx.bound_or(open, false);
@@ -389,13 +389,10 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
                 crate::rx::portal(menu_panel(cx, menu, this, placement, open, dismissed_by.within(), close, shown, None, None, Some(entrance.within()), Some(panel_ref.within())))
             }));
             root.id = id;
+            root.take_app_style(&style);
             root
-        }), style);
-        match disabled {
-            None => view,
-            Some(super::Prop::Const(off)) => crate::env::provide(crate::env::Disabled, off, move |_| view),
-            Some(super::Prop::Rule(rule)) => crate::env::provide_rule(crate::env::Disabled, rule, move |_| view),
-        }
+        };
+        super::with_disabled(cx, disabled, build)
     }
 }
 
@@ -1090,68 +1087,66 @@ impl Default for ContextMenu<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<ContextMenu<'b>> for View<'b> {
-    fn from(c: ContextMenu<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let ContextMenu { children, menu, open, id, style } = c;
-            let open = cx.bound_or(open, false);
-            let point = cx.input((0.0f32, 0.0f32));
-            let dismissed_by = cx.input(None::<u64>);
-            let area = cx.node_ref();
-            let menu = cx.alloc(menu);
-            let this = cx.this();
-            // Opened from outside (its `open` written by the app), it has no
-            // point of its own: it opens at the area's corner, as from the
-            // menu key.
-            let placed = cx.alloc(core::cell::Cell::new(false));
-            cx.effect(move |cx| cx[open], move |cx, on| {
-                let cx = cx;
-                if on && !placed.get() {
-                    let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
-                    cx[point] = (b.x + 8.0, b.y + 8.0);
-                }
-                placed.set(false);
-            });
-            let mut root = div().node_ref(area)
-                .on(crate::rx::MouseDown(crate::events::MouseButton::Right), move |cx, event| {
-                    if !menu.can_open(cx) { return; }
+impl<'b> crate::rx::Component<'b> for ContextMenu<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ContextMenu { children, menu, open, id, style } = self;
+        let open = cx.bound_or(open, false);
+        let point = cx.input((0.0f32, 0.0f32));
+        let dismissed_by = cx.input(None::<u64>);
+        let area = cx.node_ref();
+        let menu = cx.alloc(menu);
+        let this = cx.this();
+        // Opened from outside (its `open` written by the app), it has no
+        // point of its own: it opens at the area's corner, as from the
+        // menu key.
+        let placed = cx.alloc(core::cell::Cell::new(false));
+        cx.effect(move |cx| cx[open], move |cx, on| {
+            let cx = cx;
+            if on && !placed.get() {
+                let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
+                cx[point] = (b.x + 8.0, b.y + 8.0);
+            }
+            placed.set(false);
+        });
+        let mut root = div().node_ref(area)
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Right), move |cx, event| {
+                if !menu.can_open(cx) { return; }
+                placed.set(true);
+                cx[point] = event.position;
+                cx[open] = true;
+                event.stop_propagation();
+            })
+            // A finger resting on it past the long-press threshold opens
+            // the menu where it rests (iOS has no right click); lifted
+            // sooner, it is an ordinary tap.
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
+                if !menu.can_open(cx) || !crate::events::pressed_by_touch() { return; }
+                let (press, at) = (crate::events::current_press(), event.position);
+                cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
+                    if press.is_none() || crate::events::current_press() != press { return; }
+                    crate::events::press_dragged();
                     placed.set(true);
-                    cx[point] = event.position;
+                    cx[point] = at;
+                    cx[open] = true;
+                });
+            })
+            .on(crate::rx::KeyDown, move |cx, event| {
+                if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) && menu.can_open(cx) {
+                    let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
+                    placed.set(true);
+                    cx[point] = (b.x + 8.0, b.y + 8.0);
                     cx[open] = true;
                     event.stop_propagation();
-                })
-                // A finger resting on it past the long-press threshold opens
-                // the menu where it rests (iOS has no right click); lifted
-                // sooner, it is an ordinary tap.
-                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, event| {
-                    if !menu.can_open(cx) || !crate::events::pressed_by_touch() { return; }
-                    let (press, at) = (crate::events::current_press(), event.position);
-                    cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
-                        if press.is_none() || crate::events::current_press() != press { return; }
-                        crate::events::press_dragged();
-                        placed.set(true);
-                        cx[point] = at;
-                        cx[open] = true;
-                    });
-                })
-                .on(crate::rx::KeyDown, move |cx, event| {
-                    if event.kit_action() == Some(crate::keymap::KitAction::ContextMenu) && menu.can_open(cx) {
-                        let b = cx[area].map(|el| el.bounds()).unwrap_or_default();
-                        placed.set(true);
-                        cx[point] = (b.x + 8.0, b.y + 8.0);
-                        cx[open] = true;
-                        event.stop_propagation();
-                    }
-                });
-            for child in children { root = root.child(child); }
-            root = root.child(crate::rx::show(move |cx| cx[open] && menu.can_open(cx)).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
-                let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
-                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None, None, None))
-            }));
-            root.take_app_style(&style);
-            root.id = id;
-            root
-        })
+                }
+            });
+        for child in children { root = root.child(child); }
+        root = root.child(crate::rx::show(move |cx| cx[open] && menu.can_open(cx)).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
+            let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
+            crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None, None, None))
+        }));
+        root.take_app_style(&style);
+        root.id = id;
+        root
     }
 }
 
@@ -1179,11 +1174,10 @@ impl Default for MenuBar<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<MenuBar<'b>> for View<'b> {
-    fn from(mut bar: MenuBar<'b>) -> View<'b> {
-        let style = core::mem::take(&mut bar.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let MenuBar { menus, open, id, style: _ } = bar;
+impl<'b> crate::rx::Component<'b> for MenuBar<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let MenuBar { menus, open, id, style } = self;
+        let root = {
             let count = menus.len();
             let menus: &'b Vec<(crate::rx::Text, PopupMenu<'b>)> = cx.alloc(menus);
             let open = cx.bound_or(open, None);
@@ -1229,7 +1223,8 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
             }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

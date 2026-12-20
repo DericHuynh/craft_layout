@@ -46,83 +46,81 @@ impl Styled for DropZone<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b> From<DropZone<'b>> for View<'b> {
-    fn from(zone: DropZone<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let DropZone { label, name, children, disabled, on_drop, drop_operation, id, style } = zone;
-            let disabled = cx.disabled_flag(disabled);
-            let label_ref = cx.node_ref();
-            let control = cx.node_ref();
-            let focused = cx.input(false);
-            let handler = on_drop.map(|f| &**cx.alloc(f));
-            let mut config = DragAndDrop::new().refuse_items().accept_text().accept_files();
-            config.root_droppable = Some(Box::new(move |cx| !disabled.holds(cx)));
-            config.root_name = Some(name.clone().unwrap_or_else(|| label.clone()));
-            config.drop_operation = drop_operation;
-            if let Some(f) = handler { config = config.on_root_drop(move |cx, drop| f(cx, drop)); }
-            let rtl = cx.flag(None);
-            let zone = crate::rx::drag::zone(cx, config, Wiring {
-                flow: &|_, visit| visit(&Flat(&[])),
-                text: &|_, _| String::new(),
-                focused: &|_| None,
-                selected: &|_| Vec::new(),
-                disabled: &|_, _| false,
-                focus: &|_, _, _| {},
-                select: &|_, _| {},
-                reveal: &|_, _| {},
-                acts: &|_, _| false,
-                folder: None,
-                expand: None,
-                scroll_by: None,
-                orientation: crate::a11y::Orientation::Vertical,
-                line_len: None,
-                rtl,
-                mac: crate::platform::platform().primary_is_command(),
-                focus_root: false,
-                role: Role::Button,
+impl<'b> crate::rx::Component<'b> for DropZone<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let DropZone { label, name, children, disabled, on_drop, drop_operation, id, style } = self;
+        let disabled = cx.disabled_flag(disabled);
+        let label_ref = cx.node_ref();
+        let control = cx.node_ref();
+        let focused = cx.input(false);
+        let handler = on_drop.map(|f| &**cx.alloc(f));
+        let mut config = DragAndDrop::new().refuse_items().accept_text().accept_files();
+        config.root_droppable = Some(Box::new(move |cx| !disabled.holds(cx)));
+        config.root_name = Some(name.clone().unwrap_or_else(|| label.clone()));
+        config.drop_operation = drop_operation;
+        if let Some(f) = handler { config = config.on_root_drop(move |cx, drop| f(cx, drop)); }
+        let rtl = cx.flag(None);
+        let zone = crate::rx::drag::zone(cx, config, Wiring {
+            flow: &|_, visit| visit(&Flat(&[])),
+            text: &|_, _| String::new(),
+            focused: &|_| None,
+            selected: &|_| Vec::new(),
+            disabled: &|_, _| false,
+            focus: &|_, _, _| {},
+            select: &|_, _| {},
+            reveal: &|_, _| {},
+            acts: &|_, _| false,
+            folder: None,
+            expand: None,
+            scroll_by: None,
+            orientation: crate::a11y::Orientation::Vertical,
+            line_len: None,
+            rtl,
+            mac: crate::platform::platform().primary_is_command(),
+            focus_root: false,
+            role: Role::Button,
+        });
+        let button = div().role(Role::Button).focusable().node_ref(control).peer(Peer::DropControl)
+            .visually_hidden().pointer_events_none().place(At::overlay(|at| at.left_0().top_0()))
+            .disabled(move |cx| disabled.holds(cx))
+            .inert(move |cx| zone.keyboard_drop_refused(cx))
+            .aria_description_with(move |cx| zone.root_drop_hint(cx))
+            .on(crate::rx::Click, move |cx, event| {
+                if !disabled.holds(cx) { zone.activate_root(cx); }
+                event.stop_propagation();
             });
-            let button = div().role(Role::Button).focusable().node_ref(control).peer(Peer::DropControl)
-                .visually_hidden().pointer_events_none().place(At::overlay(|at| at.left_0().top_0()))
-                .disabled(move |cx| disabled.holds(cx))
-                .inert(move |cx| zone.keyboard_drop_refused(cx))
-                .aria_description_with(move |cx| zone.root_drop_hint(cx))
-                .on(crate::rx::Click, move |cx, event| {
-                    if !disabled.holds(cx) { zone.activate_root(cx); }
-                    event.stop_propagation();
-                });
-            let mut button = match name {
-                Some(name) => button.aria_label(name),
-                None => button.aria_labelled_by_ref(label_ref),
-            };
-            if let Some(f) = handler {
-                button = button.clipboard(Clipboard::new().on_paste(move |cx, text| {
-                    if text.is_empty() || disabled.holds(cx) { return; }
-                    let items = DropItems {
-                        texts: alloc::vec![String::from(text)],
-                        data: alloc::vec![DragItem::text("text/plain", text)],
-                        ..DropItems::default()
-                    };
-                    f(cx, &RootDrop { items, internal: false, operation: DropOperation::Copy });
-                }));
-            }
-            let mut panel = div().gap_2().p_4().border_1().border_dashed().rounded_md()
-                .when(State::peer(Peer::DropControl, State::FocusVisible), |style| style.outline(2.0, crate::theme::colors().ring))
-                .child(div().role(Role::Text).node_ref(label_ref).child(label.element()));
-            for child in children { panel = panel.child(child); }
-            let mut root = div().rounded_md()
-                .when(crate::condition::rule(move |cx| zone.root_targeted(cx)), |style| style.outline(2.0, crate::theme::colors().ring))
-                .on(crate::rx::FocusWithin, move |cx, &within| cx[focused] = within)
-                .on(crate::rx::Click, move |cx, _| {
-                    if !cx[focused] && !disabled.holds(cx) && let Some(button) = cx[control] {
-                        crate::events::focus_with(Some(button.0), false);
-                    }
-                })
-                .on(crate::rx::KeyDown, move |cx, event| if zone.keys(cx, event) { event.stop_propagation(); })
-                .child(button).child(panel);
-            root.id = id;
-            root.take_app_style(&style);
-            zone.wrap_focus(cx, root, control)
-        })
+        let mut button = match name {
+            Some(name) => button.aria_label(name),
+            None => button.aria_labelled_by_ref(label_ref),
+        };
+        if let Some(f) = handler {
+            button = button.clipboard(Clipboard::new().on_paste(move |cx, text| {
+                if text.is_empty() || disabled.holds(cx) { return; }
+                let items = DropItems {
+                    texts: alloc::vec![String::from(text)],
+                    data: alloc::vec![DragItem::text("text/plain", text)],
+                    ..DropItems::default()
+                };
+                f(cx, &RootDrop { items, internal: false, operation: DropOperation::Copy });
+            }));
+        }
+        let mut panel = div().gap_2().p_4().border_1().border_dashed().rounded_md()
+            .when(State::peer(Peer::DropControl, State::FocusVisible), |style| style.outline(2.0, crate::theme::colors().ring))
+            .child(div().role(Role::Text).node_ref(label_ref).child(label.element()));
+        for child in children { panel = panel.child(child); }
+        let mut root = div().rounded_md()
+            .when(crate::condition::rule(move |cx| zone.root_targeted(cx)), |style| style.outline(2.0, crate::theme::colors().ring))
+            .on(crate::rx::FocusWithin, move |cx, &within| cx[focused] = within)
+            .on(crate::rx::Click, move |cx, _| {
+                if !cx[focused] && !disabled.holds(cx) && let Some(button) = cx[control] {
+                    crate::events::focus_with(Some(button.0), false);
+                }
+            })
+            .on(crate::rx::KeyDown, move |cx, event| if zone.keys(cx, event) { event.stop_propagation(); })
+            .child(button).child(panel);
+        root.id = id;
+        root.take_app_style(&style);
+        zone.wrap_focus(cx, root, control)
     }
 }
 

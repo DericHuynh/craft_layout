@@ -205,8 +205,10 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V>
     }
 }
 
-impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Combobox<'b, T, V>> for View<'b> {
-    fn from(c: Combobox<'b, T, V>) -> View<'b> { crate::rx::view(move |cx| combobox(cx, c)) }
+impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> crate::rx::Component<'b> for Combobox<'b, T, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        combobox(cx, self)
+    }
 }
 
 

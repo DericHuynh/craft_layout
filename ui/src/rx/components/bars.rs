@@ -46,19 +46,17 @@ impl<'b> Default for Toolbar<'b> {
     fn default() -> Self { Toolbar::new() }
 }
 
-impl<'b> From<Toolbar<'b>> for View<'b> {
-    fn from(t: Toolbar<'b>) -> View<'b> {
-        let Toolbar { children, vertical, single_tab_stop, focus_wrap, disabled, label, id, style } = t;
-        crate::rx::view(move |cx| {
-            let disabled = cx.disabled_flag(disabled);
-            let mut bar = roving_with_wrap(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled, focus_wrap);
-            bar.semantics_part().declared.toolbar_tab_stop = single_tab_stop;
-            if let Some(label) = label { bar = bar.aria_label(label.clone()); }
-            bar = bar.children(children);
-            bar.take_app_style(&style);
-            bar.id = id;
-            bar
-        })
+impl<'b> crate::rx::Component<'b> for Toolbar<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Toolbar { children, vertical, single_tab_stop, focus_wrap, disabled, label, id, style } = self;
+        let disabled = cx.disabled_flag(disabled);
+        let mut bar = roving_with_wrap(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled, focus_wrap);
+        bar.semantics_part().declared.toolbar_tab_stop = single_tab_stop;
+        if let Some(label) = label { bar = bar.aria_label(label.clone()); }
+        bar = bar.children(children);
+        bar.take_app_style(&style);
+        bar.id = id;
+        bar
     }
 }
 

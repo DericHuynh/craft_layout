@@ -163,9 +163,14 @@ fn list_table_and_tree_announce_their_highlight() {
         rx::column().child(rx::div().h(px(400.0)).w(px(600.0)).child(Table::new(data).label(t("Repos")).id(Ids::Fruit)
             .column(|c| c.text(t("Name"), |_, s: &String| Text::data(s.clone())).width(px(200.0))))).into()
     });
+    // Tab enters the first row of a table. Each arrow moves one row.
     table.press(Key::Tab);
+    assert_eq!(pointed(&table, Role::Row).as_deref(), Some("alpha"));
     table.press(Key::Down);
+    assert_eq!(pointed(&table, Role::Row).as_deref(), Some("beta"));
     table.press(Key::Down);
+    assert_eq!(pointed(&table, Role::Row).as_deref(), Some("gamma"));
+    table.press(Key::Up);
     assert_eq!(pointed(&table, Role::Row).as_deref(), Some("beta"));
 }
 

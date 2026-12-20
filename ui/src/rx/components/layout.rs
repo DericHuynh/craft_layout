@@ -173,8 +173,10 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     pub fn no_wrap(mut self) -> Self { self.focus_wrap = false; self }
 }
 
-impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
-    fn from(bar: TabBar<'b, V>) -> View<'b> { crate::rx::view(move |cx| tab_bar(cx, bar)) }
+impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for TabBar<'b, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        tab_bar(cx, self)
+    }
 }
 
 #[crate::view]
@@ -336,50 +338,48 @@ impl<'b> Collapsible<'b> {
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Collapsible<'b>> for View<'b> {
-    fn from(c: Collapsible<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Collapsible { open, trigger, label, indicator, content, disabled, panel_label, beside, style } = c;
-            let open = cx.place(open);
-            let content = cx.alloc(content);
-            let off = cx.disabled_flag(disabled);
-            let expanded = move |cx: &Ctx<'b>| cx[open];
-            let mut root = div();
-            if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
-            let (panel, labelled) = (cx.node_ref(), panel_label.is_none() && label.is_some());
-            let name = panel_label.or_else(|| label.clone());
-            if let Some(label) = label {
-                // A press, Enter or Space activates it as a button: once,
-                // however long a key is held.
-                let mut button = disclosure_activation(disclosure_trigger(expanded), off, move |cx| cx[open] = !cx[open])
-                    .gap_1()
-                    .text_sm().font_medium().rounded_sm()
-                    .aria_controls(panel)
-                    .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s });
-                if indicator {
-                    // Right while closed, down while open.
-                    use crate::components::IconName;
-                    button = button.child(disclosure_indicator(div().role(Role::Presentation).text_color(crate::theme::colors().muted_foreground),
-                        expanded, IconName::ChevronRight, IconName::ChevronDown));
-                }
-                // In a heading, named by its button's words.
-                let heading = div().role(Role::Heading(3)).child(button.child(label.element()));
-                root = root.child(match beside {
-                    Some(beside) => crate::rx::row().items_center().justify_between().gap_2().child(heading).child(beside).into(),
-                    None => View::from(heading),
-                });
+impl<'b> crate::rx::Component<'b> for Collapsible<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Collapsible { open, trigger, label, indicator, content, disabled, panel_label, beside, style } = self;
+        let open = cx.place(open);
+        let content = cx.alloc(content);
+        let off = cx.disabled_flag(disabled);
+        let expanded = move |cx: &Ctx<'b>| cx[open];
+        let mut root = div();
+        if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
+        let (panel, labelled) = (cx.node_ref(), panel_label.is_none() && label.is_some());
+        let name = panel_label.or_else(|| label.clone());
+        if let Some(label) = label {
+            // A press, Enter or Space activates it as a button: once,
+            // however long a key is held.
+            let mut button = disclosure_activation(disclosure_trigger(expanded), off, move |cx| cx[open] = !cx[open])
+                .gap_1()
+                .text_sm().font_medium().rounded_sm()
+                .aria_controls(panel)
+                .style_with(move |cx, s| if off.holds(cx) { s.opacity(0.5).cursor_default() } else { s });
+            if indicator {
+                // Right while closed, down while open.
+                use crate::components::IconName;
+                button = button.child(disclosure_indicator(div().role(Role::Presentation).text_color(crate::theme::colors().muted_foreground),
+                    expanded, IconName::ChevronRight, IconName::ChevronDown));
             }
-            let name: &'b Option<crate::rx::Text> = cx.alloc(name);
-            root = root.child(disclosure_panel(expanded, content, move |_, inner| {
-                match name { Some(n) => {
-                    let mut group = div().role(Role::Group).node_ref(panel.within()).aria_label(n.clone()).child(inner);
-                    if labelled { group = group.named_by_controller(); }
-                    group.into()
-                }, None => inner }
-            }));
-            root.take_app_style(&style);
-            root
-        })
+            // In a heading, named by its button's words.
+            let heading = div().role(Role::Heading(3)).child(button.child(label.element()));
+            root = root.child(match beside {
+                Some(beside) => crate::rx::row().items_center().justify_between().gap_2().child(heading).child(beside).into(),
+                None => View::from(heading),
+            });
+        }
+        let name: &'b Option<crate::rx::Text> = cx.alloc(name);
+        root = root.child(disclosure_panel(expanded, content, move |_, inner| {
+            match name { Some(n) => {
+                let mut group = div().role(Role::Group).node_ref(panel.within()).aria_label(n.clone()).child(inner);
+                if labelled { group = group.named_by_controller(); }
+                group.into()
+            }, None => inner }
+        }));
+        root.take_app_style(&style);
+        root
     }
 }
 
@@ -533,49 +533,47 @@ impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
 }
 
-impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
-    fn from(a: Accordion<'b, V>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            use crate::looks::{AccordionOptions, AccordionPart};
-            let Accordion { value, sections, multiple, bordered, disabled: all_off, style } = a;
-            let all_off = cx.disabled_flag(all_off);
-            let value = cx.place(value);
-            let get = move |cx: &Ctx<'b>| cx[value].clone();
-            let set = move |cx: &mut Ui<'b>, v: Vec<V>| cx[value] = v;
-            
-            let (open, set) = (cx.derive(get), cx.alloc(set));
-            let look = |part| kit::<crate::looks::Accordion>(&AccordionOptions { bordered, part });
-            let header_look = look(AccordionPart::Header);
-            let count = sections.len();
-            let mut root = div().look(&look(AccordionPart::Root));
-            for (index, (value, title, disabled, content)) in sections.into_iter().enumerate() {
-                let value: &'b V = cx.alloc(value);
-                let content: &'b Option<Part<'b>> = cx.alloc(content);
-                let is_open = cx.derive(move |cx| cx[open].contains(value));
-                let expanded = move |cx: &Ctx<'b>| cx[is_open];
-                let mut header = disclosure_trigger(expanded).look(&header_look);
-                if disabled {
-                    header = header.state(State::Disabled, |_| true);
-                    header.style.refine(&header_look.disabled);
-                } else {
-                    let when_off = header_look.disabled.clone();
-                    header = disclosure_activation(header, all_off, move |cx| {
-                        let mut now = cx[open].clone();
-                        if now.contains(value) { now.retain(|v| v != value); } else { if !multiple { now.clear(); } now.push(value.clone()); }
-                        set(cx, now);
-                    }).style_with(move |cx, mut s| { if all_off.holds(cx) { s.refine(&when_off); } s });
-                }
-                use crate::components::IconName;
-                header = header.child(div().child(title.element()).flex_1())
-                    .child(disclosure_indicator(div().look(&look(AccordionPart::Chevron)), expanded, IconName::ChevronDown, IconName::ChevronUp));
-                let body_look = cx.alloc(look(AccordionPart::Body));
-                let mut section = div().child(header).child(disclosure_panel(expanded, content, move |_, inner| div().look(body_look).child(inner).into()));
-                if index + 1 < count { section = section.look(&look(AccordionPart::Divider)); }
-                root = root.child(section);
+impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for Accordion<'b, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        use crate::looks::{AccordionOptions, AccordionPart};
+        let Accordion { value, sections, multiple, bordered, disabled: all_off, style } = self;
+        let all_off = cx.disabled_flag(all_off);
+        let value = cx.place(value);
+        let get = move |cx: &Ctx<'b>| cx[value].clone();
+        let set = move |cx: &mut Ui<'b>, v: Vec<V>| cx[value] = v;
+
+        let (open, set) = (cx.derive(get), cx.alloc(set));
+        let look = |part| kit::<crate::looks::Accordion>(&AccordionOptions { bordered, part });
+        let header_look = look(AccordionPart::Header);
+        let count = sections.len();
+        let mut root = div().look(&look(AccordionPart::Root));
+        for (index, (value, title, disabled, content)) in sections.into_iter().enumerate() {
+            let value: &'b V = cx.alloc(value);
+            let content: &'b Option<Part<'b>> = cx.alloc(content);
+            let is_open = cx.derive(move |cx| cx[open].contains(value));
+            let expanded = move |cx: &Ctx<'b>| cx[is_open];
+            let mut header = disclosure_trigger(expanded).look(&header_look);
+            if disabled {
+                header = header.state(State::Disabled, |_| true);
+                header.style.refine(&header_look.disabled);
+            } else {
+                let when_off = header_look.disabled.clone();
+                header = disclosure_activation(header, all_off, move |cx| {
+                    let mut now = cx[open].clone();
+                    if now.contains(value) { now.retain(|v| v != value); } else { if !multiple { now.clear(); } now.push(value.clone()); }
+                    set(cx, now);
+                }).style_with(move |cx, mut s| { if all_off.holds(cx) { s.refine(&when_off); } s });
             }
-            root.take_app_style(&style);
-            root
-        })
+            use crate::components::IconName;
+            header = header.child(div().child(title.element()).flex_1())
+                .child(disclosure_indicator(div().look(&look(AccordionPart::Chevron)), expanded, IconName::ChevronDown, IconName::ChevronUp));
+            let body_look = cx.alloc(look(AccordionPart::Body));
+            let mut section = div().child(header).child(disclosure_panel(expanded, content, move |_, inner| div().look(body_look).child(inner).into()));
+            if index + 1 < count { section = section.look(&look(AccordionPart::Divider)); }
+            root = root.child(section);
+        }
+        root.take_app_style(&style);
+        root
     }
 }
 
@@ -607,8 +605,10 @@ impl<'b> Pagination<'b> {
     pub fn compact(mut self) -> Self { self.compact = true; self }
 }
 
-impl<'b> From<Pagination<'b>> for View<'b> {
-    fn from(p: Pagination<'b>) -> View<'b> { crate::rx::view(move |cx| pagination(cx, p)) }
+impl<'b> crate::rx::Component<'b> for Pagination<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        pagination(cx, self)
+    }
 }
 
 #[crate::view]
@@ -626,7 +626,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) {
         let value = cx.place(value);
         let get = move |cx: &Ctx<'b>| cx[value].clone();
         let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
-        
+
         let state = cx.derive(move |cx| PaginationState::new(get(cx), total_pages).visible_pages(visible_pages));
         let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
         let nav = |previous: bool| {

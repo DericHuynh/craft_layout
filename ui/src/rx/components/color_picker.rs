@@ -1,4 +1,4 @@
-use super::{Binding, Bound, ColorChannel, ColorSlider, Ctx, IntoBinding, Labeled, Prop, Ui, View, div};
+use super::{Binding, Bound, ColorChannel, ColorSlider, Ctx, IntoBinding, Labeled, Prop, Ui, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 use crate::rx::Nested;
@@ -63,11 +63,10 @@ impl<'b> ColorPicker<'b> {
     pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, Rgba) + 'b) -> Self { self.on_change = Some(Box::new(f)); self }
 }
 
-impl<'b> From<ColorPicker<'b>> for View<'b> {
-    fn from(mut picker: ColorPicker<'b>) -> View<'b> {
-        let style = core::mem::take(&mut picker.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let ColorPicker { value, palette, open, disabled, on_change, name, id, style: _ } = picker;
+impl<'b> crate::rx::Component<'b> for ColorPicker<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ColorPicker { value, palette, open, disabled, on_change, name, id, style } = self;
+        let root = {
             let value: Bound<'b, Option<Rgba>> = cx.place(value);
             let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
             let disabled = cx.disabled_flag(disabled);
@@ -158,7 +157,8 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                     .child(field))
             }));
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

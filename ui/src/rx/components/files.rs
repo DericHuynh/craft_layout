@@ -299,78 +299,76 @@ impl<'b> Disable<'b> for FileTrigger<'b> {
         &mut self.disabled
     }
 }
-impl<'b> From<FileTrigger<'b>> for View<'b> {
-    fn from(value: FileTrigger<'b>) -> Self {
-        crate::rx::view(move |cx| {
-            use crate::rx::collection::dnd::DropOperation;
-            let FileTrigger {
-                button,
-                options,
-                selected,
-                disabled,
-                drop_label,
-            } = value;
-            let disabled = cx.disabled_flag(disabled);
-            let busy = cx.input(false);
-            let blocked = move |cx: &Ctx<'b>| disabled.holds(cx) || cx[busy];
-            let selected = &**cx.alloc(selected);
-            let options = &*cx.alloc(options);
-            let trigger = cx.node_ref();
-            let button = button
-                .node_ref(trigger)
-                .disabled(blocked)
-                .on_click(move |cx| {
-                    if blocked(cx) {
-                        return;
+impl<'b> crate::rx::Component<'b> for FileTrigger<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        use crate::rx::collection::dnd::DropOperation;
+        let FileTrigger {
+            button,
+            options,
+            selected,
+            disabled,
+            drop_label,
+        } = self;
+        let disabled = cx.disabled_flag(disabled);
+        let busy = cx.input(false);
+        let blocked = move |cx: &Ctx<'b>| disabled.holds(cx) || cx[busy];
+        let selected = &**cx.alloc(selected);
+        let options = &*cx.alloc(options);
+        let trigger = cx.node_ref();
+        let button = button
+            .node_ref(trigger)
+            .disabled(blocked)
+            .on_click(move |cx| {
+                if blocked(cx) {
+                    return;
+                }
+                cx[busy] = true;
+                let dialog = crate::platform::platform().pick_files(options.clone());
+                cx.task(dialog, move |cx, result| {
+                    cx[busy] = false;
+                    if !disabled.holds(cx) {
+                        selected(cx, result.and_then(|files| options.validate(files)));
+                        // Disabling the control while the picker was open may
+                        // have cleared focus. Respect any focus the app moved.
+                        cx.on_settled(move |cx| {
+                            if !blocked(cx)
+                                && crate::graph::with(|g| g.focus.focused.is_none())
+                                    == Some(true)
+                                && let Some(node) = cx[trigger]
+                            {
+                                node.focus();
+                            }
+                        });
                     }
-                    cx[busy] = true;
-                    let dialog = crate::platform::platform().pick_files(options.clone());
-                    cx.task(dialog, move |cx, result| {
-                        cx[busy] = false;
-                        if !disabled.holds(cx) {
-                            selected(cx, result.and_then(|files| options.validate(files)));
-                            // Disabling the control while the picker was open may
-                            // have cleared focus. Respect any focus the app moved.
-                            cx.on_settled(move |cx| {
-                                if !blocked(cx)
-                                    && crate::graph::with(|g| g.focus.focused.is_none())
-                                        == Some(true)
-                                    && let Some(node) = cx[trigger]
-                                {
-                                    node.focus();
-                                }
-                            });
-                        }
-                    });
                 });
-            let Some(label) = drop_label else {
-                return View::from(button);
-            };
-            DropZone::new(label)
-                .disabled(blocked)
-                .drop_operation(|_, offer| {
-                    if offer.has_files {
-                        DropOperation::Copy
+            });
+        let Some(label) = drop_label else {
+            return View::from(button);
+        };
+        DropZone::new(label)
+            .disabled(blocked)
+            .drop_operation(|_, offer| {
+                if offer.has_files {
+                    DropOperation::Copy
+                } else {
+                    DropOperation::Cancel
+                }
+            })
+            .on_drop(move |cx, drop| {
+                if blocked(cx) || drop.items.files.is_empty() {
+                    return;
+                }
+                selected(
+                    cx,
+                    if drop.items.handles.is_empty() {
+                        Err(FileError::Unavailable)
                     } else {
-                        DropOperation::Cancel
-                    }
-                })
-                .on_drop(move |cx, drop| {
-                    if blocked(cx) || drop.items.files.is_empty() {
-                        return;
-                    }
-                    selected(
-                        cx,
-                        if drop.items.handles.is_empty() {
-                            Err(FileError::Unavailable)
-                        } else {
-                            options.validate(drop.items.handles.clone())
-                        },
-                    );
-                })
-                .child(button)
-                .into()
-        })
+                        options.validate(drop.items.handles.clone())
+                    },
+                );
+            })
+            .child(button)
+            .into()
     }
 }
 

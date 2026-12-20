@@ -1,4 +1,4 @@
-use super::{Binding, Ctx, IntoBinding, Labeled, List, ListSection, Ui, View};
+use super::{Binding, Ctx, IntoBinding, Labeled, List, ListSection, Ui};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Text;
 #[allow(unused_imports)]
@@ -92,52 +92,50 @@ impl<'b> CommandPalette<'b> {
     pub fn placeholder(mut self, text: impl Into<Text>) -> Self { self.placeholder = text.into(); self }
 }
 
-impl<'b> From<CommandPalette<'b>> for View<'b> {
-    fn from(palette: CommandPalette<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let CommandPalette { open, groups, placeholder, name, id, style } = palette;
-            let open = cx.place(open);
-            // Every command, by its index; the groups as sections of indices.
-            let mut commands: Vec<Command<'b>> = Vec::new();
-            let mut sections: Vec<ListSection<usize>> = Vec::new();
-            for (title, group) in groups {
-                let at = commands.len();
-                sections.push(ListSection { title, items: (at..at + group.len()).collect() });
-                commands.extend(group);
-            }
-            let commands: &'b [Command<'b>] = cx.alloc(commands);
-            let sections: &'b [ListSection<usize>] = cx.alloc(sections);
-            let this = cx.this();
-            let mut dialog = super::Dialog::new(open).width(crate::style::px(520.0)).not_closable().keyboard(true)
-                .label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Commands)))
-                .content(move |cx| {
-                    // Each opening starts with an empty search and the first
-                    // command highlighted.
-                    let highlight = cx.input(None::<usize>);
-                    List::labeled(highlight, move |_, &i| commands[i].label.clone())
-                        .sections(move |_| sections.to_vec())
-                        .searchable()
-                        .placeholder(placeholder.clone())
-                        .follow_search()
-                        .disabled_items(move |cx, &i| commands[i].disabled || matches!(commands[i].run, Run::Action(name) if !crate::rx::enabled(cx, name)))
-                        .keywords(move |_, &i| commands[i].keywords.iter().cloned().chain(commands[i].subtitle.clone()).collect())
-                        .icon(move |&i| commands[i].icon)
-                        .subtitle(move |&i| commands[i].subtitle.clone())
-                        .hint(move |&i| commands[i].shortcut.map(|keys| Text::data(keys.symbols())))
-                        .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(crate::rx::outer(cx))))
-                        .on_confirm(move |cx, &i| {
-                            cx[open] = false;
-                            match &commands[i].run {
-                                Run::Call(f) => { crate::rx::enter(cx, this, |cx| f(cx)); }
-                                Run::Action(name) => crate::rx::queue_action(*name),
-                            }
-                        })
-                        .into()
-                });
-            dialog.id = id;
-            dialog.style_mut().refine(&style);
-            dialog
-        })
+impl<'b> crate::rx::Component<'b> for CommandPalette<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let CommandPalette { open, groups, placeholder, name, id, style } = self;
+        let open = cx.place(open);
+        // Every command, by its index; the groups as sections of indices.
+        let mut commands: Vec<Command<'b>> = Vec::new();
+        let mut sections: Vec<ListSection<usize>> = Vec::new();
+        for (title, group) in groups {
+            let at = commands.len();
+            sections.push(ListSection { title, items: (at..at + group.len()).collect() });
+            commands.extend(group);
+        }
+        let commands: &'b [Command<'b>] = cx.alloc(commands);
+        let sections: &'b [ListSection<usize>] = cx.alloc(sections);
+        let this = cx.this();
+        let mut dialog = super::Dialog::new(open).width(crate::style::px(520.0)).not_closable().keyboard(true)
+            .label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Commands)))
+            .content(move |cx| {
+                // Each opening starts with an empty search and the first
+                // command highlighted.
+                let highlight = cx.input(None::<usize>);
+                List::labeled(highlight, move |_, &i| commands[i].label.clone())
+                    .sections(move |_| sections.to_vec())
+                    .searchable()
+                    .placeholder(placeholder.clone())
+                    .follow_search()
+                    .disabled_items(move |cx, &i| commands[i].disabled || matches!(commands[i].run, Run::Action(name) if !crate::rx::enabled(cx, name)))
+                    .keywords(move |_, &i| commands[i].keywords.iter().cloned().chain(commands[i].subtitle.clone()).collect())
+                    .icon(move |&i| commands[i].icon)
+                    .subtitle(move |&i| commands[i].subtitle.clone())
+                    .hint(move |&i| commands[i].shortcut.map(|keys| Text::data(keys.symbols())))
+                    .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(crate::rx::outer(cx))))
+                    .on_confirm(move |cx, &i| {
+                        cx[open] = false;
+                        match &commands[i].run {
+                            Run::Call(f) => { crate::rx::enter(cx, this, |cx| f(cx)); }
+                            Run::Action(name) => crate::rx::queue_action(*name),
+                        }
+                    })
+                    .into()
+            });
+        dialog.id = id;
+        dialog.style_mut().refine(&style);
+        dialog
     }
 }
 

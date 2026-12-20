@@ -256,7 +256,13 @@ mod calendar {
 
     /// The day cells' names, in order.
     fn days(app: &Harness) -> Vec<String> {
-        let mut cells: Vec<A11yNode> = nodes(app, Role::Button).into_iter().filter(|n| n.name.matches(", ").count() == 2).collect();
+        // Day buttons live in grid cells, including the one prefixed with "Today".
+        let tree = app.accessibility();
+        let grid_cells: std::collections::HashSet<_> = tree.iter()
+            .filter(|n| n.role == Role::GridCell).map(|n| n.id).collect();
+        let mut cells: Vec<_> = tree.into_iter()
+            .filter(|n| n.role == Role::Button && n.parent.is_some_and(|id| grid_cells.contains(&id)))
+            .collect();
         cells.sort_by(|a, b| (a.bounds.y, a.bounds.x).partial_cmp(&(b.bounds.y, b.bounds.x)).unwrap());
         cells.into_iter().map(|n| n.name).collect()
     }
@@ -276,6 +282,7 @@ mod calendar {
         let sunday = days(&calendar(day(2026, 8, 20), Weekday::Sunday));
         assert_eq!(sunday.len(), 42);
         assert_eq!(sunday[0], "Sunday, July 26, 2026");
+        assert_eq!(sunday[25], "Today, Thursday, August 20, 2026");
         assert!(sunday.contains(&"Saturday, August 1, 2026".into()) && sunday.contains(&"Monday, August 31, 2026".into()));
         let monday = days(&calendar(day(2026, 8, 20), Weekday::Monday));
         assert_eq!(monday.len(), 42);

@@ -6,7 +6,7 @@
 //! unchanged syntax nodes and their highlight captures. Other languages
 //! and builds without the feature use the tokenizer.
 
-use super::{Binding, Bound, IntoBinding, Labeled, Ui, View, div};
+use super::{Binding, Bound, IntoBinding, Labeled, div};
 use crate::a11y::Role;
 use crate::highlight::{CodeHighlighting, Language, SyntaxColors};
 #[cfg(all(test, feature = "syntax"))]
@@ -140,11 +140,10 @@ impl<'b> CodeEditor<'b> {
     }
 }
 
-impl<'b> From<CodeEditor<'b>> for View<'b> {
-    fn from(mut editor: CodeEditor<'b>) -> View<'b> {
-        let style = core::mem::take(&mut editor.style);
-        super::restyle(crate::rx::view(move |cx: &mut Ui<'b>| {
-            let CodeEditor { value, language, rows, read_only, caret, scroll_row, name, id, style: _ } = editor;
+impl<'b> crate::rx::Component<'b> for CodeEditor<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let CodeEditor { value, language, rows, read_only, caret, scroll_row, name, id, style } = self;
+        let root = {
             let value: Bound<'b, String> = cx.place(value);
             let len = cx[value].len();
             let controlled_caret = caret.is_some();
@@ -194,7 +193,8 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             let mut root = crate::rx::column().w_full().child(field).child(status);
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

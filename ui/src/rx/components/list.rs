@@ -1,4 +1,4 @@
-use super::{Binding, Ctx, IntoBinding, Ui, View, div, kit};
+use super::{Binding, Ctx, IntoBinding, Ui, div, kit};
 use super::listbox::{Focus, Listbox, ListSection, Marks};
 use crate::rx::collection::Escape;
 use crate::style::{StyleRefinement, Styled};
@@ -105,11 +105,10 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     pub fn on_reorder(mut self, f: impl Fn(&mut Ui<'b>, &crate::rx::drag::Reorder<T>) + 'b) -> Self { self.reorder = Some(Box::new(f)); self }
 }
 
-impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
-    fn from(mut list: List<'b, T>) -> View<'b> {
-        let style = core::mem::take(&mut list.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, reorder, placeholder, name, id, style: _ } = list;
+impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for List<'b, T> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, many, icon, subtitle, follow_search, reorder, placeholder, name, id, style } = self;
+        let root = {
             // A listbox over the items' places among all of them: an item
             // is its place's, so items need not be ordered, and a row keeps
             // its item while a search narrows the list.
@@ -201,7 +200,8 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
             if let Some(name) = name { listbox.name = Some(name); }
             listbox.id = id;
             listbox
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

@@ -63,10 +63,10 @@ impl<'b> Field<'b> {
     pub fn beside(mut self) -> Self { self.beside = true; self }
 }
 
-impl<'b> From<Field<'b>> for View<'b> {
-    fn from(f: Field<'b>) -> View<'b> {
-        let Field { label: text, control, description, error, required, beside, id, style } = f;
-        super::restyle(crate::rx::view(move |cx| {
+impl<'b> crate::rx::Component<'b> for Field<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Field { label: text, control, description, error, required, beside, id, style } = self;
+        let root = {
             let slot = cx.node_ref();
             // In a form: what is wrong shows as its validation says, and
             // what the server said about this field shows at once.
@@ -127,7 +127,8 @@ impl<'b> From<Field<'b>> for View<'b> {
             };
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 
@@ -174,10 +175,10 @@ impl<'b> Fieldset<'b> {
     pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
 }
 
-impl<'b> From<Fieldset<'b>> for View<'b> {
-    fn from(f: Fieldset<'b>) -> View<'b> {
-        let Fieldset { legend, description, error, children, disabled, read_only, required, validation, id, style } = f;
-        let view = crate::rx::view(move |cx| {
+impl<'b> crate::rx::Component<'b> for Fieldset<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Fieldset { legend, description, error, children, disabled, read_only, required, validation, id, style } = self;
+        let build = move |cx: &mut crate::rx::Ui<'b>| {
             // What disables it disables everything in it: the scope below.
             let (off, fixed) = (cx.disabled_flag(None), cx.read_only_flag(None));
             // Its error shows as its validation says (in a native form,
@@ -216,18 +217,12 @@ impl<'b> From<Fieldset<'b>> for View<'b> {
             root.take_app_style(&style);
             root.id = id;
             root
-        });
-        // Read-only, every choice control in it is (`env::ReadOnly`).
-        let view = match read_only {
-            None => view,
-            Some(rule) => crate::env::provide_rule(crate::env::ReadOnly, rule, move |_| view),
         };
-        // Disabled, every control in it is (`env::Disabled` below).
-        match disabled {
-            None => view,
-            Some(super::Prop::Const(on)) => crate::env::provide(crate::env::Disabled, on, move |_| view),
-            Some(super::Prop::Rule(rule)) => crate::env::provide_rule(crate::env::Disabled, rule, move |_| view),
-        }
+        let build = move |cx: &mut crate::rx::Ui<'b>| match read_only {
+            Some(rule) => crate::env::provide_rule(crate::env::ReadOnly, rule, build),
+            None => build(cx).into(),
+        };
+        super::with_disabled(cx, disabled, build)
     }
 }
 
@@ -307,79 +302,79 @@ impl<'b> Checkbox<'b> {
 enum CheckKind { Checkbox, Switch }
 
 impl<'b> Checkbox<'b> {
-    fn view(self, kind: CheckKind) -> View<'b> {
+    fn choice(self, cx: &mut Ui<'b>, kind: CheckKind) -> Element<'b> {
         let Checkbox { value, shift_toggle, label: text, label_with, accessibility_label, indeterminate, disabled, read_only, required, invalid, description, validation, size, id, style } = self;
-        crate::rx::view(move |cx| {
-            let size = crate::env::control_size(cx, size);
-            let value = cx.place(value);
-            use crate::looks::ChoicePart;
-            let (on, mixed, disabled) = (cx.derive(move |cx| cx[value]), cx.flag(indeterminate), cx.disabled_flag(disabled));
-            let fixed = cx.read_only_flag(read_only);
-            let (wrong, native) = choice_validity(cx, invalid, validation, move |cx| required && !cx[on]);
-            let row_look = kit::<crate::looks::Choice>(&ChoicePart::Row);
-            let row_disabled = row_look.disabled.clone();
-            let (role, indicator) = match kind {
-                CheckKind::Checkbox => {
-                    let look = kit::<crate::looks::Choice>(&ChoicePart::Box);
-                    let checked = look.selected.clone();
-                    (Role::Checkbox, sized::maybe(div().look(&look), size, sized::indicator)
-                        .style_with(move |cx, mut s| { if cx[on] || mixed.holds(cx) { s.refine(&checked); } s })
-                        .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
-                        .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())))
-                }
-                CheckKind::Switch => {
-                    let (track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
-                    let (track_on, thumb_on) = (track.selected.clone(), thumb.selected.clone());
-                    (Role::Switch, sized::maybe(div().look(&track), size, |t, size| {
-                        let i = size.indicator();
-                        t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0))
-                    })
-                        .style_with(move |cx, mut s| { if cx[on] { s.refine(&track_on); } s })
-                        .child(sized::maybe(div().look(&thumb), size, sized::indicator)
-                            .style_with(move |cx, mut s| { if cx[on] { s.refine(&thumb_on); } s })))
-                }
-            };
-            let mut root = div()
-                .role(role)
-                .focusable()
-                .cursor_pointer()
-                .look(&row_look)
-                .style_with(move |cx, mut s| { if disabled.holds(cx) { s.refine(&row_disabled); } s })
-                .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx));
-            if kind == CheckKind::Checkbox {
-                root = root.state(State::Indeterminate, move |cx| mixed.holds(cx));
+        let size = crate::env::control_size(cx, size);
+        let value = cx.place(value);
+        use crate::looks::ChoicePart;
+        let (on, mixed, disabled) = (cx.derive(move |cx| cx[value]), cx.flag(indeterminate), cx.disabled_flag(disabled));
+        let fixed = cx.read_only_flag(read_only);
+        let (wrong, native) = choice_validity(cx, invalid, validation, move |cx| required && !cx[on]);
+        let row_look = kit::<crate::looks::Choice>(&ChoicePart::Row);
+        let row_disabled = row_look.disabled.clone();
+        let (role, indicator) = match kind {
+            CheckKind::Checkbox => {
+                let look = kit::<crate::looks::Choice>(&ChoicePart::Box);
+                let checked = look.selected.clone();
+                (Role::Checkbox, sized::maybe(div().look(&look), size, sized::indicator)
+                    .style_with(move |cx, mut s| { if cx[on] || mixed.holds(cx) { s.refine(&checked); } s })
+                    .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
+                    .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())))
             }
-            root = root
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                .on(crate::rx::Click, move |cx, event| {
-                    if disabled.holds(cx) {
-                        // Disabled switches block their clickable parent.
-                        if kind == CheckKind::Switch { event.stop_propagation(); }
-                        return;
-                    }
-                    if fixed.holds(cx) { return; }
-                    if event.modifiers.shift && let Some(extend) = &shift_toggle {
-                        extend(cx);
-                    } else {
-                        let next = !cx[on];
-                        cx[value] = next;
-                    }
+            CheckKind::Switch => {
+                let (track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
+                let (track_on, thumb_on) = (track.selected.clone(), thumb.selected.clone());
+                (Role::Switch, sized::maybe(div().look(&track), size, |t, size| {
+                    let i = size.indicator();
+                    t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0))
                 })
-                .child(indicator);
-            let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
-                else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
-            if let Some(name) = accessibility_label { root = root.aria_name(name); }
-            let (root, under) = choice_states(root, caption, fixed, required, wrong, native, description);
-            let mut root = sized::maybe(root, size, sized::row);
-            root.take_app_style(&style);
-            root.id = id;
-            with_description(root, under)
-        })
+                    .style_with(move |cx, mut s| { if cx[on] { s.refine(&track_on); } s })
+                    .child(sized::maybe(div().look(&thumb), size, sized::indicator)
+                        .style_with(move |cx, mut s| { if cx[on] { s.refine(&thumb_on); } s })))
+            }
+        };
+        let mut root = div()
+            .role(role)
+            .focusable()
+            .cursor_pointer()
+            .look(&row_look)
+            .style_with(move |cx, mut s| { if disabled.holds(cx) { s.refine(&row_disabled); } s })
+            .state(State::Checked, move |cx| cx[on] && !mixed.holds(cx));
+        if kind == CheckKind::Checkbox {
+            root = root.state(State::Indeterminate, move |cx| mixed.holds(cx));
+        }
+        root = root
+            .state(State::Disabled, move |cx| disabled.holds(cx))
+            .on(crate::rx::Click, move |cx, event| {
+                if disabled.holds(cx) {
+                    // Disabled switches block their clickable parent.
+                    if kind == CheckKind::Switch { event.stop_propagation(); }
+                    return;
+                }
+                if fixed.holds(cx) { return; }
+                if event.modifiers.shift && let Some(extend) = &shift_toggle {
+                    extend(cx);
+                } else {
+                    let next = !cx[on];
+                    cx[value] = next;
+                }
+            })
+            .child(indicator);
+        let caption = if let Some(f) = label_with { Some(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))) }
+            else { text.as_ref().map(|text| sized::maybe(div().text_sm(), size, sized::text).child(text.element())) };
+        if let Some(name) = accessibility_label { root = root.aria_name(name); }
+        let (root, under) = choice_states(root, caption, fixed, required, wrong, native, description);
+        let mut root = sized::maybe(root, size, sized::row);
+        root.take_app_style(&style);
+        root.id = id;
+        with_description(root, under)
     }
 }
 
-impl<'b> From<Checkbox<'b>> for View<'b> {
-    fn from(c: Checkbox<'b>) -> View<'b> { c.view(CheckKind::Checkbox) }
+impl<'b> crate::rx::Component<'b> for Checkbox<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        self.choice(cx, CheckKind::Checkbox)
+    }
 }
 
 /// A choice control's invalid rule: its own or its group's, or, natively
@@ -439,8 +434,10 @@ impl<'b> Switch<'b> {
     pub fn invalid(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.inner = self.inner.invalid(f); self }
 }
 
-impl<'b> From<Switch<'b>> for View<'b> {
-    fn from(s: Switch<'b>) -> View<'b> { s.inner.view(CheckKind::Switch) }
+impl<'b> crate::rx::Component<'b> for Switch<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        self.inner.choice(cx, CheckKind::Switch)
+    }
 }
 
 /// Radios of which one is chosen, after the kit's `RadioGroup` and React
@@ -520,10 +517,10 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
     pub fn invalid(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.invalid = Some(super::Prop::Rule(Box::new(f))); self }
 }
 
-impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
-    fn from(g: RadioGroup<'b, V>) -> View<'b> {
+impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for RadioGroup<'b, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         // Built in a scope: each radio's ref is a cell there.
-        crate::rx::view(move |cx| radio_group(cx, g))
+        radio_group(cx, self)
     }
 }
 
@@ -655,30 +652,28 @@ impl<'b> Radio<'b> {
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Radio<'b>> for View<'b> {
-    fn from(r: Radio<'b>) -> View<'b> {
-        let Radio { checked, on_click, label: text, accessibility_label, disabled, size, id, style } = r;
-        crate::rx::view(move |cx| {
-            let size = crate::env::control_size(cx, size);
-            use crate::looks::ChoicePart;
-            let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
-            let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
-            let circle_on = circle.selected.clone();
-            let mut root = div().role(Role::Radio).focusable().cursor_pointer().look(&row_look)
-                .state(State::Checked, move |cx| cx[on])
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                .child(sized::maybe(div().look(&circle), size, sized::indicator)
-                    .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&circle_on) } s })
-                    .child(crate::rx::show(move |cx| cx[on]).then(move |_| div().look(&dot).into())));
-            // Choosing the chosen one, or a disabled one, does nothing.
-            if let Some(f) = on_click { root = root.on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !cx[on] { f(cx) }); }
-            if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
-            if let Some(name) = accessibility_label { root = root.aria_name(name); }
-            let mut root = sized::maybe(root, size, sized::row);
-            root.take_app_style(&style);
-            root.id = id;
-            root
-        })
+impl<'b> crate::rx::Component<'b> for Radio<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Radio { checked, on_click, label: text, accessibility_label, disabled, size, id, style } = self;
+        let size = crate::env::control_size(cx, size);
+        use crate::looks::ChoicePart;
+        let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
+        let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
+        let circle_on = circle.selected.clone();
+        let mut root = div().role(Role::Radio).focusable().cursor_pointer().look(&row_look)
+            .state(State::Checked, move |cx| cx[on])
+            .state(State::Disabled, move |cx| disabled.holds(cx))
+            .child(sized::maybe(div().look(&circle), size, sized::indicator)
+                .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&circle_on) } s })
+                .child(crate::rx::show(move |cx| cx[on]).then(move |_| div().look(&dot).into())));
+        // Choosing the chosen one, or a disabled one, does nothing.
+        if let Some(f) = on_click { root = root.on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !cx[on] { f(cx) }); }
+        if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
+        if let Some(name) = accessibility_label { root = root.aria_name(name); }
+        let mut root = sized::maybe(root, size, sized::row);
+        root.take_app_style(&style);
+        root.id = id;
+        root
     }
 }
 
@@ -773,164 +768,162 @@ impl<'b> Slider<'b> {
     }
 }
 
-impl<'b> From<Slider<'b>> for View<'b> {
-    fn from(s: Slider<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Slider<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let Slider { value, min, max, step, orientation, show_value, format_value, value_input, on_change_end, color_track, disabled, thumb_disabled,
-            name, label_source, caption, node_ref, size, id, style } = s;
-        crate::rx::view(move |cx| {
-            let size = crate::env::control_size(cx, size);
-            let caption_ref = caption.as_ref().map(|_| cx.node_ref());
-            let node_ref = node_ref.or_else(|| caption_ref.map(|_| cx.node_ref()));
-            let label_source = label_source.or(if name.is_none() { caption_ref } else { None });
-            let format_value = format_value.map(|format| &**cx.alloc(format));
-            let on_change_end = on_change_end.map(|f| &**cx.alloc(f));
-            let bound = cx.place(value);
-            let get = move |cx: &Ctx<'b>| snap(cx[bound], min, max, step);
+            name, label_source, caption, node_ref, size, id, style } = self;
+        let size = crate::env::control_size(cx, size);
+        let caption_ref = caption.as_ref().map(|_| cx.node_ref());
+        let node_ref = node_ref.or_else(|| caption_ref.map(|_| cx.node_ref()));
+        let label_source = label_source.or(if name.is_none() { caption_ref } else { None });
+        let format_value = format_value.map(|format| &**cx.alloc(format));
+        let on_change_end = on_change_end.map(|f| &**cx.alloc(f));
+        let bound = cx.place(value);
+        let get = move |cx: &Ctx<'b>| snap(cx[bound], min, max, step);
 
-            use crate::components::slider::{decimals, key_value, page_step, snap, value_at};
-            use crate::looks::SliderPart;
-            let (value, disabled) = (cx.derive(get), cx.disabled_flag(disabled));
-            let thumb_disabled = cx.flag(thumb_disabled);
-            let is_disabled = move |cx: &Ctx<'b>| disabled.holds(cx) || thumb_disabled.holds(cx);
-            // The value as a share of the track, 0 to 1.
-            let share = cx.derive(move |cx| { let span = max - min; if span == 0.0 { 0.0 } else { ((cx[value] - min) / span).clamp(0.0, 1.0) } });
-            // Every way in goes through `put`, which snaps, and does nothing while disabled.
-            let put = move |cx: &mut Ui<'b>, v: f32| {
-                if is_disabled(cx) { return None; }
-                let next = snap(v, min, max, step);
-                let previous = cx[bound];
-                // A user edit writes the snapped value even when the thumb was already there.
-                if previous != next { cx[bound] = next; }
-                (snap(previous, min, max, step) != next).then_some(next)
-            };
-            let commit = move |cx: &mut Ui<'b>, v: f32| {
-                if let Some(next) = put(cx, v) && let Some(f) = on_change_end { f(cx, next); }
-            };
-            let look = |part| kit::<crate::looks::Slider>(&part);
-            let vertical = orientation == crate::a11y::Orientation::Vertical;
-            let at = move |event: &crate::events::PointerEvent| {
-                if vertical {
-                    if event.bounds.height > 0.0 { 1.0 - event.local.1 / event.bounds.height } else { 0.0 }
-                } else if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 }
-            };
-            // Whether the thumb is held: from a press to its release (or a
-            // move with no button held, the release having gone elsewhere).
-            // The thumb shows it, so a press that leaves the value alone
-            // still changes what is on screen.
-            let dragging = cx.input(None::<f32>);
-            let end_drag = move |cx: &mut Ui<'b>| {
-                let current = get(cx);
-                if let Some(start) = cx[dragging].take()
-                    && let Some(f) = on_change_end
-                    && current != start
-                {
-                    f(cx, current);
+        use crate::components::slider::{decimals, key_value, page_step, snap, value_at};
+        use crate::looks::SliderPart;
+        let (value, disabled) = (cx.derive(get), cx.disabled_flag(disabled));
+        let thumb_disabled = cx.flag(thumb_disabled);
+        let is_disabled = move |cx: &Ctx<'b>| disabled.holds(cx) || thumb_disabled.holds(cx);
+        // The value as a share of the track, 0 to 1.
+        let share = cx.derive(move |cx| { let span = max - min; if span == 0.0 { 0.0 } else { ((cx[value] - min) / span).clamp(0.0, 1.0) } });
+        // Every way in goes through `put`, which snaps, and does nothing while disabled.
+        let put = move |cx: &mut Ui<'b>, v: f32| {
+            if is_disabled(cx) { return None; }
+            let next = snap(v, min, max, step);
+            let previous = cx[bound];
+            // A user edit writes the snapped value even when the thumb was already there.
+            if previous != next { cx[bound] = next; }
+            (snap(previous, min, max, step) != next).then_some(next)
+        };
+        let commit = move |cx: &mut Ui<'b>, v: f32| {
+            if let Some(next) = put(cx, v) && let Some(f) = on_change_end { f(cx, next); }
+        };
+        let look = |part| kit::<crate::looks::Slider>(&part);
+        let vertical = orientation == crate::a11y::Orientation::Vertical;
+        let at = move |event: &crate::events::PointerEvent| {
+            if vertical {
+                if event.bounds.height > 0.0 { 1.0 - event.local.1 / event.bounds.height } else { 0.0 }
+            } else if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 }
+        };
+        // Whether the thumb is held: from a press to its release (or a
+        // move with no button held, the release having gone elsewhere).
+        // The thumb shows it, so a press that leaves the value alone
+        // still changes what is on screen.
+        let dragging = cx.input(None::<f32>);
+        let end_drag = move |cx: &mut Ui<'b>| {
+            let current = get(cx);
+            if let Some(start) = cx[dragging].take()
+                && let Some(f) = on_change_end
+                && current != start
+            {
+                f(cx, current);
+            }
+        };
+        let increment = if step > 0.0 { step } else { (max - min) / 100.0 };
+        let page = page_step(max - min, increment);
+        let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
+            .allows_touch_pan()
+            .aria_orientation(orientation).aria_value_step(step)
+            .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
+            .state(State::Disabled, is_disabled)
+            .tab_stop(move |cx| !is_disabled(cx))
+            .style_with(move |cx, s| if is_disabled(cx) { s.opacity(0.5) } else { s })
+            .aria_value(move |cx| Some([cx[value], min, max]))
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| {
+                if is_disabled(cx) { return; }
+                if e.touch { crate::events::keep_touch(); }
+                cx[dragging] = Some(get(cx));
+                put(cx, value_at(at(e), min, max, step));
+            })
+            .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |cx, _| end_drag(cx))
+            .on(crate::rx::MouseMove, move |cx, e| {
+                if e.pressed && cx[dragging].is_some() { put(cx, value_at(at(e), min, max, step)); }
+                else { end_drag(cx); }
+            })
+            .on(crate::rx::KeyDown, move |cx, event| {
+                let Some(next) = key_value(event.key, event.kit_action(), get(cx), (min, max), increment, page) else { return; };
+                commit(cx, next);
+                event.stop_propagation();
+            })
+            .child({
+                let track = div().look(&look(SliderPart::Track));
+                let fill = div().look(&look(SliderPart::Fill));
+                if let Some((color, channel)) = color_track {
+                    let track = if vertical { track.w_1p5().h_full() } else { track };
+                    track.style_with(move |cx, s| {
+                        let angle = if vertical { 0.0 } else { 90.0 };
+                        let color = cx[color];
+                        let spectrum = if channel == super::ColorChannel::Hue {
+                            crate::style::Hsla { s: 1.0, l: 0.5, a: 1.0, ..color }
+                        } else { color };
+                        s.bg(crate::style::Fill::Linear(angle, channel.gradient(spectrum)))
+                    })
+                } else if vertical {
+                    track.w_1p5().h_full().flex_col().justify_end().child(fill.w_full().style_with(move |cx, s| s.h(crate::style::relative(cx[share]))))
+                } else {
+                    track.child(fill.style_with(move |cx, s| s.w(crate::style::relative(cx[share]))))
                 }
-            };
-            let increment = if step > 0.0 { step } else { (max - min) / 100.0 };
-            let page = page_step(max - min, increment);
-            let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
-                .allows_touch_pan()
-                .aria_orientation(orientation).aria_value_step(step)
-                .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
-                .state(State::Disabled, is_disabled)
-                .tab_stop(move |cx| !is_disabled(cx))
-                .style_with(move |cx, s| if is_disabled(cx) { s.opacity(0.5) } else { s })
-                .aria_value(move |cx| Some([cx[value], min, max]))
-                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| {
-                    if is_disabled(cx) { return; }
-                    if e.touch { crate::events::keep_touch(); }
-                    cx[dragging] = Some(get(cx));
-                    put(cx, value_at(at(e), min, max, step));
-                })
-                .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |cx, _| end_drag(cx))
-                .on(crate::rx::MouseMove, move |cx, e| {
-                    if e.pressed && cx[dragging].is_some() { put(cx, value_at(at(e), min, max, step)); }
-                    else { end_drag(cx); }
-                })
-                .on(crate::rx::KeyDown, move |cx, event| {
-                    let Some(next) = key_value(event.key, event.kit_action(), get(cx), (min, max), increment, page) else { return; };
-                    commit(cx, next);
-                    event.stop_propagation();
-                })
-                .child({
-                    let track = div().look(&look(SliderPart::Track));
-                    let fill = div().look(&look(SliderPart::Fill));
-                    if let Some((color, channel)) = color_track {
-                        let track = if vertical { track.w_1p5().h_full() } else { track };
-                        track.style_with(move |cx, s| {
-                            let angle = if vertical { 0.0 } else { 90.0 };
-                            let color = cx[color];
-                            let spectrum = if channel == super::ColorChannel::Hue {
-                                crate::style::Hsla { s: 1.0, l: 0.5, a: 1.0, ..color }
-                            } else { color };
-                            s.bg(crate::style::Fill::Linear(angle, channel.gradient(spectrum)))
-                        })
-                    } else if vertical {
-                        track.w_1p5().h_full().flex_col().justify_end().child(fill.w_full().style_with(move |cx, s| s.h(crate::style::relative(cx[share]))))
-                    } else {
-                        track.child(fill.style_with(move |cx, s| s.w(crate::style::relative(cx[share]))))
-                    }
-                });
-            // The thumb, centered on the value along the track's middle.
-            // Centered by layout (not a transform: an element with one
-            // makes the window's first one repaint the whole canvas).
-            let mut root = if vertical {
-                sized::maybe(root.w_5().h_32().flex_col().items_center(), size, |r, size| r.w(crate::style::px(size.height())))
-            } else { sized::maybe(root, size, |r, size| r.h(crate::style::px(size.height()))) };
-            // Its pressed look while dragged, held or not over it.
-            let thumb_look = look(SliderPart::Thumb);
-            let held = thumb_look.active.clone();
-            let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
-                .state(State::Dragging, move |cx| cx[dragging].is_some()).when(State::Dragging, move |mut s| { s.refine(&held); s });
-            let thumb = if let Some((color, channel)) = color_track {
-                if format_value.is_none() {
-                    root = root.aria_value_text(move |cx| crate::rx::Text::data(channel.display(cx[value])));
-                }
-                thumb.style_with(move |cx, s| s.bg(crate::style::Rgba::from(cx[color])))
-            } else { thumb };
-            let percentage = value_input == Some(SliderInputFormat::Percentage);
-            let decimals = decimals(if percentage { step * 100.0 } else { step });
-            let default_format = move |v: f32| crate::rx::Text::data(if percentage {
-                number_display(Some(f64::from(v)), decimals as u8, true, true)
-            } else { alloc::format!("{:.*}", decimals, v) });
-            if let Some(format) = format_value { root = root.aria_value_text(move |cx| format(cx[value])); }
-            else if percentage { root = root.aria_value_text(move |cx| default_format(cx[value])); }
-            let thumb = sized::maybe(thumb, size, sized::indicator)
-                .place(crate::rx::At::overlay_with(move |cx, at| {
-                    if vertical { at.left(crate::style::relative(0.5)).top(crate::style::relative(1.0 - cx[share])) }
-                    else { at.left(crate::style::relative(cx[share])).top(crate::style::relative(0.5)) }
-                }));
-            root = root.child(thumb.place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y())));
-            if let Some(name) = &name { root = root.aria_label(name.clone()); }
-            if let Some(source) = label_source { root = root.aria_labelled_by_ref(source); }
-            if let Some(slot) = node_ref { root = root.node_ref(slot); }
-            root.id = id;
-            if show_value {
-                // The value beside it: shown, not read (the slider reads it).
-                root = crate::rx::row().items_center().gap_3()
-                    .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
-                    .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
-                        .child(crate::rx::text(move |cx| format_value.map_or_else(
-                            || default_format(cx[value]),
-                            |format| format(cx[value]),
-                        ))));
+            });
+        // The thumb, centered on the value along the track's middle.
+        // Centered by layout (not a transform: an element with one
+        // makes the window's first one repaint the whole canvas).
+        let mut root = if vertical {
+            sized::maybe(root.w_5().h_32().flex_col().items_center(), size, |r, size| r.w(crate::style::px(size.height())))
+        } else { sized::maybe(root, size, |r, size| r.h(crate::style::px(size.height()))) };
+        // Its pressed look while dragged, held or not over it.
+        let thumb_look = look(SliderPart::Thumb);
+        let held = thumb_look.active.clone();
+        let thumb = div().look(&crate::recipe::Look { active: StyleRefinement::default(), ..thumb_look })
+            .state(State::Dragging, move |cx| cx[dragging].is_some()).when(State::Dragging, move |mut s| { s.refine(&held); s });
+        let thumb = if let Some((color, channel)) = color_track {
+            if format_value.is_none() {
+                root = root.aria_value_text(move |cx| crate::rx::Text::data(channel.display(cx[value])));
             }
-            if value_input.is_some() {
-                let mut input = NumberInput::linked(get, commit).fraction_digits(decimals as u8).disabled(is_disabled);
-                if percentage || on_change_end.is_some() { input = input.slider_input(f64::from(increment), percentage); }
-                if let Some(name) = name { input = input.label(name); }
-                if let Some(source) = label_source { input = input.labelled_by_ref(source); }
-                root = crate::rx::column().gap_2().child(root).child(input);
-            }
-            if let (Some(caption), Some(caption_ref), Some(slot)) = (caption, caption_ref, node_ref) {
-                let label = super::Label::new(caption).for_control(slot);
-                root = crate::rx::column().gap_1p5().role(Role::Group).aria_labelled_by_ref(caption_ref)
-                    .child(div().role(Role::Text).node_ref(caption_ref).child(label)).child(root);
-            }
-            root.take_app_style(&style);
-            root
-        })
+            thumb.style_with(move |cx, s| s.bg(crate::style::Rgba::from(cx[color])))
+        } else { thumb };
+        let percentage = value_input == Some(SliderInputFormat::Percentage);
+        let decimals = decimals(if percentage { step * 100.0 } else { step });
+        let default_format = move |v: f32| crate::rx::Text::data(if percentage {
+            number_display(Some(f64::from(v)), decimals as u8, true, true)
+        } else { alloc::format!("{:.*}", decimals, v) });
+        if let Some(format) = format_value { root = root.aria_value_text(move |cx| format(cx[value])); }
+        else if percentage { root = root.aria_value_text(move |cx| default_format(cx[value])); }
+        let thumb = sized::maybe(thumb, size, sized::indicator)
+            .place(crate::rx::At::overlay_with(move |cx, at| {
+                if vertical { at.left(crate::style::relative(0.5)).top(crate::style::relative(1.0 - cx[share])) }
+                else { at.left(crate::style::relative(cx[share])).top(crate::style::relative(0.5)) }
+            }));
+        root = root.child(thumb.place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y())));
+        if let Some(name) = &name { root = root.aria_label(name.clone()); }
+        if let Some(source) = label_source { root = root.aria_labelled_by_ref(source); }
+        if let Some(slot) = node_ref { root = root.node_ref(slot); }
+        root.id = id;
+        if show_value {
+            // The value beside it: shown, not read (the slider reads it).
+            root = crate::rx::row().items_center().gap_3()
+                .child(if vertical { root.flex_none() } else { root.flex_1().min_w(crate::style::px(0.0)) })
+                .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
+                    .child(crate::rx::text(move |cx| format_value.map_or_else(
+                        || default_format(cx[value]),
+                        |format| format(cx[value]),
+                    ))));
+        }
+        if value_input.is_some() {
+            let mut input = NumberInput::linked(get, commit).fraction_digits(decimals as u8).disabled(is_disabled);
+            if percentage || on_change_end.is_some() { input = input.slider_input(f64::from(increment), percentage); }
+            if let Some(name) = name { input = input.label(name); }
+            if let Some(source) = label_source { input = input.labelled_by_ref(source); }
+            root = crate::rx::column().gap_2().child(root).child(input);
+        }
+        if let (Some(caption), Some(caption_ref), Some(slot)) = (caption, caption_ref, node_ref) {
+            let label = super::Label::new(caption).for_control(slot);
+            root = crate::rx::column().gap_1p5().role(Role::Group).aria_labelled_by_ref(caption_ref)
+                .child(div().role(Role::Text).node_ref(caption_ref).child(label)).child(root);
+        }
+        root.take_app_style(&style);
+        root
     }
 }
 
@@ -1100,8 +1093,10 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     pub fn style_part(mut self, part: crate::looks::SelectPart, f: impl Fn(crate::recipe::Look) -> crate::recipe::Look + 'b) -> Self { self.parts.push((part, Box::new(f))); self }
 }
 
-impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T, V>> for View<'b> {
-    fn from(s: Select<'b, T, V>) -> View<'b> { crate::rx::view(move |cx| select(cx, s)) }
+impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> crate::rx::Component<'b> for Select<'b, T, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        select(cx, self)
+    }
 }
 
 #[crate::view]
@@ -1616,10 +1611,10 @@ fn number_display(value: Option<f64>, digits: u8, grouping: bool, percentage: bo
     shown
 }
 
-impl<'b> From<NumberInput<'b>> for View<'b> {
-    fn from(n: NumberInput<'b>) -> View<'b> {
-        let NumberInput { resolve, digits, grouping, stepper, slider_step, slider_focus, label_includes_own, percentage, presentation, validate_step, required, format_value_text, disabled, read_only, placeholder, error, label, label_source, id, style } = n;
-        super::restyle(crate::rx::view(move |cx| {
+impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let NumberInput { resolve, digits, grouping, stepper, slider_step, slider_focus, label_includes_own, percentage, presentation, validate_step, required, format_value_text, disabled, read_only, placeholder, error, label, label_source, id, style } = self;
+        let root = {
             let (get, set) = resolve(cx);
             let (get, set) = (cx.alloc(get), cx.alloc(set));
             let off = cx.disabled_flag(disabled);
@@ -1884,7 +1879,8 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
             }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 
@@ -1980,9 +1976,9 @@ pub(crate) fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ct
     move |cx| !native || submitted(cx)
 }
 
-impl<'b> From<Form<'b>> for View<'b> {
-    fn from(f: Form<'b>) -> View<'b> {
-        let Form { children, on_submit, validation, errors, style } = f;
+impl<'b> crate::rx::Component<'b> for Form<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Form { children, on_submit, validation, errors, style } = self;
         crate::env::provide(crate::env::Validation, validation, move |cx| {
             let (root, submitted) = (cx.node_ref(), cx.input(false));
             let server = errors.map(|rule| cx.derive(rule));

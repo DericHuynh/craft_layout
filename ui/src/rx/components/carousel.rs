@@ -69,11 +69,10 @@ impl<'b> Carousel<'b> {
     pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, usize) + 'b) -> Self { self.on_change = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Carousel<'b>> for View<'b> {
-    fn from(mut carousel: Carousel<'b>) -> View<'b> {
-        let style = core::mem::take(&mut carousel.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Carousel { index, slides, vertical, looping, on_change, name, id, style: _ } = carousel;
+impl<'b> crate::rx::Component<'b> for Carousel<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Carousel { index, slides, vertical, looping, on_change, name, id, style } = self;
+        let root = {
             let index: Bound<'b, usize> = cx.place(index);
             let count = slides.len();
             let on_change: Option<&'b dyn Fn(&mut Ui<'b>, usize)> = match on_change { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -182,7 +181,8 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                 .child(dots);
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

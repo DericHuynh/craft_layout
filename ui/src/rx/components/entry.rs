@@ -41,64 +41,62 @@ impl<'b> Rating<'b> {
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
 }
 
-impl<'b> From<Rating<'b>> for View<'b> {
-    fn from(r: Rating<'b>) -> View<'b> {
-        let Rating { value, hovered, max, disabled, color, label, id, style } = r;
-        crate::rx::view(move |cx| {
-            let value = cx.place(value);
-            let get = move |cx: &Ctx<'b>| cx[value].clone();
-            let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
-            use crate::keymap::KitAction;
-            use crate::looks::RatingPart;
-            let max_now = max;
-            let value = cx.derive(move |cx| get(cx).min(max_now));
-            let disabled = cx.disabled_flag(disabled);
-            // The star the pointer is over (1-based; 0: none): a preview.
-            let hovered = cx.bound_or(hovered, 0);
-            let put: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(move |cx: &mut Ui<'b>, v: usize| if !disabled.holds(cx) { set(cx, v.min(max)) });
-            let look = |part| kit::<crate::looks::Rating>(&part);
-            let lit = color.unwrap_or_else(|| crate::theme::colors().yellow.into());
-            let root_look = look(RatingPart::Root);
-            let when_disabled: &'b StyleRefinement = cx.alloc(root_look.disabled.clone());
-            let mut root = crate::rx::row().role(Role::Slider).focusable().look(&root_look)
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                .tab_stop(move |cx| !disabled.holds(cx))
-                .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
-                .aria_value(move |cx| Some([cx[value] as f32, 0.0, max as f32]))
-                .aria_value_text(move |cx| crate::strings::KitMessage::RatingOf(cx[value], max))
-                .on(crate::rx::Hover, move |cx, &on| if !on && cx[hovered] != 0 { cx[hovered] = 0 })
-                .on(crate::rx::KeyDown, move |cx, event| {
-                    let now = cx[value];
-                    let next = match event.kit_action() {
-                        Some(KitAction::Left | KitAction::Down) => now.saturating_sub(1),
-                        Some(KitAction::Right | KitAction::Up) => (now + 1).min(max),
-                        Some(KitAction::First) => 0,
-                        Some(KitAction::Last) => max,
-                        _ => return,
-                    };
-                    put(cx, next);
-                    event.stop_propagation();
-                });
-            if let Some(label) = label { root = root.aria_label(label.clone()); }
-            for star in 1..=max {
-                let on = move |cx: &Ctx<'b>| cx[value] >= star || cx[hovered] >= star;
-                let chosen = move |cx: &Ctx<'b>| cx[value] >= star;
-                let icon = |filled: bool| {
-                    let icon = crate::rx::icon(crate::components::IconName::Star).look(&look(RatingPart::Star));
-                    let icon = if filled { icon.filled() } else { icon };
-                    icon.style_with(move |cx, s| { let s = if on(cx) { s.text_color(lit) } else { s }; if chosen(cx) == filled { s } else { s.hidden() } })
+impl<'b> crate::rx::Component<'b> for Rating<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Rating { value, hovered, max, disabled, color, label, id, style } = self;
+        let value = cx.place(value);
+        let get = move |cx: &Ctx<'b>| cx[value].clone();
+        let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
+        use crate::keymap::KitAction;
+        use crate::looks::RatingPart;
+        let max_now = max;
+        let value = cx.derive(move |cx| get(cx).min(max_now));
+        let disabled = cx.disabled_flag(disabled);
+        // The star the pointer is over (1-based; 0: none): a preview.
+        let hovered = cx.bound_or(hovered, 0);
+        let put: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(move |cx: &mut Ui<'b>, v: usize| if !disabled.holds(cx) { set(cx, v.min(max)) });
+        let look = |part| kit::<crate::looks::Rating>(&part);
+        let lit = color.unwrap_or_else(|| crate::theme::colors().yellow.into());
+        let root_look = look(RatingPart::Root);
+        let when_disabled: &'b StyleRefinement = cx.alloc(root_look.disabled.clone());
+        let mut root = crate::rx::row().role(Role::Slider).focusable().look(&root_look)
+            .state(State::Disabled, move |cx| disabled.holds(cx))
+            .tab_stop(move |cx| !disabled.holds(cx))
+            .style_with(move |cx, s| if disabled.holds(cx) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
+            .aria_value(move |cx| Some([cx[value] as f32, 0.0, max as f32]))
+            .aria_value_text(move |cx| crate::strings::KitMessage::RatingOf(cx[value], max))
+            .on(crate::rx::Hover, move |cx, &on| if !on && cx[hovered] != 0 { cx[hovered] = 0 })
+            .on(crate::rx::KeyDown, move |cx, event| {
+                let now = cx[value];
+                let next = match event.kit_action() {
+                    Some(KitAction::Left | KitAction::Down) => now.saturating_sub(1),
+                    Some(KitAction::Right | KitAction::Up) => (now + 1).min(max),
+                    Some(KitAction::First) => 0,
+                    Some(KitAction::Last) => max,
+                    _ => return,
                 };
-                root = root.child(div().look(&look(RatingPart::Cell))
-                    .allows_touch_pan()
-                    .on(crate::rx::MouseMove, move |cx, _| if !disabled.holds(cx) && cx[hovered] != star { cx[hovered] = star })
-                    .on(crate::rx::Click, move |cx, _| { let now = cx[value]; put(cx, if now == star { star - 1 } else { star }) })
-                    .child(icon(true))
-                    .child(icon(false)));
-            }
-            root.take_app_style(&style);
-            root.id = id;
-            root
-        })
+                put(cx, next);
+                event.stop_propagation();
+            });
+        if let Some(label) = label { root = root.aria_label(label.clone()); }
+        for star in 1..=max {
+            let on = move |cx: &Ctx<'b>| cx[value] >= star || cx[hovered] >= star;
+            let chosen = move |cx: &Ctx<'b>| cx[value] >= star;
+            let icon = |filled: bool| {
+                let icon = crate::rx::icon(crate::components::IconName::Star).look(&look(RatingPart::Star));
+                let icon = if filled { icon.filled() } else { icon };
+                icon.style_with(move |cx, s| { let s = if on(cx) { s.text_color(lit) } else { s }; if chosen(cx) == filled { s } else { s.hidden() } })
+            };
+            root = root.child(div().look(&look(RatingPart::Cell))
+                .allows_touch_pan()
+                .on(crate::rx::MouseMove, move |cx, _| if !disabled.holds(cx) && cx[hovered] != star { cx[hovered] = star })
+                .on(crate::rx::Click, move |cx, _| { let now = cx[value]; put(cx, if now == star { star - 1 } else { star }) })
+                .child(icon(true))
+                .child(icon(false)));
+        }
+        root.take_app_style(&style);
+        root.id = id;
+        root
     }
 }
 
@@ -180,156 +178,154 @@ impl<'b> Stepper<'b> {
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
-impl<'b> From<Stepper<'b>> for View<'b> {
-    fn from(s: Stepper<'b>) -> View<'b> {
-        let Stepper { steps, value, vertical, completed, limit_navigation, navigation_buttons, panels, step_labels, label, disabled, id, style } = s;
-        crate::rx::view(move |cx| {
-            use crate::looks::{StepPhase, StepperOptions, StepperPart};
-            use crate::strings::KitMessage;
-            let value = cx.place(value);
-            let get = move |cx: &Ctx<'b>| cx[value];
-            let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
+impl<'b> crate::rx::Component<'b> for Stepper<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Stepper { steps, value, vertical, completed, limit_navigation, navigation_buttons, panels, step_labels, label, disabled, id, style } = self;
+        use crate::looks::{StepPhase, StepperOptions, StepperPart};
+        use crate::strings::KitMessage;
+        let value = cx.place(value);
+        let get = move |cx: &Ctx<'b>| cx[value];
+        let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
 
-            let wizard = panels.is_some();
-            let limit_navigation = limit_navigation.unwrap_or(wizard);
-            let current = cx.derive(get);
-            let disabled = cx.disabled_flag(disabled);
-            let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
-            let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
-            let count = steps.len();
-            let usable: &'b [bool] = cx.alloc(steps.iter().map(|s| !s.disabled).collect::<Vec<_>>());
-            let completed = cx.derive(move |cx| match &completed {
-                Some(f) => f(cx),
-                None if limit_navigation || !wizard => (0..cx[current].min(count)).collect(),
-                None => Vec::new(),
-            });
-            let frontier = cx.derive(move |cx| {
-                let after = cx[completed].iter().copied().filter(|&i| i < count).max().map_or(0, |i| i + 1);
-                (after..count).find(|&i| usable[i]).unwrap_or(count.saturating_sub(1))
-            });
-            let available = move |cx: &Ctx<'b>, at: usize| usable.get(at).copied().unwrap_or(false) && (!limit_navigation || at <= cx[frontier] || at == cx[current]);
-            let next_from = move |cx: &Ctx<'b>, at: usize, forward: bool| {
-                if forward { (at.saturating_add(1)..count).find(|&i| available(cx, i)) } else { (0..at.min(count)).rev().find(|&i| available(cx, i)) }
-            };
-            let next = move |cx: &Ctx<'b>, forward: bool| next_from(cx, cx[current], forward);
-            let refs: Vec<_> = (0..count).map(|_| cx.node_ref()).collect();
-            let refs: &'b [_] = cx.alloc(refs);
-            let tab_stop = cx.derive(move |cx| {
-                let current = cx[current];
-                if available(cx, current) { Some(current) } else { (0..count).find(|&at| available(cx, at)) }
-            });
-            let mut panel_views = Vec::new();
-            let mut panel_refs = alloc::vec![None; count];
-            if let Some(panels) = panels {
-                let panels = cx.alloc(panels);
-                for (at, panel_ref) in panel_refs.iter_mut().enumerate() {
-                    let target = cx.node_ref();
-                    *panel_ref = Some(target);
-                    panel_views.push(crate::rx::show(move |cx| cx[current] == at).then_element(move |crate::rx::Row { cx, .. }| {
-                        let content = panels(cx, at);
-                        div().role(Role::TabPanel).node_ref(target.within()).named_by_controller().child(content)
-                    }));
-                }
+        let wizard = panels.is_some();
+        let limit_navigation = limit_navigation.unwrap_or(wizard);
+        let current = cx.derive(get);
+        let disabled = cx.disabled_flag(disabled);
+        let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
+        let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
+        let count = steps.len();
+        let usable: &'b [bool] = cx.alloc(steps.iter().map(|s| !s.disabled).collect::<Vec<_>>());
+        let completed = cx.derive(move |cx| match &completed {
+            Some(f) => f(cx),
+            None if limit_navigation || !wizard => (0..cx[current].min(count)).collect(),
+            None => Vec::new(),
+        });
+        let frontier = cx.derive(move |cx| {
+            let after = cx[completed].iter().copied().filter(|&i| i < count).max().map_or(0, |i| i + 1);
+            (after..count).find(|&i| usable[i]).unwrap_or(count.saturating_sub(1))
+        });
+        let available = move |cx: &Ctx<'b>, at: usize| usable.get(at).copied().unwrap_or(false) && (!limit_navigation || at <= cx[frontier] || at == cx[current]);
+        let next_from = move |cx: &Ctx<'b>, at: usize, forward: bool| {
+            if forward { (at.saturating_add(1)..count).find(|&i| available(cx, i)) } else { (0..at.min(count)).rev().find(|&i| available(cx, i)) }
+        };
+        let next = move |cx: &Ctx<'b>, forward: bool| next_from(cx, cx[current], forward);
+        let refs: Vec<_> = (0..count).map(|_| cx.node_ref()).collect();
+        let refs: &'b [_] = cx.alloc(refs);
+        let tab_stop = cx.derive(move |cx| {
+            let current = cx[current];
+            if available(cx, current) { Some(current) } else { (0..count).find(|&at| available(cx, at)) }
+        });
+        let mut panel_views = Vec::new();
+        let mut panel_refs = alloc::vec![None; count];
+        if let Some(panels) = panels {
+            let panels = cx.alloc(panels);
+            for (at, panel_ref) in panel_refs.iter_mut().enumerate() {
+                let target = cx.node_ref();
+                *panel_ref = Some(target);
+                panel_views.push(crate::rx::show(move |cx| cx[current] == at).then_element(move |crate::rx::Row { cx, .. }| {
+                    let content = panels(cx, at);
+                    div().role(Role::TabPanel).node_ref(target.within()).named_by_controller().child(content)
+                }));
             }
-            // The toolbar's look down; across, one line that never wraps (a
-            // line between steps would dangle at a line's end), the lines
-            // level with the markers' middles.
-            let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
-            let row = row.role(if wizard { Role::TabList } else { Role::Toolbar }).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
-            let mut bar = super::bars::roving_with_wrap(cx, row, vertical, disabled, !wizard && !limit_navigation);
-            for (at, step) in steps.into_iter().enumerate() {
-                let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at == now { StepPhase::Current } else if cx[completed].contains(&at) { StepPhase::Done } else { StepPhase::Next } };
-                let off = step.disabled;
-                // Its look by phase: the phase's look over the one for steps to come.
-                let marker = div().look(&look(StepperPart::Marker, StepPhase::Next))
-                    .style_with(move |cx, s| match phase(cx) { StepPhase::Next => s, now => { let mut s = s; s.refine(&look(StepperPart::Marker, now).base); s } })
-                    .child(match step.icon {
-                        Some(icon) => crate::rx::icon(icon).size(crate::style::Axes::BOTH, crate::style::px(14.0)).into_view(),
-                        None => crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(14.0)).into()).into_view(),
+        }
+        // The toolbar's look down; across, one line that never wraps (a
+        // line between steps would dangle at a line's end), the lines
+        // level with the markers' middles.
+        let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
+        let row = row.role(if wizard { Role::TabList } else { Role::Toolbar }).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
+        let mut bar = super::bars::roving_with_wrap(cx, row, vertical, disabled, !wizard && !limit_navigation);
+        for (at, step) in steps.into_iter().enumerate() {
+            let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at == now { StepPhase::Current } else if cx[completed].contains(&at) { StepPhase::Done } else { StepPhase::Next } };
+            let off = step.disabled;
+            // Its look by phase: the phase's look over the one for steps to come.
+            let marker = div().look(&look(StepperPart::Marker, StepPhase::Next))
+                .style_with(move |cx, s| match phase(cx) { StepPhase::Next => s, now => { let mut s = s; s.refine(&look(StepperPart::Marker, now).base); s } })
+                .child(match step.icon {
+                    Some(icon) => crate::rx::icon(icon).size(crate::style::Axes::BOTH, crate::style::px(14.0)).into_view(),
+                    None => crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(14.0)).into()).into_view(),
+                })
+                .child(if step.icon.is_none() {
+                    crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()).into_view()
+                } else { View::empty() });
+            let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(step.title.element()));
+            if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(d.element())); }
+            let mut button = crate::rx::row().role(if wizard { Role::Tab } else { Role::Button }).focusable().look(&look(StepperPart::Step, StepPhase::Next))
+                .node_ref(refs[at]).aria_label(step.title.clone())
+                .aria_current(crate::a11y::CurrentKind::Step, move |cx| cx[current] == at)
+                .state(State::Selected, move |cx| phase(cx) == StepPhase::Current)
+                .child(marker).child(text);
+            let labelled_by = step_labels.iter().find(|(index, _)| *index == at).map(|(_, source)| *source);
+            if wizard {
+                button = button.tab_stop(move |cx| !disabled.holds(cx) && cx[tab_stop] == Some(at));
+                let title = step.title.clone();
+                button = button.aria_label_with(move |cx| {
+                    let prefix = match phase(cx) {
+                        StepPhase::Current => None,
+                        StepPhase::Done => Some(KitMessage::StepCompleted.into()),
+                        StepPhase::Next => Some(KitMessage::StepIncomplete.into()),
+                    };
+                    let has_source = labelled_by.and_then(|source| cx[source]).is_some();
+                    crate::rx::text_input::joined(prefix.as_ref(), (!has_source).then_some(&title))
+                });
+                if let Some(target) = panel_refs[at] { button = button.aria_controls(target); }
+            }
+            if let Some(source) = labelled_by {
+                button = if wizard { button.aria_labelled_by_ref_with_own(source) } else { button.aria_labelled_by_ref(source) };
+            }
+            let when_disabled: &'b StyleRefinement = cx.alloc(look(StepperPart::Step, StepPhase::Next).disabled);
+            if off {
+                button = button.state(State::Disabled, |_| true).style_with(move |_, s| { let mut s = s.opacity(0.5); s.refine(when_disabled); s });
+            } else {
+                button = button.cursor_pointer()
+                    .state(State::Disabled, move |cx| disabled.holds(cx) || !available(cx, at))
+                    .style_with(move |cx, s| if disabled.holds(cx) || !available(cx, at) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
+                    .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && available(cx, at) { set(cx, at) });
+            }
+            // A line to the next step, done once this one is: below the
+            // step when down; across, between the steps, the lines
+            // sharing the room the steps leave equally.
+            let line = (at + 1 < count).then(|| div().look(&look(StepperPart::Line, StepPhase::Next)).style_with(move |cx, s| { let mut s = s; if cx[completed].contains(&at) { s.refine(&look(StepperPart::Line, StepPhase::Done).base); } s }));
+            if vertical {
+                let mut item = div().look(&look(StepperPart::Item, StepPhase::Next)).child(button);
+                if let Some(line) = line { item = item.child(line); }
+                bar = bar.child(item);
+            } else {
+                bar = bar.child(button);
+                if let Some(line) = line { bar = bar.child(line.flex_1()); }
+            }
+        }
+        // Where even whole words do not fit, it scrolls sideways
+        // rather than spill over its neighbors.
+        let mut root = div();
+        root = if vertical { root.child(bar) } else { root.scroll_x().child(bar) };
+        for panel in panel_views { root = root.child(panel); }
+        if navigation_buttons {
+            let mut nav = |forward| {
+                let control = cx.node_ref();
+                Button::new(if forward { KitMessage::Next } else { KitMessage::Previous }).node_ref(control)
+                    .disabled(move |cx| disabled.holds(cx) || next(cx, forward).is_none())
+                    .on_click(move |cx| {
+                        if disabled.holds(cx) { return; }
+                        let Some(at) = next(cx, forward) else { return };
+                        let focused = cx[control].filter(|el| el.is_focused());
+                        set(cx, at);
+                        if let Some(focused) = focused {
+                            cx.on_settled(move |cx| {
+                                if cx[current] == at && next(cx, forward).is_none()
+                                    && crate::graph::with(|graph| graph.focus.focused.is_none_or(|el| el == focused.0)).unwrap_or(false)
+                                    && let Some(el) = cx[refs[at]]
+                                {
+                                    el.focus();
+                                }
+                            });
+                        }
                     })
-                    .child(if step.icon.is_none() {
-                        crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()).into_view()
-                    } else { View::empty() });
-                let mut text = div().look(&look(StepperPart::Text, StepPhase::Next)).child(div().look(&look(StepperPart::Title, StepPhase::Next)).child(step.title.element()));
-                if let Some(d) = &step.description { text = text.child(div().look(&look(StepperPart::Description, StepPhase::Next)).child(d.element())); }
-                let mut button = crate::rx::row().role(if wizard { Role::Tab } else { Role::Button }).focusable().look(&look(StepperPart::Step, StepPhase::Next))
-                    .node_ref(refs[at]).aria_label(step.title.clone())
-                    .aria_current(crate::a11y::CurrentKind::Step, move |cx| cx[current] == at)
-                    .state(State::Selected, move |cx| phase(cx) == StepPhase::Current)
-                    .child(marker).child(text);
-                let labelled_by = step_labels.iter().find(|(index, _)| *index == at).map(|(_, source)| *source);
-                if wizard {
-                    button = button.tab_stop(move |cx| !disabled.holds(cx) && cx[tab_stop] == Some(at));
-                    let title = step.title.clone();
-                    button = button.aria_label_with(move |cx| {
-                        let prefix = match phase(cx) {
-                            StepPhase::Current => None,
-                            StepPhase::Done => Some(KitMessage::StepCompleted.into()),
-                            StepPhase::Next => Some(KitMessage::StepIncomplete.into()),
-                        };
-                        let has_source = labelled_by.and_then(|source| cx[source]).is_some();
-                        crate::rx::text_input::joined(prefix.as_ref(), (!has_source).then_some(&title))
-                    });
-                    if let Some(target) = panel_refs[at] { button = button.aria_controls(target); }
-                }
-                if let Some(source) = labelled_by {
-                    button = if wizard { button.aria_labelled_by_ref_with_own(source) } else { button.aria_labelled_by_ref(source) };
-                }
-                let when_disabled: &'b StyleRefinement = cx.alloc(look(StepperPart::Step, StepPhase::Next).disabled);
-                if off {
-                    button = button.state(State::Disabled, |_| true).style_with(move |_, s| { let mut s = s.opacity(0.5); s.refine(when_disabled); s });
-                } else {
-                    button = button.cursor_pointer()
-                        .state(State::Disabled, move |cx| disabled.holds(cx) || !available(cx, at))
-                        .style_with(move |cx, s| if disabled.holds(cx) || !available(cx, at) { let mut s = s.opacity(0.5); s.refine(when_disabled); s } else { s })
-                        .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && available(cx, at) { set(cx, at) });
-                }
-                // A line to the next step, done once this one is: below the
-                // step when down; across, between the steps, the lines
-                // sharing the room the steps leave equally.
-                let line = (at + 1 < count).then(|| div().look(&look(StepperPart::Line, StepPhase::Next)).style_with(move |cx, s| { let mut s = s; if cx[completed].contains(&at) { s.refine(&look(StepperPart::Line, StepPhase::Done).base); } s }));
-                if vertical {
-                    let mut item = div().look(&look(StepperPart::Item, StepPhase::Next)).child(button);
-                    if let Some(line) = line { item = item.child(line); }
-                    bar = bar.child(item);
-                } else {
-                    bar = bar.child(button);
-                    if let Some(line) = line { bar = bar.child(line.flex_1()); }
-                }
-            }
-            // Where even whole words do not fit, it scrolls sideways
-            // rather than spill over its neighbors.
-            let mut root = div();
-            root = if vertical { root.child(bar) } else { root.scroll_x().child(bar) };
-            for panel in panel_views { root = root.child(panel); }
-            if navigation_buttons {
-                let mut nav = |forward| {
-                    let control = cx.node_ref();
-                    Button::new(if forward { KitMessage::Next } else { KitMessage::Previous }).node_ref(control)
-                        .disabled(move |cx| disabled.holds(cx) || next(cx, forward).is_none())
-                        .on_click(move |cx| {
-                            if disabled.holds(cx) { return; }
-                            let Some(at) = next(cx, forward) else { return };
-                            let focused = cx[control].filter(|el| el.is_focused());
-                            set(cx, at);
-                            if let Some(focused) = focused {
-                                cx.on_settled(move |cx| {
-                                    if cx[current] == at && next(cx, forward).is_none()
-                                        && crate::graph::with(|graph| graph.focus.focused.is_none_or(|el| el == focused.0)).unwrap_or(false)
-                                        && let Some(el) = cx[refs[at]]
-                                    {
-                                        el.focus();
-                                    }
-                                });
-                            }
-                        })
-                };
-                root = root.child(crate::rx::row().justify_between().child(nav(false)).child(nav(true)));
-            }
-            root.take_app_style(&style);
-            root.id = id;
-            root
-        })
+            };
+            root = root.child(crate::rx::row().justify_between().child(nav(false)).child(nav(true)));
+        }
+        root.take_app_style(&style);
+        root.id = id;
+        root
     }
 }
 
@@ -357,46 +353,44 @@ impl<'b> ProgressList<'b> {
     pub fn label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.label = Some(label.into()); self }
 }
 impl Styled for ProgressList<'_> { fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style } }
-impl<'b> From<ProgressList<'b>> for View<'b> {
-    fn from(list: ProgressList<'b>) -> Self {
-        crate::rx::view(move |cx| {
-            let ProgressList { current, steps, mut contents, label, style } = list;
-            use crate::looks::{StepPhase, StepperOptions, StepperPart};
-            use crate::strings::KitMessage;
-            let current = cx.derive(current);
-            let count = steps.len();
-            let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical: true });
-            let mut root = div().gap_3().role(Role::List).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
-            for (at, step) in steps.into_iter().enumerate() {
-                let phase = move |cx: &Ctx<'b>| match cx[current].filter(|&i| i < count) {
-                    Some(i) if i == at => StepPhase::Current,
-                    Some(i) if i > at => StepPhase::Done,
-                    _ => StepPhase::Next,
-                };
-                let phase_name = move |cx: &Ctx<'b>| match phase(cx) {
-                    StepPhase::Done => KitMessage::StepCompleted,
-                    StepPhase::Current => KitMessage::StepCurrent,
-                    StepPhase::Next => KitMessage::StepIncomplete,
-                };
-                let marker = if let Some(content) = contents.remove(&at) {
-                    content.marker(Some(Box::new(phase_name)))
-                } else {
-                    div().look(&look(StepperPart::Marker, StepPhase::Next)).role(Role::Image)
-                        .aria_label_with(phase_name)
-                        .style_with(move |cx, mut s| { s.refine(&look(StepperPart::Marker, phase(cx)).base); s })
-                        .child(crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).into()))
-                        .child(crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()))
-                };
-                let mut words = div().gap_1().child(step.title.element());
-                if let Some(d) = step.description { words = words.child(d.element()); }
-                root = root.child(crate::rx::row().items_center().gap_2().role(Role::ListItem).aria_label(step.title)
-                    .aria_current(crate::a11y::CurrentKind::Step, move |cx| phase(cx) == StepPhase::Current)
-                    .aria_set_position(at + 1, count)
-                    .child(marker).child(words));
-            }
-            root.take_app_style(&style);
-            root
-        })
+impl<'b> crate::rx::Component<'b> for ProgressList<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ProgressList { current, steps, mut contents, label, style } = self;
+        use crate::looks::{StepPhase, StepperOptions, StepperPart};
+        use crate::strings::KitMessage;
+        let current = cx.derive(current);
+        let count = steps.len();
+        let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical: true });
+        let mut root = div().gap_3().role(Role::List).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
+        for (at, step) in steps.into_iter().enumerate() {
+            let phase = move |cx: &Ctx<'b>| match cx[current].filter(|&i| i < count) {
+                Some(i) if i == at => StepPhase::Current,
+                Some(i) if i > at => StepPhase::Done,
+                _ => StepPhase::Next,
+            };
+            let phase_name = move |cx: &Ctx<'b>| match phase(cx) {
+                StepPhase::Done => KitMessage::StepCompleted,
+                StepPhase::Current => KitMessage::StepCurrent,
+                StepPhase::Next => KitMessage::StepIncomplete,
+            };
+            let marker = if let Some(content) = contents.remove(&at) {
+                content.marker(Some(Box::new(phase_name)))
+            } else {
+                div().look(&look(StepperPart::Marker, StepPhase::Next)).role(Role::Image)
+                    .aria_label_with(phase_name)
+                    .style_with(move |cx, mut s| { s.refine(&look(StepperPart::Marker, phase(cx)).base); s })
+                    .child(crate::rx::show(move |cx| phase(cx) == StepPhase::Done).then(|_| crate::rx::icon(crate::components::IconName::Check).into()))
+                    .child(crate::rx::show(move |cx| phase(cx) != StepPhase::Done).then(move |_| crate::rx::label(crate::rx::Text::data(alloc::format!("{}", at + 1))).into()))
+            };
+            let mut words = div().gap_1().child(step.title.element());
+            if let Some(d) = step.description { words = words.child(d.element()); }
+            root = root.child(crate::rx::row().items_center().gap_2().role(Role::ListItem).aria_label(step.title)
+                .aria_current(crate::a11y::CurrentKind::Step, move |cx| phase(cx) == StepPhase::Current)
+                .aria_set_position(at + 1, count)
+                .child(marker).child(words));
+        }
+        root.take_app_style(&style);
+        root
     }
 }
 
@@ -495,54 +489,52 @@ pub(crate) fn otp_digits(text: &str, length: usize) -> String {
     text.chars().filter_map(super::forms::digit).take(length).collect()
 }
 
-impl<'b> From<OtpInput<'b>> for View<'b> {
-    fn from(o: OtpInput<'b>) -> View<'b> {
-        let OtpInput { value, length, masked, complete, label: name, id, style } = o;
-        crate::rx::view(move |cx| {
-            use crate::looks::OtpPart;
-            let look = |part| kit::<crate::looks::Otp>(&part);
-            let value = cx.place(value);
-            // What the field holds: cleaned into `value` as it changes, and
-            // following `value` when the app sets it.
-            let start = cx[value].clone();
-            let draft = cx.input(otp_digits(&start, length));
-            let field = cx.input(None::<crate::view::ElementRef>);
-            let focused = cx.input(false);
-            cx.effect(move |cx| cx[draft].clone(), move |cx, typed| {
-                let clean = otp_digits(&typed, length);
-                if clean != typed { cx[draft] = clean.clone(); }
-                if cx[value] != clean {
-                    let done = clean.chars().count() == length;
-                    cx[value] = clean.clone();
-                    if done && let Some(f) = &complete { f(cx, &clean); }
-                }
-            });
-            cx.effect(move |cx| cx[value].clone(), move |cx, v| {
-                let clean = otp_digits(&v, length);
-                if cx[draft] != clean { cx[draft] = clean; }
-            });
-            let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field).input_kind(crate::editing::InputKind::Numeric);
-            input = input.label(name.clone().unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::OneTimeCode)));
-            let mut cells = crate::rx::row().look(&look(OtpPart::Root))
-                .on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on)
-                .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if let Some(el) = cx[field] { el.focus() });
-            // A look's selected style, on the box the next digit goes in.
-            let when_active: &'b StyleRefinement = cx.alloc(look(OtpPart::Cell).selected);
-            for at in 0..length {
-                // The box the next digit goes in (the last, once full).
-                let active = move |cx: &Ctx<'b>| cx[focused] && cx[draft].chars().count().min(length - 1) == at;
-                cells = cells.child(crate::rx::row().look(&look(OtpPart::Cell))
-                    .style_with(move |cx, s| if active(cx) { let mut s = s; s.refine(&when_active); s } else { s })
-                    .child(crate::rx::text(move |cx| crate::rx::Text::data(match cx[draft].chars().nth(at) { Some(_) if masked => String::from("•"), Some(c) => c.to_string(), None => String::new() }))));
+impl<'b> crate::rx::Component<'b> for OtpInput<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let OtpInput { value, length, masked, complete, label: name, id, style } = self;
+        use crate::looks::OtpPart;
+        let look = |part| kit::<crate::looks::Otp>(&part);
+        let value = cx.place(value);
+        // What the field holds: cleaned into `value` as it changes, and
+        // following `value` when the app sets it.
+        let start = cx[value].clone();
+        let draft = cx.input(otp_digits(&start, length));
+        let field = cx.input(None::<crate::view::ElementRef>);
+        let focused = cx.input(false);
+        cx.effect(move |cx| cx[draft].clone(), move |cx, typed| {
+            let clean = otp_digits(&typed, length);
+            if clean != typed { cx[draft] = clean.clone(); }
+            if cx[value] != clean {
+                let done = clean.chars().count() == length;
+                cx[value] = clean.clone();
+                if done && let Some(f) = &complete { f(cx, &clean); }
             }
-            // The field itself, invisible over the boxes: it takes the keys,
-            // the input method and the clipboard, and is what assistive
-            // technology reads.
-            let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(input).place(crate::rx::At::overlay(|at| at.inset_0())));
-            root.take_app_style(&style);
-            root.id = id;
-            root
-        })
+        });
+        cx.effect(move |cx| cx[value].clone(), move |cx, v| {
+            let clean = otp_digits(&v, length);
+            if cx[draft] != clean { cx[draft] = clean; }
+        });
+        let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field).input_kind(crate::editing::InputKind::Numeric);
+        input = input.label(name.clone().unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::OneTimeCode)));
+        let mut cells = crate::rx::row().look(&look(OtpPart::Root))
+            .on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on)
+            .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if let Some(el) = cx[field] { el.focus() });
+        // A look's selected style, on the box the next digit goes in.
+        let when_active: &'b StyleRefinement = cx.alloc(look(OtpPart::Cell).selected);
+        for at in 0..length {
+            // The box the next digit goes in (the last, once full).
+            let active = move |cx: &Ctx<'b>| cx[focused] && cx[draft].chars().count().min(length - 1) == at;
+            cells = cells.child(crate::rx::row().look(&look(OtpPart::Cell))
+                .style_with(move |cx, s| if active(cx) { let mut s = s; s.refine(&when_active); s } else { s })
+                .child(crate::rx::text(move |cx| crate::rx::Text::data(match cx[draft].chars().nth(at) { Some(_) if masked => String::from("•"), Some(c) => c.to_string(), None => String::new() }))));
+        }
+        // The field itself, invisible over the boxes: it takes the keys,
+        // the input method and the clipboard, and is what assistive
+        // technology reads.
+        let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(input).place(crate::rx::At::overlay(|at| at.inset_0())));
+        root.take_app_style(&style);
+        root.id = id;
+        root
     }
 }
 

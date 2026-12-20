@@ -116,6 +116,33 @@ several methods and callbacks.
 pure custom conversion, or `Component<'b>` if building needs the context.
 Tuples, arrays, vectors and options of view values convert directly.
 
+### Building controls in the kit
+
+Stateful controls such as `Table`, `Editable`, `Checkbox` and `TextInput`
+implement `Component`. Use the same `.child(control)` syntax for them as
+for your own components. The blanket `From<C> for View` handles conversion,
+so a generic helper that needs a mountable control can take
+`impl Component<'b> + 'b`. A helper that accepts arbitrary children,
+including text and layout elements, should take `impl IntoView<'b>`.
+
+Keep a control's model bindings on the builder. Resolve them and read
+inherited settings in `Component::view`, where the mounting context is
+available. Return the root element directly when possible. A second
+`rx::view` around the body would add another deferred call. Introduce
+a provider when descendants need a different environment, as fieldsets
+do for disabled and read-only controls. Pure conversions such as
+`Separator` can continue to implement `From` alone.
+
+The grid illustrates scope ownership. The caller owns the keyed rows,
+selection and sort handles. A mounted grid owns its navigation state,
+and opening a cell creates a temporary editor with its own draft.
+See `tests/kit_components.rs` for remount and inheritance tests.
+Run `CRAFT_THREADS=1 cargo run --release --example bench_component_mount -- 51`
+from `ui/` to measure grid and form construction. The CSV gives warm
+mount time, cumulative time through first paint and requested allocations
+for the complete operation. Each timed iteration has a separate counting
+iteration.
+
 ## A parent can use the same state in a shorter scope
 
 `Input`, `Derived`, `Keyed`, `Projection`, `Family`, `Writable`,

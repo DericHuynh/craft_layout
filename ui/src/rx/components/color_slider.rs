@@ -1,4 +1,4 @@
-use super::{Binding, Changes, ColorChannel, Control, Disable, IntoBinding, Labeled, Prop, Slider, View};
+use super::{Binding, Changes, ColorChannel, Control, Disable, IntoBinding, Labeled, Prop, Slider};
 use crate::a11y::Orientation;
 use crate::rx::Text;
 use crate::style::{Hsla, StyleRefinement, Styled};
@@ -49,23 +49,21 @@ impl Control for ColorSlider<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.id }
 }
 
-impl<'b> From<ColorSlider<'b>> for View<'b> {
-    fn from(slider: ColorSlider<'b>) -> View<'b> {
-        let ColorSlider { value, channel, orientation, label, disabled, id, style } = slider;
-        crate::rx::view(move |cx| {
-            let value = cx.place(value);
-            let channel_value = Binding::split(move |cx| channel.get(cx[value]), move |cx, next| {
-                let previous = cx[value];
-                let current = channel.set(previous, next);
-                if previous != current { cx[value] = current; }
-            });
-            let mut slider = Slider::new(channel_value).range(0.0, channel.max())
-                .orientation(orientation).color_track(value, channel)
-                .visible_label(label.unwrap_or_else(|| channel.name().into()));
-            *slider.disabled_slot() = disabled;
-            *slider.id_slot() = id;
-            *slider.style_mut() = style;
-            slider
-        })
+impl<'b> crate::rx::Component<'b> for ColorSlider<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ColorSlider { value, channel, orientation, label, disabled, id, style } = self;
+        let value = cx.place(value);
+        let channel_value = Binding::split(move |cx| channel.get(cx[value]), move |cx, next| {
+            let previous = cx[value];
+            let current = channel.set(previous, next);
+            if previous != current { cx[value] = current; }
+        });
+        let mut slider = Slider::new(channel_value).range(0.0, channel.max())
+            .orientation(orientation).color_track(value, channel)
+            .visible_label(label.unwrap_or_else(|| channel.name().into()));
+        *slider.disabled_slot() = disabled;
+        *slider.id_slot() = id;
+        *slider.style_mut() = style;
+        slider
     }
 }

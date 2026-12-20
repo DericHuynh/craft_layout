@@ -106,36 +106,34 @@ impl<'b> TokenField<'b> {
     pub fn with_input(mut self, f: impl FnOnce(TextInput<'b>) -> TextInput<'b> + 'b) -> Self { self.input = Box::new(f); self }
 }
 
-impl<'b> From<TokenField<'b>> for View<'b> {
-    fn from(f: TokenField<'b>) -> View<'b> {
-        let TokenField { value, input, tokenize, options } = f;
-        crate::rx::view(move |cx: &mut Ui<'b>| {
-            let value = cx.place(value);
-            let (start, marked) = flatten(&cx[value]);
-            let text = cx.input(start);
-            let tokens = cx.input(marked);
-            // The field's edits make the value; the app's writes the field.
-            cx.effect(move |cx| segments(&cx[text], &cx[tokens]), move |cx, now| if cx[value] != now { cx[value] = now; });
-            cx.effect(move |cx| cx[value].clone(), move |cx, now| if segments(&cx[text], &cx[tokens]) != now {
-                let (t, m) = flatten(&now);
-                cx[tokens] = m;
-                cx[text] = t;
+impl<'b> crate::rx::Component<'b> for TokenField<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let TokenField { value, input, tokenize, options } = self;
+        let value = cx.place(value);
+        let (start, marked) = flatten(&cx[value]);
+        let text = cx.input(start);
+        let tokens = cx.input(marked);
+        // The field's edits make the value; the app's writes the field.
+        cx.effect(move |cx| segments(&cx[text], &cx[tokens]), move |cx, now| if cx[value] != now { cx[value] = now; });
+        cx.effect(move |cx| cx[value].clone(), move |cx, now| if segments(&cx[text], &cx[tokens]) != now {
+            let (t, m) = flatten(&now);
+            cx[tokens] = m;
+            cx[text] = t;
+        });
+        // Tokens in the accent color, a little heavier.
+        let shown = move |cx: &Ctx<'b>, shown: &str| -> Text {
+            if shown.len() != cx[text].len() { return Text::data(String::from(shown)); }
+            let accent = crate::theme::colors().primary;
+            let spans = segments(shown, &cx[tokens]).into_iter().map(|s| match s {
+                Segment::Text(t) => crate::rx::span(Text::data(t)),
+                Segment::Token(t) => crate::rx::span(Text::data(t)).font_semibold().text_color(accent),
             });
-            // Tokens in the accent color, a little heavier.
-            let shown = move |cx: &Ctx<'b>, shown: &str| -> Text {
-                if shown.len() != cx[text].len() { return Text::data(String::from(shown)); }
-                let accent = crate::theme::colors().primary;
-                let spans = segments(shown, &cx[tokens]).into_iter().map(|s| match s {
-                    Segment::Text(t) => crate::rx::span(Text::data(t)),
-                    Segment::Token(t) => crate::rx::span(Text::data(t)).font_semibold().text_color(accent),
-                });
-                Text::spans(spans)
-            };
-            let mut field = TextInput { build: TextInput::new(text).build, options };
-            field = field.atoms(tokens).highlight_with(shown);
-            if let Some(f) = tokenize { field = field.tokenize(f); }
-            input(field)
-        })
+            Text::spans(spans)
+        };
+        let mut field = TextInput { build: TextInput::new(text).build, options };
+        field = field.atoms(tokens).highlight_with(shown);
+        if let Some(f) = tokenize { field = field.tokenize(f); }
+        input(field)
     }
 }
 

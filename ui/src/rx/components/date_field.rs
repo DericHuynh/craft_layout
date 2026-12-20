@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, div};
 use super::segmented_field::{SegmentInput, SegmentedField};
 use crate::a11y::{Role, State};
 use crate::intl::{Date, Language};
@@ -210,10 +210,11 @@ impl<'b, V: DateFieldValue> DateField<'b, V> {
     }
 }
 
-impl<'b, V: DateFieldValue> From<DateField<'b, V>> for View<'b> {
-    fn from(mut field: DateField<'b, V>) -> View<'b> {
+impl<'b, V: DateFieldValue> crate::rx::Component<'b> for DateField<'b, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let mut field = self;
         let style = core::mem::take(&mut field.style);
-        super::restyle(crate::rx::view(move |cx| date_field(cx, field)), style)
+        super::restyle(date_field(cx, field).into(), style)
     }
 }
 

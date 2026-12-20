@@ -1,7 +1,7 @@
 //! Markdown shown as text: headings, paragraphs, lists, quotes, code,
 //! tables and links, after the kit's `Markdown`.
 
-use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, Ui, div};
 use crate::a11y::Role;
 use crate::markdown::{Alert, Align, Block, Inline, Item, Point, Selection};
 use crate::rx::{span, Span, Text};
@@ -551,11 +551,10 @@ fn opener<'b: 'c, 'c>(cx: &mut Ui<'c>, on_link: Option<&'b dyn Fn(&mut Ui<'b>, &
     })
 }
 
-impl<'b> From<Markdown<'b>> for View<'b> {
-    fn from(mut markdown: Markdown<'b>) -> View<'b> {
-        let style = core::mem::take(&mut markdown.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Markdown { source, on_link, images, options, selection, name, id, style: _ } = markdown;
+impl<'b> crate::rx::Component<'b> for Markdown<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Markdown { source, on_link, images, options, selection, name, id, style } = self;
+        let root = {
             let source: Bound<'b, String> = cx.place(source);
             let selection: Bound<'b, Selection> = cx.place(selection);
             let on_link: Option<&'b dyn Fn(&mut Ui<'b>, &str)> = match on_link { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -661,7 +660,8 @@ impl<'b> From<Markdown<'b>> for View<'b> {
             if let Some(name) = name { root = root.role(Role::Region).aria_label(name); }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

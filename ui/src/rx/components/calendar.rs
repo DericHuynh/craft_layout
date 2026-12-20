@@ -488,10 +488,11 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     pub fn view(mut self, view: impl IntoBinding<'b, CalendarView>) -> Self { self.view = Some(view.into_binding()); self }
 }
 
-impl<'b, V: DateValue> From<Calendar<'b, V>> for View<'b> {
-    fn from(mut calendar: Calendar<'b, V>) -> View<'b> {
+impl<'b, V: DateValue> crate::rx::Component<'b> for Calendar<'b, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let mut calendar = self;
         let style = core::mem::take(&mut calendar.style);
-        super::restyle(crate::rx::view(move |cx| calendar_view(cx, calendar)), style)
+        super::restyle(calendar_view(cx, calendar), style)
     }
 }
 
@@ -1150,86 +1151,92 @@ fn date_time_range_editor<'b>(cx: &mut Ui<'b>, value: Bound<'b, DateTimeRange>, 
     range_endpoints(start, end)
 }
 
-impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
-    fn from(mut picker: DatePicker<'b, V>) -> View<'b> {
-        let style = core::mem::take(&mut picker.style);
-        super::restyle(crate::rx::view(move |cx| {
-            use crate::strings::KitMessage;
-            let DatePicker { value, placeholder, disabled_dates, years, month, open, close_on_select,
-                name, editor, time, disabled, required, invalid, error, id, style: _ } = picker;
-            let value: Bound<'b, V> = cx.place(value);
-            let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
-            if V::HAS_TIME {
-                let initially_open = cx[open];
-                let was_open = cx.alloc(core::cell::Cell::new(initially_open));
-                cx.effect(move |cx| cx[open], move |cx, open| if was_open.replace(open) && !open {
-                    let mut next = cx[value].clone();
-                    next.finish_times(time.placeholder);
-                    if cx[value] != next { cx[value] = next; }
-                });
-            }
-            let off: Option<&'b dyn Fn(Date) -> bool> = match disabled_dates { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let grouped = name.is_some() || editor.is_some() || required || error.is_some() || invalid.is_some() || disabled.is_some();
-            let disabled = cx.disabled_flag(disabled);
-            cx.effect(move |cx| disabled.holds(cx) && cx[open], move |cx, close| if close { cx[open] = false; });
-            let shown = placeholder.clone();
-            let mut trigger = if editor.is_some() {
-                super::Button::icon_only(crate::components::IconName::Calendar, KitMessage::OpenCalendar).outline()
-            } else {
-                super::Button::new(placeholder).outline().icon(crate::components::IconName::Calendar)
-                    .label_with(move |cx| match cx[value].written() { Some(w) => KitMessage::Formatted(w).into(), None => shown.clone() })
-            };
-            trigger = super::Disable::disabled(trigger, move |cx| disabled.holds(cx));
-            *super::Control::id_slot(&mut trigger) = id;
-            let picker = super::Popover::new().open(open).trigger(trigger).content(move |_| {
-                let mut calendar = Calendar::new(crate::rx::Outer(value)).years(years.0, years.1);
-                if close_on_select { calendar = calendar.on_select(move |cx, _| cx[open] = false); }
-                if let Some(m) = month { calendar = calendar.month(m); }
-                if let Some(f) = off { calendar = calendar.disabled_dates(f); }
-                calendar.into()
-            });
-            if !grouped { return View::from(picker); }
+impl<'b, V: DateValue> crate::rx::Component<'b> for DatePicker<'b, V> {
+    fn view(mut self, cx: &mut Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let style = core::mem::take(&mut self.style);
+        super::restyle(self.build(cx), style)
+    }
+}
 
-            let form = super::forms::form_here();
-            let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
-            let shows = super::forms::shows_now(form, native);
-            let focused = cx.input(false);
-            let was_invalid = cx.input(false);
-            let controlled = invalid.map(|rule| cx.val(rule));
-            let error = &*cx.alloc(error);
-            let needs_date = move |cx: &Ctx<'b>| required && !cx[value].ready_to_submit() && !disabled.holds(cx);
-            cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused]), move |cx, (attempted, missing, editing)| {
-                let invalid = (attempted && missing) || (editing && cx[was_invalid]);
-                if cx[was_invalid] != invalid { cx[was_invalid] = invalid; }
+impl<'b, V: DateValue> DatePicker<'b, V> {
+    // Both the standalone trigger and the validation group take the
+    // caller's style on their outermost element.
+    fn build(self, cx: &mut Ui<'b>) -> View<'b> {
+        let DatePicker { value, placeholder, disabled_dates, years, month, open, close_on_select,
+            name, editor, time, disabled, required, invalid, error, id, style: _ } = self;
+        use crate::strings::KitMessage;
+        let value: Bound<'b, V> = cx.place(value);
+        let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
+        if V::HAS_TIME {
+            let initially_open = cx[open];
+            let was_open = cx.alloc(core::cell::Cell::new(initially_open));
+            cx.effect(move |cx| cx[open], move |cx, open| if was_open.replace(open) && !open {
+                let mut next = cx[value].clone();
+                next.finish_times(time.placeholder);
+                if cx[value] != next { cx[value] = next; }
             });
-            let error_text = move |cx: &Ctx<'b>| {
-                let message = error.as_ref().and_then(|f| f(cx));
-                if !controlled.map_or(message.is_some() || cx[was_invalid], |rule| *rule.get(cx)) { return None; }
-                message.or_else(|| Some(if V::MULTIPLE { KitMessage::DateRangeRequired } else { KitMessage::DateRequired }.into()))
-            };
-            let wrong = move |cx: &Ctx<'b>| error_text(cx).is_some();
-            let error_ref = cx.node_ref();
-            let mut group = crate::rx::row().flex_wrap().gap_1().items_center().role(Role::Group)
-                .aria_label(name.unwrap_or_else(|| KitMessage::PickDate.into()))
-                .aria_described_by_ref(error_ref)
-                .state(State::Disabled, move |cx| disabled.holds(cx))
-                .state(State::Required, move |_| required)
-                .state(State::Invalid, wrong);
-            if let Some(editor) = editor {
-                let options = DatePickerEditing { required, disabled, invalid: &*cx.alloc(wrong), error_ref, time };
-                group = group.child(editor(cx, value, options).on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on));
-            }
-            let mut root = crate::rx::column().gap_1();
-            if V::HAS_TIME && editor.is_some() { root = root.w_full(); }
-            if native {
-                root = root.blocks_submit().state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
-            }
-            root.child(group.child(picker)).child(crate::rx::show(wrong).then(move |_| {
-                div().role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
-                    .node_ref(error_ref.within())
-                    .child(crate::rx::text(move |cx| error_text(crate::rx::outer(cx)).unwrap_or_default())).into()
-            })).into()
-        }), style)
+        }
+        let off: Option<&'b dyn Fn(Date) -> bool> = match disabled_dates { Some(f) => Some(&**cx.alloc(f)), None => None };
+        let grouped = name.is_some() || editor.is_some() || required || error.is_some() || invalid.is_some() || disabled.is_some();
+        let disabled = cx.disabled_flag(disabled);
+        cx.effect(move |cx| disabled.holds(cx) && cx[open], move |cx, close| if close { cx[open] = false; });
+        let shown = placeholder.clone();
+        let mut trigger = if editor.is_some() {
+            super::Button::icon_only(crate::components::IconName::Calendar, KitMessage::OpenCalendar).outline()
+        } else {
+            super::Button::new(placeholder).outline().icon(crate::components::IconName::Calendar)
+                .label_with(move |cx| match cx[value].written() { Some(w) => KitMessage::Formatted(w).into(), None => shown.clone() })
+        };
+        trigger = super::Disable::disabled(trigger, move |cx| disabled.holds(cx));
+        *super::Control::id_slot(&mut trigger) = id;
+        let picker = super::Popover::new().open(open).trigger(trigger).content(move |_| {
+            let mut calendar = Calendar::new(crate::rx::Outer(value)).years(years.0, years.1);
+            if close_on_select { calendar = calendar.on_select(move |cx, _| cx[open] = false); }
+            if let Some(m) = month { calendar = calendar.month(m); }
+            if let Some(f) = off { calendar = calendar.disabled_dates(f); }
+            calendar.into()
+        });
+        if !grouped { return View::from(picker); }
+
+        let form = super::forms::form_here();
+        let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
+        let shows = super::forms::shows_now(form, native);
+        let focused = cx.input(false);
+        let was_invalid = cx.input(false);
+        let controlled = invalid.map(|rule| cx.val(rule));
+        let error = &*cx.alloc(error);
+        let needs_date = move |cx: &Ctx<'b>| required && !cx[value].ready_to_submit() && !disabled.holds(cx);
+        cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused]), move |cx, (attempted, missing, editing)| {
+            let invalid = (attempted && missing) || (editing && cx[was_invalid]);
+            if cx[was_invalid] != invalid { cx[was_invalid] = invalid; }
+        });
+        let error_text = move |cx: &Ctx<'b>| {
+            let message = error.as_ref().and_then(|f| f(cx));
+            if !controlled.map_or(message.is_some() || cx[was_invalid], |rule| *rule.get(cx)) { return None; }
+            message.or_else(|| Some(if V::MULTIPLE { KitMessage::DateRangeRequired } else { KitMessage::DateRequired }.into()))
+        };
+        let wrong = move |cx: &Ctx<'b>| error_text(cx).is_some();
+        let error_ref = cx.node_ref();
+        let mut group = crate::rx::row().flex_wrap().gap_1().items_center().role(Role::Group)
+            .aria_label(name.unwrap_or_else(|| KitMessage::PickDate.into()))
+            .aria_described_by_ref(error_ref)
+            .state(State::Disabled, move |cx| disabled.holds(cx))
+            .state(State::Required, move |_| required)
+            .state(State::Invalid, wrong);
+        if let Some(editor) = editor {
+            let options = DatePickerEditing { required, disabled, invalid: &*cx.alloc(wrong), error_ref, time };
+            group = group.child(editor(cx, value, options).on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on));
+        }
+        let mut root = crate::rx::column().gap_1();
+        if V::HAS_TIME && editor.is_some() { root = root.w_full(); }
+        if native {
+            root = root.blocks_submit().state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
+        }
+        root.child(group.child(picker)).child(crate::rx::show(wrong).then(move |_| {
+            div().role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
+                .node_ref(error_ref.within())
+                .child(crate::rx::text(move |cx| error_text(crate::rx::outer(cx)).unwrap_or_default())).into()
+        })).into()
     }
 }
 

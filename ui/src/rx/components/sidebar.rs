@@ -159,11 +159,10 @@ impl<'b> SidebarTrigger<'b> {
     pub fn edge(mut self, edge: SidebarEdge) -> Self { self.edge = edge; self }
 }
 
-impl<'b> From<SidebarTrigger<'b>> for View<'b> {
-    fn from(mut trigger: SidebarTrigger<'b>) -> View<'b> {
-        let style = core::mem::take(&mut trigger.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let SidebarTrigger { collapsed, edge, disabled, name, id, style: _ } = trigger;
+impl<'b> crate::rx::Component<'b> for SidebarTrigger<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let SidebarTrigger { collapsed, edge, disabled, name, id, style } = self;
+        let root = {
             let collapsed: Bound<'b, bool> = cx.place(collapsed);
             let disabled = cx.disabled_flag(disabled);
             let icon = match edge { SidebarEdge::Left => IconName::PanelLeft, SidebarEdge::Right => IconName::PanelRight };
@@ -179,7 +178,8 @@ impl<'b> From<SidebarTrigger<'b>> for View<'b> {
                 .child(crate::rx::icon(icon));
             button.id = id;
             button
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 
@@ -188,14 +188,13 @@ impl Default for Sidebar<'_> {
     fn default() -> Self { Sidebar::new() }
 }
 
-impl<'b> From<Sidebar<'b>> for View<'b> {
-    fn from(mut sidebar: Sidebar<'b>) -> View<'b> {
-        let style = core::mem::take(&mut sidebar.style);
+impl<'b> crate::rx::Component<'b> for Sidebar<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Sidebar { header, footer, groups, collapsed, edge, overlay_below, on_dismiss, name, id, style } = self;
         // A width the app gives replaces its own wide one (collapsed, it
         // is still narrow).
         let wide = style.width;
-        super::restyle(crate::rx::view(move |cx| {
-            let Sidebar { header, footer, groups, collapsed, edge, overlay_below, on_dismiss, name, id, style: _ } = sidebar;
+        let root = {
             let collapsed = cx.flag(collapsed);
             // The window, measured by a probe over all of it that takes no
             // input: the panel is held within it, and below `overlay_below`
@@ -264,7 +263,8 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
                 // Open, it and its scrim stack above the content beside it.
                 .style_with(move |cx, s| if open_drawer(cx) { s.w(crate::style::px(NARROW)).z_order(1) } else if drawer.is_some_and(|small| cx[small]) { s.w(crate::style::px(NARROW)) } else { s })
                 .child(scrim).child(root).child(probe)
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

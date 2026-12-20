@@ -385,10 +385,10 @@ impl crate::style::Styled for TextInput<'_> {
     fn style_mut(&mut self) -> &mut crate::style::StyleRefinement { &mut self.options.style }
 }
 
-impl<'b> From<TextInput<'b>> for View<'b> {
-    fn from(t: TextInput<'b>) -> View<'b> {
-        let TextInput { build, options } = t;
-        super::view(move |cx| build(cx, options))
+impl<'b> crate::rx::Component<'b> for TextInput<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let TextInput { build, options } = self;
+        build(cx, options)
     }
 }
 

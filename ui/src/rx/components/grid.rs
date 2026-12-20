@@ -319,7 +319,7 @@ fn csv_row(out: &mut String, fields: impl Iterator<Item = String>) {
 
 /// Labels and validation shared by a column of [`super::Editable`] controls.
 pub struct GridEdit<'a> {
-    pub(super) display: Option<Box<dyn Fn(&str) -> Text + 'a>>,
+    pub(super) display: Option<alloc::rc::Rc<dyn Fn(&str) -> Text + 'a>>,
     pub(super) save: Text,
     pub(super) cancel: Text,
     pub(super) validate: Box<dyn Fn(&str) -> Result<(), Text> + 'a>,
@@ -338,7 +338,7 @@ impl<'a> GridEdit<'a> {
 
     /// Present a formatted value while the editor is closed.
     pub fn display_with(mut self, format: impl Fn(&str) -> Text + 'a) -> Self {
-        self.display = Some(Box::new(format));
+        self.display = Some(alloc::rc::Rc::new(format));
         self
     }
 

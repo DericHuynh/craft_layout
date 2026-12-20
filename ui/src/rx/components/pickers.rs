@@ -305,172 +305,170 @@ impl<K: Ord + Clone> Checks<K> {
     }
 }
 
-impl<'b, K: Ord + Clone + 'static> From<TreeSelect<'b, K>> for View<'b> {
-    fn from(picker: TreeSelect<'b, K>) -> Self {
+impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TreeSelect<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         use crate::strings::KitMessage;
-        rx::view(move |cx| {
-            let TreeSelect {
-                label,
-                items,
-                choice,
-                id,
-                disabled,
-            } = picker;
-            let items = cx.derive(items);
-            let disabled = cx.disabled_flag(disabled);
-            let rtl = super::rtl_reader();
-            let (one, many) = match choice {
-                TreeChoice::One(binding) => (Some(cx.place(binding)), None),
-                TreeChoice::Leaves(binding) => (None, Some(cx.place(binding))),
-            };
-            let mut initial = BTreeSet::new();
-            folders(&cx[items], false, &mut initial);
-            let expanded = cx.input(initial);
-            let open = cx.input(false);
-            cx.effect(
-                move |cx| disabled.holds(cx),
-                move |cx, off| {
-                    if off && cx[open] {
-                        cx[open] = false;
-                    }
-                },
-            );
-            let this = cx.this();
-            let toggle = Button::new(label.clone())
-                .dropdown_caret()
-                .disabled(move |cx| disabled.holds(cx));
-            let mut panel = Popover::new()
-                .trigger(toggle)
-                .dialog()
-                .isolate_accessibility()
-                .label(label.clone())
-                .open(open)
-                .w(px(276.0))
-                .content_element(move |cx| {
-                    let input = cx.input(String::new());
-                    let filter = cx.derive(move |cx| cx[input].trim().to_lowercase());
-                    let shown = cx.derive(move |cx| {
-                        let mut rows = cx[items].clone();
-                        filter_tree(&mut rows, &cx[filter]);
-                        rows
-                    });
-                    let found = cx.input(BTreeSet::new());
-                    // Filtering has its own expansion state. Clearing the
-                    // query restores exactly the branches opened before it.
-                    cx.effect(
-                        move |cx| {
-                            let mut all = BTreeSet::new();
-                            if !cx[filter].is_empty() {
-                                folders(&cx[shown], true, &mut all);
-                            }
-                            (cx[filter].clone(), all)
-                        },
-                        move |cx, (_, all)| cx[found] = all,
-                    );
-                    let opened = Binding::split(
-                        move |cx| {
-                            if cx[filter].is_empty() {
-                                cx[expanded].clone()
-                            } else {
-                                cx[found].clone()
-                            }
-                        },
-                        move |cx, value| {
-                            if cx[filter].is_empty() {
-                                cx[expanded] = value;
-                            } else {
-                                cx[found] = value;
-                            }
-                        },
-                    );
-                    let tree = Tree::new(Binding::own(None), move |cx| cx[shown].clone())
-                        .expanded(opened)
-                        .label(label.clone())
-                        .rtl_when(move |_| rtl())
-                        .select_on_focus(false)
-                        .escape(rx::collection::Escape::Keep)
-                        .empty(KitMessage::NoMatches);
-                    let tree = match (one, many) {
-                        (Some(one), _) => tree.disallow_empty().selection(Binding::split(
-                            move |cx| rx::outer(cx)[one].clone(),
-                            move |cx, choice| {
-                                rx::enter(cx, this, move |cx| {
-                                    cx[one] = choice;
-                                    cx[open] = false;
-                                });
-                            },
-                        )),
-                        (_, Some(many)) => {
-                            let states = cx.derive(move |cx| {
-                                let mut states = Checks {
-                                    checked: BTreeSet::new(),
-                                    mixed: BTreeSet::new(),
-                                };
-                                states.collect(&cx[shown], &rx::outer(cx)[many]);
-                                states
-                            });
-                            tree.checkboxes()
-                                .indeterminate(move |cx, key| cx[states].mixed.contains(key))
-                                .selection(Binding::split(
-                                    move |cx| cx[states].checked.clone(),
-                                    move |cx, proposed| {
-                                        let mut next = rx::outer(cx)[many].clone();
-                                        cx[states].apply(&cx[shown], &proposed, &mut next, None);
-                                        rx::enter(cx, this, move |cx| cx[many] = next);
-                                    },
-                                ))
-                        }
-                        _ => unreachable!(),
-                    };
-                    rx::column()
-                        .gap_2()
-                        .child(
-                            TextInput::new(input)
-                                .search()
-                                .auto_focus()
-                                .label(KitMessage::Search)
-                                .placeholder(KitMessage::Search),
-                        )
-                        .child(
-                            rx::column()
-                                .max_h(px(240.0))
-                                .overflow_y_scroll()
-                                .child(tree),
-                        )
-                        .child(Button::new(KitMessage::Close).on_click(move |cx| cx[open] = false))
-                });
-            *panel.id_slot() = id;
-            // Retain the trigger's stable name and expose the chosen
-            // labels independently, including after focus has returned.
-            let summary = rx::text(move |cx| {
-                fn gather<K>(
-                    items: &[TreeItem<K>],
-                    chosen: &impl Fn(&K) -> bool,
-                    names: &mut Vec<String>,
-                ) {
-                    for item in items {
-                        if chosen(&item.key) {
-                            names.push(item.label.words());
-                        }
-                        gather(&item.children, chosen, names);
-                    }
+        let TreeSelect {
+            label,
+            items,
+            choice,
+            id,
+            disabled,
+        } = self;
+        let items = cx.derive(items);
+        let disabled = cx.disabled_flag(disabled);
+        let rtl = super::rtl_reader();
+        let (one, many) = match choice {
+            TreeChoice::One(binding) => (Some(cx.place(binding)), None),
+            TreeChoice::Leaves(binding) => (None, Some(cx.place(binding))),
+        };
+        let mut initial = BTreeSet::new();
+        folders(&cx[items], false, &mut initial);
+        let expanded = cx.input(initial);
+        let open = cx.input(false);
+        cx.effect(
+            move |cx| disabled.holds(cx),
+            move |cx, off| {
+                if off && cx[open] {
+                    cx[open] = false;
                 }
-                let mut names = Vec::new();
-                gather(
-                    &cx[items],
-                    &|k| {
-                        one.is_some_and(|v| cx[v].as_ref() == Some(k))
-                            || many.is_some_and(|v| cx[v].contains(k))
+            },
+        );
+        let this = cx.this();
+        let toggle = Button::new(label.clone())
+            .dropdown_caret()
+            .disabled(move |cx| disabled.holds(cx));
+        let mut panel = Popover::new()
+            .trigger(toggle)
+            .dialog()
+            .isolate_accessibility()
+            .label(label.clone())
+            .open(open)
+            .w(px(276.0))
+            .content_element(move |cx| {
+                let input = cx.input(String::new());
+                let filter = cx.derive(move |cx| cx[input].trim().to_lowercase());
+                let shown = cx.derive(move |cx| {
+                    let mut rows = cx[items].clone();
+                    filter_tree(&mut rows, &cx[filter]);
+                    rows
+                });
+                let found = cx.input(BTreeSet::new());
+                // Filtering has its own expansion state. Clearing the
+                // query restores exactly the branches opened before it.
+                cx.effect(
+                    move |cx| {
+                        let mut all = BTreeSet::new();
+                        if !cx[filter].is_empty() {
+                            folders(&cx[shown], true, &mut all);
+                        }
+                        (cx[filter].clone(), all)
                     },
-                    &mut names,
+                    move |cx, (_, all)| cx[found] = all,
                 );
-                Text::data(crate::intl::list(&names, crate::intl::ListKind::And))
+                let opened = Binding::split(
+                    move |cx| {
+                        if cx[filter].is_empty() {
+                            cx[expanded].clone()
+                        } else {
+                            cx[found].clone()
+                        }
+                    },
+                    move |cx, value| {
+                        if cx[filter].is_empty() {
+                            cx[expanded] = value;
+                        } else {
+                            cx[found] = value;
+                        }
+                    },
+                );
+                let tree = Tree::new(Binding::own(None), move |cx| cx[shown].clone())
+                    .expanded(opened)
+                    .label(label.clone())
+                    .rtl_when(move |_| rtl())
+                    .select_on_focus(false)
+                    .escape(rx::collection::Escape::Keep)
+                    .empty(KitMessage::NoMatches);
+                let tree = match (one, many) {
+                    (Some(one), _) => tree.disallow_empty().selection(Binding::split(
+                        move |cx| rx::outer(cx)[one].clone(),
+                        move |cx, choice| {
+                            rx::enter(cx, this, move |cx| {
+                                cx[one] = choice;
+                                cx[open] = false;
+                            });
+                        },
+                    )),
+                    (_, Some(many)) => {
+                        let states = cx.derive(move |cx| {
+                            let mut states = Checks {
+                                checked: BTreeSet::new(),
+                                mixed: BTreeSet::new(),
+                            };
+                            states.collect(&cx[shown], &rx::outer(cx)[many]);
+                            states
+                        });
+                        tree.checkboxes()
+                            .indeterminate(move |cx, key| cx[states].mixed.contains(key))
+                            .selection(Binding::split(
+                                move |cx| cx[states].checked.clone(),
+                                move |cx, proposed| {
+                                    let mut next = rx::outer(cx)[many].clone();
+                                    cx[states].apply(&cx[shown], &proposed, &mut next, None);
+                                    rx::enter(cx, this, move |cx| cx[many] = next);
+                                },
+                            ))
+                    }
+                    _ => unreachable!(),
+                };
+                rx::column()
+                    .gap_2()
+                    .child(
+                        TextInput::new(input)
+                            .search()
+                            .auto_focus()
+                            .label(KitMessage::Search)
+                            .placeholder(KitMessage::Search),
+                    )
+                    .child(
+                        rx::column()
+                            .max_h(px(240.0))
+                            .overflow_y_scroll()
+                            .child(tree),
+                    )
+                    .child(Button::new(KitMessage::Close).on_click(move |cx| cx[open] = false))
             });
-            rx::column()
-                .gap_1()
-                .child(panel)
-                .child(rx::div().text_sm().truncate().live().child(summary))
-        })
+        *panel.id_slot() = id;
+        // Retain the trigger's stable name and expose the chosen
+        // labels independently, including after focus has returned.
+        let summary = rx::text(move |cx| {
+            fn gather<K>(
+                items: &[TreeItem<K>],
+                chosen: &impl Fn(&K) -> bool,
+                names: &mut Vec<String>,
+            ) {
+                for item in items {
+                    if chosen(&item.key) {
+                        names.push(item.label.words());
+                    }
+                    gather(&item.children, chosen, names);
+                }
+            }
+            let mut names = Vec::new();
+            gather(
+                &cx[items],
+                &|k| {
+                    one.is_some_and(|v| cx[v].as_ref() == Some(k))
+                        || many.is_some_and(|v| cx[v].contains(k))
+                },
+                &mut names,
+            );
+            Text::data(crate::intl::list(&names, crate::intl::ListKind::And))
+        });
+        rx::column()
+            .gap_1()
+            .child(panel)
+            .child(rx::div().text_sm().truncate().live().child(summary))
     }
 }
 
@@ -534,88 +532,86 @@ controls! {
     { ['b, K: Ord + Clone + 'static] TransferList<'b, K> => value(BTreeSet<K>): assigned; id: id }
 }
 
-impl<'b, K: Ord + Clone + 'static> From<TransferList<'b, K>> for View<'b> {
-    fn from(picker: TransferList<'b, K>) -> Self {
-        rx::view(move |cx| {
-            let TransferList {
-                assigned,
-                items,
-                name,
-                disabled,
-                sides,
-                status,
-                id,
-            } = picker;
-            let assigned = cx.place(assigned);
-            let items = cx.derive(items);
-            let name = &**cx.alloc(name);
-            let status = &**cx.alloc(status);
-            let disabled = disabled.map(|f| &**cx.alloc(f));
-            let off = move |cx: &Ctx<'b>, key: &K| disabled.is_some_and(|f| f(cx, key));
-            let lists = [cx.node_ref(), cx.node_ref()];
-            let focused = [cx.input(None::<K>), cx.input(None::<K>)];
-            let announcer = LiveAnnouncer::new(cx);
-            let live = announcer.region(LivePriority::Polite, sides[1].name.clone());
-            let mut panel = rx::row().named(id).flex_wrap().gap_3();
-            for (index, side) in sides.into_iter().enumerate() {
-                let assign = index == 0;
-                let destination = 1 - index;
-                let selected = cx.input(BTreeSet::<K>::new());
-                let here = cx.derive(move |cx| {
-                    cx[items]
-                        .iter()
-                        .filter(|k| cx[assigned].contains(*k) != assign)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                });
-                // Re-check eligibility at the time of the transfer. A host
-                // can disable, remove or reassign rows while they are marked.
-                let moving = cx.derive(move |cx| {
-                    cx[here]
-                        .iter()
-                        .filter(|k| cx[selected].contains(*k) && !off(cx, k))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                });
-                let mut list = Listbox::labeled(name)
-                    .label(side.name.clone())
-                    .sections(move |cx| alloc::vec![ListSection::new(cx[here].clone())])
-                    .disabled(off)
-                    .selection(selected)
-                    .focused(focused[index])
-                    .focus(Focus::Virtual)
-                    .empty(crate::strings::KitMessage::NoRows);
-                list.list_ref = Some(lists[index]);
-                let action = Button::new(side.action)
-                    .disabled(move |cx| cx[moving].is_empty())
-                    .on_click(move |cx| {
-                        let moved = cx[moving].clone();
-                        let Some(first) = moved.first() else { return };
-                        if assign {
-                            cx[assigned].extend(moved.iter().cloned());
-                        } else {
-                            for key in &moved {
-                                cx[assigned].remove(key);
-                            }
+impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TransferList<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let TransferList {
+            assigned,
+            items,
+            name,
+            disabled,
+            sides,
+            status,
+            id,
+        } = self;
+        let assigned = cx.place(assigned);
+        let items = cx.derive(items);
+        let name = &**cx.alloc(name);
+        let status = &**cx.alloc(status);
+        let disabled = disabled.map(|f| &**cx.alloc(f));
+        let off = move |cx: &Ctx<'b>, key: &K| disabled.is_some_and(|f| f(cx, key));
+        let lists = [cx.node_ref(), cx.node_ref()];
+        let focused = [cx.input(None::<K>), cx.input(None::<K>)];
+        let announcer = LiveAnnouncer::new(cx);
+        let live = announcer.region(LivePriority::Polite, sides[1].name.clone());
+        let mut panel = rx::row().named(id).flex_wrap().gap_3();
+        for (index, side) in sides.into_iter().enumerate() {
+            let assign = index == 0;
+            let destination = 1 - index;
+            let selected = cx.input(BTreeSet::<K>::new());
+            let here = cx.derive(move |cx| {
+                cx[items]
+                    .iter()
+                    .filter(|k| cx[assigned].contains(*k) != assign)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
+            // Re-check eligibility at the time of the transfer. A host
+            // can disable, remove or reassign rows while they are marked.
+            let moving = cx.derive(move |cx| {
+                cx[here]
+                    .iter()
+                    .filter(|k| cx[selected].contains(*k) && !off(cx, k))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
+            let mut list = Listbox::labeled(name)
+                .label(side.name.clone())
+                .sections(move |cx| alloc::vec![ListSection::new(cx[here].clone())])
+                .disabled(off)
+                .selection(selected)
+                .focused(focused[index])
+                .focus(Focus::Virtual)
+                .empty(crate::strings::KitMessage::NoRows);
+            list.list_ref = Some(lists[index]);
+            let action = Button::new(side.action)
+                .disabled(move |cx| cx[moving].is_empty())
+                .on_click(move |cx| {
+                    let moved = cx[moving].clone();
+                    let Some(first) = moved.first() else { return };
+                    if assign {
+                        cx[assigned].extend(moved.iter().cloned());
+                    } else {
+                        for key in &moved {
+                            cx[assigned].remove(key);
                         }
-                        cx[selected].clear();
-                        cx[focused[destination]] = Some(first.clone());
-                        if let Some(target) = cx[lists[destination]] {
-                            target.focus();
-                        }
-                        announcer.announce(cx, LivePriority::Polite, status(assign, moved.len()));
-                    });
-                panel = panel.child(
-                    rx::column()
-                        .flex_1()
-                        .min_w(px(180.0))
-                        .gap_2()
-                        .child(rx::div().font_medium().text_sm().child(side.name.element()))
-                        .child(bounded_list(list, move |cx| cx[here].len()))
-                        .child(action),
-                );
-            }
-            rx::column().child(panel).child(live)
-        })
+                    }
+                    cx[selected].clear();
+                    cx[focused[destination]] = Some(first.clone());
+                    if let Some(target) = cx[lists[destination]] {
+                        target.focus();
+                    }
+                    announcer.announce(cx, LivePriority::Polite, status(assign, moved.len()));
+                });
+            panel = panel.child(
+                rx::column()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .gap_2()
+                    .child(rx::div().font_medium().text_sm().child(side.name.element()))
+                    .child(bounded_list(list, move |cx| cx[here].len()))
+                    .child(action),
+            );
+        }
+        rx::column().child(panel).child(live)
     }
 }

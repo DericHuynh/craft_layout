@@ -513,10 +513,11 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     pub fn empty_view(mut self, f: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.empty_view = Some(Box::new(f)); self }
 }
 
-impl<'b, K: Ord + Clone + 'static> From<Listbox<'b, K>> for View<'b> {
-    fn from(mut listbox: Listbox<'b, K>) -> View<'b> {
+impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for Listbox<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let mut listbox = self;
         let style = core::mem::take(&mut listbox.style);
-        super::restyle(crate::rx::view(move |cx| build(cx, listbox)), style)
+        super::restyle(build(cx, listbox).into(), style)
     }
 }
 
@@ -649,8 +650,10 @@ impl<'b, K: 'static> Styled for GridList<'b, K> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.list.style }
 }
 
-impl<'b, K: Ord + Clone + 'static> From<GridList<'b, K>> for View<'b> {
-    fn from(grid: GridList<'b, K>) -> View<'b> { grid.list.into() }
+impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for GridList<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        crate::rx::Component::view(self.list, cx)
+    }
 }
 
 

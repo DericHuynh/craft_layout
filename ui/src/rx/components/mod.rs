@@ -413,6 +413,20 @@ pub(crate) fn restyle<'b>(view: View<'b>, style: StyleRefinement) -> View<'b> {
     if style.is_empty() { view } else { view.styled_tops(&style) }
 }
 
+/// Build the group's controls under its disabled setting. When there is
+/// no override the caller already has the right mounting context.
+fn with_disabled<'b, V: IntoView<'b>>(
+    cx: &mut Ui<'b>,
+    disabled: Option<Prop<'b, bool>>,
+    build: impl FnOnce(&mut Ui<'b>) -> V + 'b,
+) -> View<'b> {
+    match disabled {
+        None => build(cx).into_view(),
+        Some(Prop::Const(on)) => crate::env::provide(crate::env::Disabled, on, build),
+        Some(Prop::Rule(rule)) => crate::env::provide_rule(crate::env::Disabled, rule, build),
+    }
+}
+
 impl<'b> Ui<'b> {
     /// `given`, or a cell of this scope starting at `start`: a component's
     /// state, the app's when it bound it, else the component's own.

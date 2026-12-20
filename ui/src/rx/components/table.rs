@@ -170,19 +170,14 @@ impl<'b, V: 'static> CellEditor<'b, V> {
         let value = Binding::split(move |cx| (get.read)(&cx[entry]), move |cx, value| {
             if !row.is_disabled(cx) { (set.write)(&mut cx[entry], value); }
         });
-        let display = self.clone();
-        let editor = super::Editable::new(value, self.name.clone(), self.edit.save.clone(), self.edit.cancel.clone())
-            .display_with(move |value| match &display.edit.display {
-                Some(format) => format(value),
-                None => Text::data(String::from(value)),
-            })
-            .validate(move |draft| (check.edit.validate)(draft))
+        let mut editor = super::Editable::new(value, self.name.clone(), self.edit.save.clone(), self.edit.cancel.clone());
+        if let Some(display) = self.edit.display.clone() {
+            editor = editor.display_with(move |value| display(value));
+        }
+        editor.validate(move |draft| (check.edit.validate)(draft))
             .disabled(move |cx| row.is_disabled(cx))
             .on_tab(move |cx, back| { crate::rx::enter(cx, row.this, move |cx| (row.advance)(cx, back)); })
-            .w_full();
-        // Activating an editor does not toggle the row's selection.
-        div().w_full().on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, e| e.stop_propagation())
-            .on(crate::rx::Click, |_, e| e.stop_propagation()).child(editor).into()
+            .isolate_presses().w_full().into()
     }
 }
 
@@ -518,10 +513,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn empty(mut self, text: impl Into<Text>) -> Self { self.empty = Some(text.into()); self }
 }
 
-impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b> {
-    fn from(mut table: Table<'b, K, V>) -> View<'b> {
-        let style = core::mem::take(&mut table.style);
-        super::restyle(crate::rx::view(move |cx| build(cx, table)), style)
+impl<'b, K: Ord + Clone + 'static, V: 'static> crate::rx::Component<'b> for Table<'b, K, V> {
+    fn view(self, cx: &mut Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        build(cx, self)
     }
 }
 
@@ -808,7 +802,7 @@ fn active_outline(el: crate::rx::Element<'_>) -> crate::rx::Element<'_> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, bodies, footer, columns, layout, width_change, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style: _ } = table;
+    let Table { collection, keys, order: source_order, bodies, footer, columns, layout, width_change, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style } = table;
     let rtl = rtl.unwrap_or_else(super::rtl_here);
     let width_change = width_change.map(|f| &**cx.alloc(f));
     let (columns, original, pins, tree) = if let Some(layout) = layout.as_ref() {
@@ -1561,7 +1555,9 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     if let Some(z) = zone { root = z.wrap(root); }
     if (tree.is_some() || is_grid) && mode == Mode::Multiple { root = root.aria_multiselectable(); }
     root.id = id;
-    if let Some(h) = horizontal { h.wrap(root) } else { root }
+    if let Some(h) = horizontal { root = h.wrap(root); }
+    root.take_app_style(&style);
+    root
 }
 
 /// A body row, for its key.
@@ -1683,14 +1679,16 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             move |cx: &Ctx<'c>| columns.clone().any(|index| focus.is(cx, &Some(GridKey::Cell(k.clone(), index))))
         };
         let me = GridKey::Cell(k.clone(), i);
-        let cell_ref = cx.node_ref();
-        let last_child = &*cx.alloc(core::cell::Cell::new(None));
-        let child_focus = child_modes[i];
+        // Text cells cannot contain focus stops. Only custom views and
+        // disclosure buttons need a mounted node and child focus history.
+        let cell_ref = (views[i].is_some() || tree_column.is_some()).then(|| cx.node_ref());
+        let last_child = cell_ref.filter(|_| child_modes[i]).map(|_| &*cx.alloc(core::cell::Cell::new(None)));
         let role = if row_headers[i] || tree_column.is_some() { Role::RowHeader }
             else if is_treegrid { Role::GridCell } else { Role::Cell };
         let active = has_focus.clone();
         let structure = move |leading| Structure { col_index: Some(leading + i + 1), col_span: (span > 1).then_some(span), ..Structure::default() };
-        let cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm().node_ref(cell_ref);
+        let cell = active_outline(cell_box(columns, widths, aligns, grows).role(role)).text_sm();
+        let cell = if let Some(slot) = cell_ref { cell.node_ref(slot) } else { cell };
         let cell = if touch_checks.is_some() { cell.aria_structure_with(move |cx| structure(lead(cx))) }
             else { cell.aria_structure(structure(usize::from(checks))) };
         let mut cell = cell
@@ -1698,14 +1696,14 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             .on(crate::rx::Click, { let me = me.clone(); move |cx, event| {
                 event.stop_propagation();
                 // A click on a control in the cell is the control's.
-                if cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
+                if cell_ref.and_then(|slot| cx[slot]).and_then(|c| c.focused_inside()).is_some() { return; }
                 let g = me.clone();
                 crate::rx::enter(cx, this, move |cx| press(cx, g, event, false));
             } })
             .on(crate::rx::MouseDown(crate::events::MouseButton::Left), { let me = me.clone(); move |cx, event| {
                 if !on_down || (touch_select.is_some() && event.touch) { return; }
                 event.stop_propagation();
-                if !super::DownPress::<K>::selects_down() || cx[cell_ref].and_then(|c| c.focused_inside()).is_some() { return; }
+                if !super::DownPress::<K>::selects_down() || cell_ref.and_then(|slot| cx[slot]).and_then(|c| c.focused_inside()).is_some() { return; }
                 let g = me.clone();
                 crate::rx::enter(cx, this, move |cx| press(cx, g, event, true));
             } })
@@ -1714,28 +1712,34 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
                 if on && !has_focus(cx) {
                     let g = me.clone();
                     crate::rx::enter(cx, this, move |cx| set_focus(cx, g));
-                } else if !on && child_focus && let Some(cell) = cx[cell_ref] && let Some(previous) = previous_control(cell) {
+                } else if !on && let (Some(slot), Some(last_child)) = (cell_ref, last_child) && let Some(cell) = cx[slot] && let Some(previous) = previous_control(cell) {
                     last_child.set(Some(previous));
                 }
-            } })
-            .on(crate::rx::Focus, move |cx, &on| {
-                if on && child_focus && let Some(cell) = cx[cell_ref] {
+            } });
+        if let (Some(slot), Some(last_child)) = (cell_ref, last_child) {
+            cell = cell.on(crate::rx::Focus, move |cx, &on| {
+                if on && let Some(cell) = cx[slot] {
                     // A programmatic request can focus the cell itself while a
                     // child still holds focus. In that case FocusWithin did not change.
                     let remembered = previous_control(cell).or_else(|| last_child.get());
                     if let Some(control) = cell_destination(cell, remembered, true) { control.focus(); }
                 }
             });
+        }
         // A key brought focus here: on into the cell's controls, where its
         // column says so; else back to the table from a control it left.
-        cx.effect(move |cx| has_focus(cx) && cx[cell_ref].is_some(), move |cx, now| {
+        cx.effect(move |cx| has_focus(cx) && cell_ref.is_none_or(|slot| cx[slot].is_some()), move |cx, now| {
             if !now { return; }
             let Some(first) = steer.take() else { return };
-            let Some(el) = cx[cell_ref] else { return };
-            if child_focus && let Some(c) = cell_destination(el, last_child.get(), first) { c.focus(); return; }
+            if let (Some(slot), Some(last_child)) = (cell_ref, last_child)
+                && let Some(el) = cx[slot] && let Some(c) = cell_destination(el, last_child.get(), first)
+            {
+                c.focus();
+                return;
+            }
             if let Some(root) = crate::rx::outer(cx)[root_ref] && root.focused_inside().is_some() { root.focus(); }
         });
-        if let Some(tree) = tree_column {
+        if let (Some(tree), Some(cell_ref)) = (tree_column, cell_ref) {
             let key = k.clone();
             cell = cell.style_with(move |cx, style| {
                 let level = tree.read(crate::rx::outer(cx), |outline| outline.level(&key).unwrap_or(1));

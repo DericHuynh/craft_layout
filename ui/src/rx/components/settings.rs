@@ -127,11 +127,10 @@ pub(crate) fn page_for(chosen: usize, has: &[bool]) -> usize {
     if has.get(chosen).copied().unwrap_or(false) { chosen } else { has.iter().position(|&h| h).unwrap_or(chosen) }
 }
 
-impl<'b> From<Settings<'b>> for View<'b> {
-    fn from(mut settings: Settings<'b>) -> View<'b> {
-        let style = core::mem::take(&mut settings.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Settings { pages, page, query, name, id, style: _ } = settings;
+impl<'b> crate::rx::Component<'b> for Settings<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Settings { pages, page, query, name, id, style } = self;
+        let root = {
             let page: Bound<'b, usize> = cx.place(page.unwrap_or_else(|| Binding::own(0)));
             let query: Bound<'b, String> = cx.place(query.unwrap_or_else(|| Binding::own(String::new())));
             // Each setting's words, by page, group and item: its label, its
@@ -258,7 +257,8 @@ impl<'b> From<Settings<'b>> for View<'b> {
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

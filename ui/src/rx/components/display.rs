@@ -337,35 +337,34 @@ fn range_share(value: f32, min: f32, max: f32) -> f32 {
     if min == max { 0.0 } else { ((f64::from(range_value(value, min, max)) - f64::from(min)) / (f64::from(max) - f64::from(min))) as f32 }
 }
 
-impl<'b> From<Progress<'b>> for View<'b> {
-    fn from(p: Progress<'b>) -> View<'b> { range_bar(p, Role::ProgressBar) }
+impl<'b> crate::rx::Component<'b> for Progress<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        range_bar(cx, self, Role::ProgressBar)
+    }
 }
 
-fn range_bar<'b>(p: Progress<'b>, role: Role) -> View<'b> {
-        let Progress { value, min, max, value_text, label, variant, id, style } = p;
-        crate::rx::view(move |cx| {
-            let value = cx.derive(value);
-            let mut bar = div().role(role).look(&kit::<crate::looks::Progress>(&false))
-                .aria_value(move |cx| cx[value].map(|v| [range_value(v, min, max), min, max]))
-                .aria_value_text(move |cx| match cx[value] {
-                    Some(v) => match &value_text {
-                        Some(text) => text(cx),
-                        None => crate::rx::Text::data(alloc::format!("{}%", crate::intl::number(crate::math::round(range_share(v, min, max) * 100.0) as u32))),
-                    },
-                    None => crate::rx::Text::data(""),
-                })
-                .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| {
-                    let c = crate::theme::colors();
-                    let s = match variant { ProgressVariant::Default => s, ProgressVariant::Success => s.bg(c.success), ProgressVariant::Warning => s.bg(c.warning), ProgressVariant::Danger => s.bg(c.danger) };
-                    match cx[value] { Some(v) => s.w(crate::style::relative(range_share(v, min, max))), None => s.w(crate::style::relative(1.0 / 3.0)) }
-                }));
-            // Named by its label, else the kit's "Progress": never a
-            // quantity of nothing (`Rule::ProgressBarName`).
-            bar = bar.aria_label(label.clone().unwrap_or_else(|| if role == Role::Meter { crate::strings::KitMessage::Meter.into() } else { crate::strings::KitMessage::Progress.into() }));
-            bar.take_app_style(&style);
-            bar.id = id;
-            bar
+fn range_bar<'b>(cx: &mut crate::rx::Ui<'b>, p: Progress<'b>, role: Role) -> crate::rx::Element<'b> {
+    let Progress { value, min, max, value_text, label, variant, id, style } = p;    let value = cx.derive(value);
+    let mut bar = div().role(role).look(&kit::<crate::looks::Progress>(&false))
+        .aria_value(move |cx| cx[value].map(|v| [range_value(v, min, max), min, max]))
+        .aria_value_text(move |cx| match cx[value] {
+            Some(v) => match &value_text {
+                Some(text) => text(cx),
+                None => crate::rx::Text::data(alloc::format!("{}%", crate::intl::number(crate::math::round(range_share(v, min, max) * 100.0) as u32))),
+            },
+            None => crate::rx::Text::data(""),
         })
+        .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| {
+            let c = crate::theme::colors();
+            let s = match variant { ProgressVariant::Default => s, ProgressVariant::Success => s.bg(c.success), ProgressVariant::Warning => s.bg(c.warning), ProgressVariant::Danger => s.bg(c.danger) };
+            match cx[value] { Some(v) => s.w(crate::style::relative(range_share(v, min, max))), None => s.w(crate::style::relative(1.0 / 3.0)) }
+        }));
+    // Named by its label, else the kit's "Progress": never a
+    // quantity of nothing (`Rule::ProgressBarName`).
+    bar = bar.aria_label(label.clone().unwrap_or_else(|| if role == Role::Meter { crate::strings::KitMessage::Meter.into() } else { crate::strings::KitMessage::Progress.into() }));
+    bar.take_app_style(&style);
+    bar.id = id;
+    bar
 }
 
 /// A read-only measurement within a range, such as disk usage or signal
@@ -393,8 +392,10 @@ impl<'b> super::Labeled for Meter<'b> {
 impl super::Control for Meter<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.0.id }
 }
-impl<'b> From<Meter<'b>> for View<'b> {
-    fn from(m: Meter<'b>) -> View<'b> { range_bar(m.0, Role::Meter) }
+impl<'b> crate::rx::Component<'b> for Meter<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        range_bar(cx, self.0, Role::Meter)
+    }
 }
 
 /// A message with an icon by its kind, after the kit's `Alert`: its
@@ -429,30 +430,28 @@ impl<'b> Alert<'b> {
     pub fn on_dismiss(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.dismissible = true; self.on_dismiss = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Alert<'b>> for View<'b> {
-    fn from(a: Alert<'b>) -> View<'b> {
-        let Alert { variant, title, message, icon, dismissible, on_dismiss, style } = a;
-        crate::rx::view(move |cx| {
-            let look = |icon| kit::<crate::looks::Alert>(&crate::looks::AlertOptions { variant, icon });
-            let mut text_column = div().gap_1();
-            if let Some(title) = &title { text_column = text_column.child(div().text_sm().font_semibold().child(title.element())); }
-            text_column = text_column.child(div().text_sm().child(message.element()));
-            let mut root = crate::rx::row().items_center().role(Role::Alert).look(&look(false));
-            if let Some(icon) = icon.unwrap_or(Some(variant.icon())) { root = root.child(div().look(&look(true)).child(crate::rx::icon(icon))); }
-            root = root.child(text_column.flex_1());
-            if dismissible {
-                let gone = cx.input(false);
-                let on_dismiss: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_dismiss { Some(f) => { let f: &'b Box<dyn Fn(&mut Ui<'b>) + 'b> = cx.alloc(f); Some(&**f) } None => None };
-                root = root.style_with(move |cx, s| if cx[gone] { s.hidden() } else { s })
-                    .child(div().role(Role::Button).focusable().cursor_pointer().rounded_sm().p_0p5().self_start().text_color(crate::theme::colors().muted_foreground)
-                        .aria_label(crate::strings::KitMessage::Dismiss)
-                        .on(crate::rx::Click, move |cx, _| { cx[gone] = true; if let Some(f) = on_dismiss { f(cx) } })
-                        .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { cx[gone] = true; if let Some(f) = on_dismiss { f(cx) } event.stop_propagation(); })
-                        .child(crate::rx::icon(crate::components::IconName::Close)));
-            }
-            root.style.refine(&style);
-            root
-        })
+impl<'b> crate::rx::Component<'b> for Alert<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Alert { variant, title, message, icon, dismissible, on_dismiss, style } = self;
+        let look = |icon| kit::<crate::looks::Alert>(&crate::looks::AlertOptions { variant, icon });
+        let mut text_column = div().gap_1();
+        if let Some(title) = &title { text_column = text_column.child(div().text_sm().font_semibold().child(title.element())); }
+        text_column = text_column.child(div().text_sm().child(message.element()));
+        let mut root = crate::rx::row().items_center().role(Role::Alert).look(&look(false));
+        if let Some(icon) = icon.unwrap_or(Some(variant.icon())) { root = root.child(div().look(&look(true)).child(crate::rx::icon(icon))); }
+        root = root.child(text_column.flex_1());
+        if dismissible {
+            let gone = cx.input(false);
+            let on_dismiss: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_dismiss { Some(f) => { let f: &'b Box<dyn Fn(&mut Ui<'b>) + 'b> = cx.alloc(f); Some(&**f) } None => None };
+            root = root.style_with(move |cx, s| if cx[gone] { s.hidden() } else { s })
+                .child(div().role(Role::Button).focusable().cursor_pointer().rounded_sm().p_0p5().self_start().text_color(crate::theme::colors().muted_foreground)
+                    .aria_label(crate::strings::KitMessage::Dismiss)
+                    .on(crate::rx::Click, move |cx, _| { cx[gone] = true; if let Some(f) = on_dismiss { f(cx) } })
+                    .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { cx[gone] = true; if let Some(f) = on_dismiss { f(cx) } event.stop_propagation(); })
+                    .child(crate::rx::icon(crate::components::IconName::Close)));
+        }
+        root.style.refine(&style);
+        root
     }
 }
 
@@ -1172,73 +1171,71 @@ fn step_frames<'b>(cx: &mut crate::rx::Ui<'b>, frame: crate::rx::Input<'b, u64>,
     });
 }
 
-impl<'p: 'b, 'b> From<Spinner<'p>> for View<'b> {
-    fn from(s: Spinner<'p>) -> View<'b> {
-        let Spinner { variant, paused, label, style } = s;
+impl<'p: 'b, 'b> crate::rx::Component<'b> for Spinner<'p> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Spinner { variant, paused, label, style } = self;
         let paused = paused.map(|prop| match prop {
             Prop::Const(value) => Prop::Const(value),
             Prop::Rule(rule) => Prop::Rule(Box::new(move |cx| rule(crate::rx::outer(cx)))),
         });
-        crate::rx::view(move |cx| {
-            let paused = cx.flag(paused);
-            // The clock, or a still frame while paused.
-            let now = move |cx: &Ctx<'b>| if paused.holds(cx) { 0.0 } else { crate::rx::loop_time(cx) };
-            let mut root = match (variant, variant.frame_period()) {
-                (SpinnerVariant::Arc, _) => spinner_arc(now),
-                (_, None) => {
-                    let dot = move |i: u32| div().size_1p5().rounded_full().bg(crate::theme::colors().muted_foreground).style_with(move |cx, s| {
-                        // Each dot brightens a third of a cycle after the one before.
-                        let x = now(cx) / 900.0 - f64::from(i) / 3.0;
-                        let phase = x - libm::floor(x);
-                        s.opacity(0.3 + 0.7 * (1.0 - crate::math::cos64(phase * core::f64::consts::TAU) as f32) / 2.0)
-                    });
-                    crate::rx::row().items_center().gap_1().h_4().child(dot(0)).child(dot(1)).child(dot(2))
-                }
-                (_, Some(period)) => {
-                    // Not the clock, which would draw every display frame:
-                    // a frame number a timer moves on at each boundary,
-                    // held while paused or while the window is inactive.
-                    let frame = cx.input(frame_at(crate::tasks::now(), period));
-                    let generation: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
-                    cx.effect(move |cx| !paused.holds(cx) && crate::env::get(cx, crate::env::WindowActive), move |cx, running| {
-                        generation.set(generation.get() + 1);
-                        if running {
-                            cx[frame] = frame_at(crate::tasks::now(), period);
-                            step_frames(cx, frame, generation, generation.get(), period);
-                        }
-                    });
-                    let frames = variant.frames();
-                    let shown = move |cx: &Ctx<'b>| frames[if paused.holds(cx) { 0 } else { (cx[frame] % frames.len() as u64) as usize }];
-                    match frames[0] {
-                        SpinnerFrame::Text(_) => {
-                            let widest = frames.iter().map(|f| if let SpinnerFrame::Text(t) = f { t.len() } else { 1 }).max().unwrap_or(1);
-                            crate::rx::row().items_center().h_4().font_mono().text_sm().text_color(crate::theme::colors().muted_foreground)
-                                .min_w(crate::style::px(widest as f32 * 8.0))
-                                .child(crate::rx::text(move |cx| crate::rx::Text::data(String::from(match shown(cx) { SpinnerFrame::Text(t) => t, SpinnerFrame::Dots { .. } => "" }))))
-                        }
-                        SpinnerFrame::Dots { cols, rows, .. } => {
-                            // As wide as its columns are tall, in a 16px row.
-                            div().h_4().w(crate::style::px(16.0 * f32::from(cols) / f32::from(rows))).paint(move |cx, canvas, bounds| {
-                                let SpinnerFrame::Dots { cols, rows, mask } = shown(cx) else { return };
-                                let theme = crate::theme::theme();
-                                let color = crate::theme::colors().muted_foreground.resolve(&theme);
-                                let cell = (bounds.width / f32::from(cols)).min(bounds.height / f32::from(rows));
-                                let (left, top) = ((bounds.width - cell * f32::from(cols)) / 2.0, (bounds.height - cell * f32::from(rows)) / 2.0);
-                                for index in 0..cols * rows {
-                                    let (x, y) = (left + (f32::from(index % cols) + 0.5) * cell, top + (f32::from(index / cols) + 0.5) * cell);
-                                    let lit = mask & (1 << index) != 0;
-                                    // Dark dots stay faintly, so the cell keeps its shape.
-                                    canvas.circle(x, y, cell * 0.35).fill(if lit { color } else { color.with_alpha(0.15) });
-                                }
-                            })
-                        }
+        let paused = cx.flag(paused);
+        // The clock, or a still frame while paused.
+        let now = move |cx: &Ctx<'b>| if paused.holds(cx) { 0.0 } else { crate::rx::loop_time(cx) };
+        let mut root = match (variant, variant.frame_period()) {
+            (SpinnerVariant::Arc, _) => spinner_arc(now),
+            (_, None) => {
+                let dot = move |i: u32| div().size_1p5().rounded_full().bg(crate::theme::colors().muted_foreground).style_with(move |cx, s| {
+                    // Each dot brightens a third of a cycle after the one before.
+                    let x = now(cx) / 900.0 - f64::from(i) / 3.0;
+                    let phase = x - libm::floor(x);
+                    s.opacity(0.3 + 0.7 * (1.0 - crate::math::cos64(phase * core::f64::consts::TAU) as f32) / 2.0)
+                });
+                crate::rx::row().items_center().gap_1().h_4().child(dot(0)).child(dot(1)).child(dot(2))
+            }
+            (_, Some(period)) => {
+                // Not the clock, which would draw every display frame:
+                // a frame number a timer moves on at each boundary,
+                // held while paused or while the window is inactive.
+                let frame = cx.input(frame_at(crate::tasks::now(), period));
+                let generation: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+                cx.effect(move |cx| !paused.holds(cx) && crate::env::get(cx, crate::env::WindowActive), move |cx, running| {
+                    generation.set(generation.get() + 1);
+                    if running {
+                        cx[frame] = frame_at(crate::tasks::now(), period);
+                        step_frames(cx, frame, generation, generation.get(), period);
+                    }
+                });
+                let frames = variant.frames();
+                let shown = move |cx: &Ctx<'b>| frames[if paused.holds(cx) { 0 } else { (cx[frame] % frames.len() as u64) as usize }];
+                match frames[0] {
+                    SpinnerFrame::Text(_) => {
+                        let widest = frames.iter().map(|f| if let SpinnerFrame::Text(t) = f { t.len() } else { 1 }).max().unwrap_or(1);
+                        crate::rx::row().items_center().h_4().font_mono().text_sm().text_color(crate::theme::colors().muted_foreground)
+                            .min_w(crate::style::px(widest as f32 * 8.0))
+                            .child(crate::rx::text(move |cx| crate::rx::Text::data(String::from(match shown(cx) { SpinnerFrame::Text(t) => t, SpinnerFrame::Dots { .. } => "" }))))
+                    }
+                    SpinnerFrame::Dots { cols, rows, .. } => {
+                        // As wide as its columns are tall, in a 16px row.
+                        div().h_4().w(crate::style::px(16.0 * f32::from(cols) / f32::from(rows))).paint(move |cx, canvas, bounds| {
+                            let SpinnerFrame::Dots { cols, rows, mask } = shown(cx) else { return };
+                            let theme = crate::theme::theme();
+                            let color = crate::theme::colors().muted_foreground.resolve(&theme);
+                            let cell = (bounds.width / f32::from(cols)).min(bounds.height / f32::from(rows));
+                            let (left, top) = ((bounds.width - cell * f32::from(cols)) / 2.0, (bounds.height - cell * f32::from(rows)) / 2.0);
+                            for index in 0..cols * rows {
+                                let (x, y) = (left + (f32::from(index % cols) + 0.5) * cell, top + (f32::from(index / cols) + 0.5) * cell);
+                                let lit = mask & (1 << index) != 0;
+                                // Dark dots stay faintly, so the cell keeps its shape.
+                                canvas.circle(x, y, cell * 0.35).fill(if lit { color } else { color.with_alpha(0.15) });
+                            }
+                        })
                     }
                 }
-            };
-            root = root.role(Role::ProgressBar).aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Loading.into()));
-            root.take_app_style(&style);
-            root
-        })
+            }
+        };
+        root = root.role(Role::ProgressBar).aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Loading.into()));
+        root.take_app_style(&style);
+        root
     }
 }
 

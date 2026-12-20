@@ -22,7 +22,7 @@
 //! F7 go to the next change, `p` and Shift+F7 to the one before; the
 //! status line says which.
 
-use super::{Binding, Bound, IntoBinding, Labeled, Ui, View, div};
+use super::{Binding, Bound, IntoBinding, Labeled, div};
 use crate::a11y::Role;
 use crate::highlight::{Language, SyntaxColors, Token};
 use crate::rx::{Ctx, Text, outer, span};
@@ -355,11 +355,10 @@ impl<'b> DiffView<'b> {
     pub fn count_runs(mut self, runs: Rc<Cell<usize>>) -> Self { self.runs = Some(runs); self }
 }
 
-impl<'b> From<DiffView<'b>> for View<'b> {
-    fn from(mut view: DiffView<'b>) -> View<'b> {
-        let style = core::mem::take(&mut view.style);
-        super::restyle(crate::rx::view(move |cx: &mut Ui<'b>| {
-            let DiffView { before, after, mode, language, structural, live, rows: height, name, runs, id, style: _ } = view;
+impl<'b> crate::rx::Component<'b> for DiffView<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let DiffView { before, after, mode, language, structural, live, rows: height, name, runs, id, style } = self;
+        let root = {
             let before: Bound<'b, String> = cx.place(before);
             let after: Bound<'b, String> = cx.place(after);
             let mode: Bound<'b, DiffMode> = cx.bound_or(mode, DiffMode::Unified);
@@ -526,7 +525,8 @@ impl<'b> From<DiffView<'b>> for View<'b> {
                 root = root.child(super::CodeEditor::new(after).language(language).rows(8).label(KitMessage::AfterText));
             }
             root.child(table).child(status)
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

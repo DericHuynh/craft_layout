@@ -200,87 +200,85 @@ impl<'b> Button<'b> {
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Button<'b>> for View<'b> {
-    fn from(button: Button<'b>) -> View<'b> {
-        let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = button;
+impl<'b> crate::rx::Component<'b> for Button<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = self;
         let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit, tooltip: timed } = more;
-        crate::rx::view(move |cx| {
-            let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
-            let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
-            let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
-            // Made again where its style is computed if the theme's
-            // control metrics change after it is built.
-            let (look, make_look) = crate::recipe::ambient_look_maker::<crate::looks::Button>(&options);
-            let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
-            // The states, shared by the style, assistive technology and the
-            // click. Loading counts as disabled.
-            let (loading, disabled, selected, pressed, current) = (cx.flag(loading), cx.disabled_flag(disabled), cx.flag(selected), cx.flag(pressed), cx.flag(current));
-            let toggle = pressed.0.is_some();
-            let off = move |cx: &Ctx<'b>| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
-            let mut root: Element<'b> = div()
-                .made_at(made_at)
-                .role(role.unwrap_or(Role::Button))
-                .focusable()
-                .look(&look)
-                .live_look(make_look, &style)
-                .style_with(move |cx, s| {
-                    let mut s = s;
-                    if off(cx) { s.refine(&when_disabled) }
-                    if selected.holds(cx) || pressed.holds(cx) { s.refine(&when_selected) }
-                    s
-                })
-                .state(State::Disabled, off)
-                .state(State::Selected, move |cx| selected.holds(cx));
-            if toggle { root = root.state(State::Checked, move |cx| pressed.holds(cx)); }
-            if current.0.is_some() { root = root.state(State::Current, move |cx| current.holds(cx)); }
-            if keeps_focus { root = root.keeps_focus_on_press(); }
-            if cancel_on_exit { root = root.cancel_press_on_exit(); }
-            if auto_focus { root = root.auto_focus(); }
-            // A pending button is busy: disabled to presses, but it keeps
-            // focus (React Aria's `isPending`).
-            if loading.0.is_some() { root = root.state(State::Busy, move |cx| loading.holds(cx)); }
-            if let Some((threshold, f)) = long_press {
-                root = root.on_long_press_when(threshold, move |cx, _| !off(cx), move |cx| f(cx));
-                if let Some(text) = long_press_description {
-                    root = root.aria_description_with(move |cx| if off(cx) { crate::rx::Text::default() } else { text.clone() });
-                }
+        let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
+        let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
+        let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
+        // Made again where its style is computed if the theme's
+        // control metrics change after it is built.
+        let (look, make_look) = crate::recipe::ambient_look_maker::<crate::looks::Button>(&options);
+        let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
+        // The states, shared by the style, assistive technology and the
+        // click. Loading counts as disabled.
+        let (loading, disabled, selected, pressed, current) = (cx.flag(loading), cx.disabled_flag(disabled), cx.flag(selected), cx.flag(pressed), cx.flag(current));
+        let toggle = pressed.0.is_some();
+        let off = move |cx: &Ctx<'b>| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
+        let mut root: Element<'b> = div()
+            .made_at(made_at)
+            .role(role.unwrap_or(Role::Button))
+            .focusable()
+            .look(&look)
+            .live_look(make_look, &style)
+            .style_with(move |cx, s| {
+                let mut s = s;
+                if off(cx) { s.refine(&when_disabled) }
+                if selected.holds(cx) || pressed.holds(cx) { s.refine(&when_selected) }
+                s
+            })
+            .state(State::Disabled, off)
+            .state(State::Selected, move |cx| selected.holds(cx));
+        if toggle { root = root.state(State::Checked, move |cx| pressed.holds(cx)); }
+        if current.0.is_some() { root = root.state(State::Current, move |cx| current.holds(cx)); }
+        if keeps_focus { root = root.keeps_focus_on_press(); }
+        if cancel_on_exit { root = root.cancel_press_on_exit(); }
+        if auto_focus { root = root.auto_focus(); }
+        // A pending button is busy: disabled to presses, but it keeps
+        // focus (React Aria's `isPending`).
+        if loading.0.is_some() { root = root.state(State::Busy, move |cx| loading.holds(cx)); }
+        if let Some((threshold, f)) = long_press {
+            root = root.on_long_press_when(threshold, move |cx, _| !off(cx), move |cx| f(cx));
+            if let Some(text) = long_press_description {
+                root = root.aria_description_with(move |cx| if off(cx) { crate::rx::Text::default() } else { text.clone() });
             }
-            let icon_name = icon.as_ref().map(|g| g.label.clone());
-            let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
-            let spinning = loading.0.is_some();
-            if spinning { root = root.child(crate::rx::show(move |cx| loading.holds(cx)).then(|_| spinner().into())); }
-            if let Some((path, mirrored)) = drawn {
-                root = root.child(if spinning { View::from(crate::rx::show(move |cx| !loading.holds(cx)).then(move |_| crate::rx::glyph(path, mirrored).into())) } else { View::from(crate::rx::glyph(path, mirrored)) });
-            }
-            // The label keeps to one line, as the old button's.
-            if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
-            else if let Some(text) = text.filter(|t| !t.is_empty()) { root = root.child(div().text_no_wrap().child(text.element())); }
-            if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
-            // An icon button always has a name: its tooltip's, else its icon's.
-            match (icon_only, &tooltip, icon_name) {
-                (true, Some(tip), _) => root = root.aria_label(tip.clone()),
-                (true, None, Some(name)) => root = root.aria_label(name),
-                _ => {}
-            }
-            root.take_app_style(&style);
-            if let Some(part) = part { root = root.part(part); }
-            if let Some(slot) = node_ref { root = root.node_ref(slot); }
-            if let Some(id) = id { root.id = Some(id); }
-            // A submit button submits its form after its click, as Enter
-            // in a field does.
-            let form = submit.then(super::form_here).flatten();
-            if on_click.is_some() || form.is_some() {
-                root = root.on(crate::rx::Click, move |cx, event| if !off(cx) {
-                    if let Some(click) = &on_click { click(cx, event) }
-                    if let Some(form) = form { form.submit(cx) }
-                });
-            }
-            match (timed, tooltip) {
-                (Some(t), _) => t.on(root),
-                (None, Some(tip)) => with_tooltip(root, tip.clone()),
-                (None, None) => root.into(),
-            }
-        })
+        }
+        let icon_name = icon.as_ref().map(|g| g.label.clone());
+        let drawn = icon.as_ref().map(|g| (g.path, g.mirrored));
+        let spinning = loading.0.is_some();
+        if spinning { root = root.child(crate::rx::show(move |cx| loading.holds(cx)).then(|_| spinner().into())); }
+        if let Some((path, mirrored)) = drawn {
+            root = root.child(if spinning { View::from(crate::rx::show(move |cx| !loading.holds(cx)).then(move |_| crate::rx::glyph(path, mirrored).into())) } else { View::from(crate::rx::glyph(path, mirrored)) });
+        }
+        // The label keeps to one line, as the old button's.
+        if let Some(f) = label_with { root = root.child(div().text_no_wrap().child(crate::rx::text(f))); }
+        else if let Some(text) = text.filter(|t| !t.is_empty()) { root = root.child(div().text_no_wrap().child(text.element())); }
+        if caret { root = root.child(crate::rx::icon(crate::components::IconName::ChevronDown).opacity(0.6)); }
+        // An icon button always has a name: its tooltip's, else its icon's.
+        match (icon_only, &tooltip, icon_name) {
+            (true, Some(tip), _) => root = root.aria_label(tip.clone()),
+            (true, None, Some(name)) => root = root.aria_label(name),
+            _ => {}
+        }
+        root.take_app_style(&style);
+        if let Some(part) = part { root = root.part(part); }
+        if let Some(slot) = node_ref { root = root.node_ref(slot); }
+        if let Some(id) = id { root.id = Some(id); }
+        // A submit button submits its form after its click, as Enter
+        // in a field does.
+        let form = submit.then(super::form_here).flatten();
+        if on_click.is_some() || form.is_some() {
+            root = root.on(crate::rx::Click, move |cx, event| if !off(cx) {
+                if let Some(click) = &on_click { click(cx, event) }
+                if let Some(form) = form { form.submit(cx) }
+            });
+        }
+        match (timed, tooltip) {
+            (Some(t), _) => t.on(root),
+            (None, Some(tip)) => with_tooltip(root, tip.clone()),
+            (None, None) => root.into(),
+        }
     }
 }
 
@@ -303,12 +301,11 @@ impl<'b> Toggle<'b> {
     pub fn outline(mut self) -> Self { self.button.outline = true; self }
 }
 
-impl<'b> From<Toggle<'b>> for View<'b> {
-    fn from(t: Toggle<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let checked = cx.place(t.checked);
-            t.button.pressed(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; })
-        })
+impl<'b> crate::rx::Component<'b> for Toggle<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let t = self;
+        let checked = cx.place(t.checked);
+        t.button.pressed(move |cx| cx[checked]).on_click(move |cx| { let next = !cx[checked]; cx[checked] = next; })
     }
 }
 
@@ -377,12 +374,12 @@ impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
-    fn from(g: ButtonGroup<'b, V>) -> View<'b> {
-        let ButtonGroup { buttons, choosing, label, disabled, variant, outline, compact, vertical, size, id, style } = g;
+impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for ButtonGroup<'b, V> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ButtonGroup { buttons, choosing, label, disabled, variant, outline, compact, vertical, size, id, style } = self;
         let one = matches!(choosing, Some(Choosing::One(_)));
         let toggles = choosing.is_some();
-        let view = crate::rx::view(move |cx| {
+        let build = move |cx: &mut crate::rx::Ui<'b>| {
             // Whether an option is chosen, read by its button; and what
             // pressing it does.
             type Chosen<'b, V> = &'b dyn Fn(&Ctx<'b>, &V) -> bool;
@@ -444,13 +441,8 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
             group.take_app_style(&style);
             group.id = id;
             group
-        });
-        // Disabled, every button in it is (`env::Disabled`).
-        match disabled {
-            None => view,
-            Some(super::Prop::Const(on)) => crate::env::provide(crate::env::Disabled, on, move |_| view),
-            Some(super::Prop::Rule(rule)) => crate::env::provide_rule(crate::env::Disabled, rule, move |_| view),
-        }
+        };
+        super::with_disabled(cx, disabled, build)
     }
 }
 

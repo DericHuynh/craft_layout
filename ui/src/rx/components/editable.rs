@@ -67,6 +67,7 @@ pub struct Editable<'b> {
     committed: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
     cancelled: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     tab: bool,
+    isolate_presses: bool,
     tabbed: Option<Box<dyn Fn(&mut Ui<'b>, bool) + 'b>>,
     disabled: Option<Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
@@ -93,6 +94,7 @@ impl<'b> Editable<'b> {
             committed: None,
             cancelled: None,
             tab: false,
+            isolate_presses: false,
             tabbed: None,
             disabled: None,
             id: None,
@@ -134,6 +136,11 @@ impl<'b> Editable<'b> {
         self.cancelled = Some(Box::new(f));
         self
     }
+    // Keep clicks on the editor out of the enclosing row's selection logic.
+    pub(super) fn isolate_presses(mut self) -> Self {
+        self.isolate_presses = true;
+        self
+    }
     /// Commit and let a containing grid choose the next editor. The flag
     /// is true for Shift+Tab. Validation failures leave the editor open.
     pub fn on_tab(mut self, f: impl Fn(&mut Ui<'b>, bool) + 'b) -> Self {
@@ -164,115 +171,119 @@ impl<'b> Disable<'b> for Editable<'b> {
     }
 }
 
-impl<'b> From<Editable<'b>> for View<'b> {
-    fn from(editor: Editable<'b>) -> Self {
-        rx::view(move |cx| {
-            let Editable {
-                value,
-                display,
-                label,
-                save,
-                cancel,
-                editing,
-                check,
-                persist,
-                committed,
-                cancelled,
-                tabbed,
-                tab,
-                disabled,
-                id,
-                style,
-            } = editor;
-            let display = display.map(|f| &**cx.alloc(f));
-            let open = cx.bound_or(editing, false);
-            let value = cx.place(value);
-            let disabled = cx.disabled_flag(disabled);
-            let this = cx.this();
-            let restore = cx.input(false);
-            let edit_label = label.clone();
-            let fallback = label.clone();
-            let owns_tab = tabbed.is_some();
-            let complete = &*cx.alloc(
-                move |cx: &mut Ui<'b>, draft: Option<String>, by_tab: Option<bool>| {
-                    if !cx[open] {
-                        return;
+impl<'b> rx::Component<'b> for Editable<'b> {
+    fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> {
+        let Editable {
+            value,
+            display,
+            label,
+            save,
+            cancel,
+            editing,
+            check,
+            persist,
+            committed,
+            cancelled,
+            tabbed,
+            isolate_presses,
+            tab,
+            disabled,
+            id,
+            style,
+        } = self;
+        let display = display.map(|f| &**cx.alloc(f));
+        let open = cx.bound_or(editing, false);
+        let value = cx.place(value);
+        let disabled = cx.disabled_flag(disabled);
+        let this = cx.this();
+        let restore = cx.input(false);
+        let edit_label = label.clone();
+        let fallback = label.clone();
+        let owns_tab = tabbed.is_some();
+        let complete = &*cx.alloc(
+            move |cx: &mut Ui<'b>, draft: Option<String>, by_tab: Option<bool>| {
+                if !cx[open] {
+                    return;
+                }
+                cx[restore] = by_tab.is_none();
+                cx[open] = false;
+                if let Some(draft) = draft {
+                    cx[value] = draft.clone();
+                    if let Some(f) = &committed {
+                        f(cx, &draft);
                     }
-                    cx[restore] = by_tab.is_none();
-                    cx[open] = false;
-                    if let Some(draft) = draft {
-                        cx[value] = draft.clone();
-                        if let Some(f) = &committed {
-                            f(cx, &draft);
+                    if let (Some(f), Some(backwards)) = (&tabbed, by_tab) {
+                        f(cx, backwards);
+                    }
+                } else if let Some(f) = &cancelled {
+                    f(cx);
+                }
+            },
+        );
+        let check = check.map(|f| &**cx.alloc(f));
+        let persist = persist.map(|f| &**cx.alloc(f));
+        // Only named controls own a part namespace. Multiple unnamed
+        // inline editors often share the same ancestor (e.g. a grid).
+        let named = id.is_some();
+        let actions = EditActions {
+            named,
+            owns_tab,
+            this,
+            complete,
+            check,
+            persist,
+            edit_label,
+            save,
+            cancel,
+            tab,
+            disabled,
+        };
+        let body = rx::show(move |cx| cx[open])
+            .then(move |row| {
+                let initial = rx::outer(row.cx)[value].clone();
+                actions.form(row.cx, initial)
+            })
+            .otherwise(move |row| {
+                let fallback = fallback.clone();
+                let trigger = Button::blank().ghost();
+                let trigger = if named {
+                    trigger.part(Part::Trigger)
+                } else {
+                    trigger
+                };
+                let trigger = trigger
+                    .label_with(move |cx| {
+                        let text = &rx::outer(cx)[value];
+                        if text.is_empty() {
+                            fallback.clone()
+                        } else if let Some(display) = display {
+                            display(text)
+                        } else {
+                            Text::data(text.clone())
                         }
-                        if let (Some(f), Some(backwards)) = (&tabbed, by_tab) {
-                            f(cx, backwards);
-                        }
-                    } else if let Some(f) = &cancelled {
-                        f(cx);
-                    }
-                },
-            );
-            let check = check.map(|f| &**cx.alloc(f));
-            let persist = persist.map(|f| &**cx.alloc(f));
-            // Only named controls own a part namespace. Multiple unnamed
-            // inline editors often share the same ancestor (e.g. a grid).
-            let named = id.is_some();
-            let actions = EditActions {
-                named,
-                owns_tab,
-                this,
-                complete,
-                check,
-                persist,
-                edit_label,
-                save,
-                cancel,
-                tab,
-                disabled,
-            };
-            let body = rx::show(move |cx| cx[open])
-                .then(move |row| {
-                    let initial = rx::outer(row.cx)[value].clone();
-                    actions.form(row.cx, initial)
-                })
-                .otherwise(move |row| {
-                    let fallback = fallback.clone();
-                    let trigger = Button::blank().ghost();
-                    let trigger = if named {
-                        trigger.part(Part::Trigger)
-                    } else {
-                        trigger
-                    };
-                    let trigger = trigger
-                        .label_with(move |cx| {
-                            let text = &rx::outer(cx)[value];
-                            if text.is_empty() {
-                                fallback.clone()
-                            } else if let Some(display) = display {
-                                display(text)
-                            } else {
-                                Text::data(text.clone())
-                            }
-                        })
-                        .disabled(move |cx| disabled.holds(rx::outer(cx)))
-                        .on_click(move |cx| {
-                            rx::enter(cx, this, move |cx| cx[open] = true);
-                        });
-                    if row.cx[restore] {
-                        trigger.auto_focus().into()
-                    } else {
-                        trigger.into()
-                    }
-                });
-            let mut root = div()
-                .named(id)
-                .role(Role::Group)
-                .aria_label(label)
-                .child(body);
-            root.style.refine(&style);
-            root
-        })
+                    })
+                    .disabled(move |cx| disabled.holds(rx::outer(cx)))
+                    .on_click(move |cx| {
+                        rx::enter(cx, this, move |cx| cx[open] = true);
+                    });
+                if row.cx[restore] {
+                    trigger.auto_focus().into()
+                } else {
+                    trigger.into()
+                }
+            });
+        let mut root = div()
+            .named(id)
+            .role(Role::Group)
+            .aria_label(label)
+            .child(body);
+        if isolate_presses {
+            root = root
+                .on(rx::MouseDown(crate::events::MouseButton::Left), |_, e| e.stop_propagation())
+                .on(rx::Click, |_, e| e.stop_propagation());
+        }
+        root.style.refine(&style);
+        root
     }
 }
 

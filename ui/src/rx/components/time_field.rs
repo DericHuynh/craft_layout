@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::State;
 #[allow(unused_imports)]
@@ -192,11 +192,10 @@ impl<'b> TimeField<'b> {
     pub fn hour_cycle(mut self, cycle: HourCycle) -> Self { self.cycle = cycle; self }
 }
 
-impl<'b> From<TimeField<'b>> for View<'b> {
-    fn from(mut field: TimeField<'b>) -> View<'b> {
-        let style = core::mem::take(&mut field.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let TimeField { value, precision, cycle, disabled, read_only, required, error, picker_error, name, id, style: _ } = field;
+impl<'b> crate::rx::Component<'b> for TimeField<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let TimeField { value, precision, cycle, disabled, read_only, required, error, picker_error, name, id, style } = self;
+        let root = {
             let value: Bound<'b, Option<Time>> = cx.place(value);
             let disabled = cx.disabled_flag(disabled);
             let read_only = cx.flag(read_only);
@@ -318,7 +317,8 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| cx[announcement].clone())));
             root.id = id;
             div().gap_1().child(root).child(crate::rx::show(own_invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

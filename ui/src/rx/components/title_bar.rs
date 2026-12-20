@@ -44,11 +44,10 @@ impl Default for TitleBar<'_> {
     fn default() -> Self { TitleBar::new() }
 }
 
-impl<'b> From<TitleBar<'b>> for View<'b> {
-    fn from(mut bar: TitleBar<'b>) -> View<'b> {
-        let style = core::mem::take(&mut bar.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let TitleBar { children, id, style: _ } = bar;
+impl<'b> crate::rx::Component<'b> for TitleBar<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let TitleBar { children, id, style } = self;
+        let root = {
             let colors = crate::theme::colors();
             let controls = crate::platform::window_controls();
             let last_press = cx.input(f64::NEG_INFINITY);
@@ -88,7 +87,8 @@ impl<'b> From<TitleBar<'b>> for View<'b> {
             }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

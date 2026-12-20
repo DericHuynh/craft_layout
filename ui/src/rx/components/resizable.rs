@@ -181,11 +181,10 @@ impl<'b> Resizable<'b> {
     pub fn on_resize(mut self, f: impl Fn(&mut Ui<'b>, &[f32]) + 'b) -> Self { self.on_resize = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Resizable<'b>> for View<'b> {
-    fn from(mut group: Resizable<'b>) -> View<'b> {
-        let style = core::mem::take(&mut group.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let Resizable { vertical, panels, sizes, on_resize, size, name, id, style: _ } = group;
+impl<'b> crate::rx::Component<'b> for Resizable<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Resizable { vertical, panels, sizes, on_resize, size, name, id, style } = self;
+        let root = {
             let metrics = Metrics::at(crate::env::control_size(cx, size).unwrap_or(Size::Medium));
             let (grip_width, step) = (metrics.grip, metrics.step);
             // A panel with no range of its own takes at least the floor.
@@ -272,7 +271,8 @@ impl<'b> From<Resizable<'b>> for View<'b> {
             }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

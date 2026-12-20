@@ -93,11 +93,10 @@ impl<'b> ScrollArea<'b> {
     pub fn offset(mut self, cell: crate::rx::Input<'b, (f32, f32)>) -> Self { self.offset = Some(cell); self }
 }
 
-impl<'b> From<ScrollArea<'b>> for View<'b> {
-    fn from(mut area: ScrollArea<'b>) -> View<'b> {
-        let style = core::mem::take(&mut area.style);
-        super::restyle(crate::rx::view(move |cx| {
-            let ScrollArea { content, axes, show, offset, id, style: _ } = area;
+impl<'b> crate::rx::Component<'b> for ScrollArea<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let ScrollArea { content, axes, show, offset, id, style } = self;
+        let root = {
             let offset = offset.unwrap_or_else(|| cx.input((0.0f32, 0.0f32)));
             let range = cx.scroll_range_cell();
             let bounds = cx.bounds_cell();
@@ -123,7 +122,8 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
             }
             root.id = id;
             root
-        }), style)
+        };
+        super::restyle(root.into(), style)
     }
 }
 

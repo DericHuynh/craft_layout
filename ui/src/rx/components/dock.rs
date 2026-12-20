@@ -361,47 +361,46 @@ impl Styled for Dock<'_> {
 
 controls! { { ['b] Dock<'b> => id: id } }
 
-impl<'b> From<Dock<'b>> for View<'b> {
-    fn from(mut dock: Dock<'b>) -> Self {
-        rx::view(move |cx| {
-            let layout = dock.layout;
-            let mut root = div()
-                .role(Role::Region)
-                .aria_label(dock.label.clone())
-                .size_full()
-                .style(core::mem::take(&mut dock.style));
-            root.id = dock.id;
-            let dock = &*cx.alloc(dock);
-            let focus = &*cx.alloc(Cell::new(None));
-            root.child(rx::dynamic(
-                move |cx| {
-                    let mut shape = Vec::new();
-                    cx[layout].0.encode(&mut shape, false);
-                    shape
-                },
-                move |cx, _| {
-                    let model = cx.untracked(layout).clone();
-                    let groups = model.active_tabs();
-                    let targets = groups
-                        .iter()
-                        .map(|&k| (k, cx.bounds_cell()))
-                        .collect::<Vec<_>>();
-                    let targets = &**cx.alloc(targets);
-                    let next_focus = focus.take();
-                    let destination = cx.input(None::<usize>);
-                    render(
-                        cx,
-                        dock,
-                        &model.0,
-                        Vec::new(),
-                        targets,
-                        focus,
-                        next_focus,
-                        destination,
-                    )
-                },
-            ))
-        })
+impl<'b> crate::rx::Component<'b> for Dock<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let mut dock = self;
+        let layout = dock.layout;
+        let mut root = div()
+            .role(Role::Region)
+            .aria_label(dock.label.clone())
+            .size_full()
+            .style(core::mem::take(&mut dock.style));
+        root.id = dock.id;
+        let dock = &*cx.alloc(dock);
+        let focus = &*cx.alloc(Cell::new(None));
+        root.child(rx::dynamic(
+            move |cx| {
+                let mut shape = Vec::new();
+                cx[layout].0.encode(&mut shape, false);
+                shape
+            },
+            move |cx, _| {
+                let model = cx.untracked(layout).clone();
+                let groups = model.active_tabs();
+                let targets = groups
+                    .iter()
+                    .map(|&k| (k, cx.bounds_cell()))
+                    .collect::<Vec<_>>();
+                let targets = &**cx.alloc(targets);
+                let next_focus = focus.take();
+                let destination = cx.input(None::<usize>);
+                render(
+                    cx,
+                    dock,
+                    &model.0,
+                    Vec::new(),
+                    targets,
+                    focus,
+                    next_focus,
+                    destination,
+                )
+            },
+        ))
     }
 }
 
