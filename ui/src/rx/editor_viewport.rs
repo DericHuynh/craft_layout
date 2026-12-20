@@ -27,17 +27,49 @@ pub(crate) fn edit_bounds(old: &str, new: &str) -> (usize, usize) {
     (start, end)
 }
 
+/// One UTF-8 replacement, with the same start in both revisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ByteEdit {
+    pub start: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+}
+
+impl ByteEdit {
+    pub(super) fn replace(range: Range<usize>, bytes: usize) -> Self {
+        Self { start: range.start, old_end: range.end, new_end: range.start + bytes }
+    }
+
+    pub(super) fn between(old: &str, new: &str) -> Self {
+        let (start, suffix) = edit_bounds(old, new);
+        Self { start, old_end: old.len() - suffix, new_end: new.len() - suffix }
+    }
+
+    pub(crate) fn old_range(self) -> Range<usize> { self.start..self.old_end }
+    pub(crate) fn new_range(self) -> Range<usize> { self.start..self.new_end }
+
+    /// A bound setter can rewrite or refuse a field edit, and a frame can
+    /// observe several writes together. Trust the hint only when the
+    /// unchanged bytes match the two actual snapshots.
+    fn connects(self, old: &str, new: &str) -> bool {
+        old.get(..self.start).zip(new.get(..self.start)).is_some_and(|(a, b)| a == b)
+            && old.get(self.old_end..).zip(new.get(self.new_end..)).is_some_and(|(a, b)| a == b)
+    }
+}
+
 #[derive(Default)]
-pub(super) struct LineIndex {
+pub(crate) struct LineIndex {
     document: Option<IndexedDocument>,
 }
 
 /// The text and offsets of one document revision. All viewport paints of
 /// this revision share the same allocations.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct IndexedDocument {
+pub(crate) struct IndexedDocument {
     pub text: Arc<str>,
     pub starts: Arc<[usize]>,
+    pub revision: u64,
+    edit: Option<ByteEdit>,
 }
 
 impl IndexedDocument {
@@ -50,29 +82,38 @@ impl IndexedDocument {
             starts.push(text.len());
             let _ = write!(text, "{number}");
         }
-        Self { text: text.into(), starts: starts.into() }
+        Self { text: text.into(), starts: starts.into(), revision: 0, edit: None }
+    }
+
+    /// A reader can use this edit when it consumed the immediately
+    /// preceding revision. A reader that skipped revisions compares text.
+    #[cfg(feature = "syntax")]
+    pub(crate) fn edit_after(&self, previous: Option<u64>) -> Option<ByteEdit> {
+        self.edit.filter(|_| previous.is_some_and(|revision| revision.wrapping_add(1) == self.revision))
     }
 }
 
 impl LineIndex {
-    pub fn update(&mut self, text: &str) -> IndexedDocument {
+    pub(crate) fn update(&mut self, text: &str, hint: Option<ByteEdit>) -> IndexedDocument {
         let mut starts = Vec::new();
-        if let Some(previous) = &self.document {
+        let (revision, edit) = if let Some(previous) = &self.document {
             if &*previous.text == text { return previous.clone(); }
-            let (start, suffix) = edit_bounds(&previous.text, text);
-            let old_end = previous.text.len() - suffix;
-            let new_end = text.len() - suffix;
+            let edit = hint.filter(|edit| edit.connects(&previous.text, text))
+                .unwrap_or_else(|| ByteEdit::between(&previous.text, text));
+            let ByteEdit { start, old_end, new_end } = edit;
             let kept = previous.starts.partition_point(|&offset| offset <= start);
             let tail = previous.starts.partition_point(|&offset| offset <= old_end);
             starts.reserve(previous.starts.len());
             starts.extend_from_slice(&previous.starts[..kept]);
             starts.extend(newlines(&text[start..new_end]).map(|at| at + start));
             starts.extend(previous.starts[tail..].iter().map(|&at| at - old_end + new_end));
+            (previous.revision.wrapping_add(1), Some(edit))
         } else {
             starts.push(0);
             starts.extend(newlines(text));
-        }
-        let document = IndexedDocument { text: text.into(), starts: starts.into() };
+            (0, None)
+        };
+        let document = IndexedDocument { text: text.into(), starts: starts.into(), revision, edit };
         self.document = Some(document.clone());
         document
     }
@@ -141,8 +182,26 @@ mod tests {
     fn incremental_rows_match_a_fresh_index_after_unicode_and_newline_edits() {
         let mut index = LineIndex::default();
         for text in ["", "甲\né😀\nlast\n", "甲\né\n😀\nlast\n", "甲😀\nlast\n", "甲😀\nlast", "\n\n甲😀\nlast"] {
-            assert!(index.update(text).starts.iter().copied().eq(core::iter::once(0).chain(newlines(text))));
+            assert!(index.update(text, None).starts.iter().copied().eq(core::iter::once(0).chain(newlines(text))));
         }
+    }
+
+    #[test]
+    fn the_index_keeps_a_known_replacement_and_diffs_a_stale_hint() {
+        let mut index = LineIndex::default();
+        let before = index.update("a\nx\nx\nz", None);
+        let insertion = ByteEdit::replace(2..2, 2);
+        let after = index.update("a\nx\nx\nx\nz", Some(insertion));
+        assert_eq!(after.edit, Some(insertion), "keep the edited row among identical rows");
+        assert_eq!(&*after.starts, &[0, 2, 4, 6, 8]);
+        assert_eq!(after.revision, before.revision + 1);
+
+        let rewritten = "💡\na\nz";
+        let after_app_write = index.update(rewritten, Some(insertion));
+        assert!(after_app_write.starts.iter().copied().eq(core::iter::once(0).chain(newlines(rewritten))));
+        assert_eq!(after_app_write.edit, Some(ByteEdit::between(&after.text, rewritten)));
+        #[cfg(feature = "syntax")]
+        assert!(after_app_write.edit_after(Some(before.revision)).is_none());
     }
 
     #[test]

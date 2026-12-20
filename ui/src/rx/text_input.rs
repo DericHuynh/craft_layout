@@ -21,10 +21,11 @@ use crate::paint::Bounds;
 use crate::style::px;
 use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
+use core::ops::Range;
 use crate::rx::{Input};
-use super::editor_viewport::{self, EditorViewport, IndexedDocument, LineIndex};
+use super::editor_viewport::{self, ByteEdit, EditorViewport, IndexedDocument, LineIndex};
 
-type ViewportHighlight<'b> = dyn Fn(&Ctx<'b>, &alloc::sync::Arc<str>, core::ops::Range<usize>) -> Text + 'b;
+type ViewportHighlight<'b> = dyn Fn(&Ctx<'b>, &IndexedDocument, Range<usize>) -> Text + 'b;
 
 mod token_field;
 pub use token_field::{Segment, TokenField};
@@ -277,7 +278,7 @@ impl<'b> TextInput<'b> {
     /// when what `f` reads changes (a theme, `CodeHighlighting`), not only
     /// when the text does.
     pub fn highlight_with(mut self, f: impl Fn(&Ctx<'b>, &str) -> crate::rx::Text + 'b) -> Self { self.options.highlight = Some(Box::new(f)); self }
-    pub(crate) fn viewport_highlight(mut self, f: impl Fn(&Ctx<'b>, &alloc::sync::Arc<str>, core::ops::Range<usize>) -> Text + 'b) -> Self {
+    pub(crate) fn viewport_highlight(mut self, f: impl Fn(&Ctx<'b>, &IndexedDocument, Range<usize>) -> Text + 'b) -> Self {
         self.options.viewport_highlight = Some(Box::new(f));
         self
     }
@@ -413,6 +414,8 @@ struct Editor<'b> {
     /// app's write, one that is the second is the app refusing the edit.
     known: RefCell<String>,
     prior: RefCell<Option<Snapshot>>,
+    /// The last committed replacement offered to the document index.
+    document_edit: Option<&'b Cell<Option<ByteEdit>>>,
     /// Where Up and Down aim across: the x the first of a run of them
     /// started from, while the caret is still on the byte they left it on
     /// (a shorter line between does not lose the column).
@@ -549,13 +552,15 @@ impl<'b> Editor<'b> {
         }
         history.redo.clear();
     }
-    /// Every change the field makes to its text: `edit` it, then the
-    /// selection collapses to `at` (or goes to `(anchor, caret)`).
-    fn write(&self, cx: &mut Ctx<'b>, edit: impl FnOnce(&mut String), (anchor, caret): (usize, usize)) {
+    /// Apply a UTF-8 replacement and publish the selection in the new text.
+    fn write(&self, cx: &mut Ctx<'b>, range: Range<usize>, replacement: &str, (anchor, caret): (usize, usize)) {
         let (was_anchor, was_caret) = self.latest(cx);
         *self.prior.borrow_mut() = Some(Snapshot { text: cx[self.value].clone(), anchor: was_anchor, caret: was_caret, atoms: self.atoms(cx) });
-        edit(&mut cx[self.value]);
-        *self.known.borrow_mut() = cx[self.value].clone();
+        if let Some(pending) = self.document_edit { pending.set(Some(ByteEdit::replace(range.clone(), replacement.len()))); }
+        cx[self.value].replace_range(range, replacement);
+        let text = &cx[self.value];
+        let (anchor, caret) = (Self::within(text, anchor), Self::within(text, caret));
+        self.known.borrow_mut().clone_from(text);
         cx[self.anchor] = anchor;
         cx[self.caret] = caret;
         cx[self.preedit] = String::new();
@@ -575,7 +580,7 @@ impl<'b> Editor<'b> {
         }
         self.record(cx, if one && anchor == caret { Run::Typing(caret) } else { Run::None });
         let at = start + typed.len();
-        self.write(cx, |text| text.replace_range(start..end, &typed), (at, at));
+        self.write(cx, start..end, &typed, (at, at));
         self.shift_atoms(cx, start, end, typed.len());
         self.find_atoms(cx, start, at);
         self.history.borrow_mut().run = if one { Run::Typing(at) } else { Run::None };
@@ -629,7 +634,7 @@ impl<'b> Editor<'b> {
         if from == to { return; }
         let run = if grapheme { Run::Deleting(start) } else { Run::None };
         self.record(cx, run);
-        self.write(cx, |text| text.replace_range(from..to, ""), (from, from));
+        self.write(cx, from..to, "", (from, from));
         self.shift_atoms(cx, from, to, 0);
         self.history.borrow_mut().run = if grapheme { Run::Deleting(from) } else { Run::None };
     }
@@ -651,7 +656,7 @@ impl<'b> Editor<'b> {
         self.remember(cx, (from, to));
         if from != to && self.editable(cx) {
             self.record(cx, Run::None);
-            self.write(cx, |text| text.replace_range(from..to, ""), (from, from));
+            self.write(cx, from..to, "", (from, from));
             self.shift_atoms(cx, from, to, 0);
             self.history.borrow_mut().run = Run::None;
         }
@@ -698,11 +703,7 @@ impl<'b> Editor<'b> {
         let run = if typing { Run::Typing(from) } else { Run::Replacing(from) };
         let continues = matches!(run, Run::Replacing(_)) && self.history.borrow().run == run;
         if !continues { self.record(cx, run); }
-        let mut next = cx[self.value].clone();
-        next.replace_range(from..to, &flat);
-        // Bytes the platform gave inside a character: on its boundary.
-        let selection = (Self::within(&next, selection.0), Self::within(&next, selection.1));
-        self.write(cx, |text| *text = next, selection);
+        self.write(cx, from..to, &flat, selection);
         self.shift_atoms(cx, from, to, flat.len());
         self.find_atoms(cx, from, at);
         self.history.borrow_mut().run = if typing { Run::Typing(at) } else { run };
@@ -722,7 +723,8 @@ impl<'b> Editor<'b> {
         if redo { history.undo.push(now) } else { history.redo.push(now) }
         history.run = Run::None;
         drop(history);
-        self.write(cx, |text| *text = step.text, (step.anchor, step.caret));
+        let edit = ByteEdit::between(&cx[self.value], &step.text);
+        self.write(cx, edit.old_range(), &step.text[edit.new_range()], (step.anchor, step.caret));
         if let Some(atoms) = self.atoms && cx[atoms] != step.atoms { cx[atoms] = step.atoms; }
     }
     /// The value changed. By the field's own edit, nothing more; by the
@@ -733,6 +735,7 @@ impl<'b> Editor<'b> {
     /// nothing to undo. One line takes its line breaks out.
     fn heard(&self, cx: &mut Ctx<'b>, now: String) {
         if *self.known.borrow() == now { return; }
+        if let Some(pending) = self.document_edit { pending.set(None); }
         let refused = self.prior.borrow_mut().take_if(|prior| prior.text == now);
         if let Some(prior) = refused {
             *self.known.borrow_mut() = now;
@@ -961,6 +964,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     };
     let highlight: Option<&'b dyn Fn(&Ctx<'b>, &str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let viewport_highlight: Option<&'b ViewportHighlight<'b>> = options.viewport_highlight.take().map(|f| &**cx.alloc(f));
+    let document_edit = viewport_highlight.map(|_| &*cx.alloc(Cell::new(None::<ByteEdit>)));
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let known = RefCell::new(cx[value].clone());
@@ -973,7 +977,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let reveal_tokens = (rows.is_some() && tokenize.is_some()).then_some(text_ref);
     let ed: &'b Editor<'b> = cx.alloc(Editor {
         value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(),
-        preserve_bound_caret: options.preserve_bound_caret, known,
+        preserve_bound_caret: options.preserve_bound_caret, known, document_edit,
         prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, reveal_tokens, accept,
     });
     // The app's writes to the value (and its refusals of the field's).
@@ -982,7 +986,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let clear = move |cx: &mut Ui<'b>| {
         if cx[value].is_empty() || !ed.editable(cx) { return false; }
         ed.record(cx, Run::None);
-        ed.write(cx, |text| text.clear(), (0, 0));
+        let len = cx[value].len();
+        ed.write(cx, 0..len, "", (0, 0));
         ed.history.borrow_mut().run = Run::None;
         if let Some(f) = on_clear { f(cx); }
         true
@@ -1127,7 +1132,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     cx.effect(move |cx| cx[focused] && { let (a, c) = ed.range(cx); a != c }, move |_, now| if now { claim_copy(erased) });
     let code_index = viewport_highlight.map(|_| {
         let index = RefCell::new(LineIndex::default());
-        cx.derive(move |cx| index.borrow_mut().update(&ed.display(cx)))
+        cx.derive(move |cx| {
+            let hint = document_edit.and_then(Cell::take);
+            index.borrow_mut().update(&ed.display(cx), hint)
+        })
     });
     let caret_place = move |cx: &Ctx<'b>| place(cx, ed.latest(cx).1 + cx[preedit].len());
     // The selection's boxes, each line's from its own runs, while the
@@ -1525,8 +1533,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             if let (Some(index), Some(color)) = (code_index, viewport_highlight) {
                 let document = &cx[index];
                 return match viewport.and_then(|view| cx[view].as_ref()) {
-                    Some(view) => color(cx, &document.text, view.bytes(document)).in_viewport(view.layout(document, &cx[asked])),
-                    None => color(cx, &document.text, 0..document.text.len()),
+                    Some(view) => color(cx, document, view.bytes(document)).in_viewport(view.layout(document, &cx[asked])),
+                    None => color(cx, document, 0..document.text.len()),
                 };
             }
             let shown = ed.display(cx);
