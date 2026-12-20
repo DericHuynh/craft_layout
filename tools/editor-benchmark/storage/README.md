@@ -72,3 +72,6 @@ and allocation costs. The piece tree's 5.98 MB result reinforces the need
 to keep viewport reads and syntax queries on ranges. These tools measure
 storage operations. The [project editor replay](../README.md) measures
 the existing Craft, GPUI, and Rune applications separately.
+
+The [incremental syntax and LSP replay](ide/README.md) compares these same
+backends with Craft's Rust parser and a separate rust-analyzer process.

@@ -1,6 +1,8 @@
 //! Storage-only replay against actual UTF-8 source. Rendering is measured by
 //! the separate GPUI/Rune/Craft project replay.
+#[path = "../../../ui/src/rx/editor_storage.rs"]
 mod tree;
+extern crate alloc;
 
 use std::{collections::{HashSet, VecDeque}, ops::Range, sync::Arc, time::{Duration, Instant}};
 use tree::{Document, Storage};

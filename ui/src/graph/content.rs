@@ -18,7 +18,7 @@ impl Graph<'_> {
         let (text, isolates) = content.resolve();
         self.set_isolates(el, isolates);
         let Some(data) = self.data_mut(el) else { return };
-        if data.text_part.get().map_or(text.as_str().is_empty(), |part| *part.text == text) {
+        if data.text_part.get().map_or(text.len() == 0, |part| *part.text == text) {
             return;
         }
         let change = data.text_part_mut().text.set(text);
@@ -241,7 +241,7 @@ impl Graph<'_> {
             let Some(data) = self.tree.context(el) else { continue };
             let viewport = data.text_part.get().and_then(TextPart::viewport);
             let block = if let Some(viewport) = viewport.filter(|_| plain && data.text_style().no_wrap && !data.text_style().fit) {
-                Arc::new(self.win.text.layout_viewport(data.text(), format, data.text_spans(), viewport, data.block()))
+                Arc::new(self.win.text.layout_viewport(format, data.text_spans(), viewport, data.block()))
             } else if plain {
                 let isolates = data.text_part.get().map_or(&[][..], TextPart::isolates);
                 self.win.text.shared(data.text(), format, isolates, data.text_spans())
@@ -333,7 +333,7 @@ impl Graph<'_> {
         let block = data.block()?;
         let bounds = self.bounds(el)?;
         let wrap = if data.text_style().no_wrap { None } else { Some((bounds.width, self.scale)) };
-        Some(block.byte_at(x - bounds.x, y - bounds.y, wrap, Some((bounds.width, text_align(data)))).min(data.text().len()))
+        Some(block.byte_at(x - bounds.x, y - bounds.y, wrap, Some((bounds.width, text_align(data)))).min(data.text_len()))
     }
 }
 

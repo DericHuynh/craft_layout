@@ -109,13 +109,21 @@ impl HighlightPrefix {
     /// particular, a viewport boundary inside a raw string or block
     /// comment does not turn the token into a parse error at artificial EOF.
     pub fn end(&mut self, lang: &Language, text: &str, end: usize) -> usize {
-        if end >= text.len() { return text.len(); }
+        self.end_available(lang, text, end.min(text.len()), true).unwrap()
+    }
+
+    /// As [`Self::end`], with a source prefix that may omit its tail.
+    /// Returns `None` when lexing inspects past the available bytes.
+    pub fn end_available(&mut self, lang: &Language, text: &str, end: usize, complete: bool) -> Option<usize> {
+        assert!(end <= text.len());
+        if complete && end == text.len() { return Some(end); }
         let keep = self.checkpoints.partition_point(|point| point.offset <= end);
         let (mut at, mut read) = self.checkpoints[..keep].last().map_or((0, 0), |point| (point.offset, point.read));
         let mut tokens = 0;
         while at < end {
             let token = lang.lexer.lex(text.as_bytes(), at);
-            if token.start as usize >= end { return end; }
+            if !complete && token.peek as usize > text.len() { return None; }
+            if token.start as usize >= end { return Some(end); }
             at = token.end as usize;
             read = read.max(token.peek as usize);
             tokens += 1;
@@ -124,7 +132,7 @@ impl HighlightPrefix {
                 tokens = 0;
             }
         }
-        at
+        Some(at)
     }
 }
 

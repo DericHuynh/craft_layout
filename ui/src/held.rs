@@ -7,6 +7,8 @@
 use crate::alloc_prelude::*;
 use alloc::rc::Rc;
 use alloc::string::String;
+use core::cell::OnceCell;
+use crate::rx::editor_viewport::IndexedDocument;
 
 /// Something the graph holds for an element: shared, so a dispatch can keep
 /// it while what it runs removes the element.
@@ -34,11 +36,22 @@ impl<T: ?Sized> Held<T> {
 #[derive(Clone)]
 pub(crate) enum ElementText {
     Owned(String),
-    Shared(alloc::sync::Arc<str>),
+    Document(Rc<DocumentWords>),
     Static(&'static str),
 }
 
+/// A contiguous read belongs to the view that asks for it. Undo roots
+/// keep their tree storage even when the active text has been flattened.
+pub(crate) struct DocumentWords {
+    root: IndexedDocument,
+    full: OnceCell<String>,
+}
+
 impl ElementText {
+    pub(crate) fn document(root: IndexedDocument) -> Self {
+        Self::Document(Rc::new(DocumentWords { root, full: OnceCell::new() }))
+    }
+
     /// Text for the program's life.
     pub(crate) fn literal(text: &'static str) -> Self {
         ElementText::Static(text)
@@ -47,13 +60,24 @@ impl ElementText {
     pub(crate) fn as_str(&self) -> &str {
         match self {
             ElementText::Owned(text) => text,
-            ElementText::Shared(text) => text,
+            ElementText::Document(doc) => doc.full.get_or_init(|| doc.root.to_text()),
             ElementText::Static(text) => text,
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        match self { Self::Document(doc) => doc.root.len(), other => other.as_str().len() }
+    }
+
     pub(crate) fn into_owned(self) -> String {
-        match self { Self::Owned(text) => text, other => String::from(other.as_str()) }
+        match self {
+            Self::Owned(text) => text,
+            Self::Document(doc) => match Rc::try_unwrap(doc) {
+                Ok(own) => own.full.into_inner().unwrap_or_else(|| own.root.to_text()),
+                Err(shared) => shared.root.to_text(),
+            },
+            Self::Static(text) => text.into(),
+        }
     }
 }
 
@@ -65,7 +89,11 @@ impl Default for ElementText {
 
 impl PartialEq for ElementText {
     fn eq(&self, other: &Self) -> bool {
-        matches!((self, other), (Self::Shared(a), Self::Shared(b)) if alloc::sync::Arc::ptr_eq(a, b)) || self.as_str() == other.as_str()
+        match (self, other) {
+            (Self::Document(a), Self::Document(b)) => a.root == b.root,
+            (Self::Document(_), _) | (_, Self::Document(_)) => false,
+            _ => self.as_str() == other.as_str(),
+        }
     }
 }
 

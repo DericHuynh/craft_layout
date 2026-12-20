@@ -435,6 +435,10 @@ impl Node {
         self.text_part.get().map_or("", |part| part.text.as_str())
     }
 
+    pub(crate) fn text_len(&self) -> usize {
+        self.text_part.get().map_or(0, |part| part.text.len())
+    }
+
     /// The text's runs with styles of their own (none for a plain text).
     #[inline]
     pub(crate) fn text_spans(&self) -> &[crate::text::TextSpan] {

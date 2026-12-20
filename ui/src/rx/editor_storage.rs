@@ -1,16 +1,39 @@
-//! Shared balancing and indexing for the two persistent storage prototypes.
-use std::{ops::Range, sync::Arc};
+//! Persistent text revisions indexed by bytes, newlines, and UTF-16 units.
+use alloc::{borrow::Cow, boxed::Box, string::String, sync::Arc, vec::Vec};
+use core::ops::Range;
 
 const LEAF_BYTES: usize = 4096;
 type Link = Option<Arc<Node>>;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Storage { Rope, Pieces }
+pub(crate) enum Storage {
+    Rope,
+    #[allow(dead_code)] // The storage replays also measure shared backing buffers.
+    Pieces,
+}
 
 #[derive(Clone)]
 pub(crate) struct Document {
     root: Link,
     storage: Storage,
+}
+
+impl PartialEq for Document {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.root, &other.root) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Document {}
+
+impl core::fmt::Debug for Document {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Document").field("bytes", &self.len()).field("lines", &self.lines()).finish()
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -116,13 +139,43 @@ impl Document {
     pub(crate) fn len(&self) -> usize { self.summary().bytes }
     pub(crate) fn lines(&self) -> usize { 1 + self.summary().breaks }
 
+    pub(crate) fn row_at(&self, offset: usize) -> usize {
+        let mut bytes = offset.min(self.len());
+        let mut breaks = 0;
+        let Some(mut node) = self.root.as_deref() else { return 0 };
+        loop {
+            match &node.kind {
+                Kind::Branch(left, right) if bytes >= left.summary.bytes => {
+                    bytes -= left.summary.bytes;
+                    breaks += left.summary.breaks;
+                    node = right;
+                }
+                Kind::Branch(left, _) => node = left,
+                Kind::Leaf(leaf) => return breaks + leaf.text().as_bytes()[..bytes].iter().filter(|&&byte| byte == b'\n').count(),
+            }
+        }
+    }
+
+    pub(crate) fn matches(&self, text: &str) -> bool {
+        fn matches(node: &Node, text: &[u8]) -> bool {
+            match &node.kind {
+                Kind::Leaf(leaf) => leaf.text().as_bytes() == text,
+                Kind::Branch(left, right) => {
+                    let (a, b) = text.split_at(left.summary.bytes);
+                    matches(left, a) && matches(right, b)
+                }
+            }
+        }
+        self.len() == text.len() && self.root.as_deref().is_none_or(|root| matches(root, text.as_bytes()))
+    }
+
     /// Share all unchanged subtrees with the old snapshot.
     pub(crate) fn replace(&self, range: Range<usize>, with: &str) -> Self {
         assert!(range.start <= range.end && range.end <= self.len());
         assert!(self.is_char_boundary(range.start) && self.is_char_boundary(range.end));
         let (left, rest) = split(self.root.clone(), range.start);
         let (_, right) = split(rest, range.len());
-        let insert = if with.is_empty() { None } else { Self::open(with.to_owned(), self.storage).root };
+        let insert = if with.is_empty() { None } else { Self::open(String::from(with), self.storage).root };
         Self { root: concat(concat(left, insert), right), storage: self.storage }
     }
 
@@ -170,15 +223,47 @@ impl Document {
         }
     }
 
+    pub(crate) fn byte_of_utf16(&self, mut offset: usize) -> usize {
+        if offset >= self.summary().utf16 { return self.len(); }
+        let mut node = self.root.as_deref().unwrap();
+        let mut bytes = 0;
+        loop {
+            match &node.kind {
+                Kind::Branch(left, right) if offset >= left.summary.utf16 => {
+                    offset -= left.summary.utf16;
+                    bytes += left.summary.bytes;
+                    node = right;
+                }
+                Kind::Branch(left, _) => node = left,
+                Kind::Leaf(leaf) => return bytes + leaf.text().char_indices().find_map(|(at, ch)| {
+                    if offset < ch.len_utf16() { Some(at) }
+                    else { offset -= ch.len_utf16(); None }
+                }).unwrap_or(leaf.text().len()),
+            }
+        }
+    }
+
+    pub(crate) fn slice(&self, range: Range<usize>) -> Cow<'_, str> {
+        if range.is_empty() { return Cow::Borrowed(""); }
+        let (leaf, at) = leaf_at(self.root.as_deref().unwrap(), range.start);
+        if at + range.len() <= leaf.text().len() {
+            return Cow::Borrowed(&leaf.text()[at..at + range.len()]);
+        }
+        let mut text = String::with_capacity(range.len());
+        self.append_range(range, &mut text);
+        Cow::Owned(text)
+    }
+
     pub(crate) fn append_range(&self, range: Range<usize>, output: &mut String) {
         assert!(range.start <= range.end && range.end <= self.len());
         if !range.is_empty() { append(self.root.as_deref().unwrap(), range, output); }
     }
 
+    #[allow(dead_code)] // Used by the standalone storage replay.
     pub(crate) fn retained_bytes(snapshots: &[Self]) -> usize {
-        use std::collections::HashSet;
-        let mut seen_nodes = HashSet::new();
-        let mut seen_buffers = HashSet::new();
+        use alloc::collections::BTreeSet;
+        let mut seen_nodes = BTreeSet::new();
+        let mut seen_buffers = BTreeSet::new();
         let mut stack: Vec<_> = snapshots.iter().filter_map(|doc| doc.root.as_ref()).collect();
         let mut bytes = 0;
         while let Some(node) = stack.pop() {
@@ -329,9 +414,26 @@ mod tests {
         assert_eq!(doc.lines(), lines.len());
         for (row, &at) in lines.iter().enumerate().step_by((lines.len() / 7).max(1)) {
             assert_eq!(doc.line_start(row), at);
-            assert_eq!(doc.utf16_offset(at), model[..at].encode_utf16().count());
+            assert_eq!(doc.row_at(at), row);
+            let units = model[..at].encode_utf16().count();
+            assert_eq!(doc.utf16_offset(at), units);
+            assert_eq!(doc.byte_of_utf16(units), at);
         }
         if let Some(root) = &doc.root { check(root); }
+    }
+
+    #[test]
+    fn utf16_inside_a_surrogate_pair_points_to_the_same_character_after_split() {
+        let prefix = "a".repeat(LEAF_BYTES - 2);
+        let start = prefix.len();
+        for storage in [Storage::Rope, Storage::Pieces] {
+            let doc = Document::open(prefix.clone() + "🦀\r\nfin", storage);
+            assert_eq!(doc.byte_of_utf16(start + 1), start);
+            let doc = doc.replace(start..start, "é");
+            assert_eq!(doc.byte_of_utf16(start + 2), start + "é".len());
+            assert_eq!(doc.row_at(start + "é🦀\r\n".len()), 1);
+            assert!(doc.matches(&(prefix.clone() + "é🦀\r\nfin")));
+        }
     }
 
     #[test]
@@ -354,7 +456,7 @@ mod tests {
                 while !model.is_char_boundary(end) { end -= 1; }
                 let snippet = snippets[next(snippets.len())];
                 let before = doc.clone();
-                let old = model[start..end].to_owned();
+                let old = String::from(&model[start..end]);
                 doc = doc.replace(start..end, snippet);
                 model.replace_range(start..end, snippet);
                 if step % 31 == 0 {

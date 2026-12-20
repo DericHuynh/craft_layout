@@ -14,7 +14,6 @@
 //! highlighting off).
 
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -324,8 +323,9 @@ fn tokens_through(language: Language, text: &str, end: usize) -> Vec<(Range<usiz
 
 /// Highlight just the requested range when no grammar is available. The
 /// scanner still sees enough source to classify tokens crossing either edge.
-pub(crate) fn styled_viewport(language: Language, text: &Arc<str>, range: Range<usize>, colors: &SyntaxColors) -> crate::rx::Text {
-    styled_document_tokens(text, tokens_through(language, text, range.end).into_iter().filter_map(|(span, token)| {
+pub(crate) fn styled_viewport(language: Language, text: &crate::rx::editor_viewport::IndexedDocument, range: Range<usize>, colors: &SyntaxColors) -> crate::rx::Text {
+    let source = text.slice(0..text.len());
+    styled_document_tokens(text, tokens_through(language, &source, range.end).into_iter().filter_map(|(span, token)| {
         let overlap = span.start.max(range.start)..span.end.min(range.end);
         (overlap.start < overlap.end).then_some((overlap, token))
     }), colors)
@@ -466,21 +466,21 @@ pub fn styled(language: Language, text: &str, colors: &SyntaxColors) -> crate::r
 /// [`styled`] draws a language's: from another highlighter (craft_syntax's,
 /// `LiveHighlight` with the `syntax` feature).
 pub fn styled_tokens(text: &str, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> crate::rx::Text {
-    crate::rx::Text::styled_data(String::from(text), token_runs(text, tokens, colors))
+    crate::rx::Text::styled_data(String::from(text), token_runs(text.len(), |at| text.is_char_boundary(at), tokens, colors))
 }
 
-pub(crate) fn styled_document_tokens(text: &Arc<str>, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> crate::rx::Text {
-    crate::rx::Text::styled_document(text.clone(), token_runs(text, tokens, colors))
+pub(crate) fn styled_document_tokens(text: &crate::rx::editor_viewport::IndexedDocument, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> crate::rx::Text {
+    crate::rx::Text::styled_document(text.clone(), token_runs(text.len(), |at| text.is_char_boundary(at), tokens, colors))
 }
 
-fn token_runs(text: &str, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> Vec<crate::view::SpanRange> {
+fn token_runs(len: usize, is_boundary: impl Fn(usize) -> bool, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> Vec<crate::view::SpanRange> {
     use crate::view::SpanRange;
     let tokens = tokens.into_iter();
     let mut runs = Vec::with_capacity(tokens.size_hint().0);
     let mut at = 0;
     for (range, token) in tokens {
-        if range.start < at || range.start >= range.end || range.end > text.len()
-            || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) { continue; }
+        if range.start < at || range.start >= range.end || range.end > len
+            || !is_boundary(range.start) || !is_boundary(range.end) { continue; }
         let color = match token {
             Token::Keyword => Some(colors.keyword),
             Token::String => Some(colors.string),
@@ -513,7 +513,7 @@ pub(crate) use live::ViewportHighlight;
 #[cfg(feature = "syntax")]
 mod live {
     use super::{Language, Token};
-    use crate::rx::editor_viewport::{IndexedDocument, common_prefix, edit_bounds};
+    use crate::rx::editor_viewport::{IndexedDocument, edit_bounds};
     use alloc::rc::Rc;
     use alloc::string::String;
     use alloc::sync::Arc;
@@ -570,8 +570,7 @@ mod live {
     /// queries and painted spans are confined to the requested bytes.
     pub(crate) struct ViewportHighlight {
         doc: Document,
-        source: Arc<str>,
-        source_revision: Option<u64>,
+        source: Option<IndexedDocument>,
         prefix: HighlightPrefix,
         highlighter: Rc<Highlighter>,
         captures: hashbrown::HashMap<NodeId, Vec<craft_syntax::highlight::Captured>>,
@@ -582,45 +581,65 @@ mod live {
     impl ViewportHighlight {
         pub(crate) fn new(language: Language) -> Option<Self> {
             let (lang, highlighter) = compiled(language)?;
-            Some(Self { doc: Document::parse(lang, String::new()), source: Arc::from(""), source_revision: None, prefix: HighlightPrefix::default(), highlighter, captures: hashbrown::HashMap::new(), last_range: 0..0, tokens: Vec::new() })
+            Some(Self { doc: Document::parse(lang, String::new()), source: None, prefix: HighlightPrefix::default(), highlighter, captures: hashbrown::HashMap::new(), last_range: 0..0, tokens: Vec::new() })
         }
 
         pub(crate) fn tokens(&mut self, document: &IndexedDocument, range: Range<usize>) -> &[(Range<usize>, Token)] {
-            let text = &document.text;
-            // A small amount of grammatical lookahead keeps a cut at the
-            // viewport from ending immediately in a partial next line.
-            let following = &text[range.end..];
-            let wanted = range.end + following.match_indices('\n').nth(1).map_or(following.len(), |(at, _)| at + 1);
+            // Keep two lines of lookahead and extend the available
+            // prefix when a lexer probe crosses its end.
+            let wanted = document.line_start((document.row_at(range.end) + 2).min(document.lines()));
             let existing = self.doc.text();
-            let edit = document.edit_after(self.source_revision);
-            let unchanged = if Arc::ptr_eq(&self.source, text) { true } else {
-                let start = edit.map_or_else(|| common_prefix(&self.source, text), |edit| edit.start);
+            let edit = document.edit_after(self.source.as_ref());
+            let unchanged = if self.source.as_ref() == Some(document) { true } else {
+                let start = edit.map_or(0, |edit| edit.start);
                 let changed_lookahead = self.prefix.invalidate(start);
-                self.source = text.clone();
-                self.source_revision = Some(document.revision);
+                self.source = Some(document.clone());
                 start > existing.len() && !changed_lookahead
             };
             if unchanged && wanted <= existing.len() && range == self.last_range { return &self.tokens; }
             if !unchanged || wanted > existing.len() {
-                let end = self.prefix.end(self.doc.language(), text, wanted);
-                let prefix = &text[..end];
-                if unchanged {
-                    let start = existing.len();
-                    self.doc.edit(start..start, &prefix[start..]);
-                } else if let Some(edit) = edit.filter(|edit| edit.old_end <= existing.len() && edit.new_end <= end) {
-                    self.doc.edit(edit.old_range(), &prefix[edit.new_range()]);
-                    // A newline edit or a scroll may also move the end of
-                    // the prefix. The replacement already placed its tail.
-                    let parsed = self.doc.text().len();
-                    if parsed < end { self.doc.edit(parsed..parsed, &prefix[parsed..]); }
-                    if parsed > end { self.doc.edit(end..parsed, ""); }
-                } else if prefix != existing {
-                    let (start, suffix) = edit_bounds(existing, prefix);
-                    self.doc.edit(start..existing.len() - suffix, &prefix[start..prefix.len() - suffix]);
+                // Reuse the parser's own buffer when it already covers
+                // the requested rows. Local edits need one range read.
+                let patched = edit.filter(|edit| edit.old_end <= self.doc.text().len()
+                    && edit.new_end <= wanted.saturating_add(1024));
+                if let Some(edit) = patched {
+                    self.doc.edit(edit.old_range(), &document.slice(edit.new_range()));
                 }
+                let parsed = self.doc.text().len();
+                let existing_end = if (unchanged || patched.is_some()) && wanted <= parsed {
+                    self.prefix.end_available(self.doc.language(), self.doc.text(), wanted, parsed == document.len())
+                } else { None };
+                let end = if let Some(end) = existing_end {
+                    if parsed > end { self.doc.edit(end..parsed, ""); }
+                    end
+                } else {
+                    let mut available = wanted.saturating_add(1024).min(document.len());
+                    let (text, end) = loop {
+                        while !document.is_char_boundary(available) { available += 1; }
+                        let text = document.slice(0..available);
+                        if let Some(end) = self.prefix.end_available(self.doc.language(), &text, wanted, available == document.len()) {
+                            break (text, end);
+                        }
+                        available += available.max(1024).min(document.len() - available);
+                    };
+                    let prefix = &text[..end];
+                    if unchanged || patched.is_some() {
+                        if parsed < end { self.doc.edit(parsed..parsed, &prefix[parsed..]); }
+                        if parsed > end { self.doc.edit(end..parsed, ""); }
+                    } else if let Some(edit) = edit.filter(|edit| edit.old_end <= parsed && edit.new_end <= end) {
+                        self.doc.edit(edit.old_range(), &prefix[edit.new_range()]);
+                        let now = self.doc.text().len();
+                        if now < end { self.doc.edit(now..now, &prefix[now..]); }
+                        if now > end { self.doc.edit(end..now, ""); }
+                    } else if prefix != self.doc.text() {
+                        let (start, suffix) = edit_bounds(self.doc.text(), prefix);
+                        self.doc.edit(start..parsed - suffix, &prefix[start..end - suffix]);
+                    }
+                    end
+                };
                 if !self.doc.pending().is_empty() {
                     for node in self.doc.reparse().removed { self.captures.remove(&node); }
-                    crate::stages::count("editor.parsed_prefix_bytes", prefix.len());
+                    crate::stages::count("editor.parsed_prefix_bytes", end);
                 }
             }
             let tree = self.doc.tree();
@@ -722,26 +741,44 @@ mod tests {
         for _ in 0..100 { text.push_str("fn offscreen() {}\n"); }
         let mut window = ViewportHighlight::new(Language::Rust).unwrap();
         let mut full = LiveHighlight::new(Language::Rust, &text).unwrap();
-        let mut index = crate::rx::editor_viewport::LineIndex::default();
+        let mut document = crate::rx::editor_viewport::IndexedDocument::open(&text);
         for (old, replacement) in [("", ""), ("42", "'x'"), ("'x'", "120")] {
             if old == "'x'" {
                 text = text.replace("let raw", "let renamed");
-                index.update(&text, None);
+                document = crate::rx::editor_viewport::IndexedDocument::open(&text);
             }
-            let edit = (!old.is_empty()).then(|| {
+            if !old.is_empty() {
                 let start = text.find(old).unwrap();
-                let old_end = start + old.len();
-                text.replace_range(start..old_end, replacement);
-                crate::rx::editor_viewport::ByteEdit { start, old_end, new_end: start + replacement.len() }
-            });
+                let range = start..start + old.len();
+                text.replace_range(range.clone(), replacement);
+                document = document.replace(range, replacement);
+            }
             let from = text.find("inside raw").unwrap();
             let to = text.find("}\n").unwrap();
             let expected: Vec<_> = full.tokens(&text).iter().filter_map(|(span, token)| {
                 let overlap = span.start.max(from)..span.end.min(to);
                 (overlap.start < overlap.end).then_some((overlap, *token))
             }).collect();
-            assert_eq!(window.tokens(&index.update(&text, edit), from..to), expected);
+            assert_eq!(window.tokens(&document, from..to), expected);
         }
+    }
+
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn viewport_extends_a_partial_source_through_a_long_token() {
+        let body = "long raw-string continuation\n".repeat(200);
+        let text = alloc::format!("fn f() {{ let title = r#\"start\n{body}\"#; }}");
+        let document = crate::rx::editor_viewport::IndexedDocument::open(&text);
+        let mut viewport = ViewportHighlight::new(Language::Rust).unwrap();
+        let mut full = LiveHighlight::new(Language::Rust, &text).unwrap();
+        let start = text.find("long raw").unwrap();
+        let end = start + "long raw-string continuation\n".len();
+        let expected = full.tokens(&text).iter().filter_map(|(span, token)| {
+            let overlap = span.start.max(start)..span.end.min(end);
+            (overlap.start < overlap.end).then_some((overlap, *token))
+        }).collect::<Vec<_>>();
+        assert!(!expected.is_empty());
+        assert_eq!(viewport.tokens(&document, start..end), expected);
     }
 
     #[cfg(feature = "syntax")]

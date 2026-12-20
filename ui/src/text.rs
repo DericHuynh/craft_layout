@@ -1208,29 +1208,23 @@ impl TextSystem {
     /// Lay out the requested unwrapped lines, keeping their document byte
     /// offsets and logical y positions. Adjacent requested lines share one
     /// shaping job, including their inline font runs.
-    pub(crate) fn layout_viewport(&mut self, text: &str, format: TextFormat, spans: &[TextSpan], viewport: &TextViewport, previous: Option<&TextBlock>) -> TextBlock {
+    pub(crate) fn layout_viewport(&mut self, format: TextFormat, spans: &[TextSpan], viewport: &TextViewport, previous: Option<&TextBlock>) -> TextBlock {
         let Some(font) = self.select(&format) else { return TextBlock::empty(format) };
         let mut paragraphs = Vec::new();
-        let mut width = previous.filter(|block| block.format == format && block.viewport.as_ref().is_some_and(|old| Arc::ptr_eq(&old.starts, &viewport.starts)))
+        let mut width = previous.filter(|block| block.format == format && block.viewport.as_ref().is_some_and(|old| old.source == viewport.source))
             .map_or(0.0, |block| block.width);
         for rows in &viewport.rows {
-            let start = viewport.starts[rows.start];
-            let end = viewport.starts.get(rows.end).map_or(text.len(), |&next| next - 1);
-            let mut rtl = format.rtl;
-            if format.auto {
-                // Neutral lines inherit the last strong paragraph, even
-                // when it is above the viewport.
-                for line in text[..start].rsplit('\n') {
-                    if let Some(direction) = crate::intl::direction(line) { rtl = direction == crate::style::Dir::Rtl; break; }
-                }
-            }
+            let start = viewport.source.line_start(rows.start);
+            let end = viewport.source.line_start(rows.end) - usize::from(rows.end < viewport.source.lines());
+            let rtl = if format.auto { viewport.source.prior_direction(rows.start).map(|dir| dir == crate::style::Dir::Rtl).unwrap_or(format.rtl) }
+                else { format.rtl };
             let local: Vec<_> = spans.iter().take_while(|span| (span.start as usize) < end)
                 .filter_map(|span| {
                     let lo = start.max(span.start as usize);
                     let hi = end.min(span.end as usize);
                     (lo < hi).then(|| TextSpan { start: (lo - start) as u32, end: (hi - start) as u32, style: span.style })
                 }).collect();
-            let piece = self.layout_rich(&text[start..end], TextFormat { rtl, ..format }, &[], &local);
+            let piece = self.layout_rich(&viewport.source.rows(rows.clone()), TextFormat { rtl, ..format }, &[], &local);
             width = width.max(piece.width);
             paragraphs.extend(piece.paragraphs.into_iter().map(|mut paragraph| { paragraph.base += start; paragraph }));
         }
@@ -1529,10 +1523,10 @@ pub(crate) struct TextBlock {
 }
 
 /// The lines available in an unwrapped text block. `rows` are sorted,
-/// disjoint, nonempty ranges into the document's line `starts`.
+/// disjoint, nonempty ranges into the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TextViewport {
-    pub starts: Arc<[usize]>,
+    pub source: crate::rx::editor_viewport::RowSource,
     pub rows: Vec<core::ops::Range<usize>>,
 }
 
@@ -1542,7 +1536,7 @@ impl TextViewport {
             if paragraph < rows.len() { return rows.start + paragraph; }
             paragraph -= rows.len();
         }
-        self.starts.len()
+        self.source.lines()
     }
 
     fn paragraph(&self, row: usize) -> Option<usize> {
@@ -1662,7 +1656,7 @@ impl TextBlock {
     /// measure on any thread, which keeps its own answers (a block is
     /// shared by elements, and threads would take turns at its cache).
     pub(crate) fn measure_apart(&self, wrap: Option<f32>) -> (f32, f32) {
-        if let Some(viewport) = &self.viewport { return (self.width, viewport.starts.len() as f32 * self.format.line_height); }
+        if let Some(viewport) = &self.viewport { return (self.width, viewport.source.lines() as f32 * self.format.line_height); }
         if self.paragraphs.is_empty() {
             return (0.0, self.format.line_height);
         }
@@ -1941,7 +1935,7 @@ impl TextBlock {
 
     /// The size of the text with lines wrapped at `wrap`.
     pub(crate) fn measure(&self, wrap: Option<f32>) -> (f32, f32) {
-        if let Some(viewport) = &self.viewport { return (self.width, viewport.starts.len() as f32 * self.format.line_height); }
+        if let Some(viewport) = &self.viewport { return (self.width, viewport.source.lines() as f32 * self.format.line_height); }
         if self.paragraphs.is_empty() {
             return (0.0, self.format.line_height);
         }
@@ -2061,7 +2055,7 @@ impl TextBlock {
         let lines = self.wrapped(wrap);
         let mut answer = (0.0, 0.0);
         let indices = if let Some(viewport) = &self.viewport {
-            let row = viewport.starts.partition_point(|&start| start <= byte).saturating_sub(1);
+            let row = viewport.source.row_at(byte);
             answer.1 = row as f32 * self.format.line_height;
             let Some(index) = viewport.paragraph(row) else { return answer };
             index..index + 1
@@ -2136,7 +2130,7 @@ impl TextBlock {
             let last = lines.get(index + 1).is_none_or(|next| next.paragraph != line.paragraph);
             let at = paragraph.base + paragraph.len;
             let row = self.viewport.as_ref().map_or(index, |view| view.row(index));
-            let has_next = self.viewport.as_ref().map_or((line.paragraph as usize) + 1 < self.paragraphs.len(), |view| row + 1 < view.starts.len());
+            let has_next = self.viewport.as_ref().map_or((line.paragraph as usize) + 1 < self.paragraphs.len(), |view| row + 1 < view.source.lines());
             if last && has_next && at >= from && at < to {
                 let x = if paragraph.rtl { left - BREAK } else { left + line.width };
                 spans.push((x, x + BREAK));
@@ -2163,8 +2157,8 @@ impl TextBlock {
         let lines = self.wrapped(wrap);
         let row = crate::math::floor(y / self.format.line_height.max(1.0)).max(0.0) as usize;
         let index = if let Some(viewport) = &self.viewport {
-            let row = row.min(viewport.starts.len() - 1);
-            let Some(index) = viewport.paragraph(row) else { return viewport.starts[row] };
+            let row = row.min(viewport.source.lines() - 1);
+            let Some(index) = viewport.paragraph(row) else { return viewport.source.line_start(row) };
             index
         } else { row.min(lines.len() - 1) };
         let line = lines[index];
@@ -2322,8 +2316,11 @@ mod tests {
         let mut system = TextSystem::new();
         let format = TextFormat { auto: true, ..TextFormat::default() };
         let full = system.layout(text, format);
-        let viewport = TextViewport { starts: starts.clone(), rows: alloc::vec![1..3, 4..6] };
-        let window = system.layout_viewport(text, format, &[], &viewport, None);
+        let source = crate::rx::editor_viewport::RowSource::Text(crate::rx::editor_storage::Document::open(
+            text.into(), crate::rx::editor_storage::Storage::Pieces,
+        ));
+        let viewport = TextViewport { source, rows: alloc::vec![1..3, 4..6] };
+        let window = system.layout_viewport(format, &[], &viewport, None);
         assert_eq!(window.paragraphs.len(), 4);
         assert_eq!(window.measure(None).1, full.measure(None).1);
         for row in [1, 2, 4, 5] {

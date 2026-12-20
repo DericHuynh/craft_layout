@@ -1,6 +1,7 @@
 //! Document line numbers stay independent of the materialized text rows.
 
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{borrow::Cow, rc::{Rc, Weak}, string::String, vec::Vec};
+use super::editor_storage::{Document, Storage};
 use core::ops::Range;
 use crate::text::TextViewport;
 
@@ -48,83 +49,159 @@ impl ByteEdit {
     pub(crate) fn old_range(self) -> Range<usize> { self.start..self.old_end }
     pub(crate) fn new_range(self) -> Range<usize> { self.start..self.new_end }
 
-    /// A bound setter can rewrite or refuse a field edit, and a frame can
-    /// observe several writes together. Trust the hint only when the
-    /// unchanged bytes match the two actual snapshots.
-    fn connects(self, old: &str, new: &str) -> bool {
-        old.get(..self.start).zip(new.get(..self.start)).is_some_and(|(a, b)| a == b)
-            && old.get(self.old_end..).zip(new.get(self.new_end..)).is_some_and(|(a, b)| a == b)
+}
+
+/// One immutable row source for layout. Gutter numbers need no allocated
+/// document: their byte positions follow from the number of digits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RowSource {
+    Text(Document),
+    Numbers(usize),
+}
+
+impl RowSource {
+    pub(crate) fn lines(&self) -> usize {
+        match self { Self::Text(text) => text.lines(), Self::Numbers(lines) => *lines }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            Self::Numbers(lines) => number_offset(*lines).saturating_sub(1),
+        }
+    }
+
+    pub(crate) fn line_start(&self, row: usize) -> usize {
+        if row == self.lines() { return self.len(); }
+        match self { Self::Text(text) => text.line_start(row), Self::Numbers(_) => number_offset(row) }
+    }
+
+    pub(crate) fn row_at(&self, byte: usize) -> usize {
+        match self {
+            Self::Text(text) => text.row_at(byte),
+            Self::Numbers(lines) => {
+                let (mut low, mut high) = (0, *lines);
+                while high - low > 1 {
+                    let mid = low + (high - low) / 2;
+                    if number_offset(mid) <= byte { low = mid; } else { high = mid; }
+                }
+                low
+            }
+        }
+    }
+
+    pub(crate) fn rows(&self, rows: Range<usize>) -> Cow<'_, str> {
+        match self {
+            Self::Text(text) => {
+                let end = self.line_start(rows.end) - usize::from(rows.end < self.lines());
+                text.slice(self.line_start(rows.start)..end)
+            }
+            Self::Numbers(_) => {
+                use core::fmt::Write;
+                let mut output = String::new();
+                for row in rows.clone() {
+                    if row != rows.start { output.push('\n'); }
+                    let _ = write!(output, "{}", row + 1);
+                }
+                Cow::Owned(output)
+            }
+        }
+    }
+
+    /// A neutral first paragraph in a band inherits the preceding direction.
+    pub(crate) fn prior_direction(&self, row: usize) -> Option<crate::style::Dir> {
+        if let Self::Text(_) = self {
+            for row in (0..row).rev() {
+                if let Some(dir) = crate::intl::direction(&self.rows(row..row + 1)) { return Some(dir); }
+            }
+        }
+        None
     }
 }
 
-#[derive(Default)]
-pub(crate) struct LineIndex {
-    document: Option<IndexedDocument>,
+fn number_offset(rows: usize) -> usize {
+    let mut offset = 2 * rows;
+    let mut power = 10;
+    while power <= rows {
+        offset += rows - power + 1;
+        let Some(next) = power.checked_mul(10) else { break };
+        power = next;
+    }
+    offset
 }
 
-/// The text and offsets of one document revision. All viewport paints of
-/// this revision share the same allocations.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct IndexedDocument {
-    pub text: Arc<str>,
-    pub starts: Arc<[usize]>,
-    pub revision: u64,
-    edit: Option<ByteEdit>,
+#[derive(Clone)]
+pub(crate) struct IndexedDocument(Rc<Revision>);
+
+struct Revision {
+    source: RowSource,
+    #[cfg_attr(not(feature = "syntax"), allow(dead_code))]
+    edit: Option<(Weak<Revision>, ByteEdit)>,
+}
+
+impl core::fmt::Debug for IndexedDocument {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("IndexedDocument").field("bytes", &self.len()).field("rows", &self.lines()).finish()
+    }
+}
+
+impl PartialEq for IndexedDocument {
+    fn eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
 }
 
 impl IndexedDocument {
-    pub(super) fn numbered(lines: usize) -> Self {
-        use core::fmt::Write;
-        let mut text = alloc::string::String::new();
-        let mut starts = Vec::with_capacity(lines);
-        for number in 1..=lines {
-            if number != 1 { text.push('\n'); }
-            starts.push(text.len());
-            let _ = write!(text, "{number}");
+    fn new(source: RowSource, edit: Option<(Weak<Revision>, ByteEdit)>) -> Self {
+        Self(Rc::new(Revision { source, edit }))
+    }
+
+    pub(crate) fn open(text: &str) -> Self {
+        Self::new(RowSource::Text(Document::open(text.into(), Storage::Rope)), None)
+    }
+
+    pub(super) fn numbered(lines: usize) -> Self { Self::new(RowSource::Numbers(lines), None) }
+    pub(crate) fn len(&self) -> usize { self.0.source.len() }
+    pub(crate) fn lines(&self) -> usize { self.0.source.lines() }
+    pub(crate) fn row_at(&self, offset: usize) -> usize { self.0.source.row_at(offset) }
+    pub(crate) fn line_start(&self, row: usize) -> usize { self.0.source.line_start(row) }
+
+    fn pieces(&self) -> &Document {
+        let RowSource::Text(text) = &self.0.source else { unreachable!("editable document") };
+        text
+    }
+
+    pub(crate) fn is_char_boundary(&self, byte: usize) -> bool { self.pieces().is_char_boundary(byte) }
+    pub(super) fn matches(&self, text: &str) -> bool { self.pieces().matches(text) }
+    pub(super) fn byte_of_utf16(&self, offset: usize) -> usize { self.pieces().byte_of_utf16(offset) }
+    pub(super) fn utf16_offset(&self, byte: usize) -> usize { self.pieces().utf16_offset(byte) }
+
+    pub(crate) fn slice(&self, range: Range<usize>) -> Cow<'_, str> { self.pieces().slice(range) }
+
+    pub(crate) fn to_text(&self) -> String {
+        match &self.0.source {
+            RowSource::Text(text) => {
+                let mut output = String::with_capacity(text.len());
+                text.append_range(0..text.len(), &mut output);
+                output
+            }
+            source => source.rows(0..source.lines()).into_owned(),
         }
-        Self { text: text.into(), starts: starts.into(), revision: 0, edit: None }
     }
 
-    /// A reader can use this edit when it consumed the immediately
-    /// preceding revision. A reader that skipped revisions compares text.
+    pub(crate) fn replace(&self, range: Range<usize>, text: &str) -> Self {
+        let edit = ByteEdit::replace(range.clone(), text.len());
+        let source = RowSource::Text(self.pieces().replace(range, text));
+        Self::new(source, Some((Rc::downgrade(&self.0), edit)))
+    }
+
     #[cfg(feature = "syntax")]
-    pub(crate) fn edit_after(&self, previous: Option<u64>) -> Option<ByteEdit> {
-        self.edit.filter(|_| previous.is_some_and(|revision| revision.wrapping_add(1) == self.revision))
+    pub(crate) fn edit_after(&self, previous: Option<&Self>) -> Option<ByteEdit> {
+        let (before, edit) = self.0.edit.as_ref()?;
+        previous.filter(|previous| core::ptr::eq(before.as_ptr(), Rc::as_ptr(&previous.0))).map(|_| *edit)
     }
-}
 
-impl LineIndex {
-    pub(crate) fn update(&mut self, text: &str, hint: Option<ByteEdit>) -> IndexedDocument {
-        let mut starts = Vec::new();
-        let (revision, edit) = if let Some(previous) = &self.document {
-            if &*previous.text == text { return previous.clone(); }
-            let edit = hint.filter(|edit| edit.connects(&previous.text, text))
-                .unwrap_or_else(|| ByteEdit::between(&previous.text, text));
-            let ByteEdit { start, old_end, new_end } = edit;
-            let kept = previous.starts.partition_point(|&offset| offset <= start);
-            let tail = previous.starts.partition_point(|&offset| offset <= old_end);
-            starts.reserve(previous.starts.len());
-            starts.extend_from_slice(&previous.starts[..kept]);
-            starts.extend(newlines(&text[start..new_end]).map(|at| at + start));
-            starts.extend(previous.starts[tail..].iter().map(|&at| at - old_end + new_end));
-            (previous.revision.wrapping_add(1), Some(edit))
-        } else {
-            starts.push(0);
-            starts.extend(newlines(text));
-            (0, None)
-        };
-        let document = IndexedDocument { text: text.into(), starts: starts.into(), revision, edit };
-        self.document = Some(document.clone());
-        document
+    pub(super) fn layout(&self, band: Range<usize>, asked: &[usize]) -> TextViewport {
+        TextViewport { rows: rows_needed(&self.0.source, band, asked), source: self.0.source.clone() }
     }
-}
-
-pub(super) fn newlines(text: &str) -> impl Iterator<Item = usize> + '_ {
-    text.match_indices('\n').map(|(index, _)| index + 1)
-}
-
-pub(super) fn row(starts: &[usize], byte: usize) -> usize {
-    starts.partition_point(|&start| start <= byte).saturating_sub(1)
 }
 
 /// The same row band drives syntax, source layout, and the gutter.
@@ -147,23 +224,21 @@ impl EditorViewport {
     }
 
     pub(super) fn bytes(&self, document: &IndexedDocument) -> Range<usize> {
-        document.starts[self.band.start]..document.starts.get(self.band.end).copied().unwrap_or(document.text.len())
+        document.line_start(self.band.start)..document.line_start(self.band.end)
     }
 
     pub(super) fn layout(&self, document: &IndexedDocument, asked: &[usize]) -> TextViewport {
-        let starts = document.starts.clone();
-        let rows = rows_needed(&starts, self.band.clone(), asked);
-        TextViewport { starts, rows }
+        document.layout(self.band.clone(), asked)
     }
 }
 
-fn rows_needed(starts: &[usize], band: Range<usize>, asked: &[usize]) -> Vec<Range<usize>> {
+fn rows_needed(source: &RowSource, band: Range<usize>, asked: &[usize]) -> Vec<Range<usize>> {
     // Host and caret geometry can ask for rows beyond the shaped band.
     if asked.is_empty() { return alloc::vec![band]; }
     let mut ranges = alloc::vec![band];
     for &byte in asked {
-        let at = row(starts, byte);
-        ranges.push(at.saturating_sub(1)..(at + 2).min(starts.len()));
+        let at = source.row_at(byte);
+        ranges.push(at.saturating_sub(1)..(at + 2).min(source.lines()));
     }
     ranges.sort_unstable_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
@@ -181,33 +256,49 @@ mod tests {
 
     #[test]
     fn incremental_rows_match_a_fresh_index_after_unicode_and_newline_edits() {
-        let mut index = LineIndex::default();
+        let mut doc = IndexedDocument::open("");
         for text in ["", "甲\né😀\nlast\n", "甲\né\n😀\nlast\n", "甲😀\nlast\n", "甲😀\nlast", "\n\n甲😀\nlast"] {
-            assert!(index.update(text, None).starts.iter().copied().eq(core::iter::once(0).chain(newlines(text))));
+            let edit = ByteEdit::between(&doc.to_text(), text);
+            doc = doc.replace(edit.old_range(), &text[edit.new_range()]);
+            let starts = (0..doc.lines()).map(|row| doc.line_start(row));
+            assert!(starts.eq(core::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1))));
         }
     }
 
     #[test]
+    #[cfg(feature = "syntax")]
     fn the_index_keeps_a_known_replacement_and_diffs_a_stale_hint() {
-        let mut index = LineIndex::default();
-        let before = index.update("a\nx\nx\nz", None);
+        let before = IndexedDocument::open("a\nx\nx\nz");
         let insertion = ByteEdit::replace(2..2, 2);
-        let after = index.update("a\nx\nx\nx\nz", Some(insertion));
-        assert_eq!(after.edit, Some(insertion), "keep the edited row among identical rows");
-        assert_eq!(&*after.starts, &[0, 2, 4, 6, 8]);
-        assert_eq!(after.revision, before.revision + 1);
+        let after = before.replace(2..2, "x\n");
+        assert_eq!(after.edit_after(Some(&before)), Some(insertion), "keep the edited row among identical rows");
+        assert_eq!((0..after.lines()).map(|row| after.line_start(row)).collect::<Vec<_>>(), [0, 2, 4, 6, 8]);
 
         let rewritten = "💡\na\nz";
-        let after_app_write = index.update(rewritten, Some(insertion));
-        assert!(after_app_write.starts.iter().copied().eq(core::iter::once(0).chain(newlines(rewritten))));
-        assert_eq!(after_app_write.edit, Some(ByteEdit::between(&after.text, rewritten)));
-        #[cfg(feature = "syntax")]
-        assert!(after_app_write.edit_after(Some(before.revision)).is_none());
+        let edit = ByteEdit::between(&after.to_text(), rewritten);
+        let after_app_write = after.replace(edit.old_range(), &rewritten[edit.new_range()]);
+        let starts = (0..after_app_write.lines()).map(|row| after_app_write.line_start(row));
+        assert!(starts.eq(core::iter::once(0).chain(rewritten.match_indices('\n').map(|(at, _)| at + 1))));
+        assert_eq!(after_app_write.edit_after(Some(&after)), Some(edit));
+        assert!(after_app_write.edit_after(Some(&before)).is_none());
     }
 
     #[test]
     fn distant_caret_does_not_materialize_offscreen_rows_between_it_and_viewport() {
-        let starts: Vec<_> = (0..8192).map(|row| 10 * row).collect();
-        assert_eq!(rows_needed(&starts, 18..52, &[40000]), [18..52, 3999..4002]);
+        let text = "123456789\n".repeat(8191);
+        let source = RowSource::Text(Document::open(text, Storage::Pieces));
+        assert_eq!(rows_needed(&source, 18..52, &[40000]), [18..52, 3999..4002]);
+    }
+
+    #[test]
+    fn virtual_gutter_positions_match_materialized_numbers() {
+        let doc = IndexedDocument::numbered(1008);
+        let text = doc.to_text();
+        assert_eq!(doc.len(), text.len());
+        for (row, line) in text.split('\n').enumerate() {
+            let at = doc.line_start(row);
+            assert_eq!(&text[at..at + line.len()], line);
+            assert_eq!(doc.row_at(at + line.len()), row);
+        }
     }
 }

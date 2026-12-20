@@ -177,12 +177,8 @@ impl Text {
         Text::new(words, More { runs, ..More::default() }, Source::Joined(TextOrigin::Data))
     }
 
-    pub(crate) fn styled_document(words: alloc::sync::Arc<str>, runs: Vec<SpanRange>) -> Text {
-        Text { words: ElementText::Shared(words), more: More { runs, ..More::default() }.boxed(), source: Source::Document }
-    }
-
-    pub(crate) fn document_value(words: String) -> Text {
-        Text::new(words, More::default(), Source::Document)
+    pub(crate) fn styled_document(words: crate::rx::editor_viewport::IndexedDocument, runs: Vec<SpanRange>) -> Text {
+        Text { words: ElementText::document(words), more: More { runs, ..More::default() }.boxed(), source: Source::Document }
     }
 
     pub(crate) fn in_viewport(mut self, viewport: crate::text::TextViewport) -> Self {

@@ -1,15 +1,11 @@
 # Editor document and syntax plan
 
-The editor now shapes one row band and shares each immutable document
-revision with the renderer. Local edits still flow through a bound
-`String`. The field keeps full-string undo and rejection snapshots, the
-line index compares snapshots and copies its offsets, and the syntax
-engine owns a contiguous parsed prefix. A jump into a new region can
-still synchronously parse the preceding source.
-
-Start with edit transactions and document storage. Prototype parser
-checkpoints after the document can supply ranges without flattening.
-Keep the existing `CodeEditor` bindings as compatibility adapters.
+The code editor shares immutable rope roots with undo, viewport layout,
+and syntax. The existing `String` binding still exposes edits immediately.
+A document root supplies line and UTF-16 offsets. Layout shapes the
+requested row ranges, and syntax keeps a contiguous parsed prefix.
+Jumping into a new region can still synchronously parse the preceding
+source.
 
 ## 1. Carry the edit through the field
 
@@ -28,14 +24,12 @@ input tests as acceptance tests. Add randomized comparisons against a
 boundaries, CRLF, emoji, and mixed-direction text. See [the field's write
 path](../../src/rx/text_input.rs) and [the syntax edit journal](../../../syntax/src/doc.rs).
 
-The first implementation carries each committed replacement and its selection
-through the field's write path. The line index checks the claimed unchanged
-bytes against the bound value, then publishes the accepted range with the
-document revision. The highlighter can apply that range directly when it
-observed the previous revision and has parsed the old range. External writes,
-coalesced edits that differ from the last replacement, and skipped revisions
-use the snapshot comparison. The `String` binding and undo snapshots are
-still the storage for this phase.
+Each committed replacement goes through the field's write path. A new
+root records the range and its predecessor. The highlighter applies that
+range directly when it observed the predecessor and has parsed its edited
+region. It compares the parsed prefix when an external write or skipped
+revision has no matching edit. Preedit is a temporary root, independent
+of the committed value and undo history.
 
 In the paired editor replay, this first step took 21.938 ms warm at the
 median versus 21.810 ms on the merged `main` build and 49.676 ms for GPUI.
@@ -44,7 +38,7 @@ replay used the fixed `046ed83` fixtures, 80 warm samples, and eight
 fresh processes per build. The first step establishes the edit handoff.
 The storage prototype still has the full document copies to address.
 
-## 2. Prototype a persistent document buffer
+## 2. Persist document roots
 
 Compare a persistent rope with a balanced piece tree over immutable
 original and inserted buffers. A rope supports bounded leaf sizes and
@@ -67,16 +61,20 @@ The [storage replay](../../../tools/editor-benchmark/storage/README.md)
 implements both trees with the same balancing and indexing logic. On the
 5.98 MB fixture the piece tree had the lowest edit median and a similar
 open time to the flat baseline. The rope read the viewport slightly
-faster. The piece tree is the first integration candidate. The next
-measurement should account for complete-string materialization through
-the binding as well as direct reads of viewport ranges.
+faster. The [IDE storage replay](../../../tools/editor-benchmark/storage/ide/README.md)
+also measures incremental syntax and rust-analyzer diagnostics after edits
+and undo. The rope had lower highlight tails in three of four pairs on
+the larger IDE fixture and comparable editor peak RSS, so it is the
+backend used by `CodeEditor`.
 
-Make the first integration exercise a complete edit and undo with a retained
-root. Pass snapshot ranges to the line and viewport consumers. Measure edits
-with and without a caller observing the full `String`, since a binding that
-exposes every revision as a whole string still needs a copy. Track added
-buffer retention after repeated large inserts and deletes with a full undo
-history before changing the storage default.
+Undo and redo restore retained roots and publish their text through the
+bound `String`. Normal edits mutate the bound string in place. The
+renderer uses indexed rows and computes gutter numbers for those rows.
+Accessibility can still read all the source bytes. The view keeps any
+cached contiguous copy so undo roots retain only the tree. The parser reads a
+bounded prefix from the tree and expands it when a token needs more
+lookahead. Measure the cost to reclaim backing allocations after repeated
+large deletions with a full undo history.
 
 ## 3. Resume syntax within a frame budget
 

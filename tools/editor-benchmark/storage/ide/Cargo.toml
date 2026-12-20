@@ -1,0 +1,11 @@
+[package]
+name = "editor-storage-ide-replay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+craft_syntax = { path = "../../../../syntax" }
+serde_json = "1"

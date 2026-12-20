@@ -23,7 +23,7 @@ use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
 use core::ops::Range;
 use crate::rx::{Input};
-use super::editor_viewport::{self, ByteEdit, EditorViewport, IndexedDocument, LineIndex};
+use super::editor_viewport::{ByteEdit, EditorViewport, IndexedDocument};
 
 type ViewportHighlight<'b> = dyn Fn(&Ctx<'b>, &IndexedDocument, Range<usize>) -> Text + 'b;
 
@@ -373,7 +373,21 @@ impl<'b> From<TextInput<'b>> for View<'b> {
 
 /// The text and selection before an edit; a run of typing or deleting is
 /// one step.
-struct Snapshot { text: String, anchor: usize, caret: usize, atoms: Vec<(usize, usize)> }
+struct Snapshot { text: SnapshotText, anchor: usize, caret: usize, atoms: Vec<(usize, usize)> }
+
+enum SnapshotText {
+    Flat(String),
+    Document(IndexedDocument),
+}
+
+impl SnapshotText {
+    fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Flat(previous) => previous == text,
+            Self::Document(previous) => previous.matches(text),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Run {
@@ -412,10 +426,9 @@ struct Editor<'b> {
     /// The text as the field last wrote or saw it, and the text and the
     /// selection before its last edit: a value that is neither is the
     /// app's write, one that is the second is the app refusing the edit.
-    known: RefCell<String>,
+    known: &'b RefCell<SnapshotText>,
     prior: RefCell<Option<Snapshot>>,
-    /// The last committed replacement offered to the document index.
-    document_edit: Option<&'b Cell<Option<ByteEdit>>>,
+    document: Option<super::Derived<'b, IndexedDocument>>,
     /// Where Up and Down aim across: the x the first of a run of them
     /// started from, while the caret is still on the byte they left it on
     /// (a shorter line between does not lose the column).
@@ -542,25 +555,46 @@ impl<'b> Editor<'b> {
         cx[self.anchor] = from;
         cx[self.caret] = to;
     }
+    fn document<'a>(&self, cx: &'a Ctx<'b>) -> Option<&'a IndexedDocument> {
+        self.document.map(|doc| &cx[doc])
+    }
+    fn snapshot(&self, cx: &Ctx<'b>) -> Snapshot {
+        let (anchor, caret) = self.latest(cx);
+        let text = match self.document(cx) {
+            Some(doc) => SnapshotText::Document(doc.clone()),
+            None => SnapshotText::Flat(cx[self.value].clone()),
+        };
+        Snapshot { text, anchor, caret, atoms: self.atoms(cx) }
+    }
     fn record(&self, cx: &Ctx<'b>, run: Run) {
         let (anchor, caret) = self.latest(cx);
         let mut history = self.history.borrow_mut();
         let continues = anchor == caret && run != Run::None && history.run == run;
         if !continues {
             if history.undo.len() == HISTORY { history.undo.remove(0); }
-            history.undo.push(Snapshot { text: cx[self.value].clone(), anchor, caret, atoms: self.atoms(cx) });
+            history.undo.push(self.snapshot(cx));
         }
         history.redo.clear();
     }
     /// Apply a UTF-8 replacement and publish the selection in the new text.
     fn write(&self, cx: &mut Ctx<'b>, range: Range<usize>, replacement: &str, (anchor, caret): (usize, usize)) {
-        let (was_anchor, was_caret) = self.latest(cx);
-        *self.prior.borrow_mut() = Some(Snapshot { text: cx[self.value].clone(), anchor: was_anchor, caret: was_caret, atoms: self.atoms(cx) });
-        if let Some(pending) = self.document_edit { pending.set(Some(ByteEdit::replace(range.clone(), replacement.len()))); }
+        let before = self.snapshot(cx);
+        let next = match &before.text {
+            SnapshotText::Document(doc) => Some(doc.replace(range.clone(), replacement)),
+            SnapshotText::Flat(_) => None,
+        };
+        *self.prior.borrow_mut() = Some(before);
         cx[self.value].replace_range(range, replacement);
+        if let Some(doc) = next {
+            *self.known.borrow_mut() = SnapshotText::Document(doc);
+        } else if let SnapshotText::Flat(text) = &mut *self.known.borrow_mut() {
+            text.clone_from(&cx[self.value]);
+        }
+        self.publish_selection(cx, (anchor, caret));
+    }
+    fn publish_selection(&self, cx: &mut Ctx<'b>, (anchor, caret): (usize, usize)) {
         let text = &cx[self.value];
         let (anchor, caret) = (Self::within(text, anchor), Self::within(text, caret));
-        self.known.borrow_mut().clone_from(text);
         cx[self.anchor] = anchor;
         cx[self.caret] = caret;
         cx[self.preedit] = String::new();
@@ -718,13 +752,22 @@ impl<'b> Editor<'b> {
         let mut history = self.history.borrow_mut();
         let step = if redo { history.redo.pop() } else { history.undo.pop() };
         let Some(step) = step else { return };
-        let (anchor, caret) = self.latest(cx);
-        let now = Snapshot { text: cx[self.value].clone(), anchor, caret, atoms: self.atoms(cx) };
+        let now = self.snapshot(cx);
         if redo { history.undo.push(now) } else { history.redo.push(now) }
         history.run = Run::None;
         drop(history);
-        let edit = ByteEdit::between(&cx[self.value], &step.text);
-        self.write(cx, edit.old_range(), &step.text[edit.new_range()], (step.anchor, step.caret));
+        match step.text {
+            SnapshotText::Document(doc) => {
+                *self.prior.borrow_mut() = Some(self.snapshot(cx));
+                cx[self.value] = doc.to_text();
+                *self.known.borrow_mut() = SnapshotText::Document(doc);
+                self.publish_selection(cx, (step.anchor, step.caret));
+            }
+            SnapshotText::Flat(text) => {
+                let edit = ByteEdit::between(&cx[self.value], &text);
+                self.write(cx, edit.old_range(), &text[edit.new_range()], (step.anchor, step.caret));
+            }
+        }
         if let Some(atoms) = self.atoms && cx[atoms] != step.atoms { cx[atoms] = step.atoms; }
     }
     /// The value changed. By the field's own edit, nothing more; by the
@@ -733,20 +776,32 @@ impl<'b> Editor<'b> {
     /// over: the caret at the bound position or, for an uncontrolled
     /// caret, the end of the new text. Nothing selected or being composed,
     /// nothing to undo. One line takes its line breaks out.
-    fn heard(&self, cx: &mut Ctx<'b>, now: String) {
-        if *self.known.borrow() == now { return; }
-        if let Some(pending) = self.document_edit { pending.set(None); }
-        let refused = self.prior.borrow_mut().take_if(|prior| prior.text == now);
+    fn heard(&self, cx: &mut Ctx<'b>, now: SnapshotText) {
+        let bound = &cx[self.value];
+        let own = match (&*self.known.borrow(), &now) {
+            (SnapshotText::Document(a), SnapshotText::Document(b)) => a == b,
+            (SnapshotText::Flat(a), SnapshotText::Flat(b)) => a == b,
+            _ => false,
+        };
+        if own { return; }
+        let refused = self.prior.borrow_mut().take_if(|prior| prior.text.matches(bound));
         if let Some(prior) = refused {
             *self.known.borrow_mut() = now;
             self.select(cx, (prior.anchor, prior.caret));
             return;
         }
-        let now = if self.multiline { now } else { one_line(&now).into_owned() };
-        let at = if self.preserve_bound_caret { Self::within(&now, cx[self.caret]) } else { now.len() };
         *self.prior.borrow_mut() = None;
         *self.history.borrow_mut() = History::default();
-        if cx[self.value] != now { cx[self.value] = now.clone(); }
+        let now = match now {
+            SnapshotText::Flat(text) if !self.multiline => {
+                let flat = one_line(&text).into_owned();
+                if cx[self.value] != flat { cx[self.value] = flat.clone(); }
+                SnapshotText::Flat(flat)
+            }
+            now => now,
+        };
+        let text = &cx[self.value];
+        let at = if self.preserve_bound_caret { Self::within(text, cx[self.caret]) } else { text.len() };
         *self.known.borrow_mut() = now;
         cx[self.preedit] = String::new();
         self.select(cx, (at, at));
@@ -964,10 +1019,20 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     };
     let highlight: Option<&'b dyn Fn(&Ctx<'b>, &str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let viewport_highlight: Option<&'b ViewportHighlight<'b>> = options.viewport_highlight.take().map(|f| &**cx.alloc(f));
-    let document_edit = viewport_highlight.map(|_| &*cx.alloc(Cell::new(None::<ByteEdit>)));
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
-    let known = RefCell::new(cx[value].clone());
+    let initial = match viewport_highlight {
+        Some(_) => SnapshotText::Document(IndexedDocument::open(&cx[value])),
+        None => SnapshotText::Flat(cx[value].clone()),
+    };
+    let known = &*cx.alloc(RefCell::new(initial));
+    let document = viewport_highlight.map(|_| cx.derive(move |cx| {
+        let text = &cx[value];
+        match &*known.borrow() {
+            SnapshotText::Document(previous) if previous.matches(text) => previous.clone(),
+            _ => IndexedDocument::open(text),
+        }
+    }));
     let mac_keys = options.mac;
     let atoms = options.atoms.take();
     let tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>> = match options.tokenize.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -977,11 +1042,15 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let reveal_tokens = (rows.is_some() && tokenize.is_some()).then_some(text_ref);
     let ed: &'b Editor<'b> = cx.alloc(Editor {
         value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(),
-        preserve_bound_caret: options.preserve_bound_caret, known, document_edit,
+        preserve_bound_caret: options.preserve_bound_caret, known, document,
         prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, reveal_tokens, accept,
     });
     // The app's writes to the value (and its refusals of the field's).
-    cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, now));
+    if let Some(document) = document {
+        cx.effect(move |cx| cx[document].clone(), move |cx, now| ed.heard(cx, SnapshotText::Document(now)));
+    } else {
+        cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, SnapshotText::Flat(now)));
+    }
     // A search field's clear: emptied as one step to undo.
     let clear = move |cx: &mut Ui<'b>| {
         if cx[value].is_empty() || !ed.editable(cx) { return false; }
@@ -1037,7 +1106,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::State => {
                 let (text, anchor, caret) = ed.shown(cx);
                 let pending = cx[ed.preedit].len();
-                let units = |byte: usize| crate::editing::utf16_of(&text, byte);
+                let doc = ed.document(cx).filter(|_| pending == 0);
+                let units = |byte: usize| match doc {
+                    Some(doc) if doc.is_char_boundary(byte) => doc.utf16_offset(byte),
+                    _ => crate::editing::utf16_of(&text, byte),
+                };
                 let selection = (units(anchor), units(caret));
                 let composition = (pending > 0).then(|| (units(caret - pending), units(caret)));
                 let origin = cx[text_bounds];
@@ -1095,14 +1168,23 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 HostOut::Rects(rects)
             }
             OwnedOp::Replace(start, end, t, selection) => {
-                let text = ed.shown(cx).0;
-                let (from, to) = (crate::editing::byte_of_utf16(&text, *start), crate::editing::byte_of_utf16(&text, *end));
-                // The selection counts in the text after the edit.
-                let after = selection.map(|(anchor, caret)| {
-                    let mut next = text.clone();
-                    next.replace_range(from.min(to)..from.max(to), t);
-                    (crate::editing::byte_of_utf16(&next, anchor), crate::editing::byte_of_utf16(&next, caret))
-                });
+                let (from, to, after) = if let Some(doc) = ed.document(cx).filter(|_| cx[preedit].is_empty()) {
+                    let (from, to) = (doc.byte_of_utf16(*start), doc.byte_of_utf16(*end));
+                    let after = selection.map(|(anchor, caret)| {
+                        let next = doc.replace(from.min(to)..from.max(to), t);
+                        (next.byte_of_utf16(anchor), next.byte_of_utf16(caret))
+                    });
+                    (from, to, after)
+                } else {
+                    let text = ed.shown(cx).0;
+                    let (from, to) = (crate::editing::byte_of_utf16(&text, *start), crate::editing::byte_of_utf16(&text, *end));
+                    let after = selection.map(|(anchor, caret)| {
+                        let mut next = text;
+                        next.replace_range(from.min(to)..from.max(to), t);
+                        (crate::editing::byte_of_utf16(&next, anchor), crate::editing::byte_of_utf16(&next, caret))
+                    });
+                    (from, to, after)
+                };
                 HostOut::Applied(ed.replace(cx, from, to, t, after))
             }
             // Selecting is for any field that takes input, read-only too.
@@ -1119,8 +1201,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // A composition still shown becomes text, as a native
                 // field's does when its caret moves.
                 if ed.editable(cx) { ed.commit_preedit(cx); }
-                let text = &cx[value];
-                let (anchor, caret) = (crate::editing::byte_of_utf16(text, *anchor), crate::editing::byte_of_utf16(text, *caret));
+                let byte_of = |at| match ed.document(cx) {
+                    Some(doc) => doc.byte_of_utf16(at),
+                    None => crate::editing::byte_of_utf16(&cx[value], at),
+                };
+                let (anchor, caret) = (byte_of(*anchor), byte_of(*caret));
                 if ed.latest(cx) != (anchor, caret) { ed.select(cx, (anchor, caret)); }
                 HostOut::Applied(true)
             }
@@ -1130,13 +1215,13 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     cx.on_cleanup(move |_| { ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) }); release_copy(erased); });
     // A selection made in the focused field is the one a copy takes.
     cx.effect(move |cx| cx[focused] && { let (a, c) = ed.range(cx); a != c }, move |_, now| if now { claim_copy(erased) });
-    let code_index = viewport_highlight.map(|_| {
-        let index = RefCell::new(LineIndex::default());
-        cx.derive(move |cx| {
-            let hint = document_edit.and_then(Cell::take);
-            index.borrow_mut().update(&ed.display(cx), hint)
-        })
-    });
+    let code_index = document.map(|document| cx.derive(move |cx| {
+        let doc = &cx[document];
+        let preedit = &cx[preedit];
+        if preedit.is_empty() { return doc.clone(); }
+        let at = ed.latest(cx).1;
+        doc.replace(at..at, preedit)
+    }));
     let caret_place = move |cx: &Ctx<'b>| place(cx, ed.latest(cx).1 + cx[preedit].len());
     // The selection's boxes, each line's from its own runs, while the
     // field has focus.
@@ -1166,10 +1251,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // edit or a caret move: a restyle (hover, a theme switch) that moves
     // nothing leaves a field the user scrolled where it is (sheet row 43).
     let scroll = cx.input((0.0f32, 0.0f32));
-    let line_count = move |cx: &Ctx<'b>| code_index.map_or_else(|| cx[value].matches('\n').count() + 1, |index| cx[index].starts.len());
+    let line_count = move |cx: &Ctx<'b>| code_index.map_or_else(|| cx[value].matches('\n').count() + 1, |index| cx[index].lines());
     let gutter_width = move |cx: &Ctx<'b>| 8.0 * (line_count(cx).ilog10() as f32 + 1.0).max(2.0) + 8.0;
     let viewport = code_index.zip(rows).map(|(index, rows)| cx.derive(move |cx| {
-        EditorViewport::new((cx[scroll].1 / LINE) as usize, rows as usize, cx[index].starts.len())
+        EditorViewport::new((cx[scroll].1 / LINE) as usize, rows as usize, cx[index].lines())
     }));
     let follow = cx.input(false);
     // The scroll the last layout put the text at: what its bounds say
@@ -1259,11 +1344,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some((step, range, text)) = spin_text {
         root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range)
             .aria_value_text(move |cx| Text::data(text(cx).unwrap_or_else(|| cx[value].clone()).replace('-', "−")));
-    } else if let Some(index) = code_index {
-        root = root.aria_value_text(move |cx| {
-            if cx[preedit].is_empty() { Text::styled_document(cx[index].text.clone(), Vec::new()) }
-            else { Text::document_value(cx[value].clone()) }
-        });
+    } else if let Some(document) = document {
+        root = root.aria_value_text(move |cx| Text::styled_document(cx[document].clone(), Vec::new()));
     } else if !plain {
         root = root.aria_value_text(move |cx| Text::data(cx[value].clone()));
     }
@@ -1397,10 +1479,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     let x = ed.goal.get().filter(|&(byte, _)| byte == at).map_or(rect.x, |(_, x)| x);
                     let y = if up { rect.y - rect.height * (lines - 0.5) } else { rect.y + rect.height * (lines + 0.5) };
                     if let Some(index) = code_index {
-                        let starts = &cx[index].starts;
-                        let row = editor_viewport::row(starts, at);
-                        let target = if up { row.saturating_sub(lines as usize) } else { (row + lines as usize).min(starts.len() - 1) };
-                        cx[navigation_row] = Some(starts[target]);
+                        let doc = &cx[index];
+                        let row = doc.row_at(at);
+                        let target = if up { row.saturating_sub(lines as usize) } else { (row + lines as usize).min(doc.lines() - 1) };
+                        cx[navigation_row] = Some(doc.line_start(target));
                         let _ = cx[places].as_ref();
                     }
                     let to = byte_at(cx, text_ref, (x, y)).unwrap_or(if up { 0 } else { cx[value].len() });
@@ -1534,7 +1616,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 let document = &cx[index];
                 return match viewport.and_then(|view| cx[view].as_ref()) {
                     Some(view) => color(cx, document, view.bytes(document)).in_viewport(view.layout(document, &cx[asked])),
-                    None => color(cx, document, 0..document.text.len()),
+                    None => color(cx, document, 0..document.len()),
                 };
             }
             let shown = ed.display(cx);
@@ -1560,7 +1642,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 })
                 .child(text(move |cx| {
                     let document = &cx[gutter_document];
-                    let gutter_text = Text::styled_document(document.text.clone(), Vec::new());
+                    let gutter_text = Text::styled_document(document.clone(), Vec::new());
                     match viewport.and_then(|view| cx[view].as_ref()) {
                         Some(view) => gutter_text.in_viewport(view.layout(document, &[])),
                         None => gutter_text,
