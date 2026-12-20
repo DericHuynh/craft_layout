@@ -138,6 +138,8 @@ impl Text {
 
     /// The user's or a server's words (a note's title, a person's name, a
     /// file name, a count): shown as they are, never translated.
+    /// For UI copy including a value, put the value in a message argument
+    /// such as `Msg::Welcome(name)` so translators can reorder the words.
     pub fn data(words: impl Into<String>) -> Self { Text::new(words.into(), More::default(), Source::Data) }
 
     /// English written in place, not a message: for tests, examples and
@@ -170,6 +172,14 @@ impl Text {
         }
         runs.sort_by_key(|r| r.start);
         Text::new(words, More { isolates, runs, ..More::default() }, Source::Joined(origin))
+    }
+
+    /// Plain accessible text read in sequence. Keep a temporary label
+    /// visible to the audit even when it accompanies user content.
+    pub(crate) fn followed_by(&self, other: &Text) -> Text {
+        let origin = self.origin().max(other.origin());
+        let words = alloc::format!("{} {}", self.words.as_str(), other.words.as_str());
+        Text::new(words, More::default(), Source::Joined(origin))
     }
 
     /// Styles already indexed into the same data string, in start order.

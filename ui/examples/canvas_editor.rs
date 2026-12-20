@@ -12,6 +12,17 @@ use craft_ui::theme::colors;
 enum Ids { Board, AddBox, AddDot, Recolor, Delete, Status, Shape(u32) }
 impl Names<kind::Id> for Ids {}
 
+#[messages]
+enum Msg {
+    #[text("Box")] Box,
+    #[text("Dot")] Dot,
+    #[text("Recolor")] Recolor,
+    #[text("Delete")] Delete,
+    #[text("Shape {0}")] Shape(u32),
+    #[text("Shape {0} at {1}, {2}")] Position(u32, String, String),
+    #[text("{0} shapes")] ShapeCount(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind { Box, Dot }
 
@@ -42,18 +53,18 @@ fn editor<'b>(cx: &mut Ui<'b>) {
     column().w(px(520.)).gap_3().p_4().rounded_xl().border_1().border_color(Sides::ALL, colors().border)
         .on(KeyDown, move |cx, e| if matches!(e.key, Key::Delete | Key::Backspace) { delete(cx) })
         .child(row().gap_2().items_center()
-            .child(Button::new(Text::untranslated("Box")).id(Ids::AddBox).on_click(move |cx| add(cx, Kind::Box)))
-            .child(Button::new(Text::untranslated("Dot")).id(Ids::AddDot).on_click(move |cx| add(cx, Kind::Dot)))
+            .child(Button::new(Msg::Box).id(Ids::AddBox).on_click(move |cx| add(cx, Kind::Box)))
+            .child(Button::new(Msg::Dot).id(Ids::AddDot).on_click(move |cx| add(cx, Kind::Dot)))
             .child(Separator::vertical())
-            .child(Button::new(Text::untranslated("Recolor")).id(Ids::Recolor).outline().disabled(none)
+            .child(Button::new(Msg::Recolor).id(Ids::Recolor).outline().disabled(none)
                 .on_click(move |cx| if let Some(id) = cx[selected] { edit(cx, shapes, id, |s| s.hue += 1) }))
-            .child(Button::new(Text::untranslated("Delete")).id(Ids::Delete).outline().disabled(none).on_click(move |cx| delete(cx))))
+            .child(Button::new(Msg::Delete).id(Ids::Delete).outline().disabled(none).on_click(move |cx| delete(cx))))
         .child(div().id(Ids::Board).w_full().h(px(300.)).rounded_md().bg(colors().muted).overflow_hidden()
             .on(Click, move |cx, _| cx[selected] = None)
             .child(for_each(move |cx| cx[shapes].clone()).key(|s: &Shape| s.id).row(move |row| {
                 let (id, shape) = (row.cx[row.item].id, row.item);
                 div().id(Ids::Shape(id)).size(Axes::BOTH, px(48.)).focusable()
-                    .aria_label(Text::data(format!("Shape {id}")))
+                    .aria_label(Msg::Shape(id))
                     .style_with(move |cx, s| {
                         let s = s.bg(HUES[cx[shape].hue % HUES.len()]());
                         let s = if cx[shape].kind == Kind::Dot { s.rounded_full() } else { s.rounded_md() };
@@ -74,10 +85,10 @@ fn editor<'b>(cx: &mut Ui<'b>) {
                     .on(Click, move |cx, e| { cx[selected] = Some(id); e.stop_propagation(); })
                     .into()
             })))
-        .child(text(move |cx| Text::data(match cx[selected].and_then(|id| cx[shapes].iter().find(|s| s.id == id).cloned()) {
-            Some(s) => format!("Shape {} at {}, {}", s.id, s.x, s.y),
-            None => format!("{} shapes", cx[shapes].len()),
-        })).id(Ids::Status).text_sm().text_color(colors().muted_foreground))
+        .child(text(move |cx| match cx[selected].and_then(|id| cx[shapes].iter().find(|s| s.id == id).cloned()) {
+            Some(s) => Msg::Position(s.id, s.x.to_string(), s.y.to_string()),
+            None => Msg::ShapeCount(cx[shapes].len()),
+        }).id(Ids::Status).text_sm().text_color(colors().muted_foreground))
 }
 
 pub fn main() {

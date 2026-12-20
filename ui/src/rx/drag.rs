@@ -808,7 +808,7 @@ pub(crate) struct Zone<'b, K: 'static> {
     selection: crate::rx::Derived<'b, Vec<K>>,
     /// The keyboard drag's target is in this zone.
     keyboard: Input<'b, bool>,
-    announce: Input<'b, String>,
+    announce: Input<'b, Text>,
     preview: Input<'b, Option<Preview<K>>>,
     preview_offset: Cell<(f32, f32)>,
     point: Input<'b, (f32, f32)>,
@@ -863,7 +863,7 @@ pub(crate) fn zone_at_node<'b, K: Ord + Clone + 'static>(
     let members = cx.members(move |cx| cx[dragged].clone());
     let selection = cx.derive(w.selected);
     let (keyboard, announce, preview, point, this, waiting) =
-        (cx.input(false), cx.input(String::new()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.this(), cx.input(false));
+        (cx.input(false), cx.input(Text::default()), cx.input(None), cx.input((0.0f32, 0.0f32)), cx.this(), cx.input(false));
     let explore = cx.input(accessible_dragging());
     let keyboard_explore = cx.input(keyboard_dragging());
     let live_node = cx.node_ref();
@@ -1128,25 +1128,23 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
     }
 
     /// A target's name, as its indicator reads.
-    fn label(&self, cx: &Ctx<'b>, t: &DropTarget<K>) -> String {
+    fn label(&self, cx: &Ctx<'b>, t: &DropTarget<K>) -> KitMessage {
         let text = |k: &K| (self.w.text)(cx, k);
-        let message = match self.with_flow(cx, |flow| dnd::label(flow, t)) {
+        match self.with_flow(cx, |flow| dnd::label(flow, t)) {
             DropLabel::Root => self.cfg.root_name.as_ref().map_or(KitMessage::DropOnCollection, |name| KitMessage::DropOn(name.words())),
             DropLabel::On(k) => KitMessage::DropOn(text(&k)),
             DropLabel::Before(k) => KitMessage::InsertBefore(text(&k)),
             DropLabel::Between(a, b) => KitMessage::InsertBetween(text(&a), text(&b)),
             DropLabel::After(k) => KitMessage::InsertAfter(text(&k)),
-        };
-        Text::from(message).into_words()
+        }
     }
 
     fn say(&self, cx: &mut Ui<'b>, message: KitMessage) {
-        let words = Text::from(message).into_words();
-        // Said again, it is still heard: the region speaks on a change.
-        let again = cx[self.announce].trim_end_matches('\u{200B}') == words;
-        let mut next = words;
-        if again && !cx[self.announce].ends_with('\u{200B}') { next.push('\u{200B}'); }
-        cx[self.announce] = next;
+        let words = Text::from(message);
+        // Toggle the zero-width suffix on repeated announcements.
+        cx[self.announce] = if &*cx[self.announce] == &*words {
+            Text::spans([crate::rx::span(words), crate::rx::span(Text::data("\u{200B}"))])
+        } else { words };
     }
 
     /// Starts a drag of `key` (with the selection, when it is selected).
@@ -1725,7 +1723,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let live = {
             use crate::view::arrange::{ItemBuilder, OverlayItem};
             let mut d = div().live().node_ref(zone.live_node).w(crate::style::px(1.0)).h(crate::style::px(1.0)).overflow_hidden().pointer_events_none()
-                .child(crate::rx::text(move |cx| Text::data(cx[zone.announce].clone())));
+                .child(crate::rx::text(move |cx| cx[zone.announce].clone()));
             d.style.refine(&OverlayItem::out_of_flow().left(crate::style::px(0.0)).top(crate::style::px(0.0)).into_spec().base);
             d
         };
@@ -1801,7 +1799,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         });
         let role = self.cfg.indicator_cell.map_or(self.w.role, |_| Role::Button);
         let button = div().role(role).focusable().tab_stop(|_| false).node_ref(me).pointer_events_none()
-            .aria_label_with(move |cx| Text::data(zone.label(crate::rx::outer(cx), &label_target)))
+            .aria_label_with(move |cx| zone.label(crate::rx::outer(cx), &label_target))
             .aria_role_description(KitMessage::DropIndicator)
             .aria_description_with(move |cx| {
                 let cx = crate::rx::outer(cx);

@@ -10,6 +10,11 @@ crate::translations! {
 pub KitGerman for KitMessage as "de" {
     KitMessage::Close => "Schließen",
     KitMessage::Clear => "Leeren",
+    KitMessage::MarkdownNote => "Hinweis",
+    KitMessage::MarkdownTip => "Tipp",
+    KitMessage::MarkdownImportant => "Wichtig",
+    KitMessage::MarkdownWarning => "Warnung",
+    KitMessage::MarkdownCaution => "Vorsicht",
     KitMessage::Commands => "Befehle",
     KitMessage::CommandSearch => "Befehl eingeben oder suchen…",
     KitMessage::Minimize => "Minimieren",

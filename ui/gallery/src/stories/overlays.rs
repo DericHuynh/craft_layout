@@ -198,7 +198,7 @@ fn dialog_stack<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 }
 
 #[messages]
-enum DialogCopy {
+pub enum DialogCopy {
     #[text("Edit profile dialog")] Profile,
     #[text("Help popover")] HeadingPopover,
     #[text("Popover already open")] OpenPopover,
@@ -510,7 +510,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 #[messages]
-enum FocusCopy {
+pub enum FocusCopy {
     #[text("Filter popover")] Filters,
     #[text("Delayed portal")] LaterPortal,
     #[text("Non-containing portal")] NonContainingPortal,
@@ -714,7 +714,7 @@ pub(super) const SHEET: Spec = Spec {
 };
 
 #[craft_ui::messages]
-enum SheetExample {
+pub enum SheetExample {
     #[text("Top")] Top,
     #[text("With trigger")] WithTrigger,
     #[text("Controlled without trigger")] Controlled,

@@ -38,6 +38,8 @@ fn every_story_opens_on_a_phone_and_a_desktop() {
             now += 600.0;
             app.frame(now);
             assert!(app.harness().exists("#Ids::Stage"), "{story:?} at {width} px shows its stage");
+            let untranslated = app.harness().untranslated_texts();
+            assert!(untranslated.is_empty(), "{story:?} at {width} px has untranslated copy: {untranslated:?}");
             let stage = app.harness().bounds("#Ids::Stage");
             assert!(stage.width > 0.0 && stage.x >= 0.0 && stage.x + stage.width <= width + 0.5, "{story:?} at {width} px: the stage fits, {stage:?}");
             let chip = app.harness().paint_of(story).ops.into_iter().find_map(|op| match op {

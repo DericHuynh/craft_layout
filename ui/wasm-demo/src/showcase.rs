@@ -11,6 +11,36 @@ use craft_ui::rx::components::{Avatar, Button, Kbd, Separator, Tag};
 use craft_ui::prelude::*;
 use craft_ui::theme::colors;
 
+#[messages(namespace = "Showcase")]
+enum Msg {
+    #[text("Decrease")] Decrease,
+    #[text("Increase")] Increase,
+    #[text("Doubled, {0} is {1}.")] Doubled(i32, i32),
+    #[text("Ticks under the cover: {0}")] Ticks(i32),
+    #[text("Row {0}: content moves")] MovingRow(i32),
+    #[text("Counter")] Counter,
+    #[text("Components")] Components,
+    #[text("Primary")] Primary,
+    #[text("Secondary")] Secondary,
+    #[text("Outline")] Outline,
+    #[text("Ghost")] Ghost,
+    #[text("Delete")] Delete,
+    #[text("New")] New,
+    #[text("Passing")] Passing,
+    #[text("Draft")] Draft,
+    #[text("Failed")] Failed,
+    #[text("Three collaborators")] Collaborators,
+    #[text("Shaped with kerning: AVA, Typography, “quotes” — 1,234.56")] Shaping,
+    #[text("This paragraph wraps at UAX #14 break opportunities. Every glyph is filled from Inter's outlines, \
+                     so the canvas draws exactly the shapes the layout measured, at any zoom.")] Paragraph,
+    #[text("Repaint")] Repaint,
+    #[text("Tick")] Tick,
+    #[text("Cover")] Cover,
+    #[text("Scroll")] Scroll,
+    #[text("craft_ui on a canvas")] Title,
+    #[text("No DOM: layout by craft_flat, text shaped with HarfBuzz rules, one <canvas>.")] Subtitle,
+}
+
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(dead_code)]
@@ -42,15 +72,15 @@ fn counter(cx: &mut Ui) {
         .border_1()
         .bg(colors().background)
         .shadow_md()
-        .child(column().text_lg().font_semibold().child(Text::untranslated("Counter")))
+        .child(column().text_lg().font_semibold().child(Msg::Counter))
         .child(
             row().items_center()
                 .gap_3()
-                .child(Button::new(Text::untranslated("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[count] -= 1))
+                .child(Button::icon_only(IconName::Minus, Msg::Decrease).id(Ids::Dec).outline().on_click(move |cx| cx[count] -= 1))
                 .child(column().w_12().text_center().text_2xl().font_bold().child(text(move |cx| Text::data(format!("{}", cx[count]))).id(Ids::Count)))
-                .child(Button::new(Text::untranslated("")).id(Ids::Inc).icon(IconName::Plus).outline().on_click(move |cx| cx[count] += 1)),
+                .child(Button::icon_only(IconName::Plus, Msg::Increase).id(Ids::Inc).outline().on_click(move |cx| cx[count] += 1)),
         )
-        .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| Text::data(format!("Doubled, {} is {}.", cx[count], cx[count] * 2)))))
+        .child(column().text_sm().text_color(colors().muted_foreground).child(text(move |cx| Msg::Doubled(cx[count], cx[count] * 2))))
 }
 
 fn components<'b>() -> Element<'b> {
@@ -61,24 +91,24 @@ fn components<'b>() -> Element<'b> {
         .border_1()
         .bg(colors().background)
         .shadow_md()
-        .child(column().text_lg().font_semibold().child(Text::untranslated("Components")))
+        .child(column().text_lg().font_semibold().child(Msg::Components))
         .child(
             row().items_center()
                 .gap_2()
-                .child(Button::new(Text::untranslated("Primary")).id(Ids::Primary).primary())
-                .child(Button::new(Text::untranslated("Secondary")).id(Ids::Secondary))
-                .child(Button::new(Text::untranslated("Outline")).id(Ids::Outline).outline())
-                .child(Button::new(Text::untranslated("Ghost")).id(Ids::Ghost).ghost())
-                .child(Button::new(Text::untranslated("Delete")).id(Ids::Danger).icon(IconName::Close).danger()),
+                .child(Button::new(Msg::Primary).id(Ids::Primary).primary())
+                .child(Button::new(Msg::Secondary).id(Ids::Secondary))
+                .child(Button::new(Msg::Outline).id(Ids::Outline).outline())
+                .child(Button::new(Msg::Ghost).id(Ids::Ghost).ghost())
+                .child(Button::new(Msg::Delete).id(Ids::Danger).icon(IconName::Close).danger()),
         )
         .child(
             row().items_center()
                 .gap_2()
-                .child(Tag::new(Text::untranslated("New")).primary())
-                .child(Tag::new(Text::untranslated("Passing")).success())
-                .child(Tag::new(Text::untranslated("Draft")).warning())
-                .child(Tag::new(Text::untranslated("Failed")).danger())
-                .child(Tag::new(Text::untranslated("v0.1")).info().outline())
+                .child(Tag::new(Msg::New).primary())
+                .child(Tag::new(Msg::Passing).success())
+                .child(Tag::new(Msg::Draft).warning())
+                .child(Tag::new(Msg::Failed).danger())
+                .child(Tag::new(Text::data("v0.1")).info().outline())
                 .child(Kbd::new(Text::data(&craft_ui::shortcut!("cmd-shift-p").symbols())))
                 .child(Kbd::new(Text::data(&craft_ui::shortcut!("ctrl-enter").symbols()))),
         )
@@ -86,23 +116,20 @@ fn components<'b>() -> Element<'b> {
         .child(
             row().items_center()
                 .gap_3()
-                .child(Avatar::new().name(Text::untranslated("Ada Lovelace")))
-                .child(Avatar::new().name(Text::untranslated("Grace Hopper")))
-                .child(Avatar::new().name(Text::untranslated("Alan Turing")))
+                .child(Avatar::new().name(Text::data("Ada Lovelace")))
+                .child(Avatar::new().name(Text::data("Grace Hopper")))
+                .child(Avatar::new().name(Text::data("Alan Turing")))
                 .child(
                     column()
-                        .child(column().text_sm().font_medium().child(Text::untranslated("Three collaborators")))
-                        .child(column().text_xs().text_color(colors().muted_foreground).child(Text::untranslated("Shaped with kerning: AVA, Typography, “quotes” — 1,234.56"))),
+                        .child(column().text_sm().font_medium().child(Msg::Collaborators))
+                        .child(column().text_xs().text_color(colors().muted_foreground).child(Msg::Shaping)),
                 ),
         )
         .child(
             column()
                 .text_sm()
                 .text_color(colors().muted_foreground)
-                .child(
-                    Text::untranslated("This paragraph wraps at UAX #14 break opportunities. Every glyph is filled from Inter's outlines, \
-                     so the canvas draws exactly the shapes the layout measured, at any zoom."),
-                ),
+                .child(Msg::Paragraph),
         )
 }
 
@@ -123,15 +150,15 @@ fn repaint(cx: &mut Ui) {
         .child(
             row().items_center()
                 .gap_2()
-                .child(column().text_lg().font_semibold().child(Text::untranslated("Repaint")).flex_1())
-                .child(Button::new(Text::untranslated("Tick")).id(Ids::Tick).outline().on_click(move |cx| cx[tick] += 1))
-                .child(Button::new(Text::untranslated("Cover")).id(Ids::Cover).outline().on_click(move |cx| cx[covered] = !cx[covered])),
+                .child(column().text_lg().font_semibold().child(Msg::Repaint).flex_1())
+                .child(Button::new(Msg::Tick).id(Ids::Tick).outline().on_click(move |cx| cx[tick] += 1))
+                .child(Button::new(Msg::Cover).id(Ids::Cover).outline().on_click(move |cx| cx[covered] = !cx[covered])),
         )
         .child(
             // Changes under an opaque cover repaint only where they show.
             column()
                 .h_12()
-                .child(text(move |cx| Text::data(format!("Ticks under the cover: {}", cx[tick]))).text_sm())
+                .child(text(move |cx| Msg::Ticks(cx[tick])).text_sm())
                 .child(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))).mt_1())
                 .child(show(move |cx| cx[covered]).then(|_| column().w_48().h_12().rounded_lg().border_2().border_color(Sides::ALL, rgb(0x0f172a)).bg(rgb(0x334155)).place(At::overlay(|at| at.top(px(0.0)).left(px(64.0)))).into())))
         .child(
@@ -156,7 +183,7 @@ fn list() {
         .border_1()
         .bg(colors().background)
         .shadow_md()
-        .child(column().text_lg().font_semibold().child(Text::untranslated("Scroll")))
+        .child(column().text_lg().font_semibold().child(Msg::Scroll))
         .child(
             column().id(Ids::List).h_32().overflow_y_scroll().border_1().rounded_md().bg(colors().background).children((0..40).map(|i| {
                 row().items_center()
@@ -166,8 +193,8 @@ fn list() {
                     .items_center()
                     .border_b_1()
                     .when(State::Hover, |s| s.bg(colors().muted))
-                    .child(column().text_sm().text_no_wrap().child(label(Text::data(&format!("Row {i}: content moves")))).flex_1())
-                    .child(Tag::new(Text::data(&format!("{}", i * 7 % 50))).info())
+                    .child(column().text_sm().text_no_wrap().child(label(Msg::MovingRow(i))).flex_1())
+                    .child(Tag::new(Text::data(format!("{}", i * 7 % 50))).info())
             })),
         )
 }
@@ -183,11 +210,11 @@ pub fn app(cx: &mut Ui) {
         .child(
             column()
                 .gap_1()
-                .child(column().text_3xl().font_bold().child(Text::untranslated("craft_ui on a canvas")))
+                .child(column().text_3xl().font_bold().child(Msg::Title))
                 .child(
                     column()
                         .text_color(colors().muted_foreground)
-                        .child(Text::untranslated("No DOM: layout by craft_flat, text shaped with HarfBuzz rules, one <canvas>.")),
+                        .child(Msg::Subtitle),
                 ),
         )
         .child(row().gap_6().items_start().child(counter(cx)).child(components().flex_1()))

@@ -60,6 +60,9 @@ pub enum M {
     #[text("A title is needed")] TitleNeeded,
     #[text("Priority")] Priority,
     #[text("Estimate")] Estimate,
+    #[text("{0} points")] Points(u32),
+    #[text("?")] InvalidEstimate,
+    #[text("+1")] Increment,
     #[text("Done")] Done,
     #[text("Assignee")] Assignee,
     #[text("Due")] Due,
@@ -184,6 +187,9 @@ craft_ui::translations! { pub GermanM for M as "de" {
     M::TitleNeeded => "Ein Titel fehlt",
     M::Priority => "Priorität",
     M::Estimate => "Schätzung",
+    M::Points(n) => plural!(n, one: "{n} Punkt", other: "{n} Punkte"),
+    M::InvalidEstimate => "?",
+    M::Increment => "+1",
     M::Done => "Erledigt",
     M::Assignee => "Zuständig",
     M::Due => "Fällig",
@@ -263,7 +269,7 @@ craft_ui::translations! { pub GermanDuty for Duty as "de" { Duty::Owner => "vera
 craft_ui::translations! { pub GermanHealth for HealthMsg as "de" { HealthMsg::Up => "In Betrieb", HealthMsg::Degraded => "Eingeschränkt" } }
 
 // One language, provided together, the kit's own words included.
-craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanStage, GermanDuty, GermanHealth, craft_ui::strings::KitGerman }
+craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanStage, GermanDuty, GermanHealth, craft_ui::strings::KitGerman, craft_ui::rx::components::ColorNamesGerman }
 
 // --- Names -----------------------------------------------------------------------
 
@@ -725,7 +731,7 @@ impl<'b> Tracker<'b> {
                     Select::new(Binding::split(move |cx| Some(cx[issue.prio].clone()), move |cx, p: Option<Prio>| if let Some(p) = p { cx[issue.prio] = p; })).items(Prio::ALL),
                     NumberInput::new(issue.points).label(M::Estimate),
                     TextInput::new(estimate_text).id(Ids::Estimate).label(M::Estimate),
-                    text(move |cx| Text::data(match cx[estimate] { Some(n) => format!("{n} points"), None => "?".into() })),
+                    text(move |cx| cx[estimate].map_or(M::InvalidEstimate, M::Points)),
                     // A model's field binds as it is.
                     Checkbox::new(issue.done).label(M::Done),
                     Rating::new(issue.impact).label(M::Impact),
@@ -954,7 +960,7 @@ impl<'b> Tracker<'b> {
             // Ids scoped per component instance.
             id_scope(Ids::Scoped, column().child(label(M::Profile).id(Ids::Value))),
             // A component built in a scope of its own.
-            view(move |cx| { let n = cx.input(0u32); Button::new(Text::data("+1")).on_click(move |cx| cx[n] += 1) }),
+            view(move |cx| { let n = cx.input(0u32); Button::new(M::Increment).on_click(move |cx| cx[n] += 1) }),
             // An overlay pinned to the corner, and one anchored to a button,
             // through a portal; a press outside or Escape dismisses it.
             portal(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(linear_gradient(90.0, rgb(0x2563eb), rgb(0x22c55e))).place(At::overlay(|at| at.right(px(8.0)).top(px(8.0))))),

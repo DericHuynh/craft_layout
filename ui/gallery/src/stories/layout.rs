@@ -16,8 +16,8 @@ pub(super) const CARD: Spec = Spec {
 };
 
 fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let title = cx.input(String::from("Pro plan"));
-    let description = cx.input(String::from("Billed monthly. Cancel at any time."));
+    let title = cx.input(craft_ui::strings::text(&M::ProPlan));
+    let description = cx.input(craft_ui::strings::text(&M::BilledMonthly));
     let footer = cx.input(true);
     let upgraded = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[title].clone(), cx[description].clone(), cx[footer]);
@@ -132,7 +132,7 @@ fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }, move |_| env::provide(env::ControlSize, Some(SIZES[size as usize]), move |_| rx::row().gap_2().flex_wrap().items_center()
             .child(Button::new(M::Upgrade).primary())
             .child(Tag::new(M::ProPlan).primary())
-            .child(Kbd::combo([Text::data(String::from("Ctrl")), Text::data(String::from("K"))]))
+            .child(Kbd::combo([Text::from(craft_ui::strings::KitMessage::ControlKey), Text::data("K")]))
             .child(Checkbox::new(agree).label(M::Agree))
             .child(Switch::new(wifi).label(M::Wifi))
             .child(ButtonGroup::new().selected(bold).option(0, Button::new(M::Bold)).option(1, Button::new(M::Italic)))
@@ -195,7 +195,7 @@ pub(super) const TOOLBAR: Spec = Spec {
 };
 
 #[messages]
-enum ToolbarExample {
+pub enum ToolbarExample {
     #[text("Formatting")] Formatting,
     #[text("Keyboard entry with kit buttons")] KeyboardKit,
     #[text("Keyboard entry with native buttons")] KeyboardNative,
@@ -377,7 +377,7 @@ pub(super) const TITLE_BAR: Spec = Spec {
 };
 
 fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let title = cx.input(String::from("Untitled"));
+    let title = cx.input(craft_ui::strings::text(&M::Untitled));
     let canvas = rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
         .child(TitleBar::new().child(rx::div().flex_1().px_3().text_sm().font_medium().child(rx::text(move |cx| Text::data(cx[title].clone())))))
         .child(rx::div().h(px(120.0)).bg(colors().muted))
@@ -412,7 +412,7 @@ pub(super) const HEADER: Spec = Spec {
 };
 
 fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let title = cx.input(String::from("Inbox"));
+    let title = cx.input(craft_ui::strings::text(&M::InboxStr));
     let back = cx.input(false);
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
         .child(rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()

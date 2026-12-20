@@ -16,9 +16,9 @@ fn width(app: &Harness, text: &str) -> f32 { app.bounds(text).width }
 fn a_components_style_goes_to_its_element_over_its_own() {
     let app = Harness::rx(400.0, 200.0, |_| {
         column().items_start()
-            .child(view(|_| label(Text::data("own")).w(px(50.0))).w(px(80.0)))
+            .child(view(|_| label(Text::untranslated("own")).w(px(50.0))).w(px(80.0)))
             // The caller's, written last, over the inner component's.
-            .child(view(|_| view(|_| label(Text::data("nested"))).w(px(40.0))).w(px(60.0)))
+            .child(view(|_| view(|_| label(Text::untranslated("nested"))).w(px(40.0))).w(px(60.0)))
             .into()
     });
     assert_eq!(width(&app, "own"), 80.0);
@@ -30,11 +30,11 @@ fn a_regions_style_goes_to_each_rows_top_elements_not_their_children() {
     let mut app = Harness::rx(400.0, 400.0, |cx| {
         let n = cx.input(2u32);
         column().items_start()
-            .child(Button::new(Text::data("more")).on_click(move |cx| cx[n] += 1))
+            .child(Button::new(Text::untranslated("more")).on_click(move |cx| cx[n] += 1))
             .child(for_each(move |cx| 0..cx[n]).key(|i| *i).row(|Row { cx, item, .. }| {
                 row().id(Ids::Row(cx[item])).child(label(Text::data(format!("row {}", cx[item])))).into()
             }).w(px(90.0)))
-            .child(label(Text::data("after")))
+            .child(label(Text::untranslated("after")))
             .into()
     });
     for i in 0..2 {
@@ -51,10 +51,10 @@ fn a_branchs_style_goes_to_whichever_branch_shows() {
     let mut app = Harness::rx(400.0, 200.0, |cx| {
         let on = cx.input(true);
         column().items_start()
-            .child(Button::new(Text::data("flip")).on_click(move |cx| cx[on] = !cx[on]))
+            .child(Button::new(Text::untranslated("flip")).on_click(move |cx| cx[on] = !cx[on]))
             .child(show(move |cx| cx[on])
-                .then(|_| label(Text::data("then")).into())
-                .otherwise(|_| label(Text::data("otherwise")).into())
+                .then(|_| label(Text::untranslated("then")).into())
+                .otherwise(|_| label(Text::untranslated("otherwise")).into())
                 .w(px(70.0)))
             .into()
     });

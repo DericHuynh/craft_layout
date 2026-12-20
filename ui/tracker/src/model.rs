@@ -1,6 +1,7 @@
 //! The tracker's data: people, projects and issues, kept in collections, and
 //! the app's navigation state.
 
+use crate::messages::{PriorityText, StatusText};
 use craft_ui::rx::Shared;
 use craft_ui::prelude::*;
 
@@ -15,7 +16,7 @@ impl Status {
 
 impl core::fmt::Display for Status {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self { Status::Backlog => "Backlog", Status::Todo => "Todo", Status::InProgress => "In progress", Status::Review => "In review", Status::Done => "Done" })
+        f.write_str(&craft_ui::name::Message::english(&StatusText::from(self)))
     }
 }
 
@@ -26,13 +27,12 @@ impl Priority {
     pub const ALL: [Priority; 4] = [Priority::Urgent, Priority::High, Priority::Medium, Priority::Low];
 }
 
-/// Shown as its English name, as the tracker shows its data.
-impl craft_ui::rx::ItemText for Status { fn item_text(&self) -> craft_ui::rx::Text { craft_ui::rx::Text::data(self.to_string()) } }
-impl craft_ui::rx::ItemText for Priority { fn item_text(&self) -> craft_ui::rx::Text { craft_ui::rx::Text::data(self.to_string()) } }
+impl craft_ui::rx::ItemText for Status { fn item_text(&self) -> Text { Text::from(StatusText::from(self)) } }
+impl craft_ui::rx::ItemText for Priority { fn item_text(&self) -> Text { Text::from(PriorityText::from(self)) } }
 
 impl core::fmt::Display for Priority {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self { Priority::Urgent => "Urgent", Priority::High => "High", Priority::Medium => "Medium", Priority::Low => "Low" })
+        f.write_str(&craft_ui::name::Message::english(&PriorityText::from(self)))
     }
 }
 

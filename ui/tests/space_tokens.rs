@@ -27,7 +27,7 @@ fn a_token_gap_follows_the_theme_it_is_under() {
     let mut app = Harness::rx(400.0, 300.0, |cx| {
         let compact = cx.input(false);
         column()
-            .child(Checkbox::new(compact).accessibility_label(Text::data("Compact")).id(Ids::Toggle))
+            .child(Checkbox::new(compact).accessibility_label(Text::untranslated("Compact")).id(Ids::Toggle))
             .child(pair(Ids::A, Ids::B))
             .child(pair(Ids::C, Ids::D).provide_rule(env::Theme, move |cx| {
                 Rc::new(if cx[compact] { Theme::light().with_space(SpaceToken::Md, 4.0) } else { Theme::light() })

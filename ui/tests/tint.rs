@@ -17,7 +17,7 @@ fn bg(app: &Harness, id: Ids) -> Option<Background> { app.computed_style(id).bg 
 #[test]
 fn hover_on_an_app_colour_tints_it() {
     let mut app = Harness::rx(400.0, 200.0, |_| {
-        column().p_4().child(Button::new(Text::data("Save")).id(Ids::Save).bg(rgb(BLUE))).into()
+        column().p_4().child(Button::new(Text::untranslated("Save")).id(Ids::Save).bg(rgb(BLUE))).into()
     });
     assert_eq!(bg(&app, Ids::Save), Some(Background::Solid(rgb(BLUE))));
     app.hover(Ids::Save);
@@ -29,7 +29,7 @@ fn hover_on_an_app_colour_tints_it() {
 #[test]
 fn without_an_app_colour_the_kit_hover_stays() {
     let mut app = Harness::rx(400.0, 200.0, |_| {
-        column().p_4().child(Button::new(Text::data("Save")).primary().id(Ids::Plain)).into()
+        column().p_4().child(Button::new(Text::untranslated("Save")).primary().id(Ids::Plain)).into()
     });
     app.hover(Ids::Plain);
     let style = app.computed_style(Ids::Plain);

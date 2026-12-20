@@ -76,7 +76,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) {
                     .rounded_md()
                     .bg(rgb(0x18181b))
                     .text_color(rgb(0xffffff))
-                    .child(label(Text::data("Bump")))
+                    .child(label(Text::untranslated("Bump")))
                     .on(Click, move |_, _| bump(&TARGET)),
             ),
         )
@@ -97,7 +97,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) {
                 .border_b_color(rgb(0xe5e5e5))
                 .child(column().child(label(Text::data(&format!("Item {i}")))).flex_1())
                 .child(text(move |cx| Text::data(format!("{}", value(cx)))))
-                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::data("tag"))));
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))));
             if paragraphs {
                 column().child(row).child(column().px_3().pb_2().text_sm().child(label(Text::data(LOREM))))
             } else {

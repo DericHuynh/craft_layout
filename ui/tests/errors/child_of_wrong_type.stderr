@@ -11,7 +11,7 @@ help: the trait `for<'a> FnOnce(&'a mut Ui<'_>)` is not implemented for `Invoice
   |
 4 | struct Invoice { total: u32 }
   | ^^^^^^^^^^^^^^
-  = note: a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::untranslated("..")` for English not yet a message
+  = note: a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `M::Save` for a message, `Text::data(..)` for the user's words, or `Text::untranslated("..")` for English not yet a message
   = note: implement Component for a mountable value or From<YourType> for View
   = note: required for `Invoice` to implement `craft_ui::Component<'_>`
   = note: required for `View<'_>` to implement `std::convert::From<Invoice>`

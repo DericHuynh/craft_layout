@@ -12,6 +12,21 @@ fn tracker() -> Harness {
 }
 
 #[test]
+fn identity_marks_ui_copy_and_leaves_records_intact() {
+    use craft_ui::strings::Locale;
+    env::set(env::Locale, Locale::Identity);
+    let mut t = tracker();
+    assert_eq!(t.text(Ids::Title), "⟦Tracker::Dashboard⟧");
+    assert!(t.texts().iter().any(|name| name == "Ada Lovelace"));
+    assert!(t.untranslated_texts().is_empty());
+    t.click(Ids::Nav(Screen::Issues));
+    assert_eq!(t.text(Ids::Shown), "⟦Tracker::IssueCount(240)⟧");
+    assert!(t.text(Ids::IssueRow(5)).contains("⟦StatusText::"));
+    assert!(t.untranslated_texts().is_empty());
+    env::set(env::Locale, Locale::Translated);
+}
+
+#[test]
 fn navigates_between_screens_and_back() {
     let mut t = tracker();
     assert_eq!(t.text(Ids::Title), "Dashboard");

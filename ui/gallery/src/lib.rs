@@ -37,7 +37,7 @@ mod ui;
 pub mod tests;
 
 pub use app::{GalleryMessage, Page, ShellMsg, app};
-pub use stories::{Story, StoryMsg, Arg};
+pub use stories::{Story, StoryMsg, Arg, story_messages};
 pub use themes::{FlashScope, Preset, Scope, ThemeIds, ThemeMsg};
 pub use pages::controls::ControlsMsg;
 pub use pages::notebook::Nb;

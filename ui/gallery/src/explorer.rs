@@ -49,6 +49,7 @@ pub enum ExplorerMsg {
     #[text("1 test")] OneTest,
     #[text("{0} of {1} passed")] PassedOf(usize, usize),
     #[text("{0} failed")] FailedCount(usize),
+    #[text("{0} of {1} passed · {2} failed")] Results(usize, usize, usize),
     #[text("Choose a test to see its steps.")] Choose,
     #[text("Not run yet: Run it to record its steps.")] NotRun,
     #[text("Step {0} of {1}")] StepOf(usize, usize),
@@ -318,9 +319,9 @@ fn items<'b>(cx: &rx::Ctx<'b>, player: Player<'b>, by_dir: bool) -> Vec<TreeItem
             let (children, inside) = build(cx, player, inner, &path);
             let state = State::of_all(inside.iter().copied());
             let passed = inside.iter().filter(|s| **s == State::Passed).count();
-            let detail = if inside.iter().any(|s| matches!(s, State::Passed | State::Failed)) { format!("{passed}/{}", inside.len()) } else { tally(inside.len()) };
+            let detail = if inside.iter().any(|s| matches!(s, State::Passed | State::Failed)) { Text::data(format!("{passed}/{}", inside.len())) } else { tally(inside.len()).into() };
             let (icon, color) = if state == State::NotRun { (IconName::Folder, colors().muted_foreground) } else { state.icon() };
-            out.push(TreeItem::new(Node::Folder(path), Text::data(label)).icon_colored(icon, color).detail(Text::data(detail)).children(children));
+            out.push(TreeItem::new(Node::Folder(path), Text::data(label)).icon_colored(icon, color).detail(detail).children(children));
             states.extend(inside);
         }
         for &i in &folder.tests {
@@ -340,7 +341,7 @@ fn items<'b>(cx: &rx::Ctx<'b>, player: Player<'b>, by_dir: bool) -> Vec<TreeItem
 }
 
 /// How many tests: `1 test`, `3 tests`.
-fn tally(n: usize) -> String { craft_ui::strings::text(&if n == 1 { M::OneTest } else { M::Count(n) }) }
+fn tally(n: usize) -> M { if n == 1 { M::OneTest } else { M::Count(n) } }
 
 /// A duration as a test runner says it: `850 ms`, `2.4 s`.
 fn duration(ms: f64) -> String {
@@ -492,9 +493,9 @@ fn explorer<'b>(cx: &mut rx::Ui<'b>, tests: &'b [&'static Test], by_dir: bool) -
                 let passed = states.iter().filter(|s| **s == State::Passed).count();
                 let failed = states.iter().filter(|s| **s == State::Failed).count();
                 match (passed + failed, failed) {
-                    (0, _) => Text::data(tally(count)),
-                    (_, 0) => Text::from(M::PassedOf(passed, count)),
-                    _ => Text::data(format!("{} · {}", craft_ui::strings::text(&M::PassedOf(passed, count)), craft_ui::strings::text(&M::FailedCount(failed)))),
+                    (0, _) => tally(count),
+                    (_, 0) => M::PassedOf(passed, count),
+                    _ => M::Results(passed, count, failed),
                 }
             })))
             .child(rx::row().items_center().gap_2()

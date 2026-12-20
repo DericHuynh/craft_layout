@@ -5,10 +5,10 @@
 //! ## Words are `Text`, not `&str`
 //!
 //! Every builder that shows words (`Button::new`, `.label`, `.title`,
-//! `.description`, `.placeholder`, `.tooltip`, `label(..)`; a `.child` is
-//! `label(M::Save)` or `Text::data(..)`)
-//! takes `impl Into<Text>`. A message converts by itself; the user's words
-//! say so; English written in place says so and warns:
+//! `.description`, `.placeholder`, `.tooltip`, `label(..)`) takes `impl Into<Text>`.
+//! Enums declared with `#[messages]` or `message_root!` also work directly
+//! as views in `.child(M::Save)` or `.denied(|| M::AccessDenied)`.
+//! Use `label(M::Save)` when the text needs element styling.
 //!
 //! ```
 //! use craft_ui::prelude::*;
@@ -17,7 +17,7 @@
 //! // Before: Button::new("Save"), label(&name)
 //! let _ = Harness::rx(200.0, 100.0, move |_| column()
 //!     .child(craft_ui::rx::components::Button::new(Msg::Save))
-//!     .child(label(Text::data(name.clone())))
+//!     .child(Text::data(name.clone()))
 //!     .into());
 //! ```
 //!

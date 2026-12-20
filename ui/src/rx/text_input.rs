@@ -2092,7 +2092,7 @@ pub(crate) fn touch_overlays<'b>(
 /// missing; neither: none).
 pub(crate) fn joined(first: Option<&crate::rx::Text>, then: Option<&crate::rx::Text>) -> crate::rx::Text {
     match (first, then) {
-        (Some(a), Some(b)) => crate::rx::Text::data(alloc::format!("{} {}", a.words(), b.words())),
+        (Some(a), Some(b)) => a.followed_by(b),
         (Some(a), None) => a.clone(),
         (None, Some(b)) => b.clone(),
         (None, None) => crate::rx::Text::default(),

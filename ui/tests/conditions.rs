@@ -150,7 +150,7 @@ fn a_subtree_has_its_own_preference() {
                 .child(text(|cx| Text::data(if env::get(cx, env::Pref(Density::Compact)) { "compact" } else { "roomy" })))
                 .child(row(Ids::Parent))
                 ))
-            .child(Button::new(Text::data("Toggle")).on_click(move |cx| cx[compact] = !cx[compact]))
+            .child(Button::new(Text::untranslated("Toggle")).on_click(move |cx| cx[compact] = !cx[compact]))
             .into()
     });
     assert_eq!(height(&app, Ids::A), 40.0, "outside: the window's");

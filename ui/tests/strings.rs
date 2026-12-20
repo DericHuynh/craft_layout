@@ -29,6 +29,11 @@ impl Strings<KitMessage> for French {
         match message.as_exhaustive() {
             exhaustive::KitMessageRef::Close => "Fermer".into(),
             exhaustive::KitMessageRef::Clear => "Effacer".into(),
+            exhaustive::KitMessageRef::MarkdownNote => "Remarque".into(),
+            exhaustive::KitMessageRef::MarkdownTip => "Conseil".into(),
+            exhaustive::KitMessageRef::MarkdownImportant => "Important".into(),
+            exhaustive::KitMessageRef::MarkdownWarning => "Avertissement".into(),
+            exhaustive::KitMessageRef::MarkdownCaution => "Attention".into(),
             exhaustive::KitMessageRef::Commands => "Commandes".into(),
             exhaustive::KitMessageRef::CommandSearch => "Tapez une commande ou recherchez…".into(),
             exhaustive::KitMessageRef::Minimize => "Réduire".into(),
@@ -263,7 +268,7 @@ fn the_identity_locale_shows_keys_scripts_decode() {
     env::set(env::ReducedMotion, true);
     env::set(env::Locale, Locale::Identity);
     let _ = craft_ui::debug::take_warnings();
-    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(Text::data(&strings::text(&KitMessage::Pagination))).into() });
+    let app = Harness::rx(600.0, 400.0, |cx| { let open = cx.input(true); AlertDialog::new(open).title(KitMessage::Pagination).into() });
     assert!(app.exists("⟦KitMessage::Ok⟧"), "a message shows its key");
     let tree = app.semantics::<KitMessage>();
     let decoded: Vec<KitMessage> = tree.walk().filter_map(|node| node.label.message().cloned()).collect();
@@ -488,4 +493,45 @@ fn fixed_text_is_reported_by_its_type() {
         .child(Button::new(Text::untranslated("Send")))
         .into());
     assert_eq!(app.untranslated_texts(), ["Draft", "Send"]);
+}
+
+#[test]
+fn messages_and_message_roots_are_children_with_stable_identity() {
+    env::set(env::Locale, Locale::Identity);
+    let app = Harness::rx(500.0, 200.0, |_| column()
+        .child(IssueMsg::Count(3))
+        .child(AppMessage::Kit(KitMessage::Close))
+        .child(Text::data("report.txt"))
+        .child(Text::untranslated("Work in progress"))
+        .into());
+    assert_eq!(app.texts(), ["⟦IssueMsg::Count(3)⟧", "⟦KitMessage::Close⟧", "report.txt", "Work in progress"]);
+    assert_eq!(app.untranslated_texts(), ["Work in progress"]);
+    env::set(env::Locale, Locale::Translated);
+}
+
+#[test]
+fn markdown_alert_titles_are_localized_but_the_body_is_verbatim() {
+    use craft_ui::rx::components::Markdown;
+    let app = Harness::rx(600.0, 800.0, |_| {
+        env::refine(env::Messages::<KitMessage>::KEY, French, |cx| {
+            Markdown::new(cx.input(String::from("> [!WARNING]\n> Warning from Ada.")))
+        })
+    });
+    assert!(app.exists("Avertissement"));
+    assert!(app.exists(Role::Group.named(KitMessage::MarkdownWarning)));
+    assert!(app.exists("Warning from Ada."));
+    assert!(app.untranslated_texts().is_empty());
+}
+
+#[test]
+fn a_temporary_tag_description_stays_auditable_with_the_kit_remove_hint() {
+    use craft_ui::rx::components::TagGroup;
+    let app = Harness::rx(400.0, 200.0, |_| {
+        TagGroup::new(|_| vec!["report.txt"])
+            .descriptions(|_| Some(Text::untranslated("Draft")))
+            .tooltips(|_| Some(KitMessage::Close.into()))
+            .on_remove(|_, _| {})
+            .into()
+    });
+    assert_eq!(app.untranslated_texts(), [format!("Draft {}", KitMessage::RemoveHint.english())]);
 }

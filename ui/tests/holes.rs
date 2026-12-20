@@ -17,7 +17,7 @@ fn inbox(n: u32) -> Harness {
         column().child(for_each_in(shown).template(move |Template { item, .. }| {
             let tag = move |b: u32| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
                 .style_with(move |cx, s| if cx[item].tags & (1 << b) != 0 { s } else { s.hidden() })
-                .child(label(Text::data("tag")).text_xs());
+                .child(label(Text::untranslated("tag")).text_xs());
             let button = |w: &'static str| row().px_2().rounded_md().border_1().child(label(Text::data(w)).text_xs());
             row().p_3().gap_3().border_1()
                 .style_with(move |cx, s| s.bg(if cx[item].starred { rgb(0xeff6ff) } else { rgb(0xffffff) }))
@@ -126,7 +126,7 @@ fn wrapping_texts_key_by_their_size() {
             row().p_2().gap_2()
                 .child(column().size_4().bg(rgb(0x2563eb)))
                 .child(text(move |cx| Text::data(cx[item].clone())).text_sm())
-                .child(label(Text::data("end")))
+                .child(label(Text::untranslated("end")))
                 .into()
         })).into()
     });

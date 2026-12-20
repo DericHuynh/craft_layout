@@ -12,6 +12,21 @@ use craft_ui::theme::colors;
 enum Ids { Search, Picked, Count }
 impl Names<kind::Id> for Ids {}
 
+#[messages]
+enum Msg {
+    #[text("Packages")] Packages,
+    #[text("Name")] Name,
+    #[text("Downloads")] Downloads,
+    #[text("{0}M")] Millions(u32),
+    #[text("License")] License,
+    #[text("No package matches")] Empty,
+    #[text("Search")] Search,
+    #[text("Filter by name")] Hint,
+    #[text("{0} shown")] Shown(usize),
+    #[text("Selected: {0} ({1})")] Selected(String, String),
+    #[text("Nothing selected")] NoSelection,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Package { id: u32, name: &'static str, downloads: u32, license: &'static str }
 
@@ -32,22 +47,22 @@ fn packages(cx: &mut Ui) {
     // The store, narrowed by the search: entries come and go as it changes.
     let shown = cx.filter(all, move |cx, p| p.name.contains(cx[search].trim()));
     let picked = cx.input(None::<u32>);
-    let table = Table::new(shown).label(Text::untranslated("Packages")).selected(picked)
-        .column(|c| c.text(Text::untranslated("Name"), |_, p: &Package| Text::data(p.name)).sort_by_key(|p: &Package| p.name))
-        .column(|c| c.text(Text::untranslated("Downloads"), |_, p: &Package| Text::data(format!("{}M", p.downloads)))
+    let table = Table::new(shown).label(Msg::Packages).selected(picked)
+        .column(|c| c.text(Msg::Name, |_, p: &Package| Text::data(p.name)).sort_by_key(|p: &Package| p.name))
+        .column(|c| c.text(Msg::Downloads, |_, p: &Package| Msg::Millions(p.downloads))
             .sort_by_key(|p: &Package| p.downloads).align(Align::End))
-        .column(|c| c.view(Text::untranslated("License"), |_, p| text(move |cx| Text::data(cx[p].license)).into()))
-        .empty(Text::untranslated("No package matches"));
+        .column(|c| c.view(Msg::License, |_, p| text(move |cx| Text::data(cx[p].license)).into()))
+        .empty(Msg::Empty);
     column().w(px(560.)).gap_3().p_6().rounded_xl().border_1().border_color(Sides::ALL, colors().border)
-        .child(label(Text::untranslated("Packages")).text_lg().font_semibold())
-        .child(TextInput::new(search).id(Ids::Search).label(Text::untranslated("Search")).placeholder(Text::untranslated("Filter by name")))
+        .child(label(Msg::Packages).text_lg().font_semibold())
+        .child(TextInput::new(search).id(Ids::Search).label(Msg::Search).placeholder(Msg::Hint))
         .child(div().h(px(260.)).child(table))
         .child(row().justify_between().text_sm().text_color(colors().muted_foreground)
-            .child(text(move |cx| Text::data(format!("{} shown", shown.len(cx)))).id(Ids::Count))
-            .child(text(move |cx| Text::data(match cx[picked].and_then(|id| cx.get(all, &id)) {
-                Some(p) => format!("Selected: {} ({})", p.name, p.license),
-                None => String::from("Nothing selected"),
-            })).id(Ids::Picked)))
+            .child(text(move |cx| Msg::Shown(shown.len(cx))).id(Ids::Count))
+            .child(text(move |cx| match cx[picked].and_then(|id| cx.get(all, &id)) {
+                Some(p) => Msg::Selected(p.name.into(), p.license.into()),
+                None => Msg::NoSelection,
+            }).id(Ids::Picked)))
 }
 
 /// The names in the table, top to bottom.

@@ -22,8 +22,9 @@
 //! }
 //! ```
 //!
-//! Install one for a subtree with `env::refine(env::Messages::<KitMessage>::KEY, French, |cx| …)`,
-//! or for everything under a scope with `cx.provide_strings::<KitMessage>(French)`.
+//! Install one for a subtree with `env::refine(env::Messages::<KitMessage>::KEY, French, |cx| …)`.
+//! Message enums work directly as children or as the result of a typed
+//! access branch. Use `label(message)` to style the text element.
 //!
 //! Two locales replace every message's text, of every type, for tools:
 //! [`Locale::Identity`] shows each message's key (`⟦KitMessage::Page(3)⟧`),
@@ -1034,6 +1035,12 @@ macro_rules! __messages {
             )*
         };
 
+        impl<'b> ::core::convert::From<$name> for $crate::rx::View<'b> {
+            fn from(message: $name) -> Self {
+                Self::from($crate::rx::Text::from(message))
+            }
+        }
+
         impl $crate::name::Message for $name {
             fn english(&self) -> $crate::__private::String {
                 $crate::strings::strip_isolates(&self.english_marked()).0
@@ -1421,6 +1428,12 @@ macro_rules! message_root {
         #[derive(Clone, Debug, PartialEq, Eq, Hash)]
         $vis enum $name { $( $(#[$vmeta])* $variant($child) ),* }
 
+        impl<'b> ::core::convert::From<$name> for $crate::rx::View<'b> {
+            fn from(message: $name) -> Self {
+                Self::from($crate::rx::Text::from(message))
+            }
+        }
+
         impl $crate::name::Message for $name {
             fn english(&self) -> $crate::__private::String {
                 match self { $( $name::$variant(child) => $crate::name::Message::english(child) ),* }
@@ -1466,6 +1479,16 @@ pub enum KitMessage {
     #[text("Close")] Close,
     /// Clears a choice (a select's clear button).
     #[text("Clear")] Clear,
+    /// Heading for a Markdown `[!NOTE]` alert.
+    #[text("Note")] MarkdownNote,
+    /// Heading for a Markdown `[!TIP]` alert.
+    #[text("Tip")] MarkdownTip,
+    /// Heading for a Markdown `[!IMPORTANT]` alert.
+    #[text("Important")] MarkdownImportant,
+    /// Heading for a Markdown `[!WARNING]` alert.
+    #[text("Warning")] MarkdownWarning,
+    /// Heading for a Markdown `[!CAUTION]` alert.
+    #[text("Caution")] MarkdownCaution,
     /// A command palette's name.
     #[text("Commands")] Commands,
     /// A command palette's search field, while empty.

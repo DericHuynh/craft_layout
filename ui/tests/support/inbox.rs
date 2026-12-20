@@ -73,8 +73,8 @@ pub fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) {
     let total = cx.count(msgs);
     let current = cx.which(move |cx| cx[selected]);
     let top = row().h(px(48.0)).px_4().gap_3().items_center().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-        .child(label(Text::data("Inbox")).text_lg().font_bold())
-        .child(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::data("Search mail")).text_color(rgb(MUTED))).flex_1())
+        .child(label(Text::untranslated("Inbox")).text_lg().font_bold())
+        .child(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::untranslated("Search mail")).text_color(rgb(MUTED))).flex_1())
         .children(["A", "B", "C"].map(|l| column().size_8().rounded_lg().bg(rgb(0xf3f4f6)).items_center().justify_center().child(label(Text::data(l))).into()).into_iter().collect::<Vec<View<'b>>>());
     let nav = column().w(px(220.0)).p_3().gap_1().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER)).children(NAV.iter().enumerate().map(|(i, n)| {
         row().h_8().px_2().items_center().rounded_md().bg(if i == 0 { rgb(0xe0e7ff) } else { rgb(0xffffff) })

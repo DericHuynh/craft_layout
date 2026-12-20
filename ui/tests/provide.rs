@@ -32,7 +32,7 @@ fn a_provided_rule_reaches_existing_readers() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let compact = cx.input(false);
         column()
-            .child(Checkbox::new(compact).accessibility_label(Text::data("Compact")).id(Ids::Toggle))
+            .child(Checkbox::new(compact).accessibility_label(Text::untranslated("Compact")).id(Ids::Toggle))
             .child(density_text(Ids::Inside).provide_rule(Density, move |cx| if cx[compact] { 2.0 } else { 12.0 }))
             .into()
     });

@@ -22,8 +22,8 @@ fn app(case: &'static str) -> Harness {
         let broken = cx.input(false);
         column()
             .child(column().id(Ids::Card).style_with(move |cx, s| if cx[broken] && case == "style" { panic!("the card's style failed") } else { s }))
-            .child(text(move |cx| if cx[broken] && case == "text" { panic!("the label failed") } else { Text::data("ready") }).id(Ids::Label))
-            .child(Button::new(Text::data("Save")).id(Ids::Save).on_click(move |cx| if case == "handler" { panic!("saving failed") } else { cx[broken] = true }))
+            .child(text(move |cx| if cx[broken] && case == "text" { panic!("the label failed") } else { Text::untranslated("ready") }).id(Ids::Label))
+            .child(Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| if case == "handler" { panic!("saving failed") } else { cx[broken] = true }))
             .into()
     })
 }

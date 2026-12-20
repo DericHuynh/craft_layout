@@ -1,5 +1,6 @@
 //! The "New issue" dialog, reachable from anywhere.
 
+use crate::messages::Msg;
 use crate::model::{Issue, Priority, Route, Status, Store, go, next_key};
 use crate::Ids;
 use craft_ui::components::Notification;
@@ -13,19 +14,19 @@ impl<'b> Store<'b> {
         let title = cx.input(String::new());
         let project = cx.input(None::<u32>);
         Dialog::new(open)
-            .title(Text::untranslated("New issue"))
+            .title(Msg::NewIssue)
             .content_element(move |_| {
                 column().gap_3()
-                    .child(Field::new(Text::untranslated("Title"), TextInput::new(title).placeholder(Text::untranslated("What needs doing?"))).id(Ids::NewTitle))
+                    .child(Field::new(Msg::Title, TextInput::new(title).placeholder(Msg::TitleHint)).id(Ids::NewTitle))
                     .child(Select::labeled(project, move |cx, id| Text::data(cx.get(self.projects, id).map(|p| p.name.clone()).unwrap_or_default()))
                         .items_with(move |cx| cx.keys(self.projects).copied().collect())
-                        .placeholder(Text::untranslated("Project"))
+                        .placeholder(Msg::Project)
                         .id(Ids::NewProjectPick))
             })
             .footer_element(move |_| {
                 row().gap_2().justify_end()
-                    .child(Button::new(Text::untranslated("Cancel")).ghost().on_click(move |cx| cx[open] = false))
-                    .child(Button::new(Text::untranslated("Create")).primary().id(Ids::CreateIssue)
+                    .child(Button::new(Msg::Cancel).ghost().on_click(move |cx| cx[open] = false))
+                    .child(Button::new(Msg::Create).primary().id(Ids::CreateIssue)
                         .disabled(move |cx| cx[title].trim().is_empty() || cx[project].is_none())
                         .on_click(move |cx| {
                             let Some(project_id) = cx[project] else { return };
@@ -35,7 +36,7 @@ impl<'b> Store<'b> {
                             cx.insert(self.issues, id, issue);
                             cx[title].clear();
                             cx[open] = false;
-                            toasts.push(cx, Notification::new(craft_ui::rx::Text::data(format!("Created issue #{id}"))));
+                            toasts.push(cx, Notification::new(Msg::CreatedIssue(id)));
                             go(cx, self, Route::Issue(id));
                         }))
             })

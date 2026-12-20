@@ -33,7 +33,7 @@ fn page(n: u32) -> Harness {
             for i in 5000..5030 { cx.insert(msgs, i, msg(i)); }
         }))
         .child(column().h(px(360.0)).overflow_y_scroll()
-            .child(label(Text::data("Top")).p_4())
+            .child(label(Text::untranslated("Top")).p_4())
             .child(for_each_in(shown).template(move |Template { item, .. }| {
                 column().p_2().border_1()
                     .child(row().gap_2()
@@ -43,7 +43,7 @@ fn page(n: u32) -> Harness {
                     .child(column().style_with(move |cx, s| s.h(px(cx[item].lines as f32 * 12.0))))
                     .into()
             }))
-            .child(label(Text::data("Bottom")).p_4()))
+            .child(label(Text::untranslated("Bottom")).p_4()))
             .into()
     })
 }
@@ -220,7 +220,7 @@ fn filtered(n: u32) -> [Harness; 2] {
                         .child(column().style_with(move |cx, s| s.h(px(cx[item].lines as f32 * 12.0))))
                         .into()
                 }))
-                .child(label(Text::data("Bottom")).p_4()))
+                .child(label(Text::untranslated("Bottom")).p_4()))
                 .into()
         });
         let _ = app.frame();
@@ -281,7 +281,7 @@ fn rows_changed_above_the_window_move_nothing_shown() {
                 for i in 0..100 { let mut m = msg(i); m.unread = !m.unread; cx.insert(msgs, i, m); }
             }))
             .child(column().h(px(360.0)).overflow_y_scroll()
-                .child(label(Text::data("Top")).p_4())
+                .child(label(Text::untranslated("Top")).p_4())
                 .child(for_each_in(shown).template(move |Template { item, .. }| {
                     column().p_2().border_1()
                         .child(row().gap_2()

@@ -107,7 +107,7 @@ pub(super) const SLIDER: Spec = Spec {
 };
 
 #[messages]
-enum SliderSample {
+pub enum SliderSample {
     #[text("Volume and ranges")] Default,
     #[text("Visible thumb label")] Visible,
     #[text("Explicit thumb labels")] Explicit,
@@ -318,7 +318,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_2().child(dynamic(args, move |_, (p, affixes, multiline, tab_types, labelled)| {
         let mut field = text_input_preset(value.within(), read_only.within(), M::TextField).placeholder(Text::data(p));
         if labelled { field = field.labelled_by(Ids::Value); }
-        if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
+        if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::data(".com")); }
         if multiline { field = field.multiline(4); }
         if tab_types { field = field.tab_types(); }
         let head = rx::div().id(Ids::Value).text_sm().font_semibold().child(rx::label(M::Billing));
@@ -340,7 +340,9 @@ pub(super) const COMBOBOX: Spec = Spec {
 const LANGUAGES: [&str; 6] = ["Rust", "Ruby", "Python", "Go", "Haskell", "TypeScript"];
 
 #[messages]
-enum ComboboxSample {
+pub enum ComboboxSample {
+    #[text("Item {0}")] Item(usize),
+    #[text("Changes: {0}")] Changes(u64),
     #[text("Languages")] Languages,
     #[text("Grouped options")] Groups,
     #[text("In a dialog")] Dialog,
@@ -367,7 +369,7 @@ enum ComboboxSample {
 fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let languages = cx.input(LANGUAGES.map(String::from).to_vec());
     let chosen = cx.input(None::<String>);
-    let placeholder = cx.input(String::from("Pick a language"));
+    let placeholder = cx.input(craft_ui::strings::text(&M::PickLanguage));
     // 0: put back, 1: keep, 2: create.
     let mode = cx.input(0u8);
     let disabled = cx.input(false);
@@ -432,13 +434,13 @@ fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     use ComboboxSample as S;
     if sample == 13 {
         let language = cx.input(None::<&'static str>);
-        return Combobox::labeled(language, |_, language| Text::untranslated(*language))
+        return Combobox::labeled(language, |_, language| Text::data(*language))
             .items(LANGUAGES).caption(M::Language).w_full().into();
     }
     if sample >= 9 { return combobox_multiple(cx, sample); }
     if sample == 5 {
         let choice = cx.input(None::<usize>);
-        return Combobox::labeled(choice, |_, item: &usize| Text::data(format!("Item {item}")))
+        return Combobox::labeled(choice, |_, item: &usize| S::Item(*item))
             .items(0..50).disabled_items(|item| *item < 20).virtualized(px(116.0), px(30.0))
             .accessibility_label(M::Language).id(Ids::Subject).w_full().into();
     }
@@ -448,7 +450,7 @@ fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
             .child(Button::new(S::ChooseLanguage).on_click(move |cx| cx[open] = true))
             .child(Dialog::new(open).title(S::ChooseLanguage).content(move |cx| {
                 let language = cx.input(None::<&'static str>);
-                let combo = Combobox::labeled(language, |_, language| Text::untranslated(*language))
+                let combo = Combobox::labeled(language, |_, language| Text::data(*language))
                     .items(LANGUAGES).accessibility_label(M::Language).id(Ids::Subject).w_full();
                 super::in_form(cx, combo).into()
             })).into();
@@ -517,7 +519,7 @@ fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
 
 fn combobox_multiple<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     use ComboboxSample as S;
-    let choices = cx.input(if sample == 10 || sample == 11 { alloc::vec!["Cat", "Dog"] } else { alloc::vec![] });
+    let choices = cx.input(if sample == 10 || sample == 11 { alloc::vec![0u16, 1] } else { alloc::vec![] });
     let requested = cx.input(alloc::vec![]);
     let changes = cx.input(0u64);
     let submitted = cx.input(0u64);
@@ -527,21 +529,22 @@ fn combobox_multiple<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     } else {
         choices.into_binding().on_change(move |cx, _| cx[changes] += 1)
     };
-    let combo = Combobox::labeled(binding, |_, item: &&'static str| Text::untranslated(*item))
-        .items(["Cat", "Dog", "Kangaroo"]).text(query).keep_unmatched_text()
+    let combo = Combobox::labeled(binding, |_, item: &u16| animal(*item))
+        .items(0..3).text(query).keep_unmatched_text()
         .accessibility_label(M::Language).id(Ids::Subject).w_full();
     let field: rx::View<'b> = if sample == 12 {
         Form::new().on_submit(move |cx| cx[submitted] += 1).child(combo.placeholder(Text::default()).required())
             .child(Button::new(M::SubmitForm).submit())
             .child(rx::div().id(Ids::Inner).child(rx::text(move |cx| M::Submitted(cx[submitted])))).into()
     } else { combo.into() };
+    let names = |ids: &[u16]| ids.iter().copied().map(animal_name).collect::<alloc::vec::Vec<_>>().join(", ");
     rx::column().gap_2().child(field)
         .child(rx::div().id(Ids::Control).child(rx::text(move |cx| Text::data(cx[query].clone()))))
         .child(rx::div().id(Ids::Group).child(rx::text(move |cx| if cx[choices].is_empty() {
             M::NothingChosen
-        } else { M::Chosen(cx[choices].join(", ")) })))
-        .child(rx::div().id(Ids::Beside).child(rx::text(move |cx| S::Requested(cx[requested].join(", ")))))
-        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| Text::data(format!("Changes: {}", cx[changes]))))).into()
+        } else { M::Chosen(names(&cx[choices])) })))
+        .child(rx::div().id(Ids::Beside).child(rx::text(move |cx| S::Requested(names(&cx[requested])))))
+        .child(rx::div().id(Ids::Count).child(rx::text(move |cx| S::Changes(cx[changes])))).into()
 }
 
 pub(super) const LABEL: Spec = Spec {
@@ -550,7 +553,7 @@ pub(super) const LABEL: Spec = Spec {
 };
 
 fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let text = cx.input(String::from("Email"));
+    let text = cx.input(craft_ui::strings::text(&M::Email));
     let required = cx.input(true);
     let disabled = cx.input(false);
     // Built again when the text or the mark changes: the field with it,
@@ -706,7 +709,7 @@ pub(super) const CALENDAR: Spec = Spec {
 };
 
 #[messages]
-enum CalendarSample {
+pub enum CalendarSample {
     #[text("Maximum date")] Maximum,
     #[text("Minimum date")] Minimum,
     #[text("Both date bounds")] Both,
@@ -1211,7 +1214,7 @@ pub(super) const NUMBER_INPUT: Spec = Spec {
 };
 
 #[messages]
-enum NumberSample {
+pub enum NumberSample {
     #[text("Decimal")] Decimal,
     #[text("Empty field")] Empty,
     #[text("Localized digits")] Localized,
@@ -1423,7 +1426,7 @@ pub(super) const DATE_FIELD: Spec = Spec {
 };
 
 #[messages]
-enum ZonedDateCopy {
+pub enum ZonedDateCopy {
     #[text("Date only")] Date,
     #[text("Month across a clock change")] Month,
     #[text("Day across a clock change")] Day,
@@ -2145,7 +2148,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code += "(|_, i| animal(i))\n    .label(\"Favorite animal\")";
         code += if cx[pages] { "\n    .load(cx.async_items(|_| (), |_, from| load_page(from)))" } else if cx[grouped] { "\n    .sections(|_| vec![ListSection::titled(\"Mammals\", 0..4), ListSection::titled(\"Other animals\", [4])])" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
         code += "\n    .selection(picked)";
-        if cx[named] { code += "\n    .option_label(|_, i| Text::data(format!(\"Animal option: {}\", animal(i))))"; }
+        if cx[named] { code += "\n    .option_label(|_, i| L::AnimalOption(Text::from(animal(*i)).words()).into())"; }
         if cx[links] { code += "\n    .option_href(animal_url)"; }
         if cx[separator] { code += "\n    .separate_sections()"; }
         if cx[auto_focus] { code += "\n    .focus(Focus::Virtual).auto_focus(AutoFocus::Selected)"; }
@@ -2266,9 +2269,7 @@ pub enum GridListMsg {
 use GridListMsg as G;
 
 /// The animal of key `i`, as words in a message.
-fn animal_name(i: u16) -> String {
-    match ANIMALS.get(i as usize) { Some(_) => String::from(["Cat", "Dog", "Kangaroo", "Panda", "Snake"][i as usize]), None => format!("Animal {}", i + 1) }
-}
+fn animal_name(i: u16) -> String { craft_ui::strings::text(&animal(i)) }
 
 fn grid_cat_picture<'b>() -> rx::View<'b> {
     rx::view(|cx| {
@@ -2329,7 +2330,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     }
                     if composites {
                         return match i {
-                            0 => Combobox::labeled(row.cx.input(None::<&'static str>), |_, name| Text::untranslated(*name))
+                            0 => Combobox::labeled(row.cx.input(None::<&'static str>), |_, name| Text::data(*name))
                                 .items(["Ada", "Grace"]).accessibility_label(G::GridCombo).into(),
                             1 => Toolbar::new().label(G::Toolbar).child(Button::new(M::Bold)).child(Button::new(M::Italic)).into(),
                             2 => TextInput::new(notes).label(G::PlainField).into(),

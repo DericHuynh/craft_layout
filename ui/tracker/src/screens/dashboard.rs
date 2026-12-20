@@ -1,6 +1,7 @@
 //! The dashboard: counts, progress per project, my open issues, and what
 //! changed recently.
 
+use crate::messages::Msg;
 use crate::model::{Priority, Route, Status, Store, go};
 use crate::Ids;
 use craft_ui::rx::components::{Button, Progress, Tag};
@@ -23,12 +24,12 @@ impl<'b> Store<'b> {
         let doing = count(cx, |i, _| i.status == Status::InProgress);
         let done = count(cx, |i, _| i.status == Status::Done);
         let unassigned = count(cx, |i, _| i.assignee.is_none() && i.status != Status::Done);
-        let stat = move |n: u8, title: &'static str, value: Derived<'b, usize>| {
+        let stat = move |n: u8, title: Text, value: Derived<'b, usize>| {
             column()
                 .style(card())
                 .id(Ids::Stat(n))
-                .child(label(Text::data(title)).text_sm().text_color(ColorToken::MutedForeground))
-                .child(text(move |cx| craft_ui::rx::Text::data(cx[value].to_string())).text_2xl().font_bold())
+                .child(label(title).text_sm().text_color(ColorToken::MutedForeground))
+                .child(text(move |cx| Text::data(cx[value].to_string())).text_2xl().font_bold())
         };
         // My open issues, most urgent first: a selection of the collection.
         let me = self.me;
@@ -42,24 +43,24 @@ impl<'b> Store<'b> {
         let attempts = cx.input(0u32);
         let activity = cx.resource(move |cx| cx[attempts], move |attempt| async move {
             craft_ui::tasks::sleep(400.0).await;
-            if attempt % 2 == 1 { Err(String::from("The server didn't answer")) } else { Ok(vec![String::from("Ada closed #12"), String::from("Grace commented on #40"), String::from("Alan moved #7 to In review")]) }
+            if attempt % 2 == 1 { Err(Msg::ServerUnavailable) } else { Ok(vec![String::from("Ada closed #12"), String::from("Grace commented on #40"), String::from("Alan moved #7 to In review")]) }
         });
         column()
             .gap_6()
             .child(column().style(card()).gap_2().id(Ids::Activity)
-                .child(row().child(label(Text::untranslated("Activity")).font_semibold()).child(spacer())
-                    .child(Button::new(Text::untranslated("Retry")).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
-                .child(show(move |cx| activity.loading(cx)).then_element(|_| label(Text::untranslated("Loading…")).text_sm().text_color(ColorToken::MutedForeground)))
-                .child(text(move |cx| craft_ui::rx::Text::data(match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() })).text_sm().text_color(ColorToken::Danger))
+                .child(row().child(label(Msg::Activity).font_semibold()).child(spacer())
+                    .child(Button::new(Msg::Retry).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
+                .child(show(move |cx| activity.loading(cx)).then_element(|_| label(Msg::Loading).text_sm().text_color(ColorToken::MutedForeground)))
+                .child(text(move |cx| match activity.loaded(cx) { Some(Err(e)) => Text::from(e.clone()), _ => Text::default() }).text_sm().text_color(ColorToken::Danger))
                 .child(for_each(move |cx| match activity.loaded(cx) { Some(Ok(lines)) => lines.clone(), _ => Vec::new() }).key(|line| line.clone()).row_element(|Row { cx, item, .. }| label(Text::data(cx[item].clone())).text_sm())))
             .child(grid().grid_cols(4).gap_4()
-                .child(stat(0, "Open", open))
-                .child(stat(1, "In progress", doing))
-                .child(stat(2, "Done", done))
-                .child(stat(3, "Unassigned", unassigned)))
+                .child(stat(0, Msg::Open.into(), open))
+                .child(stat(1, Status::InProgress.item_text(), doing))
+                .child(stat(2, Status::Done.item_text(), done))
+                .child(stat(3, Msg::Unassigned.into(), unassigned)))
             .child(grid().grid_cols(2).gap_6()
                 .child(column().style(card()).gap_3()
-                    .child(label(Text::untranslated("Projects")).font_semibold())
+                    .child(label(Msg::Projects).font_semibold())
                     .child(for_each_in(self.projects).row_element(move |EntryRow { cx, item, .. }| {
                         let project = *item.key();
                         let progress = cx.derive(move |cx| {
@@ -67,27 +68,27 @@ impl<'b> Store<'b> {
                             if all == 0 { 0.0 } else { finished as f32 / all as f32 }
                         });
                         column().id(Ids::ProjectProgress(project)).gap_1()
-                            .child(row().child(text(move |cx| craft_ui::rx::Text::data(cx[item].name.clone())).text_sm()).child(spacer()).child(text(move |cx| craft_ui::rx::Text::data(format!("{:.0}%", cx[progress] * 100.0))).text_sm()))
+                            .child(row().child(text(move |cx| Text::data(cx[item].name.clone())).text_sm()).child(spacer()).child(text(move |cx| Text::data(format!("{:.0}%", cx[progress] * 100.0))).text_sm()))
                             // Progress takes 0 to 100, not a fraction.
                             .child(Progress::fraction(move |cx| Some(cx[progress])))
                     })))
                 .child(column().style(card()).gap_2()
-                    .child(label(Text::untranslated("My open issues")).font_semibold())
+                    .child(label(Msg::MyOpenIssues).font_semibold())
                     .child(for_each_in(mine).row(move |EntryRow { cx, item, .. }| {
                         let id = *item.key();
                         row().id(Ids::MyIssue(id)).gap_2().items_center().px_2().py_1().rounded_md()
                             .when(State::Hover, |s| s.bg(ColorToken::Accent))
                             .on(Click, move |cx, _| go(cx, self, Route::Issue(id)))
-                            .child({ let tag = Tag::new(Text::data(&cx[item].priority.to_string())); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
-                            .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm().flex_1())
+                            .child({ let tag = Tag::new(cx[item].priority.item_text()); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
+                            .child(text(move |cx| Text::data(cx[item].title.clone())).text_sm().flex_1())
                             .into()
                     }))))
             .child(column().style(card()).gap_2()
-                .child(label(Text::untranslated("Recently updated")).font_semibold())
+                .child(label(Msg::RecentlyUpdated).font_semibold())
                 .child(for_each_in(recent).row_element(move |EntryRow { cx: _, item, .. }| {
                     let id = *item.key();
                     row().id(Ids::Recent(id)).gap_2().on(Click, move |cx, _| go(cx, self, Route::Issue(id)))
-                        .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm())
+                        .child(text(move |cx| Text::data(cx[item].title.clone())).text_sm())
                 })))
     }
 }

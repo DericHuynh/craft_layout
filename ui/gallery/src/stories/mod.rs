@@ -21,6 +21,16 @@ mod layout;
 mod navigation;
 mod overlays;
 
+/// Message types for the individual story examples, available to translations and scripts.
+pub mod story_messages {
+    pub use super::actions::{FormatSummary, SearchMenuMsg, MenuDialogMsg, VirtualMenuMsg, DropZoneMsg};
+    pub use super::inputs::{SliderSample, ComboboxSample, CalendarSample, NumberSample, TimeLocaleMsg, ZonedDateCopy, ListboxMsg, GridListMsg};
+    pub use super::display::{Announcement, TableSample, FileKind};
+    pub use super::layout::ToolbarExample;
+    pub use super::navigation::WizardMessage;
+    pub use super::overlays::{DialogCopy, FocusCopy, SheetExample};
+}
+
 /// The stories, in the explorer's order, each with its spec in the file of
 /// its group: one table, so a new story is one line here.
 macro_rules! stories {
@@ -271,6 +281,12 @@ pub enum StoryMsg {
     #[text("Done")] DoneStep,
     #[text("Wi-Fi")] Wifi,
     #[text("I agree to the terms")] Agree,
+    #[text("Save changes")] SaveChanges,
+    #[text("Untitled")] Untitled,
+    #[text("Beta")] Beta,
+    #[text("Heads up")] HeadsUp,
+    #[text("Site")] Site,
+    #[text("The quick brown fox jumps over the lazy dog")] Pangram,
     #[text("Pro plan")] ProPlan,
     #[text("Billed monthly. Cancel at any time.")] BilledMonthly,
     #[text("Unlimited projects, and help within a day.")] ProPerks,
@@ -543,6 +559,10 @@ pub enum StoryMsg {
     #[text("Close filters")] CloseFilters,
     #[text("By the heading")] DismissByHeading,
     #[text("Folder {0}")] FolderN(u64),
+    #[text("File {0}.{1}")] FileN(u64, u64),
+    #[text("Manual")] Manual,
+    #[text("Documents")] Documents,
+    #[text("License")] License,
     #[text("Activity {0}")] ActivityN(u64),
     #[text("Label {0}")] LabelN(u64),
     #[text("Hover card")] HoverCardStory,

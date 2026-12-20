@@ -14,6 +14,16 @@ enum Ids {
 
 impl Names<kind::Id> for Ids {}
 
+#[messages]
+enum Msg {
+    #[text("Counter")] Counter,
+    #[text("-")] Decrease,
+    #[text("+")] Increase,
+    #[text("doubled: {0}")] Doubled(i32),
+    #[text("High score!")] HighScore,
+    #[text("Click + three times")] Hint,
+}
+
 #[view]
 fn counter(cx: &mut Ui, initial: i32) {
     let count = cx.input(initial);
@@ -22,7 +32,7 @@ fn counter(cx: &mut Ui, initial: i32) {
     let previous = cx.alloc(core::cell::Cell::new(None::<i32>));
     cx.effect(move |cx| cx[count], move |_, now| println!("count {:?} -> {now}", previous.replace(Some(now))));
 
-    let step = move |name: &str, id: Ids, delta: i32| {
+    let step = move |name: Msg, id: Ids, delta: i32| {
         button()
             .id(id)
             .size_9()
@@ -33,7 +43,7 @@ fn counter(cx: &mut Ui, initial: i32) {
             .bg(colors().secondary)
             .when(State::Hover, |s| s.bg(colors().secondary_hover))
             .when(State::Pressed, |s| s.bg(colors().secondary_active))
-            .child(label(Text::data(name)))
+            .child(label(name))
             .on(Click, move |cx, _| cx[count] += delta)
     };
 
@@ -46,17 +56,17 @@ fn counter(cx: &mut Ui, initial: i32) {
         .border_color(Sides::ALL, colors().border)
         .bg(colors().background)
         .shadow_md()
-        .child(label(Text::untranslated("Counter")).text_lg().font_semibold())
+        .child(label(Msg::Counter).text_lg().font_semibold())
         .child(
             row().items_center()
                 .gap_3()
-                .child(step("-", Ids::Dec, -1))
+                .child(step(Msg::Decrease, Ids::Dec, -1))
                 .child(text(move |cx| Text::data(cx[count].to_string())).id(Ids::Value).w(px(48.)).text_2xl().font_bold().text_center())
-                .child(step("+", Ids::Inc, 1)),
+                .child(step(Msg::Increase, Ids::Inc, 1)),
         )
-        .child(text(move |cx| Text::data(format!("doubled: {}", cx[doubled]))).text_color(colors().muted_foreground))
-        .child(show(move |cx| cx[count] >= 3).then_element(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::untranslated("High score!"))))
-        .child(show(move |cx| cx[count] < 3).then_element(|_| label(Text::untranslated("Click + three times")).text_xs().text_color(colors().muted_foreground)))
+        .child(text(move |cx| Msg::Doubled(cx[doubled])).text_color(colors().muted_foreground))
+        .child(show(move |cx| cx[count] >= 3).then_element(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Msg::HighScore)))
+        .child(show(move |cx| cx[count] < 3).then_element(|_| label(Msg::Hint).text_xs().text_color(colors().muted_foreground)))
 }
 
 pub fn main() {

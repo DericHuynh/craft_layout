@@ -12,11 +12,27 @@ use craft_ui::theme::colors;
 enum Ids { Draft, Add, Count, Clear, Filters, Delete(u32) }
 impl Names<kind::Id> for Ids {}
 
+#[messages]
+enum Msg {
+    #[text("Todos")] Todos,
+    #[text("Delete")] Delete,
+    #[text("New todo")] NewTodo,
+    #[text("What needs doing?")] Hint,
+    #[text("Add")] Add,
+    #[text("{0} left")] Left(usize),
+    #[text("Clear done")] ClearDone,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Todo { id: u32, title: String, done: bool }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Filter { All, Open, Done }
+#[messages]
+#[derive(Copy)]
+enum Filter {
+    #[text("All")] All,
+    #[text("Open")] Open,
+    #[text("Done")] Done,
+}
 
 impl Filter {
     fn keeps(self, todo: &Todo) -> bool {
@@ -39,24 +55,24 @@ fn todos<'b>(cx: &mut Ui<'b>) {
         cx[items].push(Todo { id, title, done: false });
         cx[draft] = String::new();
     };
-    let filters = [(Filter::All, "All"), (Filter::Open, "Open"), (Filter::Done, "Done")].into_iter()
-        .fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, (f, name)| group.option(f, Button::new(Text::untranslated(name))));
+    let filters = Filter::ALL.into_iter()
+        .fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, f| group.option(f, Button::new(f)));
     let list = for_each(move |cx| cx[shown].clone()).key(|t: &Todo| t.id).row(move |row| {
         let (id, todo, title) = (row.cx[row.item].id, row.item, row.cx[row.item].title.clone());
         // A row edits its item in the list by id.
         let done = Binding::split(move |cx| cx[todo].done, move |cx, on| if let Some(t) = cx[items].iter_mut().find(|t| t.id == id) { t.done = on });
-        row_of(done, title, Button::new(Text::untranslated("Delete")).id(Ids::Delete(id)).ghost().on_click(move |cx| cx[items].retain(|t| t.id != id)))
+        row_of(done, title, Button::new(Msg::Delete).id(Ids::Delete(id)).ghost().on_click(move |cx| cx[items].retain(|t| t.id != id)))
     });
     column().w(px(420.)).gap_3().p_6().rounded_xl().border_1().border_color(Sides::ALL, colors().border)
-        .child(label(Text::untranslated("Todos")).text_lg().font_semibold())
+        .child(label(Msg::Todos).text_lg().font_semibold())
         .child(row().gap_2().on(KeyDown, move |cx, e| if e.is(Key::Enter) { add(cx) })
-            .child(div().flex_1().child(TextInput::new(draft).id(Ids::Draft).label(Text::untranslated("New todo")).placeholder(Text::untranslated("What needs doing?"))))
-            .child(Button::new(Text::untranslated("Add")).id(Ids::Add).primary().on_click(move |cx| add(cx))))
+            .child(div().flex_1().child(TextInput::new(draft).id(Ids::Draft).label(Msg::NewTodo).placeholder(Msg::Hint)))
+            .child(Button::new(Msg::Add).id(Ids::Add).primary().on_click(move |cx| add(cx))))
         .child(filters)
         .child(column().gap_1().child(list))
         .child(row().items_center().justify_between()
-            .child(text(move |cx| Text::data(format!("{} left", cx[open]))).id(Ids::Count).text_sm().text_color(colors().muted_foreground))
-            .child(Button::new(Text::untranslated("Clear done")).id(Ids::Clear).ghost()
+            .child(text(move |cx| Msg::Left(cx[open])).id(Ids::Count).text_sm().text_color(colors().muted_foreground))
+            .child(Button::new(Msg::ClearDone).id(Ids::Clear).ghost()
                 .disabled(move |cx| cx[open] == cx[items].len())
                 .on_click(move |cx| cx[items].retain(|t| !t.done))))
 }

@@ -434,7 +434,7 @@ mod tests {
             let inner = cx.derive(move |cx| i.get(cx));
             column().text_color(rgb(0x112233)).child(show(move |cx| sh.get(cx)).then(move |_| {
                 column().id(Ids::D(0)).style_with(move |cx, s| match cx[inner] { Some(c) => s.text_color(rgb(c)), None => s })
-                    .child(column().child(crate::rx::label(crate::rx::Text::data("deep")).id(Ids::D(1))))
+                    .child(column().child(crate::rx::label(crate::rx::Text::untranslated("deep")).id(Ids::D(1))))
                     .into()
             })).into()
         });

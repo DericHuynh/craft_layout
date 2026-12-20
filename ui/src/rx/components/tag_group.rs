@@ -334,7 +334,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     let look: &'b Look = cx.alloc(tag_look(ButtonVariant::Secondary));
     let chosen_look: &'b Look = cx.alloc(tag_look(ButtonVariant::Primary));
     let described = match (&description, &error) {
-        (Some(d), Some(e)) => Some(Text::data(alloc::format!("{} {}", d.words(), e.words()))),
+        (Some(d), Some(e)) => Some(d.followed_by(e)),
         (d, e) => d.clone().or_else(|| e.clone()),
     };
     let this = cx.this();
@@ -399,7 +399,7 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
     // Read with its name, as React Aria labels a tag by its description
     // slot too.
     let called = names.and_then(|f| f(&key)).unwrap_or_else(|| shown.clone());
-    let named = match &detail { Some(d) => Text::data(alloc::format!("{} {}", called.words(), d.words())), None => called };
+    let named = match &detail { Some(d) => called.followed_by(d), None => called };
     let k = key.clone();
     let is_off = move |cx: &Ctx<'c>| off(crate::rx::outer(cx), &k);
     let k = key.clone();
@@ -413,7 +413,7 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
     if mode != Mode::None { row = row.state(State::Selected, chosen.clone()); }
     let hint = hint.and_then(|f| f(&key));
     let says = match (hint, removable) {
-        (Some(h), true) => Some(Text::data(alloc::format!("{} {}", h.words(), Text::from(crate::strings::KitMessage::RemoveHint).words()))),
+        (Some(h), true) => Some(h.followed_by(&Text::from(crate::strings::KitMessage::RemoveHint))),
         (Some(h), false) => Some(h),
         (None, true) => Some(Text::from(crate::strings::KitMessage::RemoveHint)),
         (None, false) => None,

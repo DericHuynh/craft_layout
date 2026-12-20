@@ -60,7 +60,7 @@ pub struct View<'b>(pub(crate) Inner<'b>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a view, so it cannot be a child",
     label = "this child's type is `{Self}`",
-    note = "a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::untranslated(\"..\")` for English not yet a message",
+    note = "a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `M::Save` for a message, `Text::data(..)` for the user's words, or `Text::untranslated(\"..\")` for English not yet a message",
     note = "implement Component for a mountable value or From<YourType> for View"
 )]
 pub trait IntoView<'b> {
@@ -1277,7 +1277,7 @@ impl<'b> From<Element<'b>> for View<'b> {
     }
 }
 
-/// Words as a child: `.child(Text::data(name))`; a message is `label(M::Save)` (or `msg`).
+/// Words as a child: `.child(Text::data(name))`; a `#[messages]` value works directly as `.child(M::Save)`.
 impl<'b> From<super::Text> for View<'b> {
     fn from(text: super::Text) -> Self { text.element().into() }
 }

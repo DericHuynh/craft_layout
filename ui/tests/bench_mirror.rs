@@ -22,7 +22,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool, target_value: HostCell<
     column()
         .child(row().h_10().px_2().items_center().child(
             button().id(Bump).w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff))
-                .child(label(Text::data("Bump"))).on(Click, move |_, _| bump.update(|v| *v += 1)),
+                .child(label(Text::untranslated("Bump"))).on(Click, move |_, _| bump.update(|v| *v += 1)),
         ))
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
@@ -31,7 +31,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool, target_value: HostCell<
             let row = row().items_center().gap_2().px_3().py_1().border_b_1().border_b_color(rgb(0xe5e5e5))
                 .child(column().child(label(Text::data(&format!("Item {i}")))).flex_1())
                 .child(text(move |cx| Text::data(format!("{}", value(cx)))))
-                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::data("tag"))));
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))));
             if paragraphs { column().child(row).child(column().px_3().pb_2().text_sm().child(label(Text::data(LOREM)))) } else { row.h_8() }
         }).collect::<Vec<_>>()))
 }

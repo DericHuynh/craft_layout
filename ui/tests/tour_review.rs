@@ -15,6 +15,7 @@ use craft_ui::shortcut;
 #[messages]
 pub enum Msg {
     #[text("Tasks")] Title,
+    #[text("Compact")] Compact,
     #[text("New task")] NewTask,
     #[text("Add")] Add,
     #[text("Open only")] OpenOnly,
@@ -39,6 +40,7 @@ pub enum Msg {
 
 craft_ui::translations! { pub German for Msg as "de" {
     Msg::Title => "Aufgaben",
+    Msg::Compact => "Kompakt",
     Msg::NewTask => "Neue Aufgabe",
     Msg::Add => "Hinzufügen",
     Msg::OpenOnly => "Nur offene",
@@ -58,6 +60,7 @@ craft_ui::translations! { pub German for Msg as "de" {
 // Review (plurals): Polish has `few` and `many`, chosen by its rules.
 craft_ui::translations! { pub Polish for Msg as "pl" {
     Msg::Title => "Zadania",
+    Msg::Compact => "Widok kompaktowy",
     Msg::NewTask => "Nowe zadanie",
     Msg::Add => "Dodaj",
     Msg::OpenOnly => "Tylko otwarte",
@@ -235,7 +238,7 @@ impl Recipe<looks::Select> for Roomy {
 fn app(cx: &mut Ui) {
     let compact = cx.input(false);
     column().gap_4()
-        .child(Checkbox::new(compact).label(Text::data("Compact")).id(Ids::Compact))
+        .child(Checkbox::new(compact).label(Msg::Compact).id(Ids::Compact))
         .child(id_scope(Board::Mine, view(tasks)))
         .child(id_scope(Board::Team, view(tasks))
             .provide_rule(Spacing, move |cx| if cx[compact] { 2.0 } else { 12.0 })

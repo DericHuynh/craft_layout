@@ -2,6 +2,7 @@
 //! issue detail, board, projects, settings, and an issue window), a sidebar,
 //! a top bar with search and shortcuts, dialogs and toasts.
 
+pub mod messages;
 pub mod model;
 mod screens;
 mod ui;

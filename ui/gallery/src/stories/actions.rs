@@ -17,7 +17,7 @@ pub(super) const BUTTON: Spec = Spec {
 };
 
 fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let label = cx.input(String::from("Save changes"));
+    let label = cx.input(craft_ui::strings::text(&M::SaveChanges));
     let variant = cx.input(0u8);
     let size = cx.input(1u8);
     let icon = cx.input(true);
@@ -207,6 +207,18 @@ pub(super) const TOGGLE_GROUP: Spec = Spec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Format { Bold, Italic, Underline }
 
+impl Format {
+    fn label(self) -> M {
+        match self { Self::Bold => M::Bold, Self::Italic => M::Italic, Self::Underline => M::Underline }
+    }
+}
+
+#[messages]
+pub enum FormatSummary {
+    #[text("{0}, {1}")] Pair(M, M),
+    #[text("{0}, {1}, {2}")] Triple(M, M, M),
+}
+
 fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let many = cx.input(Vec::<Format>::new());
     let one = cx.input(Format::Bold);
@@ -222,13 +234,18 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         g = if choose == 0 { g.selected_all(many) } else { g.selected(one) };
         if vertical { g.vertical().into() } else { g.into() }
     });
-    let chosen = move |cx: &rx::Ctx<'b>| -> String {
-        let formats: Vec<Format> = if cx[choose] == 0 { cx[many].clone() } else { alloc::vec![cx[one]] };
-        if formats.is_empty() { String::from("Plain") } else { formats.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ") }
+    let chosen = move |cx: &rx::Ctx<'b>| -> Text {
+        if cx[choose] != 0 { return cx[one].label().into(); }
+        match cx[many].as_slice() {
+            [] => M::Plain.into(),
+            [a] => a.label().into(),
+            [a, b] => FormatSummary::Pair(a.label(), b.label()).into(),
+            [a, b, c, ..] => FormatSummary::Triple(a.label(), b.label(), c.label()).into(),
+        }
     };
     let canvas = rx::div().items_center().gap_4()
         .child(group)
-        .child(rx::div().id(Ids::Subject).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| Text::data(chosen(cx)))))
+        .child(rx::div().id(Ids::Subject).text_sm().text_color(colors().muted_foreground).child(rx::text(chosen)))
         .into();
     let code = cx.derive(move |cx| {
         let (choose, vertical) = args(cx);
@@ -248,7 +265,7 @@ pub(super) const MENU: Spec = Spec {
 };
 
 #[craft_ui::messages]
-enum SearchMenuMsg {
+pub enum SearchMenuMsg {
     #[text("Action menu")] Standard,
     #[text("Autocomplete menu")] Autocomplete,
     #[text("Search actions")] Search,
@@ -321,7 +338,7 @@ fn searched_menu_demo<'b>(cx: &mut rx::Ui<'b>, kind: u8) -> rx::View<'b> {
 }
 
 #[craft_ui::messages]
-enum MenuDialogMsg {
+pub enum MenuDialogMsg {
     #[text("Menu form dialog")] Form,
     #[text("Nested menu dialogs")] Nested,
     #[text("Menu information dialog")] Information,
@@ -396,7 +413,7 @@ fn isolated_menu_demo<'b>(tray: bool) -> rx::View<'b> {
 }
 
 #[craft_ui::messages]
-enum VirtualMenuMsg {
+pub enum VirtualMenuMsg {
     #[text("Virtual menu")] Long,
     #[text("Virtual menu with three items")] Short,
     #[text("Virtual menu with two sections")] Sections,
@@ -674,15 +691,15 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let visibility = cx.input(0u8);
     let hidden = cx.input(false);
     cx.effect(move |cx| cx[visibility], move |cx, _| cx[hidden] = false);
-    let received = cx.input(None::<String>);
+    let received = cx.input(Text::from(M::DropNothing));
     let operation = cx.input(None::<DropOperation>);
     let ended = cx.input(None::<DropOperation>);
     let starts = cx.input(0u32);
     let nested = dynamic(move |cx| cx[visibility], move |_, sample| {
         let source = Listbox::labeled(|_, _: &u8| M::DropNote).label(M::DropSource).items([0]).mode(Mode::None)
             .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true));
-        let parent = DropZone::new(M::DropParentTarget).on_drop(move |cx, _| cx[received] = Some(craft_ui::strings::text(&M::DropParentTarget)));
-        let child = DropZone::new(M::DropChildTarget).on_drop(move |cx, _| cx[received] = Some(craft_ui::strings::text(&M::DropChildTarget)));
+        let parent = DropZone::new(M::DropParentTarget).on_drop(move |cx, _| cx[received] = M::DropParentTarget.into());
+        let child = DropZone::new(M::DropChildTarget).on_drop(move |cx, _| cx[received] = M::DropChildTarget.into());
         match sample {
             4 => rx::column().items_start().gap_3().child(parent.child(child)).child(source).into(),
             5 => rx::column().items_start().gap_3().child(parent.child(rx::div().h(px(100.0))).child(source)).child(child).into(),
@@ -737,7 +754,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     5 => DropOperation::Cancel,
                     _ => offer.operations.first(),
                 })
-                .child(Button::new(M::DropUseSample).outline().on_click(move |cx| cx[received] = Some(craft_ui::strings::text(&M::DropNote))))
+                .child(Button::new(M::DropUseSample).outline().on_click(move |cx| cx[received] = M::DropNote.into()))
                 .on_drop(move |cx, drop| {
                     let received_text = if cx[formats] != 0 && !drop.items.data.is_empty() {
                         drop.items.data.iter().map(|item| item.formats()
@@ -745,7 +762,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                             .collect::<Vec<_>>().join("; ")
                     } else if drop.items.texts.is_empty() { drop.items.files.join(", ") }
                     else { drop.items.texts.join(", ") };
-                    cx[received] = Some(received_text);
+                    cx[received] = Text::data(received_text);
                     cx[operation] = Some(drop.operation);
                 });
             let zone = if named { zone.accessibility_label(M::DropImport) } else { zone };
@@ -758,14 +775,14 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 _ => true,
             }).then(move |_| DropZone::new(M::DropBackupTarget)
                 .on_drop(move |cx, drop| {
-                    cx[received] = Some(drop.items.texts.join(", "));
+                    cx[received] = Text::data(drop.items.texts.join(", "));
                     cx[operation] = Some(drop.operation);
                 }).into())))
         .child(Button::new(M::ClipboardOther).outline().id(Ids::Control))
         .child(rx::show(move |cx| cx[visibility] == 8 && cx[hidden])
             .then(move |_| Button::new(DropZoneMsg::NewOther).id(Ids::Beside).into()))
         .into()))
-        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].as_ref().map(|value| rx::Text::data(value.clone())).unwrap_or_else(|| M::DropNothing.into()))))
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[received].clone())))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| match cx[operation] {
             Some(DropOperation::Copy) => M::DropCopied,
             Some(DropOperation::Move) => M::DropMoved,
@@ -788,7 +805,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let policy = if cx[preferred] == 5 {
             "\n    .drop_operation(|_, offer| if offer.has_files && offer.file_types.iter().map(String::as_str).eq([\"text/plain\"]) { DropOperation::Move } else { DropOperation::Cancel })"
         } else { "" };
-        format!("DropZone::new(\"Drop notes here\"){named}{disabled}{policy}\n    .on_drop(|cx, event| cx[received] = event.items.texts.join(\", \"))")
+        format!("DropZone::new(\"Drop notes here\"){named}{disabled}{policy}\n    .on_drop(|cx, event| cx[received] = Text::data(event.items.texts.join(\", \")))")
     });
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(disabled, Arg::Disabled), bool_arg(named, Arg::Label), bool_arg(drag_enabled, Arg::Drag),

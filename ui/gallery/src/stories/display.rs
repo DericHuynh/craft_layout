@@ -18,7 +18,7 @@ pub(super) const TAG: Spec = Spec {
 };
 
 fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let label = cx.input(String::from("Beta"));
+    let label = cx.input(craft_ui::strings::text(&M::Beta));
     let variant = cx.input(1u8);
     let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant]);
     let canvas = dynamic(args, |_, (label, variant)| {
@@ -189,7 +189,7 @@ pub(super) const ALERT: Spec = Spec {
 fn alert<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     const VARIANTS: [(AlertVariant, &str); 5] = [(AlertVariant::Info, "Info"), (AlertVariant::Success, "Success"), (AlertVariant::Warning, "Warning"), (AlertVariant::Error, "Error"), (AlertVariant::Neutral, "Neutral")];
     let variant = cx.input(0u8);
-    let title = cx.input(String::from("Heads up"));
+    let title = cx.input(craft_ui::strings::text(&M::HeadsUp));
     let icon = cx.input(true);
     let dismissible = cx.input(false);
     let args = move |cx: &rx::Ctx<'b>| (cx[variant], cx[title].clone(), cx[icon], cx[dismissible]);
@@ -259,7 +259,7 @@ const KINDS: [&str; 9] = ["h1", "h2", "h3", "h4", "paragraph", "lead", "small", 
 
 fn typography<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::components::{TextKind, TextTone};
-    let text = cx.input(String::from("The quick brown fox jumps over the lazy dog"));
+    let text = cx.input(craft_ui::strings::text(&M::Pangram));
     let kind = cx.input(1u8);
     let tone = cx.input(0u8);
     let truncate = cx.input(false);
@@ -297,7 +297,7 @@ pub(super) const LIVE_ANNOUNCER: Spec = Spec {
 };
 
 #[messages]
-enum Announcement {
+pub enum Announcement {
     #[text("Announce both messages")] Send,
     #[text("Clear polite announcements")] ClearPolite,
     #[text("Clear assertive announcements")] ClearAssertive,
@@ -407,13 +407,13 @@ pub(super) const TABLE: Spec = Spec {
 };
 
 #[derive(Clone, PartialEq, Debug)]
-struct Plan { id: u32, name: &'static str, price: u32, best_for: &'static str }
+struct Plan { id: u32, name: &'static str, price: u32, best_for: TableSample }
 
 const PLANS: [Plan; 4] = [
-    Plan { id: 1, name: "Hobby", price: 0, best_for: "Side projects and trying things out" },
-    Plan { id: 2, name: "Pro", price: 20, best_for: "One person shipping to customers" },
-    Plan { id: 3, name: "Team", price: 50, best_for: "A team sharing projects and reviews" },
-    Plan { id: 4, name: "Enterprise", price: 200, best_for: "Single sign-on, audit logs and support" },
+    Plan { id: 1, name: "Hobby", price: 0, best_for: TableSample::HobbyUse },
+    Plan { id: 2, name: "Pro", price: 20, best_for: TableSample::ProUse },
+    Plan { id: 3, name: "Team", price: 50, best_for: TableSample::TeamUse },
+    Plan { id: 4, name: "Enterprise", price: 200, best_for: TableSample::EnterpriseUse },
 ];
 
 fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -466,7 +466,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let mut table = if drag { Table::new(ordered) } else { Table::new(shown) };
             table = table.label(M::Plans).empty(M::NoPlans).sort(sort).selected(focused)
                 .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(96.0)).sort_by_key(|p: &Plan| p.name))
-                .column(move |c| { let c = c.text(M::BestForCol, |_, p: &Plan| Text::data(p.best_for)).width(px(96.0)).flex(1.0); if wrap { c.wrap() } else { c } })
+                .column(move |c| { let c = c.text(M::BestForCol, |_, p: &Plan| p.best_for.clone()).width(px(96.0)).flex(1.0); if wrap { c.wrap() } else { c } })
                 .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(64.0)).align(Align::End).sort_by_key(|p: &Plan| p.price))
                 .rtl(rtl);
             if controls > 0 {
@@ -520,7 +520,7 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             return String::from("Table::new(fruit)\n    .column(|c| fruit_column(c).row_header().span_columns(fruit_span))\n    .column(|c| bin_column(c).span_columns(bin_span))\n    .column(aisle_column)\n    .column(cost_column)");
         }
         if cx[sample] != 0 {
-            let mut code = String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| format!(\"{} row\", fruit.name))\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))");
+            let mut code = String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| TableSample::Row(String::from(fruit.name)))\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))");
             if cx[sample] == 2 { code += "\n    .search_text(|_, fruit| fruit.name)"; }
             if cx[sample] == 4 { code += "\n    .selection(chosen).disallow_empty()"; }
             if cx[sample] >= 5 { code += "\n    .checked(chosen).loading(|cx| cx[loading])"; }
@@ -563,7 +563,20 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 }
 
 #[messages]
-enum TableSample {
+pub enum TableSample {
+    #[text("{0} row")] Row(String),
+    #[text("{0} bin")] FruitBin(String),
+    #[text("{0} aisle")] FruitAisle(String),
+    #[text("{0} cost")] FruitCost(String),
+    #[text("Fruit: {0}")] NamedFruit(String),
+    #[text("One box")] OneBox,
+    #[text("Two boxes")] TwoBoxes,
+    #[text("Three boxes")] ThreeBoxes,
+    #[text("Four boxes")] FourBoxes,
+    #[text("Side projects and trying things out")] HobbyUse,
+    #[text("One person shipping to customers")] ProUse,
+    #[text("A team sharing projects and reviews")] TeamUse,
+    #[text("Single sign-on, audit logs and support")] EnterpriseUse,
     #[text("Plans")] Plans,
     #[text("Fruit inventory")] Fruit,
     #[text("Search by fruit name")] SearchNames,
@@ -652,6 +665,15 @@ enum TableSample {
     #[text("Walk nested drop boundaries")] NestedDropBoundaries,
     #[text("Invoices")] Invoices,
     #[text("Invoice totals")] InvoiceTotals,
+    #[text("Total")] Total,
+    #[text("Pending")] Pending,
+    #[text("Paid")] Paid,
+    #[text("Overdue")] Overdue,
+    #[text("Credit Card")] CreditCard,
+    #[text("Debit Card")] DebitCard,
+    #[text("PayPal")] PayPal,
+    #[text("Bank Transfer")] BankTransfer,
+    #[text("Wire Transfer")] WireTransfer,
     #[text("Grouped invoices")] GroupedInvoices,
     #[text("Title")] InvoiceTitle,
     #[text("Status")] InvoiceStatus,
@@ -659,38 +681,39 @@ enum TableSample {
     #[text("Price")] InvoicePrice,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Invoice {
-    title: &'static str,
-    status: &'static str,
-    method: &'static str,
+    title: Text,
+    status: Text,
+    method: Text,
     price: &'static str,
 }
 
 fn table_invoice_sample<'b>(cx: &mut rx::Ui<'b>, grouped: bool) -> View<'b> {
+    use TableSample as S;
     const TOTAL: u8 = 7;
     let invoices = cx.keyed::<u8, Invoice>();
     for (key, (title, status, method, price)) in [
-        ("Website Design", "Paid", "Credit Card", "$1,200"),
-        ("Logo Creation", "Pending", "PayPal", "$350"),
-        ("SEO Optimization", "Overdue", "Bank Transfer", "$800"),
-        ("Social Media Setup", "Paid", "Debit Card", "$450"),
-        ("Content Writing", "Pending", "Credit Card", "$600"),
-        ("App Development", "Paid", "Wire Transfer", "$5,000"),
-        ("Maintenance Plan", "Overdue", "PayPal", "$200"),
+        ("Website Design", S::Paid, S::CreditCard, "$1,200"),
+        ("Logo Creation", S::Pending, S::PayPal, "$350"),
+        ("SEO Optimization", S::Overdue, S::BankTransfer, "$800"),
+        ("Social Media Setup", S::Paid, S::DebitCard, "$450"),
+        ("Content Writing", S::Pending, S::CreditCard, "$600"),
+        ("App Development", S::Paid, S::WireTransfer, "$5,000"),
+        ("Maintenance Plan", S::Overdue, S::PayPal, "$200"),
     ].into_iter().enumerate() {
-        cx.insert(invoices, key as u8, Invoice { title, status, method, price });
+        cx.insert(invoices, key as u8, Invoice { title: Text::data(title), status: status.into(), method: method.into(), price });
     }
-    cx.insert(invoices, TOTAL, Invoice { title: "Total", status: "", method: "", price: if grouped { "Blah" } else { "$8,600" } });
+    cx.insert(invoices, TOTAL, Invoice { title: S::Total.into(), status: Text::default(), method: Text::default(), price: if grouped { "Blah" } else { "$8,600" } });
     if grouped {
-        for (key, title) in [(8, "Overdue"), (9, "Pending"), (10, "Paid")] {
-            cx.insert(invoices, key, Invoice { title, status: "", method: "", price: "" });
+        for (key, title) in [(8, S::Overdue), (9, S::Pending), (10, S::Paid)] {
+            cx.insert(invoices, key, Invoice { title: title.into(), status: Text::default(), method: Text::default(), price: "" });
         }
     }
     let selected = cx.input(alloc::vec::Vec::<u8>::new());
-    let mut table = Table::new(invoices).id(Ids::Group).label(TableSample::Invoices)
-        .row_label(|_, invoice| Text::data(invoice.title))
-        .column(move |c| c.text(TableSample::InvoiceTitle, |_, invoice| Text::data(invoice.title))
+    let mut table = Table::new(invoices).id(Ids::Group).label(S::Invoices)
+        .row_label(|_, invoice| invoice.title.clone())
+        .column(move |c| c.text(S::InvoiceTitle, |_, invoice| invoice.title.clone())
             .width(px(if grouped { 124.0 } else { 112.0 })).flex(1.0).row_header()
             .span_columns(move |key| match *key {
                 TOTAL => if grouped { 2 } else { 3 },
@@ -698,16 +721,16 @@ fn table_invoice_sample<'b>(cx: &mut rx::Ui<'b>, grouped: bool) -> View<'b> {
                 _ => 1,
             }));
     if !grouped {
-        table = table.column(|c| c.text(TableSample::InvoiceStatus, |_, invoice| Text::data(invoice.status)).width(px(68.0)).wrap());
+        table = table.column(|c| c.text(S::InvoiceStatus, |_, invoice| invoice.status.clone()).width(px(68.0)).wrap());
     }
-    table = table.column(|c| c.text(TableSample::PaymentMethod, |_, invoice| Text::data(invoice.method)).width(px(92.0)).wrap())
-        .column(|c| c.text(TableSample::InvoicePrice, |_, invoice| Text::data(invoice.price)).width(px(70.0)).align(Align::End))
-        .footer(TableRows::new(|_| alloc::vec![TOTAL]).label(TableSample::InvoiceTotals).bg(colors().muted).font_semibold());
+    table = table.column(|c| c.text(S::PaymentMethod, |_, invoice| invoice.method.clone()).width(px(92.0)).wrap())
+        .column(|c| c.text(S::InvoicePrice, |_, invoice| Text::data(invoice.price)).width(px(70.0)).align(Align::End))
+        .footer(TableRows::new(|_| alloc::vec![TOTAL]).label(S::InvoiceTotals).bg(colors().muted).font_semibold());
     if grouped {
         table = table.selection(selected)
-            .body(TableRows::new(|_| alloc::vec![8, 2, 6]).label(Text::data("Overdue")))
-            .body(TableRows::new(|_| alloc::vec![9, 1, 4]).label(Text::data("Pending")))
-            .body(TableRows::new(|_| alloc::vec![10, 0, 3, 5]).label(Text::data("Paid")));
+            .body(TableRows::new(|_| alloc::vec![8, 2, 6]).label(S::Overdue))
+            .body(TableRows::new(|_| alloc::vec![9, 1, 4]).label(S::Pending))
+            .body(TableRows::new(|_| alloc::vec![10, 0, 3, 5]).label(S::Paid));
     }
     rx::column().gap_2()
         .child(Button::new(TableSample::Before).outline().self_start())
@@ -715,15 +738,15 @@ fn table_invoice_sample<'b>(cx: &mut rx::Ui<'b>, grouped: bool) -> View<'b> {
         .into()
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Fruit {
     name: &'static str,
-    inventory: &'static str,
+    inventory: TableSample,
 }
 
 const FRUIT: [Fruit; 4] = [
-    Fruit { name: "Apple", inventory: "One box" }, Fruit { name: "Apricot", inventory: "Two boxes" },
-    Fruit { name: "Avocado", inventory: "Three boxes" }, Fruit { name: "Banana", inventory: "Four boxes" },
+    Fruit { name: "Apple", inventory: TableSample::OneBox }, Fruit { name: "Apricot", inventory: TableSample::TwoBoxes },
+    Fruit { name: "Avocado", inventory: TableSample::ThreeBoxes }, Fruit { name: "Banana", inventory: TableSample::FourBoxes },
 ];
 
 fn stock_fruit<'b>(cx: &mut rx::Ui<'b>, fruit: rx::Keyed<'b, u32, Fruit>) {
@@ -805,7 +828,7 @@ fn table_links_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             cx.insert(files, 1, "Project files");
             cx.insert(files, 2, "Reference files");
             let links = Table::new(files).label(TableSample::Files).id(Ids::Group).mac_keys(false)
-                .row_label(|_, name| Text::data(format!("{name} row")))
+                .row_label(|_, name| TableSample::Row(String::from(*name)))
                 .row_href(|key| match key {
                     1 => Some(Url::from_static("https://example.com/project")),
                     2 => Some(Url::from_static("https://example.com/reference")),
@@ -848,11 +871,11 @@ fn table_drag_handle_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 cx[selection_changes] += 1;
             });
             let mut table = Table::new(ordered).label(TableSample::DraggableFiles)
-                .row_label(|_, name| Text::untranslated(*name))
+                .row_label(|_, name| Text::data(*name))
                 .column(|c| c.view_with_row(TableSample::DragColumn, |_, _, row| {
                     row.drag_handle(TableSample::DragFile(String::from(FILES[*row.key()]))).into()
                 }).width(px(56.0)))
-                .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0))
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::data(*name)).row_header().flex(1.0))
                 .drag_and_drop(drag);
             table = if by_handle == 3 { table.checked(chosen) } else { table.selection(selection) };
             if by_handle == 2 { table = table.disabled(|_, key| *key == 1); }
@@ -910,11 +933,11 @@ fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             let from = if placement == 0 { from.on_reorder(move |cx, event| cx[source_order] = event.apply(&cx[source_order])) }
                 else { from.draggable(|_, _| true) };
             let table = Table::new(source_rows).label(TableSample::DraggableFiles).actions_only()
-                .row_label(|_, name| Text::untranslated(*name))
+                .row_label(|_, name| Text::data(*name))
                 .column(|c| c.view_with_row(TableSample::DragColumn, |_, _, row| {
                     row.drag_handle(TableSample::DragFile(String::from(FILES[*row.key()]))).into()
                 }).width(px(56.0)))
-                .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0))
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::data(*name)).row_header().flex(1.0))
                 .drag_and_drop(from);
             let onto = rx::drag::DragAndDrop::new();
             let onto = match placement {
@@ -937,8 +960,8 @@ fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 }),
             };
             let receiving = Table::new(destination_rows).label(TableSample::ReceivingFiles).selection(picked)
-                .row_label(|_, name| Text::untranslated(*name))
-                .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0))
+                .row_label(|_, name| Text::data(*name))
+                .column(|c| c.text(TableSample::FileName, |_, name| Text::data(*name)).row_header().flex(1.0))
                 .drag_and_drop(onto);
             rx::column().child(rx::div().h(px(140.0)).w_full().child(table))
                 .child(rx::div().h(px(200.0)).w_full().child(receiving)).into()
@@ -967,33 +990,44 @@ fn table_touch_selection_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let table = Table::new(files).label(TableSample::TouchSelectionFiles)
         .selection(chosen).behavior(rx::collection::Behavior::Replace).select_on_long_press()
         .on_activate(move |cx, _| cx[actions] += 1)
-        .row_label(|_, name| Text::data(format!("{name} row")))
-        .column(|c| c.text(TableSample::FileName, |_, name| Text::untranslated(*name)).row_header().flex(1.0));
+        .row_label(|_, name| TableSample::Row(String::from(*name)))
+        .column(|c| c.text(TableSample::FileName, |_, name| Text::data(*name)).row_header().flex(1.0));
     rx::column().w_full().gap_2()
         .child(rx::div().w_full().h(px(180.0)).child(table))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len()))))
         .child(rx::div().id(Ids::Control).child(rx::text(move |cx| TableSample::FileActions(cx[actions])))).into()
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[messages]
+pub enum FileKind {
+    #[text("Folder")] Folder,
+    #[text("Game")] Game,
+    #[text("Application")] Application,
+    #[text("PDF Document")] PdfDocument,
+    #[text("Text Document")] TextDocument,
+    #[text("Directory")] Directory,
+    #[text("File")] File,
+}
+
+#[derive(Clone, PartialEq)]
 struct TreeFile {
     name: &'static str,
-    kind: &'static str,
+    kind: FileKind,
     date: &'static str,
     parent: Option<usize>,
 }
 
 const TREE_FILES: [TreeFile; 10] = [
-    TreeFile { name: "Games", kind: "Folder", date: "6/7/2023", parent: None },
-    TreeFile { name: "Mario Kart", kind: "Game", date: "8/27/1992", parent: Some(0) },
-    TreeFile { name: "Tetris", kind: "Game", date: "1/27/1988", parent: Some(0) },
-    TreeFile { name: "Pac-Man", kind: "Game", date: "5/22/1980", parent: Some(0) },
-    TreeFile { name: "Applications", kind: "Folder", date: "4/7/2025", parent: None },
-    TreeFile { name: "Photoshop", kind: "Application", date: "2/19/1990", parent: Some(4) },
-    TreeFile { name: "Premiere", kind: "Application", date: "9/24/2003", parent: Some(4) },
-    TreeFile { name: "Lightroom", kind: "Application", date: "10/18/2017", parent: Some(4) },
-    TreeFile { name: "2024 Financial Report", kind: "PDF Document", date: "12/30/2024", parent: None },
-    TreeFile { name: "Job Posting", kind: "Text Document", date: "1/18/2025", parent: None },
+    TreeFile { name: "Games", kind: FileKind::Folder, date: "6/7/2023", parent: None },
+    TreeFile { name: "Mario Kart", kind: FileKind::Game, date: "8/27/1992", parent: Some(0) },
+    TreeFile { name: "Tetris", kind: FileKind::Game, date: "1/27/1988", parent: Some(0) },
+    TreeFile { name: "Pac-Man", kind: FileKind::Game, date: "5/22/1980", parent: Some(0) },
+    TreeFile { name: "Applications", kind: FileKind::Folder, date: "4/7/2025", parent: None },
+    TreeFile { name: "Photoshop", kind: FileKind::Application, date: "2/19/1990", parent: Some(4) },
+    TreeFile { name: "Premiere", kind: FileKind::Application, date: "9/24/2003", parent: Some(4) },
+    TreeFile { name: "Lightroom", kind: FileKind::Application, date: "10/18/2017", parent: Some(4) },
+    TreeFile { name: "2024 Financial Report", kind: FileKind::PdfDocument, date: "12/30/2024", parent: None },
+    TreeFile { name: "Job Posting", kind: FileKind::TextDocument, date: "1/18/2025", parent: None },
 ];
 
 fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
@@ -1026,10 +1060,10 @@ fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
                 cx[selection_changes] += 1;
             });
             let table = Table::new(files).tree(tree).label(TableSample::FileTree).rtl(rtl).selection(selection)
-                .row_label(|_, file| Text::data(format!("{} row", file.name)))
-                .column(|c| c.text(TableSample::FileName, |_, file| Text::untranslated(file.name)).row_header().flex(1.0))
-                .column(|c| c.text(TableSample::FileType, |_, file| Text::untranslated(file.kind)).width(px(82.0)))
-                .column(|c| c.text(TableSample::FileDate, |_, file| Text::untranslated(file.date)).width(px(92.0)));
+                .row_label(|_, file| TableSample::Row(String::from(file.name)))
+                .column(|c| c.text(TableSample::FileName, |_, file| Text::data(file.name)).row_header().flex(1.0))
+                .column(|c| c.text(TableSample::FileType, |_, file| file.kind.clone()).width(px(82.0)))
+                .column(|c| c.text(TableSample::FileDate, |_, file| Text::data(file.date)).width(px(92.0)));
             let names = |keys: &mut dyn Iterator<Item = usize>| keys.map(|key| TREE_FILES[key].name).collect::<alloc::vec::Vec<_>>().join(", ");
             let mut contents = rx::column().w_full().items_start().gap_1();
             if mode == 2 {
@@ -1047,13 +1081,13 @@ fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
 fn table_tree_drag_sample<'b>(cx: &mut rx::Ui<'b>, nested: bool, rtl: bool) -> rx::View<'b> {
     use rx::collection::dnd::{DropPosition, DropTarget};
     const FILES: [TreeFile; 7] = [
-        TreeFile { name: "Documents", kind: "Directory", date: "10/20/2025", parent: None },
-        TreeFile { name: "Project", kind: "Directory", date: "8/2/2025", parent: Some(0) },
-        TreeFile { name: "Weekly Report", kind: "File", date: "7/10/2025", parent: Some(1) },
-        TreeFile { name: "Budget", kind: "File", date: "8/20/2025", parent: Some(1) },
-        TreeFile { name: "Photos", kind: "Directory", date: "2/3/2026", parent: None },
-        TreeFile { name: "Image 1", kind: "File", date: "1/23/2026", parent: Some(4) },
-        TreeFile { name: "Image 2", kind: "File", date: "2/3/2026", parent: Some(4) },
+        TreeFile { name: "Documents", kind: FileKind::Directory, date: "10/20/2025", parent: None },
+        TreeFile { name: "Project", kind: FileKind::Directory, date: "8/2/2025", parent: Some(0) },
+        TreeFile { name: "Weekly Report", kind: FileKind::File, date: "7/10/2025", parent: Some(1) },
+        TreeFile { name: "Budget", kind: FileKind::File, date: "8/20/2025", parent: Some(1) },
+        TreeFile { name: "Photos", kind: FileKind::Directory, date: "2/3/2026", parent: None },
+        TreeFile { name: "Image 1", kind: FileKind::File, date: "1/23/2026", parent: Some(4) },
+        TreeFile { name: "Image 2", kind: FileKind::File, date: "2/3/2026", parent: Some(4) },
     ];
     let files = cx.keyed::<usize, TreeFile>();
     for (key, file) in FILES.into_iter().enumerate() { cx.insert(files, key, file); }
@@ -1091,13 +1125,13 @@ fn table_tree_drag_sample<'b>(cx: &mut rx::Ui<'b>, nested: bool, rtl: bool) -> r
         .default_expanded(if nested { alloc::vec![0, 1] } else { alloc::vec![4] });
     let table = Table::new(files).tree(tree).label(TableSample::FileTree).rtl(rtl)
         .selection(cx.input(alloc::vec::Vec::<usize>::new()))
-        .row_label(|_, file| Text::data(format!("{} row", file.name)))
+        .row_label(|_, file| TableSample::Row(String::from(file.name)))
         .column(|c| c.view_with_row(TableSample::DragColumn, |_, _, row| {
             row.drag_handle(TableSample::DragFile(String::from(FILES[*row.key()].name))).into()
         }).width(px(48.0)))
-        .column(|c| c.text(TableSample::FileName, |_, file| Text::untranslated(file.name)).row_header().flex(1.0))
-        .column(|c| c.text(TableSample::FileType, |_, file| Text::untranslated(file.kind)).width(px(72.0)))
-        .column(|c| c.text(TableSample::FileDate, |_, file| Text::untranslated(file.date)).width(px(92.0)))
+        .column(|c| c.text(TableSample::FileName, |_, file| Text::data(file.name)).row_header().flex(1.0))
+        .column(|c| c.text(TableSample::FileType, |_, file| file.kind.clone()).width(px(72.0)))
+        .column(|c| c.text(TableSample::FileDate, |_, file| Text::data(file.date)).width(px(92.0)))
         .drag_and_drop(drag);
     rx::column().w_full().items_start().gap_1()
         .child(Button::new(TableSample::BeforeFileTree).outline())
@@ -1108,14 +1142,14 @@ fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let fruit = cx.keyed::<u32, Fruit>();
     stock_fruit(cx, fruit);
     let table = Table::new(fruit).label(TableSample::Fruit).id(Ids::Group)
-        .row_label(|_, item| Text::data(format!("{} row", item.name)))
+        .row_label(|_, item| TableSample::Row(String::from(item.name)))
         .column(|c| c.text(TableSample::FruitColumn, |_, item: &Fruit| Text::data(item.name))
             .width(px(72.0)).row_header().span_columns(|key| match key { 3 => 4, 4 => 3, _ => 1 }))
-        .column(|c| c.text(TableSample::Bin, |_, item: &Fruit| Text::data(format!("{} bin", item.name)))
+        .column(|c| c.text(TableSample::Bin, |_, item: &Fruit| TableSample::FruitBin(String::from(item.name)))
             .width(px(64.0)).span_columns(|key| if *key == 1 { 2 } else { 1 }))
-        .column(|c| c.text(TableSample::Aisle, |_, item: &Fruit| Text::data(format!("{} aisle", item.name)))
+        .column(|c| c.text(TableSample::Aisle, |_, item: &Fruit| TableSample::FruitAisle(String::from(item.name)))
             .width(px(64.0)))
-        .column(|c| c.text(TableSample::Cost, |_, item: &Fruit| Text::data(format!("{} cost", item.name)))
+        .column(|c| c.text(TableSample::Cost, |_, item: &Fruit| TableSample::FruitCost(String::from(item.name)))
             .width(px(64.0)));
     rx::column().gap_2().items_start().w_full()
         .child(Button::new(TableSample::Before).outline())
@@ -1125,11 +1159,11 @@ fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 fn fruit_table<'b>(inventory: impl rx::Shown<'b, u32, Fruit> + 'b, numbered: bool, cell_focus: bool) -> Table<'b, u32, Fruit> {
     use craft_ui::rx::collection::FocusMode;
     let table = Table::new(inventory).label(TableSample::Fruit).id(Ids::Group)
-        .row_label(|_, item| Text::data(format!("{} row", item.name)))
+        .row_label(|_, item| TableSample::Row(String::from(item.name)))
         .column(move |c| c.text(TableSample::FruitColumn, move |_, item: &Fruit| {
-            if numbered { Text::data(format!("Fruit: {}", item.name)) } else { Text::data(item.name) }
+            if numbered { Text::from(TableSample::NamedFruit(String::from(item.name))) } else { Text::data(item.name) }
         }).width(px(140.0)).sort_by_key(|item| item.name))
-        .column(|c| c.text(TableSample::InventoryColumn, |_, item: &Fruit| Text::data(item.inventory)).width(px(120.0)));
+        .column(|c| c.text(TableSample::InventoryColumn, |_, item: &Fruit| item.inventory.clone()).width(px(120.0)));
     let table = if cell_focus { table.focus_mode(FocusMode::Cell) } else { table };
     if numbered { table.search_text(|_, item| Text::data(item.name)) } else { table }
 }

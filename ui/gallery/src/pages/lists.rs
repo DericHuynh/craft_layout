@@ -73,8 +73,8 @@ use ListsMsg as M;
 const ROWS: u32 = 10_000;
 const TEAMS: [Team; 6] = [Team::Platform, Team::Design, Team::Growth, Team::Infra, Team::Research, Team::Support];
 
-fn title(n: u32) -> String {
-    craft_ui::strings::text(&M::Ticket(format!("{n:05}"), TEAMS[n as usize % TEAMS.len()].clone()))
+fn title(n: u32) -> M {
+    M::Ticket(format!("{n:05}"), TEAMS[n as usize % TEAMS.len()].clone())
 }
 
 /// The page on the new API (`craft_ui::rx`).
@@ -85,7 +85,7 @@ pub fn page(cx: &mut rx::Ui) {
     // The rows the filter keeps, recomputed only when the query changes.
     let matches = cx.derive(move |cx| {
         let query = cx[query].to_lowercase();
-        (0..ROWS).filter(|&n| query.is_empty() || title(n).to_lowercase().contains(&query)).collect::<Vec<u32>>()
+        (0..ROWS).filter(|&n| query.is_empty() || craft_ui::strings::text(&title(n)).to_lowercase().contains(&query)).collect::<Vec<u32>>()
     });
     // Keyed by ticket: a row is its ticket's, so narrowing the filter
     // moves rows with their tickets instead of leaving a stale one at its
@@ -199,7 +199,7 @@ fn list_row(n: u32) {
         .child(
             rx::row().items_center()
                 .gap_3()
-                .child(rx::div().text_sm().child(rx::label(Text::data(&title(n)))).flex_1())
+                .child(rx::div().text_sm().child(rx::label(title(n))).flex_1())
                 .child(match n % 4 {
                     0 => Tag::new(M::Done).success(),
                     1 => Tag::new(M::Open).info(),

@@ -1019,7 +1019,7 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
         item = item.aria_label_with(move |cx| match info(crate::rx::outer(cx), &k) {
             Some(i) => {
                 let name = i.name.unwrap_or(i.label);
-                match i.detail { Some(d) => Text::data(alloc::format!("{} {}", name.words(), d.words())), None => name }
+                match i.detail { Some(d) => name.followed_by(&d), None => name }
             }
             None => Text::default(),
         });

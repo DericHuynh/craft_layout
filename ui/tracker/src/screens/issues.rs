@@ -1,5 +1,6 @@
 //! The issue list: search, filters, sorting, selection and bulk actions.
 
+use crate::messages::Msg;
 use crate::model::{Issue, Priority, Route, Status, Store, go};
 use crate::Ids;
 use craft_ui::components::Notification;
@@ -11,11 +12,17 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortBy { Priority, Updated, Title }
 
-impl craft_ui::rx::ItemText for SortBy { fn item_text(&self) -> craft_ui::rx::Text { craft_ui::rx::Text::data(self.to_string()) } }
+impl SortBy {
+    fn label(self) -> Msg {
+        match self { SortBy::Priority => Msg::Priority, SortBy::Updated => Msg::RecentlyUpdated, SortBy::Title => Msg::Title }
+    }
+}
+
+impl ItemText for SortBy { fn item_text(&self) -> Text { Text::from(self.label()) } }
 
 impl core::fmt::Display for SortBy {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self { SortBy::Priority => "Priority", SortBy::Updated => "Recently updated", SortBy::Title => "Title" })
+        f.write_str(&craft_ui::name::Message::english(&self.label()))
     }
 }
 
@@ -51,20 +58,20 @@ impl<'b> Store<'b> {
         column()
             .gap_4()
             .child(row().gap_2().items_center()
-                .child(column().child(TextInput::new(query).placeholder(Text::untranslated("Search issues")).id(Ids::Query)).flex_1())
-                .child(Select::new(status).items(Status::ALL).placeholder(Text::untranslated("Any status")).id(Ids::StatusFilter))
-                .child(Select::labeled(assignee, move |cx, id| Text::data(person_name(cx, self, id))).items(people).placeholder(Text::untranslated("Anyone")).id(Ids::AssigneeFilter))
+                .child(column().child(TextInput::new(query).placeholder(Msg::SearchIssues).id(Ids::Query)).flex_1())
+                .child(Select::new(status).items(Status::ALL).placeholder(Msg::AnyStatus).id(Ids::StatusFilter))
+                .child(Select::labeled(assignee, move |cx, id| Text::data(person_name(cx, self, id))).items(people).placeholder(Msg::Anyone).id(Ids::AssigneeFilter))
                 .child(Select::new(sort).items([SortBy::Priority, SortBy::Updated, SortBy::Title]).id(Ids::SortBy)))
             .child(row().gap_2().items_center()
-                .child(text(move |cx| craft_ui::rx::Text::data(format!("{} issues", cx[count]))).id(Ids::Shown).text_sm().text_color(ColorToken::MutedForeground))
+                .child(text(move |cx| Msg::IssueCount(cx[count])).id(Ids::Shown).text_sm().text_color(ColorToken::MutedForeground))
                 .child(spacer())
-                .child(text(move |cx| craft_ui::rx::Text::data(if cx[picked].is_empty() { String::new() } else { format!("{} selected", cx[picked].len()) })).text_sm())
-                .child(Button::new(Text::untranslated("Mark done")).outline().id(Ids::BulkDone).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
+                .child(text(move |cx| if cx[picked].is_empty() { Text::default() } else { Text::from(Msg::Selected(cx[picked].len())) }).text_sm())
+                .child(Button::new(Msg::MarkDone).outline().id(Ids::BulkDone).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                     let ids = core::mem::take(&mut cx[picked]);
                     for id in &ids { if let Some(i) = cx.get_mut(self.issues, id) { i.status = Status::Done; } }
-                    toasts.push(cx, Notification::new(craft_ui::rx::Text::data(format!("{} issues marked done", ids.len()))));
+                    toasts.push(cx, Notification::new(Msg::MarkedDone(ids.len())));
                 }))
-                .child(Button::new(Text::untranslated("Assign to me")).outline().id(Ids::BulkMine).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
+                .child(Button::new(Msg::AssignToMe).outline().id(Ids::BulkMine).disabled(move |cx| cx[picked].is_empty()).on_click(move |cx| {
                     let ids = core::mem::take(&mut cx[picked]);
                     let me = self.me;
                     for id in &ids { if let Some(i) = cx.get_mut(self.issues, id) { i.assignee = Some(me); } }
@@ -88,12 +95,12 @@ fn issue_row<'c>(cx: &mut Ui<'c>, store: Store<'c>, item: &'c craft_ui::rx::Entr
         .rounded_md()
         .when(State::Hover, |s| s.bg(ColorToken::Accent))
         .when(env::Pref(crate::Density::Compact), |s| s.py_1())
-        .child(Checkbox::new(Binding::split(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } })).accessibility_label(Text::untranslated("Select")).id(Ids::Pick(id)))
-        .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|_| format!("#{id}")).unwrap_or_default())).text_sm().text_color(ColorToken::MutedForeground).w(px(48.0)))
-        .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.title).unwrap_or_default())).on(Click, move |cx, _| go(cx, store, Route::Issue(id))).flex_1())
-        .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.status.to_string()).unwrap_or_default())).text_sm().w(px(96.0)))
-        .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).map(|i| i.priority.to_string()).unwrap_or_default())).text_sm().w(px(64.0)).style_with(move |cx, s| if issue(cx).is_some_and(|i| i.priority == Priority::Urgent) { s.text_color(ColorToken::Danger) } else { s }))
-        .child(text(move |cx| craft_ui::rx::Text::data(issue(cx).and_then(|i| i.assignee).and_then(|a| cx.get(store.people, &a)).map(|p| p.initials.clone()).unwrap_or_else(|| "—".into()))).text_sm().w(px(32.0)))
+        .child(Checkbox::new(Binding::split(move |cx| cx[picked].contains(&id), move |cx, on| { if on { cx[picked].insert(id); } else { cx[picked].remove(&id); } })).accessibility_label(Msg::Select).id(Ids::Pick(id)))
+        .child(text(move |cx| Text::data(issue(cx).map(|_| format!("#{id}")).unwrap_or_default())).text_sm().text_color(ColorToken::MutedForeground).w(px(48.0)))
+        .child(text(move |cx| Text::data(issue(cx).map(|i| i.title).unwrap_or_default())).on(Click, move |cx, _| go(cx, store, Route::Issue(id))).flex_1())
+        .child(text(move |cx| issue(cx).map(|i| i.status.item_text()).unwrap_or_default()).text_sm().w(px(96.0)))
+        .child(text(move |cx| issue(cx).map(|i| i.priority.item_text()).unwrap_or_default()).text_sm().w(px(64.0)).style_with(move |cx, s| if issue(cx).is_some_and(|i| i.priority == Priority::Urgent) { s.text_color(ColorToken::Danger) } else { s }))
+        .child(text(move |cx| Text::data(issue(cx).and_then(|i| i.assignee).and_then(|a| cx.get(store.people, &a)).map(|p| p.initials.clone()).unwrap_or_else(|| "—".into()))).text_sm().w(px(32.0)))
 }
 
 #[allow(dead_code)]

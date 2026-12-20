@@ -1,23 +1,24 @@
 //! Settings: theme, density and accent color.
 
+use crate::messages::Msg;
 use crate::{Density, Ids};
 use craft_ui::rx::components::{Button, Switch};
 use craft_ui::prelude::*;
 use craft_ui::rx::{dark, pref};
 
-const ACCENTS: [(&str, u32); 4] = [("Blue", 0x2563eb), ("Green", 0x16a34a), ("Purple", 0x9333ea), ("Orange", 0xea580c)];
+const ACCENTS: [(Msg, u32); 4] = [(Msg::Blue, 0x2563eb), (Msg::Green, 0x16a34a), (Msg::Purple, 0x9333ea), (Msg::Orange, 0xea580c)];
 
 #[view]
 pub(super) fn screen() {
     let mut accents = row().gap_2();
     for (n, (name, color)) in ACCENTS.into_iter().enumerate() {
-        accents = accents.child(Button::new(Text::data(name)).outline().id(Ids::Accent(n as u8)).on_click(move |_| env::set(env::Theme, (*theme()).clone().with_accent(rgb(color).into()).into())));
+        accents = accents.child(Button::new(name).outline().id(Ids::Accent(n as u8)).on_click(move |_| env::set(env::Theme, (*theme()).clone().with_accent(rgb(color).into()).into())));
     }
     column()
         .gap_6()
         .max_w(px(560.0))
-        .child(label(Text::untranslated("Settings")).text_xl().font_bold())
-        .child(row().items_center().child(column().child(label(Text::untranslated("Dark mode")).font_semibold()).child(label(Text::untranslated("Follow the theme's dark colors")).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Text::untranslated("Dark mode")).id(Ids::DarkMode)))
-        .child(row().items_center().child(column().child(label(Text::untranslated("Compact rows")).font_semibold()).child(label(Text::untranslated("Tighter lists")).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| pref(cx, Density::Compact), |_, on| env::set(env::Pref(Density::Compact), on))).accessibility_label(Text::untranslated("Compact rows")).id(Ids::Compact)))
-        .child(column().gap_2().child(label(Text::untranslated("Accent")).font_semibold()).child(accents))
+        .child(label(Msg::Settings).text_xl().font_bold())
+        .child(row().items_center().child(column().child(label(Msg::DarkMode).font_semibold()).child(label(Msg::DarkModeHint).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Msg::DarkMode).id(Ids::DarkMode)))
+        .child(row().items_center().child(column().child(label(Msg::CompactRows).font_semibold()).child(label(Msg::CompactRowsHint).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| pref(cx, Density::Compact), |_, on| env::set(env::Pref(Density::Compact), on))).accessibility_label(Msg::CompactRows).id(Ids::Compact)))
+        .child(column().gap_2().child(label(Msg::Accent).font_semibold()).child(accents))
 }

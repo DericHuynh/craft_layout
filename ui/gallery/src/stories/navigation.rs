@@ -17,7 +17,7 @@ pub(super) const STEPPER: Spec = Spec {
 };
 
 #[messages]
-enum WizardMessage {
+pub enum WizardMessage {
     #[text("Stepper")] Stepper,
     #[text("Wizard")] Wizard,
     #[text("Domain setup form")] DomainForm,
@@ -437,8 +437,8 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let item = |name: &str| TreeItem::new(name.to_string(), Text::data(name.to_string()));
             let mut tree = Tree::new(selected, move |cx| if long {
                 // Forty folders of fifty files: the rows in view are built.
-                (1..=40).map(|f| TreeItem::new(format!("Folder {f}"), Text::data(format!("Folder {f}")))
-                    .children((1..=50).map(|i| TreeItem::new(format!("File {f}.{i}"), Text::data(format!("File {f}.{i}")))))).collect()
+                (1..=40).map(|f| TreeItem::new(format!("Folder {f}"), M::FolderN(f))
+                    .children((1..=50).map(|i| TreeItem::new(format!("File {f}.{i}"), M::FileN(f, i))))).collect()
             } else if moves || lazy {
                 let files = |folder: &str| cx[parents].iter().filter(|(_, p)| *p == folder).map(|(f, _)| item(f)).collect::<alloc::vec::Vec<_>>();
                 let mut top = alloc::vec![item("src").children(files("src")).child(item("ui").children(files("ui")))];
@@ -605,7 +605,7 @@ fn tree_drag_selection_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             cx[payload] = record.1.clone();
         });
     let tree = Tree::new(focused, |_| {
-        let row = |name| TreeItem::new(name, Text::untranslated(name));
+        let row = |name| TreeItem::new(name, Text::data(name));
         alloc::vec![
             row("Projects").expanded(true).child(row("Project 1")),
             row("Reports").expanded(true).children([
@@ -639,7 +639,7 @@ fn tree_drag_handles_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
     if demo != 17 { drag = drag.pointer_from_handle(); }
     if demo == 17 { drag = drag.render_drop_indicator(|_, _| rx::label(M::TreeInsertionMarker).into()); }
     let tree = Tree::new(focused, move |cx| cx[order].iter().map(|name| {
-        TreeItem::new(*name, Text::untranslated(*name)).disabled(demo == 19 && *name == "Dog")
+        TreeItem::new(*name, Text::data(*name)).disabled(demo == 19 && *name == "Dog")
     }).collect()).label(M::Files).id(Ids::Subject).mode(rx::collection::Mode::None)
         .drag_handles(|key| M::TreeDragItem((*key).into()).into()).drag_and_drop(drag);
     rx::column().gap_2().w_full().items_start()
@@ -781,7 +781,7 @@ fn tree_route_demo<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let focused = cx.input(None::<&'static str>);
     let page = cx.input(Some("view.rs"));
     Tree::new(focused, |_| {
-        let item = |name| TreeItem::new(name, Text::untranslated(name)).link();
+        let item = |name| TreeItem::new(name, Text::data(name)).link();
         alloc::vec![item("src").child(item("ui").child(item("view.rs"))), item("README.md")]
     }).label(M::Files).id(Ids::Subject).navigation(move |cx| cx[page])
         .on_confirm(move |cx, page_key| cx[page] = Some(*page_key))
@@ -799,9 +799,9 @@ fn tree_link_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8) -> rx::View<'b> {
     let focused = cx.input(None::<&'static str>);
     let acted = cx.input(None::<&'static str>);
     let mut tree = Tree::new(focused, move |_| {
-        let manual = TreeItem::new("Manual", Text::untranslated("Manual"));
-        let documents = TreeItem::new("Documents", Text::untranslated("Documents")).child(manual);
-        alloc::vec![documents.expanded(demo == 13), TreeItem::new("License", Text::untranslated("License"))]
+        let manual = TreeItem::new("Manual", M::Manual);
+        let documents = TreeItem::new("Documents", M::Documents).child(manual);
+        alloc::vec![documents.expanded(demo == 13), TreeItem::new("License", M::License)]
     }).label(M::Files).id(Ids::Subject);
     tree = if demo == 13 {
         tree.mode(Mode::None).row_controls(|_, _| rx::View::empty()).on_action(move |cx, key| cx[acted] = Some(*key))
@@ -833,7 +833,7 @@ fn tree_loading_demo<'b>(cx: &mut rx::Ui<'b>, empty: bool) -> rx::View<'b> {
     let focused = cx.input((!empty).then_some("Library"));
     let loading = cx.input(true);
     let tree = Tree::new(focused, move |_| {
-        let item = |name: &'static str| TreeItem::new(name, Text::untranslated(name));
+        let item = |name: &'static str| TreeItem::new(name, Text::data(name));
         if empty { return alloc::vec![]; }
         alloc::vec![
             item("Library").child(item("Examples").child(item("Snippet"))).child(item("Guide")),
@@ -863,7 +863,7 @@ fn tree_state_demo<'b>(cx: &mut rx::Ui<'b>, demo: u8, disabled: rx::Input<'b, bo
     let library = cx.input(false);
     let examples = cx.input(false);
     let mut tree = Tree::new(focused, move |cx| {
-        let item = |name: &'static str| TreeItem::new(name, Text::untranslated(name));
+        let item = |name: &'static str| TreeItem::new(name, Text::data(name));
         if demo == 4 {
             let root = item("Library").lazy();
             if !cx[library] { return alloc::vec![root, item("License")]; }
@@ -929,7 +929,7 @@ pub(super) const LANDMARKS: Spec = Spec {
 
 fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Role;
-    let name = cx.input(String::from("Site"));
+    let name = cx.input(craft_ui::strings::text(&M::Site));
     let main = cx.input(true);
     let aside = cx.input(false);
     let search = cx.input(false);

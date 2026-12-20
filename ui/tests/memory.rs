@@ -237,7 +237,7 @@ fn inbox_row(cx: &mut Ui, i: usize) {
         let starred = cx.input(i % 5 == 0);
         let tag = move |b: u32| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
             .style_with(move |cx, s| if cx[tags] & (1 << b) != 0 { s } else { s.hidden() })
-            .child(label(Text::data("tag")).text_xs());
+            .child(label(Text::untranslated("tag")).text_xs());
         let button = |w: &'static str| row().px_2().rounded_md().border_1().child(label(Text::data(w)).text_xs());
         row().p_3().gap_3().border_1()
             .style_with(move |cx, s| s.bg(if cx[starred] { rgb(0xeff6ff) } else { rgb(0xffffff) }))
@@ -277,7 +277,7 @@ fn mounted_list(n: usize, rows: Rows) -> isize {
         macro_rules! message_row { ($item:ident) => {{
             let tag = move |b: u32| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
                 .style_with(move |cx, s| if cx[$item].tags & (1 << b) != 0 { s } else { s.hidden() })
-                .child(label(Text::data("tag")).text_xs());
+                .child(label(Text::untranslated("tag")).text_xs());
             let button = |w: &'static str| row().px_2().rounded_md().border_1().child(label(Text::data(w)).text_xs());
             row().p_3().gap_3().border_1()
                 .style_with(move |cx, s| s.bg(if cx[$item].starred { rgb(0xeff6ff) } else { rgb(0xffffff) }))

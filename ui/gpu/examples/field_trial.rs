@@ -24,7 +24,7 @@ impl Names<kind::Id> for D {}
 fn grouped_list(_: &mut Ui) {
     let line = |i: u8, name: &'static str, value: &'static str| row().id(D::Row(i)).h(px(44.0)).px(px(16.0)).items_center().justify_between()
         .bg(rgb(0xffffff))
-        .child(label(craft_ui::rx::Text::data(name)).id(D::Label(i)).text_sm()).child(label(craft_ui::rx::Text::data(value)).text_sm().text_color(rgb(0x64748b)));
+        .child(label(craft_ui::rx::Text::untranslated(name)).id(D::Label(i)).text_sm()).child(label(craft_ui::rx::Text::data(value)).text_sm().text_color(rgb(0x64748b)));
     column().p(px(16.0)).bg(rgb(0xf1f5f9))
         .child(column().id(D::Card).w(px(320.0)).rounded(px(14.0)).avoid_corners_by_item().gap(Axes::BOTH, px(1.0)).bg(rgb(0xe2e8f0))
             .child(line(0, "Wi-Fi", "Home"))
@@ -61,7 +61,7 @@ fn avatars(_: &mut Ui) {
         .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(name)).id(D::Initials(i)).font_bold());
     row().p(px(16.0)).gap(Axes::BOTH, px(16.0)).items_center().bg(rgb(0xffffff))
         .child(column().w(px(48.0)).h(px(48.0)).rounded_full().avoid_corners().items_center().justify_center().bg(rgb(0x0ea5e9))
-            .child(label(craft_ui::rx::Text::untranslated("JD")).text_color(rgb(0xffffff)).font_bold()))
+            .child(label(craft_ui::rx::Text::data("JD")).text_color(rgb(0xffffff)).font_bold()))
         .child(avatar(0, "JD"))
         .child(avatar(1, "+128"))
         .child(avatar(2, "W"))

@@ -11,7 +11,7 @@
 //! fn counter(cx: &mut Ui) {
 //!     let count = cx.input(0);
 //!     div().child(text(move |cx| Text::data(cx[count].to_string())))
-//!         .child(craft_ui::rx::button().child(label(Msg::Add)).on(Click, move |cx, _| cx[count] += 1))
+//!         .child(craft_ui::rx::button().child(Msg::Add).on(Click, move |cx, _| cx[count] += 1))
 //! }
 //! let _ = Harness::rx(200.0, 100.0, counter);
 //! ```

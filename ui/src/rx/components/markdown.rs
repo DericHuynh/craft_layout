@@ -388,11 +388,18 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
         // An alert: a quote in its kind's color, titled with its kind, and
         // named by it to assistive technology.
         Block::Quote { alert: Some(alert), blocks } => {
-            let color = match alert { Alert::Note => colors.blue, Alert::Tip => colors.green, Alert::Important => colors.magenta, Alert::Warning => colors.warning, Alert::Caution => colors.red };
+            use crate::strings::KitMessage;
+            let (color, title) = match alert {
+                Alert::Note => (colors.blue, KitMessage::MarkdownNote),
+                Alert::Tip => (colors.green, KitMessage::MarkdownTip),
+                Alert::Important => (colors.magenta, KitMessage::MarkdownImportant),
+                Alert::Warning => (colors.warning, KitMessage::MarkdownWarning),
+                Alert::Caution => (colors.red, KitMessage::MarkdownCaution),
+            };
             // Yellow is too light for text on a light page: a warning's
             // title takes it halfway to the text color (WCAG AA either way).
             let title_color = if matches!(alert, Alert::Warning) { color.mix(colors.foreground, 0.5) } else { color };
-            let title = Text::data(String::from(alert.title()));
+            let title = Text::from(title);
             let mut quote = barred(crate::rx::column().gap_2(), blocks).border_color(crate::style::Sides::ALL, color).role(Role::Group).aria_label(title.clone())
                 .child(div().font_semibold().text_color(title_color).role(Role::Presentation).child(title.element()));
             for b in blocks { quote = quote.child(block(cx, b, env)); }

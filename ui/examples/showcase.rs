@@ -39,6 +39,29 @@ use craft_ui::window::{open_window, take_window_requests};
 enum Ids { Title, Status, Draft, Add, Count, Done(u32), Up(u32), Task(u32), Name(u32), Handle(u32), Tick(u32), Inspect }
 impl Names<kind::Id> for Ids {}
 
+#[messages]
+enum Connection {
+    #[text("Connecting…")] Connecting,
+    #[text("Online")] Online,
+}
+
+#[messages]
+enum Msg {
+    #[text("Mine")] Mine,
+    #[text("Team")] Team,
+    #[text("New task")] NewTask,
+    #[text("Add")] Add,
+    #[text("{0} done")] Finished(u32),
+    #[text("✓")] Tick,
+    #[text("Done")] Done,
+    #[text("↑")] Raise,
+    #[text("⋮")] Handle,
+    #[text("Open inspector")] OpenInspector,
+    #[text("Inspector")] Inspector,
+    #[text("Status: {0}")] Status(Connection),
+    #[text("Go online")] GoOnline,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Board { Left, Right }
 impl Names<kind::Id> for Board {}
@@ -75,7 +98,7 @@ fn panel_style() -> StyleRefinement {
 /// A task board: its own collection of tasks, open ones listed by rank.
 /// `status` is a value the whole app shares (set from any window).
 #[view]
-fn board(cx: &mut Ui, title: &'static str, status: HostCell<String>) {
+fn board(cx: &mut Ui, title: Msg, status: HostCell<Connection>) {
     // App data: a collection, a cell per task.
     let tasks = cx.keyed::<u32, Task>();
     for (id, title, rank) in [(1, "Write the spec", 20), (2, "Review the API", 10), (3, "Ship it", 30)] {
@@ -92,15 +115,15 @@ fn board(cx: &mut Ui, title: &'static str, status: HostCell<String>) {
     column()
         .style(panel_style())
         .w(px(360.0))
-        .child(label(Text::data(title)).id(Ids::Title).text_lg().font_semibold())
-        .child(text(move |cx| Text::data(status.get(cx))).id(Ids::Status).text_sm().text_color(ColorToken::MutedForeground))
+        .child(label(title).id(Ids::Title).text_lg().font_semibold())
+        .child(text(move |cx| status.get(cx)).id(Ids::Status).text_sm().text_color(ColorToken::MutedForeground))
         .child(
             row()
                 .gap_2()
                 // Item properties belong to the parent's arrangement.
-                .child(column().child(TextInput::new(draft).placeholder(Text::untranslated("New task")).id(Ids::Draft)).flex_1())
+                .child(column().child(TextInput::new(draft).placeholder(Msg::NewTask).id(Ids::Draft)).flex_1())
                 .child(
-                    Button::new(Text::untranslated("Add"))
+                    Button::new(Msg::Add)
                         .primary()
                         .id(Ids::Add)
                         .disabled(move |cx| cx[draft].trim().is_empty())
@@ -112,11 +135,11 @@ fn board(cx: &mut Ui, title: &'static str, status: HostCell<String>) {
                         }),
                 ),
         )
-        .child(text(move |cx| Text::data(format!("{} done", cx[finished]))).id(Ids::Count))
+        .child(text(move |cx| Msg::Finished(cx[finished])).id(Ids::Count))
         // A row per open task; the row's item is the task itself.
         .child(for_each_in(open).row(|EntryRow { cx, item, .. }| task_row(cx, item)))
         // A computed list: a tick per finished task.
-        .child(row().gap_1().child(for_each(move |cx| 0..cx[finished]).key(|i| *i).row_element(|Row { cx, item, .. }| label(Text::untranslated("✓")).id(Ids::Tick(cx[item])).text_color(ColorToken::Primary))))
+        .child(row().gap_1().child(for_each(move |cx| 0..cx[finished]).key(|i| *i).row_element(|Row { cx, item, .. }| label(Msg::Tick).id(Ids::Tick(cx[item])).text_color(ColorToken::Primary))))
 }
 
 /// One task's row. `item` is the task in its collection: `cx[item]` reads
@@ -140,34 +163,34 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) {
         .when(env::Pref(Density::Compact), |s| s.py_0p5())
         .child(
             Checkbox::new(Binding::split(move |cx| cx[item].done, move |cx, done| cx[item].done = done))
-                .accessibility_label(Text::untranslated("Done"))
+                .accessibility_label(Msg::Done)
                 .id(Ids::Done(id)),
         )
         .child(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)).flex_1())
         .child(text(move |cx| Text::data(if cx[raised] > 0 { format!("↑{}", cx[raised]) } else { String::new() })).text_xs())
-        .child(Button::new(Text::untranslated("↑")).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
+        .child(Button::new(Msg::Raise).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
         // Hidden until the row is hovered: a group condition.
-        .child(label(Text::untranslated("⋮")).id(Ids::Handle(id)).opacity(0.0).when(State::group(Card::Row, State::Hover), |s| s.opacity(1.0)))
+        .child(label(Msg::Handle).id(Ids::Handle(id)).opacity(0.0).when(State::group(Card::Row, State::Hover), |s| s.opacity(1.0)))
 }
 
 /// The main window: two boards side by side, and a button that opens the
 /// inspector in a window of its own.
-fn main_window(status: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
+fn main_window(status: HostCell<Connection>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> {
     move |_| {
         let (left, right, shared) = (status.clone(), status.clone(), status.clone());
         column()
             .p_4()
             .gap_3()
-            .child(Button::new(Text::untranslated("Open inspector")).outline().id(Ids::Inspect).on_click(move |_| {
+            .child(Button::new(Msg::OpenInspector).outline().id(Ids::Inspect).on_click(move |_| {
                 let status = shared.clone();
-                open_window("Inspector", (320.0, 160.0), move |_| inspector(status));
+                open_window(&craft_ui::strings::text(&Msg::Inspector), (320.0, 160.0), move |_| inspector(status));
             }))
             .child(
                 grid()
                     .grid_cols(2)
                     .gap_4()
-                    .child(craft_ui::rx::id_scope(Board::Left, view(move |cx| board(cx, "Mine", left))))
-                    .child(craft_ui::rx::id_scope(Board::Right, view(move |cx| board(cx, "Team", right)))),
+                    .child(craft_ui::rx::id_scope(Board::Left, view(move |cx| board(cx, Msg::Mine, left))))
+                    .child(craft_ui::rx::id_scope(Board::Right, view(move |cx| board(cx, Msg::Team, right)))),
             )
             .into()
     }
@@ -175,12 +198,12 @@ fn main_window(status: HostCell<String>) -> impl for<'b> FnOnce(&mut Ui<'b>) -> 
 
 /// The inspector window: it reads and sets the app's shared status.
 #[view]
-fn inspector(status: HostCell<String>) {
+fn inspector(status: HostCell<Connection>) {
     let shown = status.clone();
     column()
         .style(panel_style())
-        .child(text(move |cx| Text::data(format!("Status: {}", shown.get(cx)))).id(Inspector::Status))
-        .child(Button::new(Text::untranslated("Go online")).id(Inspector::Set).on_click(move |_| status.set(String::from("Online"))))
+        .child(text(move |cx| Msg::Status(shown.get(cx))).id(Inspector::Status))
+        .child(Button::new(Msg::GoOnline).id(Inspector::Set).on_click(move |_| status.set(Connection::Online)))
 }
 
 // --- A custom renderer -----------------------------------------------------------
@@ -216,7 +239,7 @@ fn section(n: u32, title: &str) { println!("\n{n}. {title}"); }
 fn main() {
     // A value shared by the whole app: set from outside any window (a
     // network callback), read in every window.
-    let status = HostCell::new(String::from("Connecting…"));
+    let status = HostCell::new(Connection::Connecting);
     let mut app = Harness::rx(820.0, 620.0, main_window(status.clone()));
 
     section(1, "Typed ids, scoped per component instance");

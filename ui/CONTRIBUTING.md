@@ -34,6 +34,20 @@ The gallery (`gallery/`) is the storybook and the end-to-end test bed.
 `gallery/build.sh` builds its wasm and `gallery/artifact.sh` packs it into
 one page.
 
+## Choosing UI text
+
+- Use `#[messages]` for app and kit copy, including placeholders, accessibility
+  labels and announcements. Pass messages directly to controls, children and
+  typed access branches, e.g. `Button::new(Msg::Publish)` and
+  `.denied(|| Msg::AccessDenied)`. Use `label(Msg::Title)` for element styling.
+- Use `Text::data(value)` for verbatim content such as a filename, a person's
+  name or a formatted number. For a sentence containing data, pass the value
+  to a message like `Msg::Welcome(name)`. Formatting the sentence in Rust
+  prevents translators from reordering it.
+- Use `Text::untranslated("Draft")` for temporary UI copy and test fixtures.
+  Check shipped screens with `Harness::untranslated_texts()` and use
+  `Locale::Identity` to verify message keys. Data bypasses the audit.
+
 ## The three suite modes
 
 Each mode runs the same tests (`cargo test --no-fail-fast` in `ui/`) with a

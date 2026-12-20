@@ -95,6 +95,8 @@ pub enum M {
     #[text("Scrolled")] Scrolled,
     #[text("Focused")] Focused,
     #[text("Region")] Region,
+    #[text("line {0}")] Line(i32),
+    #[text("+")] Increment,
 }
 
 /// A task's priority: a message enum is also a plain value.
@@ -174,6 +176,8 @@ craft_ui::translations! { pub GermanM for M as "de" {
     M::Scrolled => "Gescrollt",
     M::Focused => "Fokussiert",
     M::Region => "Region",
+    M::Line(n) => "Zeile {n}",
+    M::Increment => "+",
 }}
 
 craft_ui::translations! { pub GermanPrio for Prio as "de" { Prio::Low => "Niedrig", Prio::High => "Hoch", Prio::Urgent => "Dringend" } }
@@ -182,7 +186,7 @@ craft_ui::translations! { pub GermanHealth for HealthMsg as "de" { HealthMsg::Ok
 
 // One language, provided together; checked when it compiles to be one
 // language. The kit's own words come with it.
-craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanRole, GermanHealth, craft_ui::strings::KitGerman }
+craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanRole, GermanHealth, craft_ui::strings::KitGerman, craft_ui::rx::components::ColorNamesGerman }
 
 // --- Names --------------------------------------------------------------------------
 
@@ -496,7 +500,7 @@ fn components_page(cx: &mut Ui) {
     )).children((
         Pagination::new(page, 5).label(M::Pages),
         Carousel::new(slide).label(M::Slides).slide(label(M::One)).slide(label(M::Two)),
-        div().h(px(40.0)).child(ScrollArea::new(column().children((0..20).map(|i| label(Text::data(format!("line {i}"))))))),
+        div().h(px(40.0)).child(ScrollArea::new(column().children((0..20).map(|i| label(M::Line(i)))))),
         div().h(px(40.0)).child(Resizable::horizontal().panel(ResizablePanel::new(label(M::Files)).size(px(80.0))).panel(ResizablePanel::new(label(M::Panel)))),
         List::labeled(chosen, |_, s: &&'static str| Text::data(*s)).sections(|_| vec![ListSection::new(["alpha", "beta"])]).searchable(),
         Tree::new(picked, |_| vec![TreeItem::new(1u32, M::Files).child(TreeItem::new(2u32, M::Note))]),
@@ -595,7 +599,7 @@ impl<'b> Workspace<'b> {
             // Collection edits from a handler: remove, length.
             Button::new(M::Delete).on_click(move |cx| { cx.remove(self.tasks, &3); let n = cx.len(self.tasks); cx[self.log].push(format!("{n} left")); }),
             // A component built in its own scope.
-            view(move |cx| { let n = cx.input(1u32); Button::new(Text::data("+")).on_click(move |cx| cx[n] += 1) }),
+            view(move |cx| { let n = cx.input(1u32); Button::new(M::Increment).on_click(move |cx| cx[n] += 1) }),
             // A grid, and a size relative to the parent.
             grid().grid_cols(2).gap_1().w(relative(0.5)).children((label(M::One), label(M::Two), label(M::Three))),
             // An overlay anchored to another element.
