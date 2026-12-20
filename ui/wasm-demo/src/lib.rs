@@ -35,6 +35,12 @@ craft_ui::export_app!(triage_app);
 #[global_allocator]
 static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
 
+// ICU uses std for debug diagnostics. As in the gallery, use its panic
+// handler there and keep the standalone release build on core + alloc.
+#[cfg(debug_assertions)]
+extern crate std;
+
+#[cfg(not(debug_assertions))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
