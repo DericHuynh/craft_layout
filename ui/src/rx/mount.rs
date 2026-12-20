@@ -4,6 +4,13 @@
 #[allow(unused_imports)]
 use super::*;
 
+pub(super) fn mount_ref<'b>(cx: &mut Ui<'b>, slot: super::capabilities::Slot<'b>, target: crate::view::ElementRef) {
+    cx[slot] = Some(target);
+    cx.on_cleanup(move |cx| {
+        if cx[slot] == Some(target) { cx[slot] = None; }
+    });
+}
+
 // Where a region's rows go: into its parent, before its marker (a
 // `NodeKind::Anchor`, which takes no part in layout), so a row is laid out
 // as a child of the parent, as if written there.
@@ -320,7 +327,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             if !handlers.is_empty() {
                 let mut bound = crate::events::Handlers::default();
-                for bind in handlers { bind(&mut bound, cx); }
+                for bind in handlers { bind(&mut bound, cx, Some(crate::view::ElementRef(el))); }
                 // Focus may have come to it (a modal's first field) before
                 // its handlers were in place: it hears it now.
                 let (has, within) = graph::with(|graph| match graph.focus.focused {
@@ -383,8 +390,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 cx.rule_effect(move |cx| f(cx), move |_, on| { graph::with(|graph| graph.set_flash_scope(el, Some(on))); });
             }
             if let Some(slot) = node_ref {
-                cx[slot] = Some(crate::view::ElementRef(el));
-                cx.on_cleanup(move |cx| cx[slot] = None);
+                mount_ref(cx, slot, crate::view::ElementRef(el));
             }
             if let Some((data, mirrored, stroke_width, fill)) = icon {
                 graph::with(|graph| graph.set_icon(el, Some(crate::graph::IconPaint { data, mirrored, stroke_width, fill })));

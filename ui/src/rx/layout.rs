@@ -592,7 +592,7 @@ pub(super) fn key_of<T>(cell: Derived<'_, T>) -> u32 {
 
 /// Asks the layout for `track` of `el` as output `key`, until `cx`'s scope
 /// ends.
-pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
+pub(super) fn track(cx: &mut Ui<'_>, key: u32, el: El, track: Track) {
     let Layout { tracked, .. } = layout();
     // A geometry reader (anything but a local condition, which reads its
     // element's state word alone): the round hook lays out for it, and the
@@ -633,7 +633,7 @@ pub(super) fn pick_conditions(out: &Out) -> Option<u64> { match out { Out::Condi
 
 /// Writes `el`'s scroll offset back to its cell after the layout clamps it
 /// or input moves it, until `cx`'s scope ends.
-pub(super) fn track_scroll<'b>(cx: &mut Ui<'b>, el: El, id: crate::rx::HandlerId<(f32, f32)>) {
+pub(super) fn track_scroll(cx: &mut Ui<'_>, el: El, id: crate::rx::HandlerId<(f32, f32)>) {
     SCROLLS.with(|s| s.borrow_mut().push((el, id, None)));
     cx.on_cleanup(move |_| SCROLLS.with(|s| s.borrow_mut().retain(|(e, ..)| *e != el)));
 }

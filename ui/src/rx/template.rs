@@ -149,7 +149,7 @@ pub struct Item<'c, K: 'static, V: 'static> {
 impl<K, V> Clone for Item<'_, K, V> { fn clone(&self) -> Self { *self } }
 impl<K, V> Copy for Item<'_, K, V> {}
 
-impl<'c, K: Ord + Clone + 'static, V: 'static> Item<'c, K, V> {
+impl<K: Ord + Clone + 'static, V: 'static> Item<'_, K, V> {
     /// The key of the row being run.
     #[track_caller]
     pub fn key(&self) -> K {
@@ -408,7 +408,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     let semantics = (role.is_some() || label.is_some() || href.is_some() || description.is_some() || role_description.is_some() || declared != Default::default()).then_some((role, label, href, (description, role_description), declared));
     let handlers = (!handlers.is_empty()).then(|| {
         let mut bound = crate::events::Handlers::default();
-        for bind in handlers { bind(&mut bound, cx); }
+        for bind in handlers { bind(&mut bound, cx, None); }
         Rc::new(bound)
     });
     let mut sites = Vec::new();
@@ -441,7 +441,7 @@ fn analyse(sites: &[Site<'_>]) -> super::holes::TemplateHoles {
 /// Makes `sites`' elements under `parent` for row `row`: elements and
 /// their members (at the row's slot of each site), and the conditions'
 /// outputs (in `cx`'s scope).
-fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row, tops: Option<&mut Vec<El>>) {
+fn instantiate(cx: &mut Ui<'_>, sites: &[Site<'_>], parent: El, row: Row, tops: Option<&mut Vec<El>>) {
     let mut tops = tops;
     for site in sites {
         let made = match &site.made { Some(style) => super::mount::create_shared(site.kind, parent, style.clone()), None => super::mount::create(site.kind, parent) };

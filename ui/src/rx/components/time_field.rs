@@ -153,6 +153,7 @@ type PickerError<'b> = (&'b dyn Fn(&Ctx<'b>) -> bool, crate::rx::Input<'b, Optio
 /// Backspace clears it. A press on the field outside its parts focuses the
 /// first.
 pub struct TimeField<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Option<Time>>,
     precision: TimePrecision,
     cycle: HourCycle,
@@ -166,7 +167,7 @@ pub struct TimeField<'b> {
     style: StyleRefinement,
 }
 
-impl<'b> Styled for TimeField<'b> {
+impl Styled for TimeField<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -174,7 +175,7 @@ impl<'b> TimeField<'b> {
     /// A field over `value`, showing hours and minutes on a 24-hour clock;
     /// empty while `None`.
     pub fn new(value: impl IntoBinding<'b, Option<Time>>) -> Self {
-        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, read_only: None, required: false, error: None, picker_error: None, name: None, id: None, style: StyleRefinement::default() }
+        TimeField { caps: Default::default(), value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, read_only: None, required: false, error: None, picker_error: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Read-only while the rule holds: the segments remain navigable.
     pub fn read_only_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.read_only = Some(super::Prop::Rule(Box::new(f))); self }
@@ -192,9 +193,11 @@ impl<'b> TimeField<'b> {
     pub fn hour_cycle(mut self, cycle: HourCycle) -> Self { self.cycle = cycle; self }
 }
 
+capabilities!(TimeField, caps => );
+
 impl<'b> crate::rx::Component<'b> for TimeField<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let TimeField { value, precision, cycle, disabled, read_only, required, error, picker_error, name, id, style } = self;
+        let TimeField { caps, value, precision, cycle, disabled, read_only, required, error, picker_error, name, id, style } = self;
         let root = {
             let value: Bound<'b, Option<Time>> = cx.place(value);
             let disabled = cx.disabled_flag(disabled);
@@ -315,6 +318,7 @@ impl<'b> crate::rx::Component<'b> for TimeField<'b> {
             let inputs = &*cx.alloc(inputs);
             root = segments.typed(cx, root, inputs);
             root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| cx[announcement].clone())));
+            root = caps.apply(root);
             root.id = id;
             div().gap_1().child(root).child(crate::rx::show(own_invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
         };
@@ -324,7 +328,7 @@ impl<'b> crate::rx::Component<'b> for TimeField<'b> {
 
 
 controls! {
-    { ['b] TimeField<'b> => value(Option<Time>): value; id: id; disabled: disabled; label: name }
+    { TimeField => value(Option<Time>): value; id: id; disabled: disabled; label: name }
 }
 
 #[cfg(test)]

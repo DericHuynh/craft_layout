@@ -56,6 +56,7 @@ type Save<'b> = dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), Text>> 
 /// discards. Focus returns to the trigger on either outcome. Each edit
 /// owns its field and undo history. A failed save preserves the draft.
 pub struct Editable<'b> {
+    metadata: crate::rx::Metadata,
     value: Binding<'b, String>,
     display: Option<Box<dyn Fn(&str) -> Text + 'b>>,
     label: Text,
@@ -83,6 +84,7 @@ impl<'b> Editable<'b> {
         cancel: impl Into<Text>,
     ) -> Self {
         Self {
+            metadata: Default::default(),
             value: value.into_binding(),
             display: None,
             label: label.into(),
@@ -171,9 +173,11 @@ impl<'b> Disable<'b> for Editable<'b> {
     }
 }
 
+accessible!(Editable, metadata);
+
 impl<'b> rx::Component<'b> for Editable<'b> {
     fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> {
-        let Editable {
+        let Editable { metadata,
             value,
             display,
             label,
@@ -283,7 +287,7 @@ impl<'b> rx::Component<'b> for Editable<'b> {
                 .on(rx::Click, |_, e| e.stop_propagation());
         }
         root.style.refine(&style);
-        root
+        metadata.apply(root)
     }
 }
 
@@ -419,3 +423,5 @@ impl<'b> EditActions<'b> {
             .into()
     }
 }
+
+controls! { { Editable => value(String): value } }

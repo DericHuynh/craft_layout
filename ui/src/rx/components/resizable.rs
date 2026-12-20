@@ -151,9 +151,10 @@ impl<'b> ResizablePanel<'b> {
 /// The sizes are a cell of pixels per panel, the group's own or kept where
 /// the app says ([`Resizable::sizes`]).
 pub struct Resizable<'b> {
+    metadata: crate::rx::Metadata,
     vertical: bool,
     panels: Vec<ResizablePanel<'b>>,
-    sizes: Option<Binding<'b, Vec<f32>>>,
+    sizes: Binding<'b, Vec<f32>>,
     on_resize: Option<Box<dyn Fn(&mut Ui<'b>, &[f32]) + 'b>>,
     size: Option<Size>,
     name: Option<crate::rx::Text>,
@@ -161,13 +162,13 @@ pub struct Resizable<'b> {
     style: StyleRefinement,
 }
 
-impl<'b> Styled for Resizable<'b> {
+impl Styled for Resizable<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Resizable<'b> {
     /// Panels side by side.
-    pub fn horizontal() -> Self { Resizable { vertical: false, panels: Vec::new(), sizes: None, on_resize: None, size: None, name: None, id: None, style: StyleRefinement::default() } }
+    pub fn horizontal() -> Self { Resizable { metadata: Default::default(), vertical: false, panels: Vec::new(), sizes: Binding::own(Vec::new()), on_resize: None, size: None, name: None, id: None, style: StyleRefinement::default() } }
     /// Panels stacked.
     pub fn vertical() -> Self { Resizable { vertical: true, ..Resizable::horizontal() } }
     /// Adds a panel at the end.
@@ -175,21 +176,23 @@ impl<'b> Resizable<'b> {
     /// The panels' sizes in pixels, kept where the app says: it reads them,
     /// and sets them to resize the panels (fitted to the group, each
     /// within its range).
-    pub fn sizes(mut self, sizes: impl IntoBinding<'b, Vec<f32>>) -> Self { self.sizes = Some(sizes.into_binding()); self }
+    pub fn sizes(mut self, sizes: impl IntoBinding<'b, Vec<f32>>) -> Self { self.sizes = sizes.into_binding(); self }
     /// Runs `f` with the sizes when a drag or a key has resized the panels:
     /// once per drag, at its end.
     pub fn on_resize(mut self, f: impl Fn(&mut Ui<'b>, &[f32]) + 'b) -> Self { self.on_resize = Some(Box::new(f)); self }
 }
 
+accessible!(Resizable, metadata);
+
 impl<'b> crate::rx::Component<'b> for Resizable<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Resizable { vertical, panels, sizes, on_resize, size, name, id, style } = self;
+        let Resizable { metadata, vertical, panels, sizes, on_resize, size, name, id, style } = self;
         let root = {
             let metrics = Metrics::at(crate::env::control_size(cx, size).unwrap_or(Size::Medium));
             let (grip_width, step) = (metrics.grip, metrics.step);
             // A panel with no range of its own takes at least the floor.
             let rules: &'b [Rule] = cx.alloc(panels.iter().map(|p| if p.ranged { p.rule } else { Rule { min: metrics.floor, ..p.rule } }).collect::<Vec<_>>());
-            let sizes: Bound<'b, Vec<f32>> = cx.place(sizes.unwrap_or_else(|| Binding::own(Vec::new())));
+            let sizes: Bound<'b, Vec<f32>> = cx.place(sizes);
             let on_resize: Option<&'b dyn Fn(&mut Ui<'b>, &[f32])> = match on_resize { Some(f) => Some(&**cx.alloc(f)), None => None };
             let bounds = cx.bounds_cell();
             let along = move |b: crate::paint::Bounds| if vertical { b.height } else { b.width };
@@ -270,7 +273,7 @@ impl<'b> crate::rx::Component<'b> for Resizable<'b> {
                 root = root.child(line.child(grip).flex_shrink_0());
             }
             root.id = id;
-            root
+            metadata.apply(root)
         };
         super::restyle(root.into(), style)
     }
@@ -278,7 +281,7 @@ impl<'b> crate::rx::Component<'b> for Resizable<'b> {
 
 
 controls! {
-    { ['b] Resizable<'b> => id: id; label: name; size: size }
+    { Resizable => reports([f32]): on_resize; id: id; label: name; size: size }
 }
 
 #[cfg(test)]

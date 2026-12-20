@@ -11,6 +11,7 @@ impl crate::name::Names<crate::name::kind::Peer> for Peer {}
 
 /// A named drop target with a keyboard-accessible control and visible content.
 pub struct DropZone<'b> {
+    caps: crate::rx::Capabilities<'b>,
     label: Text,
     name: Option<Text>,
     children: Vec<View<'b>>,
@@ -24,7 +25,7 @@ pub struct DropZone<'b> {
 impl<'b> DropZone<'b> {
     /// A drop zone named by its visible label.
     pub fn new(label: impl Into<Text>) -> Self {
-        Self { label: label.into(), name: None, children: Vec::new(), disabled: None, on_drop: None, drop_operation: None, id: None, style: StyleRefinement::default() }
+        Self { caps: Default::default(), label: label.into(), name: None, children: Vec::new(), disabled: None, on_drop: None, drop_operation: None, id: None, style: StyleRefinement::default() }
     }
     /// Overrides the name announced by assistive technology.
     pub fn accessibility_label(mut self, name: impl Into<Text>) -> Self { self.name = Some(name.into()); self }
@@ -46,9 +47,11 @@ impl Styled for DropZone<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
+capabilities!(DropZone, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for DropZone<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let DropZone { label, name, children, disabled, on_drop, drop_operation, id, style } = self;
+        let DropZone { caps, label, name, children, disabled, on_drop, drop_operation, id, style } = self;
         let disabled = cx.disabled_flag(disabled);
         let label_ref = cx.node_ref();
         let control = cx.node_ref();
@@ -117,7 +120,7 @@ impl<'b> crate::rx::Component<'b> for DropZone<'b> {
                 }
             })
             .on(crate::rx::KeyDown, move |cx, event| if zone.keys(cx, event) { event.stop_propagation(); })
-            .child(button).child(panel);
+            .child(caps.apply(button)).child(panel);
         root.id = id;
         root.take_app_style(&style);
         zone.wrap_focus(cx, root, control)
@@ -125,5 +128,5 @@ impl<'b> crate::rx::Component<'b> for DropZone<'b> {
 }
 
 controls! {
-    { ['b] DropZone<'b> => id: id; disabled: disabled }
+    { DropZone => id: id; disabled: disabled }
 }

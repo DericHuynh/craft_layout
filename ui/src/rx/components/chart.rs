@@ -102,6 +102,7 @@ type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> Vec<T> + 'b>;
 /// the point. A pie chart and named series have legends.
 /// [`Chart::area`] or [`Chart::pie`].
 pub struct Chart<'b, T: 'static> {
+    caps: crate::rx::Capabilities<'b>,
     kind: Kind,
     rows: Rule<'b, T>,
     label: Box<dyn Fn(&Ctx<'b>, &T) -> Text + 'b>,
@@ -110,7 +111,7 @@ pub struct Chart<'b, T: 'static> {
     extra: Vec<Series<'b, T>>,
     stacked: bool,
     scale: ChartScale,
-    window: Option<crate::rx::Input<'b, ChartWindow>>,
+    window: Option<super::Binding<'b, ChartWindow>>,
     /// A candle's open, high, low and close.
     ohlc: Option<Box<dyn Fn(&T) -> [f32; 4] + 'b>>,
     color: Option<Box<dyn Fn(&T) -> Color + 'b>>,
@@ -120,7 +121,7 @@ pub struct Chart<'b, T: 'static> {
     style: StyleRefinement,
 }
 
-impl<'b, T: 'static> Styled for Chart<'b, T> {
+impl<T: 'static> Styled for Chart<'_, T> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -143,7 +144,7 @@ impl<'b, L: crate::rx::ItemText + Clone + PartialEq + 'static> Chart<'b, (L, f32
 
 impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
-        Chart { kind, primary: None, extra: Vec::new(), scale: ChartScale::Linear, stacked: false, window: None, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
+        Chart { caps: Default::default(), kind, primary: None, extra: Vec::new(), scale: ChartScale::Linear, stacked: false, window: None, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
     }
     /// A bar per row.
     pub fn bar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Bar, rows, label, value) }
@@ -182,14 +183,25 @@ fn palette(i: usize) -> Color {
     [c.chart_2, c.chart_3, c.chart_4, c.chart_5, c.chart_1][i % 5]
 }
 
+impl<'b, T: 'static> super::Changes<'b> for Chart<'b, T> {
+    type Value = ChartWindow;
+
+    fn value_slot(&mut self) -> &mut super::Binding<'b, ChartWindow> {
+        self.window.get_or_insert_with(|| super::Binding::own(ChartWindow::all()))
+    }
+}
+
+capabilities!([T: Clone + PartialEq + 'static] Chart<T>, caps => );
+
 impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, T> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Chart { kind, rows, label, value, ohlc, color, ticks, name, id, style, primary, extra, scale, stacked, window } = self;
+        let Chart { caps, kind, rows, label, value, ohlc, color, ticks, name, id, style, primary, extra, scale, stacked, window } = self;
         let root = {
             let ohlc: Option<&'b dyn Fn(&T) -> [f32; 4]> = match ohlc { Some(f) => Some(&**cx.alloc(f)), None => None };
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let value: &'b dyn Fn(&T) -> f32 = cx.alloc(value);
             let color: Option<&'b dyn Fn(&T) -> Color> = match color { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let window = window.map(|value| cx.place(value));
             let all = cx.derive(move |cx| rows(cx));
             let rows = if let Some(w) = window {
                 cx.derive(move |cx| cx[all][cx[w].visible(cx[all].len())].to_vec())
@@ -487,6 +499,7 @@ impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, 
                 }
                 root = root.child(legend);
             }
+            root = caps.apply(root);
             root.id = id;
             explorer.wrap(root, describe)
         };
@@ -496,7 +509,7 @@ impl<'b, T: Clone + PartialEq + 'static> crate::rx::Component<'b> for Chart<'b, 
 
 
 controls! {
-    { ['b, T: Clone + PartialEq + 'static] Chart<'b, T> => id: id; label: name }
+    { [T: Clone + PartialEq + 'static] Chart<T> => id: id; label: name }
 }
 
 #[cfg(test)]
@@ -609,6 +622,7 @@ pub(crate) fn sankey_layout(n: usize, links: &[(usize, usize, f32)], width: f32,
 /// its flow, joined by bands as thick as theirs. The pointer over a node
 /// shows its name and flow; assistive technology reads the flows.
 pub struct Sankey<'b, N: 'static> {
+    caps: crate::rx::Capabilities<'b>,
     links: Box<dyn Fn(&Ctx<'b>) -> Vec<(N, N, f32)> + 'b>,
     label: Box<dyn Fn(&Ctx<'b>, &N) -> Text + 'b>,
     name: Option<Text>,
@@ -616,7 +630,7 @@ pub struct Sankey<'b, N: 'static> {
     style: StyleRefinement,
 }
 
-impl<'b, N: 'static> Styled for Sankey<'b, N> {
+impl<N: 'static> Styled for Sankey<'_, N> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -624,13 +638,15 @@ impl<'b, N: Clone + PartialEq + 'static> Sankey<'b, N> {
     /// The flows `links` gives (source, target, amount), nodes named by
     /// `label`.
     pub fn new<L: Into<Text>>(links: impl Fn(&Ctx<'b>) -> Vec<(N, N, f32)> + 'b, label: impl Fn(&Ctx<'b>, &N) -> L + 'b) -> Self {
-        Sankey { links: Box::new(links), label: Box::new(move |cx, n| label(cx, n).into()), name: None, id: None, style: StyleRefinement::default() }
+        Sankey { caps: Default::default(), links: Box::new(links), label: Box::new(move |cx, n| label(cx, n).into()), name: None, id: None, style: StyleRefinement::default() }
     }
 }
 
+capabilities!([N: Clone + PartialEq + 'static] Sankey<N>, caps => );
+
 impl<'b, N: Clone + PartialEq + 'static> crate::rx::Component<'b> for Sankey<'b, N> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Sankey { links, label, name, id, style } = self;
+        let Sankey { caps, links, label, name, id, style } = self;
         let root = {
             let label: &'b dyn Fn(&Ctx<'b>, &N) -> Text = cx.alloc(label);
             // The nodes in order of first mention, and the links by index.
@@ -711,6 +727,7 @@ impl<'b, N: Clone + PartialEq + 'static> crate::rx::Component<'b> for Sankey<'b,
                 .aria_description_with(move |cx| cx[summary].clone())
                 .aria_value_text(move |cx| cx[summary].clone())
                 .child(canvas).child(tip);
+            root = caps.apply(root);
             root.id = id;
             explorer.wrap(root, move |cx, i| {
                 let Some(node) = cx[graph].0.get(i) else { return Text::default() };
@@ -724,7 +741,7 @@ impl<'b, N: Clone + PartialEq + 'static> crate::rx::Component<'b> for Sankey<'b,
 
 
 controls! {
-    { ['b, N: Clone + PartialEq + 'static] Sankey<'b, N> => id: id; label: name }
+    { [N: Clone + PartialEq + 'static] Sankey<N> => id: id; label: name }
 }
 
 #[cfg(test)]

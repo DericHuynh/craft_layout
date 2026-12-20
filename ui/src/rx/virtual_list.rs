@@ -798,6 +798,24 @@ impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
     pub fn handle(&self) -> ListHandle<'b, K> { ListHandle { window: self.window } }
 }
 
+impl<'b, K: 'static> super::Accessible<'b> for KeyedVirtualList<'b, K> {
+    fn accessibility_label(mut self, text: impl Into<super::Text>) -> Self {
+        self.container = self.container.accessibility_label(text);
+        self
+    }
+    fn accessibility_description(mut self, text: impl Into<super::Text>) -> Self {
+        self.container = self.container.accessibility_description(text);
+        self
+    }
+}
+
+impl<'b, K: 'static> super::Scrollable<'b> for KeyedVirtualList<'b, K> {
+    fn scroll_handle(mut self, handle: super::ScrollHandle<'b>) -> Self {
+        self.container = self.container.scroll_handle(handle);
+        self
+    }
+}
+
 impl<K: 'static> Styled for KeyedVirtualList<'_, K> {
     fn style_mut(&mut self) -> &mut crate::style::StyleRefinement { self.container.style_mut() }
 }

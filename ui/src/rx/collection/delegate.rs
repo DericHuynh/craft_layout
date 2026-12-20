@@ -199,7 +199,7 @@ pub(crate) fn page<K: Clone>(key: &K, down: bool, paging: Paging<'_, K>, step: i
     }
 }
 
-impl<'a, K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> ListDelegate<'a, K, G, R> {
+impl<K: Ord + Clone, G: Ord + Clone, R: Ord + Clone> ListDelegate<'_, K, G, R> {
     /// A line on from `key` (`by` lines, back when negative) in a grid
     /// layout, at the same place in its line, passing over items that are
     /// not stops a line at a time.

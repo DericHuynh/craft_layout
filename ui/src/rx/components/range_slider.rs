@@ -12,6 +12,7 @@ use crate::style::{StyleRefinement, Styled, relative};
 /// A shared track with individually named, focusable slider thumbs. Each
 /// thumb can move up to its neighbors, including sharing their position.
 pub struct RangeSlider<'b, const N: usize> {
+    caps: crate::rx::Capabilities<'b>,
     values: Binding<'b, [f32; N]>,
     names: [Text; N],
     range: (f32, f32),
@@ -31,7 +32,7 @@ impl<'b, const N: usize> RangeSlider<'b, N> {
     /// A 0–100 track in steps of one, bound to `values` in increasing order.
     pub fn new<T: Into<Text>>(values: impl IntoBinding<'b, [f32; N]>, names: [T; N]) -> Self {
         assert!(N != 0, "a range slider needs at least one thumb");
-        Self { values: values.into_binding(), names: names.map(Into::into), range: (0.0, 100.0), step: 1.0,
+        Self { caps: Default::default(), values: values.into_binding(), names: names.map(Into::into), range: (0.0, 100.0), step: 1.0,
             orientation: Orientation::Horizontal, show_value: false, label: None, label_thumbs_by_group: false,
             visible_thumb_labels: false, value_inputs: false, id: None, disabled: None, style: StyleRefinement::default() }
     }
@@ -81,9 +82,11 @@ impl<const N: usize> Styled for RangeSlider<'_, N> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
+capabilities!([const N: usize] RangeSlider<N>, caps => );
+
 impl<'b, const N: usize> crate::rx::Component<'b> for RangeSlider<'b, N> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let RangeSlider { values, names, range: (min, max), step, orientation, show_value, label, label_thumbs_by_group,
+        let RangeSlider { caps, values, names, range: (min, max), step, orientation, show_value, label, label_thumbs_by_group,
             visible_thumb_labels, value_inputs, id, disabled, style } = self;
         let model = cx.place(values);
         let get = move |cx: &crate::rx::Ctx<'b>| {
@@ -145,6 +148,7 @@ impl<'b, const N: usize> crate::rx::Component<'b> for RangeSlider<'b, N> {
             .on(crate::rx::MouseUp(MouseButton::Left), move |cx, _| cx[drag] = None);
         if let Some(label) = label { root = root.aria_label(label); }
         if vertical { root = root.w_5().h_32().flex_col().items_center(); }
+        root = caps.apply(root);
         root.id = id;
         let bar = div().look(&look(SliderPart::Track)).pointer_events_none();
         root = root.child(if vertical { bar.w_1p5().h_full() } else { bar });
@@ -247,3 +251,5 @@ fn nearest(values: &[f32], at: f32) -> usize {
     }
     best
 }
+
+controls! { { [const N: usize] RangeSlider<N> => value([f32; N]): values } }

@@ -106,6 +106,29 @@ pub(crate) mod sized {
     pub fn maybe<S>(el: S, size: Option<Size>, f: impl FnOnce(S, Size) -> S) -> S { match size { Some(size) => f(el, size), None => el } }
 }
 
+/// A control with a change event shared by multiple storage formats.
+/// For example, a selection can be backed by a vector or an optional key.
+pub trait ReportsChanges<'b>: Sized {
+    /// The payload exposed to the application.
+    type Change: ?Sized + 'static;
+
+    /// Where this control stores the callback.
+    fn change_slot(&mut self) -> &mut Option<Change<'b, Self::Change>>;
+
+    /// Listen to edits, preserving any earlier listeners in registration order.
+    fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &Self::Change) + 'b) -> Self {
+        let slot = self.change_slot();
+        *slot = Some(match slot.take() {
+            None => Box::new(f),
+            Some(previous) => Box::new(move |cx, value| {
+                previous(cx, value);
+                f(cx, value);
+            }),
+        });
+        self
+    }
+}
+
 /// A control that changes a value: `.on_change(f)` runs `f` after each
 /// change the user makes (a click, a key, a drag), with the new value; the
 /// app's own writes to the place do not run it.
@@ -114,6 +137,13 @@ pub trait Changes<'b>: Sized {
     type Value: PartialEq + Clone + 'static;
     /// Where it keeps its binding.
     fn value_slot(&mut self) -> &mut Binding<'b, Self::Value>;
+    /// Replace the source without discarding listeners already on the control.
+    fn with_value(mut self, value: impl IntoBinding<'b, Self::Value>) -> Self {
+        let mut slot = self.value_slot();
+        while let Binding::Heard(inner, _) = slot { slot = inner; }
+        *slot = value.into_binding();
+        self
+    }
     /// `f` after each change the user makes:
     /// `Checkbox::new(t.done).on_change(move |cx, &done| ..)`.
     fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &Self::Value) + 'b) -> Self {
@@ -216,20 +246,145 @@ impl<'b, T: 'static> Binding<'b, T> {
     /// Read through `get`, written through `set`
     /// (`Binding::split(move |cx| cx[task].done, move |cx, v| cx[task].done = v)`).
     pub fn split(get: impl Fn(&Ctx<'b>) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self { Binding::Split(Box::new(get), Box::new(set)) }
+    // Reuse a normalized callback without wrapping an unobserved value.
+    fn reporting<U: ?Sized + 'static>(
+        self, change: Option<Change<'b, U>>,
+        report: impl Fn(&Change<'b, U>, &mut Ui<'b>, &T) + 'b,
+    ) -> Self {
+        match change {
+            Some(f) => self.on_change(move |cx, value| report(&f, cx, value)),
+            None => self,
+        }
+    }
+
     /// This binding, and `f` after each change the component makes (a
     /// click, a key, a drag): not after the app's own writes to the place.
     /// Controls take it as `.on_change(f)`.
-    pub fn on_change(self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self { Binding::Heard(Box::new(self), Box::new(f)) }
+    pub fn on_change(self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self {
+        // Multiple listeners need only one mirror and one write to the source.
+        match self {
+            Self::Heard(source, previous) => Self::Heard(source, Box::new(move |cx, value| {
+                previous(cx, value);
+                f(cx, value);
+            })),
+            source => Self::Heard(Box::new(source), Box::new(f)),
+        }
+    }
     /// It, leaving a binding that must not be read (a builder taking its
     /// own binding to wrap it).
     fn take(&mut self) -> Self { core::mem::replace(self, Binding::Split(Box::new(|_| unreachable!("a taken binding")), Box::new(|_, _| {}))) }
 }
 
-/// What a value-taking component accepts: a writable place of `T` (an
-/// input, a model's field, an entry, a lens), or a [`Binding`].
+/// A component whose only stored state is one editable value.
+///
+/// Implement the presentation once. The default constructor accepts a
+/// local initial value or a shared input, and the result supports
+/// [`Changes::on_change`]. The render function borrows the resolved place
+/// for exactly the mounting scope.
+///
+/// ```
+/// use craft_ui::{prelude::*, rx::components::Button};
+///
+/// struct Counter;
+/// impl ValueView for Counter {
+///     type Value = i32;
+///
+///     fn render(count: Bound<i32>) -> impl IntoView {
+///         row()
+///             .child(Button::new(Text::untranslated("Add"))
+///                 .on_press(move |cx| cx[count] += 1))
+///             .child(text(move |cx| Text::data(cx[count].to_string())))
+///     }
+/// }
+///
+/// let mut app = Harness::rx(200., 100., |_| Counter::new(41).into());
+/// app.click("@Add");
+/// assert!(app.exists("42"));
+/// ```
+///
+/// A control cannot keep the mounted value after its scope ends.
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// struct Leaky;
+/// impl ValueView for Leaky {
+///     type Value = i32;
+///     fn render(count: Bound<i32>) -> impl IntoView {
+///         let _: Bound<'static, i32> = count;
+///         div()
+///     }
+/// }
+/// ```
+pub trait ValueView: Sized + 'static {
+    /// The editable value.
+    type Value: Clone + PartialEq + 'static;
+
+    /// Draw the control using the same place for reads and writes.
+    fn render(value: Bound<Self::Value>) -> impl IntoView;
+
+    /// Construct this control without allocating its local state until mount.
+    fn new<'b>(value: impl IntoBinding<'b, Self::Value>)
+        -> impl super::Component<'b> + Changes<'b, Value = Self::Value> + 'b
+    {
+        ValueComponent::<Self>(value.into_binding())
+    }
+}
+
+struct ValueComponent<'b, V: ValueView>(Binding<'b, V::Value>);
+
+controls! {
+    { [V: ValueView] ValueComponent<V> => value(V::Value): 0 }
+}
+
+impl<'b, V: ValueView> super::Component<'b> for ValueComponent<'b, V> {
+    fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> {
+        V::render(cx.place(self.0))
+    }
+}
+
+/// A plain initial value, a writable place such as an input or a lens,
+/// or an explicit [`Binding`]. Plain values are local to each mount.
+/// Use [`Binding::own`] for an application-specific type without a conversion.
 pub trait IntoBinding<'b, T: 'static> {
     /// This, as a binding the component reads and writes.
     fn into_binding(self) -> Binding<'b, T>;
+
+    /// Observe a secondary property, such as `picker.open(open.observed(f))`.
+    fn observed(self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Binding<'b, T> where Self: Sized {
+        self.into_binding().on_change(f)
+    }
+}
+
+// A blanket impl for T would overlap the one for writable places. Cover
+// the kit's value types, including containers of application-defined keys.
+macro_rules! initial_values {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl<'b> IntoBinding<'b, $ty> for $ty {
+            fn into_binding(self) -> Binding<'b, $ty> { Binding::own(self) }
+        }
+    )+};
+    (generic $($ty:ty),+ $(,)?) => {$(
+        impl<'b, T: 'static> IntoBinding<'b, $ty> for $ty {
+            fn into_binding(self) -> Binding<'b, $ty> { Binding::own(self) }
+        }
+    )+};
+}
+
+initial_values!(
+    bool, char, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64,
+    String, &'static str, (f32, f32), crate::style::Hsla, crate::style::Rgba,
+    crate::intl::Date, CalendarView, ChartWindow, DateTimeRange, PeriodSelection, crate::markdown::Selection, DockLayout,
+);
+initial_values!(generic Option<T>, Vec<T>, alloc::collections::BTreeSet<T>, Picked<T>);
+#[cfg(feature = "diff")]
+initial_values!(DiffMode);
+
+impl<'b, const N: usize> IntoBinding<'b, [f32; N]> for [f32; N] {
+    fn into_binding(self) -> Binding<'b, [f32; N]> { Binding::own(self) }
+}
+
+impl<'b> IntoBinding<'b, String> for &str {
+    fn into_binding(self) -> Binding<'b, String> { Binding::own(String::from(self)) }
 }
 
 impl<'b, T: 'static, P: crate::rx::PlaceMut<'b, Value = T> + 'b> IntoBinding<'b, T> for P {
@@ -245,11 +400,29 @@ impl<'b, T: 'static> IntoBinding<'b, T> for Binding<'b, T> {
 impl<'b> Ui<'b> {
     /// `model` as a place the component reads and writes. A split model,
     /// or one with `on_change`, is a cell of this scope kept in step with
-    /// it ([`split_place`](Self::split_place)).
-    pub(crate) fn place<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> Bound<'b, T> {
+    /// it. Resolve the binding once when the component mounts.
+    pub fn place<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> Bound<'b, T> {
         match model {
-            Binding::Own(start) => { let cell = self.input(start); self.alloc(cell) }
             Binding::Place(place) => &**self.alloc(place),
+            model => {
+                let cell = self.bound_input(model);
+                self.alloc(cell)
+            }
+        }
+    }
+
+    // Native scrolling needs an Input. Keep the existing fast path for
+    // direct inputs, and adapt a lens or field through the split machinery.
+    fn bound_input<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> super::Input<'b, T> {
+        match model {
+            Binding::Own(start) => self.input(start),
+            Binding::Place(place) => {
+                if let Some(cell) = place.direct_input() { return cell; }
+                let place: Bound<'b, T> = &**self.alloc(place);
+                let get = self.alloc(move |cx: &Ctx<'b>| cx[place].clone());
+                let set = self.alloc(move |cx: &mut Ui<'b>, v: T| cx[place] = v);
+                self.split_place(get, set)
+            }
             Binding::Split(get, set) => {
                 let get: &'b dyn Fn(&Ctx<'b>) -> T = self.alloc(get);
                 let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
@@ -274,7 +447,7 @@ impl<'b> Ui<'b> {
     /// the getter says. Whether it followed is asked once the write has
     /// settled: a getter that reads what the write changes through a rule
     /// or a list's row follows only then.
-    fn split_place<T: PartialEq + Clone + 'static>(&mut self, get: &'b dyn Fn(&Ctx<'b>) -> T, set: &'b dyn Fn(&mut Ui<'b>, T)) -> Bound<'b, T> {
+    fn split_place<T: PartialEq + Clone + 'static>(&mut self, get: &'b dyn Fn(&Ctx<'b>) -> T, set: &'b dyn Fn(&mut Ui<'b>, T)) -> super::Input<'b, T> {
         let now = get(self);
         let cell = self.input(now);
         self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
@@ -284,7 +457,7 @@ impl<'b> Ui<'b> {
             set(cx, v);
             crate::rx::after_settle(refused);
         });
-        self.alloc(cell)
+        cell
     }
 }
 
@@ -361,6 +534,30 @@ pub(crate) fn next_control(item: crate::view::ElementRef, on: bool) -> Option<cr
     if on { usable.get(at + 1).copied() } else { at.checked_sub(1).map(|i| usable[i]) }
 }
 
+/// A transient state that ends on release or cancellation, even if the
+/// pointer leaves the initiating element. The handler belongs to its owner.
+#[derive(Clone, Copy)]
+struct PressFlag<'b> {
+    active: super::Input<'b, bool>,
+    finish: super::HandlerId<()>,
+}
+
+impl<'b> PressFlag<'b> {
+    fn new(cx: &mut Ui<'b>) -> Self {
+        let active = cx.input(false);
+        let finish = cx.handler(move |cx, _: &()| cx[active] = false);
+        Self { active, finish }
+    }
+
+    fn within<'c>(self) -> PressFlag<'c> where 'b: 'c {
+        PressFlag { active: self.active.within(), finish: self.finish }
+    }
+
+    fn begin(self, cx: &mut Ui<'b>) {
+        if crate::events::after_pointer_press(self.finish) { cx[self.active] = true; }
+    }
+}
+
 /// A mouse press that selected an item as the button went down (React
 /// Aria selects on press down; a finger, as it lifts): the click that
 /// ends that press selects no more.
@@ -409,7 +606,7 @@ pub(crate) fn stop_key(event: &crate::events::KeyEvent) -> Option<(crate::events
 /// `view` with `style` over the elements it puts in its parent (the
 /// caller's style wins over the component's own): where a component's
 /// `Styled` builders land. As [`View`]'s own `Styled`.
-pub(crate) fn restyle<'b>(view: View<'b>, style: StyleRefinement) -> View<'b> {
+pub(crate) fn restyle(view: View<'_>, style: StyleRefinement) -> View<'_> {
     if style.is_empty() { view } else { view.styled_tops(&style) }
 }
 
@@ -435,23 +632,11 @@ impl<'b> Ui<'b> {
     }
 }
 
-pub(super) type ReadSelection<'b, K> = &'b dyn Fn(&Ctx<'b>) -> Picked<K>;
-pub(super) type WriteSelection<'b, K> = &'b dyn Fn(&mut Ui<'b>, &Picked<K>);
-pub(super) type PlaceSelection<'b, K> = Box<dyn FnOnce(&mut Ui<'b>, &'b dyn Fn(&Ctx<'b>) -> Vec<K>) -> (ReadSelection<'b, K>, WriteSelection<'b, K>) + 'b>;
+type Change<'b, T> = Box<dyn Fn(&mut Ui<'b>, &T) + 'b>;
 
-/// Connects a collection's selection to the app's value in the collection's
-/// own scope. `all` supplies the order and selectable keys for that widget.
-fn place_selection<'b, K: 'static, S: SelectionValue<K>>(value: Binding<'b, S>) -> PlaceSelection<'b, K> {
-    Box::new(move |cx, all| {
-        let place = cx.place(value);
-        let read: ReadSelection<'b, K> = cx.alloc(move |cx: &Ctx<'b>| cx[place].picked());
-        let write: WriteSelection<'b, K> = cx.alloc(move |cx: &mut Ui<'b>, picked: &Picked<K>| {
-            let value = S::from_picked(picked, &|| all(cx));
-            if cx[place] != value { cx[place] = value; }
-        });
-        (read, write)
-    })
-}
+mod selection;
+pub use selection::{SelectionBinding, SelectionControl};
+use selection::{ReadSelection, WriteSelection, observe_selection};
 
 mod bars;
 mod button;

@@ -148,6 +148,7 @@ impl DateFieldValue for crate::intl::ZonedDateTime {
 /// Incomplete entries keep their text locally and publish no date until all
 /// three parts describe a valid date.
 pub struct DateField<'b, V: DateFieldValue = Date> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Option<V>>,
     reference: Option<V>,
     name: Option<Text>,
@@ -184,7 +185,7 @@ impl<'b> DateField<'b, crate::intl::ZonedDateTime> {
 
 impl<'b, V: DateFieldValue> DateField<'b, V> {
     fn field(value: Binding<'b, Option<V>>, reference: Option<V>) -> Self {
-        Self { value, reference, name: None, required: false, disabled: None, read_only: None,
+        Self { caps: Default::default(), value, reference, name: None, required: false, disabled: None, read_only: None,
             invalid: None, error: None, id: None, style: StyleRefinement::default() }
     }
 
@@ -210,6 +211,8 @@ impl<'b, V: DateFieldValue> DateField<'b, V> {
     }
 }
 
+capabilities!([V: DateFieldValue] DateField<V>, caps => );
+
 impl<'b, V: DateFieldValue> crate::rx::Component<'b> for DateField<'b, V> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let mut field = self;
@@ -219,7 +222,7 @@ impl<'b, V: DateFieldValue> crate::rx::Component<'b> for DateField<'b, V> {
 }
 
 fn date_field<'b, V: DateFieldValue>(cx: &mut Ui<'b>, field: DateField<'b, V>) -> crate::rx::Element<'b> {
-    let DateField { value, reference, name, required, disabled, read_only, invalid, error, id, style: _ } = field;
+    let DateField { caps, value, reference, name, required, disabled, read_only, invalid, error, id, style: _ } = field;
     let model = cx.place(value);
     let reference = cx.input(reference);
     let value = cx.place(Binding::split(
@@ -259,6 +262,7 @@ fn date_field<'b, V: DateFieldValue>(cx: &mut Ui<'b>, field: DateField<'b, V>) -
     let options = DateSegments { value, name: Some(name.unwrap_or_else(|| KitMessage::PickDate.into())),
         required, disabled, read_only, invalid, error_ref };
     let mut group = date_segments(cx, options).on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on);
+    group = caps.apply(group);
     group.id = id;
     let mut root = crate::rx::column().gap_1();
     if native {
@@ -384,7 +388,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
 }
 
 controls! {
-    { ['b, V: DateFieldValue] DateField<'b, V> => value(Option<V>): value; id: id; disabled: disabled; label: name }
+    { [V: DateFieldValue] DateField<V> => value(Option<V>): value; id: id; disabled: disabled; label: name }
 }
 
 #[cfg(test)]

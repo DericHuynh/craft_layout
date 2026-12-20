@@ -5,6 +5,195 @@ the handles or operations its caller needs, and return an element or view.
 There is no separate object tree or component lifecycle that reruns the
 whole function when a cell changes.
 
+## Local state, shared state and changes
+
+Pass a value to start fresh on each mount. Pass an input, model field or
+writable lens to share changes in both directions. A listener can use
+either form. The [runnable counter](examples/bound_counter.rs) uses the
+same traits as the kit. Run it from `ui` with
+`cargo run --example bound_counter` to see the observed value print `43`.
+
+For a control with one editable value, implement `ValueView`. The trait
+provides `new` and resolves the binding once per mount. Rust infers the
+scope of the returned view from the `Bound` parameter.
+
+```rust
+use craft_ui::{prelude::*, rx::components::Button};
+
+struct Counter;
+
+impl ValueView for Counter {
+    type Value = i32;
+
+    fn render(count: Bound<i32>) -> impl IntoView {
+        row()
+            .child(Button::new(Text::untranslated("Add")).on_press(move |cx| cx[count] += 1))
+            .child(text(move |cx| Text::data(cx[count].to_string())))
+    }
+}
+```
+
+Use the same constructor for all three cases inside a view.
+
+```rust
+let count = cx.input(7);
+column()
+    .child(Counter::new(42))
+    .child(Counter::new(count))
+    .child(Counter::new(42).on_change(|_cx, value| println!("{value}")))
+```
+
+For a control that stores additional fields, accept
+`impl IntoBinding<'b, T>` in the constructor and store `value.into_binding()`.
+Implement `Changes` by returning a mutable reference to that binding from
+`value_slot`. Resolve it once in `Component::view` with
+`let value = cx.place(self.value)`. Use `cx[value]` to read or write it.
+The default `.with_value(source)` preserves listeners even when the source
+is set last. For a custom scalar such as an application enum, pass
+`Binding::own(value)` or implement `IntoBinding` on the enum. The kit
+accepts plain `Option<K>`, `Vec<K>` and key sets with custom keys directly.
+
+```rust
+use craft_ui::{intl::Date, prelude::*, rx::components::DatePicker};
+
+let open = cx.input(false);
+let picker = DatePicker::new(None::<Date>)
+    .open(open.observed(|_, shown| println!("Open {shown}")))
+    .on_change(|_, date| println!("Selected {date:?}"));
+```
+
+A direct parent write to `cx[open]` updates the picker silently. Use
+`.observed(...)` for a secondary property or to see the exact stored
+type. Use `.on_change(...)` for the primary edit. Controls with multiple
+storage formats implement `ReportsChanges`. For example, `NumberInput`
+reports `&Option<f64>` and `ButtonGroup` reports a slice. A standalone
+`Radio::bound(false)` accepts a value while `Radio::new(rule)` keeps its
+existing checked rule. `Carousel` and `ColorPicker` retain their original
+by-value callbacks for the index and color.
+
+A select that closes on choice commits on release by default, keeping the
+popup stable when a change moves its trigger. Use
+`.select_on_press_up(false)` for an immediate mouse-down commit.
+
+`SelectionControl` supplies common selection configuration to `Listbox`,
+`GridList`, `Tree` and `Table`. Each automatically implements
+`ReportsChanges` with `Picked<Key>`. A separate focus binding can move
+without firing the selection listener.
+
+```rust
+fn choose<'b, C: SelectionControl<'b, Key = u32>>(control: C) -> C {
+    control.selection(vec![1u32]).disallow_empty()
+        .on_change(|_, keys| println!("{keys:?}"))
+}
+```
+
+## Writing components without named lifetimes
+
+For owned data, return `impl ViewBuilder` from a function or a method.
+Rust infers the type of `cx` and the scope of the returned view. The
+closure runs once when mounted. Later clicks update the cells read by
+the text rule. This version of the counter consumes `initial` once. For
+a parent that needs to read or reset the live count, use the shared
+binding in the previous example.
+
+```rust
+use craft_ui::{prelude::*, rx::components::Button};
+
+struct Counter {
+    initial: u32,
+}
+
+impl Counter {
+    fn render(self) -> impl ViewBuilder {
+        move |cx| {
+            let count = cx.input(self.initial);
+            column()
+                .child(Button::new(Text::untranslated("Add"))
+                    .on_press(move |cx| cx[count] += 1))
+                .child(text(move |cx| Text::data(cx[count].to_string())))
+                .into()
+        }
+    }
+}
+
+fn main() {
+    let mut app = Harness::component(320., 160., Counter { initial: 1 }.render());
+    app.click("@Add");
+    assert!(app.exists("2"));
+}
+```
+
+The same result works as `.child(counter.render())`. A struct with many
+reactive fields can derive `craft_ui::rx::Model` and call `cx.model(self)`
+inside the closure. The struct holds ordinary data. The generated field
+handles stay local to the mount.
+
+For an input the parent already owns, return `impl ScopedViewBuilder`.
+Rust ties the hidden lifetime on the result to the one on the input.
+The following example also works with a concrete `TextInput` return
+type if the helper can construct the field immediately.
+
+```rust
+use craft_ui::{prelude::*, rx::components::TextInput};
+
+fn address(value: Input<String>, label: Text) -> impl ScopedViewBuilder {
+    move |_| TextInput::new(value).label(label).into()
+}
+```
+
+The distinction matters when hiding and showing a form. State created
+inside the conditional branch starts fresh on each mount. Create an
+address in the checkout and pass its handle to the field if the address
+must survive. Compare [the owned checkout](examples/owned_components.rs)
+with [the structured checkout](examples/structured_components.rs). The
+structured version additionally exposes a read-only validation handle and
+a reset method to other components. Run both from `ui/` with
+`cargo run --example owned_components` and
+`cargo run --example structured_components`.
+
+### How scope inference works
+
+`ScopedViewBuilder<'s>` bounds a closure from `&mut Ui<'s>` to
+`View<'s>`. `ViewBuilder` requires that bound for **every** mounting
+scope. The two blanket implementations give the compiler an expected
+closure signature. Both use the existing function implementation of
+`Component`, with its normal conversion to a view. These bounds add no
+wrapper, reference count, allocation or runtime lookup of their own.
+
+Name the scope when storing handles on a struct, when two independently
+borrowed parameters could supply the result lifetime, or when a generic
+API needs to express a particular scope relationship. A project that
+denies `elided_lifetimes_in_paths` will also require `Input<'_, String>`
+and `impl ScopedViewBuilder<'_>` in the second example. The fully owned
+example works under that lint. Keep using `#[view]` for an ordinary
+function taking `&mut Ui` and returning a view.
+
+### Comparison with GPUI
+
+The [benchmark dependency](compare-gpui/Cargo.toml) uses GPUI pre-release
+0.3.12, a snapshot of Zed at `d2a4fb6`.
+
+* [Render and RenderOnce](https://docs.rs/crate/gpui-pre/0.3.12/source/src/element.rs#164)
+  require `'static` implementors. The first borrows a retained view
+  mutably. The second consumes a component. Owned values can be dropped
+  normally even when their types satisfy `'static`.
+* [App and entity ownership](https://docs.rs/crate/gpui-pre/0.3.12/source/src/_ownership_and_data_flow.rs)
+  puts retained state in the app. A strong
+  [Entity](https://docs.rs/crate/gpui-pre/0.3.12/source/src/app/entity_map.rs#515)
+  keeps the state alive. Reading it borrows the app. A weak handle can
+  fail to upgrade after the last strong reference goes away.
+* [Context](https://docs.rs/crate/gpui-pre/0.3.12/source/src/app/context.rs#20)
+  carries the temporary app borrow. Its
+  [listener](https://docs.rs/crate/gpui-pre/0.3.12/source/src/app/context.rs#241)
+  captures a weak handle and reacquires access when the event fires.
+
+Craft can use the same separation between owned inputs and a temporary
+context while retaining its scoped reactive cells. A `ViewBuilder` is
+closer to a one-shot component than a retained GPUI entity. It cannot
+keep a removed row's cells alive or store them for an unrelated window.
+Those restrictions remain compile-time checks. Use an explicitly scoped
+state object when the parent needs a persistent API to its child's cells.
+
 ## Functions and methods
 
 A single concrete builder needs no attribute:
@@ -152,6 +341,91 @@ from `ui/` to measure grid, form and dashboard construction. The CSV gives warm
 mount time, cumulative time through first paint and requested allocations
 for the complete operation. Each timed iteration has a separate counting
 iteration.
+
+### Sharing behavior across controls
+
+Import `craft_ui::prelude::*` for the traits. Use the smallest bound a
+helper needs. For example, a shortcut can target any focusable control,
+including a field inside a composite.
+
+```rust
+use craft_ui::{prelude::*, rx::components::{Button, TextInput}};
+
+fn target<'b, C: Focusable<'b>>(control: C, focus: FocusHandle<'b>) -> C {
+    control.focus_handle(focus).tab_stop(false)
+}
+
+fn search<'b>(cx: &mut Ui<'b>, caption: Text, name: Text) -> View<'b> {
+    let focus = cx.focus_handle();
+    let query = cx.input(String::new());
+    column()
+        .child(Button::new(caption).on_press(move |cx| {
+            focus.request(cx);
+        }))
+        .child(target(TextInput::new(query).accessibility_label(name), focus))
+        .into()
+}
+```
+
+* `Accessible` provides `accessibility_label` and `accessibility_description`
+  on every kit component. Pass the same localized `Text` as for a visible
+  label. A named layout box becomes a group. Explicit roles and decorative
+  presentation are preserved. On a dialog the metadata belongs to the
+  panel each time it opens.
+* `Focusable` provides `focus_handle`, `autofocus` and `tab_stop` for a
+  control with a keyboard target. Autofocus is opt-in. The default keeps
+  the control's own Tab behavior. Skipping Tab still allows a direct
+  request. A listbox enters through its active option. Use `reveal` to
+  scroll a target into view without moving focus.
+* `Pressable` provides `on_press`, `on_long_press` and `long_press_duration`.
+  A press observes the existing activation, so a checkbox still toggles
+  once. A successful pointer hold consumes the click. The default hold
+  time is 500 ms. Pass a `core::time::Duration` to change it.
+* `Interactive` combines `Accessible`, `Focusable` and `Pressable`.
+  `InteractiveControl` adds `Disable`, `Styled` and `IntoView`. A helper
+  that observes activation can accept a custom control without requiring
+  a disabled rule or style storage. A helper that styles and mounts a
+  button can ask for the stronger bound.
+* `Scrollable` connects `cx.scroll_handle()` to the viewport. `ScrollControl`
+  provides `offset`, `max_offset`, `scroll_to`, `scroll_by`, `scroll_to_top`,
+  `scroll_to_bottom`, `is_at_top` and `is_at_bottom`. Positions are
+  `(x, y)` in logical pixels. Vertical shortcuts preserve the horizontal
+  offset. These reads are snapshots. Keep an offset binding for reactive
+  updates. A table handle targets the scrolling rows beneath the header.
+
+Rust supplies each combined trait through a blanket implementation.
+Implement only the underlying traits on your control. The same applies
+to `ScrollableView`, which combines `Scrollable`, `Accessible` and
+`IntoView`. This helper accepts a table, a scroll area or a raw element.
+
+```rust
+use craft_ui::prelude::*;
+
+fn history<'b>(
+    child: impl ScrollableView<'b>,
+    position: ScrollHandle<'b>,
+    name: Text,
+) -> View<'b> {
+    child.scroll_handle(position).accessibility_label(name).into_view()
+}
+```
+
+Give each mounted target its own handle. Handles are copyable, support
+`.within()` in a shorter child scope, and clear when the target unmounts.
+A request on a detached handle returns false. The structural `rx::Show`,
+`rx::Switch` and `rx::access::Access` choose content. Attach capabilities
+to the control inside the branch.
+
+For a custom control, store `Capabilities<'b>` and implement
+`CapabilityTarget::capabilities_mut` to return it. This supplies
+`Accessible`. Implement `Focusable` or `Pressable` to opt into their
+default methods. Call `caps.apply(element)` on the existing semantic
+element or `caps.apply_when(element, enabled)` to guard activation.
+The element supplies its own role, focusability and disabled state.
+For a separate scroll surface, implement `Scrollable::scroll_handle`
+with `caps.set_scroll_handle(handle)` and pass the viewport through
+`caps.viewport(viewport)` before applying the remaining options.
+See `tests/capabilities.rs` for custom and built-in examples.
 
 ## A parent can use the same state in a shorter scope
 

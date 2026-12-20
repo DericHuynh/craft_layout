@@ -11,6 +11,7 @@ use super::color_name::{ColorNameMessage, color_name};
 
 /// A swatch announced as an image with a perceptual color name.
 pub struct ColorSwatch<'b> {
+    caps: crate::rx::Capabilities<'b>,
     color: Rgba,
     color_name: Option<Text>,
     name: Option<Text>,
@@ -22,7 +23,7 @@ pub struct ColorSwatch<'b> {
 impl<'b> ColorSwatch<'b> {
     /// A sample of `color`.
     pub fn new(color: Rgba) -> Self {
-        Self { color, color_name: None, name: None, labelled_by: None, id: None, style: StyleRefinement::default() }
+        Self { caps: Default::default(), color, color_name: None, name: None, labelled_by: None, id: None, style: StyleRefinement::default() }
     }
 
     /// An app-supplied name for the color (for example, a brand color).
@@ -47,9 +48,11 @@ impl Control for ColorSwatch<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.id }
 }
 
+capabilities!(ColorSwatch, caps => );
+
 impl<'b> crate::rx::Component<'b> for ColorSwatch<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorSwatch { color, color_name: custom, name, labelled_by, id, style } = self;
+        let ColorSwatch { caps, color, color_name: custom, name, labelled_by, id, style } = self;
         let color_name = custom.map_or_else(|| color_name(color), |name| name.words());
         let name = name.map_or_else(|| color_name.clone(), |name| alloc::format!("{color_name}, {}", name.words()));
         let mut swatch = div().size_6().rounded_sm().border_1().border_color(Sides::ALL, crate::theme::colors().border)
@@ -57,13 +60,14 @@ impl<'b> crate::rx::Component<'b> for ColorSwatch<'b> {
         if let Some(target) = labelled_by { swatch = swatch.aria_labelled_by_ref_with_own(target); }
         swatch.take_app_style(&style);
         swatch.id = id;
-        swatch
+        caps.apply(swatch)
     }
 }
 
 /// A named listbox of color samples, with one tab stop. Move between samples
 /// with the arrows and choose one with Enter, Space or a pointer press.
 pub struct ColorSwatchPicker<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Option<Rgba>>,
     colors: Vec<Rgba>,
     name: Option<Text>,
@@ -75,7 +79,7 @@ pub struct ColorSwatchPicker<'b> {
 impl<'b> ColorSwatchPicker<'b> {
     /// The colors offered, bound to the current choice.
     pub fn new(value: impl IntoBinding<'b, Option<Rgba>>, colors: impl IntoIterator<Item = Rgba>) -> Self {
-        Self { value: value.into_binding(), colors: colors.into_iter().collect(), name: None, labelled_by: None,
+        Self { caps: Default::default(), value: value.into_binding(), colors: colors.into_iter().collect(), name: None, labelled_by: None,
             id: None, style: StyleRefinement::default() }
     }
 
@@ -100,9 +104,11 @@ impl<'b> Changes<'b> for ColorSwatchPicker<'b> {
     fn value_slot(&mut self) -> &mut Binding<'b, Self::Value> { &mut self.value }
 }
 
+capabilities!(ColorSwatchPicker, caps => Scrollable);
+
 impl<'b> crate::rx::Component<'b> for ColorSwatchPicker<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorSwatchPicker { value, colors, name, labelled_by, id, style } = self;
+        let ColorSwatchPicker { caps, value, colors, name, labelled_by, id, style } = self;
         let value = cx.place(value);
         let colors: &'b [Rgba] = cx.alloc(colors);
         let selected = Binding::split(
@@ -120,6 +126,6 @@ impl<'b> crate::rx::Component<'b> for ColorSwatchPicker<'b> {
         if let Some(source) = labelled_by { palette = palette.labelled_by_ref(source); }
         *palette.id_slot() = id;
         palette.style_mut().refine(&style);
-        palette
+        caps.forward(palette)
     }
 }

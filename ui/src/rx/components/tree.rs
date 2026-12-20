@@ -7,7 +7,7 @@
 //! selection or a folder opening runs the rules of the rows whose answer
 //! changed.
 
-use super::{Binding, Bound, Ctx, IntoBinding, PlaceSelection, ReadSelection, Ui, View, WriteSelection, div, kit};
+use super::{Binding, Bound, Ctx, IntoBinding, SelectionBinding, SelectionControl, ReadSelection, Ui, View, WriteSelection, div, kit};
 use crate::a11y::{Role, State, Structure};
 use crate::events::{Key, Modifiers};
 use crate::looks::ListPart;
@@ -163,14 +163,14 @@ fn initially_open<K: Ord + Clone>(items: &[TreeItem<K>], out: &mut BTreeSet<K>) 
 /// assistive technology (`aria-level`, `aria-posinset`, `aria-setsize`),
 /// and a folder whether it is open.
 pub struct Tree<'b, K: 'static> {
+    caps: crate::rx::Capabilities<'b>,
     items: TreeItems<'b, K>,
     selected: Binding<'b, Option<K>>,
     expanded: Option<Binding<'b, BTreeSet<K>>>,
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     action: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     row_href: Option<Box<RowHref<'b, K>>>,
-    selection: Option<PlaceSelection<'b, K>>,
-    logic: SelectionLogic<K>,
+    selection: SelectionBinding<'b, K>,
     select_on_focus: Option<bool>,
     escape: Option<Escape>,
     rtl: Option<super::Prop<'b, bool>>,
@@ -239,6 +239,11 @@ enum EmptyState<'b> {
 enum FocusGroup { Tree }
 impl crate::name::Names<crate::name::kind::Group> for FocusGroup {}
 
+impl<'b, K: Ord + Clone + 'static> SelectionControl<'b> for Tree<'b, K> {
+    type Key = K;
+    fn selection_slot(&mut self) -> &mut SelectionBinding<'b, K> { &mut self.selection }
+}
+
 impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A tree of `items` (following cells), selecting into `selected`.
     pub fn new(selected: impl IntoBinding<'b, Option<K>>, items: impl Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b) -> Self {
@@ -251,8 +256,9 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     }
     fn with_items(selected: impl IntoBinding<'b, Option<K>>, items: TreeItems<'b, K>) -> Self {
         Tree {
+            caps: Default::default(),
             items, selected: selected.into_binding(), expanded: None, confirm: None, action: None, row_href: None,
-            selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
+            selection: SelectionBinding::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: None, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
             dnd: None, drag_handles: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, mixed: None, press_up: false, empty: None,
         }
@@ -293,23 +299,21 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// Any number of items selected, kept where the app says (a `Vec<K>`,
     /// `BTreeSet<K>` or [`Picked<K>`]); `new`'s binding is then the
     /// focused item. Presses toggle by default ([`behavior`](Self::behavior)).
-    pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
-        self.logic.mode = S::MODE;
-        self.selection = Some(super::place_selection(value.into_binding()));
-        self
+    pub fn selection<S: SelectionValue<K>>(self, value: impl IntoBinding<'b, S>) -> Self {
+        SelectionControl::selection(self, value)
     }
     /// How many rows can be selected. By default the selection's type
     /// determines the mode. In `Mode::None` the binding tracks focus.
-    pub fn mode(mut self, mode: Mode) -> Self { self.logic.mode = mode; self }
+    pub fn mode(mut self, mode: Mode) -> Self { self.selection.logic.mode = mode; self }
     /// What a press does with [`selection`](Self::selection): toggle (the
     /// default) or replace.
-    pub fn behavior(mut self, behavior: Behavior) -> Self { self.logic.behavior = behavior; self }
+    pub fn behavior(self, behavior: Behavior) -> Self { SelectionControl::behavior(self, behavior) }
     /// What a disabled item may still do: by default nothing (passed
     /// over); [`DisabledBehavior::Selection`] focuses it, never selects it.
-    pub fn disabled_behavior(mut self, behavior: DisabledBehavior) -> Self { self.logic.disabled_behavior = behavior; self }
+    pub fn disabled_behavior(self, behavior: DisabledBehavior) -> Self { SelectionControl::disabled_behavior(self, behavior) }
     /// With [`selection`](Self::selection), the last item can not be
     /// taken out of it.
-    pub fn disallow_empty(mut self) -> Self { self.logic.disallow_empty = true; self }
+    pub fn disallow_empty(self) -> Self { SelectionControl::disallow_empty(self) }
     /// Whether focus moving selects (by default with one selected, or
     /// when presses replace).
     pub fn select_on_focus(mut self, on: bool) -> Self { self.select_on_focus = Some(on); self }
@@ -396,6 +400,8 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     }
 }
 
+capabilities!([K: Ord + Clone + 'static] Tree<K>, caps => Focusable, Scrollable);
+
 impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for Tree<'b, K> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         build(cx, self)
@@ -404,7 +410,7 @@ impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for Tree<'b, K> {
 
 
 controls! {
-    { ['b, K: Ord + Clone + 'static] Tree<'b, K> => id: id; label: name }
+    { [K: Ord + Clone + 'static] Tree<K> => id: id; label: name }
 }
 
 /// What every row reads: the tree's cells and closures.
@@ -445,7 +451,7 @@ struct Rows<'b, K: 'static> {
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, action, row_href, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, drag_handles, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, mixed, press_up, empty } = tree;
+    let Tree { mut caps, items, selected, expanded, confirm, action, row_href, mut selection, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, drag_handles, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, mixed, press_up, empty } = tree;
     let mixed = mixed.map(|rule| &**cx.alloc(rule));
     let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
     let current = current.map(|f| cx.derive(f));
@@ -464,7 +470,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let permanently_disabled = matches!(all_disabled, Some(super::Prop::Const(true)));
     let disabled = all_disabled.is_some();
     let all_disabled = cx.flag(all_disabled);
-    let has_boxes = checkboxes.is_some() && logic.mode != Mode::None && logic.behavior != Behavior::Replace;
+    let has_boxes = checkboxes.is_some() && selection.logic.mode != Mode::None && selection.logic.behavior != Behavior::Replace;
     let boxes_visible = matches!(checkboxes, Some(super::Prop::Rule(_))).then(|| cx.flag(checkboxes));
     // A key brought focus to a row: on to its control (its link, in a
     // navigation tree).
@@ -483,7 +489,9 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             cx.place(Binding::own(start))
         }
     };
-    let focused: Bound<'b, Option<K>> = cx.place(selected);
+    let coupled = selection.coupled();
+    let focused = cx.place(selection.cursor(selected));
+    let SelectionBinding { value: selection, change, mut logic } = selection;
     let confirm: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match confirm { Some(f) => Some(&**cx.alloc(f)), None => None };
     let action: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = action.map(|f| &**cx.alloc(f));
     let row_href = row_href.map(|f| &**cx.alloc(f));
@@ -492,7 +500,6 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
     // One selected item is the one focused: focus moving selects it, a
     // press replaces it, and it is never emptied by a press or Escape.
-    let coupled = selection.is_none() && logic.mode != Mode::None;
     if coupled { logic.behavior = Behavior::Replace; logic.disallow_empty = true; }
     let select_on_focus = select_on_focus.unwrap_or(logic.behavior == Behavior::Replace);
     let escape = escape.unwrap_or(if coupled { Escape::Keep } else { Escape::Clear });
@@ -556,7 +563,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         outline.borrow().keys().into_iter().filter(|k| !off(cx, k)).collect()
     });
     let (read, write): (ReadSelection<'b, K>, WriteSelection<'b, K>) = match selection {
-        Some(place) => place(cx, all),
+        Some(place) => place(cx, change, all),
         None => (
             cx.alloc(move |cx: &Ctx<'b>| if coupled { cx[focused].iter().cloned().collect() } else { Picked::none() }),
             cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| {
@@ -900,14 +907,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             });
             let window = crate::rx::virtual_list::windowed(cx, source, estimate, row);
             handle.set(Some(TreeWindow::WithLoaders(window.handle())));
-            root = root.size_full().child(window.size_full());
+            root = root.size_full().child(caps.viewport(window).size_full());
         }
         (_, _, Some(estimate), None) => {
             let source = crate::rx::virtual_list::Source::Order(Box::new(Shown { tree: outline, shown }));
             let row: crate::rx::RowFn<'b, K> = Box::new(move |row| { let k = row.cx.untracked(row.item).clone(); tree_row(row.cx, k, rows) });
             let window = crate::rx::virtual_list::windowed(cx, source, estimate, row);
             handle.set(Some(TreeWindow::Items(window.handle())));
-            root = root.size_full().child(window.size_full());
+            root = root.size_full().child(caps.viewport(window).size_full());
         }
         (_, _, None, Some(loader)) => {
             let list = crate::rx::for_each(move |cx| {
@@ -944,7 +951,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         }));
     }
     root.id = id;
-    root
+    caps.apply(root)
 }
 
 /// A row of the tree, for its key.

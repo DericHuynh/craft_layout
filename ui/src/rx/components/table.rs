@@ -10,7 +10,7 @@
 //! the rows whose answer flips, and the rows follow their source's order
 //! per changed entry while no column sorts them.
 
-use super::{Binding, Bound, Ctx, Disable, IntoBinding, PlaceSelection, ReadSelection, SelectionValue, Ui, View, WriteSelection, div};
+use super::{Binding, Bound, Ctx, Disable, IntoBinding, SelectionBinding, SelectionControl, ReadSelection, SelectionValue, Ui, View, WriteSelection, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Order, Shown, Splice};
 use crate::a11y::{Role, State, Structure};
@@ -319,6 +319,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
 /// mixed). [`selection`](Self::selection) selects so without the
 /// checkboxes. With no rows, it says so ([`Table::empty`]).
 pub struct Table<'b, K: 'static, V: 'static> {
+    caps: crate::rx::Capabilities<'b>,
     collection: Keyed<'b, K, V>,
     /// The keys shown, in the source's order.
     keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
@@ -334,10 +335,8 @@ pub struct Table<'b, K: 'static, V: 'static> {
     on_activate: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     row_href: Option<Box<RowHref<'b, K>>>,
     on_row_click: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
-    checked: Option<Binding<'b, Vec<K>>>,
-    checked_one: bool,
-    selection: Option<PlaceSelection<'b, K>>,
-    logic: SelectionLogic<K>,
+    checks: bool,
+    selection: SelectionBinding<'b, K>,
     disabled: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     focus_mode: FocusMode,
     escape: Option<Escape>,
@@ -360,8 +359,13 @@ pub struct Table<'b, K: 'static, V: 'static> {
     style: StyleRefinement,
 }
 
-impl<'b, K: 'static, V: 'static> Styled for Table<'b, K, V> {
+impl<K: 'static, V: 'static> Styled for Table<'_, K, V> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b, K: Ord + Clone + 'static, V: 'static> SelectionControl<'b> for Table<'b, K, V> {
+    type Key = K;
+    fn selection_slot(&mut self) -> &mut SelectionBinding<'b, K> { &mut self.selection }
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
@@ -371,8 +375,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn new(rows: impl Shown<'b, K, V> + 'b) -> Self {
         let order = rows.order();
         Table {
+            caps: Default::default(),
             collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), order, bodies: Vec::new(), footer: None, columns: Vec::new(), layout: None, width_change: None, selected: None, sort: None,
-            on_activate: None, row_href: None, on_row_click: None, checked: None, checked_one: false, selection: None, logic: SelectionLogic::new(Mode::Single), disabled: None,
+            on_activate: None, row_href: None, on_row_click: None, checks: false, selection: SelectionBinding::new(Mode::Single), disabled: None,
             focus_mode: FocusMode::Row, escape: None, rtl: None, typeahead: true, search_text: None, row_label: None, tree: None, page: None, mac: None,
             empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, touch_selection: false, style: StyleRefinement::default(),
         }
@@ -429,10 +434,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn row_href(mut self, f: impl Fn(&K) -> Option<crate::url::Url<'static>> + 'b) -> Self { self.row_href = Some(Box::new(f)); self }
     /// Rows can be focused and act without being selected.
     pub fn actions_only(mut self) -> Self {
-        self.checked = None;
-        self.checked_one = false;
-        self.selection = None;
-        self.logic.mode = Mode::None;
+        self.checks = false;
+        self.selection.value = None;
+        self.selection.logic.mode = Mode::None;
         self
     }
     /// Runs `f` with the key of a row clicked (after the click selects or
@@ -442,29 +446,24 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// kept where the app says (in the rows' order): any number selected,
     /// presses toggling.
     pub fn checked(mut self, keys: impl IntoBinding<'b, Vec<K>>) -> Self {
-        self.checked = Some(keys.into_binding());
-        self.checked_one = false;
-        self.logic.mode = Mode::Multiple;
-        self
+        self.checks = true;
+        self.selection::<Vec<K>>(keys)
     }
     /// A leading checkbox selecting at most one row.
     pub fn checked_one(mut self, key: impl IntoBinding<'b, Option<K>>) -> Self {
-        self.checked = None;
-        self.checked_one = true;
+        self.checks = true;
         self.selection::<Option<K>>(key)
     }
     /// The rows selected, kept where the app says (`Vec<K>`,
     /// `BTreeSet<K>`, [`Picked<K>`], or `Option<K>` for one), with no
     /// checkboxes: [`selected`](Self::selected) is then the focused row.
-    pub fn selection<S: SelectionValue<K>>(mut self, value: impl IntoBinding<'b, S>) -> Self {
-        self.logic.mode = S::MODE;
-        self.selection = Some(super::place_selection(value.into_binding()));
-        self
+    pub fn selection<S: SelectionValue<K>>(self, value: impl IntoBinding<'b, S>) -> Self {
+        SelectionControl::selection(self, value)
     }
     /// What a press does when several rows can be selected: toggle (the
     /// default) or replace (Ctrl adds, Shift extends, a double click or
     /// Enter acts).
-    pub fn behavior(mut self, behavior: Behavior) -> Self { self.logic.behavior = behavior; self }
+    pub fn behavior(self, behavior: Behavior) -> Self { SelectionControl::behavior(self, behavior) }
 
     /// With multiple replace selection, holding an actionable row with a
     /// finger selects it and shows checkboxes until the selection is empty.
@@ -473,9 +472,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// keys (or focused still, with [`DisabledBehavior::Selection`]).
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     /// What a disabled row may still do.
-    pub fn disabled_behavior(mut self, behavior: DisabledBehavior) -> Self { self.logic.disabled_behavior = behavior; self }
+    pub fn disabled_behavior(self, behavior: DisabledBehavior) -> Self { SelectionControl::disabled_behavior(self, behavior) }
     /// The last row can not be taken out of the selection.
-    pub fn disallow_empty(mut self) -> Self { self.logic.disallow_empty = true; self }
+    pub fn disallow_empty(self) -> Self { SelectionControl::disallow_empty(self) }
     /// What takes focus: rows, and cells along them ([`FocusMode::Row`],
     /// the default), or cells alone.
     pub fn focus_mode(mut self, mode: FocusMode) -> Self { self.focus_mode = mode; self }
@@ -513,6 +512,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn empty(mut self, text: impl Into<Text>) -> Self { self.empty = Some(text.into()); self }
 }
 
+capabilities!([K: Ord + Clone + 'static, V: 'static] Table<K, V>, caps => Focusable, Scrollable);
+
 impl<'b, K: Ord + Clone + 'static, V: 'static> crate::rx::Component<'b> for Table<'b, K, V> {
     fn view(self, cx: &mut Ui<'b>) -> impl crate::rx::IntoView<'b> {
         build(cx, self)
@@ -521,7 +522,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> crate::rx::Component<'b> for Tabl
 
 
 controls! {
-    { ['b, K: Ord + Clone + 'static, V: 'static] Table<'b, K, V> => id: id; label: name }
+    { [K: Ord + Clone + 'static, V: 'static] Table<K, V> => id: id; label: name }
 }
 
 /// A table body or footer with its own accessible name and style.
@@ -802,7 +803,7 @@ fn active_outline(el: crate::rx::Element<'_>) -> crate::rx::Element<'_> {
 
 /// The table, in its scope.
 fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table<'b, K, V>) -> crate::rx::Element<'b> {
-    let Table { collection, keys, order: source_order, bodies, footer, columns, layout, width_change, selected, sort, on_activate, row_href, on_row_click, checked, checked_one, selection, mut logic, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style } = table;
+    let Table { mut caps, collection, keys, order: source_order, bodies, footer, columns, layout, width_change, selected, sort, on_activate, row_href, on_row_click, checks, mut selection, disabled, focus_mode, escape, rtl, typeahead, search_text, row_label, tree, page, mac, empty, name, id, dnd, loading, load_more, tab_keys, press_up, touch_selection, style } = table;
     let rtl = rtl.unwrap_or_else(super::rtl_here);
     let width_change = width_change.map(|f| &**cx.alloc(f));
     let (columns, original, pins, tree) = if let Some(layout) = layout.as_ref() {
@@ -845,13 +846,13 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         if let Some(action) = on_activate { action(cx, k); }
     };
     let off: &'b dyn Fn(&Ctx<'b>, &K) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &K| false };
-    let cursor_key: Bound<'b, Option<K>> = cx.place(selected.unwrap_or_else(|| Binding::own(None)));
     let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
     let mac = mac.unwrap_or_else(crate::platform::primary_is_command);
-    let checks = checked.is_some() || checked_one;
     // One selected row is the one focused: focus moving selects it, a
     // press replaces it, and it is never emptied by a press or Escape.
-    let coupled = !checks && selection.is_none() && logic.mode != Mode::None;
+    let coupled = selection.coupled();
+    let cursor_key = cx.place(selection.cursor(selected.unwrap_or_else(|| Binding::own(None))));
+    let SelectionBinding { value: selection, change, mut logic } = selection;
     if coupled { logic.behavior = Behavior::Replace; logic.disallow_empty = true; }
     let replaces = logic.behavior == Behavior::Replace;
     let escape = escape.unwrap_or(if coupled { Escape::Keep } else { Escape::Clear });
@@ -990,18 +991,10 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         rows.follow(cx);
         rows.keys_at(cx, 0, rows.len(cx)).into_iter().filter(|k| !off(cx, k) && !is_footer(cx, k)).collect()
     });
-    let (read, write): (ReadSelection<'b, K>, WriteSelection<'b, K>) = match (checked, selection) {
-        (Some(checked), _) => {
-            let place: Bound<'b, Vec<K>> = cx.place(checked);
-            (cx.alloc(move |cx: &Ctx<'b>| cx[place].iter().cloned().collect::<Picked<K>>()),
-             cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| {
-                 let value = { let c: &Ctx<'b> = cx; <Vec<K> as SelectionValue<K>>::from_picked(p, &|| all(c)) };
-                 if cx[place] != value { cx[place] = value; }
-             }))
-        }
-        (None, Some(place)) => place(cx, all),
-        (None, None) if mode == Mode::None => (cx.alloc(|_: &Ctx<'b>| Picked::none()), cx.alloc(|_: &mut Ui<'b>, _: &Picked<K>| {})),
-        (None, None) => (
+    let (read, write): (ReadSelection<'b, K>, WriteSelection<'b, K>) = match selection {
+        Some(place) => place(cx, change, all),
+        None if mode == Mode::None => (cx.alloc(|_: &Ctx<'b>| Picked::none()), cx.alloc(|_: &mut Ui<'b>, _: &Picked<K>| {})),
+        None => (
             cx.alloc(move |cx: &Ctx<'b>| cx[cursor_key].iter().filter(|key| !is_footer(cx, key)).cloned().collect::<Picked<K>>()),
             cx.alloc(move |cx: &mut Ui<'b>, p: &Picked<K>| {
                 let k = match p { Picked::Keys(keys) => keys.iter().next().cloned(), Picked::All => None };
@@ -1318,7 +1311,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 });
             content = content.child(section.child(entries));
         }
-        (div().size_full().role(Role::Presentation).bounds(mounted.viewport).scroll_offset(mounted.offset).child(content).into(), TableViewport::Groups(mounted))
+        (caps.viewport(div().size_full().role(Role::Presentation).bounds(mounted.viewport).scroll_offset(mounted.offset).child(content)).into(), TableViewport::Groups(mounted))
     } else {
         // Only rows near the viewport mount, each keyed and moved by a sort.
         let row_fn: crate::rx::RowFn<'b, K> = Box::new(move |row| {
@@ -1333,7 +1326,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         let window = crate::rx::virtual_list::windowed(cx, source, ROW, row_fn);
         let window = if tree.is_some() { window.role(Role::RowGroup) } else { window };
         let handle = window.handle();
-        (window.size_full().into(), TableViewport::Window(handle))
+        (caps.viewport(window).size_full().into(), TableViewport::Window(handle))
     };
     handle_cell.set(Some(handle));
     // Near the end, the next page: again after each page that lands while
@@ -1552,6 +1545,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         }));
     }
     if let Some(name) = name { root = root.aria_label(name); }
+    root = caps.apply(root);
     if let Some(z) = zone { root = z.wrap(root); }
     if (tree.is_some() || is_grid) && mode == Mode::Multiple { root = root.aria_multiselectable(); }
     root.id = id;

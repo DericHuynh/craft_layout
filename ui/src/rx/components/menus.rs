@@ -25,6 +25,7 @@ enum Submenu<'b> {
 
 /// A menu's entries, after the kit's `PopupMenu`.
 pub struct PopupMenu<'b> {
+    metadata: crate::rx::Metadata,
     entries: Vec<Entry<'b>>,
     min_width: f32,
     selection: Option<Mode>,
@@ -42,7 +43,7 @@ pub struct PopupMenu<'b> {
 impl<'b> PopupMenu<'b> {
     /// An empty menu.
     pub fn new() -> Self {
-        PopupMenu { entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, restore_focus: None, accessibility_label: None, empty: None, loading: None, search: None, focus_search: false, virtualized: None }
+        PopupMenu { metadata: Default::default(), entries: Vec::new(), min_width: 160.0, selection: None, close_on_select: None, contain_focus: false, restore_focus: None, accessibility_label: None, empty: None, loading: None, search: None, focus_search: false, virtualized: None }
     }
     /// How checked items behave as a selection. Single selection closes on
     /// a click or Enter. Multiple selection stays open on click and closes
@@ -273,6 +274,8 @@ impl Default for PopupMenu<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(PopupMenu, metadata);
+
 /// A menu can be shown directly, for example inside a dialog.
 impl<'b> crate::rx::Component<'b> for PopupMenu<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
@@ -293,7 +296,7 @@ impl<'b> crate::rx::Component<'b> for PopupMenu<'b> {
 pub struct DropdownMenu<'b> {
     trigger: Option<View<'b>>,
     menu: PopupMenu<'b>,
-    open: Option<super::Binding<'b, bool>>,
+    open: super::Binding<'b, bool>,
     disabled: Option<super::Prop<'b, bool>>,
     presentation: DropdownPresentation,
     id: Option<crate::name::NameId>,
@@ -304,7 +307,7 @@ pub struct DropdownMenu<'b> {
 enum DropdownPresentation { Popup, Isolated, Tray }
 
 /// Styles the box around its trigger (the menu opens under it).
-impl<'b> Styled for DropdownMenu<'b> {
+impl Styled for DropdownMenu<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -317,10 +320,10 @@ impl<'b> DropdownMenu<'b> {
     pub fn isolate_accessibility(mut self) -> Self { self.presentation = DropdownPresentation::Isolated; self }
 
     /// A dropdown with no trigger and an empty menu.
-    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, disabled: None, presentation: DropdownPresentation::Popup, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: super::Binding::own(false), disabled: None, presentation: DropdownPresentation::Popup, id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says: the app reads
     /// it, and writes it to open or close the menu.
-    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    pub fn open(self, open: impl super::IntoBinding<'b, bool>) -> Self { super::Changes::with_value(self, open) }
     /// The view that opens the menu when clicked, such as a button.
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
     /// Builds the menu's entries.
@@ -331,6 +334,8 @@ impl Default for DropdownMenu<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(DropdownMenu, menu.metadata);
+
 impl<'b> crate::rx::Component<'b> for DropdownMenu<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let mut d = self;
@@ -339,7 +344,7 @@ impl<'b> crate::rx::Component<'b> for DropdownMenu<'b> {
         let build = move |cx: &mut crate::rx::Ui<'b>| {
             let DropdownMenu { trigger, menu, open, presentation, id, .. } = d;
             let disabled = cx.disabled_flag(None);
-            let open = cx.bound_or(open, false);
+            let open = cx.place(open);
             let dismissed_by = cx.input(None::<u64>);
             let opened_by = cx.input(None::<u64>);
             let anchor = cx.node_ref();
@@ -401,8 +406,8 @@ impl<'b> crate::rx::Component<'b> for DropdownMenu<'b> {
 /// lives as long as it does (`'c`), so a submenu's panel is built the same
 /// way, one level down.
 #[crate::view]
-fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
-    cx: &mut crate::rx::Sub<'c, 'p>,
+fn menu_panel<'c, 'b: 'c, 'o: 'c>(
+    cx: &mut crate::rx::Sub<'c, '_>,
     menu: &'b PopupMenu<'b>,
     this: Option<crate::rx::Scope<'b>>,
     anchor: MenuAnchor<'c>,
@@ -570,6 +575,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
         .p_1().min_h_0().flex_shrink_1().overflow_y_scroll()
         .aria_busy(move |cx| menu.is_loading(crate::rx::outer(cx)));
     if let Some(label) = &menu.accessibility_label { panel = panel.aria_label(label.clone()); }
+    panel = menu.metadata.apply(panel);
     if focus_panel_on_pointer {
         panel = panel.focusable().tab_stop(|_| false).auto_focus();
     }
@@ -1065,7 +1071,7 @@ struct Parent<'b> {
 /// An area whose menu opens where it is right-clicked, or from the
 /// keyboard's context-menu key at its corner, after the kit's
 /// `ContextMenu`.
-pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct ContextMenu<'b> { children: Vec<View<'b>>, menu: PopupMenu<'b>, open: super::Binding<'b, bool>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for ContextMenu<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -1073,10 +1079,10 @@ impl Styled for ContextMenu<'_> {
 
 impl<'b> ContextMenu<'b> {
     /// An empty area with an empty menu.
-    pub fn new() -> Self { ContextMenu { children: Vec::new(), menu: PopupMenu::new(), open: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { ContextMenu { children: Vec::new(), menu: PopupMenu::new(), open: super::Binding::own(false), id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says (written `true`
     /// from outside, it opens at the area's corner).
-    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    pub fn open(self, open: impl super::IntoBinding<'b, bool>) -> Self { super::Changes::with_value(self, open) }
     /// Adds a child to the area.
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
     /// Builds the menu's entries.
@@ -1087,10 +1093,12 @@ impl Default for ContextMenu<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(ContextMenu, menu.metadata);
+
 impl<'b> crate::rx::Component<'b> for ContextMenu<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let ContextMenu { children, menu, open, id, style } = self;
-        let open = cx.bound_or(open, false);
+        let open = cx.place(open);
         let point = cx.input((0.0f32, 0.0f32));
         let dismissed_by = cx.input(None::<u64>);
         let area = cx.node_ref();
@@ -1154,18 +1162,19 @@ impl<'b> crate::rx::Component<'b> for ContextMenu<'b> {
 /// desktop menu bars do: a click opens a menu; while one is open, the
 /// pointer moving onto another title opens that one; in an open menu,
 /// Left and Right open the next menu; Down or Enter on a title opens it.
-pub struct MenuBar<'b> { menus: Vec<(crate::rx::Text, PopupMenu<'b>)>, open: Option<super::Binding<'b, Option<usize>>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct MenuBar<'b> {
+    caps: crate::rx::Capabilities<'b>, menus: Vec<(crate::rx::Text, PopupMenu<'b>)>, open: super::Binding<'b, Option<usize>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
-impl<'b> Styled for MenuBar<'b> {
+impl Styled for MenuBar<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> MenuBar<'b> {
     /// An empty menu bar.
-    pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { MenuBar { caps: Default::default(), menus: Vec::new(), open: super::Binding::own(None), id: None, style: StyleRefinement::default() } }
     /// Which menu is open (by its place in the bar), kept where the app
     /// says.
-    pub fn open(mut self, open: impl super::IntoBinding<'b, Option<usize>>) -> Self { self.open = Some(open.into_binding()); self }
+    pub fn open(self, open: impl super::IntoBinding<'b, Option<usize>>) -> Self { super::Changes::with_value(self, open) }
     /// A menu titled `title`.
     pub fn menu(mut self, title: impl Into<crate::rx::Text>, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menus.push((title.into(), build(PopupMenu::new()))); self }
 }
@@ -1174,13 +1183,15 @@ impl Default for MenuBar<'_> {
     fn default() -> Self { Self::new() }
 }
 
+capabilities!(MenuBar, caps => );
+
 impl<'b> crate::rx::Component<'b> for MenuBar<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let MenuBar { menus, open, id, style } = self;
+        let MenuBar { caps, menus, open, id, style } = self;
         let root = {
             let count = menus.len();
             let menus: &'b Vec<(crate::rx::Text, PopupMenu<'b>)> = cx.alloc(menus);
-            let open = cx.bound_or(open, None);
+            let open = cx.place(open);
             let this = cx.this();
             let look = kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: crate::components::ButtonVariant::Ghost, outline: false, size: crate::components::Size::Small, compact: false, icon_only: false });
             let mut root = crate::rx::row().role(Role::MenuBar).gap_1();
@@ -1221,6 +1232,7 @@ impl<'b> crate::rx::Component<'b> for MenuBar<'b> {
                     }));
                 root = root.child(trigger);
             }
+            root = caps.apply(root);
             root.id = id;
             root
         };
@@ -1229,7 +1241,7 @@ impl<'b> crate::rx::Component<'b> for MenuBar<'b> {
 }
 
 controls! {
-    { ['b] DropdownMenu<'b> => id: id; disabled: disabled }
-    { ['b] ContextMenu<'b> => id: id }
-    { ['b] MenuBar<'b> => id: id }
+    { DropdownMenu => value(bool): open; id: id; disabled: disabled }
+    { ContextMenu => value(bool): open; id: id }
+    { MenuBar => value(Option<usize>): open; id: id }
 }

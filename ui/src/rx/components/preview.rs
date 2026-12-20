@@ -6,7 +6,7 @@ use crate::alloc_prelude::*;
 use crate::components::IconName;
 use crate::events::Key;
 use crate::image::ImageId;
-use crate::rx::{self, Ctx, Input, Text, div};
+use crate::rx::{self, Ctx, Text, div};
 use crate::strings::KitMessage;
 use crate::style::{StyleRefinement, px};
 
@@ -26,13 +26,14 @@ pub enum PreviewImage {
 /// focus. The arrows and Home/End navigate, +/− change the zoom and 0 resets it.
 /// Shift with an arrow pans a magnified image.
 pub struct ImagePreview<'b> {
+    metadata: crate::rx::Metadata,
     open: Binding<'b, bool>,
     title: Text,
     zoom_in: Text,
     zoom_out: Text,
     failure: Text,
     images: Vec<(Text, super::Rule<'b, PreviewImage>)>,
-    index: Option<Input<'b, usize>>,
+    index: Binding<'b, usize>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -47,21 +48,22 @@ impl<'b> ImagePreview<'b> {
         failure: impl Into<Text>,
     ) -> Self {
         Self {
+            metadata: Default::default(),
             open: open.into_binding(),
             title: title.into(),
             zoom_in: zoom_in.into(),
             zoom_out: zoom_out.into(),
             failure: failure.into(),
             images: Vec::new(),
-            index: None,
+            index: Binding::own(0),
             id: None,
             style: StyleRefinement::default(),
         }
     }
 
     /// Share the current index with the app, for opening from a thumbnail.
-    pub fn index(mut self, index: Input<'b, usize>) -> Self {
-        self.index = Some(index);
+    pub fn index(mut self, index: impl IntoBinding<'b, usize>) -> Self {
+        self.index = index.into_binding();
         self
     }
 
@@ -88,11 +90,13 @@ impl Styled for ImagePreview<'_> {
     }
 }
 
-controls! { { ['b] ImagePreview<'b> => id: id } }
+controls! { { ImagePreview => value(bool): open; id: id } }
+
+accessible!(ImagePreview, metadata);
 
 impl<'b> crate::rx::Component<'b> for ImagePreview<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ImagePreview {
+        let ImagePreview { metadata,
             open,
             title,
             zoom_in,
@@ -105,7 +109,7 @@ impl<'b> crate::rx::Component<'b> for ImagePreview<'b> {
         } = self;
         let images = &**cx.alloc(images);
         let last = images.len().saturating_sub(1);
-        let index = index.unwrap_or_else(|| cx.input(0));
+        let index = cx.place(index);
         let failure = &*cx.alloc(failure);
         // Put Close beside the other controls. A corner button after
         // the caption in tab order jumps back above Next on phones.
@@ -116,6 +120,7 @@ impl<'b> crate::rx::Component<'b> for ImagePreview<'b> {
             .centered()
             .style(style);
         dialog.id = id;
+        dialog.metadata = metadata;
         dialog.content_element(move |cx| {
             let zoom = cx.input(100u32);
             let offset = cx.input((0f32, 0f32));

@@ -11,6 +11,7 @@ const BANDS: usize = 32;
 /// A color slider with two axes. Left and Right adjust the horizontal
 /// channel, while Up, Down, Page Up and Page Down adjust the vertical one.
 pub struct ColorArea<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Hsla>,
     x: ColorChannel,
     y: ColorChannel,
@@ -25,6 +26,7 @@ impl<'b> ColorArea<'b> {
     pub fn new(value: impl IntoBinding<'b, Hsla>, x: ColorChannel, y: ColorChannel) -> Self {
         assert!(x != y, "a color area requires distinct channels");
         Self {
+            caps: Default::default(),
             value: value.into_binding(), x, y, label: None, disabled: None,
             id: None, style: StyleRefinement::default(),
         }
@@ -57,9 +59,11 @@ fn pointer(event: &PointerEvent) -> Option<(f32, f32)> {
     Some((event.local.0 / event.bounds.width, 1.0 - event.local.1 / event.bounds.height))
 }
 
+capabilities!(ColorArea, caps => );
+
 impl<'b> crate::rx::Component<'b> for ColorArea<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorArea { value, x, y, label, disabled, id, style } = self;
+        let ColorArea { caps, value, x, y, label, disabled, id, style } = self;
         let value = cx.place(value);
         let disabled = cx.disabled_flag(disabled);
         let thumb = cx.node_ref();
@@ -157,6 +161,6 @@ impl<'b> crate::rx::Component<'b> for ColorArea<'b> {
         }
         plane = plane.child(horizontal).child(vertical);
         plane.take_app_style(&style);
-        plane
+        caps.apply(plane)
     }
 }

@@ -13,6 +13,7 @@ use super::*;
 /// caret; put fields at the end. A row of [`Toggle`]s is a toggle group;
 /// [`ToolbarGroup`] names a run of related controls.
 pub struct Toolbar<'b> {
+    caps: crate::rx::Capabilities<'b>,
     children: Vec<View<'b>>,
     vertical: bool,
     single_tab_stop: bool,
@@ -29,7 +30,7 @@ impl Styled for Toolbar<'_> {
 
 impl<'b> Toolbar<'b> {
     /// An empty horizontal toolbar.
-    pub fn new() -> Self { Toolbar { children: Vec::new(), vertical: false, single_tab_stop: false, focus_wrap: true, disabled: None, label: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Toolbar { caps: Default::default(), children: Vec::new(), vertical: false, single_tab_stop: false, focus_wrap: true, disabled: None, label: None, id: None, style: StyleRefinement::default() } }
     /// Adds a control at the end.
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
     /// Controls run down, and Up and Down move between them.
@@ -42,19 +43,22 @@ impl<'b> Toolbar<'b> {
     pub fn no_wrap(mut self) -> Self { self.focus_wrap = false; self }
 }
 
-impl<'b> Default for Toolbar<'b> {
+impl Default for Toolbar<'_> {
     fn default() -> Self { Toolbar::new() }
 }
 
+capabilities!(Toolbar, caps => );
+
 impl<'b> crate::rx::Component<'b> for Toolbar<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Toolbar { children, vertical, single_tab_stop, focus_wrap, disabled, label, id, style } = self;
+        let Toolbar { caps, children, vertical, single_tab_stop, focus_wrap, disabled, label, id, style } = self;
         let disabled = cx.disabled_flag(disabled);
         let mut bar = roving_with_wrap(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled, focus_wrap);
         bar.semantics_part().declared.toolbar_tab_stop = single_tab_stop;
         if let Some(label) = label { bar = bar.aria_label(label.clone()); }
         bar = bar.children(children);
         bar.take_app_style(&style);
+        bar = caps.apply(bar);
         bar.id = id;
         bar
     }
@@ -98,7 +102,8 @@ pub(crate) fn roving_with_wrap<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: b
 /// A named run of related controls inside a [`Toolbar`] ("History": Undo,
 /// Redo), read out as one group; the toolbar's arrows move through it like
 /// any of its controls.
-pub struct ToolbarGroup<'b> { label: crate::rx::Text, children: Vec<View<'b>>, style: StyleRefinement }
+pub struct ToolbarGroup<'b> {
+    caps: crate::rx::Capabilities<'b>, label: crate::rx::Text, children: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for ToolbarGroup<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -106,10 +111,12 @@ impl Styled for ToolbarGroup<'_> {
 
 impl<'b> ToolbarGroup<'b> {
     /// An empty group read out as `label`.
-    pub fn new(label: impl Into<crate::rx::Text>) -> Self { ToolbarGroup { label: label.into(), children: Vec::new(), style: StyleRefinement::default() } }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self { ToolbarGroup { caps: Default::default(), label: label.into(), children: Vec::new(), style: StyleRefinement::default() } }
     /// Adds a control at the end.
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
 }
+
+capabilities!(ToolbarGroup, caps => );
 
 impl<'b> crate::rx::Component<'b> for ToolbarGroup<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
@@ -117,7 +124,7 @@ impl<'b> crate::rx::Component<'b> for ToolbarGroup<'b> {
     fn into_component_view(self) -> View<'b> {
         let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(self.label).children(self.children);
         group.style.refine(&self.style);
-        group.into()
+        self.caps.apply(group).into()
     }
 }
 
@@ -126,7 +133,8 @@ impl<'b> crate::rx::Component<'b> for ToolbarGroup<'b> {
 /// [`right`](Self::right), and the rest ([`child`](Self::child)) between
 /// them: centered with both ends, at the end with only `left`, else at the
 /// start, so a bar of children alone reads like a plain row.
-pub struct StatusBar<'b> { left: Vec<View<'b>>, right: Vec<View<'b>>, children: Vec<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct StatusBar<'b> {
+    metadata: crate::rx::Metadata, left: Vec<View<'b>>, right: Vec<View<'b>>, children: Vec<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for StatusBar<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -134,7 +142,7 @@ impl Styled for StatusBar<'_> {
 
 impl<'b> StatusBar<'b> {
     /// An empty status bar.
-    pub fn new() -> Self { StatusBar { left: Vec::new(), right: Vec::new(), children: Vec::new(), id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { StatusBar { metadata: Default::default(), left: Vec::new(), right: Vec::new(), children: Vec::new(), id: None, style: StyleRefinement::default() } }
     /// Adds an item pinned at the start.
     pub fn left(mut self, item: impl IntoView<'b>) -> Self { self.left.push(item.into_view()); self }
     /// Adds an item pinned at the end.
@@ -143,15 +151,17 @@ impl<'b> StatusBar<'b> {
     pub fn child(mut self, item: impl IntoView<'b>) -> Self { self.children.push(item.into_view()); self }
 }
 
-impl<'b> Default for StatusBar<'b> {
+impl Default for StatusBar<'_> {
     fn default() -> Self { StatusBar::new() }
 }
+
+accessible!(StatusBar, metadata);
 
 impl<'b> crate::rx::Component<'b> for StatusBar<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
     fn into_component_view(self) -> View<'b> {
-        let StatusBar { left, right, children, id, style } = self;
+        let StatusBar { metadata, left, right, children, id, style } = self;
         let region = |items: Vec<View<'b>>| crate::rx::row().items_center().gap_2().min_w_0().overflow_hidden().children(items);
         let (has_left, has_right) = (!left.is_empty(), !right.is_empty());
         let center = region(children);
@@ -162,11 +172,11 @@ impl<'b> crate::rx::Component<'b> for StatusBar<'b> {
         if has_right { bar = bar.child(region(right)); }
         bar.take_app_style(&style);
         bar.id = id;
-        bar.into()
+        metadata.apply(bar).into()
     }
 }
 
 controls! {
-    { ['b] Toolbar<'b> => id: id; disabled: disabled; label: label }
-    { ['b] StatusBar<'b> => id: id }
+    { Toolbar => id: id; disabled: disabled; label: label }
+    { StatusBar => id: id }
 }

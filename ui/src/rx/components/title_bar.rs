@@ -24,18 +24,19 @@ const DOUBLE: f64 = 500.0;
 /// The window does what it is asked through the host
 /// (`platform::window`); close asks the app's close hooks first.
 pub struct TitleBar<'b> {
+    metadata: crate::rx::Metadata,
     children: Vec<View<'b>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<'b> Styled for TitleBar<'b> {
+impl Styled for TitleBar<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> TitleBar<'b> {
     /// An empty title bar.
-    pub fn new() -> Self { TitleBar { children: Vec::new(), id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { TitleBar { metadata: Default::default(), children: Vec::new(), id: None, style: StyleRefinement::default() } }
     /// Something in it: a title, tabs, a search field.
     pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
 }
@@ -44,9 +45,11 @@ impl Default for TitleBar<'_> {
     fn default() -> Self { TitleBar::new() }
 }
 
+accessible!(TitleBar, metadata);
+
 impl<'b> crate::rx::Component<'b> for TitleBar<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let TitleBar { children, id, style } = self;
+        let TitleBar { metadata, children, id, style } = self;
         let root = {
             let colors = crate::theme::colors();
             let controls = crate::platform::window_controls();
@@ -86,7 +89,7 @@ impl<'b> crate::rx::Component<'b> for TitleBar<'b> {
                     .child(control(WindowOp::Close, IconName::Close, crate::strings::KitMessage::CloseWindow));
             }
             root.id = id;
-            root
+            metadata.apply(root)
         };
         super::restyle(root.into(), style)
     }
@@ -109,5 +112,5 @@ fn control<'c>(op: WindowOp, icon: IconName, name: crate::strings::KitMessage) -
 
 
 controls! {
-    { ['b] TitleBar<'b> => id: id }
+    { TitleBar => id: id }
 }

@@ -12,6 +12,7 @@ use crate::rx::Input;
 /// and with focus Left and Right (or Down and Up) step it, Home and End go
 /// to 0 and the maximum. Assistive technology hears a slider, "3 of 5".
 pub struct Rating<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: super::Binding<'b, usize>,
     hovered: Option<super::Binding<'b, usize>>,
     max: usize,
@@ -29,7 +30,7 @@ impl Styled for Rating<'_> {
 impl<'b> Rating<'b> {
     /// A rating of 5 stars showing `value`, the number of stars chosen.
     pub fn new(value: impl super::IntoBinding<'b, usize>) -> Self {
-        Rating { value: value.into_binding(), hovered: None, max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
+        Rating { caps: Default::default(), value: value.into_binding(), hovered: None, max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
     }
     /// The star the pointer is over (1-based; 0 when none), the preview it
     /// shows, kept where the app says: to show what a click would give
@@ -41,9 +42,11 @@ impl<'b> Rating<'b> {
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
 }
 
+capabilities!(Rating, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for Rating<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Rating { value, hovered, max, disabled, color, label, id, style } = self;
+        let Rating { caps, value, hovered, max, disabled, color, label, id, style } = self;
         let value = cx.place(value);
         let get = move |cx: &Ctx<'b>| cx[value].clone();
         let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
@@ -95,6 +98,7 @@ impl<'b> crate::rx::Component<'b> for Rating<'b> {
                 .child(icon(false)));
         }
         root.take_app_style(&style);
+        root = caps.apply(root);
         root.id = id;
         root
     }
@@ -119,6 +123,7 @@ impl Step {
 /// [`vertical`](Self::vertical). With [`panels`](Self::panels), it is a
 /// wizard with tabs and a panel for the current step.
 pub struct Stepper<'b> {
+    caps: crate::rx::Capabilities<'b>,
     steps: Vec<Step>,
     value: super::Binding<'b, usize>,
     vertical: bool,
@@ -142,7 +147,7 @@ impl Styled for Stepper<'_> {
 impl<'b> Stepper<'b> {
     /// A stepper on the step at `current` (from 0).
     pub fn new(current: impl super::IntoBinding<'b, usize>) -> Self {
-        Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, completed: None, limit_navigation: None, navigation_buttons: false, panels: None, step_labels: Vec::new(), label: None, disabled: None, id: None, style: StyleRefinement::default() }
+        Stepper { caps: Default::default(), steps: Vec::new(), value: current.into_binding(), vertical: false, completed: None, limit_navigation: None, navigation_buttons: false, panels: None, step_labels: Vec::new(), label: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a step at the end.
     pub fn step(mut self, step: Step) -> Self { self.steps.push(step); self }
@@ -178,9 +183,11 @@ impl<'b> Stepper<'b> {
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
+capabilities!(Stepper, caps => );
+
 impl<'b> crate::rx::Component<'b> for Stepper<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Stepper { steps, value, vertical, completed, limit_navigation, navigation_buttons, panels, step_labels, label, disabled, id, style } = self;
+        let Stepper { caps, steps, value, vertical, completed, limit_navigation, navigation_buttons, panels, step_labels, label, disabled, id, style } = self;
         use crate::looks::{StepPhase, StepperOptions, StepperPart};
         use crate::strings::KitMessage;
         let value = cx.place(value);
@@ -233,7 +240,7 @@ impl<'b> crate::rx::Component<'b> for Stepper<'b> {
         // level with the markers' middles.
         let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
         let row = row.role(if wizard { Role::TabList } else { Role::Toolbar }).aria_label(label.unwrap_or_else(|| KitMessage::Steps.into()));
-        let mut bar = super::bars::roving_with_wrap(cx, row, vertical, disabled, !wizard && !limit_navigation);
+        let mut bar = super::bars::roving_with_wrap(cx, caps.apply(row), vertical, disabled, !wizard && !limit_navigation);
         for (at, step) in steps.into_iter().enumerate() {
             let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at == now { StepPhase::Current } else if cx[completed].contains(&at) { StepPhase::Done } else { StepPhase::Next } };
             let off = step.disabled;
@@ -333,6 +340,7 @@ impl<'b> crate::rx::Component<'b> for Stepper<'b> {
 /// preceding steps are complete. An absent/out-of-range selection leaves
 /// every step incomplete. No step takes keyboard focus.
 pub struct ProgressList<'b> {
+    caps: crate::rx::Capabilities<'b>,
     current: Rule<'b, Option<usize>>,
     steps: Vec<Step>,
     contents: alloc::collections::BTreeMap<usize, ProgressListItemContent<'b>>,
@@ -341,7 +349,7 @@ pub struct ProgressList<'b> {
 }
 impl<'b> ProgressList<'b> {
     /// Track the current step; `None` or an out-of-range index marks no progress.
-    pub fn new(current: impl Fn(&Ctx<'b>) -> Option<usize> + 'b) -> Self { Self { current: Box::new(current), steps: Vec::new(), contents: Default::default(), label: None, style: StyleRefinement::default() } }
+    pub fn new(current: impl Fn(&Ctx<'b>) -> Option<usize> + 'b) -> Self { Self { caps: Default::default(), current: Box::new(current), steps: Vec::new(), contents: Default::default(), label: None, style: StyleRefinement::default() } }
     /// Append the displayed steps in workflow order.
     pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
     /// Replace a step's marker with app content, numbered from zero.
@@ -353,9 +361,11 @@ impl<'b> ProgressList<'b> {
     pub fn label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.label = Some(label.into()); self }
 }
 impl Styled for ProgressList<'_> { fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style } }
+capabilities!(ProgressList, caps => );
+
 impl<'b> crate::rx::Component<'b> for ProgressList<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ProgressList { current, steps, mut contents, label, style } = self;
+        let ProgressList { caps, current, steps, mut contents, label, style } = self;
         use crate::looks::{StepPhase, StepperOptions, StepperPart};
         use crate::strings::KitMessage;
         let current = cx.derive(current);
@@ -390,13 +400,14 @@ impl<'b> crate::rx::Component<'b> for ProgressList<'b> {
                 .child(marker).child(words));
         }
         root.take_app_style(&style);
-        root
+        caps.apply(root)
     }
 }
 
 /// A non-focusable marker read as one image. A [`ProgressList`] reads
 /// its step's status before this marker's name.
 pub struct ProgressListItemContent<'b> {
+    metadata: crate::rx::Metadata,
     text: crate::rx::Text,
     label: Option<crate::rx::Text>,
     sources: [Option<Input<'b, Option<crate::view::ElementRef>>>; 2],
@@ -406,7 +417,7 @@ pub struct ProgressListItemContent<'b> {
 impl<'b> ProgressListItemContent<'b> {
     /// The marker text. It supplies the name unless another name is given.
     pub fn new(text: impl Into<crate::rx::Text>) -> Self {
-        Self { text: text.into(), label: None, sources: [None, None], style: StyleRefinement::default() }
+        Self { metadata: Default::default(), text: text.into(), label: None, sources: [None, None], style: StyleRefinement::default() }
     }
     /// Use a separate accessible label before any referenced names.
     pub fn label(mut self, label: impl Into<crate::rx::Text>) -> Self { self.label = Some(label.into()); self }
@@ -422,7 +433,7 @@ impl<'b> ProgressListItemContent<'b> {
     }
 
     fn marker(self, state: Option<Rule<'b, crate::strings::KitMessage>>) -> Element<'b> {
-        let Self { text, label, sources, style } = self;
+        let Self { metadata, text, label, sources, style } = self;
         let in_list = state.is_some();
         let include_own = in_list || label.is_some();
         let mut marker = div().role(Role::Image).child(div().role(Role::Presentation).child(text.element()))
@@ -439,13 +450,15 @@ impl<'b> ProgressListItemContent<'b> {
         };
         marker.semantics_part().declared.label_source_keeps_own = include_own;
         marker.take_app_style(&style);
-        marker
+        metadata.apply(marker)
     }
 }
 
 impl Styled for ProgressListItemContent<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
+
+accessible!(ProgressListItemContent, metadata);
 
 impl<'b> crate::rx::Component<'b> for ProgressListItemContent<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
@@ -460,6 +473,7 @@ impl<'b> crate::rx::Component<'b> for ProgressListItemContent<'b> {
 /// is not a digit is dropped (full-width digits read as digits). Filling
 /// the last box runs [`on_complete`](Self::on_complete).
 pub struct OtpInput<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: super::Binding<'b, String>,
     length: usize,
     masked: bool,
@@ -475,7 +489,7 @@ impl Styled for OtpInput<'_> {
 
 impl<'b> OtpInput<'b> {
     /// A 6-digit code input bound to `value`.
-    pub fn new(value: impl super::IntoBinding<'b, String>) -> Self { OtpInput { value: value.into_binding(), length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(value: impl super::IntoBinding<'b, String>) -> Self { OtpInput { caps: Default::default(), value: value.into_binding(), length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
     /// How many digits (6 unless set).
     pub fn length(mut self, length: usize) -> Self { self.length = length.max(1); self }
     /// Shows a dot for each digit.
@@ -489,9 +503,11 @@ pub(crate) fn otp_digits(text: &str, length: usize) -> String {
     text.chars().filter_map(super::forms::digit).take(length).collect()
 }
 
+capabilities!(OtpInput, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for OtpInput<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let OtpInput { value, length, masked, complete, label: name, id, style } = self;
+        let OtpInput { caps, value, length, masked, complete, label: name, id, style } = self;
         use crate::looks::OtpPart;
         let look = |part| kit::<crate::looks::Otp>(&part);
         let value = cx.place(value);
@@ -531,7 +547,7 @@ impl<'b> crate::rx::Component<'b> for OtpInput<'b> {
         // The field itself, invisible over the boxes: it takes the keys,
         // the input method and the clipboard, and is what assistive
         // technology reads.
-        let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(input).place(crate::rx::At::overlay(|at| at.inset_0())));
+        let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(caps.forward(input)).place(crate::rx::At::overlay(|at| at.inset_0())));
         root.take_app_style(&style);
         root.id = id;
         root
@@ -539,8 +555,8 @@ impl<'b> crate::rx::Component<'b> for OtpInput<'b> {
 }
 
 controls! {
-    { [] Step => description: description }
-    { ['b] Rating<'b> => value(usize): value; id: id; disabled: disabled; label: label }
-    { ['b] Stepper<'b> => value(usize): value; id: id; disabled: disabled }
-    { ['b] OtpInput<'b> => value(String): value; id: id; label: label }
+    { owned Step => description: description }
+    { Rating => value(usize): value; id: id; disabled: disabled; label: label }
+    { Stepper => value(usize): value; id: id; disabled: disabled }
+    { OtpInput => value(String): value; id: id; label: label }
 }

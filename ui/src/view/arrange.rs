@@ -155,7 +155,7 @@ item_type!(
     OverlayItem, Insets, Margins
 );
 
-impl<'a> OverlayItem<'a> {
+impl OverlayItem<'_> {
     /// Out of its parent's flow, at its insets.
     #[inline(always)]
     pub(crate) fn out_of_flow() -> Self {

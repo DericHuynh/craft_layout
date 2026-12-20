@@ -215,7 +215,7 @@ pub struct DragAndDrop<'b, K: 'static> {
     pub(crate) on_drag_end: Handler<'b, DragEnd<K>>,
 }
 
-impl<'b, K: 'static> Default for DragAndDrop<'b, K> {
+impl<K: 'static> Default for DragAndDrop<'_, K> {
     fn default() -> Self { Self::new() }
 }
 

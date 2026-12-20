@@ -40,7 +40,7 @@ fn built_text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> TextF
 
 /// Leave fixed data directly on the node. Only messages and explicit
 /// rules need a binding for their accessible text.
-pub(super) fn semantic_text<'b>(fixed: Option<super::Text>, rule: Option<TextFn<'b>>) -> (Option<String>, Option<TextFn<'b>>) {
+pub(super) fn semantic_text(fixed: Option<super::Text>, rule: Option<TextFn<'_>>) -> (Option<String>, Option<TextFn<'_>>) {
     match (fixed, rule) {
         (_, Some(rule)) => (None, Some(rule)),
         (Some(text), None) if text.translates() => (None, Some(fixed_text(text))),
@@ -131,6 +131,54 @@ where F: FnOnce(&mut Ui<'b>) -> V, V: IntoView<'b> {
     fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b> { self(cx) }
 }
 
+/// A one-shot view factory that can capture state from a particular scope.
+/// Rust can infer the result scope from a single input. The mutable borrow
+/// of the mounting context ends as soon as the factory returns.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// fn title(value: Input<String>) -> impl ScopedViewBuilder {
+///     move |_| text_of(move |cx| &cx[value]).into()
+/// }
+/// let app = Harness::rx(240., 100., |cx| {
+///     let value = cx.input(String::from("Notes"));
+///     column().child(title(value)).into()
+/// });
+/// assert!(app.exists("Notes"));
+/// ```
+pub trait ScopedViewBuilder<'b>: FnOnce(&mut Ui<'b>) -> View<'b> + 'b {}
+
+impl<'b, F> ScopedViewBuilder<'b> for F where F: FnOnce(&mut Ui<'b>) -> View<'b> + 'b {}
+
+/// A one-shot view factory that can mount in any scope. Capture owned
+/// data and create reactive handles inside the closure. The existing
+/// [`Component`] implementation for functions handles mounting.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// fn counter(initial: u32) -> impl ViewBuilder {
+///     move |cx| {
+///         let count = cx.input(initial);
+///         text(move |cx| Text::data(cx[count].to_string())).into()
+///     }
+/// }
+/// let app = Harness::component(240., 100., counter(42));
+/// assert!(app.exists("42"));
+/// ```
+///
+/// A handle borrowed from an existing scope cannot be used in every
+/// possible scope. Use [`ScopedViewBuilder`] for that case.
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// fn escape(value: Input<String>) -> impl ViewBuilder {
+///     move |_| text_of(move |cx| &cx[value]).into()
+/// }
+/// ```
+pub trait ViewBuilder: for<'b> ScopedViewBuilder<'b> {}
+
+impl<F> ViewBuilder for F where F: for<'b> ScopedViewBuilder<'b> {}
+
 impl<'b, C: Component<'b> + 'b> From<C> for View<'b> {
     fn from(component: C) -> Self {
         component.into_component_view()
@@ -141,7 +189,7 @@ impl<'b, T: Into<View<'b>>> IntoView<'b> for T {
     fn into_view(self) -> View<'b> { self.into() }
 }
 
-impl<'b> From<()> for View<'b> {
+impl From<()> for View<'_> {
     fn from(_: ()) -> Self { Self::empty() }
 }
 impl<'b, V: IntoView<'b>> From<Option<V>> for View<'b> {
@@ -469,7 +517,7 @@ pub(super) fn layer_rank(condition: &crate::condition::Condition) -> usize {
 /// Registers one of an element's handlers when it mounts: an engine
 /// handler of the mounting scope, and a closure over its id in the table the
 /// graph owns.
-pub(super) type Bind<'b> = Box<dyn FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b>;
+pub(super) type Bind<'b> = Box<dyn FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>, Option<crate::view::ElementRef>) + 'b>;
 
 /// Runs a handler in its scope, in a transaction on the root (an event,
 /// from the graph). Nothing if the scope has gone.
@@ -716,7 +764,7 @@ impl<'b> Element<'b> {
     /// Responds to the host's clipboard events while this element has focus.
     pub fn clipboard(mut self, clipboard: Clipboard<'b>) -> Self {
         use crate::events::ClipboardRequest;
-        self.handlers.push(Box::new(move |handlers, cx| {
+        self.handlers.push(Box::new(move |handlers, cx, _| {
             let id = cx.handler(move |cx, request: &ClipboardRequest| match request {
                 ClipboardRequest::Read { cut, out } => {
                     if *cut && clipboard.cut.is_none() { return; }
@@ -777,7 +825,7 @@ impl<'b> Element<'b> {
         self.bind(move |h, cx| { let id = cx.handler(move |cx, slot: &crate::events::DragSlot| slot.set(f(cx))); h.drag.push(Box::new(move |slot| call(id, slot))) })
     }
     pub(super) fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
-        self.handlers.push(Box::new(bind));
+        self.handlers.push(Box::new(move |handlers, cx, _| bind(handlers, cx)));
         self
     }
     /// Paint this element with `paint`, given its size; it repaints when a
@@ -888,7 +936,19 @@ impl<'b> Element<'b> {
     /// (a list's anchoring rule reads it).
     pub fn bounds_in_content<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some(Box::new((cell.within(), true))); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
-    pub fn node_ref<'a: 'b>(mut self, slot: Input<'a, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot.within()); self }
+    /// Multiple observers share the same mounted element.
+    pub fn node_ref<'a: 'b>(mut self, slot: Input<'a, Option<crate::view::ElementRef>>) -> Self {
+        let slot = slot.within();
+        if self.node_ref.is_none() {
+            self.node_ref = Some(slot);
+            return self;
+        }
+        self.handlers.push(Box::new(move |_, cx, target| {
+            // A node_ref excludes this element from shared row templates.
+            super::mount::mount_ref(cx, slot, target.expect("a mounted control"));
+        }));
+        self
+    }
     /// Flash what updates in its subtree, as a devtools "highlight updates"
     /// mode does: each element under it that repaints, or that layout moves
     /// or resizes, is recorded where it shows (`debug::take_updates`), and
@@ -1305,6 +1365,6 @@ impl<'b> From<Element<'b>> for View<'b> {
 }
 
 /// Words as a child: `.child(Text::data(name))`; a `#[messages]` value works directly as `.child(M::Save)`.
-impl<'b> From<super::Text> for View<'b> {
+impl From<super::Text> for View<'_> {
     fn from(text: super::Text) -> Self { text.element().into() }
 }

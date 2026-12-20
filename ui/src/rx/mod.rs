@@ -36,55 +36,78 @@
 /// [`Changes`](components::Changes)) for components, by where each keeps
 /// its id (and its disabled rule, label, description, value).
 macro_rules! controls {
-    (@key [$($g:tt)*] $ty:ty, id, $($f:tt).+) => {
+    (@key ([$($g:tt)*] $ty:ty), id, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Control for $ty {
             #[inline]
             fn id_slot(&mut self) -> &mut Option<$crate::name::NameId> { &mut self.$($f).+ }
         }
     };
-    (@key [$($g:tt)*] $ty:ty, disabled, $($f:tt).+) => {
+    (@key ([$($g:tt)*] $ty:ty), disabled, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Disable<'b> for $ty {
             #[inline]
             fn disabled_slot(&mut self) -> &mut Option<$crate::rx::components::Prop<'b, bool>> { &mut self.$($f).+ }
         }
     };
-    (@key [$($g:tt)*] $ty:ty, label, $($f:tt).+) => {
+    (@key ([$($g:tt)*] $ty:ty), label, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Labeled for $ty {
             #[inline]
             fn label_slot(&mut self) -> &mut Option<$crate::rx::Text> { &mut self.$($f).+ }
         }
     };
-    (@key [$($g:tt)*] $ty:ty, size, $($f:tt).+) => {
+    (@key ([$($g:tt)*] $ty:ty), size, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Sizes for $ty {
             #[inline]
             fn size_slot(&mut self) -> &mut Option<$crate::components::Size> { &mut self.$($f).+ }
         }
     };
-    (@key [$($g:tt)*] $ty:ty, description, $($f:tt).+) => {
+    (@key ([$($g:tt)*] $ty:ty), description, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Described for $ty {
             #[inline]
             fn description_slot(&mut self) -> &mut Option<$crate::rx::Text> { &mut self.$($f).+ }
         }
     };
-    // The value it changes, and its type.
-    (@one $gen:tt $ty:ty => value($vt:ty): $($f:tt).+ $(; $($rest:tt)*)?) => {
-        controls!(@value $gen $ty, $vt, $($f).+);
-        $(controls!(@one $gen $ty => $($rest)*);)?
+    // Only callbacks, bindings and disabled rules need to name the scope.
+    // Keep both impl headers together while walking the component's slots.
+    (@one $scoped:tt $plain:tt => reports($event:ty): $($f:tt).+ $(; $($rest:tt)*)?) => {
+        controls!(@reports $scoped, $event, $($f).+);
+        $(controls!(@one $scoped $plain => $($rest)*);)?
     };
-    (@value [$($g:tt)*] $ty:ty, $vt:ty, $($f:tt).+) => {
+    (@reports ([$($g:tt)*] $ty:ty), $event:ty, $($f:tt).+) => {
+        impl<$($g)*> $crate::rx::components::ReportsChanges<'b> for $ty {
+            type Change = $event;
+            fn change_slot(&mut self) -> &mut Option<alloc::boxed::Box<dyn Fn(&mut $crate::rx::Ui<'b>, &$event) + 'b>> {
+                &mut self.$($f).+
+            }
+        }
+    };
+    (@one $scoped:tt $plain:tt => value($vt:ty): $($f:tt).+ $(; $($rest:tt)*)?) => {
+        controls!(@value $scoped, $vt, $($f).+);
+        $(controls!(@one $scoped $plain => $($rest)*);)?
+    };
+    (@value ([$($g:tt)*] $ty:ty), $vt:ty, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Changes<'b> for $ty {
             type Value = $vt;
             #[inline]
             fn value_slot(&mut self) -> &mut $crate::rx::components::Binding<'b, $vt> { &mut self.$($f).+ }
         }
     };
-    // One slot, then the rest: the generics travel as one bracketed token.
-    (@one $gen:tt $ty:ty => $key:ident: $($f:tt).+ $(; $($rest:tt)*)?) => {
-        controls!(@key $gen $ty, $key, $($f).+);
-        $(controls!(@one $gen $ty => $($rest)*);)?
+    (@one $scoped:tt $plain:tt => disabled: $($f:tt).+ $(; $($rest:tt)*)?) => {
+        controls!(@key $scoped, disabled, $($f).+);
+        $(controls!(@one $scoped $plain => $($rest)*);)?
     };
-    ($({ $gen:tt $ty:ty => $($slots:tt)* })*) => {
-        $(controls!(@one $gen $ty => $($slots)*);)*
+    (@one $scoped:tt $plain:tt => $key:ident: $($f:tt).+ $(; $($rest:tt)*)?) => {
+        controls!(@key $plain, $key, $($f).+);
+        $(controls!(@one $scoped $plain => $($rest)*);)?
+    };
+    (@component owned $ty:ident => $($slots:tt)*) => {
+        controls!(@one () ([] $ty) => $($slots)*);
+    };
+    (@component $([$($g:tt)*])? $ty:ident $(<$($arg:ident),+>)? => $($slots:tt)*) => {
+        controls!(@one (['b $(, $($g)*)?] $ty<'b $($(, $arg)+)?>)
+                       ([$($($g)*)?] $ty<'_ $($(, $arg)+)?>) => $($slots)*);
+    };
+    ($({ $($component:tt)* })*) => {
+        $(controls!(@component $($component)*);)*
     };
 }
 
@@ -92,6 +115,54 @@ mod root;
 pub mod access;
 pub use access::access;
 pub(crate) mod env;
+mod capabilities;
+pub use capabilities::*;
+
+macro_rules! capabilities {
+    ($([$($gen:tt)*])? $ty:ident $(<$($arg:ident),+>)?, $($field:tt).+ => $($cap:ident),*) => {
+        capabilities!(@target ['b $(, $($gen)*)?] $ty<'b $($(, $arg)+)?>, $($field).+ => $($cap),*);
+    };
+    (@target [$($gen:tt)*] $ty:ty, $($field:tt).+ => $($cap:ident),*) => {
+        impl<$($gen)*> crate::rx::CapabilityTarget<'b> for $ty {
+            fn capabilities_mut(&mut self) -> &mut crate::rx::Capabilities<'b> { &mut self.$($field).+ }
+        }
+        capabilities!(@each [$($gen)*] $ty, $($cap),*);
+    };
+    (@each $gen:tt $ty:ty, $($cap:ident),*) => { $(capabilities!(@impl $gen $ty, $cap);)* };
+    (@impl [$($gen:tt)*] $ty:ty, Scrollable) => {
+        impl<$($gen)*> crate::rx::Scrollable<'b> for $ty {
+            fn scroll_handle(mut self, handle: crate::rx::ScrollHandle<'b>) -> Self {
+                crate::rx::CapabilityTarget::capabilities_mut(&mut self).set_scroll_handle(handle);
+                self
+            }
+        }
+    };
+    (@impl [$($gen:tt)*] $ty:ty, $cap:ident) => {
+        impl<$($gen)*> crate::rx::$cap<'b> for $ty {}
+    };
+}
+// Lifetime-independent metadata can be applied again each time an
+// overlay opens, without retaining a handle from the previous mount.
+macro_rules! accessible {
+    (owned $ty:ident, $($field:tt).+) => {
+        accessible!(@impl [] $ty, '_, $($field).+);
+    };
+    ($([$($gen:tt)*])? $ty:ident $(<$($arg:ident),+>)?, $($field:tt).+) => {
+        accessible!(@impl ['b $(, $($gen)*)?] $ty<'b $($(, $arg)+)?>, 'b, $($field).+);
+    };
+    (@impl [$($gen:tt)*] $ty:ty, $scope:lifetime, $($field:tt).+) => {
+        impl<$($gen)*> crate::rx::Accessible<$scope> for $ty {
+            fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self {
+                self.$($field).+.edit().label = Some(text.into());
+                self
+            }
+            fn accessibility_description(mut self, text: impl Into<crate::rx::Text>) -> Self {
+                self.$($field).+.edit().description = Some(text.into());
+                self
+            }
+        }
+    };
+}
 mod element;
 pub(crate) mod words;
 mod on;
@@ -131,7 +202,7 @@ pub use craft_macros::view;
 pub trait __ViewField<'scope> {
     type Value: ?Sized;
 }
-impl<'scope, T: ?Sized> __ViewField<'scope> for T {
+impl<T: ?Sized> __ViewField<'_> for T {
     type Value = T;
 }
 pub use lists::*;
@@ -264,12 +335,12 @@ impl<'b> core::ops::DerefMut for Ui<'b> {
     fn deref_mut(&mut self) -> &mut Ctx<'b> { &mut self.0 }
 }
 
-impl<'b, 'p> core::ops::Deref for Sub<'b, 'p> {
+impl<'b> core::ops::Deref for Sub<'b, '_> {
     type Target = Ui<'b>;
     fn deref(&self) -> &Ui<'b> { ui_ref(self.0.flat_ref()) }
 }
 
-impl<'b, 'p> core::ops::DerefMut for Sub<'b, 'p> {
+impl<'b> core::ops::DerefMut for Sub<'b, '_> {
     fn deref_mut(&mut self) -> &mut Ui<'b> { ui(self.0.flat()) }
 }
 
@@ -318,7 +389,7 @@ pub fn callback<'o, F: for<'x> Fn(&mut Sub<'x, 'o>)>(f: F) -> F { f }
 pub fn callback_with<'o, A, F: for<'x> Fn(&mut Sub<'x, 'o>, A)>(f: F) -> F { f }
 
 /// A child scope's build (`Cx::scope`, `scope_in`) as its `Ui`.
-fn sub<'a, 'c, 'b>(cx: &'a mut Cx<Local, Fresh<'static, 'c, 'b>>) -> &'a mut Ui<'c> { ui(cx.flat()) }
+fn sub<'a, 'c>(cx: &'a mut Cx<Local, Fresh<'static, 'c, '_>>) -> &'a mut Ui<'c> { ui(cx.flat()) }
 
 impl<'b> Ui<'b> {
     /// `f` as a read of this scope's: gives a closure that reads cells

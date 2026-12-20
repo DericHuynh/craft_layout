@@ -11,7 +11,8 @@ use crate::rx::{Input};
 /// A header with slots: `start` (a back button), a centered `title` (the
 /// header's heading) and `end` (actions). The title stays centered in the
 /// header whatever the slots hold, as GTK's `HeaderBar` keeps it.
-pub struct Header<'b> { start: Option<View<'b>>, title: Option<crate::rx::Text>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Header<'b> {
+    metadata: crate::rx::Metadata, start: Option<View<'b>>, title: Option<crate::rx::Text>, end: Option<View<'b>>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Header<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -19,7 +20,7 @@ impl Styled for Header<'_> {
 
 impl<'b> Header<'b> {
     /// An empty header.
-    pub fn new() -> Self { Header { start: None, title: None, end: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Header { metadata: Default::default(), start: None, title: None, end: None, id: None, style: StyleRefinement::default() } }
     /// Before the title: navigation (a back button, a menu).
     pub fn start(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.start = Some(view.into_view()); self }
     /// The title, centered: the header's heading.
@@ -32,11 +33,13 @@ impl Default for Header<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(Header, metadata);
+
 impl<'b> crate::rx::Component<'b> for Header<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
     fn into_component_view(self) -> View<'b> {
-        let Header { start, title, end, id, style } = self;
+        let Header { metadata, start, title, end, id, style } = self;
         // The sides share what the title leaves equally (basis 0), so the
         // title sits at the header's center.
         use crate::style::px;
@@ -52,7 +55,7 @@ impl<'b> crate::rx::Component<'b> for Header<'b> {
         root = root.child(end_box.flex_1());
         root.take_app_style(&style);
         root.id = id;
-        root.into()
+        metadata.apply(root).into()
     }
 }
 
@@ -87,6 +90,7 @@ pub enum Activation {
 /// [`Activation::Manual`], waits for Enter or Space. The chosen tab is the
 /// bar's one Tab stop.
 pub struct TabBar<'b, V: 'static> {
+    caps: crate::rx::Capabilities<'b>,
     tabs: Vec<TabSpec<'b, V>>,
     panels: Vec<(V, Option<crate::rx::Text>, View<'b>)>,
     value: super::Binding<'b, V>,
@@ -112,7 +116,7 @@ impl<V: 'static> Styled for TabBar<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     /// A tab bar bound to the cell holding the selected tab's value.
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
-        TabBar { tabs: Vec::new(), panels: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, orientation: crate::a11y::Orientation::Horizontal, activation: Activation::Automatic, focus_wrap: true, disabled: None, size: None, id: None, style: StyleRefinement::default() }
+        TabBar { caps: Default::default(), tabs: Vec::new(), panels: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, orientation: crate::a11y::Orientation::Horizontal, activation: Activation::Automatic, focus_wrap: true, disabled: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a tab with `value` and a text label.
     pub fn tab(self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.add_tab(value, TabContent::Text(label.into()), false) }
@@ -175,6 +179,8 @@ impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     pub fn no_wrap(mut self) -> Self { self.focus_wrap = false; self }
 }
 
+capabilities!([V: Clone + PartialEq + 'static] TabBar<V>, caps => );
+
 impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for TabBar<'b, V> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         tab_bar(cx, self)
@@ -186,7 +192,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     use crate::a11y::Orientation;
     use crate::looks::{TabPart, TabsOptions};
     use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
-    let TabBar { tabs, panels, value, variant, prefix, suffix, wrap, orientation, activation, focus_wrap, disabled, size, id, style } = bar;
+    let TabBar { caps, tabs, panels, value, variant, prefix, suffix, wrap, orientation, activation, focus_wrap, disabled, size, id, style } = bar;
     let size = crate::env::control_size(cx, size);
     let disabled = cx.disabled_flag(disabled);
     // At a size the bar is that tall: a segmented list's tabs sit inside
@@ -274,7 +280,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     }
     let mut root = if vertical { crate::rx::column() } else { crate::rx::row().items_center() }.look(&look(TabPart::Bar));
     if let Some(prefix) = prefix { root = root.child(prefix); }
-    root = root.child(list);
+    root = root.child(caps.apply(list));
     if let Some(suffix) = suffix { root = root.child(suffix); }
     if !panel_views.is_empty() {
         let mut tabs = if vertical { crate::rx::row().items_start() } else { crate::rx::column() };
@@ -295,6 +301,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
 /// chevron that turns, in a heading (React Aria's `Disclosure`). Its open
 /// content is a group named by the trigger's words.
 pub struct Collapsible<'b> {
+    metadata: crate::rx::Metadata,
     open: super::Binding<'b, bool>,
     trigger: Option<View<'b>>,
     label: Option<crate::rx::Text>,
@@ -316,7 +323,7 @@ impl Styled for Collapsible<'_> {
 
 impl<'b> Collapsible<'b> {
     /// A collapsible bound to the cell that says whether it is open.
-    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, label: None, indicator: true, content: None, disabled: None, panel_label: None, beside: None, style: StyleRefinement::default() } }
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { metadata: Default::default(), open: open.into_binding(), trigger: None, label: None, indicator: true, content: None, disabled: None, panel_label: None, beside: None, style: StyleRefinement::default() } }
     /// Its trigger does nothing while `f` holds (read as disabled); the
     /// app may still open it.
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
@@ -340,9 +347,11 @@ impl<'b> Collapsible<'b> {
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }
 
+accessible!(Collapsible, metadata);
+
 impl<'b> crate::rx::Component<'b> for Collapsible<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Collapsible { open, trigger, label, indicator, content, disabled, panel_label, beside, style } = self;
+        let Collapsible { metadata, open, trigger, label, indicator, content, disabled, panel_label, beside, style } = self;
         let open = cx.place(open);
         let content = cx.alloc(content);
         let off = cx.disabled_flag(disabled);
@@ -381,7 +390,7 @@ impl<'b> crate::rx::Component<'b> for Collapsible<'b> {
             }, None => inner }
         }));
         root.take_app_style(&style);
-        root
+        metadata.apply(root)
     }
 }
 
@@ -410,7 +419,8 @@ fn disclosure_panel<'b>(expanded: impl Fn(&Ctx<'b>) -> bool + 'b, content: &'b O
 
 /// Where the user is, as steps they can go back to, after the kit's
 /// `Breadcrumb`. The last step is the current page.
-pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, separator: BreadcrumbSeparator, style: StyleRefinement }
+pub struct Breadcrumb<'b> {
+    caps: crate::rx::Capabilities<'b>, steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, separator: BreadcrumbSeparator, style: StyleRefinement }
 
 /// What stands between a breadcrumb's steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -435,7 +445,7 @@ impl Styled for Breadcrumb<'_> {
 
 impl<'b> Breadcrumb<'b> {
     /// An empty breadcrumb.
-    pub fn new() -> Self { Breadcrumb { steps: Vec::new(), label: None, separator: BreadcrumbSeparator::Chevron, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Breadcrumb { caps: Default::default(), steps: Vec::new(), label: None, separator: BreadcrumbSeparator::Chevron, style: StyleRefinement::default() } }
     /// What stands between its steps (a chevron by default).
     pub fn separator(mut self, separator: BreadcrumbSeparator) -> Self { self.separator = separator; self }
     /// A step that goes back when clicked.
@@ -453,6 +463,8 @@ impl<'b> Breadcrumb<'b> {
 impl Default for Breadcrumb<'_> {
     fn default() -> Self { Self::new() }
 }
+
+capabilities!(Breadcrumb, caps => );
 
 impl<'b> crate::rx::Component<'b> for Breadcrumb<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
@@ -497,7 +509,7 @@ impl<'b> crate::rx::Component<'b> for Breadcrumb<'b> {
             }
         }
         root.style.refine(&self.style);
-        root.child(list).into()
+        self.caps.apply(root.child(list)).into()
     }
 }
 
@@ -506,6 +518,7 @@ impl<'b> crate::rx::Component<'b> for Breadcrumb<'b> {
 /// one at a time unless `multiple`. Each open body is built in its own
 /// scope.
 pub struct Accordion<'b, V: 'static> {
+    metadata: crate::rx::Metadata,
     value: super::Binding<'b, Vec<V>>,
     sections: Vec<(V, crate::rx::Text, bool, Option<Part<'b>>)>,
     multiple: bool,
@@ -522,7 +535,7 @@ impl<V: 'static> Styled for Accordion<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
     /// An accordion bound to the cell holding the open sections' values.
     pub fn new(open: impl super::IntoBinding<'b, Vec<V>>) -> Self {
-        Accordion { value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, disabled: None, style: StyleRefinement::default() }
+        Accordion { metadata: Default::default(), value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, disabled: None, style: StyleRefinement::default() }
     }
     /// Every section's header disabled while `f` holds (React Aria's
     /// disabled `DisclosureGroup`): open sections stay open.
@@ -537,10 +550,12 @@ impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
 }
 
+accessible!([V: Clone + PartialEq + 'static] Accordion<V>, metadata);
+
 impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for Accordion<'b, V> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         use crate::looks::{AccordionOptions, AccordionPart};
-        let Accordion { value, sections, multiple, bordered, disabled: all_off, style } = self;
+        let Accordion { metadata, value, sections, multiple, bordered, disabled: all_off, style } = self;
         let all_off = cx.disabled_flag(all_off);
         let value = cx.place(value);
         let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -577,7 +592,7 @@ impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for Accordion<
             root = root.child(section);
         }
         root.take_app_style(&style);
-        root
+        metadata.apply(root)
     }
 }
 
@@ -585,6 +600,7 @@ impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for Accordion<
 /// current page (from 1), after the kit's `Pagination`. Long runs of pages
 /// fold into an ellipsis that jumps to the nearest hidden page.
 pub struct Pagination<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: super::Binding<'b, usize>,
     total_pages: usize,
     visible_pages: usize,
@@ -601,13 +617,15 @@ impl Styled for Pagination<'_> {
 impl<'b> Pagination<'b> {
     /// Pagination bound to the cell holding the current page (from 1), over `total_pages`.
     pub fn new(page: impl super::IntoBinding<'b, usize>, total_pages: usize) -> Self {
-        Pagination { value: page.into_binding(), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
+        Pagination { caps: Default::default(), value: page.into_binding(), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
     }
     /// How many page buttons show before the rest fold into ellipses (default 5).
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
     pub fn compact(mut self) -> Self { self.compact = true; self }
 }
+
+capabilities!(Pagination, caps => );
 
 impl<'b> crate::rx::Component<'b> for Pagination<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
@@ -626,7 +644,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) {
         // chosen from the keyboard is gone after its jump.
         let focus_to: Input<'b, Option<usize>> = cx.input(None);
         use crate::strings::KitMessage;
-        let Pagination { value, total_pages, visible_pages, label: name, compact, id, style } = p;
+        let Pagination { caps, value, total_pages, visible_pages, label: name, compact, id, style } = p;
         let value = cx.place(value);
         let get = move |cx: &Ctx<'b>| cx[value].clone();
         let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
@@ -679,23 +697,27 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) {
         if !compact { root = root.child(crate::rx::row().items_center().gap_1().child(pages)); }
         root = root.child(nav(false));
         root.take_app_style(&style);
+        root = caps.apply(root);
         root.id = id;
         root
     }
 }
 
 controls! {
-    { ['b] Breadcrumb<'b> => label: label }
-    { ['b] Header<'b> => id: id }
-    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id; size: size; disabled: disabled }
-    { ['b] Pagination<'b> => value(usize): value; id: id; label: label }
+    { Collapsible => value(bool): open }
+    { [V: Clone + PartialEq + 'static] Accordion<V> => value(Vec<V>): value }
+    { Breadcrumb => label: label }
+    { Header => id: id }
+    { [V: Clone + PartialEq + 'static] TabBar<V> => value(V): value; id: id; size: size; disabled: disabled }
+    { Pagination => value(usize): value; id: id; label: label }
 }
 
 /// A box whose height follows its width at a fixed ratio, after GPUI-Kit's
 /// `AspectRatio`: as wide as its parent unless styled otherwise. Its child
 /// covers it, clipped at its edges, or with [`contain`](Self::contain)
 /// sits whole in its middle.
-pub struct AspectRatio<'b> { ratio: f32, child: Option<View<'b>>, contain: bool, style: StyleRefinement }
+pub struct AspectRatio<'b> {
+    metadata: crate::rx::Metadata, ratio: f32, child: Option<View<'b>>, contain: bool, style: StyleRefinement }
 
 impl Styled for AspectRatio<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -703,7 +725,7 @@ impl Styled for AspectRatio<'_> {
 
 impl<'b> AspectRatio<'b> {
     /// A box `ratio` times as wide as it is tall (`16.0 / 9.0`).
-    pub fn new(ratio: f32) -> Self { AspectRatio { ratio, child: None, contain: false, style: StyleRefinement::default() } }
+    pub fn new(ratio: f32) -> Self { AspectRatio { metadata: Default::default(), ratio, child: None, contain: false, style: StyleRefinement::default() } }
     /// As wide as it is tall.
     pub fn square() -> Self { Self::new(1.0) }
     /// 16 by 9, as video is.
@@ -721,6 +743,8 @@ impl<'b> AspectRatio<'b> {
     pub fn contain(mut self) -> Self { self.contain = true; self }
 }
 
+accessible!(AspectRatio, metadata);
+
 impl<'b> crate::rx::Component<'b> for AspectRatio<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
@@ -730,6 +754,6 @@ impl<'b> crate::rx::Component<'b> for AspectRatio<'b> {
             root = root.child(if self.contain { child.max_w_full().max_h_full() } else { child.size_full() });
         }
         root.take_app_style(&self.style);
-        root.into()
+        self.metadata.apply(root).into()
     }
 }

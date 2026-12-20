@@ -61,6 +61,7 @@ struct ItemAction<'b, T> {
 /// Combobox::new(fruit).items(["Apple", "Banana", "Cherry"]).placeholder("Pick a fruit")
 /// ```
 pub struct Combobox<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, V>,
     sections: Rule<'b, Vec<ListSection<T>>>,
     label: Box<dyn Fn(&Ctx<'b>, &T) -> crate::rx::Text + 'b>,
@@ -101,6 +102,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V>
     /// A combobox over `value` whose items `label` names.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
         Combobox {
+            caps: Default::default(),
             value: value.into_binding(),
             sections: Box::new(|_: &Ctx<'b>| Vec::new()),
             label: Box::new(move |cx, item| label(cx, item).into()),
@@ -205,6 +207,8 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Combobox<'b, T, V>
     }
 }
 
+capabilities!([T: Clone + PartialEq + 'static, V: Choice<Item = T>] Combobox<T, V>, caps => Focusable);
+
 impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> crate::rx::Component<'b> for Combobox<'b, T, V> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         combobox(cx, self)
@@ -219,7 +223,7 @@ fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contai
 fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, c: Combobox<'b, T, V>) {
     use crate::events::Key;
     use crate::looks::SelectPart;
-    let Combobox { value, sections, label: name, filter, disabled_items, placeholder, caption, accessibility_label, unmatched, on_create, action, text, open, disabled, size, loading, allows_empty, read_only, required, estimate, id, style } = c;
+    let Combobox { caps, value, sections, label: name, filter, disabled_items, placeholder, caption, accessibility_label, unmatched, on_create, action, text, open, disabled, size, loading, allows_empty, read_only, required, estimate, id, style } = c;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let value = cx.place(value);
     let chosen = cx.derive(move |cx| cx[value].chosen());
@@ -298,10 +302,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     let shows_error = super::forms::shows_now(form, native);
     let invalid = move |cx: &Ctx<'b>| required && !disabled.holds(cx) && !read_only && shows_error(cx) && cx[chosen].is_empty();
     let retain_error = (required && native).then(|| cx.input(false));
-    let press_layout = retain_error.map(|_| {
-        let layout = cx.input(false);
-        (layout, cx.handler(move |cx, _: &()| cx[layout] = false))
-    });
+    let press_layout = retain_error.map(|_| super::PressFlag::new(cx));
     let show_text = move |cx: &mut Ui<'b>, name: String| {
         let end = name.len();
         cx[text] = name;
@@ -373,7 +374,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         .w_full().pr(crate::style::px(32.0));
     // A press on the field keeps the list open: the press that dismissed
     // it (outside the list) opens it again.
-    let input = div().flex_1().min_w_0().child(input).on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| {
+    let input = div().flex_1().min_w_0().child(caps.forward(input)).on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| {
         let press = crate::events::current_press();
         if press.is_some() && cx[dismissed_by] == press && !cx[open] { cx[open] = true; }
     });
@@ -448,10 +449,8 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
             close(cx);
             settle(cx);
             if let Some(retain_error) = retain_error {
-                if cx[retain_error] && !invalid(cx) && let Some((layout, press_end)) = press_layout
-                    && crate::events::after_pointer_press(press_end)
-                {
-                    cx[layout] = true;
+                if cx[retain_error] && !invalid(cx) && let Some(layout) = press_layout {
+                    layout.begin(cx);
                 }
                 cx[retain_error] = false;
             }
@@ -507,7 +506,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         // A press leaving the field clears its error immediately, but its
         // target must keep its position until that press finishes.
         let reported = cx.derive(move |cx| invalid(cx) || retain_error.is_some_and(|slot| cx[slot]));
-        shell = shell.child(crate::rx::show(move |cx| cx[reported] || press_layout.is_some_and(|(layout, _)| cx[layout]))
+        shell = shell.child(crate::rx::show(move |cx| cx[reported] || press_layout.is_some_and(|layout| cx[layout.active]))
             .then_element(move |_| {
                 let reported = reported.within();
                 div().role(Role::Text).live().text_sm().node_ref(error_ref.within())
@@ -520,5 +519,5 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
 }
 
 controls! {
-    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Combobox<'b, T, V> => value(V): value; id: id; disabled: disabled; size: size }
+    { [T: Clone + PartialEq + 'static, V: Choice<Item = T>] Combobox<T, V> => value(V): value; id: id; disabled: disabled; size: size }
 }

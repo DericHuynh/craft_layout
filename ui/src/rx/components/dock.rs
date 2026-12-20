@@ -307,38 +307,46 @@ type Panel<'b> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>;
 /// move the selected tab to the next group. A split button detaches a tab.
 /// Store document state above this component so it survives reparenting.
 pub struct Dock<'b> {
-    layout: Input<'b, DockLayout>,
+    metadata: crate::rx::Metadata,
+    layout: Binding<'b, DockLayout>,
     label: Text,
+    content: DockContent<'b>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+struct DockContent<'b> {
     split: Text,
     move_tab: Text,
     axis: DockAxis,
     panels: BTreeMap<u32, (Text, Panel<'b>)>,
-    id: Option<crate::name::NameId>,
-    style: StyleRefinement,
 }
 
 impl<'b> Dock<'b> {
     /// Bind the arrangement and name the region, split and move controls.
     pub fn new(
-        layout: Input<'b, DockLayout>,
+        layout: impl super::IntoBinding<'b, DockLayout>,
         label: impl Into<Text>,
         split: impl Into<Text>,
         move_tab: impl Into<Text>,
     ) -> Self {
         Self {
-            layout,
+            metadata: Default::default(),
+            layout: layout.into_binding(),
             label: label.into(),
-            split: split.into(),
-            move_tab: move_tab.into(),
-            axis: DockAxis::Horizontal,
-            panels: BTreeMap::new(),
+            content: DockContent {
+                split: split.into(),
+                move_tab: move_tab.into(),
+                axis: DockAxis::Horizontal,
+                panels: BTreeMap::new(),
+            },
             id: None,
             style: StyleRefinement::default(),
         }
     }
     /// Stack newly detached panels vertically.
     pub fn vertical(mut self) -> Self {
-        self.axis = DockAxis::Vertical;
+        self.content.axis = DockAxis::Vertical;
         self
     }
     /// Register an app panel, including panels that may later reopen.
@@ -348,7 +356,7 @@ impl<'b> Dock<'b> {
         title: impl Into<Text>,
         build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b,
     ) -> Self {
-        self.panels.insert(id, (title.into(), Box::new(build)));
+        self.content.panels.insert(id, (title.into(), Box::new(build)));
         self
     }
 }
@@ -359,19 +367,21 @@ impl Styled for Dock<'_> {
     }
 }
 
-controls! { { ['b] Dock<'b> => id: id } }
+controls! { { Dock => value(DockLayout): layout; id: id } }
+
+accessible!(Dock, metadata);
 
 impl<'b> crate::rx::Component<'b> for Dock<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let mut dock = self;
-        let layout = dock.layout;
+        let layout = cx.place(self.layout);
         let mut root = div()
             .role(Role::Region)
-            .aria_label(dock.label.clone())
+            .aria_label(self.label)
             .size_full()
-            .style(core::mem::take(&mut dock.style));
-        root.id = dock.id;
-        let dock = &*cx.alloc(dock);
+            .style(self.style);
+        root.id = self.id;
+        root = self.metadata.apply(root);
+        let dock = &*cx.alloc(self.content);
         let focus = &*cx.alloc(Cell::new(None));
         root.child(rx::dynamic(
             move |cx| {
@@ -392,6 +402,7 @@ impl<'b> crate::rx::Component<'b> for Dock<'b> {
                 render(
                     cx,
                     dock,
+                    layout,
                     &model.0,
                     Vec::new(),
                     targets,
@@ -406,7 +417,8 @@ impl<'b> crate::rx::Component<'b> for Dock<'b> {
 
 fn render<'c, 'b: 'c>(
     cx: &mut Sub<'c, 'b>,
-    dock: &'b Dock<'b>,
+    dock: &'b DockContent<'b>,
+    layout: super::Bound<'b, DockLayout>,
     node: &Node,
     path: Vec<usize>,
     targets: &'c [(u32, Derived<'c, Bounds>)],
@@ -414,7 +426,6 @@ fn render<'c, 'b: 'c>(
     next_focus: Option<u32>,
     destination: Input<'c, Option<usize>>,
 ) -> View<'c> {
-    let layout = dock.layout;
     let path = &**cx.alloc(path);
     match node {
         Node::Split { axis, children, .. } => {
@@ -439,6 +450,7 @@ fn render<'c, 'b: 'c>(
                 let pane = render(
                     cx,
                     dock,
+                    layout,
                     child,
                     path,
                     targets,

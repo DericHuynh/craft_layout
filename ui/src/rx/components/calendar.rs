@@ -349,6 +349,7 @@ fn day_range(page: DayPage, spoken: bool) -> crate::rx::Text {
 /// It also picks into a `Vec<Date>` by toggling separate dates, or into an
 /// `Option<ZonedDateTime>` by retaining the value's time and time zone.
 pub struct Calendar<'b, V: DateValue> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, V>,
     system: Option<Box<dyn CalendarSystem + 'b>>,
     disabled: Option<Box<dyn Fn(Date) -> bool + 'b>>,
@@ -379,7 +380,7 @@ pub struct Calendar<'b, V: DateValue> {
     style: StyleRefinement,
 }
 
-impl<'b, V: DateValue> Styled for Calendar<'b, V> {
+impl<V: DateValue> Styled for Calendar<'_, V> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -387,7 +388,7 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges, or a `Vec<Date>` to toggle dates independently.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), system: None, disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), min_date: None, max_date: None, on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), months: 1, alignment: CalendarSelectionAlignment::Start, today: None,
+        Calendar { caps: Default::default(), value: value.into_binding(), system: None, disabled: None, unavailable_end: None, disabled_with: None, error: None, years: (1900, 2100), min_date: None, max_date: None, on_select: None, on_month_change: None, view: None, month: None, visible: None, first_weekday: None, duration: super::Prop::Const(CalendarDuration::Month), months: 1, alignment: CalendarSelectionAlignment::Start, today: None,
             time_zone: super::Prop::Const(None), clock: None, name: None, description: None,
             label_source: None, description_source: None, details_source: None, id: None, style: StyleRefinement::default() }
     }
@@ -488,6 +489,8 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     pub fn view(mut self, view: impl IntoBinding<'b, CalendarView>) -> Self { self.view = Some(view.into_binding()); self }
 }
 
+capabilities!([V: DateValue] Calendar<V>, caps => );
+
 impl<'b, V: DateValue> crate::rx::Component<'b> for Calendar<'b, V> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let mut calendar = self;
@@ -504,7 +507,7 @@ fn today() -> Date {
 
 #[crate::view]
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
-    let Calendar { value, system, disabled, unavailable_end, disabled_with, error, years, min_date, max_date, on_select, on_month_change,
+    let Calendar { caps, value, system, disabled, unavailable_end, disabled_with, error, years, min_date, max_date, on_select, on_month_change,
         view, month: opens, visible, first_weekday, duration, months: month_count, alignment, today: today_is, time_zone, clock,
         name, description, label_source, description_source, details_source, id, style: _ } = calendar;
     let first_year = max_date.map_or(years.0, |last| years.0.min(last.year()));
@@ -970,6 +973,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     if let Some(description) = description { root = root.aria_description(description); }
     if let Some(source) = description_source { root = root.aria_described_by_ref(source); }
     if let Some(source) = details_source { root = root.aria_details_ref(source); }
+    root = caps.apply(root);
     root.id = id;
     root
 }
@@ -981,6 +985,7 @@ type DatePickerEditor<'b, V> = fn(&mut Ui<'b>, Bound<'b, V>, DatePickerEditing<'
 /// shows the date picked (or a placeholder), and its calendar closes once
 /// the value is whole (a day, or a range's end).
 pub struct DatePicker<'b, V: DateValue> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, V>,
     placeholder: crate::rx::Text,
     disabled_dates: Option<Box<dyn Fn(Date) -> bool + 'b>>,
@@ -999,14 +1004,14 @@ pub struct DatePicker<'b, V: DateValue> {
     style: StyleRefinement,
 }
 
-impl<'b, V: DateValue> Styled for DatePicker<'b, V> {
+impl<V: DateValue> Styled for DatePicker<'_, V> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: DateValue> DatePicker<'b, V> {
     /// A field over `value`, such as a date, a date range or a [`DateTimeRange`].
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, close_on_select: true, name: None, editor: None, time: TimeEditing::default(), disabled: None, required: false, invalid: None, error: None, id: None, style: StyleRefinement::default() }
+        DatePicker { caps: Default::default(), value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, close_on_select: true, name: None, editor: None, time: TimeEditing::default(), disabled: None, required: false, invalid: None, error: None, id: None, style: StyleRefinement::default() }
     }
     /// What the field shows while no date is picked.
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
@@ -1034,7 +1039,7 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
     }
 }
 
-impl<'b> DatePicker<'b, Option<Date>> {
+impl DatePicker<'_, Option<Date>> {
     /// Include editable date segments next to the calendar button.
     pub fn editable(mut self) -> Self {
         self.editor = Some(|cx, value, options| super::date_field::date_segments(cx, options.segments(value, None)));
@@ -1042,7 +1047,7 @@ impl<'b> DatePicker<'b, Option<Date>> {
     }
 }
 
-impl<'b> DatePicker<'b, Option<DateRange>> {
+impl DatePicker<'_, Option<DateRange>> {
     /// Include editable start and end date segments next to the calendar button.
     pub fn editable(mut self) -> Self {
         self.editor = Some(range_editor);
@@ -1050,7 +1055,7 @@ impl<'b> DatePicker<'b, Option<DateRange>> {
     }
 }
 
-impl<'b> DatePicker<'b, DateTimeRange> {
+impl DatePicker<'_, DateTimeRange> {
     /// Include editable date and time segments for each endpoint.
     pub fn editable(mut self) -> Self {
         self.editor = Some(date_time_range_editor);
@@ -1151,6 +1156,8 @@ fn date_time_range_editor<'b>(cx: &mut Ui<'b>, value: Bound<'b, DateTimeRange>, 
     range_endpoints(start, end)
 }
 
+capabilities!([V: DateValue] DatePicker<V>, caps => Focusable);
+
 impl<'b, V: DateValue> crate::rx::Component<'b> for DatePicker<'b, V> {
     fn view(mut self, cx: &mut Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let style = core::mem::take(&mut self.style);
@@ -1162,7 +1169,7 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
     // Both the standalone trigger and the validation group take the
     // caller's style on their outermost element.
     fn build(self, cx: &mut Ui<'b>) -> View<'b> {
-        let DatePicker { value, placeholder, disabled_dates, years, month, open, close_on_select,
+        let DatePicker { caps, value, placeholder, disabled_dates, years, month, open, close_on_select,
             name, editor, time, disabled, required, invalid, error, id, style: _ } = self;
         use crate::strings::KitMessage;
         let value: Bound<'b, V> = cx.place(value);
@@ -1187,7 +1194,7 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
             super::Button::new(placeholder).outline().icon(crate::components::IconName::Calendar)
                 .label_with(move |cx| match cx[value].written() { Some(w) => KitMessage::Formatted(w).into(), None => shown.clone() })
         };
-        trigger = super::Disable::disabled(trigger, move |cx| disabled.holds(cx));
+        trigger = super::Disable::disabled(caps.forward(trigger), move |cx| disabled.holds(cx));
         *super::Control::id_slot(&mut trigger) = id;
         let picker = super::Popover::new().open(open).trigger(trigger).content(move |_| {
             let mut calendar = Calendar::new(crate::rx::Outer(value)).years(years.0, years.1);
@@ -1242,8 +1249,8 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
 
 
 controls! {
-    { ['b, V: DateValue] Calendar<'b, V> => value(V): value; id: id; label: name; description: description }
-    { ['b, V: DateValue] DatePicker<'b, V> => value(V): value; id: id; label: name; disabled: disabled }
+    { [V: DateValue] Calendar<V> => value(V): value; id: id; label: name; description: description }
+    { [V: DateValue] DatePicker<V> => value(V): value; id: id; label: name; disabled: disabled }
 }
 
 #[cfg(test)]

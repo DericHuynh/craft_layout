@@ -174,7 +174,9 @@ impl<'b> Mentions<'b> {
 /// item's key. Multiple selection stores leaf keys only, so opening a
 /// folder never changes the application's value.
 pub struct TreeSelect<'b, K: 'static> {
+    caps: crate::rx::Capabilities<'b>,
     choice: TreeChoice<'b, K>,
+    change: Option<super::Change<'b, BTreeSet<K>>>,
     items: super::Rule<'b, Vec<TreeItem<K>>>,
     label: Text,
     id: Option<crate::name::NameId>,
@@ -194,7 +196,9 @@ impl<'b, K: Ord + Clone + 'static> TreeSelect<'b, K> {
         items: impl Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b,
     ) -> Self {
         Self {
+            caps: Default::default(),
             label: label.into(),
+            change: None,
             choice: TreeChoice::One(value.into_binding()),
             items: Box::new(items),
             id: None,
@@ -210,7 +214,9 @@ impl<'b, K: Ord + Clone + 'static> TreeSelect<'b, K> {
         items: impl Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b,
     ) -> Self {
         Self {
+            caps: Default::default(),
             label: label.into(),
+            change: None,
             choice: TreeChoice::Leaves(value.into_binding()),
             items: Box::new(items),
             id: None,
@@ -220,7 +226,7 @@ impl<'b, K: Ord + Clone + 'static> TreeSelect<'b, K> {
 }
 
 controls! {
-    { ['b, K: Ord + Clone + 'static] TreeSelect<'b, K> => id: id; disabled: disabled }
+    { [K: Ord + Clone + 'static] TreeSelect<K> => reports(BTreeSet<K>): change; id: id; disabled: disabled }
 }
 
 // Work on one copy of the hierarchy. Cloning an entire branch at
@@ -305,13 +311,16 @@ impl<K: Ord + Clone> Checks<K> {
     }
 }
 
+capabilities!([K: Ord + Clone + 'static] TreeSelect<K>, caps => Focusable, Pressable);
+
 impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TreeSelect<'b, K> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         use crate::strings::KitMessage;
-        let TreeSelect {
+        let TreeSelect { caps,
             label,
             items,
             choice,
+            change,
             id,
             disabled,
         } = self;
@@ -319,8 +328,14 @@ impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TreeSelect<'b, K
         let disabled = cx.disabled_flag(disabled);
         let rtl = super::rtl_reader();
         let (one, many) = match choice {
-            TreeChoice::One(binding) => (Some(cx.place(binding)), None),
-            TreeChoice::Leaves(binding) => (None, Some(cx.place(binding))),
+            TreeChoice::One(binding) => {
+                let one = binding.reporting(change, |f, cx, key| f(cx, &key.iter().cloned().collect()));
+                (Some(cx.place(one)), None)
+            }
+            TreeChoice::Leaves(binding) => {
+                let leaves = binding.reporting(change, |f, cx, keys| f(cx, keys));
+                (None, Some(cx.place(leaves)))
+            }
         };
         let mut initial = BTreeSet::new();
         folders(&cx[items], false, &mut initial);
@@ -335,7 +350,7 @@ impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TreeSelect<'b, K
             },
         );
         let this = cx.this();
-        let toggle = Button::new(label.clone())
+        let toggle = caps.forward(Button::new(label.clone()))
             .dropdown_caret()
             .disabled(move |cx| disabled.holds(cx));
         let mut panel = Popover::new()
@@ -491,6 +506,7 @@ impl TransferSide {
 /// side. Rows keep their source order in either list. On small screens each
 /// list wraps together with its button.
 pub struct TransferList<'b, K: 'static> {
+    metadata: crate::rx::Metadata,
     assigned: Binding<'b, BTreeSet<K>>,
     items: super::Rule<'b, Vec<K>>,
     name: Box<dyn Fn(&Ctx<'b>, &K) -> Text + 'b>,
@@ -512,6 +528,7 @@ impl<'b, K: Ord + Clone + 'static> TransferList<'b, K> {
         status: impl Fn(bool, usize) -> S + 'b,
     ) -> Self {
         Self {
+            metadata: Default::default(),
             assigned: assigned.into_binding(),
             items: Box::new(items),
             name: Box::new(move |cx, key| name(cx, key).into()),
@@ -529,12 +546,14 @@ impl<'b, K: Ord + Clone + 'static> TransferList<'b, K> {
 }
 
 controls! {
-    { ['b, K: Ord + Clone + 'static] TransferList<'b, K> => value(BTreeSet<K>): assigned; id: id }
+    { [K: Ord + Clone + 'static] TransferList<K> => value(BTreeSet<K>): assigned; id: id }
 }
+
+accessible!([K: Ord + Clone + 'static] TransferList<K>, metadata);
 
 impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TransferList<'b, K> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let TransferList {
+        let TransferList { metadata,
             assigned,
             items,
             name,
@@ -612,6 +631,6 @@ impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TransferList<'b,
                     .child(action),
             );
         }
-        rx::column().child(panel).child(live)
+        metadata.apply(rx::column().child(panel).child(live))
     }
 }

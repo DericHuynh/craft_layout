@@ -71,7 +71,7 @@ struct More<'b> {
     /// The current item of its set (`aria-current`).
     current: Option<super::Prop<'b, bool>>,
     /// What a long press does, after how long, and how it is described.
-    long_press: Option<(f64, Box<dyn Fn(&mut Ui<'b>) + 'b>)>,
+    caps: crate::rx::Capabilities<'b>,
     long_press_description: Option<crate::rx::Text>,
     /// A press does not move focus to it.
     keeps_focus: bool,
@@ -159,9 +159,9 @@ impl<'b> Button<'b> {
     /// Runs `f` when it is pressed and held (the mouse's main button or a
     /// finger) for [`LONG_PRESS_MS`](crate::events::LONG_PRESS_MS): a long
     /// press, which then does not also click. Never from the keyboard.
-    pub fn on_long_press(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.more.long_press = Some((crate::events::LONG_PRESS_MS, Box::new(f))); self }
+    pub fn on_long_press(self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { crate::rx::Pressable::on_long_press(self, f) }
     /// How long a press is held before it is a long press, in milliseconds.
-    pub fn long_press_threshold(mut self, ms: f64) -> Self { if let Some((t, _)) = &mut self.more.long_press { *t = ms; } self }
+    pub fn long_press_threshold(mut self, ms: f64) -> Self { self.more.caps.set_threshold(ms); self }
     /// What assistive technology is told a long press does ("Long press
     /// to open the menu"), while it has one and is enabled.
     pub fn long_press_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.more.long_press_description = Some(text.into()); self }
@@ -200,10 +200,12 @@ impl<'b> Button<'b> {
     pub fn on_click_event(mut self, f: impl Fn(&mut Ui<'b>, &crate::events::ClickEvent) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
+capabilities!(Button, more.caps => Focusable, Pressable);
+
 impl<'b> crate::rx::Component<'b> for Button<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style, more } = self;
-        let More { pressed, current, long_press, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit, tooltip: timed } = more;
+        let More { pressed, current, mut caps, long_press_description, keeps_focus, cancel_on_exit, auto_focus, role, submit, tooltip: timed } = more;
         let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
         let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
         let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
@@ -238,8 +240,7 @@ impl<'b> crate::rx::Component<'b> for Button<'b> {
         // A pending button is busy: disabled to presses, but it keeps
         // focus (React Aria's `isPending`).
         if loading.0.is_some() { root = root.state(State::Busy, move |cx| loading.holds(cx)); }
-        if let Some((threshold, f)) = long_press {
-            root = root.on_long_press_when(threshold, move |cx, _| !off(cx), move |cx| f(cx));
+        if caps.has_long_press() {
             if let Some(text) = long_press_description {
                 root = root.aria_description_with(move |cx| if off(cx) { crate::rx::Text::default() } else { text.clone() });
             }
@@ -268,12 +269,15 @@ impl<'b> crate::rx::Component<'b> for Button<'b> {
         // A submit button submits its form after its click, as Enter
         // in a field does.
         let form = submit.then(super::form_here).flatten();
-        if on_click.is_some() || form.is_some() {
+        let press = caps.take_press();
+        if on_click.is_some() || press.is_some() || form.is_some() {
             root = root.on(crate::rx::Click, move |cx, event| if !off(cx) {
                 if let Some(click) = &on_click { click(cx, event) }
+                if let Some(f) = &press { f(cx); }
                 if let Some(form) = form { form.submit(cx) }
             });
         }
+        let root = caps.apply_when(root, move |cx| !off(cx));
         match (timed, tooltip) {
             (Some(t), _) => t.on(root),
             (None, Some(tip)) => with_tooltip(root, tip.clone()),
@@ -301,6 +305,8 @@ impl<'b> Toggle<'b> {
     pub fn outline(mut self) -> Self { self.button.outline = true; self }
 }
 
+capabilities!(Toggle, button.more.caps => Focusable, Pressable);
+
 impl<'b> crate::rx::Component<'b> for Toggle<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let t = self;
@@ -317,9 +323,12 @@ impl<'b> crate::rx::Component<'b> for Toggle<'b> {
 /// buttons, each chosen one pressed. Either way the arrow keys move focus
 /// between its buttons (a toolbar's, [`Toolbar`](super::Toolbar)), and
 /// disabled, every button in it is.
+/// `on_change` reports selected options as a slice in either selection mode.
 pub struct ButtonGroup<'b, V: 'static> {
+    metadata: crate::rx::Metadata,
     buttons: Vec<(Option<V>, Button<'b>)>,
     choosing: Option<Choosing<'b, V>>,
+    change: Option<super::Change<'b, [V]>>,
     /// What assistive technology calls the group.
     label: Option<crate::rx::Text>,
     disabled: Option<super::Prop<'b, bool>>,
@@ -347,7 +356,7 @@ impl<V: 'static> Styled for ButtonGroup<'_, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     /// An empty group.
-    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), choosing: None, label: None, disabled: None, variant: None, outline: false, compact: false, vertical: false, size: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { ButtonGroup { metadata: Default::default(), buttons: Vec::new(), choosing: None, change: None, label: None, disabled: None, variant: None, outline: false, compact: false, vertical: false, size: None, id: None, style: StyleRefinement::default() } }
     /// A plain button, not one of the options.
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     /// A button that chooses `value`.
@@ -370,13 +379,15 @@ impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
-impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
+impl<V: Clone + PartialEq + 'static> Default for ButtonGroup<'_, V> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!([V: Clone + PartialEq + 'static] ButtonGroup<V>, metadata);
+
 impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for ButtonGroup<'b, V> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ButtonGroup { buttons, choosing, label, disabled, variant, outline, compact, vertical, size, id, style } = self;
+        let ButtonGroup { metadata, buttons, choosing, change, label, disabled, variant, outline, compact, vertical, size, id, style } = self;
         let one = matches!(choosing, Some(Choosing::One(_)));
         let toggles = choosing.is_some();
         let build = move |cx: &mut crate::rx::Ui<'b>| {
@@ -387,11 +398,13 @@ impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for ButtonGrou
             let choosing: Option<(Chosen<'b, V>, Press<'b, V>)> = match choosing {
                 None => None,
                 Some(Choosing::One(model)) => {
+                    let model = model.reporting(change, |f, cx, v| f(cx, core::slice::from_ref(v)));
                     let value = cx.place(model);
                     let chosen = cx.derive(move |cx| cx[value].clone());
                     Some((cx.alloc(move |cx: &Ctx<'b>, v: &V| cx[chosen] == *v), cx.alloc(move |cx: &mut Ui<'b>, v: &V| cx[value] = v.clone())))
                 }
                 Some(Choosing::Many(model)) => {
+                    let model = model.reporting(change, |f, cx, v| f(cx, v));
                     let values = cx.place(model);
                     let order: &'b [V] = cx.alloc(buttons.iter().filter_map(|(v, _)| v.clone()).collect::<Vec<V>>());
                     Some((cx.alloc(move |cx: &Ctx<'b>, v: &V| cx[values].contains(v)), cx.alloc(move |cx: &mut Ui<'b>, v: &V| {
@@ -440,14 +453,14 @@ impl<'b, V: Clone + PartialEq + 'static> crate::rx::Component<'b> for ButtonGrou
             if let Some(label) = &label { group = group.aria_label(label.clone()); }
             group.take_app_style(&style);
             group.id = id;
-            group
+            metadata.apply(group)
         };
         super::with_disabled(cx, disabled, build)
     }
 }
 
 controls! {
-    { ['b] Button<'b> => id: id; disabled: disabled; label: label; size: size }
-    { ['b] Toggle<'b> => value(bool): checked; id: button.id; disabled: button.disabled; label: button.label; size: button.size }
-    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id; size: size; label: label; disabled: disabled }
+    { Button => id: id; disabled: disabled; label: label; size: size }
+    { Toggle => value(bool): checked; id: button.id; disabled: button.disabled; label: button.label; size: button.size }
+    { [V: Clone + PartialEq + 'static] ButtonGroup<V> => reports([V]): change; id: id; size: size; label: label; disabled: disabled }
 }

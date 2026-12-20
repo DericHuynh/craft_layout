@@ -299,6 +299,14 @@ impl<'b> Disable<'b> for FileTrigger<'b> {
         &mut self.disabled
     }
 }
+impl<'b> crate::rx::CapabilityTarget<'b> for FileTrigger<'b> {
+    fn capabilities_mut(&mut self) -> &mut crate::rx::Capabilities<'b> {
+        crate::rx::CapabilityTarget::capabilities_mut(&mut self.button)
+    }
+}
+impl<'b> crate::rx::Focusable<'b> for FileTrigger<'b> {}
+impl<'b> crate::rx::Pressable<'b> for FileTrigger<'b> {}
+
 impl<'b> crate::rx::Component<'b> for FileTrigger<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         use crate::rx::collection::dnd::DropOperation;

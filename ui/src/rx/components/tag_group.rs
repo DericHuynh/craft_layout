@@ -31,12 +31,13 @@ type Detail<'b, K> = Box<dyn Fn(&K) -> Option<Text> + 'b>;
 /// [`description`](Self::description) and [`error`](Self::error); with no
 /// tags it shows its empty state, `No tags` by default.
 pub struct TagGroup<'b, K: 'static> {
+    metadata: crate::rx::Metadata,
     items: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
     name: ItemFn<'b, K, Text>,
     label: Option<Text>,
     description: Option<Text>,
     error: Option<Text>,
-    selected: Option<Binding<'b, Vec<K>>>,
+    selected: Binding<'b, Vec<K>>,
     mode: Mode,
     behavior: Behavior,
     disabled: Option<ItemFn<'b, K, bool>>,
@@ -53,7 +54,7 @@ pub struct TagGroup<'b, K: 'static> {
     style: StyleRefinement,
 }
 
-impl<'b, K: 'static> Styled for TagGroup<'b, K> {
+impl<K: 'static> Styled for TagGroup<'_, K> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -69,8 +70,9 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
     /// says.
     pub fn labeled<L: Into<Text>>(items: impl Fn(&Ctx<'b>) -> Vec<K> + 'b, name: impl Fn(&Ctx<'b>, &K) -> L + 'b) -> Self {
         TagGroup {
+            metadata: Default::default(),
             items: Box::new(items), name: Box::new(move |cx, k| name(cx, k).into()), label: None, description: None, error: None,
-            selected: None, mode: Mode::None, behavior: Behavior::Toggle, disabled: None, remove: None, action: None, detail: None,
+            selected: Binding::own(Vec::new()), mode: Mode::None, behavior: Behavior::Toggle, disabled: None, remove: None, action: None, detail: None,
             hint: None, tip: None, names: None, link: None, empty: None, on_release: false, id: None, style: StyleRefinement::default(),
         }
     }
@@ -82,7 +84,7 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
     /// description.
     pub fn error(mut self, text: impl Into<Text>) -> Self { self.error = Some(text.into()); self }
     /// Tags are selected, one or several (`mode`), into `selected`.
-    pub fn selection(mut self, mode: Mode, selected: impl IntoBinding<'b, Vec<K>>) -> Self { self.mode = mode; self.selected = Some(selected.into_binding()); self }
+    pub fn selection(mut self, mode: Mode, selected: impl IntoBinding<'b, Vec<K>>) -> Self { self.mode = mode; super::Changes::with_value(self, selected) }
     /// A press selects the tag alone, as focus moving does; Ctrl (Cmd on
     /// a Mac) adds or takes away one (React Aria's `selectionBehavior:
     /// "replace"`). With an action, a double click or Enter runs it.
@@ -116,6 +118,7 @@ impl<'b, K: Ord + Clone + 'static> TagGroup<'b, K> {
 
 /// What the rows share, made once in the group's scope.
 struct Parts<'b, K: 'static> {
+    metadata: crate::rx::Metadata,
     all: crate::rx::Derived<'b, Vec<K>>,
     focused: Input<'b, Option<K>>,
     /// The tag to give focus once it shows.
@@ -178,6 +181,8 @@ impl<K: PartialEq + Clone> collection::OrderOf<K> for InOrder<'_, K> {
     fn len(&self) -> usize { self.0.len() }
 }
 
+accessible!([K: Ord + Clone + 'static] TagGroup<K>, metadata);
+
 impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TagGroup<'b, K> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         tag_group(cx, self)
@@ -185,7 +190,7 @@ impl<'b, K: Ord + Clone + 'static> crate::rx::Component<'b> for TagGroup<'b, K> 
 }
 
 fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) -> Element<'b> {
-    let TagGroup { items, name, label, description, error, selected, mode, behavior, disabled, remove, action, detail, hint, tip, names, link, empty, on_release, id, style } = g;
+    let TagGroup { metadata, items, name, label, description, error, selected, mode, behavior, disabled, remove, action, detail, hint, tip, names, link, empty, on_release, id, style } = g;
     let items: &'b Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b> = cx.alloc(items);
     let all = cx.derive(move |cx| items(cx));
     let name: &'b ItemFn<'b, K, Text> = cx.alloc(name);
@@ -199,7 +204,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     let hint: Option<&'b Detail<'b, K>> = hint.map(|d| &*cx.alloc(d));
     let tip = tip.map(|d| &*cx.alloc(d));
     let names: Option<&'b Detail<'b, K>> = names.map(|d| &*cx.alloc(d));
-    let selected: Bound<'b, Vec<K>> = cx.bound_or(selected, Vec::new());
+    let selected: Bound<'b, Vec<K>> = cx.place(selected);
     let focused = cx.input(None::<K>);
     let want = cx.input(None::<K>);
     // The tag Tab comes to: the one focus was last on, else the first
@@ -342,7 +347,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     let this = cx.this();
     let parts: &'b Parts<'b, K> = cx.alloc(Parts {
         all, focused, want, entry, name, off, is_selected, detail, hint, tip, names, removable: remove.is_some(), mode, down, click, entered, remove_one, keys,
-        on_button, grid_ref, label: label.clone(), described, id, this, look, chosen_look,
+        metadata, on_button, grid_ref, label: label.clone(), described, id, this, look, chosen_look,
     });
     let empty = empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoTags));
     let mut root = div().flex_col().gap_1p5();
@@ -353,7 +358,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
         .child(crate::rx::show(move |cx| cx[all].is_empty()).then(move |_| {
             let mut group = div().role(Role::Group).text_sm().text_color(crate::theme::colors().muted_foreground).child(empty.clone().element());
             if let Some(label) = &parts.label { group = group.aria_label(label.clone()); }
-            group.into()
+            parts.metadata.apply(group).into()
         }));
     if let Some(d) = description { root = root.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element())); }
     if let Some(e) = error { root = root.child(div().text_sm().text_color(crate::theme::colors().danger).child(e.element())); }
@@ -386,6 +391,7 @@ fn grid<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(_: &mut Sub<'c, 'p>, p: &'
         }));
     if let Some(label) = &p.label { el = el.aria_label(label.clone()); }
     if let Some(d) = &p.described { el = el.aria_description(d.clone()); }
+    el = p.metadata.apply(el);
     el.id = p.id;
     el
 }
@@ -476,5 +482,5 @@ fn tag<'c, 'p: 'c, 'b: 'p, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'p>, key: 
 }
 
 controls! {
-    { ['b, K: Ord + Clone + 'static] TagGroup<'b, K> => id: id; label: label }
+    { [K: Ord + Clone + 'static] TagGroup<K> => value(Vec<K>): selected; id: id; label: label }
 }

@@ -36,6 +36,7 @@ const PALETTE: [u32; 16] = [
 /// valid code and closes the panel; leaving the field applies a valid code
 /// and keeps the panel open).
 pub struct ColorPicker<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Option<Rgba>>,
     palette: Vec<Rgba>,
     open: Option<Binding<'b, bool>>,
@@ -46,14 +47,14 @@ pub struct ColorPicker<'b> {
     style: StyleRefinement,
 }
 
-impl<'b> Styled for ColorPicker<'b> {
+impl Styled for ColorPicker<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ColorPicker<'b> {
     /// A color picker bound to the cell holding the picked color (`None`: none yet).
     pub fn new(value: impl IntoBinding<'b, Option<Rgba>>) -> Self {
-        ColorPicker { value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, disabled: None, on_change: None, name: None, id: None, style: StyleRefinement::default() }
+        ColorPicker { caps: Default::default(), value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, disabled: None, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The colors its palette offers.
     pub fn palette(mut self, colors: impl IntoIterator<Item = Rgba>) -> Self { self.palette = colors.into_iter().collect(); self }
@@ -63,9 +64,11 @@ impl<'b> ColorPicker<'b> {
     pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, Rgba) + 'b) -> Self { self.on_change = Some(Box::new(f)); self }
 }
 
+capabilities!(ColorPicker, caps => Focusable, Pressable);
+
 impl<'b> crate::rx::Component<'b> for ColorPicker<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorPicker { value, palette, open, disabled, on_change, name, id, style } = self;
+        let ColorPicker { caps, value, palette, open, disabled, on_change, name, id, style } = self;
         let root = {
             let value: Bound<'b, Option<Rgba>> = cx.place(value);
             let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
@@ -123,7 +126,7 @@ impl<'b> crate::rx::Component<'b> for ColorPicker<'b> {
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
                 .child(crate::rx::show(move |cx| shown(cx).is_some()).then(move |_| div().size_full().role(Role::Image)
                     .aria_label_with(move |cx| crate::rx::Text::data(cx[preview].or(cx[value]).map(super::color_name).unwrap_or_default())).into()));
-            let mut root = div().size_8().child(picture).child(swatch);
+            let mut root = div().size_8().child(picture).child(caps.apply_when(swatch, move |cx| !disabled.holds(cx)));
             root.id = id;
             let anchor = cx.node_ref();
             let root = div().node_ref(anchor).child(root).child(crate::rx::show(move |cx| cx[open] && !disabled.holds(cx)).then(move |_| {
@@ -164,7 +167,7 @@ impl<'b> crate::rx::Component<'b> for ColorPicker<'b> {
 
 
 controls! {
-    { ['b] ColorPicker<'b> => value(Option<Rgba>): value; id: id; label: name; disabled: disabled }
+    { ColorPicker => value(Option<Rgba>): value; id: id; label: name; disabled: disabled }
 }
 
 #[cfg(test)]

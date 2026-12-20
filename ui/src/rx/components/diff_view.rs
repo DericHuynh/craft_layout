@@ -315,9 +315,10 @@ fn code_text(line: &str, spans: Option<&[Range<usize>]>, mark: Mark, language: L
 /// DiffView::new(before, after).language(Language::Rust).mode(mode).structural(true).live(true)
 /// ```
 pub struct DiffView<'b> {
+    caps: crate::rx::Capabilities<'b>,
     before: Binding<'b, String>,
     after: Binding<'b, String>,
-    mode: Option<Binding<'b, DiffMode>>,
+    mode: Binding<'b, DiffMode>,
     language: Language,
     structural: bool,
     live: bool,
@@ -335,10 +336,10 @@ impl Styled for DiffView<'_> {
 impl<'b> DiffView<'b> {
     /// The diff from `before` to `after`, unified, as plain text.
     pub fn new(before: impl IntoBinding<'b, String>, after: impl IntoBinding<'b, String>) -> Self {
-        DiffView { before: before.into_binding(), after: after.into_binding(), mode: None, language: Language::Plain, structural: false, live: false, rows: 16, name: None, runs: None, id: None, style: StyleRefinement::default() }
+        DiffView { caps: Default::default(), before: before.into_binding(), after: after.into_binding(), mode: Binding::own(DiffMode::Unified), language: Language::Plain, structural: false, live: false, rows: 16, name: None, runs: None, id: None, style: StyleRefinement::default() }
     }
     /// Unified or side by side, kept where the app says.
-    pub fn mode(mut self, mode: impl IntoBinding<'b, DiffMode>) -> Self { self.mode = Some(mode.into_binding()); self }
+    pub fn mode(self, mode: impl IntoBinding<'b, DiffMode>) -> Self { super::Changes::with_value(self, mode) }
     /// Colors the code as `language`.
     pub fn language(mut self, language: Language) -> Self { self.language = language; self }
     /// Diffs Rust and JSON by their syntax (with the `syntax` feature):
@@ -355,13 +356,15 @@ impl<'b> DiffView<'b> {
     pub fn count_runs(mut self, runs: Rc<Cell<usize>>) -> Self { self.runs = Some(runs); self }
 }
 
+capabilities!(DiffView, caps => Focusable, Scrollable);
+
 impl<'b> crate::rx::Component<'b> for DiffView<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let DiffView { before, after, mode, language, structural, live, rows: height, name, runs, id, style } = self;
+        let DiffView { mut caps, before, after, mode, language, structural, live, rows: height, name, runs, id, style } = self;
         let root = {
             let before: Bound<'b, String> = cx.place(before);
             let after: Bound<'b, String> = cx.place(after);
-            let mode: Bound<'b, DiffMode> = cx.bound_or(mode, DiffMode::Unified);
+            let mode: Bound<'b, DiffMode> = cx.place(mode);
             let colors = crate::theme::colors();
             let runs = runs.unwrap_or_default();
             let texts = [cx[before].clone(), cx[after].clone()];
@@ -470,6 +473,7 @@ impl<'b> crate::rx::Component<'b> for DiffView<'b> {
                     }
                 }
             });
+            let body = caps.viewport(body);
             let list = body.handle();
             let model_keys = model.clone();
             let header = {
@@ -513,6 +517,7 @@ impl<'b> crate::rx::Component<'b> for DiffView<'b> {
                 })
                 .child(header)
                 .child(div().w_full().h(px(height as f32 * ROW)).child(body.size_full()));
+            table = caps.apply(table);
             table.id = id;
             let status = crate::rx::row().role(Role::Status).gap_3().px_3().py_1().text_xs().text_color(colors.muted_foreground)
                 .child(crate::rx::text(move |cx| match (cx[current], cx[count]) {
@@ -532,7 +537,7 @@ impl<'b> crate::rx::Component<'b> for DiffView<'b> {
 
 
 controls! {
-    { ['b] DiffView<'b> => id: id; label: name }
+    { DiffView => value(DiffMode): mode; id: id; label: name }
 }
 
 #[cfg(test)]

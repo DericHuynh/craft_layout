@@ -13,12 +13,13 @@ use crate::rx::{Input};
 /// open; it closes on a press outside it or Escape. Pass `open` to open it
 /// from elsewhere.
 pub struct Popover<'b> {
+    metadata: crate::rx::Metadata,
     trigger: Option<View<'b>>,
     content: Option<Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>>,
     placement: crate::graph::Placement,
     /// The space between it and its trigger.
     offset: f32,
-    open: Option<super::Binding<'b, bool>>,
+    open: super::Binding<'b, bool>,
     /// It holds a dialog: named, focus goes in, Dismiss buttons at its ends.
     dialog: bool,
     /// Its name, over its trigger's words.
@@ -43,7 +44,7 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, dialog: false, label: None, labelled_by: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, isolate_accessibility: false, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { metadata: Default::default(), trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: super::Binding::own(false), dialog: false, label: None, labelled_by: None, dismiss_label: None, dismiss_labelled_by: None, restore_callback: None, outside_press: None, isolate_accessibility: false, id: None, style: StyleRefinement::default() } }
     /// It holds a dialog (React Aria's `Popover` with a `Dialog`): a dialog
     /// named by its trigger's words (or [`label`](Self::label)); focus goes
     /// into it as it opens and back to the trigger as it closes; a hidden
@@ -89,18 +90,20 @@ impl<'b> Popover<'b> {
     /// How far it sits from its trigger (4 pixels by default).
     pub fn offset(mut self, offset: crate::style::Px) -> Self { self.offset = offset.0; self }
     /// Whether it is open, in a cell the app also writes.
-    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    pub fn open(self, open: impl super::IntoBinding<'b, bool>) -> Self { super::Changes::with_value(self, open) }
 }
 
 impl Default for Popover<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(Popover, metadata);
+
 impl<'b> crate::rx::Component<'b> for Popover<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Popover { trigger, content, placement, offset, open, dialog, label, labelled_by, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = self;
+        let Popover { metadata, trigger, content, placement, offset, open, dialog, label, labelled_by, dismiss_label, dismiss_labelled_by, restore_callback, outside_press, isolate_accessibility, id, style } = self;
         let (label, dismiss_label) = (cx.alloc(label), cx.alloc(dismiss_label.unwrap_or_else(|| crate::strings::KitMessage::Dismiss.into())));
-        let open = cx.bound_or(open, false);
+        let open = cx.place(open);
         // The press that closed it from outside: ending on the trigger,
         // it does not open it again.
         let dismissed_by = cx.input(None::<u64>);
@@ -154,13 +157,14 @@ impl<'b> crate::rx::Component<'b> for Popover<'b> {
             }
             if let Some(content) = content { panel = panel.child(content(cx)); }
             if dialog { panel = panel.child(dismiss()); }
-            crate::rx::portal(panel)
+            crate::rx::portal(metadata.apply(panel))
         }));
         root.id = id;
         root
     }
 }
 
+type Footer<'b> = Box<dyn for<'c> Fn(&mut Sub<'c, 'b>, super::Bound<'b, bool>) -> View<'c> + 'b>;
 pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>;
 
 /// A modal dialog over a backdrop, after the kit's `Dialog`: open while its
@@ -169,6 +173,7 @@ pub(super) type Part<'b> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> Vi
 /// and keeps focus inside while open. Its entrance runs in reverse at close,
 /// while reduced motion shows and removes the panel immediately.
 pub struct Dialog<'b> {
+    pub(super) metadata: crate::rx::Metadata,
     open: super::Binding<'b, bool>,
     title: Option<crate::rx::Text>,
     /// The name assistive technology reads; else the title.
@@ -176,7 +181,7 @@ pub struct Dialog<'b> {
     description: Option<crate::rx::Text>,
     description_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     content: Option<Part<'b>>,
-    footer: Option<Part<'b>>,
+    footer: Option<Footer<'b>>,
     width: f32,
     /// A sheet's edge and size; a dialog without.
     sheet: Option<(crate::components::Edge, f32)>,
@@ -210,7 +215,7 @@ impl Styled for Dialog<'_> {
 impl<'b> Dialog<'b> {
     /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
-        Dialog { open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, outside_press: None, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, focus_title: false, id: None, style: StyleRefinement::default() }
+        Dialog { metadata: Default::default(), open: open.into_binding(), title: None, name: None, description: None, description_ref: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, outside_press: None, on_close_request: None, on_submit: None, restore_focus: None, restore_callback: None, focus_title: false, id: None, style: StyleRefinement::default() }
     }
     /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
@@ -223,7 +228,15 @@ impl<'b> Dialog<'b> {
         self.content(move |cx| build(cx).into_view())
     }
     /// Its buttons, in a row at the end of its bottom, built while open.
-    pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
+    pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
+        self.footer_with_open(move |cx, _| f(cx))
+    }
+    // Built-in footer actions must use the mounted binding, including any
+    // observer added to the returned dialog.
+    pub(super) fn footer_with_open(mut self, f: impl for<'c> Fn(&mut Sub<'c, 'b>, super::Bound<'b, bool>) -> View<'c> + 'b) -> Self {
+        self.footer = Some(Box::new(f));
+        self
+    }
     /// Like [`footer`](Self::footer), returning an element directly.
     pub fn footer_element(self, build: impl for<'c> Fn(&mut Sub<'c, 'b>) -> Element<'c> + 'b) -> Self {
         self.footer(move |cx| build(cx).into_view())
@@ -272,9 +285,11 @@ impl<'b> Dialog<'b> {
     }
 }
 
+accessible!(Dialog, metadata);
+
 impl<'b> crate::rx::Component<'b> for Dialog<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Dialog { open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, id, style } = self;
+        let Dialog { metadata, open, title, name, description, description_ref, content, footer, width, sheet, entrance, top, role, close_button, keyboard, backdrop_closes, outside_press, on_close_request, on_submit, restore_focus, restore_callback, focus_title, id, style } = self;
         let open = cx.place(open);
         use crate::components::CloseReason;
         // Every close goes through here, in the dialog's own scope.
@@ -331,6 +346,7 @@ impl<'b> crate::rx::Component<'b> for Dialog<'b> {
             if let Some(source) = description_ref.map(|source| source.within()).or(default_description) {
                 panel = panel.aria_described_by_ref(source);
             }
+            panel = metadata.apply(panel);
             if let Some(content) = content {
                 // A sheet's body takes the height between header and
                 // footer, and scrolls what does not fit (a long menu
@@ -338,7 +354,7 @@ impl<'b> crate::rx::Component<'b> for Dialog<'b> {
                 let body = div().text_sm().child(content(cx));
                 panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1().scroll_y()) } else { panel.child(body) };
             }
-            if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
+            if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx, open))); }
             if close_button {
                 let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
                     .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
@@ -719,6 +735,8 @@ impl<'b> Sheet<'b> {
     pub fn backdrop_keeps_open(self) -> Self { Sheet(self.0.backdrop_keeps_open()) }
 }
 
+accessible!(Sheet, 0.metadata);
+
 impl<'b> crate::rx::Component<'b> for Sheet<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         crate::rx::Component::view(self.0, cx)
@@ -736,10 +754,11 @@ impl<'b> crate::rx::Component<'b> for Sheet<'b> {
 /// a dialog named by its trigger's words. The content is built in its own
 /// scope while shown.
 pub struct HoverCard<'b> {
+    metadata: crate::rx::Metadata,
     trigger: Element<'b>,
     content: Part<'b>,
     placement: crate::graph::Placement,
-    open: Option<super::Binding<'b, bool>>,
+    open: super::Binding<'b, bool>,
     disabled: Option<super::Prop<'b, bool>>,
     label: Option<crate::rx::Text>,
     labelled_by: Option<crate::name::NameId>,
@@ -754,14 +773,14 @@ impl Styled for HoverCard<'_> {
 impl<'b> HoverCard<'b> {
     /// A hover card that shows `content` for `trigger`.
     pub fn new(trigger: Element<'b>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
-        HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, open: None, disabled: None, label: None, labelled_by: None, delay: None, style: StyleRefinement::default() }
+        HoverCard { metadata: Default::default(), trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, open: super::Binding::own(false), disabled: None, label: None, labelled_by: None, delay: None, style: StyleRefinement::default() }
     }
     /// Where the card sits against its trigger (below, start-aligned by
     /// default).
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether the card shows, kept where the app says: written `true`, it
     /// shows until nothing holds it (or the app closes it).
-    pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    pub fn open(self, open: impl super::IntoBinding<'b, bool>) -> Self { super::Changes::with_value(self, open) }
     /// It never opens while `f` holds.
     pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(super::Prop::Rule(Box::new(f))); self }
     /// The card's name, in place of its trigger's words.
@@ -775,11 +794,13 @@ impl<'b> HoverCard<'b> {
     pub fn delay(mut self, ms: f64) -> Self { self.delay = Some(ms); self }
 }
 
+accessible!(HoverCard, metadata);
+
 impl<'b> crate::rx::Component<'b> for HoverCard<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let HoverCard { trigger, content, placement, open, disabled, label, labelled_by, delay, style } = self;
+        let HoverCard { metadata, trigger, content, placement, open, disabled, label, labelled_by, delay, style } = self;
         let (hovered, over_card, focused, within, dismissed) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-        let open = cx.bound_or(open, false);
+        let open = cx.place(open);
         let off = cx.disabled_flag(disabled);
         let (anchor, card, hint) = (cx.node_ref(), cx.node_ref(), cx.node_ref());
         let delay = delay.unwrap_or_else(crate::components::tooltip::tooltip_delay);
@@ -836,7 +857,7 @@ impl<'b> crate::rx::Component<'b> for HoverCard<'b> {
                 (None, None) => card_el.named_by_anchor(),
             };
             card_el.style.refine(style);
-            crate::rx::portal(card_el)
+            crate::rx::portal(metadata.apply(card_el))
         }))
     }
 }
@@ -927,6 +948,8 @@ impl<'b> AlertDialog<'b> {
     pub fn keyboard(mut self, on: bool) -> Self { self.dialog = self.dialog.keyboard(on); self }
 }
 
+accessible!(AlertDialog, dialog.metadata);
+
 impl<'b> crate::rx::Component<'b> for AlertDialog<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         alert_dialog(cx, self)
@@ -990,8 +1013,10 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) {
 }
 
 controls! {
-    { ['b] Popover<'b> => id: id }
-    { ['b] Dialog<'b> => id: id; label: name; description: description }
-    { ['b] Sheet<'b> => id: 0.id; description: 0.description }
-    { ['b] AlertDialog<'b> => id: dialog.id; description: dialog.description }
+    { Popover => value(bool): open; id: id }
+    { Dialog => value(bool): open; id: id; label: name; description: description }
+    { Sheet => value(bool): 0.open; id: 0.id; description: 0.description }
+    { AlertDialog => value(bool): open; id: dialog.id; description: dialog.description }
 }
+
+controls! { { HoverCard => value(bool): open } }

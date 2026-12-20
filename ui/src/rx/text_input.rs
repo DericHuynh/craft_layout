@@ -32,12 +32,13 @@ pub use token_field::{Segment, TokenField};
 
 /// A text field bound to a writable cell of `String`.
 pub struct TextInput<'b> {
-    build: Box<dyn FnOnce(&mut Ui<'b>, Options<'b>) -> View<'b> + 'b>,
+    value: super::components::Binding<'b, String>,
     options: Options<'b>,
 }
 
 #[derive(Default)]
 struct Options<'b> {
+    caps: super::Capabilities<'b>,
     rich: Option<super::components::RichEditor<'b>>,
     auto_focus: bool,
     /// Filled with a handle to the field (to focus it: `Field` does on a
@@ -96,8 +97,6 @@ struct Options<'b> {
     rows: Option<u32>,
     /// The app's styles over the field's own (`.flex_1()`, `.w(..)`).
     style: crate::style::StyleRefinement,
-    /// What each edit the user makes also does, with the new text.
-    on_change: Option<Box<dyn Fn(&mut Ui<'b>, &String) + 'b>>,
     /// Code: monospaced, lines unwrapped and numbered, the caret's marked.
     code: bool,
     /// Tab types a tab (code, or `tab_types`).
@@ -178,12 +177,7 @@ impl<'b> TextInput<'b> {
     /// model's field, an entry's) or a [`Binding`](crate::rx::components::Binding).
     /// Held erased, so one field's code serves every kind of place.
     pub fn new(value: impl crate::rx::components::IntoBinding<'b, String>) -> Self {
-        let value = value.into_binding();
-        TextInput { build: Box::new(move |cx, mut options| {
-            let value = match options.on_change.take() { Some(heard) => value.on_change(heard), None => value };
-            let value = cx.place(value);
-            field(cx, value, options)
-        }), options: Options::default() }
+        TextInput { value: value.into_binding(), options: Options::default() }
     }
     pub(crate) fn editable_combobox(mut self, showing: super::Derived<'b, bool>, list: Input<'b, Option<crate::view::ElementRef>>) -> Self {
         self.options.combobox = Some((showing, list));
@@ -249,7 +243,7 @@ impl<'b> TextInput<'b> {
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into(); self }
     /// `f` after each edit the user makes (typing, a paste, a cut), with
     /// the new text; the app's own writes to the place do not run it.
-    pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &String) + 'b) -> Self { self.options.on_change = Some(Box::new(f)); self }
+    pub fn on_change(self, f: impl Fn(&mut Ui<'b>, &String) + 'b) -> Self { super::components::Changes::on_change(self, f) }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
     /// Focus the field when it mounts.
@@ -385,10 +379,12 @@ impl crate::style::Styled for TextInput<'_> {
     fn style_mut(&mut self) -> &mut crate::style::StyleRefinement { &mut self.options.style }
 }
 
+capabilities!(TextInput, options.caps => Focusable, Scrollable);
+
 impl<'b> crate::rx::Component<'b> for TextInput<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let TextInput { build, options } = self;
-        build(cx, options)
+        let value = cx.place(self.value);
+        field(cx, value, self.options)
     }
 }
 
@@ -1164,7 +1160,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         if let Some(f) = on_clear { f(cx); }
         true
     };
-    let field_ref = match options.node_ref { Some(slot) => slot, None => cx.node_ref() };
+    let field_ref = options.node_ref.or_else(|| options.caps.take_focus_ref()).unwrap_or_else(|| cx.node_ref());
     let this = cx.this();
     let text_bounds = cx.bounds_cell();
     let field_bounds = cx.bounds_cell();
@@ -1807,6 +1803,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some(source) = options.description_source { root = root.aria_described_by_ref(source); }
     // The hint goes on the editable control, not a wrapper around it: a
     // labelled field's placeholder is its hint.
+    let mut caps = core::mem::take(&mut options.caps);
+    if let Some(description) = caps.take_description() { options.description = Some(description); }
     let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));
     match options.error.take() {
         // The hint, then what is wrong while something is.
@@ -1820,6 +1818,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     root.scrolling_part().scroll = Some(if code { (true, true) } else if rows.is_some() { (false, true) } else { (true, false) });
     let pad = if affixed { 0.0 } else { 16.0 };
     if let Some(rows) = options.max_rows.or(rows) { root = root.max_h(px(20.0 * rows as f32 + pad)); }
+    root = caps.apply(root);
     root.id = options.id;
     if !affixed {
         root.style.refine(&options.style);
@@ -1943,7 +1942,7 @@ pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) {
 
 
 controls! {
-    { ['b] TextInput<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description; size: options.size }
+    { TextInput => value(String): value; id: options.id; disabled: options.disabled; label: options.label; description: options.description; size: options.size }
 }
 
 /// Lines under what an input method composes, as `marks` says (bytes of

@@ -169,14 +169,15 @@ impl VirtualLayout for Waterfall {
 }
 
 /// A named, keyboard-scrollable viewport. Style it with a bounded height.
-/// The caller owns the offset so that e.g. a search can reveal a tile.
+/// Pass an initial offset or share one to reveal a tile from a search.
 pub fn virtual_tiles<'b>(
     cx: &mut Ui<'b>,
     label: impl Into<rx::Text>,
     layout: impl VirtualLayout + 'b,
-    offset: Input<'b, (f32, f32)>,
+    offset: impl IntoBinding<'b, (f32, f32)>,
     build: impl for<'c> Fn(&mut Sub<'c, 'b>, usize) -> View<'c> + 'b,
 ) -> Element<'b> {
+    let offset = cx.bound_input(offset.into_binding());
     let size = cx.bounds_cell();
     let count = layout.count();
     let (width, height) = layout.extent();

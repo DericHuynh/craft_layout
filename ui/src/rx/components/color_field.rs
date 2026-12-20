@@ -137,6 +137,7 @@ const START: Hsla = Hsla { h: 0.0, s: 1.0, l: 0.5, a: 1.0 };
 /// An editable color, in hexadecimal or as a single channel. Enter and blur
 /// commit a valid draft, and an invalid draft restores the last color.
 pub struct ColorField<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Option<Hsla>>,
     channel: Option<ColorChannel>,
     label: Option<Text>,
@@ -151,7 +152,7 @@ pub struct ColorField<'b> {
 impl<'b> ColorField<'b> {
     /// A hexadecimal color field bound to `value`. `None` displays an empty field.
     pub fn new(value: impl IntoBinding<'b, Option<Hsla>>) -> Self {
-        Self { value: value.into_binding(), channel: None, label: None, disabled: None, read_only: None,
+        Self { caps: Default::default(), value: value.into_binding(), channel: None, label: None, disabled: None, read_only: None,
             invalid: None, required: false, id: None, style: StyleRefinement::default() }
     }
 
@@ -212,9 +213,11 @@ fn change_by(color: Option<Hsla>, channel: Option<ColorChannel>, step: f32) -> H
     }
 }
 
+capabilities!(ColorField, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for ColorField<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorField { value, channel, label, disabled, read_only, invalid, required, id, style } = self;
+        let ColorField { caps, value, channel, label, disabled, read_only, invalid, required, id, style } = self;
         let value = cx.place(value);
         let off = cx.disabled_flag(disabled);
         let fixed = cx.read_only_flag(read_only);
@@ -269,7 +272,7 @@ impl<'b> crate::rx::Component<'b> for ColorField<'b> {
                 digits.len() <= 8 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
             });
         } else { input = input.select_all_on_tab().input_kind(crate::editing::InputKind::Number); }
-        let mut field = Field::new(label, input);
+        let mut field = Field::new(label, caps.forward(input));
         if required { field = field.required(); }
         let mut root = crate::rx::column().gap_1p5().on(crate::rx::FocusWithin, move |cx, &inside| if !inside { commit(cx); })
             .on(crate::rx::KeyDown, move |cx, event| {

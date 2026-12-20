@@ -6,6 +6,7 @@ use crate::style::{Hsla, StyleRefinement, Styled};
 /// A slider for one channel of a color. The track previews that channel's
 /// range while the other color channels remain fixed.
 pub struct ColorSlider<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Hsla>,
     channel: ColorChannel,
     orientation: Orientation,
@@ -19,6 +20,7 @@ impl<'b> ColorSlider<'b> {
     /// Bind a horizontal slider to one channel of a color.
     pub fn new(value: impl IntoBinding<'b, Hsla>, channel: ColorChannel) -> Self {
         Self {
+            caps: Default::default(),
             value: value.into_binding(), channel, orientation: Orientation::Horizontal,
             label: None, disabled: None, id: None, style: StyleRefinement::default(),
         }
@@ -49,9 +51,11 @@ impl Control for ColorSlider<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.id }
 }
 
+capabilities!(ColorSlider, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for ColorSlider<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorSlider { value, channel, orientation, label, disabled, id, style } = self;
+        let ColorSlider { caps, value, channel, orientation, label, disabled, id, style } = self;
         let value = cx.place(value);
         let channel_value = Binding::split(move |cx| channel.get(cx[value]), move |cx, next| {
             let previous = cx[value];
@@ -64,6 +68,6 @@ impl<'b> crate::rx::Component<'b> for ColorSlider<'b> {
         *slider.disabled_slot() = disabled;
         *slider.id_slot() = id;
         *slider.style_mut() = style;
-        slider
+        caps.forward(slider)
     }
 }

@@ -67,21 +67,22 @@ impl Thumb {
 /// content scrolls and a moment after, and while the pointer is over the
 /// area. A thumb widens under the pointer.
 pub struct ScrollArea<'b> {
+    caps: crate::rx::Capabilities<'b>,
     content: View<'b>,
     axes: (bool, bool),
     show: ScrollbarShow,
-    offset: Option<crate::rx::Input<'b, (f32, f32)>>,
+    offset: super::Binding<'b, (f32, f32)>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<'b> Styled for ScrollArea<'b> {
+impl Styled for ScrollArea<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ScrollArea<'b> {
     /// `content`, scrolling up and down.
-    pub fn new(content: impl IntoView<'b>) -> Self { ScrollArea { content: content.into_view(), axes: (false, true), show: ScrollbarShow::Scrolling, offset: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(content: impl IntoView<'b>) -> Self { ScrollArea { caps: Default::default(), content: content.into_view(), axes: (false, true), show: ScrollbarShow::Scrolling, offset: super::Binding::own((0., 0.)), id: None, style: StyleRefinement::default() } }
     /// Scrolling sideways instead.
     pub fn horizontal(mut self) -> Self { self.axes = (true, false); self }
     /// Scrolling both ways.
@@ -90,14 +91,16 @@ impl<'b> ScrollArea<'b> {
     pub fn show(mut self, show: ScrollbarShow) -> Self { self.show = show; self }
     /// Its offset, kept where the app says: the app reads it and sets it to
     /// scroll.
-    pub fn offset(mut self, cell: crate::rx::Input<'b, (f32, f32)>) -> Self { self.offset = Some(cell); self }
+    pub fn offset(self, cell: impl super::IntoBinding<'b, (f32, f32)>) -> Self { super::Changes::with_value(self, cell) }
 }
+
+capabilities!(ScrollArea, caps => Focusable, Scrollable);
 
 impl<'b> crate::rx::Component<'b> for ScrollArea<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ScrollArea { content, axes, show, offset, id, style } = self;
+        let ScrollArea { caps, content, axes, show, offset, id, style } = self;
         let root = {
-            let offset = offset.unwrap_or_else(|| cx.input((0.0f32, 0.0f32)));
+            let offset = cx.bound_input(offset);
             let range = cx.scroll_range_cell();
             let bounds = cx.bounds_cell();
             let hovered = cx.input(false);
@@ -115,6 +118,7 @@ impl<'b> crate::rx::Component<'b> for ScrollArea<'b> {
             let visible = move |cx: &Ctx<'b>| show == ScrollbarShow::Always || cx[hovered] || cx[recent];
             let mut viewport = div().size_full().scroll_offset(offset).scroll_range(range).bounds(bounds).child(content);
             viewport.scrolling_part().scroll = Some(axes);
+            let viewport = caps.apply_viewport(viewport);
             let mut root = div().size_full().overflow_hidden().on(crate::rx::Hover, move |cx, &on| cx[hovered] = on).child(viewport);
             for vertical in [true, false] {
                 if (vertical && !axes.1) || (!vertical && !axes.0) { continue; }
@@ -197,7 +201,7 @@ fn bar<'b>(vertical: bool, offset: crate::rx::Input<'b, (f32, f32)>, range: crat
 
 
 controls! {
-    { ['b] ScrollArea<'b> => id: id }
+    { ScrollArea => value((f32, f32)): offset; id: id }
 }
 
 #[cfg(test)]

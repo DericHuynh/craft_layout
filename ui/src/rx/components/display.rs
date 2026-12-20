@@ -11,6 +11,7 @@ use crate::rx::{IntoView, Sub};
 /// marked required, dimmed while disabled, and focusing the control it
 /// names when pressed (`for_control`).
 pub struct Label<'b> {
+    metadata: crate::rx::Metadata,
     text: crate::rx::Text,
     secondary: Option<crate::rx::Text>,
     required: bool,
@@ -25,7 +26,7 @@ impl Styled for Label<'_> {
 
 impl<'b> Label<'b> {
     /// A label showing `text`.
-    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Label { text: text.into(), secondary: None, required: false, disabled: None, control: None, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Label { metadata: Default::default(), text: text.into(), secondary: None, required: false, disabled: None, control: None, style: StyleRefinement::default() } }
     /// Muted text after the label.
     pub fn secondary(mut self, text: impl Into<crate::rx::Text>) -> Self { self.secondary = Some(text.into()); self }
     /// Marks what it names as required: an asterisk in the danger color,
@@ -37,10 +38,12 @@ impl<'b> Label<'b> {
     pub fn for_control(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.control = Some(slot); self }
 }
 
+accessible!(Label, metadata);
+
 impl<'b> crate::rx::Component<'b> for Label<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         use crate::looks::LabelPart;
-        let Label { text, secondary, required, disabled, control, style } = self;
+        let Label { metadata, text, secondary, required, disabled, control, style } = self;
         let disabled = cx.disabled_flag(disabled);
         let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(text.element())
             .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s });
@@ -54,13 +57,14 @@ impl<'b> crate::rx::Component<'b> for Label<'b> {
             row = row.cursor_pointer().on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && let Some(el) = cx[slot] { el.focus_within(); });
         }
         row.style.refine(&style);
-        row
+        metadata.apply(row)
     }
 }
 
 /// A key or shortcut, after the kit's `Kbd`: one cap, or one per key of a
 /// combination (`Kbd::combo(["Ctrl", "K"])`).
-pub struct Kbd { keys: Vec<crate::rx::Text>, size: Option<Size>, style: StyleRefinement }
+pub struct Kbd {
+    metadata: crate::rx::Metadata, keys: Vec<crate::rx::Text>, size: Option<Size>, style: StyleRefinement }
 
 impl Styled for Kbd {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -68,10 +72,12 @@ impl Styled for Kbd {
 
 impl Kbd {
     /// A key or shortcut showing `keys`.
-    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: alloc::vec![keys.into()], size: None, style: StyleRefinement::default() } }
+    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { metadata: Default::default(), keys: alloc::vec![keys.into()], size: None, style: StyleRefinement::default() } }
     /// A combination, a cap for each key in order (`["Ctrl", "Shift", "P"]`).
-    pub fn combo(keys: impl IntoIterator<Item = impl Into<crate::rx::Text>>) -> Self { Kbd { keys: keys.into_iter().map(Into::into).collect(), size: None, style: StyleRefinement::default() } }
+    pub fn combo(keys: impl IntoIterator<Item = impl Into<crate::rx::Text>>) -> Self { Kbd { metadata: Default::default(), keys: keys.into_iter().map(Into::into).collect(), size: None, style: StyleRefinement::default() } }
 }
+
+accessible!(owned Kbd, metadata);
 
 impl<'b> crate::rx::Component<'b> for Kbd {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
@@ -94,12 +100,13 @@ fn kbd<'b>(k: Kbd, size: Option<Size>) {
     let mut keys = k.keys;
     let mut row = if keys.len() == 1 { cap(keys.remove(0)) } else { keys.into_iter().fold(crate::rx::row().items_center().gap_1(), |row, key| row.child(cap(key))) };
     row.style.refine(&k.style);
-    row
+    k.metadata.apply(row)
 }
 
 /// A line between content, horizontal unless `vertical`, optionally
 /// labeled, after the kit's `Separator`.
-pub struct Separator { label: Option<crate::rx::Text>, vertical: bool, dashed: bool, decorative: bool, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Separator {
+    metadata: crate::rx::Metadata, label: Option<crate::rx::Text>, vertical: bool, dashed: bool, decorative: bool, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Separator {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -107,7 +114,7 @@ impl Styled for Separator {
 
 impl Separator {
     /// A horizontal line.
-    pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, decorative: false, id: None, style: StyleRefinement::default() } }
+    pub fn horizontal() -> Self { Separator { metadata: Default::default(), label: None, vertical: false, dashed: false, decorative: false, id: None, style: StyleRefinement::default() } }
     /// A vertical line.
     pub fn vertical() -> Self { Separator { vertical: true, ..Self::horizontal() } }
     /// A dashed line instead of a solid one.
@@ -116,6 +123,8 @@ impl Separator {
     /// `presentation`), where the line is decoration.
     pub fn decorative(mut self) -> Self { self.decorative = true; self }
 }
+
+accessible!(owned Separator, metadata);
 
 impl<'b> crate::rx::Component<'b> for Separator {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
@@ -149,13 +158,14 @@ impl<'b> crate::rx::Component<'b> for Separator {
         }
         root.id = self.id;
         root.style.refine(&self.style);
-        root.into()
+        self.metadata.apply(root).into()
     }
 }
 
 
 /// A short label in a colored pill, after the kit's `Tag`.
-pub struct Tag { text: crate::rx::Text, variant: ButtonVariant, size: Option<Size>, outline: bool, rounded_full: bool, style: StyleRefinement }
+pub struct Tag {
+    metadata: crate::rx::Metadata, text: crate::rx::Text, variant: ButtonVariant, size: Option<Size>, outline: bool, rounded_full: bool, style: StyleRefinement }
 
 impl Styled for Tag {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -163,7 +173,7 @@ impl Styled for Tag {
 
 impl Tag {
     /// A tag showing `text`, secondary and medium-sized.
-    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Tag { text: text.into(), variant: ButtonVariant::Secondary, size: None, outline: false, rounded_full: false, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Tag { metadata: Default::default(), text: text.into(), variant: ButtonVariant::Secondary, size: None, outline: false, rounded_full: false, style: StyleRefinement::default() } }
     /// The tag's color variant.
     pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
     /// The primary color.
@@ -186,6 +196,8 @@ impl Tag {
     pub fn with_size(mut self, size: Size) -> Self { self.size = Some(size); self }
 }
 
+accessible!(owned Tag, metadata);
+
 impl<'b> crate::rx::Component<'b> for Tag {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let size = crate::env::control_size(cx, self.size);
@@ -206,12 +218,13 @@ fn tag<'b>(t: Tag, size: Option<Size>) {
     let content = t.text.element();
     let mut row = sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Tag>(&options)), size, |tag, size| tag.h(crate::style::px(size.height()))).child(content);
     row.style.refine(&t.style);
-    row
+    t.metadata.apply(row)
 }
 
 /// A count, dot or icon over the top-right corner of a child, after the
 /// kit's `Badge`. The count follows cells; zero shows nothing.
 pub struct Badge<'b> {
+    metadata: crate::rx::Metadata,
     count: Box<dyn Fn(&Ctx<'b>) -> usize + 'b>,
     max: usize,
     dot: bool,
@@ -227,7 +240,7 @@ impl Styled for Badge<'_> {
 
 impl<'b> Badge<'b> {
     /// A badge with no count, mark or child yet.
-    pub fn new() -> Self { Badge { count: Box::new(|_| 0), max: 99, dot: false, icon: None, color: None, child: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Badge { metadata: Default::default(), count: Box::new(|_| 0), max: 99, dot: false, icon: None, color: None, child: None, style: StyleRefinement::default() } }
     /// The count, following cells; zero shows nothing.
     pub fn count(mut self, f: impl Fn(&Ctx<'b>) -> usize + 'b) -> Self { self.count = Box::new(f); self }
     /// The largest count shown; above it shows `max+` (default 99).
@@ -246,12 +259,14 @@ impl Default for Badge<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(Badge, metadata);
+
 impl<'b> crate::rx::Component<'b> for Badge<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
     fn into_component_view(self) -> View<'b> {
         use crate::looks::BadgeMark;
-        let Badge { count, max, dot, icon, color, child, style } = self;
+        let Badge { metadata, count, max, dot, icon, color, child, style } = self;
         let color = color.unwrap_or(crate::theme::colors().danger);
         let look = move |mark| kit::<crate::looks::Badge>(&crate::looks::BadgeOptions { mark, color });
         let (dot_look, icon_look, count_look) = (look(BadgeMark::Dot), look(BadgeMark::Icon), look(BadgeMark::Count));
@@ -281,13 +296,14 @@ impl<'b> crate::rx::Component<'b> for Badge<'b> {
         holder.children.push(mark);
         root = root.child(holder.place(crate::rx::At::overlay(|at| at.top(crate::style::px(offset)).right(crate::style::px(offset)))));
         root.take_app_style(&style);
-        root.into()
+        metadata.apply(root).into()
     }
 }
 
 /// A progress bar, after the kit's `Progress`: a share of 0 to 100 that
 /// follows cells, or indeterminate (`None`).
 pub struct Progress<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Rule<'b, Option<f32>>,
     min: f32,
     max: f32,
@@ -320,7 +336,7 @@ impl<'b> Progress<'b> {
     /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
     /// share from 0 to 1 use [`fraction`](Self::fraction).
     /// The closure may give a plain number (`cx[done]`) or an `Option`.
-    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { value: Box::new(move |cx| value(cx).into()), min: 0.0, max: 100.0, value_text: None, label: None, variant: ProgressVariant::Default, id: None, style: StyleRefinement::default() } }
+    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { caps: Default::default(), value: Box::new(move |cx| value(cx).into()), min: 0.0, max: 100.0, value_text: None, label: None, variant: ProgressVariant::Default, id: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
     /// The measured range (default 0 to 100). A range with equal bounds
@@ -349,6 +365,8 @@ fn range_share(value: f32, min: f32, max: f32) -> f32 {
     if min == max { 0.0 } else { ((f64::from(range_value(value, min, max)) - f64::from(min)) / (f64::from(max) - f64::from(min))) as f32 }
 }
 
+capabilities!(Progress, caps => );
+
 impl<'b> crate::rx::Component<'b> for Progress<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         range_bar(cx, self, Role::ProgressBar)
@@ -356,7 +374,8 @@ impl<'b> crate::rx::Component<'b> for Progress<'b> {
 }
 
 fn range_bar<'b>(cx: &mut crate::rx::Ui<'b>, p: Progress<'b>, role: Role) -> crate::rx::Element<'b> {
-    let Progress { value, min, max, value_text, label, variant, id, style } = p;    let value = cx.derive(value);
+    let Progress { caps, value, min, max, value_text, label, variant, id, style } = p;
+    let value = cx.derive(value);
     let mut bar = div().role(role).look(&kit::<crate::looks::Progress>(&false))
         .aria_value(move |cx| cx[value].map(|v| [range_value(v, min, max), min, max]))
         .aria_value_text(move |cx| match cx[value] {
@@ -376,7 +395,7 @@ fn range_bar<'b>(cx: &mut crate::rx::Ui<'b>, p: Progress<'b>, role: Role) -> cra
     bar = bar.aria_label(label.clone().unwrap_or_else(|| if role == Role::Meter { crate::strings::KitMessage::Meter.into() } else { crate::strings::KitMessage::Progress.into() }));
     bar.take_app_style(&style);
     bar.id = id;
-    bar
+    caps.apply(bar)
 }
 
 /// A read-only measurement within a range, such as disk usage or signal
@@ -398,12 +417,14 @@ impl<'b> Meter<'b> {
 impl Styled for Meter<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.0.style }
 }
-impl<'b> super::Labeled for Meter<'b> {
+impl super::Labeled for Meter<'_> {
     fn label_slot(&mut self) -> &mut Option<crate::rx::Text> { &mut self.0.label }
 }
 impl super::Control for Meter<'_> {
     fn id_slot(&mut self) -> &mut Option<crate::name::NameId> { &mut self.0.id }
 }
+capabilities!(Meter, 0.caps => );
+
 impl<'b> crate::rx::Component<'b> for Meter<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         range_bar(cx, self.0, Role::Meter)
@@ -413,6 +434,7 @@ impl<'b> crate::rx::Component<'b> for Meter<'b> {
 /// A message with an icon by its kind, after the kit's `Alert`: its
 /// icon replaced or left out, and a close button when dismissible.
 pub struct Alert<'b> {
+    caps: crate::rx::Capabilities<'b>,
     variant: crate::components::AlertVariant,
     title: Option<crate::rx::Text>,
     message: crate::rx::Text,
@@ -429,7 +451,7 @@ impl Styled for Alert<'_> {
 
 impl<'b> Alert<'b> {
     /// An alert of `variant` with `message`.
-    pub fn new(variant: crate::components::AlertVariant, message: impl Into<crate::rx::Text>) -> Self { Alert { variant, title: None, message: message.into(), icon: None, dismissible: false, on_dismiss: None, style: StyleRefinement::default() } }
+    pub fn new(variant: crate::components::AlertVariant, message: impl Into<crate::rx::Text>) -> Self { Alert { caps: Default::default(), variant, title: None, message: message.into(), icon: None, dismissible: false, on_dismiss: None, style: StyleRefinement::default() } }
     /// A bold title above the message.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
     /// `icon` in place of the variant's.
@@ -442,9 +464,11 @@ impl<'b> Alert<'b> {
     pub fn on_dismiss(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.dismissible = true; self.on_dismiss = Some(Box::new(f)); self }
 }
 
+capabilities!(Alert, caps => );
+
 impl<'b> crate::rx::Component<'b> for Alert<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Alert { variant, title, message, icon, dismissible, on_dismiss, style } = self;
+        let Alert { caps, variant, title, message, icon, dismissible, on_dismiss, style } = self;
         let look = |icon| kit::<crate::looks::Alert>(&crate::looks::AlertOptions { variant, icon });
         let mut text_column = div().gap_1();
         if let Some(title) = &title { text_column = text_column.child(div().text_sm().font_semibold().child(title.element())); }
@@ -463,19 +487,20 @@ impl<'b> crate::rx::Component<'b> for Alert<'b> {
                     .child(crate::rx::icon(crate::components::IconName::Close)));
         }
         root.style.refine(&style);
-        root
+        caps.apply(root)
     }
 }
 
 /// A link, after the kit's `Link`: opens its address (a checked
 /// [`crate::url::Url`]), or runs a handler.
 pub struct Link<'b> {
+    caps: crate::rx::Capabilities<'b>,
     text: crate::rx::Text,
     href: Option<crate::url::Url<'b>>,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// Disabled while it holds: shown dimmed, out of Tab's order, and a
     /// press does nothing.
-    disabled: Option<alloc::rc::Rc<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    disabled: Option<Prop<'b, bool>>,
     /// The current page's link while it holds (`aria-current="page"`).
     current: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     style: StyleRefinement,
@@ -487,23 +512,31 @@ impl Styled for Link<'_> {
 
 impl<'b> Link<'b> {
     /// A link showing `text`.
-    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Link { text: text.into(), href: None, on_click: None, disabled: None, current: None, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Link { caps: Default::default(), text: text.into(), href: None, on_click: None, disabled: None, current: None, style: StyleRefinement::default() } }
     /// The address the link opens.
     pub fn href(mut self, href: crate::url::Url<'b>) -> Self { self.href = Some(href); self }
     /// Runs `f` when the link is clicked.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
     /// Disabled while `f` holds: dimmed, skipped by Tab, and it neither
     /// opens nor runs anything.
-    pub fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.disabled = Some(alloc::rc::Rc::new(f)); self }
+    pub fn disabled(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { super::Disable::disabled(self, f) }
     /// The link to the page shown while `f` holds (`aria-current="page"`).
     pub fn current(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.current = Some(Box::new(f)); self }
 }
+
+capabilities!(Link, caps => Focusable, Pressable);
 
 impl<'b> crate::rx::Component<'b> for Link<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
     fn into_component_view(self) -> View<'b> {
-        let Link { text, href, on_click, disabled, current, style } = self;
+        let Link { caps, text, href, on_click, disabled, current, style } = self;
+        let disabled = disabled.map(|rule| -> alloc::rc::Rc<dyn Fn(&Ctx<'b>) -> bool + 'b> {
+            match rule {
+                Prop::Const(off) => alloc::rc::Rc::new(move |_| off),
+                Prop::Rule(rule) => alloc::rc::Rc::from(rule),
+            }
+        });
         let mut root = div().role(Role::Link).focusable().w_fit().h_fit().look(&kit::<crate::looks::Link>(&())).child(text.element());
         if let Some(href) = &href { root = root.href(&href.text()); }
         if let Some(off) = disabled.clone() {
@@ -511,19 +544,21 @@ impl<'b> crate::rx::Component<'b> for Link<'b> {
             root = root.state(crate::a11y::State::Disabled, move |cx| off(cx)).style_with(move |cx, s| if dim(cx) { s.opacity(0.5) } else { s });
         }
         if let Some(current) = current { root = root.state(crate::a11y::State::Current, move |cx| current(cx)); }
+        let blocked = disabled.clone();
         root = root.on(crate::rx::Click, move |cx, _| {
             if disabled.as_ref().is_some_and(|off| off(cx)) { return; }
             if let Some(href) = &href { crate::platform::platform().open_url(href); }
             if let Some(f) = &on_click { f(cx); }
         });
         root.take_app_style(&style);
-        root.into()
+        caps.apply_when(root, move |cx| !blocked.as_ref().is_some_and(|f| f(cx))).into()
     }
 }
 
 /// An empty state: media, title, description and actions, after the kit's
 /// `Empty`.
-pub struct Empty<'b> { media: Option<View<'b>>, title: Option<crate::rx::Text>, description: Option<crate::rx::Text>, actions: Vec<View<'b>>, style: StyleRefinement }
+pub struct Empty<'b> {
+    metadata: crate::rx::Metadata, media: Option<View<'b>>, title: Option<crate::rx::Text>, description: Option<crate::rx::Text>, actions: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for Empty<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -531,7 +566,7 @@ impl Styled for Empty<'_> {
 
 impl<'b> Empty<'b> {
     /// An empty state with nothing in it yet.
-    pub fn new() -> Self { Empty { media: None, title: None, description: None, actions: Vec::new(), style: StyleRefinement::default() } }
+    pub fn new() -> Self { Empty { metadata: Default::default(), media: None, title: None, description: None, actions: Vec::new(), style: StyleRefinement::default() } }
     /// A picture or icon at the top.
     pub fn media(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.media = Some(view.into_view()); self }
     /// The title.
@@ -543,6 +578,8 @@ impl<'b> Empty<'b> {
 impl Default for Empty<'_> {
     fn default() -> Self { Self::new() }
 }
+
+accessible!(Empty, metadata);
 
 impl<'b> crate::rx::Component<'b> for Empty<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
@@ -562,12 +599,13 @@ impl<'b> crate::rx::Component<'b> for Empty<'b> {
             root = root.child(actions);
         }
         root.style.refine(&self.style);
-        root.into()
+        self.metadata.apply(root).into()
     }
 }
 
 /// A titled group of content, after the kit's `GroupBox`.
-pub struct GroupBox<'b> { variant: crate::components::GroupBoxVariant, title: Option<crate::rx::Text>, children: Vec<View<'b>>, style: StyleRefinement }
+pub struct GroupBox<'b> {
+    caps: crate::rx::Capabilities<'b>, variant: crate::components::GroupBoxVariant, title: Option<crate::rx::Text>, children: Vec<View<'b>>, style: StyleRefinement }
 
 impl Styled for GroupBox<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -575,7 +613,7 @@ impl Styled for GroupBox<'_> {
 
 impl<'b> GroupBox<'b> {
     /// An empty group box of the normal variant.
-    pub fn new() -> Self { GroupBox { variant: crate::components::GroupBoxVariant::Normal, title: None, children: Vec::new(), style: StyleRefinement::default() } }
+    pub fn new() -> Self { GroupBox { caps: Default::default(), variant: crate::components::GroupBoxVariant::Normal, title: None, children: Vec::new(), style: StyleRefinement::default() } }
     /// The group box's variant.
     pub fn with_variant(mut self, variant: crate::components::GroupBoxVariant) -> Self { self.variant = variant; self }
     /// The title above the content.
@@ -588,6 +626,8 @@ impl Default for GroupBox<'_> {
     fn default() -> Self { Self::new() }
 }
 
+capabilities!(GroupBox, caps => );
+
 impl<'b> crate::rx::Component<'b> for GroupBox<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
@@ -598,7 +638,7 @@ impl<'b> crate::rx::Component<'b> for GroupBox<'b> {
         if let Some(t) = &self.title { root = root.child(div().look(&look(GroupBoxPart::Title)).child(t.element())); }
         root = root.child(div().look(&look(GroupBoxPart::Body)).children(self.children));
         root.style.refine(&self.style);
-        root.into()
+        self.caps.apply(root).into()
     }
 }
 
@@ -606,6 +646,7 @@ impl<'b> crate::rx::Component<'b> for GroupBox<'b> {
 /// a footer, after GPUI-Kit's `Card`. The parts it is not given are left
 /// out; the title names it for assistive technology.
 pub struct Card<'b> {
+    caps: crate::rx::Capabilities<'b>,
     header: Option<View<'b>>,
     title: Option<crate::rx::Text>,
     description: Option<crate::rx::Text>,
@@ -620,7 +661,7 @@ impl Styled for Card<'_> {
 
 impl<'b> Card<'b> {
     /// An empty card.
-    pub fn new() -> Self { Card { header: None, title: None, description: None, body: Vec::new(), footer: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Card { caps: Default::default(), header: None, title: None, description: None, body: Vec::new(), footer: None, style: StyleRefinement::default() } }
     /// What goes above the title, set off by a line.
     pub fn header(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.header = Some(view.into_view()); self }
     /// The title, which also names the card.
@@ -636,6 +677,8 @@ impl<'b> Card<'b> {
 impl Default for Card<'_> {
     fn default() -> Self { Self::new() }
 }
+
+capabilities!(Card, caps => );
 
 impl<'b> crate::rx::Component<'b> for Card<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
@@ -664,7 +707,7 @@ impl<'b> crate::rx::Component<'b> for Card<'b> {
         }
         if let Some(f) = self.footer { root = root.child(crate::rx::row().items_center().look(&look(CardPart::Footer)).child(f)); }
         root.take_app_style(&self.style);
-        root.into()
+        self.caps.apply(root).into()
     }
 }
 
@@ -672,7 +715,8 @@ impl<'b> crate::rx::Component<'b> for Card<'b> {
 /// lead, fine print or a quote; after GPUI-Kit's typography. Headings are
 /// headings for assistive technology too. Align it as any element
 /// (`.text_center()`).
-pub struct Typography { kind: crate::components::TextKind, tone: Option<crate::components::TextTone>, text: crate::rx::Text, truncate: bool, bold: bool, style: StyleRefinement }
+pub struct Typography {
+    metadata: crate::rx::Metadata, kind: crate::components::TextKind, tone: Option<crate::components::TextTone>, text: crate::rx::Text, truncate: bool, bold: bool, style: StyleRefinement }
 
 impl Styled for Typography {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -680,7 +724,7 @@ impl Styled for Typography {
 
 impl Typography {
     /// `text`, set as `kind`.
-    pub fn new(kind: crate::components::TextKind, text: impl Into<crate::rx::Text>) -> Self { Typography { kind, tone: None, text: text.into(), truncate: false, bold: false, style: StyleRefinement::default() } }
+    pub fn new(kind: crate::components::TextKind, text: impl Into<crate::rx::Text>) -> Self { Typography { metadata: Default::default(), kind, tone: None, text: text.into(), truncate: false, bold: false, style: StyleRefinement::default() } }
     /// The page's title.
     pub fn h1(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::H1, text) }
     /// A section's title.
@@ -714,6 +758,8 @@ impl Typography {
     pub fn truncate(mut self) -> Self { self.truncate = true; self }
 }
 
+accessible!(owned Typography, metadata);
+
 impl<'b> crate::rx::Component<'b> for Typography {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
@@ -726,13 +772,14 @@ impl<'b> crate::rx::Component<'b> for Typography {
         if self.bold { root = root.font_bold(); }
         root = root.child(self.text.element());
         root.take_app_style(&self.style);
-        root.into()
+        self.metadata.apply(root).into()
     }
 }
 
 /// A person's initials on a color their name picks, or a person icon, after
 /// the kit's `Avatar`.
-pub struct Avatar { name: Option<crate::rx::Text>, image: Option<crate::image::ImageId>, size: Size, style: StyleRefinement }
+pub struct Avatar {
+    metadata: crate::rx::Metadata, name: Option<crate::rx::Text>, image: Option<crate::image::ImageId>, size: Size, style: StyleRefinement }
 
 impl Styled for Avatar {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -740,7 +787,7 @@ impl Styled for Avatar {
 
 impl Avatar {
     /// An avatar with no name: a person icon, medium-sized.
-    pub fn new() -> Self { Avatar { name: None, image: None, size: Size::Medium, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Avatar { metadata: Default::default(), name: None, image: None, size: Size::Medium, style: StyleRefinement::default() } }
     /// A picture of the person (`crate::image`), cut to the avatar's
     /// shape; their initials show while it has not loaded.
     pub fn image(mut self, image: crate::image::ImageId) -> Self { self.image = Some(image); self }
@@ -753,6 +800,8 @@ impl Avatar {
 impl Default for Avatar {
     fn default() -> Self { Self::new() }
 }
+
+accessible!(owned Avatar, metadata);
 
 impl<'b> crate::rx::Component<'b> for Avatar {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
@@ -774,15 +823,14 @@ impl<'b> crate::rx::Component<'b> for Avatar {
             root.child(crate::rx::label(crate::strings::KitMessage::Initials(crate::components::avatar::initials(&name))))
         };
         root.style.refine(&self.style);
-        root.into()
+        self.metadata.apply(root).into()
     }
 }
 
 /// `element` with a tooltip: `tip` in a bubble above it, shown a moment
 /// after the pointer enters it (or at once when the keyboard focuses it)
 /// and hidden when the pointer leaves both, after the kit's `.tooltip(..)`.
-#[crate::view]
-pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) {
+pub fn with_tooltip(element: Element<'_>, tip: impl Into<crate::rx::Text>) -> crate::rx::View<'_> {
     Tooltip::new(tip).on(element)
 }
 
@@ -813,8 +861,7 @@ impl Tooltip {
     /// less: it goes at once).
     pub fn close_delay(mut self, ms: f64) -> Self { self.close_delay = ms; self }
     /// `element` with this tooltip.
-    #[crate::view]
-    pub fn on<'b>(self, element: Element<'b>) { tooltip_view(element, self, |_| true) }
+    pub fn on(self, element: Element<'_>) -> crate::rx::View<'_> { tooltip_view(element, self, |_| true) }
 }
 
 /// How long after the last tooltip goes the next one still shows at once.
@@ -946,6 +993,7 @@ fn tooltip_view<'b>(element: Element<'b>, t: Tooltip, when: impl Fn(&Ctx<'b>) ->
 /// Labeled values in columns, after the kit's `DescriptionList`: rows take
 /// items until the next would pass `columns`; a separator is a line across.
 pub struct DescriptionList<'b> {
+    metadata: crate::rx::Metadata,
     items: Vec<(Option<crate::rx::Text>, Option<View<'b>>, Option<usize>)>,
     columns: usize,
     vertical: bool,
@@ -960,7 +1008,7 @@ impl Styled for DescriptionList<'_> {
 
 impl<'b> DescriptionList<'b> {
     /// An empty list of three columns, bordered.
-    pub fn new() -> Self { DescriptionList { items: Vec::new(), columns: 3, vertical: false, bordered: true, label_width: 96.0, style: StyleRefinement::default() } }
+    pub fn new() -> Self { DescriptionList { metadata: Default::default(), items: Vec::new(), columns: 3, vertical: false, bordered: true, label_width: 96.0, style: StyleRefinement::default() } }
     /// A label and its value taking `span` columns.
     pub fn item(mut self, label: impl Into<crate::rx::Text>, value: impl crate::rx::IntoView<'b>, span: usize) -> Self { self.items.push((Some(label.into()), Some(value.into_view()), Some(span))); self }
     /// A line across the list.
@@ -979,12 +1027,14 @@ impl Default for DescriptionList<'_> {
     fn default() -> Self { Self::new() }
 }
 
+accessible!(DescriptionList, metadata);
+
 impl<'b> crate::rx::Component<'b> for DescriptionList<'b> {
     fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
 
     fn into_component_view(self) -> View<'b> {
         use crate::looks::{DescriptionListOptions, DescriptionListPart};
-        let DescriptionList { items, columns, vertical, bordered, label_width, style } = self;
+        let DescriptionList { metadata, items, columns, vertical, bordered, label_width, style } = self;
         let look = |part| kit::<crate::looks::DescriptionList>(&DescriptionListOptions { part, bordered });
         // Rows: items until the next would pass `columns`.
         let mut rows: Vec<Vec<_>> = Vec::new();
@@ -1026,7 +1076,7 @@ impl<'b> crate::rx::Component<'b> for DescriptionList<'b> {
             root = root.child(row);
         }
         root.take_app_style(&style);
-        root.into()
+        metadata.apply(root).into()
     }
 }
 
@@ -1160,7 +1210,8 @@ impl SpinnerVariant {
 /// stops (on a still frame, and asks for no more frames) while paused.
 /// Assistive technology reads it as a busy progress bar, named "Loading"
 /// unless given a label.
-pub struct Spinner<'b> { variant: SpinnerVariant, paused: Option<Prop<'b, bool>>, label: Option<crate::rx::Text>, style: StyleRefinement }
+pub struct Spinner<'b> {
+    metadata: crate::rx::Metadata, variant: SpinnerVariant, paused: Option<Prop<'b, bool>>, label: Option<crate::rx::Text>, style: StyleRefinement }
 
 impl Styled for Spinner<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -1168,7 +1219,7 @@ impl Styled for Spinner<'_> {
 
 impl<'b> Spinner<'b> {
     /// An arc spinner.
-    pub fn new() -> Self { Spinner { variant: SpinnerVariant::Arc, paused: None, label: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Spinner { metadata: Default::default(), variant: SpinnerVariant::Arc, paused: None, label: None, style: StyleRefinement::default() } }
     /// How it turns.
     pub fn variant(mut self, variant: SpinnerVariant) -> Self { self.variant = variant; self }
     /// Still while `f` holds (the kit's `playing(false)`).
@@ -1197,9 +1248,11 @@ fn step_frames<'b>(cx: &mut crate::rx::Ui<'b>, frame: crate::rx::Input<'b, u64>,
     });
 }
 
+accessible!(@impl ['p: 'b, 'b] Spinner<'p>, 'b, metadata);
+
 impl<'p: 'b, 'b> crate::rx::Component<'b> for Spinner<'p> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Spinner { variant, paused, label, style } = self;
+        let Spinner { metadata, variant, paused, label, style } = self;
         let paused = paused.map(|prop| match prop {
             Prop::Const(value) => Prop::Const(value),
             Prop::Rule(rule) => Prop::Rule(Box::new(move |cx| rule(crate::rx::outer(cx)))),
@@ -1261,7 +1314,7 @@ impl<'p: 'b, 'b> crate::rx::Component<'b> for Spinner<'p> {
         };
         root = root.role(Role::ProgressBar).aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Loading.into()));
         root.take_app_style(&style);
-        root
+        metadata.apply(root)
     }
 }
 
@@ -1275,10 +1328,11 @@ pub fn skeleton<'b>() -> Element<'b> {
 }
 
 controls! {
-    { [] Kbd => size: size }
-    { [] Separator => label: label; id: id }
-    { ['b] Label<'b> => disabled: disabled }
-    { ['b] Spinner<'b> => label: label }
-    { ['b] Progress<'b> => id: id; label: label }
-    { ['b] Empty<'b> => description: description }
+    { owned Kbd => size: size }
+    { owned Separator => label: label; id: id }
+    { Label => disabled: disabled }
+    { Link => disabled: disabled }
+    { Spinner => label: label }
+    { Progress => id: id; label: label }
+    { Empty => description: description }
 }

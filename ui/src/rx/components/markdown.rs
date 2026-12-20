@@ -37,6 +37,7 @@ use crate::rx::text_input::{TouchOp, touch_overlays, touch_points, touch_range_a
 /// adjust the range and the toolbar copies it. Text arriving at its end keeps the
 /// selection; a source that changes otherwise clears it.
 pub struct Markdown<'b> {
+    caps: crate::rx::Capabilities<'b>,
     source: Binding<'b, String>,
     on_link: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
     images: Option<Box<dyn Fn(&str) -> Option<crate::image::ImageId> + 'b>>,
@@ -56,7 +57,7 @@ impl<'b> Markdown<'b> {
     /// `Markdown::new(Binding::Own(text))`).
     pub fn new(source: impl IntoBinding<'b, String>) -> Self {
         let options = crate::markdown::Options { close_partial: true, ..Default::default() };
-        Markdown { source: source.into_binding(), on_link: None, images: None, options, selection: Binding::Own(Selection::new()), name: None, id: None, style: StyleRefinement::default() }
+        Markdown { caps: Default::default(), source: source.into_binding(), on_link: None, images: None, options, selection: Binding::Own(Selection::new()), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Runs `f` with a clicked link's address, in place of opening it.
     pub fn on_link(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.on_link = Some(Box::new(f)); self }
@@ -77,7 +78,7 @@ impl<'b> Markdown<'b> {
     /// Where the selection of its text is kept: the app reads it (its
     /// [`text`](Selection::text) is what a copy takes), clears it, or
     /// sets it.
-    pub fn selection(mut self, selection: impl IntoBinding<'b, Selection>) -> Self { self.selection = selection.into_binding(); self }
+    pub fn selection(self, selection: impl IntoBinding<'b, Selection>) -> Self { super::Changes::with_value(self, selection) }
 }
 
 /// The marks on a run of a paragraph's text.
@@ -551,9 +552,11 @@ fn opener<'b: 'c, 'c>(cx: &mut Ui<'c>, on_link: Option<&'b dyn Fn(&mut Ui<'b>, &
     })
 }
 
+capabilities!(Markdown, caps => );
+
 impl<'b> crate::rx::Component<'b> for Markdown<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Markdown { source, on_link, images, options, selection, name, id, style } = self;
+        let Markdown { caps, source, on_link, images, options, selection, name, id, style } = self;
         let root = {
             let source: Bound<'b, String> = cx.place(source);
             let selection: Bound<'b, Selection> = cx.place(selection);
@@ -658,6 +661,7 @@ impl<'b> crate::rx::Component<'b> for Markdown<'b> {
             let mut root = crate::rx::column().gap_3().w_full().dir(crate::style::Dir::Auto).bounds(bounds)
                 .child(blocks).child(controls.place(crate::rx::At::overlay(|at| at)));
             if let Some(name) = name { root = root.role(Role::Region).aria_label(name); }
+            root = caps.apply(root);
             root.id = id;
             root
         };
@@ -667,7 +671,7 @@ impl<'b> crate::rx::Component<'b> for Markdown<'b> {
 
 
 controls! {
-    { ['b] Markdown<'b> => id: id; label: name }
+    { Markdown => value(Selection): selection; id: id; label: name }
 }
 
 #[cfg(test)]

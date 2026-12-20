@@ -37,6 +37,7 @@ pub(crate) fn landing(at: usize, delta: f32, extent: f32, count: usize, looping:
 /// [`Carousel::looping`] goes around. Keys it does not use (the other
 /// axis's arrows) and pans across its axis pass on to what holds it.
 pub struct Carousel<'b> {
+    caps: crate::rx::Capabilities<'b>,
     index: Binding<'b, usize>,
     slides: Vec<View<'b>>,
     vertical: bool,
@@ -47,14 +48,14 @@ pub struct Carousel<'b> {
     style: StyleRefinement,
 }
 
-impl<'b> Styled for Carousel<'b> {
+impl Styled for Carousel<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Carousel<'b> {
     /// A carousel showing the slide at `index`.
     pub fn new(index: impl IntoBinding<'b, usize>) -> Self {
-        Carousel { index: index.into_binding(), slides: Vec::new(), vertical: false, looping: false, on_change: None, name: None, id: None, style: StyleRefinement::default() }
+        Carousel { caps: Default::default(), index: index.into_binding(), slides: Vec::new(), vertical: false, looping: false, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a slide.
     pub fn slide(mut self, view: impl IntoView<'b>) -> Self { self.slides.push(view.into_view()); self }
@@ -69,9 +70,11 @@ impl<'b> Carousel<'b> {
     pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, usize) + 'b) -> Self { self.on_change = Some(Box::new(f)); self }
 }
 
+capabilities!(Carousel, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for Carousel<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Carousel { index, slides, vertical, looping, on_change, name, id, style } = self;
+        let Carousel { caps, index, slides, vertical, looping, on_change, name, id, style } = self;
         let root = {
             let index: Bound<'b, usize> = cx.place(index);
             let count = slides.len();
@@ -179,6 +182,7 @@ impl<'b> crate::rx::Component<'b> for Carousel<'b> {
                 })
                 .child(stage.flex_1())
                 .child(dots);
+            root = caps.apply(root);
             root.id = id;
             root
         };
@@ -188,7 +192,7 @@ impl<'b> crate::rx::Component<'b> for Carousel<'b> {
 
 
 controls! {
-    { ['b] Carousel<'b> => id: id; label: name }
+    { Carousel => value(usize): index; id: id; label: name }
 }
 
 #[cfg(test)]

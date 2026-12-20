@@ -66,6 +66,7 @@ impl<'b> Command<'b> {
 /// The app opens the palette by setting its `open` cell, from a button or
 /// from a keymap action of its own.
 pub struct CommandPalette<'b> {
+    metadata: crate::rx::Metadata,
     open: Binding<'b, bool>,
     groups: Vec<(Option<Text>, Vec<Command<'b>>)>,
     placeholder: Text,
@@ -75,14 +76,14 @@ pub struct CommandPalette<'b> {
 }
 
 /// Styles the palette's dialog card.
-impl<'b> Styled for CommandPalette<'b> {
+impl Styled for CommandPalette<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> CommandPalette<'b> {
     /// A palette shown while `open` holds.
     pub fn new(open: impl IntoBinding<'b, bool>) -> Self {
-        CommandPalette { open: open.into_binding(), groups: Vec::new(), placeholder: Text::from(crate::strings::KitMessage::CommandSearch), name: None, id: None, style: StyleRefinement::default() }
+        CommandPalette { metadata: Default::default(), open: open.into_binding(), groups: Vec::new(), placeholder: Text::from(crate::strings::KitMessage::CommandSearch), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Commands under no heading.
     pub fn commands(mut self, commands: impl IntoIterator<Item = Command<'b>>) -> Self { self.groups.push((None, commands.into_iter().collect())); self }
@@ -92,9 +93,11 @@ impl<'b> CommandPalette<'b> {
     pub fn placeholder(mut self, text: impl Into<Text>) -> Self { self.placeholder = text.into(); self }
 }
 
+accessible!(CommandPalette, metadata);
+
 impl<'b> crate::rx::Component<'b> for CommandPalette<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let CommandPalette { open, groups, placeholder, name, id, style } = self;
+        let CommandPalette { metadata, open, groups, placeholder, name, id, style } = self;
         let open = cx.place(open);
         // Every command, by its index; the groups as sections of indices.
         let mut commands: Vec<Command<'b>> = Vec::new();
@@ -135,11 +138,12 @@ impl<'b> crate::rx::Component<'b> for CommandPalette<'b> {
             });
         dialog.id = id;
         dialog.style_mut().refine(&style);
+        dialog.metadata = metadata;
         dialog
     }
 }
 
 
 controls! {
-    { ['b] CommandPalette<'b> => id: id; label: name }
+    { CommandPalette => value(bool): open; id: id; label: name }
 }

@@ -102,14 +102,14 @@ impl ChartWindow {
 pub(super) struct Explorer<'b> {
     pub(super) active: Input<'b, Option<usize>>,
     pinned: Input<'b, Option<usize>>,
-    window: Option<Input<'b, ChartWindow>>,
+    window: Option<crate::rx::components::Bound<'b, ChartWindow>>,
     length: &'b dyn Fn(&Ctx<'b>) -> usize,
 }
 
 impl<'b> Explorer<'b> {
     pub(super) fn new(
         cx: &mut Ui<'b>,
-        window: Option<Input<'b, ChartWindow>>,
+        window: Option<crate::rx::components::Bound<'b, ChartWindow>>,
         length: impl Fn(&Ctx<'b>) -> usize + 'b,
     ) -> Self {
         Self {

@@ -86,27 +86,28 @@ const STACKED: f32 = 520.0;
 /// Narrower than 520 pixels (a phone), the list goes above the settings,
 /// as wide as they are.
 pub struct Settings<'b> {
+    caps: crate::rx::Capabilities<'b>,
     pages: Vec<SettingsPage<'b>>,
-    page: Option<Binding<'b, usize>>,
+    page: Binding<'b, usize>,
     query: Option<Binding<'b, String>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
 
-impl<'b> Styled for Settings<'b> {
+impl Styled for Settings<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Settings<'b> {
     /// A settings screen with no pages yet.
-    pub fn new() -> Self { Settings { pages: Vec::new(), page: None, query: None, name: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Settings { caps: Default::default(), pages: Vec::new(), page: Binding::own(0), query: None, name: None, id: None, style: StyleRefinement::default() } }
     /// Adds a page.
     pub fn page(mut self, page: SettingsPage<'b>) -> Self { self.pages.push(page); self }
     /// Adds pages.
     pub fn pages(mut self, pages: impl IntoIterator<Item = SettingsPage<'b>>) -> Self { self.pages.extend(pages); self }
     /// The chosen page's index, kept where the app says.
-    pub fn selected(mut self, page: impl IntoBinding<'b, usize>) -> Self { self.page = Some(page.into_binding()); self }
+    pub fn selected(self, page: impl IntoBinding<'b, usize>) -> Self { super::Changes::with_value(self, page) }
     /// The search text, kept where the app says.
     pub fn query(mut self, query: impl IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self }
 }
@@ -127,11 +128,13 @@ pub(crate) fn page_for(chosen: usize, has: &[bool]) -> usize {
     if has.get(chosen).copied().unwrap_or(false) { chosen } else { has.iter().position(|&h| h).unwrap_or(chosen) }
 }
 
+capabilities!(Settings, caps => Scrollable);
+
 impl<'b> crate::rx::Component<'b> for Settings<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Settings { pages, page, query, name, id, style } = self;
+        let Settings { mut caps, pages, page, query, name, id, style } = self;
         let root = {
-            let page: Bound<'b, usize> = cx.place(page.unwrap_or_else(|| Binding::own(0)));
+            let page: Bound<'b, usize> = cx.place(page);
             let query: Bound<'b, String> = cx.place(query.unwrap_or_else(|| Binding::own(String::new())));
             // Each setting's words, by page, group and item: its label, its
             // description and its keywords.
@@ -253,10 +256,10 @@ impl<'b> crate::rx::Component<'b> for Settings<'b> {
                 .child(nav)
                 .child(div().min_w_0().min_h_0().on(crate::rx::Wheel, move |cx, _| if cx[clicked].is_some() { cx[clicked] = None })
                     .style_with(move |cx, s| if stacked(cx) { s.w_full() } else { s.h_full() })
-                    .child(ScrollArea::new(content).offset(offset)).flex_1());
+                    .child(caps.viewport(ScrollArea::new(content).offset(offset))).flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
-            root
+            caps.apply(root)
         };
         super::restyle(root.into(), style)
     }
@@ -264,7 +267,7 @@ impl<'b> crate::rx::Component<'b> for Settings<'b> {
 
 
 controls! {
-    { ['b] Settings<'b> => id: id; label: name }
+    { Settings => value(usize): page; id: id; label: name }
 }
 
 #[cfg(test)]

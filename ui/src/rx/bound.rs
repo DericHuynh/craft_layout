@@ -19,6 +19,10 @@ pub trait Place<'b> {
 
 /// A place that can be written.
 pub trait PlaceMut<'b>: Place<'b> {
+    /// A direct input, when available, for host APIs that require a cell.
+    #[doc(hidden)]
+    fn direct_input(&self) -> Option<Input<'b, Self::Value>> where Self::Value: Sized { None }
+
     /// Its value, to write in `cx` (its readers run again).
     fn get_mut_in<'a, 'c>(&self, cx: &'a mut Ctx<'c>) -> &'a mut Self::Value where 'b: 'c;
 }
@@ -45,6 +49,8 @@ impl<'s: 'b, 'b, T: 'static> Place<'b> for Input<'s, T> {
     fn get_in<'a, 'c>(&self, cx: &'a Ctx<'c>) -> &'a T where 'b: 'c { &cx[*self] }
 }
 impl<'s: 'b, 'b, T: 'static> PlaceMut<'b> for Input<'s, T> {
+    fn direct_input(&self) -> Option<Input<'b, T>> { Some(self.within()) }
+
     #[inline]
     fn get_mut_in<'a, 'c>(&self, cx: &'a mut Ctx<'c>) -> &'a mut T where 'b: 'c { &mut cx[*self] }
 }
@@ -85,12 +91,12 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static> PlaceMut<'b> for Entry<K,
     fn get_mut_in<'a, 'c>(&self, cx: &'a mut Ctx<'c>) -> &'a mut V where 'b: 'c { &mut cx[self] }
 }
 
-impl<'b, 'x, P: Place<'b> + ?Sized> Place<'b> for &'x P {
+impl<'b, P: Place<'b> + ?Sized> Place<'b> for &P {
     type Value = P::Value;
     #[inline]
     fn get_in<'a, 'c>(&self, cx: &'a Ctx<'c>) -> &'a P::Value where 'b: 'c { (**self).get_in(cx) }
 }
-impl<'b, 'x, P: PlaceMut<'b> + ?Sized> PlaceMut<'b> for &'x P {
+impl<'b, P: PlaceMut<'b> + ?Sized> PlaceMut<'b> for &P {
     #[inline]
     fn get_mut_in<'a, 'c>(&self, cx: &'a mut Ctx<'c>) -> &'a mut P::Value where 'b: 'c { (**self).get_mut_in(cx) }
 }
@@ -112,14 +118,14 @@ impl<'b, H: PlaceMut<'b>, U: ?Sized + 'static, G: Fn(&H::Value) -> &U, P: Fn(&mu
 }
 
 /// `cx[bound]`: a bound place read in a scope within its own.
-impl<'b: 'c, 'c, 'p, 'x, T: ?Sized + 'static> Index<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, craft_planes::Fresh<'static, 'c, 'p>> {
+impl<'b: 'c, 'c, 'x, T: ?Sized + 'static> Index<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, craft_planes::Fresh<'static, 'c, '_>> {
     type Output = T;
     #[inline]
     fn index(&self, place: &'x dyn PlaceMut<'b, Value = T>) -> &T { place.get_in(self.flat_ref()) }
 }
 
 /// `cx[bound] = v`.
-impl<'b: 'c, 'c, 'p, 'x, T: ?Sized + 'static> IndexMut<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, craft_planes::Fresh<'static, 'c, 'p>> {
+impl<'b: 'c, 'c, 'x, T: ?Sized + 'static> IndexMut<&'x dyn PlaceMut<'b, Value = T>> for craft_planes::Cx<craft_planes::Local, craft_planes::Fresh<'static, 'c, '_>> {
     #[inline]
     fn index_mut(&mut self, place: &'x dyn PlaceMut<'b, Value = T>) -> &mut T { place.get_mut_in(self.flat()) }
 }

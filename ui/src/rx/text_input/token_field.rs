@@ -106,6 +106,8 @@ impl<'b> TokenField<'b> {
     pub fn with_input(mut self, f: impl FnOnce(TextInput<'b>) -> TextInput<'b> + 'b) -> Self { self.input = Box::new(f); self }
 }
 
+capabilities!(TokenField, options.caps => Focusable, Scrollable);
+
 impl<'b> crate::rx::Component<'b> for TokenField<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let TokenField { value, input, tokenize, options } = self;
@@ -130,7 +132,7 @@ impl<'b> crate::rx::Component<'b> for TokenField<'b> {
             });
             Text::spans(spans)
         };
-        let mut field = TextInput { build: TextInput::new(text).build, options };
+        let mut field = TextInput { value: text.into_binding(), options };
         field = field.atoms(tokens).highlight_with(shown);
         if let Some(f) = tokenize { field = field.tokenize(f); }
         input(field)
@@ -139,7 +141,7 @@ impl<'b> crate::rx::Component<'b> for TokenField<'b> {
 
 
 controls! {
-    { ['b] TokenField<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description }
+    { TokenField => value(Vec<Segment>): value; id: options.id; disabled: options.disabled; label: options.label; description: options.description }
 }
 
 /// Suggestions share the editor's actual selection, composition and text

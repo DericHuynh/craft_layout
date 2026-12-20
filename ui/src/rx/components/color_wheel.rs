@@ -14,6 +14,7 @@ const THUMB_SIZE: f32 = 20.0;
 /// the pointer or keyboard adjusts the hue. Arrows move by one degree,
 /// Page Up and Page Down move by fifteen, and the hue wraps at zero.
 pub struct ColorWheel<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, Hsla>,
     name: Option<Text>,
     disabled: Option<Prop<'b, bool>>,
@@ -24,7 +25,7 @@ pub struct ColorWheel<'b> {
 impl<'b> ColorWheel<'b> {
     /// A wheel bound to a color. In HSL, even a gray can retain its hue.
     pub fn new(value: impl IntoBinding<'b, Hsla>) -> Self {
-        Self { value: value.into_binding(), name: None, disabled: None, id: None, style: StyleRefinement::default() }
+        Self { caps: Default::default(), value: value.into_binding(), name: None, disabled: None, id: None, style: StyleRefinement::default() }
     }
 }
 
@@ -76,9 +77,11 @@ fn step_hue(hue: f32, step: f32) -> f32 {
     wrap_hue(libm::roundf(wrap_hue(hue + step) / magnitude) * magnitude)
 }
 
+capabilities!(ColorWheel, caps => Focusable);
+
 impl<'b> crate::rx::Component<'b> for ColorWheel<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let ColorWheel { value, name, disabled, id, style } = self;
+        let ColorWheel { caps, value, name, disabled, id, style } = self;
         let value = cx.place(value);
         let disabled = cx.disabled_flag(disabled);
         let thumb = cx.node_ref();
@@ -124,6 +127,7 @@ impl<'b> crate::rx::Component<'b> for ColorWheel<'b> {
                 at.left(relative(0.5 + x)).top(relative(0.5 + y))
             }))
             .place(At::overlay(|at| at.translate_center_x().translate_center_y()));
+        slider = caps.apply(slider);
         slider.id = id;
         let mut root = div().size_32().rounded_full().bg(gradient).flex_col().items_center().justify_center()
             .allows_touch_pan()

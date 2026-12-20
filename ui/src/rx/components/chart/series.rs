@@ -1,10 +1,7 @@
 //! Shared Cartesian mark geometry, independent of animation and hit testing.
 
 use super::{Chart, Kind, Text, View, axis_over, number};
-use crate::rx::{
-    Input,
-    components::{Labeled, Table},
-};
+use crate::rx::components::{Changes, IntoBinding, Labeled, Table};
 use crate::style::px;
 use alloc::{boxed::Box, vec, vec::Vec};
 
@@ -81,9 +78,8 @@ impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     /// Restrict the chart to a shared range. Shift + arrows select a
     /// range, Enter zooms to it, + / - zoom around the active row,
     /// Page Up / Page Down pan, and 0 resets the range.
-    pub fn window(mut self, window: Input<'b, super::ChartWindow>) -> Self {
-        self.window = Some(window);
-        self
+    pub fn window(self, window: impl IntoBinding<'b, super::ChartWindow>) -> Self {
+        self.with_value(window)
     }
 
     /// Show the same observations in a windowed, keyboard-accessible
@@ -104,6 +100,7 @@ impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
                 style,
                 ..
             } = self;
+            let window = window.map(|value| cx.place(value));
             let data = cx.keyed::<usize, T>();
             let mut previous = 0;
             cx.effect(

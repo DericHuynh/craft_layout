@@ -20,11 +20,11 @@ pub fn bottom_navigation<'b>(label: impl Into<rx::Text>, safe_bottom: f32) -> El
 }
 
 /// For in-place content keep tab semantics and the usual arrow keys.
-pub fn bottom_tabs<'b, T: Clone + PartialEq + 'static>(
+pub fn bottom_tabs<T: Clone + PartialEq + 'static>(
     label: impl Into<rx::Text>,
     safe_bottom: f32,
-    tabs: TabBar<'b, T>,
-) -> Element<'b> {
+    tabs: TabBar<'_, T>,
+) -> Element<'_> {
     bottom_navigation(label, safe_bottom).child(tabs.wrap())
 }
 
@@ -75,14 +75,15 @@ pub struct TourLabels {
     pub finish: rx::Text,
 }
 
-/// Start by setting `open` to true. Closed and skipped steps never take
+/// Start with `true` or set the shared `open` input. Closed and skipped steps never take
 /// focus. Escape and backdrop dismissal restore the original trigger.
 pub fn tour<'b>(
     cx: &mut Ui<'b>,
-    open: Input<'b, bool>,
+    open: impl IntoBinding<'b, bool>,
     steps: Vec<TourStep<'b>>,
     labels: TourLabels,
 ) -> Dialog<'b> {
+    let open = cx.place(open.into_binding());
     let steps = Rc::new(steps);
     let active = cx.input(0usize);
     let available = cx.derive({
@@ -148,7 +149,7 @@ pub fn tour<'b>(
                         .unwrap_or_default()
                 }))
         })
-        .footer_element(move |_| {
+        .footer_with_open(move |_, open| {
             let next = labels.next.clone();
             let finish = labels.finish.clone();
             rx::row()
@@ -189,5 +190,6 @@ pub fn tour<'b>(
                             }
                         }),
                 )
+                .into()
         })
 }

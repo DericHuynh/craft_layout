@@ -1052,7 +1052,7 @@ macro_rules! __messages {
             )*
         };
 
-        impl<'b> ::core::convert::From<$name> for $crate::rx::View<'b> {
+        impl ::core::convert::From<$name> for $crate::rx::View<'_> {
             fn from(message: $name) -> Self {
                 Self::from($crate::rx::Text::from(message))
             }
@@ -1453,7 +1453,7 @@ macro_rules! message_root {
         #[derive(Clone, Debug, PartialEq, Eq, Hash)]
         $vis enum $name { $( $(#[$vmeta])* $variant($child) ),* }
 
-        impl<'b> ::core::convert::From<$name> for $crate::rx::View<'b> {
+        impl ::core::convert::From<$name> for $crate::rx::View<'_> {
             fn from(message: $name) -> Self {
                 Self::from($crate::rx::Text::from(message))
             }

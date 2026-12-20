@@ -18,13 +18,13 @@ pub struct SidebarItem<'b> {
     on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     suffix: Option<View<'b>>,
     children: Vec<SidebarItem<'b>>,
-    open: Option<Binding<'b, bool>>,
+    open: Binding<'b, bool>,
 }
 
 impl<'b> SidebarItem<'b> {
     /// An item labelled `label`.
     pub fn new(label: impl Into<Text>) -> Self {
-        SidebarItem { label: label.into(), icon: None, active: None, disabled: false, on_click: None, suffix: None, children: Vec::new(), open: None }
+        SidebarItem { label: label.into(), icon: None, active: None, disabled: false, on_click: None, suffix: None, children: Vec::new(), open: Binding::own(false) }
     }
     /// An icon before its label; all that shows while the sidebar is collapsed.
     pub fn icon(mut self, icon: IconName) -> Self { self.icon = Some(icon); self }
@@ -40,7 +40,7 @@ impl<'b> SidebarItem<'b> {
     pub fn children(mut self, children: impl IntoIterator<Item = SidebarItem<'b>>) -> Self { self.children.extend(children); self }
     /// Whether its items are open, kept where the app says (else its own,
     /// starting closed).
-    pub fn open(mut self, open: impl IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    pub fn open(self, open: impl IntoBinding<'b, bool>) -> Self { super::Changes::with_value(self, open) }
 }
 
 /// A titled group of items in a [`Sidebar`].
@@ -88,6 +88,7 @@ pub enum SidebarEdge {
 /// ([`Sidebar::on_dismiss`]). A [`SidebarTrigger`] opens and closes it
 /// from anywhere.
 pub struct Sidebar<'b> {
+    caps: crate::rx::Capabilities<'b>,
     header: Option<View<'b>>,
     footer: Option<View<'b>>,
     groups: Vec<SidebarGroup<'b>>,
@@ -100,7 +101,7 @@ pub struct Sidebar<'b> {
     style: StyleRefinement,
 }
 
-impl<'b> Styled for Sidebar<'b> {
+impl Styled for Sidebar<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
@@ -110,7 +111,7 @@ const NARROW: f32 = 56.0;
 
 impl<'b> Sidebar<'b> {
     /// An empty sidebar, open.
-    pub fn new() -> Self { Sidebar { header: None, footer: None, groups: Vec::new(), collapsed: None, edge: SidebarEdge::Left, overlay_below: None, on_dismiss: None, name: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Sidebar { caps: Default::default(), header: None, footer: None, groups: Vec::new(), collapsed: None, edge: SidebarEdge::Left, overlay_below: None, on_dismiss: None, name: None, id: None, style: StyleRefinement::default() } }
     /// What shows at its top, above the groups.
     pub fn header(mut self, view: impl IntoView<'b>) -> Self { self.header = Some(view.into_view()); self }
     /// What shows at its bottom, below the groups.
@@ -138,6 +139,7 @@ impl<'b> Sidebar<'b> {
 /// subtree), it is dimmed, out of the tab order, and a click flips
 /// nothing.
 pub struct SidebarTrigger<'b> {
+    caps: crate::rx::Capabilities<'b>,
     collapsed: Binding<'b, bool>,
     edge: SidebarEdge,
     disabled: Option<Prop<'b, bool>>,
@@ -146,22 +148,24 @@ pub struct SidebarTrigger<'b> {
     style: StyleRefinement,
 }
 
-impl<'b> Styled for SidebarTrigger<'b> {
+impl Styled for SidebarTrigger<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> SidebarTrigger<'b> {
     /// A trigger over `collapsed`.
     pub fn new(collapsed: impl IntoBinding<'b, bool>) -> Self {
-        SidebarTrigger { collapsed: collapsed.into_binding(), edge: SidebarEdge::Left, disabled: None, name: None, id: None, style: StyleRefinement::default() }
+        SidebarTrigger { caps: Default::default(), collapsed: collapsed.into_binding(), edge: SidebarEdge::Left, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The edge of the sidebar it opens (its icon's side).
     pub fn edge(mut self, edge: SidebarEdge) -> Self { self.edge = edge; self }
 }
 
+capabilities!(SidebarTrigger, caps => Focusable, Pressable);
+
 impl<'b> crate::rx::Component<'b> for SidebarTrigger<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let SidebarTrigger { collapsed, edge, disabled, name, id, style } = self;
+        let SidebarTrigger { caps, collapsed, edge, disabled, name, id, style } = self;
         let root = {
             let collapsed: Bound<'b, bool> = cx.place(collapsed);
             let disabled = cx.disabled_flag(disabled);
@@ -177,7 +181,7 @@ impl<'b> crate::rx::Component<'b> for SidebarTrigger<'b> {
                 .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { cx[collapsed] = !cx[collapsed] })
                 .child(crate::rx::icon(icon));
             button.id = id;
-            button
+            caps.apply_when(button, move |cx| !disabled.holds(cx))
         };
         super::restyle(root.into(), style)
     }
@@ -188,9 +192,11 @@ impl Default for Sidebar<'_> {
     fn default() -> Self { Sidebar::new() }
 }
 
+capabilities!(Sidebar, caps => Scrollable);
+
 impl<'b> crate::rx::Component<'b> for Sidebar<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let Sidebar { header, footer, groups, collapsed, edge, overlay_below, on_dismiss, name, id, style } = self;
+        let Sidebar { mut caps, header, footer, groups, collapsed, edge, overlay_below, on_dismiss, name, id, style } = self;
         // A width the app gives replaces its own wide one (collapsed, it
         // is still narrow).
         let wide = style.width;
@@ -230,8 +236,9 @@ impl<'b> crate::rx::Component<'b> for Sidebar<'b> {
                 for item in group.items { column = column.child(entry(cx, item, 0, narrow)); }
                 body = body.child(column);
             }
-            root = root.child(body.scroll_y().min_h_0().flex_1());
+            root = root.child(caps.viewport(body.scroll_y()).min_h_0().flex_1());
             if let Some(footer) = footer { root = root.child(footer); }
+            root = caps.apply(root);
             root.id = id;
             if drawer.is_none() { return root.child(probe).into(); }
             // A drawer: the rail holds its place in the flow, and the panel
@@ -274,7 +281,7 @@ fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl 
     let colors = crate::theme::colors();
     let active = cx.flag(active);
     let has_children = !children.is_empty();
-    let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
+    let open: Bound<'b, bool> = cx.place(open);
     let on_click: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_click { Some(f) => Some(&**cx.alloc(f)), None => None };
     let mut row = crate::rx::row().items_center().gap_2().h_8().px_2().rounded_md().text_sm()
         .role(Role::Button).aria_label(label.clone())
@@ -312,6 +319,8 @@ fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl 
 
 
 controls! {
-    { ['b] Sidebar<'b> => id: id; label: name }
-    { ['b] SidebarTrigger<'b> => id: id; disabled: disabled; label: name }
+    { Sidebar => id: id; label: name }
+    { SidebarTrigger => value(bool): collapsed; id: id; disabled: disabled; label: name }
 }
+
+controls! { { SidebarItem => value(bool): open } }

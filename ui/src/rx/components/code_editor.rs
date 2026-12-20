@@ -88,6 +88,7 @@ pub fn line_column(text: &str, caret: usize) -> (usize, usize) {
 /// undo and redo, the clipboard, input methods, a character at a time
 /// (an emoji with its modifiers is one).
 pub struct CodeEditor<'b> {
+    caps: crate::rx::Capabilities<'b>,
     value: Binding<'b, String>,
     language: Language,
     rows: u32,
@@ -107,7 +108,7 @@ impl<'b> CodeEditor<'b> {
     /// An editor of the code `value` holds, as plain text until given a
     /// [`language`](Self::language).
     pub fn new(value: impl IntoBinding<'b, String>) -> Self {
-        CodeEditor { value: value.into_binding(), language: Language::Plain, rows: 12, read_only: None, caret: None, scroll_row: None, name: None, id: None, style: StyleRefinement::default() }
+        CodeEditor { caps: Default::default(), value: value.into_binding(), language: Language::Plain, rows: 12, read_only: None, caret: None, scroll_row: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Colors its code as `language`.
     pub fn language(mut self, language: Language) -> Self { self.language = language; self }
@@ -140,9 +141,11 @@ impl<'b> CodeEditor<'b> {
     }
 }
 
+capabilities!(CodeEditor, caps => Focusable, Scrollable);
+
 impl<'b> crate::rx::Component<'b> for CodeEditor<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let CodeEditor { value, language, rows, read_only, caret, scroll_row, name, id, style } = self;
+        let CodeEditor { caps, value, language, rows, read_only, caret, scroll_row, name, id, style } = self;
         let root = {
             let value: Bound<'b, String> = cx.place(value);
             let len = cx[value].len();
@@ -177,7 +180,7 @@ impl<'b> crate::rx::Component<'b> for CodeEditor<'b> {
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
             if let Some(f) = read_only { field = field.read_only_with(f); }
             if let Some(row) = scroll_row { field = field.scroll_row(row); }
-            field = field.w_full().rounded_b_none();
+            field = caps.forward(field).w_full().rounded_b_none();
             let language_name = move || match language { Language::Plain => Text::from(KitMessage::PlainText), other => Text::data(String::from(other.name())) };
             let status = crate::rx::row().role(Role::Status).gap_3().px_3().py_1().text_xs().text_color(colors.muted_foreground)
                 .border_1().border_t_0().rounded_b_md().border_color(crate::style::Sides::ALL, colors.input)
@@ -200,7 +203,7 @@ impl<'b> crate::rx::Component<'b> for CodeEditor<'b> {
 
 
 controls! {
-    { ['b] CodeEditor<'b> => id: id; label: name }
+    { CodeEditor => value(String): value; id: id; label: name }
 }
 
 #[cfg(test)]
