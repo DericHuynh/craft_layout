@@ -16,7 +16,12 @@ impl Graph<'_> {
     /// lengths, `env::Env::Window`) is told, and scrolls count as moved.
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
         if self.viewport != Xy::new(width, height) {
-            self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; { let t = &mut self.tree.touched; t.all = t.watched; }
+            self.scroll_epoch += 1;
+            // A new viewport invalidates every distance measured against the old
+            // edges. Rebase the queue without adding fictitious scroll travel.
+            self.scroll_travel = 0;
+            self.stale.viewport_changed();
+            { let t = &mut self.tree.touched; t.all = t.watched; }
             crate::rx::env::changed(crate::rx::env::Env::Window);
         }
         self.viewport = Xy::new(width, height);

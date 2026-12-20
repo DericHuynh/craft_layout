@@ -155,12 +155,16 @@ pub(crate) struct SegmentBody {
 /// checked plus its distance then.
 #[derive(Default)]
 pub(crate) struct Stale {
+    /// Recheck queued segments once, even across a burst of resize events.
+    pub(super) recheck_all: bool,
     pub(super) heap: alloc::collections::BinaryHeap<core::cmp::Reverse<(i64, El)>>,
     /// Its length after the last compaction.
     pub(super) kept: usize,
 }
 
 impl Stale {
+    pub(crate) fn viewport_changed(&mut self) { self.recheck_all = !self.heap.is_empty(); }
+
     /// `el`, `distance` device pixels away at travel `at`.
     pub(crate) fn push(&mut self, el: El, distance: i64, at: i64) {
         self.heap.push(core::cmp::Reverse((at.saturating_add(distance), el)));

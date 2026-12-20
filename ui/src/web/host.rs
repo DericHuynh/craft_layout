@@ -368,7 +368,7 @@ pub fn ime_ptr() -> *const f32 {
 /// caret, composition start, composition end (-1 for none), control x, y,
 /// width, height, selection x, y, width, height, editable, multiline,
 /// version, input kind, enter action, autocapitalize (-1 for the
-/// platform's), autocorrect, spellcheck]` (positions in UTF-16 code units,
+/// platform's), autocorrect, spellcheck, password purpose (0, current 1, new 2)]` (positions in UTF-16 code units,
 /// boxes in logical pixels; the codes are the enums' order in
 /// `crate::editing`).
 /// The text's length in bytes, or -1 when no field has focus.
@@ -381,7 +381,7 @@ pub fn text_input() -> i32 {
         for b in [s.control_rect, s.selection_rect] { host.numbers.extend([f64::from(b.x), f64::from(b.y), f64::from(b.width), f64::from(b.height)]); }
         host.numbers.extend([f64::from(u8::from(s.editable)), f64::from(u8::from(s.multiline)), f64::from(s.version)]);
         let code = |n: Option<usize>| n.map_or(-1.0, |n| n as f64);
-        host.numbers.extend([s.input_kind as usize as f64, code(s.enter_action.map(|a| a as usize)), code(s.autocapitalize.map(|a| a as usize)), f64::from(u8::from(s.autocorrect)), f64::from(u8::from(s.spellcheck))]);
+        host.numbers.extend([s.input_kind as usize as f64, code(s.enter_action.map(|a| a as usize)), code(s.autocapitalize.map(|a| a as usize)), f64::from(u8::from(s.autocorrect)), f64::from(u8::from(s.spellcheck)), s.password.map_or(0.0, |p| p as u8 as f64)]);
     });
     text_out(Some(s.text)) as i32
 }
@@ -484,6 +484,22 @@ pub fn script() -> usize {
     text_out(response)
 }
 
+/// A browser-backed chooser for hosts using the file request queue.
+pub fn pick_files(options: crate::rx::components::FileOptions) -> crate::rx::components::FileDialog {
+    crate::rx::components::browser_pick(options)
+}
+
+/// Next file-picker, read or release request, in the text buffer.
+pub fn file_request() -> usize {
+    crate::rx::components::next_file_request().map_or(0, |json| text_out(Some(json)))
+}
+
+/// Complete one request. Kind 0 cancels, 1 selects, 2 reads, 3 fails.
+pub fn file_result(id: u32, kind: u32) {
+    let bytes = with_host(|host| core::mem::take(&mut host.text));
+    crate::rx::components::finish_file_request(id, kind, bytes);
+}
+
 /// A browser file drag: 0 previews, 1 drops, 2 leaves. The text buffer
 /// carries MIME types and, on drop, names. Returns the selected operation
 /// (0 none, 1 move, 2 copy, 4 link).
@@ -503,7 +519,14 @@ pub fn file_drag(kind: u32, x: f32, y: f32, allowed: u32, modifier_bits: u32) ->
             let Some(names) = strings("names").filter(|names| !names.is_empty()) else { return 0; };
             Some(names)
         } else { None };
-        Some(ExternalFiles { point: (x, y), types, names, operations: Operations::from_bits(allowed), modifiers: modifiers(modifier_bits) })
+        let handles = match data.get("handles") {
+            Some(files) if kind == 1 => match crate::rx::components::browser_files(files) {
+                Ok(handles) if names.as_ref().is_some_and(|names| names.len() == handles.len()) => handles,
+                _ => return 0,
+            },
+            _ => Vec::new(),
+        };
+        Some(ExternalFiles { point: (x, y), types, names, handles, operations: Operations::from_bits(allowed), modifiers: modifiers(modifier_bits) })
     } else { None };
     with_app(move |app| {
         app.harness();
@@ -740,6 +763,10 @@ macro_rules! export_app {
             pub fn craft_a11y_action(id: u32, action: u32) {
                 h::a11y_action(id, action)
             }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_file_request() -> usize { h::file_request() }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_file_result(id: u32, kind: u32) { h::file_result(id, kind) }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_file_drag(kind: u32, x: f32, y: f32, allowed: u32, modifiers: u32) -> u32 {
                 h::file_drag(kind, x, y, allowed, modifiers)

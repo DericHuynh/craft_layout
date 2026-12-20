@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Craft · @TAG@ translation review</title>
+<style>
+*{box-sizing:border-box}
+body{color:#1c2938;background:#f5f6f8;font:15px/1.5 system-ui,sans-serif;margin:0 auto;padding:1.4rem;max-width:1550px}
+header,.tools,nav{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:1rem}h1{font-size:1.45rem;margin:0;letter-spacing:-.03em}
+button,input,select{font:inherit;background:white;color:inherit;border:1px solid #bac5d2;border-radius:7px;padding:.5rem;max-width:100%}
+button,summary{cursor:pointer}button:hover,summary:hover{color:#083bba}a{color:#124da5;text-underline-offset:3px}
+#query{flex:1;min-width:12rem}#keys{width:100%;margin-top:.65rem;font-family:ui-monospace,monospace}
+#status{font-size:.9rem;color:#405976;margin:.5rem 0}
+#copy,.pair,#gallery div{display:grid;gap:.8rem;margin:1rem 0}
+#copy{grid-template-columns:repeat(3,minmax(0,1fr))}
+article{border:1px solid #d7dee6;background:white;padding:1rem;border-radius:9px;overflow-wrap:anywhere}
+article:last-child{background:#edf7f4;border-color:#acd7c8}
+article b{font-size:.85rem;color:#41556a}
+article p{white-space:pre-wrap;margin:.5rem 0 0;font-size:1.08rem}
+.pair,#gallery div{grid-template-columns:390fr 1280fr}
+figure{position:relative;margin:.4rem 0 0}img{display:block;width:100%;height:auto;border-radius:5px}
+mark{position:absolute;outline:3px solid #ffb500;background:#ffbd2226;box-shadow:0 0 0 5px #352000aa;border-radius:2px;pointer-events:none}
+mark.label{outline-style:dashed}summary{font-weight:650;padding:1rem 0}#gallery h2{font-size:1.1rem;border-top:1px solid #d7dee6;padding-top:.8rem}#gallery h2 a{float:right;font-size:.9rem}
+[hidden]{display:none!important}
+@media(max-width:760px){#copy,.pair,#gallery div{grid-template-columns:100%}body{padding:.8rem}#keys{font-size:.85rem}article{padding:.75rem}}
+</style>
+<body id="top" data-mode="@MODE@" data-tag="@TAG@" data-key="@KEY@">
+<header><h1>Craft · @TAG@ translation review</h1><span id="summary"></span></header>
+<main>
+<section class="tools">
+<input id="query" type="search" aria-label="Search messages" placeholder="Find a key, English text or translation">
+<select id="filter" aria-label="Show messages">
+<option value="all">All messages</option><option value="review">Needs review</option>
+<option value="shown">In gallery views</option><option value="unseen">Standalone previews</option>
+</select>
+<button id="prev">Previous</button><button id="next">Next</button>
+</section>
+<select aria-label="Message" id="keys">@ENTRIES@</select>
+<p id="status" role="status"></p>
+<section id="copy">
+<article><b>Previous English</b><p dir="auto" id="old"></p></article>
+<article><b>Current English</b><p dir="auto" id="current"></p></article>
+<article><b>Translation · @TAG@</b><p lang="@TAG@" dir="auto" id="translation"></p></article>
+</section>
+<section id="preview">
+<div class="tools"><select id="views" aria-label="View containing the message"></select><span id="hint"></span></div>
+<section class="pair" id="pair"></section>
+</section>
+</main>
+<pre hidden id="locations">@LOCATIONS@</pre>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const {mode,tag,key} = document.body.dataset;
+const keys=el('keys'), views=el('views'), filter=el('filter'), query=el('query');
+const all=Array.from(keys.options), places=new Map();
+for(const line of el('locations').textContent.split('\n')){
+    if(!line) continue;
+    const [key,view,width,kind,...rect]=line.split(' ');
+    if(!places.has(key)) places.set(key,new Map());
+    const scenes=places.get(key);
+    if(!scenes.has(view)) scenes.set(view,[]);
+    scenes.get(view).push({width,kind,rect:rect.map(Number)});
+}
+const needs=all.filter(o=>o.dataset.state!=='Current').length;
+el('summary').textContent=all.length+' messages · '+needs+' need review'+(mode==='preview'?' · '+places.size+' located':'');
+if(mode==='diff'){
+    el('preview').hidden=true;
+    while(filter.length>2) filter.remove(2);
+    if(needs) filter.value='review';
+}
+function draw(){
+    el('pair').replaceChildren();
+    const scenes=places.get(keys.value), scene=views.value;
+    views.hidden=!scenes;
+    el('hint').textContent=scenes?'Solid outlines show text. Dashed outlines show controls with this accessible name.':'No typed location in these captures. This message may appear in another state.';
+    if(!scenes){
+        const data=keys.selectedOptions[0].dataset;
+        if(!data.translation){el('hint').textContent='No translation available.';return}
+        el('hint').textContent='Standalone template · No location in the captured views. Placeholders are shown literally.';
+        const sample=new Image();
+        sample.src='samples/'+data.line+'.svg';
+        sample.alt='Standalone template for '+keys.value;
+        sample.style.maxWidth='360px';
+        el('pair').append(sample);
+        return;
+    }
+    for(const width of ['390','1280']){
+        const panel=document.createElement('section');
+        el('pair').append(panel);
+        const boxes=scenes.get(scene).filter(b=>b.width===width);
+        if(!boxes.length){panel.textContent=width+' px · No location in this view';continue}
+        const link=document.createElement('a'), figure=document.createElement('figure'), image=new Image();
+        link.href=image.src=tag+'-'+width+'-'+scene+'.svg';
+        link.textContent=width+' px · Open full size';
+        image.alt=scene+' · '+keys.value+' · '+width+' px';
+        figure.append(image);panel.append(link,figure);
+        for(const {kind,rect:[x,y,w,h]} of boxes){
+            const box=document.createElement('mark');
+            box.className=kind;
+            Object.assign(box.style,{left:x*100/width+'%',top:y/14+'%',width:w*100/width+'%',height:h/14+'%'});
+            figure.append(box);
+        }
+    }
+}
+function select(){
+    const opt=keys.selectedOptions[0];
+    el('copy').hidden=!opt;
+    el('preview').hidden=!opt || mode==='diff';
+    if(!opt){el('status').textContent='No matching messages';return}
+    const d=opt.dataset;
+    el('status').textContent=(keys.selectedIndex+1)+' of '+keys.length+' · '+d.state+' · locales/'+tag+'.txt'+(Number(d.line)?' · line '+d.line:'');
+    el('old').textContent=d.old || 'No recorded source';
+    el('current').textContent=d.current || 'Removed';
+    el('translation').textContent=d.translation || 'Missing';
+    if(mode==='diff')return;
+    const before=views.value;
+    views.replaceChildren();
+    for(const view of places.get(keys.value)?.keys() || []) views.add(new Option(view,view));
+    if(places.get(keys.value)?.has(before)) views.value=before;
+    draw();
+}
+function search(){
+    const q=query.value.toLowerCase().trim(), f=filter.value;
+    const rows=all.filter(o=>{
+        const d=o.dataset;
+        if(f==='review' && d.state==='Current')return false;
+        if(f==='shown' && !places.has(o.value) || f==='unseen' && places.has(o.value))return false;
+        return !q || [o.value,d.current,d.old,d.translation].some(s=>s.toLowerCase().includes(q));
+    });
+    keys.replaceChildren(...rows);
+    keys.selectedIndex=rows.length?0:-1;
+    select();
+}
+function move(n){if(keys.length){keys.selectedIndex=(keys.selectedIndex+n+keys.length)%keys.length;select()}}
+el('prev').onclick=()=>move(-1);
+el('next').onclick=()=>move(1);
+query.oninput=filter.onchange=search;
+keys.onchange=select;
+views.onchange=draw;
+if(key)keys.value=key;
+else if(mode==='preview' && places.size)keys.value=places.has('StoryMsg::SaveChanges')?'StoryMsg::SaveChanges':places.keys().next().value;
+if(filter.value==='review')search();else select();
+</script>

@@ -555,7 +555,6 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let chosen = cx.derive(move |cx| get(cx).and_then(|v| values.iter().position(|x| *x == v)));
     let usable: &'b [bool] = cx.alloc(blocked.iter().map(|b| !b).collect::<Vec<bool>>());
     let typeahead: &'b core::cell::RefCell<crate::rx::collection::Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::Typeahead::new()));
-    let rtl = super::rtl_here();
     let orientation = if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal };
     let mut group = div().role(Role::RadioGroup).aria_orientation(orientation).gap_3()
         .state(State::ReadOnly, move |cx| fixed.holds(cx))
@@ -565,6 +564,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             // Every arrow moves, round past the ends (a native radio
             // group's keys), from the radio focus is on.
             let Some(here) = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())) else { return; };
+            let rtl = super::rtl_here();
             let delegate = crate::rx::collection::LinearDelegate::new(usable).orientation(orientation).rtl(rtl);
             let options = crate::rx::collection::KeyOptions::stops(true, false, rtl);
             let Some((key, modifiers)) = super::stop_key(event) else { return };
@@ -1278,6 +1278,10 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         // several added and removed in the order chosen).
         let mut listbox = super::Listbox::popup(list_ref.within(), move |cx, &i: &usize| name(crate::rx::outer(cx), &all[i]))
             .items(0..all.len())
+            // Commit a closing selection on release. A choice may move its
+            // trigger (e.g. switch direction) or the entire popup before
+            // the original pointer-up would reach it.
+            .select_on_press_up(close_on_select.unwrap_or(!V::MANY))
             .selection::<Picked<usize>>(super::Binding::split(
                 move |cx| -> Picked<usize> { (0..all.len()).filter(|&i| cx[chosen].has(&all[i])).collect() },
                 move |cx, picked: Picked<usize>| {
@@ -1531,7 +1535,7 @@ impl<'b> NumberInput<'b> {
 
 /// The region's decimal mark and grouping mark, read from how it writes a
 /// sample.
-fn digit(c: char) -> Option<char> {
+pub(super) fn digit(c: char) -> Option<char> {
     let cp = c as u32;
     // Decimal digits from common numbering systems, including pasted
     // digits that differ from the display locale.

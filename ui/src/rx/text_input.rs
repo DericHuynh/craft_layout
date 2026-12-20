@@ -38,6 +38,7 @@ pub struct TextInput<'b> {
 
 #[derive(Default)]
 struct Options<'b> {
+    rich: Option<super::components::RichEditor<'b>>,
     auto_focus: bool,
     /// Filled with a handle to the field (to focus it: `Field` does on a
     /// click on its label).
@@ -45,6 +46,7 @@ struct Options<'b> {
     focus_state: Option<Input<'b, bool>>,
     /// Enter in the field (a form's submit).
     submit: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    mentions: Option<crate::rx::components::Mentions<'b>>,
     menu_focus: Option<MenuFocus<'b>>,
     menu_keys: Option<Box<dyn Fn(&mut Ui<'b>, &crate::events::KeyEvent) -> bool + 'b>>,
     /// Its hint, read after its name (else the placeholder's, when it has
@@ -117,6 +119,8 @@ struct Options<'b> {
     /// platform's keyboard (`crate::editing::TextInputState`); unset, from
     /// the kind of field.
     input_kind: crate::editing::InputKind,
+    password: Option<crate::editing::PasswordKind>,
+    revealed: Option<crate::rx::components::Prop<'b, bool>>,
     enter_action: Option<crate::editing::EnterAction>,
     autocapitalize: Option<Option<crate::editing::Autocapitalize>>,
     autocorrect: Option<bool>,
@@ -192,12 +196,29 @@ impl<'b> TextInput<'b> {
         self.options.spin = Some((step, Box::new(value), Box::new(text)));
         self
     }
+    pub(crate) fn rich_editor(mut self, editor: super::components::RichEditor<'b>) -> Self {
+        self.options.rich = Some(editor);
+        self
+    }
     pub(crate) fn normalize_paste(mut self, f: impl Fn(&str) -> String + 'b) -> Self {
         self.options.normalize_paste = Some(Box::new(f));
         self
     }
     pub(crate) fn on_paste(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
         self.options.on_paste = Some(Box::new(f));
+        self
+    }
+    /// Protect an existing password. Shows one bullet per grapheme and
+    /// disables clipboard reads, undo, spelling, and keyboard corrections.
+    /// The bound String remains application data. Do not log or persist it.
+    pub fn password(mut self) -> Self { self.options.password = Some(crate::editing::PasswordKind::Current); self }
+    /// Protect a new password, with the platform's new-password autofill hint.
+    pub fn new_password(mut self) -> Self { self.options.password = Some(crate::editing::PasswordKind::New); self }
+    /// Visually reveal a password while this rule holds. Pair with a
+    /// named toggle button using the same rule for its pressed state.
+    /// Accessibility, clipboard and platform text mirrors stay protected.
+    pub fn revealed(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
+        self.options.revealed = Some(crate::rx::components::Prop::Rule(Box::new(f)));
         self
     }
     /// A search field (React Aria's `SearchField`): read as a search box;
@@ -407,6 +428,11 @@ const HISTORY: usize = 200;
 
 /// The field's editing state and operations.
 struct Editor<'b> {
+    rich: Option<super::components::RichEditor<'b>>,
+    secure: bool,
+    // Source byte boundaries of painted graphemes, including the final
+    // caret stop. Absent when painting the original text.
+    mask: Option<super::Derived<'b, Option<Vec<usize>>>>,
     value: crate::rx::components::Bound<'b, String>,
     caret: crate::rx::components::Bound<'b, usize>,
     anchor: crate::rx::components::Bound<'b, usize>,
@@ -447,6 +473,15 @@ struct Editor<'b> {
 }
 
 impl<'b> Editor<'b> {
+    fn mask<'a>(&self, cx: &'a Ctx<'b>) -> Option<&'a [usize]> {
+        cx[self.mask?].as_deref()
+    }
+    fn painted(&self, cx: &Ctx<'b>, byte: usize) -> usize {
+        self.mask(cx).map_or(byte, |stops| stops.partition_point(|&at| at < byte).min(stops.len() - 1) * '•'.len_utf8())
+    }
+    fn source(&self, cx: &Ctx<'b>, byte: usize) -> usize {
+        self.mask(cx).map_or(byte, |stops| stops[(byte / '•'.len_utf8()).min(stops.len() - 1)])
+    }
     fn display<'a>(&self, cx: &'a Ctx<'b>) -> alloc::borrow::Cow<'a, str> {
         let value = &cx[self.value];
         let pending = &cx[self.preedit];
@@ -469,6 +504,7 @@ impl<'b> Editor<'b> {
         (a.min(c), a.max(c))
     }
     fn selected(&self, cx: &Ctx<'b>) -> String {
+        if self.secure { return String::new(); }
         let (start, end) = self.range(cx);
         cx[self.value].get(start..end).unwrap_or("").to_string()
     }
@@ -567,6 +603,7 @@ impl<'b> Editor<'b> {
         Snapshot { text, anchor, caret, atoms: self.atoms(cx) }
     }
     fn record(&self, cx: &Ctx<'b>, run: Run) {
+        if self.secure || self.rich.is_some() { return; }
         let (anchor, caret) = self.latest(cx);
         let mut history = self.history.borrow_mut();
         let continues = anchor == caret && run != Run::None && history.run == run;
@@ -584,6 +621,7 @@ impl<'b> Editor<'b> {
             SnapshotText::Flat(_) => None,
         };
         *self.prior.borrow_mut() = Some(before);
+        if let Some(rich) = self.rich { rich.typed(cx, range.clone(), replacement); }
         cx[self.value].replace_range(range, replacement);
         if let Some(doc) = next {
             *self.known.borrow_mut() = SnapshotText::Document(doc);
@@ -685,6 +723,7 @@ impl<'b> Editor<'b> {
     /// The host's cut: the text it takes, removed when the field is
     /// editable (a read-only field still gives it).
     fn cut(&self, cx: &mut Ctx<'b>) -> String {
+        if self.secure { return String::new(); }
         let (from, to) = self.cut_range(cx);
         let taken = cx[self.value][from..to].to_string();
         self.remember(cx, (from, to));
@@ -802,9 +841,10 @@ impl<'b> Editor<'b> {
         };
         let text = &cx[self.value];
         let at = if self.preserve_bound_caret { Self::within(text, cx[self.caret]) } else { text.len() };
+        let anchor = if self.rich.is_some() { Self::within(text, cx[self.anchor]) } else { at };
         *self.known.borrow_mut() = now;
         cx[self.preedit] = String::new();
-        self.select(cx, (at, at));
+        self.select(cx, (anchor, at));
     }
 }
 
@@ -937,7 +977,7 @@ pub(crate) fn segment_keyboard<'b>(
                 version: text_input_version(&text, selection, None, [bounds, caret, bounds], true, false,
                     [input_kind as usize, 99, Autocapitalize::None as usize, 0, 0]),
                 text, selection, composition: None, control_rect: bounds, selection_rect: bounds,
-                editable: true, multiline: false, input_kind, enter_action: None,
+                editable: true, multiline: false, input_kind, password: None, enter_action: None,
                 autocapitalize: Some(Autocapitalize::None), autocorrect: false, spellcheck: false,
             }),
             OwnedOp::Replace(start, end, text, _) if start != end && text.is_empty() => HostOut::Applied(backspace(cx)),
@@ -982,6 +1022,19 @@ pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
 
 #[crate::view]
 fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, mut options: Options<'b>) {
+    let password = options.password;
+    let secure = password.is_some();
+    if secure {
+        options.rows = None;
+        options.max_rows = None;
+        options.code = false;
+        options.viewport_highlight = None;
+        options.highlight = None;
+        options.search_field = false;
+        options.autocorrect = Some(false);
+        options.spellcheck = Some(false);
+        options.autocapitalize = Some(Some(crate::editing::Autocapitalize::None));
+    }
     let submit = options.submit.take();
     let rows = options.rows;
     // One line holds no line breaks, from its first value on.
@@ -991,7 +1044,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let preedit = cx.input(String::new());
     let focused = options.focus_state.unwrap_or_else(|| cx.input(false));
     let menu_focus = options.menu_focus;
-    let menu_keys = options.menu_keys.take();
     let history = cx.alloc(RefCell::new(History::default()));
     let plain = options.plain;
     let read_only = cx.flag(if plain { Some(crate::rx::components::Prop::Const(true)) } else { options.read_only.take() });
@@ -1078,7 +1130,20 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let marks = cx.input(Vec::new());
     let text_ref = cx.node_ref();
     let reveal_tokens = (rows.is_some() && tokenize.is_some()).then_some(text_ref);
+    let mask = password.map(|_| {
+        let revealed = cx.flag(options.revealed.take());
+        cx.derive(move |cx| {
+            use unicode_segmentation::UnicodeSegmentation;
+            if revealed.holds(cx) { return None; }
+            let mut text = cx[value].clone();
+            if !cx[preedit].is_empty() {
+                text.insert_str(Editor::within(&text, cx[caret]), &cx[preedit]);
+            }
+            Some(text.grapheme_indices(true).map(|(i, _)| i).chain(core::iter::once(text.len())).collect::<Vec<_>>())
+        })
+    });
     let ed: &'b Editor<'b> = cx.alloc(Editor {
+        rich: options.rich.filter(|_| !secure), mask, secure,
         value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(),
         preserve_bound_caret: options.preserve_bound_caret, known, document,
         prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, reveal_tokens, accept,
@@ -1114,6 +1179,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // And those the host asked about (`HostOp::Ask`).
         bytes.extend_from_slice(&cx[extra]);
         bytes.extend(cx[navigation_row]);
+        if secure { for byte in &mut bytes { *byte = ed.painted(cx, *byte); } }
         bytes.sort_unstable();
         bytes.dedup();
         bytes
@@ -1121,18 +1187,27 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Where the caret and the selection's ends are, as the last layout put
     // them: a rule of this field's scope.
     let places = cx.caret_places_cell(text_ref, asked);
+    let suggestions = options.mentions.take().map(|source| token_field::suggestions(
+        cx, &mut options, source, ed, focused,
+        move |cx| caret_at(cx, places, text_bounds, ed.latest(cx).1),
+    ));
+    let menu_keys = options.menu_keys.take();
     // Where a byte of the shown text is, relative to the field's content
     // box: a layout output (`places`), written after the layout that put
     // the text there, for the bytes `asked` names.
-    let place = move |cx: &Ctx<'b>, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
+    let place = move |cx: &Ctx<'b>, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(ed.painted(cx, byte)) };
     // The host's way in while this field has focus.
     let erased = cx.handler(move |cx, req: &HostReq| {
         let cx = cx;
         let out = match &req.op {
             // A disabled field gives nothing and takes nothing.
-            OwnedOp::Copy | OwnedOp::Cut if off.holds(cx) => HostOut::Text(None),
+            OwnedOp::Copy | OwnedOp::Cut if secure || off.holds(cx) => HostOut::Text(None),
             OwnedOp::Copy => { ed.remember(cx, ed.range(cx)); HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())) }
             OwnedOp::Cut => HostOut::Text(Some(ed.cut(cx)).filter(|t| !t.is_empty())),
+            OwnedOp::Paste(t) if ed.rich.is_some() && ed.editable(cx) => {
+                if let Some(rich) = ed.rich { rich.paste_text(cx, t); }
+                HostOut::Done
+            }
             OwnedOp::Paste(t) => {
                 let normalized = normalize_paste.as_ref().map(|normalize| normalize(t));
                 if ed.paste(cx, normalized.as_deref().unwrap_or(t)) && let Some(f) = on_paste { f(cx); }
@@ -1141,7 +1216,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
             OwnedOp::Caret if !ed.editable(cx) => HostOut::Caret(None),
-            OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
+            OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.painted(cx, ed.latest(cx).1 + cx[ed.preedit].len()))),
             OwnedOp::State => {
                 let (text, anchor, caret) = ed.shown(cx);
                 let pending = cx[ed.preedit].len();
@@ -1162,7 +1237,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     // A handler reads the window: the text as laid out now.
                     cx[text_ref].and_then(|el| crate::graph::with(|g| {
                         let text = g.first_text_child(el.0)?;
-                        g.text_selection(text, anchor.min(caret), anchor.max(caret)).into_iter().reduce(|a, b| a.union(&b))
+                        g.text_selection(text, ed.painted(cx, anchor.min(caret)), ed.painted(cx, anchor.max(caret))).into_iter().reduce(|a, b| a.union(&b))
                     }).flatten())
                 }.unwrap_or(cx[field_bounds]);
                 let (control_rect, editable, multiline) = (cx[field_bounds], ed.editable(cx), ed.multiline);
@@ -1172,9 +1247,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 let marked = cx[ed.marks].iter().fold(None, |range: Option<(usize, usize)>, m| Some(range.map_or((m.0, m.1), |(a, b)| (a.min(m.0), b.max(m.1)))));
                 let composition = composition.or_else(|| marked.map(|(a, b)| (units(a), units(b))));
                 let (input_kind, enter_action, autocapitalize, autocorrect, spellcheck) = keyboard;
-                let keys = [input_kind as usize, enter_action.map_or(99, |a| a as usize), autocapitalize.map_or(99, |a| a as usize), usize::from(autocorrect), usize::from(spellcheck)];
+                // Never hash or send a password, even during visual reveal.
+                let text = if secure { "•".repeat(text.encode_utf16().count()) } else { text };
+                let keys = [input_kind as usize | (password.map_or(0, |p| p as usize) << 8), enter_action.map_or(99, |a| a as usize), autocapitalize.map_or(99, |a| a as usize), usize::from(autocorrect), usize::from(spellcheck)];
                 let version = text_input_version(&text, selection, composition, [control_rect, selection_rect, origin], editable, multiline, keys);
-                HostOut::State(crate::editing::TextInputState { text, selection, composition, control_rect, selection_rect, editable, multiline, input_kind, enter_action, autocapitalize, autocorrect, spellcheck, version })
+                HostOut::State(crate::editing::TextInputState { text, selection, composition, control_rect, selection_rect, editable, multiline, input_kind, password, enter_action, autocapitalize, autocorrect, spellcheck, version })
             }
             OwnedOp::Ask(start, end) => {
                 // Each character's start and end.
@@ -1266,16 +1343,18 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // field has focus.
     let selection = selection_highlight(cx, text_ref, move |cx| {
         let (a, c) = ed.latest(cx);
-        (a != c && cx[focused]).then(|| (a.min(c), a.max(c)))
+        (a != c && cx[focused]).then(|| (ed.painted(cx, a.min(c)), ed.painted(cx, a.max(c))))
     }, super::components::kit_look::<crate::looks::TextInput>(&crate::looks::TextInputPart::Selection));
     // Under what an input method composes: its marks, or a composition
     // shown apart from the text (`Compose`) underlined plainly.
     let underlines = composition_underlines(cx, text_ref, move |cx| {
-        if !cx[ed.marks].is_empty() { return cx[ed.marks].clone(); }
+        if !cx[ed.marks].is_empty() {
+            return cx[ed.marks].iter().map(|&(a, b, style, thick)| (ed.painted(cx, a), ed.painted(cx, b), style, thick)).collect();
+        }
         let pending = cx[preedit].len();
         if pending == 0 { return Vec::new(); }
         let at = ed.latest(cx).1;
-        alloc::vec![(at, at + pending, crate::editing::UnderlineStyle::Solid, false)]
+        alloc::vec![(ed.painted(cx, at), ed.painted(cx, at + pending), crate::editing::UnderlineStyle::Solid, false)]
     });
     // A finger's selection: handles at its ends and a bar of actions
     // above it (`touch_selection`).
@@ -1380,7 +1459,13 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         (step, range, text)
     });
     // Its value, as screen readers read a field's (and `Harness::value`).
-    if let Some((step, range, text)) = spin_text {
+    if secure {
+        root.semantics_part().declared.password = password;
+        root = root.aria_value_text(move |cx| {
+            use unicode_segmentation::UnicodeSegmentation;
+            Text::data("•".repeat(cx[value].graphemes(true).count()))
+        });
+    } else if let Some((step, range, text)) = spin_text {
         root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range)
             .aria_value_text(move |cx| Text::data(text(cx).unwrap_or_else(|| cx[value].clone()).replace('-', "−")));
     } else if let Some(document) = document {
@@ -1413,6 +1498,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // finger places it only after the press resolves to a tap or hold.
     let place_press = move |cx: &mut Ctx<'b>, event: &crate::events::PointerEvent| {
         let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
+        let byte = ed.source(cx, byte);
         let on_atom = ed.atoms(cx).into_iter().find(|&(a, b)| a < byte && byte < b);
         let clicks = ed.presses.press(event.position);
         ed.loose.set(clicks == 2 && on_atom.is_none() && mac_keys.unwrap_or_else(crate::platform::primary_is_command));
@@ -1453,6 +1539,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             let m = event.modifiers;
             let mac = mac_keys.unwrap_or_else(crate::platform::primary_is_command);
             let command = m.control || m.platform;
+            if command && !m.alt && let Key::Char(c) = event.key
+                && let Some(rich) = ed.rich && ed.editable(cx)
+                && rich.command(cx, c, m.shift) {
+                event.stop_propagation();
+                return;
+            }
             // A word: Option on macOS (where Command goes to the line's
             // ends), Control elsewhere (and Alt, as the keymap has it).
             let word = if mac { m.alt } else { m.control || m.alt };
@@ -1596,7 +1688,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     if press.is_none() || crate::events::current_press() != press || off.holds(cx) { return; }
                     let Some(byte) = byte_at(cx, text_ref, at) else { return };
                     if !crate::events::keep_touch() { return; }
-                    let range = touch_range_at(&cx[value], byte);
+                    let range = touch_range_at(&cx[value], ed.source(cx, byte));
                     ed.select(cx, (range.start, range.end));
                     touch.long.set(true);
                     crate::events::press_dragged();
@@ -1625,7 +1717,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // triple one the word or line stays.
                 return;
             }
-            if let Some(byte) = byte_at(cx, text_ref, event.position) { ed.set_caret(cx, byte, true); }
+            if let Some(byte) = byte_at(cx, text_ref, event.position) { let byte = ed.source(cx, byte); ed.set_caret(cx, byte, true); }
         })
         .on(crate::rx::Focus, move |cx, &on| {
             cx[focused] = on;
@@ -1673,7 +1765,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     None => color(cx, document, 0..document.len()),
                 };
             }
+            if let Some(stops) = ed.mask(cx) { return Text::data("•".repeat(stops.len() - 1)); }
             let shown = ed.display(cx);
+            if secure { return Text::protected(shown.into_owned()); }
             match highlight { Some(f) => f(cx, &shown), None => Text::data(shown.into_owned()) }
         })))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
@@ -1719,6 +1813,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         Some(error) => root = root.aria_description_with(move |cx| joined(hint.as_ref(), error(cx).as_ref())),
         None => if let Some(hint) = hint { root = root.aria_description(hint.clone()); },
     }
+    if let Some(menu) = suggestions { root = root.child(menu); }
     root = root.node_ref(field_ref);
     if options.auto_focus { root = root.auto_focus(); }
     root = root.scroll_offset(scroll).bounds(field_bounds);
@@ -1939,7 +2034,7 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
     let ends = cx.derive(move |cx| {
         let (a, c) = ed.latest(cx);
         let origin = cx[text_bounds];
-        let at = |byte: usize| cx[places].as_ref()?.at(byte).map(|(x, y, h)| (origin.x + x, origin.y + y, h));
+        let at = |byte: usize| cx[places].as_ref()?.at(ed.painted(cx, byte)).map(|(x, y, h)| (origin.x + x, origin.y + y, h));
         Some((at(a.min(c))?, at(a.max(c))?))
     });
     let points = touch_points(cx, ends, field_bounds);
@@ -1963,6 +2058,7 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
             let (gx, gy) = touch.grab.get();
             let line = cx[ends].map_or(20.0, |(a, b)| if start { a.2 } else { b.2 });
             let Some(byte) = byte_at(cx, text_ref, (at.0 - gx, at.1 - gy - line / 2.0)) else { return };
+            let byte = ed.source(cx, byte);
             let fixed = touch.fixed.get();
             if byte != fixed && ed.latest(cx) != (fixed, byte) { ed.select(cx, (fixed, byte)); }
         }
@@ -1989,8 +2085,8 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
     };
     // Which actions the bar offers now.
     let offers = move |cx: &Ctx<'b>, op: TouchOp| match op {
-        TouchOp::Cut => ed.editable(cx) && selected(cx),
-        TouchOp::Copy => selected(cx),
+        TouchOp::Cut => !ed.secure && ed.editable(cx) && selected(cx),
+        TouchOp::Copy => !ed.secure && selected(cx),
         TouchOp::Paste => ed.editable(cx),
         _ => ed.range(cx) != (0, cx[ed.value].len()),
     };

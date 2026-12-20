@@ -48,6 +48,7 @@ pub(super) struct Families {
     pub(super) description_source: Family<[Option<crate::view::ElementRef>; 2], El>,
     pub(super) details_source: Family<Option<crate::view::ElementRef>, El>,
     pub(super) description: Family<super::Text, El>,
+    pub(super) role_description: Family<super::Text, El>,
     pub(super) value: Family<Option<[f32; 3]>, El>,
     pub(super) set_position: Family<Option<(usize, usize)>, El>,
     pub(super) structure: Family<crate::a11y::Structure, El>,
@@ -157,15 +158,15 @@ pub(super) fn install(root: &mut Ctx<'static>) {
     let families = Families {
         text: root.bindings_around(deliver_text, around),
         label: root.bindings_around(|_, at, text: &super::Text| {
-            let key = text.message_parts().map(|(key, _)| key);
-            graph::set(at.to, graph::Attr::Label(ElementText::Owned(text.clone().into_words()), key));
+            graph::set(at.to, graph::Attr::Label(text.graph_words(), text.key()));
         }, around),
         controls: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::Controls(*target)), around),
         label_source: root.bindings_around(|_, at, targets: &[Option<crate::view::ElementRef>; 2]| graph::set(at.to, graph::Attr::LabelSource(*targets)), around),
         description_source: root.bindings_around(|_, at, targets: &[Option<crate::view::ElementRef>; 2]| graph::set(at.to, graph::Attr::DescriptionSource(*targets)), around),
         details_source: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::DetailsSource(*target)), around),
         value_text: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::ValueText(text.graph_value_text())), around),
-        description: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::Description(ElementText::Owned(text.clone().into_words()))), around),
+        description: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::Description(text.graph_words())), around),
+        role_description: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::RoleDescription(text.graph_words())), around),
         value: root.bindings_around(|_, at, v: &Option<[f32; 3]>| graph::set(at.to, graph::Attr::Value(*v)), around),
         set_position: root.bindings_around(|_, at, p: &Option<(usize, usize)>| graph::set(at.to, graph::Attr::SetPosition(*p)), around),
         structure: root.bindings_around(|_, at, s: &crate::a11y::Structure| graph::set(at.to, graph::Attr::Structure(*s)), around),
@@ -224,6 +225,18 @@ impl Target for StyleTarget {
 /// Sends `text` to `el`: its words, its runs' colors under `own` (else the
 /// current theme), its message key; `had` what it last sent.
 pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut TextPresence, text: &super::Text) {
+    // Setting text can synchronously announce a live region. Publish
+    // its origin first so sensitive text is redacted from the first frame.
+    let (key, origin) = (text.key(), text.origin());
+    graph::with(|graph| if let Some(data) = graph.data_mut(el) {
+        if key.is_some() || had.message {
+            // An explicit accessible label owns the lookup key, even if
+            // its visible content updates in a later binding delivery.
+            let semantics = data.extra_mut().semantics.get_or_insert_with(Default::default);
+            if semantics.label.is_none() { semantics.label_message = key; }
+        }
+        data.text_origin = Some(origin);
+    });
     graph::set(el, graph::Attr::Text(text.graph_text()));
     let viewport = text.viewport();
     if viewport.is_some() || had.viewport {
@@ -233,13 +246,6 @@ pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut T
         let theme = own.map_or_else(crate::theme::current_theme, |t| t.now());
         graph::set(el, graph::Attr::TextSpans(text.runs().iter().map(|run| run.resolve(&theme)).collect()));
     }
-    let (key, origin) = (text.key(), text.origin());
-    graph::with(|graph| if let Some(data) = graph.data_mut(el) {
-        if key.is_some() || had.message {
-            data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = key;
-        }
-        data.text_origin = Some(origin);
-    });
     *had = TextPresence { runs: !text.runs().is_empty(), message: key.is_some(), viewport: viewport.is_some() };
 }
 
@@ -255,6 +261,10 @@ impl<'b> Ui<'b> {
     /// Binds `compute` to `target` in `family`, ending with this scope;
     /// run under the contexts it was built in.
     pub(super) fn bind<T: PartialEq + 'static, D: Target + 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b>) {
+        // The builder's box is sufficient outside a live locale scope.
+        let compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b> = if crate::strings::has_locale_scope() {
+            Box::new(move |cx| crate::strings::track_locale_reads(cx, || compute(cx)))
+        } else { compute };
         #[cfg(feature = "inspector")]
         let compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b> = match crate::debug::observe(target.el(), D::WHAT) {
             None => compute,
@@ -264,7 +274,6 @@ impl<'b> Ui<'b> {
                 result
             }),
         };
-        // The builder's box, as it is: the family enters the contexts.
         self.0.bind_boxed(family.within(), At { to: target, contexts: super::context::captured(), row: super::template::Row::NONE }, compute);
     }
 
@@ -276,7 +285,9 @@ impl<'b> Ui<'b> {
         self.0.site(table, keep, move |cx, slot, at: &D| {
             let _rule = super::context::RuleRunning::enter();
             let _within = crate::blame::Within::new(at.el(), D::WHAT);
-            super::template::in_row(super::template::Row::new(rows, slot), || super::context::with_captured(&contexts, || compute(cx, at)))
+            super::template::in_row(super::template::Row::new(rows, slot), || super::context::with_captured(&contexts, || {
+                crate::strings::track_locale_reads(cx, || compute(cx, at))
+            }))
         }, deliver)
     }
 

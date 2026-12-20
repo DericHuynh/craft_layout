@@ -192,6 +192,7 @@ pub struct Tree<'b, K: 'static> {
     arrows_from_controls: bool,
     current: Option<Box<dyn Fn(&Ctx<'b>) -> Option<K> + 'b>>,
     all_disabled: Option<super::Prop<'b, bool>>,
+    mixed: Option<Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>>,
     checkboxes: Option<super::Prop<'b, bool>>,
     press_up: bool,
     empty: Option<EmptyState<'b>>,
@@ -253,7 +254,7 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
             items, selected: selected.into_binding(), expanded: None, confirm: None, action: None, row_href: None,
             selection: None, logic: SelectionLogic::new(Mode::Single), select_on_focus: None, escape: None,
             rtl: None, wrap: false, typeahead: true, estimate: None, page: None, mac: None, name: None, id: None,
-            dnd: None, drag_handles: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, press_up: false, empty: None,
+            dnd: None, drag_handles: None, on_expand: None, loading: None, loading_rows: None, controls: None, tab_keys: false, child_focus: false, arrows_from_controls: false, current: None, all_disabled: None, checkboxes: None, mixed: None, press_up: false, empty: None,
         }
     }
     crate::rx::drag::dnd_builders!(dnd);
@@ -372,6 +373,12 @@ impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A checkbox at the end of each row selects it. The arrows reach it
     /// as a row's control. Replace selection uses the rows themselves.
     pub fn checkboxes(mut self) -> Self { self.checkboxes = Some(super::Prop::Const(true)); self }
+    /// Display partially selected branches with mixed checkboxes. The
+    /// selection binding continues to determine the fully selected rows.
+    pub fn indeterminate(mut self, mixed: impl Fn(&Ctx<'b>, &K) -> bool + 'b) -> Self {
+        self.mixed = Some(Box::new(mixed));
+        self
+    }
     /// Toggle the selection controls on existing rows. This remains a treegrid
     /// even with the boxes hidden, keeping row identity and keyboard semantics.
     pub fn checkboxes_when(mut self, rule: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
@@ -421,6 +428,7 @@ struct Rows<'b, K: 'static> {
     root_ref: crate::rx::Input<'b, Option<crate::view::ElementRef>>,
     focused: Bound<'b, Option<K>>,
     grid: bool,
+    mixed: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
     boxes_visible: Option<super::Flag<'b>>,
     all_disabled: super::Flag<'b>,
     disabled_behavior: DisabledBehavior,
@@ -435,7 +443,8 @@ struct Rows<'b, K: 'static> {
 
 /// The tree, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> crate::rx::Element<'b> {
-    let Tree { items, selected, expanded, confirm, action, row_href, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, drag_handles, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, press_up, empty } = tree;
+    let Tree { items, selected, expanded, confirm, action, row_href, selection, mut logic, select_on_focus, escape, rtl, wrap, typeahead, estimate, page, mac, name, id, dnd, drag_handles, on_expand, loading, loading_rows, controls, tab_keys, child_focus, arrows_from_controls, current, all_disabled, checkboxes, mixed, press_up, empty } = tree;
+    let mixed = mixed.map(|rule| &**cx.alloc(rule));
     let controls: Option<&'b RowControls<'b, K>> = match controls { Some(f) => Some(&*cx.alloc(f)), None => None };
     let current = current.map(|f| cx.derive(f));
     let nav = current.is_some();
@@ -675,7 +684,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
         { let c: &Ctx<'b> = cx; let _ = c[shown]; let o = outline.borrow(); logic.borrow_mut().toggle(&mut picked, &k, &*o, |k| selectable(c, k)); }
         write(cx, &picked);
     }) as &'b dyn Fn(&mut Ui<'b>, K));
-    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, drag_handles, loading, on_down: !press_up, controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
+    let rows: &'b Rows<'b, K> = cx.alloc(Rows { tree: outline, built, section_roots, infos, which, members, open: open_rows, press, toggle, this, look: option_look, zone, drag_handles, loading, on_down: !press_up, controls, steer, child_focus: enters, root_ref, focused, grid, boxes_visible, mixed, all_disabled, disabled_behavior, current: current_rows, current_ancestors, confirm, row_href, selectable_rows: mode != Mode::None, check, read });
 
     let mut root = crate::rx::column().role(if grid { Role::TreeGrid } else { Role::Tree }).node_ref(root_ref).group(FocusGroup::Tree)
         .on(crate::rx::KeyDown, move |cx, event| {
@@ -939,7 +948,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
 /// A row of the tree, for its key.
 #[crate::view]
 fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, r: &'b Rows<'b, K>) {
-    let Rows { tree, built, section_roots, infos, which, members, open, press, on_down, toggle, this, look, zone, drag_handles, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
+    let Rows { tree, built, section_roots, infos, which, members, open, press, on_down, toggle, this, look, zone, drag_handles, loading, controls, steer, child_focus, root_ref, focused, grid, boxes_visible, mixed, all_disabled, disabled_behavior, current, current_ancestors, confirm, row_href, selectable_rows, check, read } = *r;
     let info = move |cx: &Ctx<'b>, k: &K| cx.get(infos, k).cloned();
     let k = key.clone();
     let is_focused = move |cx: &Ctx<'c>| which.is(cx, &Some(k.clone()));
@@ -1119,6 +1128,10 @@ fn tree_row<'c, 'b: 'c, K: Ord + Clone + 'static>(cx: &mut Sub<'c, 'b>, key: K, 
             let k = k2.clone();
             crate::rx::enter(cx, this, move |cx| check(cx, k));
         })).accessibility_label(crate::strings::KitMessage::SelectRow);
+        let mine = if let Some(mixed) = mixed {
+            let key = key.clone();
+            mine.indeterminate(move |cx| mixed(crate::rx::outer(cx), &key))
+        } else { mine };
         let mut slot = div().pl_2().flex_shrink_0().on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine);
         if let Some(visible) = boxes_visible {
             slot = slot.style_with(move |cx, s| if visible.holds(crate::rx::outer(cx)) { s } else { s.hidden() });

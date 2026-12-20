@@ -478,6 +478,7 @@ pub enum StoryMsg {
     #[text("German (Germany)")] DateGerman,
     #[text("Japanese (Japan)")] DateJapanese,
     #[text("Arabic (Egypt)")] DateArabic,
+    #[text("Spanish (Spain)")] DateSpanish,
     #[text("Thai (Thailand)")] DateThai,
     #[text("Date picker")] DatePickerStory,
     #[text("A field that opens a calendar to pick a day or a range of days.")] DatePickerAbout,
@@ -682,6 +683,9 @@ pub enum StoryMsg {
     #[text("Fruit")] Fruit,
     #[text("Vegetables")] Vegetables,
     #[text("Apple")] Apple,
+    #[text("Apricot")] Apricot,
+    #[text("Avocado")] Avocado,
+    #[text("Sample item")] SampleItem,
     #[text("Banana")] Banana,
     #[text("Cherry")] Cherry,
     #[text("Carrot")] Carrot,
@@ -903,6 +907,7 @@ pub enum StoryMsg {
     #[text("Searched for: {0}")] SearchedFor(String),
     #[text("close partial marks")] ArgClosePartial,
     #[text("cut mid-way")] ArgCut,
+    #[text("cut enabled")] ArgCutText,
     #[text("wrap")] ArgWrap,
     #[text("Tab types a tab")] ArgTabTypes,
     #[text("rows")] ArgRows,
@@ -1278,6 +1283,11 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
     // The stage's width: the page's, or a phone's.
     let width = cx.input(0u8);
     let panel = cx.input(0u8);
+    // Code, line numbers and diff markers retain their reading order in RTL.
+    let code_layout = craft_ui::style::LayoutDefaults { dir: Dir::Ltr, dir_auto: false, ..craft_ui::style::layout_defaults() };
+    let canvas = if matches!(story, Story::CodeEditor | Story::DiffView) {
+        env::provide(env::Layout, code_layout, move |_| canvas)
+    } else { canvas };
     let stage = rx::div().id(Ids::Stage)
         .rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().shadow_sm()
         .bg(colors().background)
@@ -1290,20 +1300,21 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
             .child(rx::div().style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s })
                 .child(TabBar::new(width).id(Ids::Width).segmented().icon_tab(0u8, IconName::Maximize, M::FullWidth).icon_tab(1, IconName::Smartphone, M::Phone))))
         // The canvas is in the components' theme; the rest, the storybook's.
-        .child(themes.components(move |_| rx::row().justify_center().px_6().py_12().min_h(px(240.0))
+        .child(themes.components(move |_| rx::row().justify_center().style_with(move |cx, s| if cx[narrow] { s.px_1() } else { s.px_6() }).py_12().min_h(px(240.0))
             .bg(colors().muted)
-            .child(rx::row().w_full().items_center().justify_center().p_6().rounded_xl().bg(colors().background).text_color(colors().foreground).shadow_md()
+            .child(rx::row().w_full().items_center().justify_center().style_with(move |cx, s| if cx[narrow] { s.p_2() } else { s.p_6() }).rounded_xl().bg(colors().background).text_color(colors().foreground).shadow_md()
                 .style_with(move |cx, s| if cx[width] == 1 && !cx[narrow] { s.max_w(px(375.0)) } else { s })
                 .child(canvas))));
     let mut rows = rx::div().id(Ids::Arguments);
     for (i, (arg, control)) in controls.into_iter().enumerate() {
+        let label = if story == Story::Clipboard && arg == Arg::Cut { M::ArgCutText } else { arg.label() };
         rows = rows.child(rx::row().items_center().gap_4().flex_wrap().py_3().px_4()
             .style_with(move |_, s| if i > 0 { s.border_t_1().border_color(Sides::ALL, colors().border) } else { s })
-            .child(rx::div().w(px(110.0)).text_sm().font_mono().text_color(colors().muted_foreground).child(rx::label(arg.label())).flex_shrink_0())
+            .child(rx::div().style_with(move |cx, s| if cx[narrow] { s.w_full() } else { s.w(px(110.0)) }).text_sm().font_mono().text_color(colors().muted_foreground).child(rx::label(label)).flex_shrink_0())
             .child(rx::div().min_w(px(180.0)).child(control).flex_1()));
     }
-    let code_block = env::provide(env::Theme, Theme::dark().into(), move |_| rx::div().id(Ids::CodeBlock).p_4().bg(rgb(0x0f172a)).text_color(rgb(0xe2e8f0)).font_mono().text_sm()
-        .child(rx::text(move |cx| Text::data(cx[code].clone()))));
+    let code_block = env::provide(env::Layout, code_layout, move |_| env::provide(env::Theme, Theme::dark().into(), move |_| rx::div().id(Ids::CodeBlock).p_4().bg(rgb(0x0f172a)).text_color(rgb(0xe2e8f0)).font_mono().text_sm()
+        .child(rx::text(move |cx| Text::data(cx[code].clone())))));
     let addons = rx::div().id(Ids::Panel).rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_2().pt_1().border_b_1().border_color(Sides::ALL, colors().border)
             .child(TabBar::new(panel).tab(0u8, M::Controls).tab_id(Ids::ControlsTab).tab(1, M::Code).tab_id(Ids::CodeTab)
@@ -1312,7 +1323,7 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block))
         .child(rx::show(move |cx| cx[panel] == 2).then(move |rx::Row { cx, .. }| {
             let source = cx.input(String::from(story.starter()));
-            rx::components::TextInput::new(source).code().multiline(16).read_only().label(M::SourceCode).into()
+            env::provide(env::Layout, code_layout, move |_| rx::components::TextInput::new(source).code().multiline(16).read_only().label(M::SourceCode))
         }));
     // Its tests: its own and its component's, run here.
     let tests = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()

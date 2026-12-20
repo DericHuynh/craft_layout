@@ -75,7 +75,6 @@ pub(crate) fn roving<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disab
 pub(crate) fn roving_with_wrap<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: bool, disabled: Flag<'b>, wrap: bool) -> Element<'b> {
     use crate::rx::collection::{self, KeyOptions, LinearDelegate, Typeahead};
     let me = cx.input(None::<crate::view::ElementRef>);
-    let rtl = super::rtl_here();
     let orientation = if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal };
     el.node_ref(me).aria_orientation(orientation).on(crate::rx::KeyDown, move |cx, event| {
         if disabled.holds(cx) { return; }
@@ -84,6 +83,7 @@ pub(crate) fn roving_with_wrap<'b>(cx: &mut Ui<'b>, el: Element<'b>, vertical: b
         // Focus in no control of its own (the toolbar itself): no move.
         let Some(here) = here else { return };
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
+        let rtl = super::rtl_here();
         let delegate = LinearDelegate::new(&usable).orientation(orientation).rtl(rtl).along_only();
         let options = KeyOptions::stops(wrap, false, rtl);
         let Some((key, modifiers)) = super::stop_key(event) else { return };

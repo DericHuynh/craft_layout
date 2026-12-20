@@ -141,9 +141,18 @@ macro_rules! every_page {
             #[test] fn reactive() { page(Page::Reactive) }
             #[test] fn overlays() { page(Page::Overlays) }
             #[test] fn lists() { page(Page::Lists) }
+            #[test] fn secure() { page(Page::Secure) }
+            #[test] fn series() { page(Page::Series) }
+            #[test] fn patterns() { page(Page::Patterns) }
+            #[test] fn grid() { page(Page::Grid) }
+            #[test] fn workspace() { page(Page::Workspace) }
+            #[test] fn tiles() { page(Page::Tiles) }
+            #[test] fn files() { page(Page::Files) }
+            #[test] fn pickers() { page(Page::Pickers) }
+            #[test] fn rich() { page(Page::Rich) }
             #[test] fn tests() { page(Page::Tests) }
             #[test]
-            fn covers_every_page() { assert_eq!(Page::ALL.len(), 10, "add the new page's test above"); }
+            fn covers_every_page() { assert_eq!(Page::ALL.len(), 19, "add the new page's test above"); }
         }
     };
 }

@@ -182,6 +182,9 @@ pub struct TextInputState {
     pub multiline: bool,
     /// What the field takes, for the keyboard's layout.
     pub input_kind: InputKind,
+    /// A secure field. Its text mirror contains one bullet per UTF-16
+    /// unit so platform offsets stay valid, even during visual reveal.
+    pub password: Option<PasswordKind>,
     /// What Enter does, for the label of the keyboard's Enter key; `None`
     /// leaves it to the platform.
     pub enter_action: Option<EnterAction>,
@@ -196,6 +199,16 @@ pub struct TextInputState {
     /// same while none of it changed, so a host can skip a frame that
     /// changed none of it.
     pub version: u32,
+}
+
+/// The autofill purpose of a secure, single-line text input.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PasswordKind {
+    /// Sign in with an existing credential.
+    Current = 1,
+    /// Create or reset a credential.
+    New = 2,
 }
 
 /// What a field takes, for the platform's keyboard layout (the web's

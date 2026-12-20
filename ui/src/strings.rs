@@ -117,7 +117,11 @@ pub trait Translation: Strings<Self::Message> + Sized {
 /// Whether text in `language` (a BCP 47 tag) runs right to left: its
 /// primary subtag is one of the right-to-left languages in use.
 pub fn right_to_left(language: &str) -> bool {
-    let primary = language.split(['-', '_']).next().unwrap_or("");
+    let mut subtags = language.split(['-', '_']);
+    let primary = subtags.next().unwrap_or("");
+    if let Some(script) = subtags.next().filter(|s| s.len() == 4 && s.bytes().all(|c| c.is_ascii_alphabetic())) {
+        return ["Arab", "Hebr", "Syrc", "Thaa", "Nkoo", "Adlm", "Rohg", "Samr", "Mand"].iter().any(|s| script.eq_ignore_ascii_case(s));
+    }
     matches!(primary, "ar" | "he" | "iw" | "fa" | "ur" | "ps" | "sd" | "ug" | "yi" | "dv" | "ckb" | "syr")
 }
 
@@ -214,7 +218,7 @@ pub fn clear_untranslated() { UNTRANSLATED.with(|u| u.borrow_mut().clear()) }
 /// Records `M` as untranslated if the subtree being built has a language
 /// that `strings` (what `M` resolved to there) are not in.
 fn check_language<M: 'static>(strings: Option<&SharedStrings<M>>) {
-    let Some(want) = crate::rx::with_context::<Language, _>(|l| l.0) else { return };
+    let Some(want) = crate::rx::with_context::<Language, _>(|l| l.0).or_else(locales::active_tag) else { return };
     if strings.and_then(|s| s.language()) == Some(want) { return; }
     let seen = Untranslated { language: want, type_id: core::any::TypeId::of::<M>(), type_name: core::any::type_name::<M>() };
     UNTRANSLATED.with(|u| {
@@ -316,6 +320,7 @@ pub(crate) fn set_locale(locale: Locale) {
 
 /// The locale messages are shown in.
 pub fn locale() -> Locale {
+    note_locale_read();
     LOCALE.with(Cell::get)
 }
 
@@ -324,7 +329,7 @@ struct Installed<M>(crate::inherit::Node<SharedStrings<M>>);
 
 /// The strings for `M` installed where a subtree is being built, if any.
 pub(crate) fn installed_strings<M: Message>() -> Option<SharedStrings<M>> {
-    crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone())
+    crate::rx::with_context::<Installed<M>, _>(|installed| installed.0.resolved.clone()).or_else(locales::active_strings::<M>)
 }
 
 /// Strings for `M` over what the new API's context has above
@@ -332,6 +337,7 @@ pub(crate) fn installed_strings<M: Message>() -> Option<SharedStrings<M>> {
 pub(crate) fn rx_strings_node<M: Message>(inherit: Option<crate::inherit::Inherit<SharedStrings<M>>>, strings: SharedStrings<M>, scope: bool) -> impl core::any::Any {
     let above = crate::rx::context::<Installed<M>>().map(|installed| installed.0.clone());
     let root = crate::env::window_value::<crate::env::Messages<M>>().unwrap_or_else(|| Rc::new(English) as SharedStrings<M>);
+    let root = locales::refinement_base(root);
     Installed::<M>(crate::inherit::Node::under(above.as_ref(), inherit, root, None, scope, |base| {
         Rc::new(Layered { base, own: strings }) as SharedStrings<M>
     }))
@@ -355,7 +361,8 @@ pub fn part<M: Message>(message: &M, part: MessagePart) -> Option<String> {
 }
 
 /// A message's other text with its inserted values marked for isolation.
-pub(crate) fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<String> {
+#[doc(hidden)]
+pub fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<String> {
     let english = message.english_part(part)?;
     Some(match locale() {
         Locale::Identity => alloc::format!("⟦{}.{}⟧", message.encode(), part.name()),
@@ -363,6 +370,7 @@ pub(crate) fn marked_part<M: Message>(message: &M, part: MessagePart) -> Option<
         Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&english)),
         _ => {
             let strings = installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>);
+            if strings.is_none() && let Some(text) = message.child_translation(Some(part)) { return Some(text); }
             check_language(strings.as_ref());
             strings.and_then(|strings| strings.part(message, part)).unwrap_or(english)
         }
@@ -451,13 +459,15 @@ pub(crate) fn mark_isolates(text: &str, ranges: &[(u32, u32)]) -> String {
 }
 
 /// A message's text with its inserted values marked for isolation.
-pub(crate) fn marked_text<M: Message>(message: &M) -> String {
+#[doc(hidden)]
+pub fn marked_text<M: Message>(message: &M) -> String {
     match locale() {
         Locale::Identity => alloc::format!("⟦{}⟧", message.encode()),
         Locale::Pseudo => pseudo(&message.english_marked()),
         Locale::PseudoRtl => alloc::format!("\u{202E}{}\u{202C}", pseudo(&message.english_marked())),
         _ => {
             let strings = installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>);
+            if strings.is_none() && let Some(text) = message.child_translation(None) { return text; }
             check_language(strings.as_ref());
             match strings {
                 Some(strings) => strings.text(message),
@@ -673,7 +683,7 @@ pub const fn template_fits(template: &str, count: usize) -> bool {
             }
             let (mut j, mut index, mut digits) = (i + 1, 0usize, 0usize);
             while j < bytes.len() && bytes[j].is_ascii_digit() {
-                index = index * 10 + (bytes[j] - b'0') as usize;
+                index = index.saturating_mul(10).saturating_add((bytes[j] - b'0') as usize);
                 j += 1;
                 digits += 1;
             }
@@ -909,7 +919,10 @@ pub const fn stamp(english: &str, arity: usize, names: &[&str]) -> u32 {
 pub mod lock;
 /// Translations loaded at run time, migrated as they load.
 mod catalog;
-pub use catalog::Catalog;
+pub use catalog::{Catalog, validate_section};
+mod locales;
+pub use locales::{Locales, Namespace, check_catalog};
+pub(crate) use locales::{has_locale_scope, locale_revision, track_locale_reads, note_locale_read};
 /// Catalogs to and from XLIFF, for a translation vendor.
 pub mod xliff;
 
@@ -1022,13 +1035,17 @@ macro_rules! __messages {
         // a tuple variant and by field in a struct variant.
         const _: () = {
             $(
+                // The fields are in scope here. Looking them up by variant
+                // name twice per row made checking large catalogs quadratic.
+                let arity = 0usize $( $( + $crate::__messages_one!($t) )* )? $( $( + $crate::__messages_one!($fty) )* )?;
+                let names: &[&str] = &[$( $( ::core::stringify!($fname) ),* )?];
                 ::core::assert!(
-                    $crate::strings::template_fits_args($fmt, $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant))),
+                    $crate::strings::template_fits_args($fmt, arity, names),
                     ::core::concat!("the English of ", ::core::stringify!($variant), " names an argument the message does not have, or has a brace that is not doubled")
                 );
                 $( $(
                     ::core::assert!(
-                        $crate::strings::template_fits_args($pfmt, $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant))),
+                        $crate::strings::template_fits_args($pfmt, arity, names),
                         ::core::concat!("the ", ::core::stringify!($part), " of ", ::core::stringify!($variant), " names an argument the message does not have, or has a brace that is not doubled")
                     );
                 )* )?
@@ -1063,11 +1080,19 @@ macro_rules! __messages {
 
             fn variant_name(&self) -> &'static str { self.__variant() }
 
+            fn catalog_key(&self) -> ::core::option::Option<(&'static str, &'static str)> {
+                ::core::option::Option::Some((Self::NAMESPACE, self.__variant()))
+            }
+
             fn args(&self) -> $crate::__private::Vec<$crate::strings::Arg> { self.__args() }
+
+            fn namespaces() -> $crate::__private::Vec<$crate::strings::Namespace> {
+                $crate::__private::Vec::from([$crate::strings::Namespace::of::<Self>(Self::NAMESPACE)])
+            }
 
             fn schema() -> &'static [$crate::strings::Schema] {
                 const SCHEMA: &[$crate::strings::Schema] = &[$(
-                    $crate::strings::Schema::new(::core::stringify!($variant), $name::__arity(::core::stringify!($variant)).unwrap(), $name::__names(::core::stringify!($variant)), $fmt, ::core::concat!($(::core::stringify!($vmeta), "\n"),*), &[$( $( (::core::stringify!($part), $pfmt) ),* )?]),
+                    $crate::strings::Schema::new(::core::stringify!($variant), 0usize $( $( + $crate::__messages_one!($t) )* )? $( $( + $crate::__messages_one!($fty) )* )?, &[$( $( ::core::stringify!($fname) ),* )?], $fmt, ::core::concat!($(::core::stringify!($vmeta), "\n"),*), &[$( $( (::core::stringify!($part), $pfmt) ),* )?]),
                 )*];
                 SCHEMA
             }
@@ -1434,7 +1459,40 @@ macro_rules! message_root {
             }
         }
 
+        impl $name {
+            /// The schemas of every message family in this root.
+            pub fn namespaces() -> $crate::__private::Vec<$crate::strings::Namespace> {
+                <Self as $crate::name::Message>::namespaces()
+            }
+
+            /// Strict translation checks for tools and tests.
+            pub fn check_catalog(tag: &str, source: &str) -> $crate::__private::Vec<$crate::__private::String> {
+                $crate::strings::check_catalog::<Self>(tag, source)
+            }
+        }
+
         impl $crate::name::Message for $name {
+            fn namespaces() -> $crate::__private::Vec<$crate::strings::Namespace> {
+                let mut out = $crate::__private::Vec::new();
+                $( out.extend(<$child as $crate::name::Message>::namespaces()); )*
+                out
+            }
+
+            fn catalog_key(&self) -> ::core::option::Option<(&'static str, &'static str)> {
+                match self { $( $name::$variant(child) => $crate::name::Message::catalog_key(child) ),* }
+            }
+
+            fn child_translation(&self, part: ::core::option::Option<$crate::strings::MessagePart>) -> ::core::option::Option<$crate::__private::String> {
+                match self { $( $name::$variant(child) => match part {
+                    ::core::option::Option::Some(p) => $crate::strings::marked_part(child, p),
+                    ::core::option::Option::None => ::core::option::Option::Some($crate::strings::marked_text(child)),
+                } ),* }
+            }
+
+            fn english_part(&self, part: $crate::strings::MessagePart) -> ::core::option::Option<$crate::__private::String> {
+                match self { $( $name::$variant(child) => $crate::name::Message::english_part(child, part) ),* }
+            }
+
             fn english(&self) -> $crate::__private::String {
                 match self { $( $name::$variant(child) => $crate::name::Message::english(child) ),* }
             }

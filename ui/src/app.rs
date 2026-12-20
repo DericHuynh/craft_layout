@@ -261,9 +261,15 @@ impl Harness {
     fn traced(&self, did: String, target: Option<Bounds>, mark: (u64, crate::graph::Work)) {
         if !crate::trace::recording() { return }
         // The step's frame, painted: its layout and paint are its work.
-        let frame = alloc::rc::Rc::new(self.paint());
+        let frame = self.paint();
         let (duration_us, work) = self.since(mark);
-        let svg = crate::trace::capturing_svg().then(|| self.svg());
+        // A revealed password is visible by design, but storing its
+        // glyphs would turn a trace or its SVG into a credential store.
+        let exposed = graph::with(|g| g.all().into_iter().any(|el| {
+            g.data(el).is_some_and(|n| n.text_origin == Some(crate::rx::words::TextOrigin::Protected) && !n.text().is_empty())
+        })).unwrap_or(true);
+        let frame = alloc::rc::Rc::new(if exposed { Scene::default() } else { frame });
+        let svg = (!exposed && crate::trace::capturing_svg()).then(|| self.svg());
         crate::trace::step(did, crate::trace::Action {
             window: self.traced, target, size: (self.width, self.height),
             background: self.background(), frame, attachment: None,
@@ -355,7 +361,7 @@ impl Harness {
             Target::Part(text) => graph.all().into_iter().find_map(|el| {
                 let data = graph.data(el)?;
                 if data.kind != crate::style::NodeKind::Text || !inside(graph, el) { return None; }
-                let at = data.text().find(*text)?;
+                let at = data.public_text().find(*text)?;
                 let boxes = graph.text_selection(el, at, at + text.len());
                 Some((Some(el), boxes.into_iter().reduce(|a, b| a.union(&b))?))
             }),
@@ -570,6 +576,14 @@ impl Harness {
         graph::with(|graph| graph.text_inks()).unwrap_or_default()
     }
 
+    /// Typed messages on visible text elements and their clipped ink boxes.
+    /// Pass a message root to include every family it declares.
+    pub fn message_inks<M: crate::name::Message>(&self) -> Vec<(M, Bounds)> {
+        self.window.enter();
+        settle();
+        graph::with(|graph| graph.message_inks::<M>()).unwrap_or_default()
+    }
+
     /// The text of the element `target` names (an id, `"#Ids::Name"`, a
     /// text, a role) and its descendants. A target that names nothing
     /// fails here, at the caller's line: it never reads as empty text.
@@ -733,7 +747,9 @@ impl Harness {
         let opened = crate::platform::open_request_count();
         let traced = crate::trace::recording();
         let mark = if traced { self.mark() } else { Default::default() };
-        let did = input.as_ref().map_or_else(|| String::from("look"), |i| alloc::format!("{i}"));
+        let did = if traced {
+            input.as_ref().map_or_else(|| String::from("look"), |i| i.recording(self).unwrap_or_else(|| String::from("[redacted]")))
+        } else { String::new() };
         let target = match (&input, traced) {
             (Some(crate::input::Input::Click(t) | crate::input::Input::RightClick(t) | crate::input::Input::ShiftClick(t) | crate::input::Input::Hover(t) | crate::input::Input::HoverWithModifiers(t, _) | crate::input::Input::Scroll(t, _)), true) => self.locate(t),
             _ => None,
@@ -761,7 +777,7 @@ impl Harness {
                 Input::PointerMove { x, y, .. } | Input::PointerDown { x, y, .. } | Input::PointerUp { x, y, .. } => Some(Bounds::new(*x, *y, 0.0, 0.0)),
                 _ => None,
             };
-            (alloc::format!("{input}"), target)
+            (input.recording(self).unwrap_or_else(|| String::from("[redacted]")), target)
         } else { (String::new(), None) };
         crate::input::Host::send(self, input)?;
         if traced { self.traced(did, target, mark); }
@@ -1257,7 +1273,7 @@ impl crate::input::Host for Harness {
                 use crate::rx::drag::{self, ExternalFiles};
                 let point = at(self, &to)?;
                 let operation = drag::external_files(Some(ExternalFiles {
-                    point, types, names: None, operations: crate::rx::collection::dnd::Operations::ALL, modifiers: none,
+                    point, types, names: None, handles: Vec::new(), operations: crate::rx::collection::dnd::Operations::ALL, modifiers: none,
                 }));
                 if operation != expected {
                     return Err(alloc::format!("file drag over {to:?} offered {operation:?}, expected {expected:?}"));

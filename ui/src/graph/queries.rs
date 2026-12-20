@@ -262,7 +262,7 @@ impl Graph<'_> {
         if let Some(site) = self.tools.made_at.get(&el) {
             out.push_str(&alloc::format!(" made at {}:{}:{}", site.file(), site.line(), site.column()));
         }
-        let text = data.text();
+        let text = data.public_text();
         if !text.is_empty() {
             let start: String = text.chars().take(40).collect();
             let more = if start.len() < text.len() { "…" } else { "" };

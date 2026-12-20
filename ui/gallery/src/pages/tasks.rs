@@ -13,7 +13,9 @@ use craft_ui::rx;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(dead_code)]
 enum Ids {
+    FilterRow,
     Filters,
+    Progress,
     NewTask,
     Add,
     Clear,
@@ -81,9 +83,23 @@ impl Priority {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
     pub id: u32,
-    pub title: String,
+    title: TaskTitle,
     pub done: bool,
     pub priority: Priority,
+}
+
+// Keep starter copy translatable when a user switches languages. Typed
+// tasks are user data and must survive a language switch verbatim.
+#[derive(Clone, Debug, PartialEq)]
+enum TaskTitle { Starter(TasksMsg), User(String) }
+
+impl TaskTitle {
+    fn text(&self) -> Text {
+        match self {
+            Self::Starter(message) => message.clone().into(),
+            Self::User(title) => Text::data(title),
+        }
+    }
 }
 
 /// The tasks the gallery starts with.
@@ -91,7 +107,7 @@ pub fn starter() -> Vec<Task> {
     [(M::Sketch, Priority::High, false), (M::Review, Priority::Normal, true), (M::ReleaseNotes, Priority::Normal, false), (M::Plants, Priority::Low, false)]
         .into_iter()
         .zip(1..)
-        .map(|((title, priority, done), id)| Task { id, title: craft_ui::strings::text(&title), done, priority })
+        .map(|((title, priority, done), id)| Task { id, title: TaskTitle::Starter(title), done, priority })
         .collect()
 }
 
@@ -139,10 +155,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) {
             return;
         }
         let id = cx[tasks].iter().map(|task| task.id).max().unwrap_or(0) + 1;
-        cx[tasks].push(Task { id, title, done: false, priority: Priority::Normal });
+        cx[tasks].push(Task { id, title: TaskTitle::User(title), done: false, priority: Priority::Normal });
         cx[draft] = String::new();
     };
-    let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, this| group.option(this, Button::new(this.label())));
+    let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).compact().outline().selected(filter), |group, this| group.option(this, Button::new(this.label())));
     let list = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|task: &Task| task.id).row(move |row| task_row(row.cx, tasks, row.item)));
     rx::div()
         .gap_6()
@@ -157,10 +173,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) {
                         .child(Button::new(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx))),
                 )
                 .child(
-                    rx::row().items_center()
+                    rx::row().id(Ids::FilterRow).items_center().flex_wrap().gap_2()
                         .justify_between()
                         .child(filters)
-                        .child(caption(rx::text(move |cx| M::DoneOf(cx[done], cx[tasks].len())))),
+                        .child(caption(rx::text(move |cx| M::DoneOf(cx[done], cx[tasks].len()))).id(Ids::Progress)),
                 )
                 .child(Separator::horizontal())
                 .child(rx::show(move |cx| cx[shown].is_empty()).then_element(|_| {
@@ -204,7 +220,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'b, Vec<Task>
             rx::button()
                 .id(Ids::Toggle(id))
                 .role(craft_ui::a11y::Role::Checkbox)
-                .aria_label_with(move |cx| Text::data(cx[task].title.clone()))
+                .aria_label_with(move |cx| cx[task].title.text())
                 .state(craft_ui::a11y::State::Checked, move |cx| done(cx))
                 .focusable()
                 .size_5()
@@ -217,7 +233,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'b, Vec<Task>
                 .on(Click, move |cx, _| edit(cx, |task| task.done = !task.done))
                 .child(rx::show(move |cx| done(cx)).then_element(|_| rx::icon(IconName::Check).size(Axes::BOTH, px(12.0)))),
         )
-        .child(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))).flex_1())
+        .child(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| cx[task].title.text())).flex_1())
         .child(rx::components::with_tooltip(
             rx::button().aria_label(M::ChangePriority)
                 .on(Click, move |cx, _| edit(cx, |task| task.priority = task.priority.next()))

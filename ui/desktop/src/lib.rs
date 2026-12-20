@@ -113,7 +113,30 @@ thread_local! {
     static WINDOW_OPS: std::cell::RefCell<Vec<craft_ui::platform::WindowOp>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+fn selected_file(path: std::path::PathBuf) -> Result<craft_ui::rx::components::FileHandle, craft_ui::rx::components::FileError> {
+    let mime = mime_guess::from_path(&path).first_raw().unwrap_or_default();
+    craft_ui::rx::components::FileHandle::from_path(path, mime)
+}
+
 impl craft_ui::platform::Platform for Desktop {
+    fn pick_files(&self, options: craft_ui::rx::components::FileOptions) -> craft_ui::rx::components::FileDialog {
+        use craft_ui::rx::components::FileError;
+        if self.scripted { return Box::pin(async { Err(FileError::Unavailable) }); }
+        let mut dialog = rfd::AsyncFileDialog::new();
+        let mut extensions = Vec::new();
+        for rule in &options.accept {
+            if let Some(extension) = rule.strip_prefix('.') { extensions.push(extension); }
+            else if let Some(suffixes) = mime_guess::get_mime_extensions_str(rule) { extensions.extend_from_slice(suffixes); }
+            else { extensions.clear(); break; }
+        }
+        if !extensions.is_empty() { dialog = dialog.add_filter(options.accept.join(", "), &extensions); }
+        Box::pin(async move {
+            let files = if options.multiple { dialog.pick_files().await }
+                else { dialog.pick_file().await.map(|file| vec![file]) };
+            files.ok_or(FileError::Cancelled)?.into_iter().map(|file| selected_file(file.path().to_owned())).collect()
+        })
+    }
+
     fn now(&self) -> Option<craft_ui::intl::ZonedDateTime> {
         Some(craft_ui::intl::ZonedDateTime::system_now())
     }
@@ -241,6 +264,7 @@ struct State {
     /// Where the focused field's caret was last told to the input method
     /// (`None`: no field has the caret, and input methods are off).
     ime: Option<craft_ui::view::Bounds>,
+    password_ime: bool,
     /// The platform's accessibility adapter, the tree it was last sent,
     /// and whether the next update starts a tree.
     accessibility: accesskit_winit::Adapter,
@@ -306,6 +330,7 @@ impl State {
             script: script.into(),
             resume_at: None,
             ime: None,
+            password_ime: false,
             accessibility,
             sent: craft_ui::a11y::Retained::new(),
             first_update: true,
@@ -403,6 +428,12 @@ impl State {
     /// the caret, with their window placed at it.
     fn follow_ime(&mut self) {
         let caret = self.app.ime_rect();
+        let secure = caret.is_some() && self.app.password_kind().is_some();
+        if secure != self.password_ime {
+            use winit::window::ImePurpose;
+            self.window.set_ime_purpose(if secure { ImePurpose::Password } else { ImePurpose::Normal });
+            self.password_ime = secure;
+        }
         if caret == self.ime { return; }
         if caret.is_some() != self.ime.is_some() { self.window.set_ime_allowed(caret.is_some()); }
         if let Some(at) = caret {
@@ -536,7 +567,11 @@ impl ApplicationHandler<Wake> for Runner {
             // A file dropped from the desktop goes to what is under the pointer.
             WindowEvent::DroppedFile(path) => {
                 let (x, y) = state.pointer;
-                state.app.drop_files(x, y, vec![path.to_string_lossy().into_owned()]);
+                let name = path.to_string_lossy().into_owned();
+                match selected_file(path) {
+                    Ok(handle) => { state.app.drop_file_handles(x, y, vec![(name, handle)]); }
+                    Err(_) => { state.app.drop_files(x, y, vec![name]); }
+                }
             }
             WindowEvent::Resized(size) => {
                 state.resize(size.width, size.height);

@@ -23,14 +23,16 @@
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use super::{Arg, MessagePart, Strings, fill};
+use super::{Arg, MessagePart, Schema, Strings, fill};
 use crate::name::Message;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A language's strings for `M`, loaded at run time ([`Catalog::load`]).
 pub struct Catalog<M> {
     language: crate::intl::Language,
+    embedded_tag: Option<&'static str>,
     version: u32,
     entries: Vec<Entry>,
     /// What did not load, a line each: shown by the app's tooling, never
@@ -47,6 +49,12 @@ struct Entry {
     stamp: Option<u32>,
 }
 
+impl Entry {
+    fn key(&self) -> (&str, Option<&'static str>) {
+        (&self.name, self.part.map(MessagePart::name))
+    }
+}
+
 enum Text {
     Plain(String),
     /// A choice by the plural category of an argument (its name or index).
@@ -54,6 +62,44 @@ enum Text {
     /// A choice by an argument's case (`super::MessageArg::case`), `other`
     /// for the rest.
     Select(String, Vec<(String, String)>),
+}
+
+impl Text {
+    fn fits(&self, message: &Schema) -> bool {
+        let fits = |s: &str| super::template_fits_args(s, message.arity, message.names);
+        match self {
+            Self::Plain(t) => fits(t),
+            Self::Plural(arg, cases) => names_arg(arg, message) && cases.iter().all(|(_, t)| fits(t)),
+            Self::Select(arg, cases) => names_arg(arg, message) && cases.iter().all(|(_, t)| fits(t)),
+        }
+    }
+
+    /// The selector, if present, also consumes an argument on every branch.
+    fn each_template(&mut self, mut visit: impl FnMut(Option<&str>, Option<&str>, &mut String)) {
+        match self {
+            Self::Plain(t) => visit(None, None, t),
+            Self::Plural(arg, cases) => for (category, t) in cases { visit(Some(arg), Some(category_name(*category)), t); },
+            Self::Select(arg, cases) => for (case, t) in cases { visit(Some(arg), Some(case), t); },
+        }
+    }
+}
+
+fn unescape(template: &mut String) {
+    if !template.contains('\\') { return; }
+    let mut chars = template.chars().peekable();
+    let mut out = String::with_capacity(template.len());
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('n') => { chars.next(); out.push('\n'); continue; }
+                Some('s') => { chars.next(); out.push(' '); continue; }
+                Some('\\') => { chars.next(); out.push('\\'); continue; }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    *template = out;
 }
 
 /// A part's name in a catalog.
@@ -73,13 +119,39 @@ impl<M: Message> Catalog<M> {
     /// whose texts name only its arguments; the rest are [`problems`](Self::problems).
     pub fn load(text: &str) -> Self { Self::load_migrating(text, "") }
 
+    /// Load the section for `namespace` (a message enum's `NAMESPACE`) in
+    /// a bundled catalog. Each section starts with `# catalog Name tag version N`.
+    /// The static tag also supplies the subtree language and reading direction.
+    /// Embedded templates support `\n`, `\s` (a space) and `\\`. Only templates
+    /// are unescaped, so inserted values always remain literal.
+    pub fn embedded(source: &str, namespace: &str, tag: &'static str) -> Self {
+        let mut section = None;
+        let mut problems = Vec::new();
+        for (offset, _) in source.match_indices("# catalog ") {
+            if offset != 0 && source.as_bytes()[offset - 1] != b'\n' { continue; }
+            let tail = &source[offset..];
+            let mut header = tail.lines().next().unwrap_or_default().split_whitespace().skip(2);
+            if header.next() != Some(namespace) || header.next() != Some(tag) { continue; }
+            if section.is_some() { problems.push(alloc::format!("duplicate catalog {namespace} {tag}")); }
+            section = Some(tail.split_once("\n# catalog ").map_or(tail, |(body, _)| body));
+        }
+        if section.is_none() { problems.push(alloc::format!("missing catalog {namespace} {tag}")); }
+        let mut catalog = Self::load(section.unwrap_or_default());
+        catalog.problems.extend(problems);
+        catalog.embedded_tag = Some(tag);
+        for entry in &mut catalog.entries {
+            entry.text.each_template(|_, _, template| unescape(template));
+        }
+        catalog
+    }
+
     /// Reads `text` as [`load`](Self::load) does, first bringing it from the
     /// version it was built at to the binary's by `migrations` (the text of
     /// `M.lock.migrations`): a renamed message's entry moves to its new
     /// name, a renamed field's placeholders follow it, a deleted message's
     /// entry goes, and a reworded one stays (stale by its stamp).
     pub fn load_migrating(text: &str, migrations: &str) -> Self {
-        let mut catalog = Catalog { language: crate::intl::Language::english(), version: 0, entries: Vec::new(), problems: Vec::new(), stamps: Vec::new(), _m: core::marker::PhantomData };
+        let mut catalog = Catalog { embedded_tag: None, language: crate::intl::Language::english(), version: 0, entries: Vec::new(), problems: Vec::new(), stamps: Vec::new(), _m: core::marker::PhantomData };
         let mut raw = Vec::new();
         for (n, line) in text.lines().enumerate() {
             let line = line.trim_end();
@@ -91,44 +163,33 @@ impl<M: Message> Catalog<M> {
             }
             if line.trim().is_empty() || line.starts_with('#') { continue; }
             let Some((head, body)) = line.split_once(" = ") else { catalog.problems.push(alloc::format!("line {}: expected `Name = text`", n + 1)); continue };
-            let (head, stamp) = match head.split_once(" #") {
-                Some((head, stamp)) => (head, u32::from_str_radix(stamp.trim(), 16).ok()),
-                None => (head, None),
-            };
-            let (name, part) = match head.trim().split_once('.') {
-                Some((name, part)) => match part_named(part) {
-                    Some(part) => (name, Some(part)),
-                    None => { catalog.problems.push(alloc::format!("line {}: no text `.{part}`", n + 1)); continue }
-                },
-                None => (head.trim(), None),
-            };
-            let Some(text) = parse_text(body) else { catalog.problems.push(alloc::format!("line {}: a choice is `{{arg -> one: …; other: …}}`", n + 1)); continue };
-            raw.push((n + 1, Entry { name: String::from(name), part, text, stamp }));
+            match parse_entry(head, body) {
+                Ok(entry) => raw.push((n + 1, entry)),
+                Err(problem) => catalog.problems.push(alloc::format!("line {}: {problem}", n + 1)),
+            }
         }
         catalog.migrate(&mut raw, migrations);
         // Checked against the binary's messages, after migrating.
-        let schema = M::schema();
+        let schema: BTreeMap<_, _> = M::schema().iter().map(|s| (s.name, s)).collect();
         for (line, entry) in raw {
-            let Some(message) = schema.iter().find(|s| s.name == entry.name) else {
+            let Some(&message) = schema.get(entry.name.as_str()) else {
                 catalog.problems.push(alloc::format!("line {line}: {} has no message `{}`", core::any::type_name::<M>(), entry.name));
                 continue;
             };
-            let fits = match &entry.text {
-                Text::Plain(t) => super::template_fits_args(t, message.arity, message.names),
-                Text::Plural(arg, cases) => cases.iter().all(|(_, t)| super::template_fits_args(t, message.arity, message.names)) && names_arg(arg, message),
-                Text::Select(arg, cases) => cases.iter().all(|(_, t)| super::template_fits_args(t, message.arity, message.names)) && names_arg(arg, message),
-            };
-            if !fits { catalog.problems.push(alloc::format!("line {line}: `{}` names an argument it does not have", entry.name)); continue; }
+            if !entry.text.fits(message) { catalog.problems.push(alloc::format!("line {line}: `{}` names an argument it does not have", entry.name)); continue; }
             if let (Some(stamp), None) = (entry.stamp, entry.part) { catalog.stamps.push((message.name, stamp)); }
             catalog.entries.push(entry);
         }
+        // Stable order keeps the first definition when a permissive runtime
+        // catalog (or a migration) supplies the same key more than once.
+        catalog.entries.sort_by(|a, b| a.key().cmp(&b.key()));
         catalog
     }
 
     /// The text of `name`'s entry (its main text, or `part`'s), as the
     /// catalog writes it: what an export to a vendor carries.
     pub fn entry(&self, name: &str, part: Option<MessagePart>) -> Option<String> {
-        let entry = self.entries.iter().find(|e| e.name == name && e.part == part)?;
+        let entry = self.find(name, part)?;
         Some(match &entry.text {
             Text::Plain(t) => t.clone(),
             Text::Plural(arg, cases) => {
@@ -182,9 +243,10 @@ impl<M: Message> Catalog<M> {
         self.version = self.version.max(version);
     }
 
-    fn find(&self, message: &M, part: Option<MessagePart>) -> Option<&Entry> {
-        let name = message.variant_name();
-        self.entries.iter().find(|e| e.name == name && e.part == part)
+    fn find(&self, name: &str, part: Option<MessagePart>) -> Option<&Entry> {
+        let key = (name, part.map(MessagePart::name));
+        let index = self.entries.partition_point(|entry| entry.key() < key);
+        self.entries.get(index).filter(|entry| entry.key() == key)
     }
 
     fn render(&self, text: &Text, args: &[Arg]) -> String {
@@ -203,6 +265,135 @@ impl<M: Message> Catalog<M> {
             }
         }
     }
+}
+
+/// Check one complete embedded catalog, including its header. Unlike the
+/// runtime loader, this requires a translation for every message and part.
+/// Diagnostics count from the header's one-based line in the original file.
+/// A missing entry is reported at the header, where its section starts.
+/// Each choice must retain the English placeholders or use them as selectors.
+/// Optional stamps, when present, are checked against the part's own English.
+pub fn validate_section<M: Message>(section: &str, namespace: &str, tag: &str, first_line: usize) -> Vec<String> {
+    validate_schema(M::schema(), section, namespace, tag, first_line)
+}
+
+fn validate_schema(schema: &[Schema], section: &str, namespace: &str, tag: &str, first_line: usize) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut lines = section.lines();
+    let header = lines.next().unwrap_or_default().strip_prefix("# catalog ").unwrap_or_default();
+    let mut fields = header.split_whitespace();
+    if fields.next() != Some(namespace) || fields.next() != Some(tag)
+        || fields.next() != Some("version") || fields.next().and_then(|s| s.parse::<u32>().ok()).is_none()
+        || fields.next().is_some() || crate::intl::Language::parse(tag).is_err()
+    {
+        problems.push(alloc::format!("line {first_line}: expected `# catalog {namespace} {tag} version N`"));
+    }
+
+    let mut required = BTreeMap::new();
+    for message in schema {
+        required.insert(String::from(message.name), (message, message.english));
+        for &(variant, english) in message.parts {
+            if let Some(part) = part_of_variant(variant) {
+                required.insert(alloc::format!("{}.{}", message.name, part.name()), (message, english));
+            }
+        }
+    }
+
+    let mut seen = BTreeMap::new();
+    for (i, line) in lines.enumerate() {
+        let number = first_line + 1 + i;
+        if line.starts_with("# catalog ") {
+            problems.push(alloc::format!("line {number}: unexpected catalog header in {namespace} {tag}: {line}"));
+        }
+        if line.starts_with('#') || line.trim().is_empty() { continue; }
+        let line = line.trim_end();
+        let Some((head, body)) = line.split_once(" = ").or_else(|| line.strip_suffix(" =").map(|head| (head, ""))) else {
+            problems.push(alloc::format!("line {number}: {namespace}::{line}: expected `Name = text`"));
+            continue;
+        };
+        let key = head.split_once(" #").map_or(head, |(key, _)| key).trim();
+        let mut report = |reason: &str| problems.push(alloc::format!("line {number}: {namespace}::{key}: {reason}"));
+        let first = seen.entry(key).or_insert(number);
+        if *first != number {
+            report(&alloc::format!("duplicate entry (first on line {first})"));
+            continue;
+        }
+        let Some((message, english)) = required.remove(key) else {
+            report("unknown message or part");
+            continue;
+        };
+        let mut entry = match parse_entry(head, body) {
+            Ok(entry) => entry,
+            Err(problem) => { report(&problem); continue; }
+        };
+        if head.contains(" #") {
+            let expected = if entry.part.is_some() { super::stamp(english, message.arity, message.names) } else { message.stamp };
+            match entry.stamp {
+                None => report("invalid translation stamp"),
+                Some(stamp) if stamp != expected => report(&alloc::format!("stale translation (expected #{expected:08x}), source now {english:?}")),
+                _ => {}
+            }
+        }
+        if !entry.text.fits(message) {
+            report("unknown argument or unmatched brace");
+            continue;
+        }
+        let mut cases = BTreeSet::new();
+        entry.text.each_template(|selector, case, template| {
+            if let Some(case) = case {
+                // Normalize the same way as same_case during selection.
+                let normalized: String = case.chars().filter(|&c| c != '-' && c != '_')
+                    .map(|c| c.to_ascii_lowercase()).collect();
+                if normalized.is_empty() {
+                    report("empty case name");
+                } else if !cases.insert(normalized) {
+                    report(&alloc::format!("duplicate case `{case}`"));
+                }
+            }
+            unescape(template);
+            if template.trim().is_empty() {
+                report("empty translation");
+                return;
+            }
+            for arg in placeholders(english) {
+                if Some(arg) != selector && !placeholders(template).any(|name| name == arg) {
+                    report(&alloc::format!("missing argument `{{{arg}}}`"));
+                }
+            }
+        });
+    }
+    for key in required.keys() {
+        problems.push(alloc::format!("line {first_line}: {namespace}::{key}: missing translation"));
+    }
+    problems
+}
+
+/// Both inputs have already passed `template_fits_args`. Ignore literal
+/// doubled braces, including ones surrounding an actual placeholder.
+fn placeholders(mut template: &str) -> impl Iterator<Item = &str> {
+    core::iter::from_fn(move || loop {
+        let (_, tail) = template.split_once('{')?;
+        if let Some(rest) = tail.strip_prefix('{') {
+            template = rest;
+            continue;
+        }
+        let (arg, rest) = tail.split_once('}')?;
+        template = rest;
+        return Some(arg);
+    })
+}
+
+fn parse_entry(head: &str, body: &str) -> Result<Entry, String> {
+    let (head, stamp) = match head.split_once(" #") {
+        Some((head, stamp)) => (head, u32::from_str_radix(stamp.trim(), 16).ok()),
+        None => (head, None),
+    };
+    let (name, part) = match head.trim().split_once('.') {
+        Some((name, part)) => (name, Some(part_named(part).ok_or_else(|| alloc::format!("no text `.{part}`"))?)),
+        None => (head.trim(), None),
+    };
+    let text = parse_text(body).ok_or_else(|| String::from("a choice is `{arg -> one: …; other: …}`"))?;
+    Ok(Entry { name: String::from(name), part, text, stamp })
 }
 
 /// Whether a choice's argument is one of `message`'s.
@@ -233,18 +424,20 @@ fn parse_text(body: &str) -> Option<Text> {
 }
 
 impl<M: Message> Strings<M> for Catalog<M> {
+    fn language(&self) -> Option<&'static str> { self.embedded_tag }
+
     fn text(&self, message: &M) -> String {
-        match self.find(message, None) {
+        match self.find(message.variant_name(), None) {
             Some(entry) => self.render(&entry.text, &message.args()),
             None => message.english_marked(),
         }
     }
 
     fn part(&self, message: &M, part: MessagePart) -> Option<String> {
-        self.find(message, Some(part)).map(|entry| self.render(&entry.text, &message.args()))
+        self.find(message.variant_name(), Some(part)).map(|entry| self.render(&entry.text, &message.args()))
     }
 
-    fn has(&self, message: &M) -> bool { self.find(message, None).is_some() }
+    fn has(&self, message: &M) -> bool { self.find(message.variant_name(), None).is_some() }
 
     fn stamps(&self) -> Vec<(&'static str, u32)> { self.stamps.clone() }
 }
@@ -269,4 +462,110 @@ pub(crate) fn part_name(part: MessagePart) -> &'static str {
 /// A part by its name in `#[messages]` (`Tooltip`).
 pub(crate) fn part_of_variant(name: &str) -> Option<MessagePart> {
     Some(match name { "Tooltip" => MessagePart::Tooltip, "Label" => MessagePart::Label, "Description" => MessagePart::Description, "Placeholder" => MessagePart::Placeholder, "AccessKey" => MessagePart::AccessKey, _ => return None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[crate::messages]
+    pub enum Example {
+        #[text("Save", Tooltip = "Save {{file}}")] Save,
+        #[text("{0} files in {1}")] Files(u32, String),
+        #[text("Hello {name}", Label = "Greeting")] Hello { name: String },
+    }
+
+    fn check(section: &str) -> Vec<String> {
+        validate_section::<Example>(section, Example::NAMESPACE, "es", 41)
+    }
+
+    #[test]
+    fn isolated_section_accepts_reordered_arguments_and_localized_choices() {
+        let section = r"# catalog Example es version 2
+# The label intentionally needs no name.
+Hello.label = Saludo
+Hello = Hola, {{{name}}}
+Files = {0 -> one: Un archivo en {1}; other: En {1} hay {0} archivos}
+Save.tooltip = Guardar {{archivo}}
+Save = Guardar\narchivo";
+        assert_eq!(check(section), Vec::<String>::new());
+        let stamp = crate::strings::stamp("Save {{file}}", 0, &[]);
+        let stamped = section.replace("Save.tooltip =", &alloc::format!("Save.tooltip #{stamp:08x} ="));
+        assert_eq!(check(&stamped), Vec::<String>::new());
+        let catalog = Catalog::<Example>::embedded(section, Example::NAMESPACE, "es");
+        assert!(catalog.problems.is_empty(), "{:?}", catalog.problems);
+        assert_eq!(catalog.version(), 2);
+        assert_eq!(catalog.language(), Some("es"));
+        assert_eq!(catalog.text(&Example::Save), "Guardar\narchivo");
+        assert_eq!(catalog.part(&Example::Save, MessagePart::Tooltip).as_deref(), Some("Guardar {archivo}"));
+        let files = catalog.text(&Example::Files(1, "Casa".into()));
+        assert_eq!(crate::strings::strip_isolates(&files).0, "Un archivo en Casa");
+    }
+
+    #[test]
+    fn diagnostics_identify_the_file_line_and_message_part() {
+        let problems = check(r"# catalog Example es version 1
+Save = Guardar
+Save #12345678 = Repetido
+Save.tooltip = \s\n
+Save.label = Etiqueta
+Gone = Obsoleto
+Files = {0 -> one: Un archivo; other: {0} archivos en {1}}
+Hello = Hola {who}");
+        for expected in [
+            "line 43: Example::Save: duplicate entry (first on line 42)",
+            "line 44: Example::Save.tooltip: empty translation",
+            "line 45: Example::Save.label: unknown message or part",
+            "line 46: Example::Gone: unknown message or part",
+            "line 47: Example::Files: missing argument `{1}`",
+            "line 48: Example::Hello: unknown argument",
+            "line 41: Example::Hello.label: missing translation",
+        ] {
+            assert!(problems.iter().any(|p| p.contains(expected)), "{expected}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn check_header_stamps_missing_keys_and_literal_braces() {
+        let problems = check(r"# catalog Example ar version 1
+Save.tooltip #00000000 = Guardar
+Files = {1} archivos {{0}}
+Hello #oops = Hola {name}
+Hello.label = ");
+        for expected in [
+            "line 41: expected `# catalog Example es version N`",
+            "line 42: Example::Save.tooltip: stale translation",
+            "line 43: Example::Files: missing argument `{0}`",
+            "line 44: Example::Hello: invalid translation stamp",
+            "line 45: Example::Hello.label: empty translation",
+            "line 41: Example::Save: missing translation",
+        ] {
+            assert!(problems.iter().any(|p| p.contains(expected)), "{expected}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn choices_reject_duplicate_categories_and_equivalent_case_names() {
+        let problems = check(r"# catalog Example es version 1
+Files = {0 -> one: {1}; one: {1}; other: {1}}
+Hello = {name -> first_time: Hola; FirstTime: Otra vez; other: Buenas}");
+        assert!(problems.iter().any(|p| p.contains("line 42: Example::Files: duplicate case")));
+        assert!(problems.iter().any(|p| p.contains("line 43: Example::Hello: duplicate case")));
+        let malformed = check("# catalog Example es version 1\nFiles = {999999999999999999999999999999}");
+        assert!(malformed.iter().any(|p| p.contains("line 42: Example::Files: unknown argument")));
+    }
+
+    #[test]
+    fn runtime_lookup_preserves_first_entry_for_each_key_after_migration() {
+        let catalog = Catalog::<Example>::load_migrating(
+            "Save.tooltip = first tip\nOld = first\nFiles = {0} {1}\nSave = last\nSave.tooltip = last tip",
+            "# version 1\nrename Old -> Save",
+        );
+        assert!(catalog.problems.is_empty());
+        assert_eq!(catalog.text(&Example::Save), "first");
+        assert_eq!(catalog.entry("Save", Some(MessagePart::Tooltip)).as_deref(), Some("first tip"));
+        assert_eq!(catalog.entry("Save", Some(MessagePart::Label)), None);
+        assert_eq!(catalog.entry("Hello", None), None);
+        assert!(catalog.has(&Example::Files(2, String::new())));
+    }
 }

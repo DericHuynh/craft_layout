@@ -382,7 +382,7 @@ impl Graph<'_> {
                 if !out.is_empty() {
                     out.push(' ');
                 }
-                out.push_str(data.text());
+                out.push_str(data.public_text());
             }
             let mut children = self.children(id);
             children.reverse();

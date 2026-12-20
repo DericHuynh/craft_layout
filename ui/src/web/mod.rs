@@ -756,6 +756,13 @@ impl WebApp {
         crate::editing::ime_rect()
     }
 
+    /// A lightweight IME purpose query. Desktop hosts can switch to a
+    /// secure keyboard without copying the field's text on each frame.
+    pub fn password_kind(&mut self) -> Option<crate::editing::PasswordKind> {
+        self.harness.enter_window();
+        graph::with(|g| g.data(g.focus.focused?)?.extra()?.semantics.as_deref()?.declared.password).flatten()
+    }
+
     /// What the platform's text input sees of the focused field, for the
     /// page to mirror into its EditContext: see
     /// [`crate::editing::TextInputState`].
@@ -792,6 +799,14 @@ impl WebApp {
     /// to the drop target under the point. Whether one took them.
     pub fn drop_files(&mut self, x: f32, y: f32, paths: Vec<String>) -> bool {
         crate::input::Host::send(self, Input::DropFiles { x, y, paths }).is_ok()
+    }
+
+    /// Trusted host files with read access. Keep original paths for legacy
+    /// drop handlers, and grant no filesystem access to scripted drop inputs.
+    pub fn drop_file_handles(&mut self, x: f32, y: f32, files: Vec<(String, crate::rx::components::FileHandle)>) -> bool {
+        self.harness.enter_window();
+        let (paths, handles) = files.into_iter().unzip();
+        crate::events::drop_with_handles(x, y, crate::events::DragData::Files(paths), handles)
     }
 
     /// The harness driving this app, for tests and scripts.

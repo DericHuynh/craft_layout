@@ -96,3 +96,22 @@ fn a_catalog_entry_chooses_by_an_argument_s_case() {
     assert_eq!(text(Inviter::She), "Sie hat dich eingeladen");
     assert_eq!(text(Inviter::He), "Du wurdest eingeladen");
 }
+
+#[test]
+fn an_embedded_bundle_selects_the_family_and_unescapes_only_template_text() {
+    let source = r"# catalog Other ar version 1
+Title = آخر
+# catalog TaskMsg ar version 2
+Title = مهام\nاليوم
+DueOn = {day}\s
+# catalog TaskMsg es version 1
+Title = Tareas";
+    let catalog = Catalog::<TaskMsg>::embedded(source, TaskMsg::NAMESPACE, "ar");
+    assert!(catalog.problems.is_empty());
+    assert_eq!(catalog.language(), Some("ar"));
+    assert_eq!(catalog.version(), 2);
+    assert_eq!(shown(&catalog, &TaskMsg::Title), "مهام\nاليوم");
+    assert_eq!(shown(&catalog, &TaskMsg::DueOn { day: r"x\ny".into() }), "x\\ny ");
+    assert!(!Catalog::<TaskMsg>::embedded(source, TaskMsg::NAMESPACE, "fr").problems.is_empty());
+    assert!(!Catalog::<TaskMsg>::embedded(&format!("{source}\n{source}"), TaskMsg::NAMESPACE, "ar").problems.is_empty());
+}

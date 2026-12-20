@@ -65,13 +65,15 @@ for (const editContext of [false, true]) {
   document.createElement = () => new Element();
   const canvas = new Element();
   const memory = { buffer: new ArrayBuffer(256) };
-  const state = new Float64Array(memory.buffer, 0, 20);
+  const state = new Float64Array(memory.buffer, 0, 21);
   state.set([0, 0, -1, -1, 0, 0, 100, 20, 0, 0, 1, 20, 1, 0, 0, 0, -1, -1, 0, 0]);
   new Uint32Array(memory.buffer, 240, 4).set([1, 0, 0, 0]); // Empty damage frame.
   let active = false;
   let nextField = null;
   let clipboardText = '';
   let textBytes = 0;
+  const replacements = [];
+  const commits = [];
   const hostPrefs = [];
   const readBuffer = () => new TextDecoder().decode(new Uint8Array(memory.buffer, 200, textBytes));
   const app = await run(canvas, {
@@ -88,6 +90,7 @@ for (const editContext of [false, true]) {
         state[14]++;
         state[15] = nextField[0];
         state[16] = nextField[1];
+        state[20] = nextField[2] || 0;
       }
     },
     craft_frame() { return 4; },
@@ -95,10 +98,19 @@ for (const editContext of [false, true]) {
     craft_cursor() { return 0; },
     craft_ime() { return Number(active); },
     craft_ime_ptr() { return 168; },
-    craft_text_input() { return active ? 0 : -1; },
+    craft_text_input() {
+      if (!active) return -1;
+      if (!state[20]) return 0;
+      const bullets = new TextEncoder().encode('•••');
+      new Uint8Array(memory.buffer, 200, bullets.length).set(bullets);
+      return bullets.length;
+    },
     craft_char_bounds() { return 0; },
     craft_numbers_ptr() { return 0; },
-    craft_replace() {},
+    craft_replace(from, to, anchor, caret) { replacements.push([from, to, readBuffer(), anchor, caret]); return 1; },
+    craft_commit() { commits.push(readBuffer()); },
+    craft_copy() { throw new Error('The native password target must suppress clipboard reads'); },
+    craft_cut() { throw new Error('The native password target must suppress clipboard reads'); },
     craft_select() {},
     craft_compose() {},
     craft_text_buffer(len) { textBytes = len; return 200; },
@@ -140,6 +152,35 @@ for (const editContext of [false, true]) {
   clipboardText = 'selected text';
   canvas.send('pointerup', finger);
   assert.equal(copied.at(-1), 'selected text', 'the touch bar copies within the gesture');
+  nextField = [0, 1, 1];
+  canvas.send('pointerdown', finger);
+  canvas.send('pointerup', finger);
+  const password = document.activeElement;
+  assert.equal(password.type, 'password');
+  assert.equal(password.getAttribute('autocomplete'), 'current-password');
+  if (editContext) assert.equal(canvas.editContext, null);
+  password.value = 'filled';
+  password.send('input', { target: password, inputType: 'insertReplacementText' });
+  assert.deepEqual(replacements, [[0, 3, 'filled', 6, 6]]);
+  assert.equal(password.value, '', 'autofill is cleared from the DOM');
+  password.value = 'z';
+  password.send('input', { target: password, inputType: 'insertText', data: 'z' });
+  assert.deepEqual(commits, ['z']);
+  assert.equal(password.value, '');
+  for (const op of ['cut', 'copy']) {
+    let blocked = false;
+    document.send(op, { preventDefault() { blocked = true; } });
+    assert.ok(blocked);
+  }
+  nextField = [0, 1, 2];
+  canvas.send('pointerdown', finger);
+  canvas.send('pointerup', finger);
+  assert.equal(password.getAttribute('autocomplete'), 'new-password');
+  nextField = [2, 6];
+  canvas.send('pointerdown', finger);
+  canvas.send('pointerup', finger);
+  assert.equal(document.activeElement, target, 'leaving a password restores the normal editing target');
+  assert.equal(password.hidden, true);
   nextField = null;
   canvas.send('pointerdown', finger);
   canvas.send('pointerup', finger);

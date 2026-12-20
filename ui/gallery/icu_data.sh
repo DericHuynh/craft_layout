@@ -12,7 +12,7 @@
 # downloaded copy, or the script fetches it with curl.
 set -e
 cd "$(dirname "$0")"
-LOCALES="${LOCALES:-en}"
+LOCALES="${LOCALES:-en $(for file in locales/*.txt; do basename "$file" .txt; done)}"
 
 # The ICU4X data crates in the build, as their source directories.
 crates=$(cargo metadata --format-version 1 | tr ',' '\n' | sed -n 's#^"manifest_path":"\(.*/icu_[a-z_]*_data-[0-9.]*\)/Cargo.toml"$#\1#p' | sort -u)
@@ -46,5 +46,14 @@ cp "$registry/icu_plurals_data-$version/data/plurals_cardinal_v1.rs.data" icu_da
 # reads the locale's time pattern and both day-period names.
 for marker in datetime_patterns_date_gregorian_v1 datetime_patterns_time_v1 datetime_names_dayperiod_v1; do
   cp "$registry/icu_datetime_data-$version/data/$marker.rs.data" icu_data/
+done
+cp "$registry/icu_calendar_data-$version/data/calendar_week_v1.rs.data" icu_data/
+# Localized calendar headings, dates and list conjunctions, including
+# hosts that pass a regional variant of Spanish or Arabic.
+for marker in datetime_names_month_gregorian_v1 datetime_names_weekday_v1 datetime_names_year_gregorian_v1 datetime_patterns_glue_v1; do
+  cp "$registry/icu_datetime_data-$version/data/$marker.rs.data" icu_data/
+done
+for marker in list_and_v1 list_or_v1 list_unit_v1; do
+  cp "$registry/icu_list_data-$version/data/$marker.rs.data" icu_data/
 done
 du -sh icu_data

@@ -11,6 +11,7 @@ use crate::view::SpanRange;
 use crate::held::{ElementText, TextContent};
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -45,17 +46,36 @@ struct More {
     again: Option<Again>,
 }
 
-/// A message, kept to translate it again when the locale or its strings
-/// change: how (and which strings would translate it now), what it was
-/// translated with, and the styles its arguments were given
-/// (`Text::style_arg`), each by argument. Not compared: two texts are
-/// equal by what they say now.
+/// Rebuild only when a message's translation changes. Keep styled
+/// arguments by index since a translation can reorder them. Equality
+/// still depends on the rendered words and styles, not the closure.
 #[derive(Clone)]
 struct Again {
-    translate: alloc::rc::Rc<dyn Fn() -> Text>,
-    strings: alloc::rc::Rc<dyn Fn() -> usize>,
-    with: (crate::strings::Locale, usize),
+    refresh: Rc<dyn Fn() -> Option<Text>>,
     args: Vec<(usize, crate::view::SpanRange)>,
+}
+
+impl Again {
+    fn new(refresh: impl Fn() -> Option<Text> + 'static) -> Self {
+        Self { refresh: Rc::new(refresh), args: Vec::new() }
+    }
+
+    fn message<M: crate::name::Message>(message: M, render: impl Fn(M) -> Option<Text> + 'static) -> Self {
+        let strings = || crate::strings::installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>);
+        // A weak reference keeps the provider's address unique, without
+        // retaining an old catalog just for a captured message.
+        let provider = strings().as_ref().map(Rc::downgrade);
+        let revision = || (crate::strings::locale(), crate::strings::locale_revision());
+        let built = revision();
+        Self::new(move || {
+            if revision() == built && match (&provider, strings()) {
+                (None, None) => true,
+                (Some(old), Some(now)) => core::ptr::addr_eq(old.as_ptr(), Rc::as_ptr(&now)),
+                _ => false,
+            } { return None; }
+            render(message.clone())
+        })
+    }
 }
 
 impl PartialEq for Again {
@@ -94,6 +114,8 @@ pub(crate) enum TextOrigin {
     Message,
     Data,
     Untranslated,
+    /// Visible for painting only. Redact in diagnostics and live regions.
+    Protected,
 }
 
 impl core::ops::Deref for Text {
@@ -116,9 +138,14 @@ impl Text {
     /// A message's words translated again, in the locale now (`None` for
     /// words that are not a message).
     pub(crate) fn translated(&self) -> Option<Text> {
+        self.translates().then(|| self.refreshed().unwrap_or_else(|| self.clone()))
+    }
+
+    /// The new translation only. A freshly built rule can keep its
+    /// result without cloning it on the common, unchanged path.
+    pub(super) fn refreshed(&self) -> Option<Text> {
         let again = self.more.as_ref()?.again.as_ref()?;
-        if again.with == (crate::strings::locale(), (again.strings)()) { return Some(self.clone()); }
-        let mut text = (again.translate)();
+        let mut text = (again.refresh)()?;
         // Its arguments' styles, wherever this translation put them.
         for &(index, run) in &again.args {
             let Some(&Some((start, end))) = text.more.as_ref().and_then(|m| m.args.get(index)) else { continue };
@@ -142,6 +169,10 @@ impl Text {
     /// such as `Msg::Welcome(name)` so translators can reorder the words.
     pub fn data(words: impl Into<String>) -> Self { Text::new(words.into(), More::default(), Source::Data) }
 
+    pub(crate) fn protected(words: String) -> Self {
+        Text::new(words, More::default(), Source::Joined(TextOrigin::Protected))
+    }
+
     /// English written in place, not a message: for tests, examples and
     /// prototypes. The name says what it is at every use, and the identity
     /// check reports it wherever it reaches a shipped screen
@@ -154,7 +185,9 @@ impl Text {
     /// when the message has none.
     pub fn part(message: impl crate::name::Message, part: crate::strings::MessagePart) -> Option<Text> {
         let (words, isolates) = crate::strings::strip_isolates(&crate::strings::marked_part(&message, part)?);
-        Some(Text::new(words, More { isolates, ..More::default() }, Source::Message { key: crate::name::intern(&message) }))
+        let key = crate::name::intern(&message);
+        let again = Some(Again::message(message, move |m| Text::part(m, part)));
+        Some(Text::new(words, More { isolates, again, ..More::default() }, Source::Message { key }))
     }
 
     /// Runs joined into one text, each in its own style
@@ -162,7 +195,8 @@ impl Text {
     pub fn spans(spans: impl IntoIterator<Item = Span>) -> Text {
         let (mut words, mut isolates, mut runs) = (String::new(), Vec::new(), Vec::new());
         let mut origin = TextOrigin::Message;
-        for span in spans {
+        let spans: Vec<_> = spans.into_iter().collect();
+        for span in &spans {
             let at = words.len() as u32;
             words.push_str(&span.text);
             isolates.extend(span.text.isolates().iter().map(|&(a, b)| (a + at, b + at)));
@@ -171,7 +205,18 @@ impl Text {
             origin = origin.max(span.text.origin());
         }
         runs.sort_by_key(|r| r.start);
-        Text::new(words, More { isolates, runs, ..More::default() }, Source::Joined(origin))
+        // Rejoin the runs after translation so both the style and the
+        // isolate offsets follow any change in preceding UTF-8 lengths.
+        let again = spans.iter().any(|s| s.text.translates()).then(|| Again::new(move || {
+            let mut changed = None;
+            for (i, span) in spans.iter().enumerate() {
+                if let Some(text) = span.text.refreshed() {
+                    changed.get_or_insert_with(|| spans.clone())[i].text = text;
+                }
+            }
+            changed.map(Text::spans)
+        }));
+        Text::new(words, More { isolates, runs, again, ..More::default() }, Source::Joined(origin))
     }
 
     /// Plain accessible text read in sequence. Keep a temporary label
@@ -179,7 +224,14 @@ impl Text {
     pub(crate) fn followed_by(&self, other: &Text) -> Text {
         let origin = self.origin().max(other.origin());
         let words = alloc::format!("{} {}", self.words.as_str(), other.words.as_str());
-        Text::new(words, More::default(), Source::Joined(origin))
+        let again = (self.translates() || other.translates()).then(|| {
+            let (a, b) = (self.clone(), other.clone());
+            Again::new(move || match (a.refreshed(), b.refreshed()) {
+                (None, None) => None,
+                (first, second) => Some(first.as_ref().unwrap_or(&a).followed_by(second.as_ref().unwrap_or(&b))),
+            })
+        });
+        Text::new(words, More { again, ..More::default() }, Source::Joined(origin))
     }
 
     /// Styles already indexed into the same data string, in start order.
@@ -220,16 +272,16 @@ impl Text {
 
     /// Its words now, in the active strings (for names, tooltips and
     /// placeholders).
-    pub fn words(&self) -> String { String::from(self.words.as_str()) }
+    pub fn words(&self) -> String {
+        self.refreshed().map_or_else(|| String::from(self.words.as_str()), |text| text.words.into_owned())
+    }
 
     /// Its words now, taking it.
-    pub fn into_words(self) -> String { self.words.into_owned() }
+    pub fn into_words(self) -> String { self.refreshed().unwrap_or(self).words.into_owned() }
 
-    /// A message's key and its text as the graph takes it (inserted values
-    /// marked); `None` for words that are not a message.
-    pub(crate) fn message_parts(&self) -> Option<(crate::name::NameId, String)> {
-        match &self.source { Source::Message { key, .. } => Some((*key, self.shown())), _ => None }
-    }
+    /// A binding already translated its words under the right subtree.
+    /// Its delivery can run outside that scope, so keep those words.
+    pub(super) fn graph_words(&self) -> ElementText { self.words.clone() }
 
     /// A message's key, if it is one.
     pub(crate) fn key(&self) -> Option<crate::name::NameId> {
@@ -244,7 +296,7 @@ impl Text {
     /// Its text as the graph takes it: inserted values marked for
     /// isolation (the graph strips the marks).
     pub(crate) fn shown(&self) -> String {
-        if self.isolates().is_empty() { self.words() } else { crate::strings::mark_isolates(self, self.isolates()) }
+        if self.isolates().is_empty() { String::from(self.words.as_str()) } else { crate::strings::mark_isolates(self, self.isolates()) }
     }
 
     pub(crate) fn graph_text(&self) -> TextContent {
@@ -293,12 +345,7 @@ impl<M: crate::name::Message> From<M> for Text {
         }).collect();
         let key = crate::name::intern(&message);
         let tooltip = Text::part(message.clone(), crate::strings::MessagePart::Tooltip);
-        let strings: alloc::rc::Rc<dyn Fn() -> usize> = alloc::rc::Rc::new(|| {
-            crate::strings::installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>)
-                .map_or(0, |s| alloc::rc::Rc::as_ptr(&s) as *const () as usize)
-        });
-        let with = (crate::strings::locale(), strings());
-        let again = Again { translate: alloc::rc::Rc::new(move || Text::from(message.clone())), strings, with, args: Vec::new() };
+        let again = Again::message(message, |m| Some(Text::from(m)));
         Text::new(words, More { isolates, args, tooltip, again: Some(again), ..More::default() }, Source::Message { key })
     }
 }

@@ -41,7 +41,7 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
     }
     for entry in &update.nodes {
         let n = &entry.node;
-        let mut node = Node::new(if n.role == Role::TextInput && n.multiline { accesskit::Role::MultilineTextInput } else if n.role == Role::Combobox && n.autocomplete.is_some() { accesskit::Role::EditableComboBox } else { role(n.role) });
+        let mut node = Node::new(if n.password.is_some() { accesskit::Role::PasswordInput } else if n.role == Role::TextInput && n.multiline { accesskit::Role::MultilineTextInput } else if n.role == Role::Combobox && n.autocomplete.is_some() { accesskit::Role::EditableComboBox } else { role(n.role) });
         let (sx, sy) = n.scroll.unwrap_or((0.0, 0.0));
         let (x, y) = (f64::from(n.bounds.x - sx), f64::from(n.bounds.y - sy));
         if x != 0.0 || y != 0.0 {

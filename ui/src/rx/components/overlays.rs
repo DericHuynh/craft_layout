@@ -113,6 +113,12 @@ impl<'b> From<Popover<'b>> for View<'b> {
             let mut root = div().node_ref(anchor).on(crate::rx::Click, move |cx, _| {
                 let press = crate::events::current_press();
                 if press.is_some() && cx[dismissed_by] == press { return; }
+                // The trigger owns this click even though the wrapper
+                // receives it. Disabled and pending buttons still bubble.
+                if !cx[open] && let Some(anchor) = cx[anchor] {
+                    let (controls, _) = anchor.focus_stops();
+                    if !controls.is_empty() && controls.iter().all(|(_, enabled)| !enabled) { return; }
+                }
                 let now = !cx[open];
                 cx[open] = now;
             });
@@ -130,7 +136,9 @@ impl<'b> From<Popover<'b>> for View<'b> {
                 panel.style.refine(style);
                 // A hidden button that closes it, for screen-reader users.
                 let dismiss = move || {
-                    let mut b = div().role(Role::Button).visually_hidden().aria_label(dismiss_label.clone()).on(crate::rx::Click, move |cx, _| cx[open] = false);
+                    let mut b = div().role(Role::Button).visually_hidden().aria_label(dismiss_label.clone())
+                        .not_focusable("Screen-reader dismissal action. Escape dismisses the popover from the keyboard.")
+                        .on(crate::rx::Click, move |cx, _| cx[open] = false);
                     if let Some(by) = dismiss_labelled_by { b.semantics_part().declared.labelled_by = Some(by); }
                     b
                 };
@@ -232,8 +240,11 @@ impl<'b> Dialog<'b> {
     pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.entrance = entrance; self }
     /// In the window's middle, instead of near its top.
     pub fn centered(mut self) -> Self { self.top = None; self }
+    /// Show the corner close button (default), or omit it when the content
+    /// provides its own close action. Escape remains available independently.
+    pub fn close_button(mut self, show: bool) -> Self { self.close_button = show; self }
     /// No close button, and Escape does not close it.
-    pub fn not_closable(mut self) -> Self { self.close_button = false; self.keyboard = false; self }
+    pub fn not_closable(self) -> Self { self.close_button(false).keyboard(false) }
     /// Whether Escape closes it (it does by default).
     pub fn keyboard(mut self, on: bool) -> Self { self.keyboard = on; self }
     /// Asked before it closes by the close button, Escape or the backdrop,

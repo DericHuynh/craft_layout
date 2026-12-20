@@ -11,6 +11,20 @@
 
 use super::*;
 
+/// Glyph IDs are local to the face that shaped them, including in canvas
+/// labels. Keep contiguous glyphs from the same face in a single draw.
+fn font_runs(fonts: Option<Vec<u32>>, primary: u32, start: u32, end: u32, mut emit: impl FnMut(u32, u32, u32)) {
+    let Some(fonts) = fonts.filter(|f| f.len() as u32 == end - start) else {
+        return emit(primary, start, end);
+    };
+    let mut run = start;
+    for group in fonts.chunk_by(|a, b| a == b) {
+        let next = run + group.len() as u32;
+        emit(group[0], run, next);
+        run = next;
+    }
+}
+
 pub(crate) const UNCLIPPED: IRect = IRect { x0: i32::MIN / 4, y0: i32::MIN / 4, x1: i32::MAX / 4, y1: i32::MAX / 4 };
 
 /// `rects` less `holes`.
@@ -431,20 +445,9 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
                     }
                 }
             } else {
-            match block.placed_fonts(lines, content.width, cuts) {
-                // Fallback fonts: one glyph run per font.
-                Some(fonts) if fonts.len() as u32 == end - start => {
-                    let mut run = start;
-                    for g in start..end {
-                        let here = fonts[(g - start) as usize];
-                        if g + 1 == end || fonts[(g + 1 - start) as usize] != here {
-                            ops.push(PaintOp::Glyphs { font: here, size: resolved.size, color: resolved.color, skew, opacity, start: run, end: g + 1 });
-                            run = g + 1;
-                        }
-                    }
-                }
-                _ => ops.push(PaintOp::Glyphs { font, size: resolved.size, color: resolved.color, skew, opacity, start, end }),
-            }
+                font_runs(block.placed_fonts(lines, room, cuts), font, start, end, |font, start, end| {
+                    ops.push(PaintOp::Glyphs { font, size: resolved.size, color: resolved.color, skew, opacity, start, end });
+                });
             if decorated {
                 let (underline, strikeout) = block.decorations();
                 let (offset, thickness) = if resolved.decoration == Decoration::Underline { underline } else { strikeout };
@@ -491,7 +494,9 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
                         let top = bounds.y + y - block.baseline();
                         block.place(&lines, bounds.x + left, top, width, 0.0, crate::text::Cut::default(), glyphs, None);
                         let end = glyphs.len() as u32;
-                        ops.push(PaintOp::Glyphs { font, size: *size, color: *color, skew: 0.0, opacity, start, end });
+                        font_runs(block.placed_fonts(&lines, width, crate::text::Cut::default()), font, start, end, |font, start, end| {
+                            ops.push(PaintOp::Glyphs { font, size: *size, color: *color, skew: 0.0, opacity, start, end });
+                        });
                     }
                     CanvasOp::Scene { scene, x, y, scale } => {
                         // Its operations mapped into place; its glyphs after ours.

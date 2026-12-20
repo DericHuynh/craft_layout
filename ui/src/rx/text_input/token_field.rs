@@ -88,6 +88,13 @@ impl<'b> TokenField<'b> {
     /// what was inserted (from the start of the word it began in) and
     /// gives the byte ranges in it to make tokens of.
     pub fn tokenize(mut self, f: impl Fn(&str) -> Vec<(usize, usize)> + 'b) -> Self { self.tokenize = Some(Box::new(f)); self }
+    /// Open a list by the caret for the active trigger. Up and Down move
+    /// through it, Enter accepts one atomic token, Escape dismisses it.
+    /// Input-method composition and nonempty selections hide the list.
+    pub fn mentions(mut self, source: crate::rx::components::Mentions<'b>) -> Self {
+        self.options.mentions = Some(source);
+        self
+    }
     /// Several lines, this many tall: Enter starts a line.
     pub fn multiline(mut self, rows: u32) -> Self { self.options.rows = Some(rows.max(1)); self }
     /// Its text can be selected and copied, not edited, while `f` holds.
@@ -135,4 +142,85 @@ impl<'b> From<TokenField<'b>> for View<'b> {
 
 controls! {
     { ['b] TokenField<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description }
+}
+
+/// Suggestions share the editor's actual selection, composition and text
+/// layout. In particular accepting one is an edit, never an external reset
+/// of the field's binding (which would discard its undo history).
+pub(super) fn suggestions<'b>(
+    cx: &mut Ui<'b>,
+    options: &mut super::Options<'b>,
+    source: crate::rx::components::Mentions<'b>,
+    ed: &'b super::Editor<'b>,
+    focused: crate::rx::Input<'b, bool>,
+    caret: impl Fn(&Ctx<'b>) -> Option<crate::paint::Bounds> + 'b,
+) -> View<'b> {
+    use crate::events::Key;
+    use crate::rx::components::{MentionQuery, Mentions};
+    let Mentions { label, triggers, options: find } = source;
+    let tokens = ed.atoms.expect("token field");
+    let query = cx.derive(move |cx| {
+        let (a, b) = ed.latest(cx);
+        if !cx[focused] || !ed.editable(cx) || !cx[ed.preedit].is_empty() || a != b {
+            return None;
+        }
+        MentionQuery::at(&cx[ed.value], b, &cx[tokens], &triggers)
+    });
+    let choices = cx.derive(move |cx| {
+        let Some(q) = &cx[query] else { return Vec::new() };
+        let mut items = find(cx, q);
+        items.retain(|item| !item.token.is_empty() && !item.token.contains(['\r', '\n']));
+        items
+    });
+    let point = cx.input((0., 0.));
+    cx.effect(move |cx| if cx[query].is_some() { caret(cx) } else { None }, move |cx, bounds| {
+        if let Some(b) = bounds { cx[point] = (b.x, b.y + b.height); }
+    });
+    let dismissed = cx.input(false);
+    let active = cx.input(None::<usize>);
+    cx.effect(move |cx| cx[query].clone(), move |cx, _| {
+        cx[dismissed] = false;
+        cx[active] = Some(0);
+    });
+    cx.effect(move |cx| cx[choices].len(), move |cx, n| {
+        if n > 0 && cx[active].is_none_or(|i| i >= n) { cx[active] = Some(0); }
+    });
+    let showing = cx.derive(move |cx| !cx[dismissed] && !cx[choices].is_empty());
+    let list = cx.node_ref();
+    options.combobox = Some((showing, list));
+    let choose = move |cx: &mut Ui<'b>, i: usize| {
+        if !cx[showing] || !ed.editable(cx) || !cx[ed.preedit].is_empty() { return; }
+        let Some(q) = &cx[query] else { return; };
+        let Some(item) = cx[choices].get(i) else { return; };
+        let range = q.range.clone();
+        let token = item.token.clone();
+        if let Some(accept) = ed.accept {
+            let mut proposed = cx[ed.value].clone();
+            proposed.replace_range(range.clone(), &token);
+            if !accept(&proposed) { return; }
+        }
+        let end = range.start + token.len();
+        ed.record(cx, super::Run::None);
+        ed.write(cx, range.clone(), &token, (end, end));
+        ed.shift_atoms(cx, range.start, range.end, token.len());
+        let at = cx[tokens].partition_point(|&(a, _)| a < range.start);
+        cx[tokens].insert(at, (range.start, end));
+        ed.history.borrow_mut().run = super::Run::None;
+    };
+    let dismiss = move |cx: &mut Ui<'b>| cx[dismissed] = true;
+    options.menu_keys = Some(Box::new(move |cx, event| {
+        if !cx[showing] || event.modifiers.shift || event.modifiers.control ||
+            event.modifiers.alt || event.modifiers.platform { return false; }
+        let i = cx[active].unwrap_or(0);
+        let n = cx[choices].len();
+        match event.key {
+            Key::Down => cx[active] = Some((i+1) % n),
+            Key::Up => cx[active] = Some((i+n-1) % n),
+            Key::Enter => choose(cx, i),
+            Key::Escape => dismiss(cx),
+            _ => return false,
+        }
+        true
+    }));
+    Mentions::popup(cx, label, list, point, choices, active, showing, choose, dismiss)
 }

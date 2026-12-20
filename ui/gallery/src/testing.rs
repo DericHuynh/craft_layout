@@ -42,7 +42,7 @@ pub fn story_page(story: Story) -> impl for<'b> FnOnce(&mut rx::Ui<'b>) -> rx::V
     move |cx| {
         let themes = Themes::new(cx, FlashScope::Off);
         let size = cx.bounds_cell();
-        let narrow = cx.derive(move |cx| { let w = cx[size].width; w > 0.0 && w < crate::app::NARROW });
+        let narrow = crate::app::narrow_window(cx, size);
         themes.ui(move |cx| rx::div().size_full().bounds(size).bg(craft_ui::theme::colors().muted).text_color(craft_ui::theme::colors().foreground)
             .child(rx::div().size_full().scroll_y().child(rx::div().p_4().child(stories::view(cx, story, narrow, themes)))))
     }

@@ -2,13 +2,22 @@
 
 pub mod controls;
 pub mod dashboard;
-pub mod design;
 pub mod data;
+pub mod design;
+pub mod files;
+pub mod grid;
 pub mod lists;
 pub mod notebook;
 pub mod overlays;
+pub mod patterns;
+pub mod pickers;
 pub mod reactive;
+pub mod rich;
+pub mod secure;
+pub mod series;
 pub mod tasks;
+pub mod tiles;
+pub mod workspace;
 
 pub use tasks::Task;
 

@@ -213,10 +213,12 @@ pub fn ordinal(language: &Language, quantity: impl Into<Quantity>) -> PluralCate
 // The formatting region.
 
 /// The region a scope provides for what is under it.
-struct RegionPart(Language);
+struct RegionPart(Rc<RefCell<Language>>);
 
 /// The value `env::provide(env::Region, ..)` provides.
-pub(crate) fn rx_region(region: Language) -> impl core::any::Any { RegionPart(region) }
+pub(crate) fn rx_region(region: Language) -> impl core::any::Any { RegionPart(Rc::new(RefCell::new(region))) }
+
+pub(crate) fn live_region(region: Rc<RefCell<Language>>) -> impl core::any::Any { RegionPart(region) }
 
 crate::local::app_local! {
     static HOST_REGION: RefCell<Option<Language>> = RefCell::new(None);
@@ -234,7 +236,8 @@ pub(crate) fn set_region(region: Language) {
 /// The formatting region where this runs: the nearest one a scope provides
 /// ([`env::provide`](crate::env::provide)), else the host's ([`env::set`](crate::env::set)), else English.
 pub fn region() -> Language {
-    crate::rx::with_context::<RegionPart, _>(|part| part.0.clone())
+    crate::strings::note_locale_read();
+    crate::rx::with_context::<RegionPart, _>(|part| part.0.borrow().clone())
         .or_else(|| HOST_REGION.with(|cell| cell.borrow().clone()))
         .unwrap_or_else(Language::english)
 }
@@ -423,6 +426,18 @@ pub(crate) fn date_part_with_calendar(region: &Language, date: Date, part: DateP
         DatePart::Weekday => DateTimeFormatter::try_new(prefs, E::short()).map(|f| f.format(&day).to_string()),
     };
     written.unwrap_or_else(|_| alloc::format!("{:04}-{:02}", date.year, date.month))
+}
+
+/// CLDR's narrow weekday (EEEEE) for seven-column grids where even
+/// the abbreviated weekday is a full word, as in Arabic.
+pub(crate) fn narrow_weekday(date: Date) -> Option<String> {
+    use icu_datetime::pattern::{DateTimePattern, FixedCalendarDateTimeNames};
+    use writeable::TryWriteable;
+    let day = icu_datetime::input::Date::try_new_gregorian(date.year, date.month, date.day).ok()?;
+    let pattern: DateTimePattern = "EEEEE".parse().ok()?;
+    let mut names = FixedCalendarDateTimeNames::<icu_calendar::Gregorian, icu_datetime::fieldsets::enums::DateFieldSet>::try_new((&region().0).into()).ok()?;
+    let formatter = names.include_for_pattern(&pattern).ok()?;
+    Some(formatter.format(&day).try_write_to_string().ok()?.into_owned())
 }
 
 /// How much of a date is written out (ECMA-402's `dateStyle`).

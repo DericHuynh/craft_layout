@@ -1139,7 +1139,20 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
                     (near && !loading.is_some_and(|f| f(cx)), len)
                 }, move |cx, (go, _)| if go { more(cx); });
             }
-            list = list.child(window.size_full());
+            // A full-height virtual viewport would push the empty-state
+            // message (or controls) below the list. Keep it mounted for
+            // its handle, but let the empty state take its place.
+            if empty.is_some() || empty_view.is_some() {
+                list = list.child(div().size_full().style_with(move |cx, style| {
+                    // An empty selection model can still have real virtual
+                    // rows, such as the first-page loader or a section title.
+                    if !cx[outline].is_empty() { style }
+                    else if h.is_empty(cx) { style.hidden() }
+                    else { style.h(crate::style::px(h.content_height(cx))) }
+                }).child(window.size_full()));
+            } else {
+                list = list.child(window.size_full());
+            }
         }
         None => {
             // A titled section is a group to assistive technology, named by

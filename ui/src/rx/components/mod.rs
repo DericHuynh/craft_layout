@@ -319,6 +319,20 @@ impl<'b, T: 'static> Bind<'b, T> for dyn crate::rx::PlaceMut<'b, Value = T> + 'b
 /// horizontal arrow keys swap.
 pub(crate) fn rtl_here() -> bool { crate::style::layout_defaults().dir == crate::style::Dir::Rtl }
 
+/// Capture the window default at mount. A rule may follow a live
+/// provider's direction, but cannot query the window graph directly.
+pub(crate) fn rtl_reader() -> impl Fn() -> bool + Copy + 'static {
+    let scope = crate::style::scoped_layout();
+    let default = scope.is_none() && rtl_here();
+    move || match scope {
+        None => default,
+        Some(scope) => {
+            crate::strings::note_locale_read();
+            scope.current().rules.dir == crate::style::Dir::Rtl
+        }
+    }
+}
+
 /// Where Left or Right takes focus among the controls inside a grid's
 /// item (a row of a grid list or a tree grid, a cell of a table), as
 /// React Aria's grid keys move it: round from the item to its first
@@ -446,9 +460,13 @@ mod color_wheel;
 mod combobox;
 mod command;
 mod display;
+mod dock;
 mod drop_zone;
+mod editable;
 mod entry;
+mod files;
 mod forms;
+mod grid;
 mod layout;
 mod list;
 mod listbox;
@@ -456,8 +474,13 @@ mod live_announcer;
 mod markdown;
 mod menus;
 mod overlays;
+mod patterns;
+mod period;
+mod pickers;
+mod preview;
 mod range_slider;
 mod resizable;
+mod rich;
 mod scroll_area;
 mod settings;
 mod sidebar;
@@ -466,13 +489,14 @@ mod tag_group;
 mod time_field;
 mod title_bar;
 mod tree;
+mod virtual_layout;
 pub use bars::*;
 pub use button::*;
 pub use calendar_system::{CalendarSystem, IcuCalendarSystem};
 pub use calendar::{Calendar, CalendarDuration, CalendarSelectionAlignment, CalendarView, DatePicker, DateRange, DateTimeRange, DateValue};
 pub use date_field::{DateField, DateFieldValue};
 pub use carousel::Carousel;
-pub use chart::{Chart, Sankey};
+pub use chart::{Chart, ChartScale, ChartWindow, Sankey};
 pub use code_editor::{CodeEditor, highlighted, line_column};
 #[cfg(feature = "diff")]
 pub use diff_view::{DiffMode, DiffView};
@@ -486,10 +510,14 @@ pub use color_wheel::ColorWheel;
 pub use combobox::{Combobox, Unmatched};
 pub use command::{Command, CommandPalette};
 pub use display::*;
+pub use dock::*;
 pub use drop_zone::DropZone;
+pub use editable::*;
 pub use entry::*;
+pub use files::*;
 pub use forms::*;
 pub use super::text_input::{Segment, TextInput, TokenField, selectable_text};
+pub use grid::*;
 pub use layout::*;
 pub use list::List;
 pub use listbox::{AutoFocus, Focus, GridList, ListSection, Listbox, Marks, OptionRow, SelectionValue};
@@ -497,8 +525,13 @@ pub use live_announcer::{LiveAnnouncer, LivePriority};
 pub use markdown::Markdown;
 pub use menus::*;
 pub use overlays::*;
+pub use patterns::*;
+pub use period::*;
+pub use pickers::*;
+pub use preview::*;
 pub use range_slider::RangeSlider;
 pub use resizable::{Resizable, ResizablePanel};
+pub use rich::*;
 pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
 pub use sidebar::{Sidebar, SidebarEdge, SidebarGroup, SidebarItem, SidebarTrigger};
@@ -506,6 +539,7 @@ pub use tag_group::TagGroup;
 pub use table::{Column, Columns, RowState, SortOrder, Table, TableRows, TableTree};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
+pub use virtual_layout::*;
 pub use tree::{Tree, TreeItem, TreeNavigationState, TreeSection};
 
 /// The kit's look for `C`.

@@ -369,7 +369,7 @@ pub enum ComboboxSample {
 fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let languages = cx.input(LANGUAGES.map(String::from).to_vec());
     let chosen = cx.input(None::<String>);
-    let placeholder = cx.input(craft_ui::strings::text(&M::PickLanguage));
+    let (placeholder, placeholder_text) = cx.translated_draft(M::PickLanguage);
     // 0: put back, 1: keep, 2: create.
     let mode = cx.input(0u8);
     let disabled = cx.input(false);
@@ -382,10 +382,10 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let mut tabs = TabBar::new(sample).pill().wrap().id(Arg::Sample);
     for (index, label) in examples.into_iter().enumerate() { tabs = tabs.tab(index as u8, label); }
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(dynamic(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only], cx[sample]), move |cx, (p, mode, off, remote, empty, read_only, sample)| {
+        .child(dynamic(move |cx| (cx[placeholder_text].words(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only], cx[sample]), move |cx, (_, mode, off, remote, empty, read_only, sample)| {
             if sample > 0 { return combobox_sample(cx, sample); }
             let c = Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone())).items_with(move |cx| cx[languages].clone())
-                .placeholder(Text::data(p)).accessibility_label(M::Language).id(Ids::Subject).w_full();
+                .placeholder(cx.untracked(placeholder_text).clone()).accessibility_label(M::Language).id(Ids::Subject).w_full();
             // Loaded as you type: the field's text is the query, each answer
             // a moment later, a newer query refusing an older one's.
             let c = if remote {
@@ -553,15 +553,15 @@ pub(super) const LABEL: Spec = Spec {
 };
 
 fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let text = cx.input(craft_ui::strings::text(&M::Email));
+    let (text, display_text) = cx.translated_draft(M::Email);
     let required = cx.input(true);
     let disabled = cx.input(false);
     // Built again when the text or the mark changes: the field with it,
     // as the label names its own control.
-    let canvas = dynamic(move |cx| (cx[text].clone(), cx[required]), move |cx, (text, required)| {
+    let canvas = dynamic(move |cx| (cx[display_text].words(), cx[required]), move |cx, (_, required)| {
         let email = cx.input(String::new());
         let field = cx.node_ref();
-        let label = Label::new(Text::data(text)).for_control(field).disabled(move |cx| cx[disabled]);
+        let label = Label::new(cx.untracked(display_text).clone()).for_control(field).disabled(move |cx| cx[disabled]);
         rx::div().w_full().max_w(px(320.0)).gap_2()
             .child(rx::div().id(Ids::Subject).child(if required { label.required() } else { label }))
             .child(TextInput::new(email).node_ref(field).label(M::Email).id(Ids::Value).disabled(move |cx| cx[disabled]))
@@ -857,7 +857,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let showing = move |cx: &rx::Ctx<'b>| [shown, june, april, shown].get(usize::from(cx[example])).copied().unwrap_or(shown);
     let durations = [CalendarDuration::Month, CalendarDuration::Days(2), CalendarDuration::Days(3), CalendarDuration::Weeks(1), CalendarDuration::Weeks(2)];
     let turns = cx.input(0usize);
-    let canvas = rx::column().gap_3().items_start()
+    let canvas = rx::column().gap_3().w_full().max_w(px(280.0)).items_start()
         .child(dynamic(move |cx| (cx[sunday], cx[range], cx[invalid], cx[example], cx[many], cx[layout]), move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
             if example >= 13 { return zoned_calendar(cx, example, range); }
@@ -958,7 +958,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 else { cx[value].map(|day| craft_ui::intl::date(day, DateStyle::Medium)) };
             picked.map_or(M::NothingPicked, M::Picked)
         })))
-        .child(rx::row().gap_2().items_center()
+        .child(rx::row().w_full().flex_wrap().gap_2().items_center()
             .style_with(move |cx, s| if cx[example] >= 4 { s.hidden() } else { s })
             .child(Button::new(M::TodayButton).outline().with_size(craft_ui::components::Size::Small).on_click(move |cx| {
                 let shown = showing(cx);
@@ -966,7 +966,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             }))
             .child(rx::show(move |cx| cx[range]).then(move |_| Button::new(M::ResetDates).outline()
                 .with_size(craft_ui::components::Size::Small).on_click(move |cx| cx[days] = None).into()))
-            .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
+            .child(rx::div().id(Ids::Value).min_w_0().flex_1().text_sm().text_color(colors().muted_foreground)
                 .child(rx::text(move |cx| M::MonthShown(craft_ui::intl::date_part(cx[showing(cx)], DatePart::MonthYear), cx[turns])))))
         .into();
     let code = cx.derive(move |cx| {
@@ -1208,6 +1208,14 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
+// Open each formatting demo on the example matching the gallery language.
+// All other regions remain selectable, including in the English test suite.
+fn initial_locale(regions: &[&str]) -> u8 {
+    let region = craft_ui::intl::region().tag();
+    let primary = region.split('-').next();
+    regions.iter().position(|r| r.split('-').next() == primary).unwrap_or(0) as u8
+}
+
 pub(super) const NUMBER_INPUT: Spec = Spec {
     group: Group::Inputs, title: M::NumberInputStory, name: "Number input", key: "number numeric amount decimal", icon: GalleryIcon::NumberInput, about: M::NumberInputAbout,
     parts: number_input,
@@ -1245,9 +1253,9 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let width = cx.input(Some(20.0f64));
     let units = cx.input(Some(-2.0f64));
     let submissions = cx.input(0u64);
-    let (sample, region, digits) = (cx.input(0u8), cx.input(0u8), cx.input(1u8));
+    let regions = ["en-US", "de-DE", "sd", "ur-u-nu-arab", "pa-u-nu-arab", "fr-FR", "fa-IR", "es-ES", "ar-EG"];
+    let (sample, region, digits) = (cx.input(0u8), cx.input(initial_locale(&regions)), cx.input(1u8));
     let (stepping, readonly, grouping, invalid, disabled) = (cx.input(false), cx.input(false), cx.input(true), cx.input(false), cx.input(false));
-    let regions = ["en-US", "de-DE", "sd", "ur-u-nu-arab", "pa-u-nu-arab", "fr-FR", "fa-IR"];
     let values = [amount, empty, regional, percent_unit, percent, regional, days, width, units];
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
         .child(dynamic(move |cx| (cx[sample], cx[region], cx[digits], cx[stepping], cx[grouping]), move |_, (sample, region, digits, stepping, grouping)| {
@@ -1315,7 +1323,7 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(sample, Arg::Sample, &[NumberSample::Decimal, NumberSample::Empty, NumberSample::Localized, NumberSample::PercentUnit,
             NumberSample::Percentage, NumberSample::Currency, NumberSample::ArabicDays, NumberSample::Validate, NumberSample::Spoken]),
         choice(region, Arg::Language, &[M::DateEnglish.into(), M::DateGerman.into(), NumberSample::Sindhi.into(),
-            NumberSample::Urdu.into(), NumberSample::Punjabi.into(), M::DateFrench.into(), NumberSample::Persian.into()] as &[Text]),
+            NumberSample::Urdu.into(), NumberSample::Punjabi.into(), M::DateFrench.into(), NumberSample::Persian.into(), M::DateSpanish.into(), M::DateArabic.into()] as &[Text]),
         choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]), bool_arg(stepping, Arg::Step),
         bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled),
     ] }
@@ -1394,9 +1402,9 @@ fn locale_preview<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let time = cx.input(None::<Time>);
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
-    let locale = cx.input(0u8);
     let (readonly, disabled, invalid, required) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let languages = ["en-US", "fr-FR", "de-DE", "ar-EG", "zh-TW", "ja-JP", "ko-KR"];
+    let languages = ["en-US", "fr-FR", "de-DE", "ar-EG", "zh-TW", "ja-JP", "ko-KR", "es-ES"];
+    let locale = cx.input(initial_locale(&languages));
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
         .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required], cx[locale]), move |cx, (precision, cycle, required, locale)| {
             if usize::from(locale) == languages.len() { return locale_preview(cx); }
@@ -1417,7 +1425,7 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| format!("TimeField::new(start)\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]));
     Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid), bool_arg(required, Arg::Required),
-        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean, M::TimeLocalePreview])] }
+        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean, M::DateSpanish, M::TimeLocalePreview])] }
 }
 
 pub(super) const DATE_FIELD: Spec = Spec {
@@ -1439,8 +1447,8 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let date = cx.input(None::<Date>);
     let zoned = cx.input(0u8);
     let (required, readonly, disabled, controlled) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let (locale, submissions) = (cx.input(0u8), cx.input(0usize));
-    let languages = ["en-US", "fr-FR", "de-DE", "ja-JP", "ar-EG", "th-TH"];
+    let languages = ["en-US", "fr-FR", "de-DE", "ja-JP", "ar-EG", "th-TH", "es-ES"];
+    let (locale, submissions) = (cx.input(initial_locale(&languages)), cx.input(0usize));
     let sample = Date::new(2024, 12, 31);
     let field = dynamic(move |cx| (cx[locale], cx[required], cx[controlled]), move |_, (locale, required, controlled)| {
         let region = Language::parse(languages[usize::from(locale)]).expect("the story supplies valid regions");
@@ -1488,7 +1496,7 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(zoned, Arg::Sample, &[ZonedDateCopy::Date, ZonedDateCopy::Month, ZonedDateCopy::Day]),
         bool_arg(required, Arg::Required), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
         bool_arg(controlled, Arg::Invalid),
-        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateJapanese, M::DateArabic, M::DateThai]),
+        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateJapanese, M::DateArabic, M::DateThai, M::DateSpanish]),
     ] }
 }
 

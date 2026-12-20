@@ -209,7 +209,6 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
     let logic: &'b RefCell<SelectionLogic<K>> = cx.alloc(RefCell::new({ let mut l = SelectionLogic::new(mode); l.behavior = behavior; l }));
     let typeahead: &'b RefCell<Typeahead<K>> = cx.alloc(RefCell::new(Typeahead::new()));
     let mac = crate::platform::primary_is_command();
-    let rtl = super::rtl_here();
     // A tag can be selected: not disabled, not a link.
     let selectable = move |cx: &Ctx<'b>, k: &K| !off(cx, k) && address(k).is_none();
     let acts = move |cx: &Ctx<'b>, k: &K| !off(cx, k) && (action.is_some() || address(k).is_some());
@@ -311,6 +310,7 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
             let keys = c[all].clone();
             let usable: Vec<bool> = keys.iter().map(|k| !off(c, k)).collect();
             let text = |i: usize| name(c, &keys[i]).words();
+            let rtl = super::rtl_here();
             let places = LinearDelegate::new(&usable).orientation(crate::a11y::Orientation::Horizontal).rtl(rtl).text(&text);
             let delegate = Tags { keys: &keys, places };
             let can = |k: &K| selectable(c, k);

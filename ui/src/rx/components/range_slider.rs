@@ -95,12 +95,13 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
             let values = cx.derive(get);
             let disabled = cx.disabled_flag(disabled);
             let vertical = orientation == Orientation::Vertical;
-            let rtl = !vertical && super::rtl_here();
+            let direction = super::rtl_reader();
+            let rtl = move || !vertical && direction();
             let span = max - min;
             let share = move |value| if span == 0.0 { 0.0 } else { (value - min) / span };
             let track_value = move |(x, y): (f32, f32), b: Bounds| {
                 let fraction = if vertical { 1.0 - (y - b.y) / b.height.max(1.0) }
-                    else if rtl { 1.0 - (x - b.x) / b.width.max(1.0) } else { (x - b.x) / b.width.max(1.0) };
+                    else if rtl() { 1.0 - (x - b.x) / b.width.max(1.0) } else { (x - b.x) / b.width.max(1.0) };
                 min + span * fraction
             };
             let limits = move |values: &[f32; N], index: usize| {
@@ -152,7 +153,7 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                 .place(crate::rx::At::overlay_with(move |cx, at| {
                     let (low, high) = (share(cx[values][0]), share(cx[values][N - 1]));
                     if vertical { at.left(relative(0.5)).top(relative(1.0 - high)).translate_center_x() }
-                    else { at.left(relative(if rtl { 1.0 - high } else { low })).top(relative(0.5)).translate_center_y() }
+                    else { at.left(relative(if rtl() { 1.0 - high } else { low })).top(relative(0.5)).translate_center_y() }
                 }))
                 .style_with(move |cx, s| {
                     let width = relative(share(cx[values][N - 1]) - share(cx[values][0]));
@@ -182,8 +183,8 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                         let current = cx[values][index];
                         use crate::keymap::KitAction;
                         let action = match event.key {
-                            Key::Left if rtl => Some(KitAction::Right),
-                            Key::Right if rtl => Some(KitAction::Left),
+                            Key::Left if rtl() => Some(KitAction::Right),
+                            Key::Right if rtl() => Some(KitAction::Left),
                             Key::Left => Some(KitAction::Left),
                             Key::Right => Some(KitAction::Right),
                             Key::Up => Some(KitAction::Up),
@@ -200,7 +201,7 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                     .place(crate::rx::At::overlay_with(move |cx, at| {
                         let position = share(cx[values][index]);
                         if vertical { at.left(relative(0.5)).top(relative(1.0 - position)) }
-                        else { at.left(relative(if rtl { 1.0 - position } else { position })).top(relative(0.5)) }
+                        else { at.left(relative(if rtl() { 1.0 - position } else { position })).top(relative(0.5)) }
                     }))
                     .place(crate::rx::At::overlay(|at| at.translate_center_x().translate_center_y()));
                 if let Some(refs) = field_refs {

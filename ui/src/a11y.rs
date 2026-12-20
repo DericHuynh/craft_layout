@@ -414,6 +414,8 @@ pub struct Declared {
     pub autocomplete: Option<Autocomplete>,
     /// An editable numeric text field, rather than a segmented spin button.
     pub editable_text: bool,
+    /// The autofill purpose of a protected field. The value stays masked.
+    pub password: Option<crate::editing::PasswordKind>,
     /// Its popup and expanded states are the first control's inside it
     /// (a menu's trigger, the app's button): it is not exposed for them.
     pub lends: bool,
@@ -682,6 +684,8 @@ pub struct A11yNode {
     pub autocomplete: Option<Autocomplete>,
     /// An editable numeric text field, rather than a segmented spin button.
     pub editable_text: bool,
+    /// The autofill purpose of a protected field. The value stays masked.
+    pub password: Option<crate::editing::PasswordKind>,
     /// Whether it lays out right to left: its reading order runs from
     /// the right (the focus-order audit's).
     pub rtl: bool,
@@ -713,6 +717,12 @@ pub struct A11yNode {
 }
 
 impl A11yNode {
+    /// The typed message naming this control, when supplied by the application.
+    pub fn label_message<M: crate::name::Message>(&self) -> Option<M> {
+        crate::name::message_as(self.label_message?).ok()
+    }
+
+
     /// Its element's id in its text form, as scripts and the web mirror's
     /// `data-testid` write it (`Arg::Size`, `Page::Issues / Issues::Row(42)`),
     /// if it has one.
@@ -1000,6 +1010,12 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     if let Some(id) = node.described_by { out.push_str(&alloc::format!(",\"describedBy\":{id}")); }
     if let Some(id) = node.also_described_by { out.push_str(&alloc::format!(",\"alsoDescribedBy\":{id}")); }
     if let Some(id) = node.details { out.push_str(&alloc::format!(",\"details\":{id}")); }
+    if let Some(kind) = node.password {
+        out.push_str(match kind {
+            crate::editing::PasswordKind::Current => ",\"password\":\"current-password\"",
+            crate::editing::PasswordKind::New => ",\"password\":\"new-password\"",
+        });
+    }
     if node.editable_text { out.push_str(",\"editableText\":true"); }
     if let Some(a) = node.autocomplete {
         out.push_str(",\"autocomplete\":");

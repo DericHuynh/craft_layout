@@ -22,6 +22,7 @@ const CASES: &[&str] = &["actions", "inputs", "display", "layout", "navigation",
 const FILES: &[&str] = &["kit", "rx_components", "textarea", "combobox", "control_sizes", "display_options", "form_options", "overlay_options", "select_parts", "dialog_retain_focus"];
 
 fn main() {
+    locales();
     starters();
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let ui = Path::new(&manifest).parent().unwrap().to_path_buf();
@@ -192,4 +193,24 @@ fn main() {{
     }
     let out = format!("impl Story {{\n/// A complete, compile-tested headless example.\npub fn starter(self) -> &'static str {{ match self {{\n{arms}}} }} }}\n{programs}");
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("starters.rs"), out).unwrap();
+}
+
+/// Discover checked-in translations in a deterministic order. Adding a
+/// locale must not require editing the app, the picker or its tests.
+fn locales() {
+    println!("cargo:rerun-if-changed=locales");
+    let mut files = std::fs::read_dir("locales").unwrap().map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "txt")).collect::<Vec<_>>();
+    files.sort();
+    let mut out = format!("const FILES: [(Language, &str); {}] = [\n", files.len());
+    for path in &files {
+        let tag = path.file_stem().unwrap().to_str().unwrap();
+        assert!(tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && tag != "en", "invalid translation file {path:?}");
+        writeln!(out, "    (Language::registered({tag:?}), include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/locales/{tag}.txt\"))),").unwrap();
+    }
+    out.push_str("];\n");
+    writeln!(out, "impl Language {{ pub const ALL: [Self; {}] = [Self::English,", files.len() + 1).unwrap();
+    for i in 0..files.len() { writeln!(out, "    FILES[{i}].0,").unwrap(); }
+    out.push_str("]; }\n");
+    std::fs::write(Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("locales.rs"), out).unwrap();
 }

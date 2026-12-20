@@ -16,13 +16,13 @@ pub(super) const CARD: Spec = Spec {
 };
 
 fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let title = cx.input(craft_ui::strings::text(&M::ProPlan));
-    let description = cx.input(craft_ui::strings::text(&M::BilledMonthly));
+    let (title, title_text) = cx.translated_draft(M::ProPlan);
+    let (description, description_text) = cx.translated_draft(M::BilledMonthly);
     let footer = cx.input(true);
     let upgraded = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[title].clone(), cx[description].clone(), cx[footer]);
-    let canvas = rx::div().w_full().max_w(px(380.0)).id(Ids::Subject).child(dynamic(args, move |_, (title, description, footer)| {
-        let card = Card::new().title(Text::data(title)).description(Text::data(description))
+    let args = move |cx: &rx::Ctx<'b>| (cx[title_text].words(), cx[description_text].words(), cx[footer]);
+    let canvas = rx::div().w_full().max_w(px(380.0)).id(Ids::Subject).child(dynamic(args, move |cx, (_, _, footer)| {
+        let card = Card::new().title(cx.untracked(title_text).clone()).description(cx.untracked(description_text).clone())
             .child(rx::div().text_sm().child(rx::text(move |cx| if cx[upgraded] { M::OnPro } else { M::ProPerks })));
         if !footer { return card.into(); }
         card.footer(rx::row().gap_2()
@@ -377,9 +377,9 @@ pub(super) const TITLE_BAR: Spec = Spec {
 };
 
 fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let title = cx.input(craft_ui::strings::text(&M::Untitled));
+    let (title, title_text) = cx.translated_draft(M::Untitled);
     let canvas = rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-        .child(TitleBar::new().child(rx::div().flex_1().px_3().text_sm().font_medium().child(rx::text(move |cx| Text::data(cx[title].clone())))))
+        .child(TitleBar::new().child(rx::div().flex_1().px_3().text_sm().font_medium().child(rx::text(move |cx| cx[title_text].clone()))))
         .child(rx::div().h(px(120.0)).bg(colors().muted))
         .into();
     let code = cx.derive(move |cx| format!("TitleBar::new().child(label({}))", quoted(&cx[title])));
@@ -412,13 +412,13 @@ pub(super) const HEADER: Spec = Spec {
 };
 
 fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let title = cx.input(craft_ui::strings::text(&M::InboxStr));
+    let (title, title_text) = cx.translated_draft(M::InboxStr);
     let back = cx.input(false);
     let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
         .child(rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
-            .child(dynamic(move |cx| cx[title].clone(), move |_, title| Header::new()
+            .child(dynamic(move |cx| cx[title_text].words(), move |cx, _| Header::new()
                 .start(Button::new(M::Back).icon(IconName::ChevronLeft).ghost().on_click(move |cx| cx[back] = true))
-                .title(Text::data(title))
+                .title(cx.untracked(title_text).clone())
                 .end(Button::new(M::EditStr).ghost())
                 .into())))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[back] { M::WentBack } else { M::Waiting })))

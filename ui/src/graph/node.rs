@@ -435,6 +435,16 @@ impl Node {
         self.text_part.get().map_or("", |part| part.text.as_str())
     }
 
+    /// Screen readers, inspection and test queries never receive revealed
+    /// credentials. Paint and hit testing use the actual text.
+    pub(crate) fn public_text(&self) -> &str {
+        if self.text_origin == Some(crate::rx::words::TextOrigin::Protected) && !self.text().is_empty() {
+            "••••"
+        } else {
+            self.text()
+        }
+    }
+
     pub(crate) fn text_len(&self) -> usize {
         self.text_part.get().map_or(0, |part| part.text.len())
     }

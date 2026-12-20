@@ -25,6 +25,29 @@ pub(crate) fn fixed_text<'b>(text: super::Text) -> TextFn<'b> {
     }
 }
 
+/// A rule can return a message built earlier, for example a cloned
+/// option label. Resolve it in the binding's current language as well.
+fn built_text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> TextFn<'b> {
+    Box::new(move |cx| {
+        let text = f(cx).into();
+        if text.translates() {
+            super::env::track(cx, super::env::Env::Settings);
+            super::env::track(cx, super::env::Env::App);
+            text.refreshed().unwrap_or(text)
+        } else { text }
+    })
+}
+
+/// Leave fixed data directly on the node. Only messages and explicit
+/// rules need a binding for their accessible text.
+pub(super) fn semantic_text<'b>(fixed: Option<super::Text>, rule: Option<TextFn<'b>>) -> (Option<String>, Option<TextFn<'b>>) {
+    match (fixed, rule) {
+        (_, Some(rule)) => (None, Some(rule)),
+        (Some(text), None) if text.translates() => (None, Some(fixed_text(text))),
+        (text, None) => (text.map(super::Text::into_words), None),
+    }
+}
+
 /// A text element's words: a rule that builds them ([`text`]), or one
 /// that reads the user's words by reference ([`text_of`]).
 pub(crate) enum TextRule<'b> {
@@ -322,13 +345,11 @@ pub struct Element<'b> {
 pub(crate) struct Semantics<'b> {
     /// Its role, name and link address for assistive technology.
     pub(crate) role: Option<crate::a11y::Role>,
-    pub(crate) label: Option<String>,
-    /// The message its `aria_label` came from.
-    pub(crate) label_message: Option<crate::name::NameId>,
+    pub(crate) label: Option<super::Text>,
     /// What assistive technology reads after the name (`aria-description`).
-    pub(crate) description: Option<String>,
+    pub(crate) description: Option<super::Text>,
     /// What kind of thing it is, in words (`aria-roledescription`).
-    pub(crate) role_description: Option<String>,
+    pub(crate) role_description: Option<super::Text>,
     /// A live region (`live`).
     pub(crate) live: bool,
     pub(crate) href: Option<String>,
@@ -561,7 +582,7 @@ pub fn icon<'b>(key: impl crate::components::IconKey) -> Element<'b> {
 pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;
-    element.text = Some(TextRule::Built(Box::new(move |cx| f(cx).into())));
+    element.text = Some(TextRule::Built(built_text(f)));
     element
 }
 
@@ -884,15 +905,12 @@ impl<'b> Element<'b> {
     /// combobox's chosen item).
     pub fn aria_value_text<T: Into<super::Text>>(self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
         let mut this = self;
-        this.semantics_part().value_text = Some(Box::new(move |cx| f(cx).into()));
+        this.semantics_part().value_text = Some(built_text(f));
         this
     }
     /// Its accessible name, when its text does not say it.
     pub fn aria_label(mut self, label: impl Into<crate::rx::Text>) -> Self {
-        let label = label.into();
-        // A message's name is found by its key in any language.
-        if let Some((key, _)) = label.message_parts() { self.semantics_part().label_message = Some(key); }
-        self.semantics_part().label = Some(label.into_words());
+        self.semantics_part().label = Some(label.into());
         self
     }
     /// While invalid, it holds back the submit of the form it is in, which
@@ -971,21 +989,21 @@ impl<'b> Element<'b> {
     /// turns).
     pub fn aria_label_with<T: Into<super::Text>>(self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
         let mut this = self;
-        this.semantics_part().label_rule = Some(Box::new(move |cx| f(cx).into()));
+        this.semantics_part().label_rule = Some(built_text(f));
         this
     }
     /// A description assistive technology reads after the name: a field's
     /// hint or format (`aria-description`).
-    pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into().into_words()); self }
+    pub fn aria_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().description = Some(text.into()); self }
     /// Its description following cells (empty: none): a hint that comes
     /// and goes, a long press's that holds only while it is enabled.
     pub fn aria_description_with<T: Into<super::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
-        self.semantics_part().description_rule = Some(Box::new(move |cx| f(cx).into()));
+        self.semantics_part().description_rule = Some(built_text(f));
         self
     }
     /// What kind of thing it is, in words, where its role does not say
     /// enough (`aria-roledescription`): a drop indicator's "drop indicator".
-    pub fn aria_role_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().role_description = Some(text.into().into_words()); self }
+    pub fn aria_role_description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.semantics_part().role_description = Some(text.into()); self }
     /// Busy while `f` holds (`aria-busy`): its content is loading, as a
     /// list waiting for its next page.
     pub fn aria_busy(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Busy, f) }

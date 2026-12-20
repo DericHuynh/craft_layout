@@ -247,7 +247,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                         if let Some(period) = period { set(cx, period as u8); return true; }
                         return false;
                     }
-                    if !c.is_ascii_digit() { return false; }
+                    let Some(c) = super::forms::digit(c) else { return false; };
                     let (v, full) = typed(cx[held], c as u8 - b'0', range);
                     set(cx, v);
                     segments.finish_digit(cx, i, held, (!full).then_some(v));

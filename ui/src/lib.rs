@@ -382,7 +382,7 @@ pub mod prelude {
     pub use crate::condition::{AnyContainer, Condition, ContainerQueries, Fact, Pref, pref, rule};
     pub use crate::keymap::{Action, KitAction, Shortcut};
     pub use crate::name::{Names, kind, Id, Message, Part};
-    pub use crate::strings::{KitMessage, Strings};
+    pub use crate::strings::{KitMessage, Locales, Strings};
     // The attributes that declare an app's enums.
     pub use crate::{messages, name, open_enum};
     pub use crate::ViewState;

@@ -1,3 +1,9 @@
+mod explore;
+mod series;
+pub use explore::ChartWindow;
+pub use series::ChartScale;
+use explore::Explorer;
+use series::{Plot, Series};
 use super::{Ctx, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
@@ -91,13 +97,20 @@ type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> Vec<T> + 'b>;
 /// and a label under each row (fewer when they would crowd). The pointer
 /// over a chart shows the row under it in a tooltip of real text. A chart
 /// is an image to assistive technology, named by the app, its rows read as
-/// its value; a pie chart has a legend.
+/// its value. Focus it to inspect points with the arrows, Home and End,
+/// tap to hold a value or press Escape to clear it. A live region reads
+/// the point. A pie chart and named series have legends.
 /// [`Chart::area`] or [`Chart::pie`].
 pub struct Chart<'b, T: 'static> {
     kind: Kind,
     rows: Rule<'b, T>,
     label: Box<dyn Fn(&Ctx<'b>, &T) -> Text + 'b>,
     value: Box<dyn Fn(&T) -> f32 + 'b>,
+    primary: Option<Text>,
+    extra: Vec<Series<'b, T>>,
+    stacked: bool,
+    scale: ChartScale,
+    window: Option<crate::rx::Input<'b, ChartWindow>>,
     /// A candle's open, high, low and close.
     ohlc: Option<Box<dyn Fn(&T) -> [f32; 4] + 'b>>,
     color: Option<Box<dyn Fn(&T) -> Color + 'b>>,
@@ -130,7 +143,7 @@ impl<'b, L: crate::rx::ItemText + Clone + PartialEq + 'static> Chart<'b, (L, f32
 
 impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
-        Chart { kind, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
+        Chart { kind, primary: None, extra: Vec::new(), scale: ChartScale::Linear, stacked: false, window: None, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
     }
     /// A bar per row.
     pub fn bar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Bar, rows, label, value) }
@@ -173,14 +186,35 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
     fn from(mut chart: Chart<'b, T>) -> View<'b> {
         let style = core::mem::take(&mut chart.style);
         super::restyle(crate::rx::view(move |cx| {
-            let Chart { kind, rows, label, value, ohlc, color, ticks, name, id, style: _ } = chart;
+            let Chart { kind, rows, label, value, ohlc, color, ticks, name, id, style: _, primary, extra, scale, stacked, window } = chart;
             let ohlc: Option<&'b dyn Fn(&T) -> [f32; 4]> = match ohlc { Some(f) => Some(&**cx.alloc(f)), None => None };
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let value: &'b dyn Fn(&T) -> f32 = cx.alloc(value);
             let color: Option<&'b dyn Fn(&T) -> Color> = match color { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let rows = cx.derive(move |cx| rows(cx));
-            let color_of = move |i: usize, t: &T| color.map_or_else(|| palette(i), |f| f(t));
-            let hovered = cx.input(None::<usize>);
+            let all = cx.derive(move |cx| rows(cx));
+            let rows = if let Some(w) = window {
+                cx.derive(move |cx| cx[all][cx[w].visible(cx[all].len())].to_vec())
+            } else { all };
+            let name = name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Chart));
+            let extra: &'b [Series<'b, T>] = cx.alloc(extra);
+            let named = (!extra.is_empty() || primary.is_some()) && matches!(kind, Kind::Bar | Kind::Line { .. });
+            let first: &'b Text = cx.alloc(primary.unwrap_or_else(|| name.clone()));
+            let color_of = move |i: usize, t: &T| {
+                if named { palette(0) } else { color.map_or_else(|| palette(i), |f| f(t)) }
+            };
+            let explorer = Explorer::new(cx, window, move |cx| cx[all].len());
+            let hovered = explorer.active;
+            let readings = move |t: &T| {
+                if !named { return number(value(t)); }
+                let mut words = alloc::vec![alloc::format!("{} {}", first.words(), number(value(t)))];
+                for measure in extra {
+                    words.push(alloc::format!("{} {}", measure.name.words(), number((measure.value)(t))));
+                }
+                crate::intl::list(&words, crate::intl::ListKind::And)
+            };
+            let describe = move |cx: &Ctx<'b>, i: usize| {
+                cx[rows].get(i).map(|t| Text::data(alloc::format!("{} {}", label(cx, t).words(), readings(t)))).unwrap_or_default()
+            };
             // Its entrance: bars and lines grow from the baseline, slices
             // sweep round, over the theme's motion (none under reduced motion).
             let motion = crate::theme::theme().motion.normal;
@@ -240,27 +274,24 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                     }
                 }
             };
-            let canvas = div().size_full().bounds(frame).allows_touch_pan()
-                .on(crate::rx::MouseMove, move |cx, event| {
-                    let local = event.local;
-                    let at = row_at(cx, local);
-                    if cx[hovered] != at { cx[hovered] = at; }
-                })
-                .on(crate::rx::Hover, move |cx, &on| if !on { cx[hovered] = None })
+            let geometry = cx.derive(move |cx| {
+                if matches!(kind, Kind::Radar | Kind::Pie { .. }) { return None; }
+                Some(Plot::new(&values(cx), &cx[rows], extra, stacked, scale, kind, ticks, ohlc))
+            });
+            let canvas = explorer.track(div().size_full().bounds(frame), row_at)
                 .paint(move |cx, c, b| {
                     let theme = crate::env::get(cx, crate::env::Theme);
                     let tone = |col: Color| -> Rgba { col.resolve(&theme) };
                     let colors = crate::theme::colors();
                     let (muted, grid) = (tone(colors.muted_foreground), tone(colors.chart_grid));
                     let list = &cx[rows];
-                    let vals: Vec<f32> = list.iter().map(|t| value(t)).collect();
-                    let hover = cx[hovered];
+                    let hover = cx[hovered].filter(|&i| i < list.len());
                     // How far in its entrance: values drawn this share of the
                     // way from zero (the axis stays where it ends).
                     let k = cx[appear];
-                    let grown: Vec<f32> = vals.iter().map(|v| v * k).collect();
                     match kind {
                         Kind::Pie { inner } => {
+                            let vals = values(cx);
                             let (x0, y0, r) = pie_geometry(b);
                             let start = -core::f32::consts::FRAC_PI_2;
                             for (i, &(s, e)) in slices(&vals).iter().map(|&(s, e)| (start + (s - start) * k, start + (e - start) * k)).collect::<Vec<_>>().iter().enumerate() {
@@ -277,6 +308,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                         }
                         Kind::Radar => {
                             let (x0, y0, r) = radar_geometry(b);
+                            let vals = values(cx);
                             let n = list.len();
                             let (_, hi, marks) = value_axis(&vals, ticks);
                             let at = |i: usize, v: f32| { let a = spoke(i, n); let d = if hi > 0.0 { v.max(0.0) / hi * r } else { 0.0 }; (x0 + d * libm::cosf(a), y0 + d * libm::sinf(a)) };
@@ -294,23 +326,34 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                             }
                             if n > 0 {
                                 let col = tone(color_of(0, &list[0]));
-                                for i in 0..n { let p = at(i, grown[i]); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
+                                for i in 0..n { let p = at(i, vals[i] * k); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
                                 c.close().fill(col.with_alpha(0.25));
-                                for i in 0..n { let p = at(i, grown[i]); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
+                                for i in 0..n { let p = at(i, vals[i] * k); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
                                 c.close().stroke(col, 2.0);
-                                for i in 0..n { let p = at(i, grown[i]); c.circle(p.0, p.1, if hover == Some(i) { 4.5 } else { 3.0 }).fill(col); }
+                                for i in 0..n { let p = at(i, vals[i] * k); c.circle(p.0, p.1, if hover == Some(i) { 4.5 } else { 3.0 }).fill(col); }
                             }
                         }
                         _ => {
                             let (px, py, pw, ph) = plot(b);
-                            // A candle chart's axis spans its lows and highs.
-                            let spread: Vec<f32> = match ohlc { Some(f) if kind == Kind::Candle => list.iter().flat_map(|t| { let [_, h, l, _] = f(t); [h, l] }).collect(), _ => vals.clone() };
-                            let (lo, hi, marks) = axis_over(&spread, ticks, kind != Kind::Candle);
-                            let y_of = |v: f32| py + ph - (v - lo) / (hi - lo) * ph;
-                            for t in &marks {
-                                let y = y_of(*t);
-                                c.move_to(px, y).line_to(px + pw, y).stroke(grid, 1.0);
-                                c.text(px - 6.0, y + 4.0, number(*t), LABEL_SIZE, muted, TextAlign::Right);
+                            let Some(data) = &cx[geometry] else { return; };
+                            let (lo, hi, marks) = &data.axis;
+                            let y = |t: f32| py + ph - (t - lo) / (hi - lo) * ph;
+                            let y_of = |v: f32| y(scale.project(v).clamp(*lo, *hi));
+                            if let Some(w) = window {
+                                let len = cx[all].len();
+                                let visible = cx[w].visible(len);
+                                if let Some(range) = cx[w].selected(len) {
+                                    let step = pw / visible.len() as f32;
+                                    c.rect(px + (range.start - visible.start) as f32 * step, py, range.len() as f32 * step, ph)
+                                        .fill(tone(colors.foreground).with_alpha(0.12));
+                                }
+                            }
+                            for &t in marks {
+                                let at = y(t);
+                                c.move_to(px, at).line_to(px + pw, at).stroke(grid, 1.0);
+                                let raw = scale.tick(t);
+                                let v = if scale == ChartScale::SymLog { libm::roundf(raw * 10.0) / 10.0 } else { raw };
+                                c.text(px - 6.0, at + 4.0, number(v), LABEL_SIZE, muted, TextAlign::Right);
                             }
                             let n = list.len();
                             let every = label_every(n, pw, 56.0);
@@ -319,26 +362,43 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                                 if i % every == 0 { c.text(px + x + w / 2.0, py + ph + 16.0, label(cx, t).words(), LABEL_SIZE, muted, TextAlign::Center); }
                             }
                             match kind {
-                                Kind::Bar => for (i, t) in list.iter().enumerate() {
-                                    let (x, w) = band(i, n, pw, 0.3);
-                                    let (top, base) = (y_of(grown[i].max(0.0)), y_of(grown[i].min(0.0)));
-                                    let col = tone(color_of(i, t));
-                                    c.rect(px + x, top, w, (base - top).max(0.0)).fill(if hover.is_some_and(|h| h != i) { col.with_alpha(0.6) } else { col });
-                                },
-                                Kind::Line { area, dots } => {
-                                    let col = tone(list.first().map_or_else(|| palette(0), |t| color_of(0, t)));
-                                    let rest = lo.max(0.0).min(hi);
-                                    let point = |i: usize| { let (x, w) = band(i, n, pw, 0.3); (px + x + w / 2.0, y_of(rest + (vals[i] - rest) * k)) };
-                                    if area && n > 0 {
-                                        c.move_to(point(0).0, y_of(lo.max(0.0).min(hi)));
-                                        for i in 0..n { let p = point(i); c.line_to(p.0, p.1); }
-                                        c.line_to(point(n - 1).0, y_of(lo.max(0.0).min(hi))).close().fill(col.with_alpha(0.25));
+                                Kind::Bar => for (series, layer) in data.layers.iter().enumerate() {
+                                    for (i, &(start, end)) in layer.iter().enumerate() {
+                                        let (x, width) = band(i, n, pw, 0.3);
+                                        let (x, w) = if stacked { (x, width) } else {
+                                            let share = width / data.layers.len() as f32;
+                                            (x + series as f32 * share, share)
+                                        };
+                                        let (a, b) = (y_of(start * k), y_of(end * k));
+                                        let col = tone(if named { series::tone(series) } else { color_of(i, &list[i]) });
+                                        c.rect(px + x, a.min(b), w, (a - b).abs()).fill(if hover.is_some_and(|h| h != i) { col.with_alpha(0.6) } else { col });
                                     }
-                                    for i in 0..n { let p = point(i); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
+                                },
+                                Kind::Line { area, dots } => for (series, layer) in data.layers.iter().enumerate() {
+                                    let col = tone(if named { series::tone(series) } else { list.first().map_or_else(|| palette(0), |t| color_of(0, t)) });
+                                    let point = |i: usize, base: bool| {
+                                        let (x, w) = band(i, n, pw, 0.3);
+                                        let (start, end) = layer[i];
+                                        let baseline = y_of(0.0);
+                                        let y = baseline + (y_of(if base { start } else { end }) - baseline) * k;
+                                        (px + x + w / 2.0, y)
+                                    };
+                                    if area && n > 0 {
+                                        let p = point(0, true);
+                                        c.move_to(p.0, p.1);
+                                        for i in 0..n { let p = point(i, false); c.line_to(p.0, p.1); }
+                                        for i in (0..n).rev() { let p = point(i, true); c.line_to(p.0, p.1); }
+                                        c.close().fill(col.with_alpha(0.25));
+                                    }
+                                    for i in 0..n { let p = point(i, false); if i == 0 { c.move_to(p.0, p.1); } else { c.line_to(p.0, p.1); } }
                                     c.stroke(col, 2.0);
-                                    if let Some(h) = hover.filter(|&h| h < n) { let p = point(h); c.move_to(p.0, py).line_to(p.0, py + ph).stroke(grid, 1.0); }
-                                    for i in 0..n { if dots || hover == Some(i) { let p = point(i); c.circle(p.0, p.1, if hover == Some(i) { 4.5 } else { 3.0 }).fill(col); } }
-                                }
+                                    if series == 0 && let Some(h) = hover.filter(|&h| h < n) { let p = point(h, false); c.move_to(p.0, py).line_to(p.0, py + ph).stroke(grid, 1.0); }
+                                    for i in 0..n {
+                                        if dots || hover == Some(i) || n == 1 || (named && n <= 24) {
+                                            series::marker(c, series, point(i, false), if hover == Some(i) { 4.5 } else { 3.0 }, col);
+                                        }
+                                    }
+                                },
                                 Kind::Candle => if let Some(f) = ohlc {
                                     let (up, down) = (tone(colors.chart_bullish), tone(colors.chart_bearish));
                                     for (i, t) in list.iter().enumerate() {
@@ -375,23 +435,32 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                     _ => { let (px, py, pw, _) = plot(b); let (x, w) = band(i, n, pw, 0.3); (px + x + w / 2.0, py) }
                 }
             };
+            let tip_bounds = cx.bounds_cell();
             let surface = super::kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip);
             let tip = crate::rx::show(move |cx| cx[hovered].and_then(|i| cx[rows].get(i).cloned().map(|t| (i, t)))).then(move |row| {
                 let item = row.item;
-                crate::rx::row().items_center().gap_2().look(&surface).px_2().py_1().text_xs().text_no_wrap().pointer_events_none()
+                crate::rx::row().items_center().gap_2().look(&surface).px_2().py_1().text_xs().max_w_full().bounds(tip_bounds).pointer_events_none()
                     .child(div().size_2().rounded_full().style_with(move |cx, s| { let (i, t) = &cx[item]; s.bg(color_of(*i, t)) }))
                     .child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item].1)))
-                    .child(div().font_semibold().child(crate::rx::text(move |cx| Text::data(number(value(&cx[item].1))))))
-                    .place(crate::rx::At::overlay_with(move |cx, at| { let (x, y) = tip_at(crate::rx::outer(cx)); at.left(crate::style::px(x + 8.0)).top(crate::style::px(y)) }))
+                    .child(div().font_semibold().child(crate::rx::text(move |cx| Text::data(readings(&cx[item].1)))))
+                    .place(crate::rx::At::overlay_with(move |cx, at| {
+                        let (x, y) = tip_at(crate::rx::outer(cx));
+                        let (bounds, tip) = (cx[frame], cx[tip_bounds]);
+                        at.left(crate::style::px((x + 8.0).min((bounds.width - tip.width).max(0.0))))
+                            .top(crate::style::px(y.min((bounds.height - tip.height).max(0.0))))
+                    }))
                     .into()
             });
-            let summary = move |cx: &Ctx<'b>| {
-                let parts: Vec<String> = cx[rows].iter().map(|t| alloc::format!("{} {}", label(cx, t).words(), number(value(t)))).collect();
+            let summary = cx.derive(move |cx| {
+                let parts: Vec<String> = (0..cx[rows].len()).map(|i| describe(cx, i).words()).collect();
                 Text::data(crate::intl::list(&parts, crate::intl::ListKind::And))
-            };
+            });
             let mut root = crate::rx::column().size_full().gap_2().role(Role::Image)
-                .aria_label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Chart)))
-                .aria_value_text(summary)
+                .aria_label(name)
+                // Browsers may ignore aria-valuetext on images. Keep the
+                // native value and expose the same summary as a description.
+                .aria_description_with(move |cx| cx[summary].clone())
+                .aria_value_text(move |cx| cx[summary].clone())
                 .child(div().w_full().min_h_0().child(canvas).child(tip).flex_1());
             if let Kind::Pie { .. } = kind {
                 // The legend: a swatch and a label per slice.
@@ -403,8 +472,24 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                 });
                 root = root.child(crate::rx::row().flex_wrap().justify_center().gap_3().child(legend));
             }
+            if named {
+                let mut legend = crate::rx::row().flex_wrap().justify_center().gap_3().text_xs();
+                for (i, title) in core::iter::once(first).chain(extra.iter().map(|s| &s.name)).enumerate() {
+                    let swatch = div().size_2().paint(move |cx, c, bounds| {
+                        let theme = crate::env::get(cx, crate::env::Theme);
+                        let color = series::tone(i).resolve(&theme);
+                        let center = (bounds.width / 2.0, bounds.height / 2.0);
+                        if kind == Kind::Bar { c.rect(0.0, 0.0, bounds.width, bounds.height).fill(color); }
+                        else { series::marker(c, i, center, 4.0, color); }
+                    });
+                    legend = legend.child(crate::rx::row().items_center().gap_1p5()
+                        .child(swatch)
+                        .child(crate::rx::label(title.clone())));
+                }
+                root = root.child(legend);
+            }
             root.id = id;
-            root
+            explorer.wrap(root, describe)
         }), style)
     }
 }
@@ -558,7 +643,8 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                 (nodes, joined)
             });
             let frame = cx.bounds_cell();
-            let hovered = cx.input(None::<usize>);
+            let explorer = Explorer::new(cx, None, move |cx| cx[graph].0.len());
+            let hovered = explorer.active;
             // The labels need room at the sides.
             let inset = 72.0;
             let layout = move |cx: &Ctx<'b>| {
@@ -566,14 +652,11 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                 let (nodes, joined) = &cx[graph];
                 sankey_layout(nodes.len(), joined, (b.width - 2.0 * inset).max(0.0), (b.height - 8.0).max(0.0))
             };
-            let canvas = div().size_full().bounds(frame).allows_touch_pan()
-                .on(crate::rx::MouseMove, move |cx, event| {
-                    let (x, y) = (event.local.0 - inset, event.local.1 - 4.0);
-                    let (nodes, _) = layout(crate::rx::outer(cx));
-                    let at = nodes.iter().position(|n| x >= n.x - 2.0 && x <= n.x + NODE_WIDTH + 2.0 && y >= n.y && y <= n.y + n.height);
-                    if cx[hovered] != at { cx[hovered] = at; }
+            let canvas = explorer.track(div().size_full().bounds(frame), move |cx, (x, y)| {
+                    let (x, y) = (x - inset, y - 4.0);
+                    let (nodes, _) = layout(cx);
+                    nodes.iter().position(|n| x >= n.x - 2.0 && x <= n.x + NODE_WIDTH + 2.0 && y >= n.y && y <= n.y + n.height)
                 })
-                .on(crate::rx::Hover, move |cx, &on| if !on { cx[hovered] = None })
                 .paint(move |cx, c, b| {
                     let theme = crate::env::get(cx, crate::env::Theme);
                     let tone = |col: Color| -> Rgba { col.resolve(&theme) };
@@ -600,31 +683,41 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                     }
                     let _ = b;
                 });
+            let tip_bounds = cx.bounds_cell();
             let surface = super::kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Tooltip);
             let tip = crate::rx::show(move |cx| cx[hovered].and_then(|i| cx[graph].0.get(i).cloned().map(|n| (i, n)))).then(move |row| {
                 let item = row.item;
-                crate::rx::row().items_center().gap_2().look(&surface).px_2().py_1().text_xs().text_no_wrap().pointer_events_none()
+                crate::rx::row().items_center().gap_2().look(&surface).px_2().py_1().text_xs().max_w_full().bounds(tip_bounds).pointer_events_none()
                     .child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item].1)))
                     .child(div().font_semibold().child(crate::rx::text(move |cx| { let i = cx[item].0; Text::data(number(layout(crate::rx::outer(cx)).0.get(i).map_or(0.0, |n| n.value))) })))
                     .place(crate::rx::At::overlay_with(move |cx, at| {
                         let i = cx[item].0;
                         let (nodes, _) = layout(crate::rx::outer(cx));
                         let n = nodes.get(i).copied().unwrap_or(SankeyNode { column: 0, x: 0.0, y: 0.0, height: 0.0, value: 0.0 });
-                        at.left(crate::style::px(n.x + inset + NODE_WIDTH + 6.0)).top(crate::style::px(n.y))
+                        let (bounds, tip) = (cx[frame], cx[tip_bounds]);
+                        at.left(crate::style::px((n.x + inset + NODE_WIDTH + 6.0).min((bounds.width - tip.width).max(0.0))))
+                            .top(crate::style::px(n.y.min((bounds.height - tip.height).max(0.0))))
                     }))
                     .into()
             });
-            let summary = move |cx: &Ctx<'b>| {
+            let summary = cx.derive(move |cx| {
                 let (nodes, joined) = &cx[graph];
                 let parts: Vec<String> = joined.iter().map(|&(a, b, v)| alloc::format!("{} → {} {}", label(cx, &nodes[a]).words(), label(cx, &nodes[b]).words(), number(v))).collect();
                 Text::data(crate::intl::list(&parts, crate::intl::ListKind::And))
-            };
+            });
             let mut root = div().size_full().role(Role::Image)
                 .aria_label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Chart)))
-                .aria_value_text(summary)
+                // Browsers may ignore aria-valuetext on images. Keep the
+                // native value and expose the same summary as a description.
+                .aria_description_with(move |cx| cx[summary].clone())
+                .aria_value_text(move |cx| cx[summary].clone())
                 .child(canvas).child(tip);
             root.id = id;
-            root
+            explorer.wrap(root, move |cx, i| {
+                let Some(node) = cx[graph].0.get(i) else { return Text::default() };
+                let value = layout(cx).0.get(i).map_or(0.0, |n| n.value);
+                Text::data(alloc::format!("{} {}", label(cx, node).words(), number(value)))
+            })
         }), style)
     }
 }

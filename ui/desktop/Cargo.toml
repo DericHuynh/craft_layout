@@ -12,6 +12,8 @@ craft_ui = { path = "..", default-features = false, features = ["std", "font-int
 craft_ui_gpu = { path = "../gpu" }
 winit = "0.30.12"
 pollster = "0.4"
+rfd = "0.17.2"
+mime_guess = "2.0"
 # Screen readers and OS automation (UI Automation, AT-SPI, NSAccessibility)
 # read each window's accessibility tree through AccessKit.
 accesskit_winit = "0.34"

@@ -72,3 +72,25 @@ fn externally_filtered_autocomplete_waits_for_the_new_options_before_announcing(
     app.advance(260.0);
     assert_eq!(active_option(&app).as_deref(), Some("Bar"));
 }
+
+#[test]
+fn virtual_grid_reserves_space_for_first_page_status_and_empty_row() {
+    use craft_ui::rx::components::GridList;
+    use craft_ui::strings::KitMessage;
+
+    let app = Harness::rx(320., 180., |_| {
+        GridList::<usize>::new()
+            .label(Text::data("Results"))
+            .items(Vec::new())
+            .loading(|_| true)
+            .empty(Text::data("No matches"))
+            .virtualized(42.)
+            .h(px(160.))
+            .into()
+    });
+    let loading = app.bounds(Role::Row.named(KitMessage::LoadingMore));
+    let empty = app.bounds(Role::Row.labeled("No matches"));
+    assert!(loading.height > 0.0 && empty.height > 0.0);
+    assert!(loading.y + loading.height <= empty.y + 0.5, "{loading:?} {empty:?}");
+    assert!(empty.y + empty.height <= 160.5, "{empty:?}");
+}

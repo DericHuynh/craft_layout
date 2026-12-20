@@ -100,15 +100,15 @@ impl Graph<'_> {
             }
             visible
         });
-        // (element, nearest exposed ancestor, names suppressed, inside an exposed subtree)
+        // (element, nearest exposed ancestor, names suppressed, inside an exposed subtree, excluded from Tab by an ancestor)
         let mut stack = Vec::new();
         if let Some(modal) = top {
             stack.extend(self.children(self.overlay).into_iter().rev().filter(|&el| {
                 !self.scope_contains(modal, el) && self.data(el).and_then(|d| d.extra())
                     .and_then(|x| x.semantics.as_deref()).is_some_and(|s| s.declared.top_layer)
-            }).map(|el| (el, None, false, true)));
+            }).map(|el| (el, None, false, true, false)));
         }
-        stack.push((top.unwrap_or(self.body), None::<u64>, false, isolation.is_none()));
+        stack.push((top.unwrap_or(self.body), None::<u64>, false, isolation.is_none(), false));
         // Wrappers lending their popup and expanded state to the first
         // control inside them.
         let mut lenders: Vec<(El, Option<crate::a11y::Popup>, Option<bool>)> = Vec::new();
@@ -118,8 +118,9 @@ impl Graph<'_> {
         let mut details = Vec::new();
         let mut single_stop_toolbars = Vec::new();
         let mut named_by_controller = hashbrown::HashSet::new();
-        while let Some((el, parent, named_above, kept)) = stack.pop() {
+        while let Some((el, parent, named_above, kept, arrows_only)) = stack.pop() {
             let Some(data) = self.data(el) else { continue };
+            let child_arrows_only = arrows_only || data.state & ARROWS_ONLY != 0;
             if !Self::exposed(data) || drag_visible.as_ref().is_some_and(|visible| !visible.contains(&el)) {
                 continue;
             }
@@ -147,7 +148,7 @@ impl Graph<'_> {
                 Some(Role::Button)
             } else if data.scroll().is_some() {
                 Some(Role::ScrollRegion)
-            } else if data.kind == NodeKind::Text && !named_above && !data.text().is_empty() {
+            } else if data.kind == NodeKind::Text && !named_above && !data.public_text().is_empty() {
                 Some(Role::Text)
             } else if data.focusable {
                 Some(Role::Group)
@@ -167,7 +168,7 @@ impl Graph<'_> {
             {
                 let (name, label_message) = match semantics.and_then(|s| s.label.as_ref()) {
                     Some(label) => (label.as_str().to_string(), semantics.and_then(|s| s.label_message)),
-                    None if data.kind == NodeKind::Text => (data.text().to_string(), semantics.and_then(|s| s.label_message)),
+                    None if data.kind == NodeKind::Text => (data.public_text().to_string(), semantics.and_then(|s| s.label_message)),
                     None if role.named_by_content() || role == Role::ListItem || role == Role::Text => (self.text_content(el), self.content_message(el)),
                     None => (String::new(), None),
                 };
@@ -180,6 +181,7 @@ impl Graph<'_> {
                 let Some(data) = self.data(el) else { continue };
                 let semantics = data.extra().and_then(|extra| extra.semantics.as_deref());
                 let declared = semantics.map(|s| s.declared).unwrap_or_default();
+                if declared.password.is_some() { names_children = true; }
                 if declared.toolbar_tab_stop { single_stop_toolbars.push(el); }
                 if declared.named_by_controller || declared.named_by_anchor { named_by_controller.insert(el); }
                 // Named by another element's words, then its own.
@@ -198,7 +200,7 @@ impl Graph<'_> {
                     description: semantics.and_then(|s| s.description.as_ref()).map_or("", ElementText::as_str).to_string(),
                     bounds: self.bounds_memo(el, &mut memo).unwrap_or_default(),
                     focusable: Self::takes_focus(data),
-                    skip_tab: data.skip_tab,
+                    skip_tab: data.skip_tab || arrows_only,
                     focused: self.focus.focused == Some(el),
                     checked: semantics.and_then(|s| s.checked),
                     mixed: semantics.is_some_and(|s| s.mixed),
@@ -233,6 +235,7 @@ impl Graph<'_> {
                     details: None,
                     autocomplete: declared.autocomplete,
                     editable_text: declared.editable_text,
+                    password: declared.password,
                     rtl: data.rtl(),
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),
                     element: el,
@@ -255,8 +258,10 @@ impl Graph<'_> {
             self.reading_children_into(el, &anchored, &mut kids);
             // Text in an anchored overlay belongs to that overlay. An
             // item's name must not suppress the headings of its submenu.
+            // Composite controls own a single Tab stop. Keep descendants
+            // focusable for arrow keys, matching Graph::tab_order_from.
             stack.extend(kids.iter().map(|&child| {
-                (child, next_parent, names_children && self.parent(child) != Some(self.overlay), kept)
+                (child, next_parent, names_children && self.parent(child) != Some(self.overlay), kept, child_arrows_only)
             }));
             stack[from..].reverse();
         }
@@ -502,8 +507,8 @@ impl Graph<'_> {
         while let Some(current) = at {
             if let Some(extra) = self.data(current).and_then(|data| data.extra()).filter(|extra| extra.live) {
                 if extra.semantics.as_deref().and_then(|semantics| semantics.role) == Some(crate::a11y::Role::Log) {
-                    if let Some(data) = self.data(el) && !data.text().is_empty() {
-                        let entry = String::from(data.text());
+                    if let Some(data) = self.data(el) && !data.public_text().is_empty() {
+                        let entry = String::from(data.public_text());
                         self.a11y.announcements.push(entry);
                     }
                     return;
@@ -511,7 +516,7 @@ impl Graph<'_> {
                 let mut words = Vec::new();
                 let mut stack = alloc::vec![current];
                 while let Some(node) = stack.pop() {
-                    if let Some(data) = self.data(node) && !data.text().is_empty() { words.push(String::from(data.text())); }
+                    if let Some(data) = self.data(node) && !data.public_text().is_empty() { words.push(String::from(data.public_text())); }
                     let mut kids = self.children(node);
                     kids.reverse();
                     stack.extend(kids);
@@ -533,11 +538,11 @@ impl Graph<'_> {
     /// The texts on screen written in place (`Text::untranslated`), not messages.
     pub(crate) fn untranslated_texts(&self) -> Vec<String> {
         use crate::rx::words::TextOrigin;
-        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && data.text_origin == Some(TextOrigin::Untranslated)).map(|data| String::from(data.text()))).collect()
+        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && data.text_origin == Some(TextOrigin::Untranslated)).map(|data| String::from(data.public_text()))).collect()
     }
 
     pub(crate) fn texts(&self) -> Vec<String> {
-        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && !data.text().is_empty()).map(|data| String::from(data.text()))).collect()
+        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && !data.public_text().is_empty()).map(|data| String::from(data.public_text()))).collect()
     }
 
     /// Every visible text element with where its glyphs are drawn: each
@@ -553,7 +558,7 @@ impl Graph<'_> {
         let mut out = Vec::new();
         for el in self.all() {
             let Some(data) = self.data(el) else { continue };
-            if data.kind != NodeKind::Text || data.text().trim().is_empty() || data.block().is_none() || self.bounds(el).is_none() {
+            if data.kind != NodeKind::Text || data.public_text().trim().is_empty() || data.block().is_none() || self.bounds(el).is_none() {
                 continue;
             }
             // Ancestors from the root down.
@@ -590,16 +595,35 @@ impl Graph<'_> {
             let color = resolved.color.with_alpha(opacity).over(under);
             // WCAG's large text: 18pt, or 14pt bold (24 and 18.67 px).
             let large = resolved.size >= 24.0 || (resolved.size >= 18.66 && resolved.weight >= 700);
-            out.push(TextContrast { text: String::from(data.text()), color, background: under, ratio: color.contrast_ratio(under), large });
+            out.push(TextContrast { text: String::from(data.public_text()), color, background: under, ratio: color.contrast_ratio(under), large });
         }
         out
     }
 
     pub(crate) fn text_inks(&self) -> Vec<(String, Bounds)> {
         let mut out = Vec::new();
+        self.visit_text_inks(|el, ink| out.push((String::from(self.data(el).unwrap().public_text()), ink)));
+        out
+    }
+
+    pub(crate) fn message_inks<M: crate::name::Message>(&self) -> Vec<(M, Bounds)> {
+        let mut out = Vec::new();
+        self.visit_text_inks(|el, ink| {
+            let semantics = self.data(el).and_then(|d| d.extra()).and_then(|e| e.semantics.as_deref());
+            // An explicit accessible name can differ from the visible text.
+            if let Some(id) = semantics.filter(|s| s.label.is_none()).and_then(|s| s.label_message)
+                && let Ok(message) = crate::name::message_as::<M>(id)
+            {
+                out.push((message, ink));
+            }
+        });
+        out
+    }
+
+    fn visit_text_inks(&self, mut visit: impl FnMut(El, Bounds)) {
         for el in self.all() {
             let Some(data) = self.data(el) else { continue };
-            if data.kind != NodeKind::Text || data.text().trim().is_empty() {
+            if data.kind != NodeKind::Text || data.public_text().trim().is_empty() {
                 continue;
             }
             let (Some(block), Some(bounds)) = (data.block(), self.bounds(el)) else { continue };
@@ -663,11 +687,8 @@ impl Graph<'_> {
                 }
                 at = self.parent(p);
             }
-            if let Some(ink) = ink {
-                out.push((String::from(data.text()), ink));
-            }
+            if let Some(ink) = ink { visit(el, ink); }
         }
-        out
     }
 
     /// A developer's view of `el` and its ancestors (deepest first): id,
@@ -718,7 +739,7 @@ impl Graph<'_> {
                 out.push_str(&alloc::format!("   role {}\n", role.aria()));
             }
             if data.kind == NodeKind::Text {
-                out.push_str(&alloc::format!("   text {:?}\n", data.text().to_string()));
+                out.push_str(&alloc::format!("   text {:?}\n", data.public_text().to_string()));
             }
         }
     }

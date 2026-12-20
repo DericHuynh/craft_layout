@@ -17,7 +17,7 @@ pub(super) const BUTTON: Spec = Spec {
 };
 
 fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let label = cx.input(craft_ui::strings::text(&M::SaveChanges));
+    let (label, label_text) = cx.translated_draft(M::SaveChanges);
     let variant = cx.input(0u8);
     let size = cx.input(1u8);
     let icon = cx.input(true);
@@ -32,10 +32,10 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let presses = cx.input(0u64);
     let shift = cx.input(false);
     let long_presses = cx.input(0u64);
-    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel], cx[auto]);
+    let args = move |cx: &rx::Ctx<'b>| (cx[variant], cx[size], cx[icon], cx[loading], cx[long], cx[keeps], cx[cancel], cx[auto]);
     let canvas = rx::column().gap_3().items_center().id(Ids::Group)
-        .child(dynamic(args, move |_, (label, variant, size, icon, loading, long, keeps, cancel, auto)| {
-            let mut b = Button::new(Text::data(label)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
+        .child(dynamic(args, move |_, (variant, size, icon, loading, long, keeps, cancel, auto)| {
+            let mut b = Button::blank().label_with(move |cx| cx[label_text].clone()).with_size([Size::Small, Size::Medium, Size::Large][size as usize])
                 .disabled(move |cx| cx[disabled]).current(move |cx| cx[current])
                 .on_click_event(move |cx, e| { cx[presses] += 1; cx[shift] = e.modifiers.shift; if cx[once] { cx[disabled] = true; } });
             b = match variant { 0 => b.primary(), 2 => b.ghost(), 3 => b.danger(), _ => b };
@@ -51,8 +51,8 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::LongPressedTimes(cx[long_presses]))))
         .into();
     let code = cx.derive(move |cx| {
-        let (label, variant, size, icon, loading, long, keeps, cancel, auto) = args(cx);
-        let mut s = format!("Button::new({})", quoted(&label));
+        let (variant, size, icon, loading, long, keeps, cancel, auto) = args(cx);
+        let mut s = format!("Button::new({})", quoted(&cx[label]));
         s += [".primary()", "", ".ghost()", ".danger()"][variant as usize];
         if size != 1 { s += [".with_size(Size::Small)", "", ".with_size(Size::Large)"][size as usize]; }
         if icon { s += "\n    .icon(IconName::Check)"; }
@@ -97,7 +97,7 @@ fn shortcuts<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let ran = cx.input(0u64);
     let canvas = rx::column().gap_3().items_start()
         .child(dynamic(move |cx| (cx[keys].clone(), cx[repeats], cx[composing]), move |_, (keys, repeats, composing)| {
-            let mut area = rx::div().id(Ids::Subject).role(craft_ui::a11y::Role::Region).aria_label(M::KeyArea).focusable()
+            let mut area = rx::div().max_w_full().id(Ids::Subject).role(craft_ui::a11y::Role::Region).aria_label(M::KeyArea).focusable()
                 .p_4().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::FocusAndPress))
                 .on(Run::It, move |cx, _| cx[ran] += 1);
             if let Ok(shortcut) = craft_ui::keymap::Shortcut::parse(&keys) {
@@ -639,7 +639,7 @@ pub(super) const CLIPBOARD: Spec = Spec {
 
 fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (copy, cut, paste) = (cx.input(true), cx.input(true), cx.input(true));
-    let value = cx.input(String::from("Sample item"));
+    let (value, value_text) = cx.translated_draft(M::SampleItem);
     let cuts = cx.input(0usize);
     let canvas = rx::column().items_start().gap_3()
         .child(Button::new(M::ClipboardOther).outline())
@@ -652,7 +652,7 @@ fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .when(craft_ui::a11y::State::FocusVisible, |style| style.outline(2.0, craft_ui::theme::colors().ring))
                 .clipboard(clipboard).child(rx::label(M::ClipboardItem)).into()
         }))
-        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| rx::Text::data(cx[value].clone()))))
+        .child(rx::div().id(Ids::Value).child(rx::text(move |cx| cx[value_text].clone())))
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| M::ClipboardCuts(cx[cuts]))))
         .into();
     let code = cx.derive(move |cx| {
@@ -661,7 +661,7 @@ fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let paste = if cx[paste] { "\n    .on_paste(|cx, text| cx[value] = text.into())" } else { "" };
         format!("button().clipboard(Clipboard::new(){copy}{cut}{paste})")
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), bool_arg(cut, Arg::Cut), bool_arg(paste, Arg::PasteText)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), (Arg::Cut, Switch::new(cut).accessibility_label(M::ArgCutText).id(Arg::Cut).into()), bool_arg(paste, Arg::PasteText)] }
 }
 
 pub(super) const DROP_ZONE: Spec = Spec {

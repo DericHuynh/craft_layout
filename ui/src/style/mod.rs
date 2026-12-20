@@ -1192,6 +1192,7 @@ pub struct ScopeRules {
 
 /// The layout rules of the nearest enclosing layout scope, else the window's.
 pub fn layout_defaults() -> LayoutDefaults {
+    crate::strings::note_locale_read();
     scoped_layout().map(|scope| scope.rules).unwrap_or_else(|| crate::graph::with(|graph| graph.layout_defaults).unwrap_or_default())
 }
 
@@ -1206,9 +1207,47 @@ pub(crate) fn set_layout_defaults(defaults: LayoutDefaults) {
 /// What a layout scope (`env::provide(env::Layout, ..)`) provides in the view scope.
 pub(crate) struct ScopedLayout(pub(crate) ScopeRules);
 
+// A template, a theme reader or a conditional style can replay a scope
+// captured before a language switch. Keep its direction by identity for
+// as long as the provider (including its captured contexts) lives.
+crate::local::window_local! {
+    static SCOPE_DIRECTIONS: core::cell::RefCell<hashbrown::HashMap<u32, Dir>> =
+        core::cell::RefCell::new(hashbrown::HashMap::new());
+}
+
+impl Drop for ScopedLayout {
+    fn drop(&mut self) {
+        let _ = SCOPE_DIRECTIONS.try_with(|dirs| dirs.borrow_mut().remove(&self.0.id));
+    }
+}
+
+impl ScopeRules {
+    pub(crate) fn current(mut self) -> Self {
+        if let Some(dir) = SCOPE_DIRECTIONS.with(|dirs| dirs.borrow().get(&self.id).copied()) {
+            self.rules = LayoutEdit::new().dir(dir).apply(self.rules);
+        }
+        self
+    }
+}
+
+/// Change one provider's direction in place. Element and child edits
+/// still take precedence over the scope, including explicit LTR islands.
+pub(crate) fn set_scope_direction(id: u32, dir: Dir) {
+    // A provider normally starts with the right direction already. Its
+    // first effect needn't invalidate the window while mounting.
+    if scoped_layout().is_some_and(|scope| scope.id == id && scope.rules == LayoutEdit::new().dir(dir).apply(scope.rules)) {
+        return;
+    }
+    if SCOPE_DIRECTIONS.with(|dirs| dirs.borrow_mut().insert(id, dir)) == Some(dir) {
+        return;
+    }
+    crate::graph::with(|graph| graph.refresh_scope_direction(id));
+    crate::rx::env::changed(crate::rx::env::Env::Settings);
+}
+
 /// The nearest enclosing layout scope's rules, if any.
 pub(crate) fn scoped_layout() -> Option<ScopeRules> {
-    crate::rx::with_context::<ScopedLayout, _>(|scoped| scoped.0)
+    crate::rx::with_context::<ScopedLayout, _>(|scoped| scoped.0.current())
 }
 
 /// A fresh scope identity.

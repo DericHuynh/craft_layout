@@ -85,11 +85,12 @@ pub(super) fn with_captured<R>(contexts: &Contexts, f: impl FnOnce() -> R) -> R 
 }
 
 /// `f`, run under the context it was made in.
-pub(super) fn rule<'f, C: ?Sized, T>(f: impl Fn(&C) -> T + 'f) -> impl Fn(&C) -> T + 'f {
+pub(super) fn rule<'f, 'b: 'f, T>(f: impl Fn(&Ctx<'b>) -> T + 'f) -> impl Fn(&Ctx<'b>) -> T + 'f {
+    let localized = crate::strings::has_locale_scope();
     let contexts = captured();
     move |cx| {
         let _rule = RuleRunning::enter();
-        with_captured(&contexts, || f(cx))
+        with_captured(&contexts, || if localized { crate::strings::track_locale_reads(cx, || f(cx)) } else { f(cx) })
     }
 }
 

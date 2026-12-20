@@ -23,6 +23,14 @@ pub trait Platform: 'static {
     /// scheme was checked when it was made (see [`Url`]).
     fn open_url(&self, url: &Url<'_>);
 
+    /// Open a file chooser. Only trusted host selections grant read access.
+    fn pick_files(&self, _options: crate::rx::components::FileOptions) -> crate::rx::components::FileDialog {
+        #[cfg(target_arch = "wasm32")]
+        { crate::web::host::pick_files(_options) }
+        #[cfg(not(target_arch = "wasm32"))]
+        { alloc::boxed::Box::pin(async { Err(crate::rx::components::FileError::Unavailable) }) }
+    }
+
     /// Whether the primary modifier of shortcuts (`mod-s`) is Command, as on
     /// macOS, rather than Control. Key caps show it as ⌘ or ⌃. By default
     /// it follows the OS the app was built for; on the web, where only the

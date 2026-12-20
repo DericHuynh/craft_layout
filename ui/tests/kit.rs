@@ -2334,6 +2334,15 @@ fn otp(build: impl for<'b> FnOnce(OtpInput<'b>) -> OtpInput<'b> + 'static) -> (R
 mod otp_input {
     use super::*;
 
+    #[test]
+    fn arabic_digits_fill_the_code() {
+        let (done, mut app) = otp(|o| o);
+        app.click(Ids::Field);
+        app.type_text("١٢۳۴");
+        assert_eq!(shown(&app), "1234");
+        assert_eq!(done.get(), 1);
+    }
+
     // gpui-base: otp_input.rs
     #[test]
     fn keyboard_editing_backspaces_and_stops_at_length() {
@@ -3454,6 +3463,27 @@ mod time_field {
         assert_eq!(focused(&app).as_deref(), Some("Hour"));
         app.click(Role::SpinButton.named(craft_ui::strings::KitMessage::Minute));
         assert_eq!(focused(&app).as_deref(), Some("Minute"));
+    }
+
+    #[test]
+    fn arabic_digits_fill_time_and_date_segments() {
+        use craft_ui::strings::KitMessage;
+        let mut app = field(HourCycle::H24, TimePrecision::Minute);
+        app.click(Role::SpinButton.named(KitMessage::Hour));
+        app.type_text("١٤٣٠");
+        assert_eq!(shown(&app), "Some((14, 30, 0))");
+
+        let mut app = Harness::rx(400.0, 200.0, |cx| {
+            let value = cx.input(None::<craft_ui::intl::Date>);
+            column().child(DateField::new(value).label(Text::untranslated("Date")))
+                .child(text(move |cx| Text::data(format!("{:?}", cx[value].map(|d| (d.year(), d.month(), d.day()))))).id(Ids::Value))
+                .into()
+        });
+        for (part, digits) in [(KitMessage::DateMonth, "٠٣"), (KitMessage::DateDay, "١٧"), (KitMessage::DateYear, "۲۰۲۶")] {
+            app.click(Role::SpinButton.named(part));
+            app.type_text(digits);
+        }
+        assert_eq!(shown(&app), "Some((2026, 3, 17))");
     }
 
     #[test]

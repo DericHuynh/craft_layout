@@ -733,9 +733,10 @@ impl Graph<'_> {
         let mut memo = ContextMemo::default();
         let mut keep = Vec::new();
         let travel = self.scroll_travel;
-        // Only those the travel since reached: the others cannot have come
-        // near.
-        while let Some(el) = self.stale.due(travel) {
+        // A viewport change invalidates the previous thresholds. Reinsert
+        // surviving entries relative to actual travel since that resize.
+        let due = if core::mem::take(&mut self.stale.recheck_all) { i64::MAX } else { travel };
+        while let Some(el) = self.stale.due(due) {
             let Some(data) = self.data(el) else { continue };
             if !data.stale { continue; }
             let (_, place, layer) = self.context_memo(el, &mut memo);

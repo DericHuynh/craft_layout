@@ -303,7 +303,6 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
     let field = SegmentedField::new(cx, count, disabled, read_only, required);
     let held = cx.input(None::<(u32, u8)>);
     let colors = crate::theme::colors();
-    let rtl = super::rtl_here();
     let mut group = field.group()
         .state(State::Invalid, invalid)
         .aria_described_by_ref(error_ref)
@@ -325,7 +324,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
             update(cx, next);
         };
         let typed = move |cx: &mut Ctx<'b>, ch: char| {
-            let Some(digit) = ch.to_digit(10).filter(|_| field.can_edit(cx)) else { return false; };
+            let Some(digit) = super::forms::digit(ch).and_then(|c| c.to_digit(10)).filter(|_| field.can_edit(cx)) else { return false; };
             let max = part.max(cx[parts]);
             let next = cx[held].map(|(value, length)| (value * 10 + digit, length + 1));
             let (value, length) = next.filter(|(v, _)| *v <= max).unwrap_or((digit, 1));
@@ -367,7 +366,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
                         set(cx, Some(next));
                         cx[held] = None;
                     }
-                    Key::Left | Key::Right => field.move_horizontal(cx, i, event.key, rtl),
+                    Key::Left | Key::Right => field.move_horizontal(cx, i, event.key, super::rtl_here()),
                     Key::Backspace if field.can_edit(cx) => backspace(cx),
                     Key::Delete if field.can_edit(cx) => { set(cx, None); cx[held] = None; }
                     Key::Enter => {}

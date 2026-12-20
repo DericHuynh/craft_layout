@@ -250,8 +250,8 @@ pub(crate) struct WindowState {
     /// travel since reached, not every one waiting.
     pub(crate) stale: frame::Stale,
     pub(crate) stale_epoch: u64,
-    /// Device pixels scrolled in all, by any container (and a jump when the
-    /// viewport changes): what bounds how far a waiting element moved.
+    /// Device pixels scrolled by all containers since the viewport last
+    /// changed. Bounds how far a waiting element could have moved.
     pub(crate) scroll_travel: i64,
     /// Counts scroll offset and viewport changes: what moves waiting
     /// elements toward the screen without moving them in layout (a layout
@@ -384,6 +384,47 @@ mod tests {
     use crate::style::{px, rgb};
     use crate::name::Id;
     use super::with;
+
+    #[test]
+    fn scope_direction_survives_cached_styles_and_kept_rows() {
+        use crate::style::{Dir, LayoutDefaults, ScopedLayout, new_scope, set_scope_direction};
+        let scope = new_scope(LayoutDefaults::CRAFT);
+        let direction = HostCell::new(Dir::Ltr);
+        let source = direction.clone();
+        let mut h = Harness::rx(300.0, 200.0, move |_| {
+            column().id(Ids::List).child(crate::rx::provide_with(ScopedLayout(scope), move |cx| {
+                cx.effect(move |cx| source.get(cx), move |_, dir| set_scope_direction(scope.id, dir));
+                column().id(Ids::Title)
+                    .child(column().id(Ids::Row(0)))
+                    .child(column().id(Ids::Row(1)).dir(Dir::Ltr)).into()
+            })).into()
+        });
+        h.frame();
+        let (title, row, cached) = with(|g| {
+            let title = g.find_id(Id::new(Ids::Title)).unwrap();
+            let row = g.find_id(Id::new(Ids::Row(0))).unwrap();
+            g.set_kept(row, true);
+            (title, row, g.data(title).unwrap().style.clone())
+        }).unwrap();
+        direction.set(Dir::Rtl);
+        h.frame();
+        with(|g| {
+            assert!(g.data(title).unwrap().rtl());
+            g.set_style_shared(title, cached);
+            g.set_kept(row, false);
+        }).unwrap();
+        h.frame();
+        with(|g| {
+            assert!(g.data(title).unwrap().rtl());
+            assert!(g.data(row).unwrap().rtl());
+            for id in [Ids::List, Ids::Row(1)] {
+                assert!(!g.data(g.find_id(Id::new(id)).unwrap()).unwrap().rtl());
+            }
+        }).unwrap();
+        direction.set(Dir::Ltr);
+        h.frame();
+        with(|g| assert!(!g.data(row).unwrap().rtl())).unwrap();
+    }
 
     /// A title over 40 rows in a scrolling list.
     #[crate::view]

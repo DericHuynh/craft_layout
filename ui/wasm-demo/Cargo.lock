@@ -122,6 +122,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-segmentation",
  "wasm-bindgen",
+ "writeable",
 ]
 
 [[package]]

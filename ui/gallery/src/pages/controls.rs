@@ -355,7 +355,7 @@ fn editing<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let edits = cx.input(3u32);
     // The field's text and caret live here: the status bar reads the
     // caret, as an editor's does.
-    let draft = cx.input(craft_ui::strings::text(&M::Draft));
+    let draft = cx.translated_input(M::Draft);
     let caret = cx.input(0usize);
     // The styles on, each its own message (a sentence is never built
     // from translated words).
@@ -698,7 +698,7 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
     let priority = cx.input(Some(Priority::Normal));
     // Several priorities: a select bound to a list.
     let notify_on = cx.input(alloc::vec![Priority::High, Priority::Urgent]);
-    let name = cx.input(craft_ui::strings::text(&M::SampleName));
+    let name = cx.translated_input(M::SampleName);
     let pinned = cx.input(true);
     let commands = cx.input(false);
     let only_open = cx.input(true);

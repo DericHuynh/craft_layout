@@ -929,7 +929,7 @@ pub(super) const LANDMARKS: Spec = Spec {
 
 fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Role;
-    let name = cx.input(craft_ui::strings::text(&M::Site));
+    let (name, name_text) = cx.translated_draft(M::Site);
     let main = cx.input(true);
     let aside = cx.input(false);
     let search = cx.input(false);
@@ -961,7 +961,7 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 if let Some(scope) = cx[scope] { craft_ui::focus::main_landmark_within(scope); }
             })))
         .child(dynamic(move |cx| (cx[main], cx[aside], cx[search], cx[second], cx[only]), move |_, (main, aside, search, second, only)| {
-            let nav = landmark(rx::div(), Role::Navigation).aria_label_with(move |cx| Text::data(cx[name].clone())).child(links());
+            let nav = landmark(rx::div(), Role::Navigation).aria_label_with(move |cx| cx[name_text].clone()).child(links());
             let nav = if search { landmark(rx::div(), Role::Search).aria_label(M::FindLandmark).p_1().child(nav) } else { nav };
             let mut content = landmark(rx::column().gap_2(), if main { Role::Main } else { Role::Region }).aria_label(M::ContentLandmark)
                 .child(TextInput::new(first).label(M::FirstName))
@@ -977,7 +977,7 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             page = page.child(content);
             if second > 0 {
                 let footer = landmark(rx::div(), Role::Navigation).child(Button::new(M::TermsPage).ghost());
-                page = page.child(match second { 1 => footer.aria_label(M::FooterLandmark), 2 => footer, _ => footer.aria_label_with(move |cx| Text::data(cx[name].clone())) });
+                page = page.child(match second { 1 => footer.aria_label(M::FooterLandmark), 2 => footer, _ => footer.aria_label_with(move |cx| cx[name_text].clone()) });
             }
             page.into()
         }))

@@ -38,6 +38,14 @@ impl ElementRef {
         crate::events::submit_at(self.0);
     }
 
+    /// Reveal the nearest edge of this element in each enclosing scroll
+    /// container without moving keyboard focus.
+    pub fn scroll_into_view(&self) {
+        graph::with(|g| {
+            if g.bounds(self.0).is_some() { g.scroll_into_view(self.0); }
+        });
+    }
+
     /// Give the element focus.
     pub fn focus(&self) {
         crate::events::focus(Some(self.0));

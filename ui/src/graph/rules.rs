@@ -229,6 +229,19 @@ impl Graph<'_> {
         self.layout_dirty = true;
     }
 
+    /// Reapply the current styles of this provider's elements through the
+    /// normal scene invalidation path. A scope can span disconnected roots
+    /// (portals), and kept rows need the update even while hidden.
+    pub(crate) fn refresh_scope_direction(&mut self, id: u32) {
+        for slot in 0..self.tree.slot_count() {
+            let Some(el) = self.tree.at(slot as u32) else { continue };
+            let Some(data) = self.data(el) else { continue };
+            if data.style.layout.is_some_and(|scope| scope.id == id) {
+                self.apply_style(el, data.style.clone());
+            }
+        }
+    }
+
     /// The layout rules `el` lays out under (`style::LayoutDefaults`),
     /// resolved down its ancestors: each node's mode (its own edit, else its
     /// parent's child edit, else its parent's mode, else `Inherit::DEFAULT`),

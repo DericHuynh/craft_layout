@@ -133,6 +133,7 @@ dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-segmentation",
+ "writeable",
 ]
 
 [[package]]

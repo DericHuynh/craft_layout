@@ -25,6 +25,10 @@ font-inter = []
 # Bundle Noto Sans Hebrew (46 KB) as a fallback for Hebrew text, for hosts
 # whose platform has no fonts to fall back to (the web).
 font-hebrew = []
+# Noto Sans Arabic, normal width, weights 400–800 (SIL OFL 1.1).
+font-arabic = []
+# Noto Sans CJK JP Regular, Japanese subset (SIL OFL 1.1).
+font-japanese = []
 # `CRAFT_AUDIT`: each settled frame checks every rule against its
 # recomputation (craft_planes' `__audit`, a second call site per rule).
 audit = ["std", "craft_planes/audit"]
@@ -90,6 +94,7 @@ icu_decimal = "2.4"
 icu_datetime = "2.4"
 icu_list = "2.4"
 icu_calendar = "2.4"
+writeable = { version = "0.6", default-features = false, features = ["alloc"] }
 jiff = { version = "0.2.18", default-features = false, features = ["tzdb-bundle-always"] }
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 

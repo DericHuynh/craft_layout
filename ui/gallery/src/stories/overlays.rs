@@ -795,7 +795,7 @@ fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::column().gap_3().items_start()
         .child(ContextMenu::new().id(Ids::Subject)
             // A card that takes focus, so its menu opens from the keyboard too.
-            .child(rx::div().role(craft_ui::a11y::Role::Button).aria_haspopup(craft_ui::a11y::Popup::Menu).aria_label(M::RightClickHere).focusable().p_6().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::RightClickHere)))
+            .child(rx::div().role(craft_ui::a11y::Role::Button).aria_haspopup(craft_ui::a11y::Popup::Menu).aria_label(M::RightClickHere).w(px(240.0)).focusable().p_6().rounded_lg().border_1().border_dashed().text_sm().child(rx::label(M::RightClickHere)))
             .menu(move |menu| menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy)).separator().entry(item(M::DeleteIt, IconName::Trash).destructive())))
         .child(said(move |cx| match &cx[chosen] { Some(m) => M::Chosen(craft_ui::strings::text(m)), None => M::NothingChosen }))
         .into();

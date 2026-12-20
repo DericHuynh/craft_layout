@@ -124,6 +124,10 @@ pub trait Message: Name {
     #[doc(hidden)]
     fn variant_name(&self) -> &'static str { "" }
 
+    /// The stable namespace and variant for translation tools. Never includes
+    /// argument values, which may be user data.
+    fn catalog_key(&self) -> Option<(&'static str, &'static str)> { None }
+
     /// Its arguments as a translation fills them, a struct variant's with
     /// their names (`#[messages]` makes it).
     #[doc(hidden)]
@@ -133,6 +137,13 @@ pub trait Message: Name {
     /// its English and their stamp (`#[messages]` makes it). Lock files and
     /// staleness checks read it (`ui/docs/design/REDESIGN.md` 3.10, fix 5).
     fn schema() -> &'static [crate::strings::Schema] where Self: Sized { &[] }
+
+    /// A composed root forwards resolution to the wrapped message family.
+    #[doc(hidden)]
+    fn child_translation(&self, _part: Option<crate::strings::MessagePart>) -> Option<String> { None }
+
+    /// Catalog families declared by this message or its composed children.
+    fn namespaces() -> Vec<crate::strings::Namespace> where Self: Sized { Vec::new() }
 
     /// The message's key, `KitMessage::Page(3)`: what the identity locale
     /// shows and scripts decode. `#[messages]` makes it from variant names

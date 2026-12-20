@@ -432,15 +432,14 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     }).collect();
     let enabled: &'c [bool] = cx.alloc(enabled);
     // Each item's words, as typing finds it.
-    let words: Vec<String> = rows.iter().filter_map(PanelRow::item).filter_map(|(entry, _)| match entry {
-        Entry::Item { label, .. } | Entry::Submenu { label, .. } => Some(label.words()),
+    let words: Vec<crate::rx::Text> = rows.iter().filter_map(PanelRow::item).filter_map(|(entry, _)| match entry {
+        Entry::Item { label, .. } | Entry::Submenu { label, .. } => Some(label.clone()),
         _ => None,
     }).collect();
-    let words: &'c [String] = cx.alloc(words);
+    let words: &'c [crate::rx::Text] = cx.alloc(words);
     let refs: Vec<_> = enabled.iter().map(|_| cx.node_ref()).collect();
     let refs: &'c [_] = cx.alloc(refs);
     let typeahead: &'c core::cell::RefCell<crate::rx::collection::Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::Typeahead::new()));
-    let rtl = super::rtl_here();
     let delegate = move || crate::rx::collection::LinearDelegate::new(enabled).along_only();
     let tray = matches!(anchor, MenuAnchor::Tray);
     let isolate = matches!(anchor, MenuAnchor::Isolated(_));
@@ -494,7 +493,8 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     }
     // The way into a submenu and back out of it: Right and Left, the other
     // way round right to left.
-    let (back, on) = if rtl { (crate::keymap::KitAction::Right, crate::keymap::KitAction::Left) } else { (crate::keymap::KitAction::Left, crate::keymap::KitAction::Right) };
+    let rtl = super::rtl_reader();
+    let directions = move || if rtl() { (crate::keymap::KitAction::Right, crate::keymap::KitAction::Left) } else { (crate::keymap::KitAction::Left, crate::keymap::KitAction::Right) };
     // The submenus open here: hovering another item closes them.
     let subs: &'c core::cell::RefCell<Vec<Input<'c, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
     let contain_focus = menu.contain_focus || tray || parent.is_some_and(|parent| parent.contain_focus);
@@ -506,6 +506,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 return;
             }
             let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
+            let (back, on) = directions();
             match event.kit_action() {
                 Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => {
                     if contain_focus { event.stop_propagation(); } else { close(cx.nested()); }
@@ -529,9 +530,9 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
             }
             // The arrows, Home, End and typing, as React Aria's menu moves
             // focus: past disabled items, round past the ends.
-            let text = |i: usize| words[i].clone();
+            let text = |i: usize| words[i].words();
             let delegate = delegate().text(&text);
-            let options = crate::rx::collection::KeyOptions::stops(true, true, rtl);
+            let options = crate::rx::collection::KeyOptions::stops(true, true, super::rtl_here());
             let Some((key, modifiers)) = super::stop_key(event) else { return };
             let outcome = crate::rx::collection::on_stop_key(key, modifiers, &delegate, current, &mut typeahead.borrow_mut(), crate::tasks::now(), &options);
             if let Some(t) = outcome.focus { focus(cx, t); }
@@ -657,7 +658,10 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(item)
                     .part(crate::name::Part::Item(at as u32)).aria_haspopup(crate::a11y::Popup::Menu)
                     .child(div().text_no_wrap().child(text.element()).flex_1())
-                    .child(div().size_4().child(crate::rx::icon(if rtl { crate::components::IconName::ChevronLeft } else { crate::components::IconName::ChevronRight })).flex_shrink_0().ml_4());
+                    .child(div().size_4().child(crate::rx::dynamic(move |_| rtl(), |_, rtl| {
+                        use crate::components::IconName;
+                        crate::rx::icon(if rtl { IconName::ChevronLeft } else { IconName::ChevronRight }).into()
+                    })).flex_shrink_0().ml_4());
                 row.style.refine(&row_look.base);
                 if let Some(size) = set_size { row = row.aria_set_position(at + 1, size); }
                 if let Some(search) = search { row = search.row(row, at); }
@@ -712,7 +716,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                         cx[sub_open] = true;
                     })
                     .on(crate::rx::KeyDown, move |cx, event| {
-                        if event.kit_action() == Some(on) {
+                        if event.kit_action() == Some(directions().1) {
                             if search.is_some() { cx[return_to] = cx[item]; }
                             cx[by_key] = true;
                             cx[sub_open] = true;
@@ -777,7 +781,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
         // Give the affixed editor room even when the menu sizes to its
         // contents. Its background can inherit a minimum from the menu's
         // width while the editable child, a flexible row item, stays empty.
-        overlay = overlay.child(search.input(label.clone(), rtl, refs).w(crate::style::px(menu.min_width)));
+        overlay = overlay.child(search.input(label.clone(), refs).w(crate::style::px(menu.min_width)));
     }
     if let Some(label) = parent.and_then(|parent| parent.dialog) { overlay = overlay.role(Role::Dialog).aria_label(label.clone()); }
     let dismiss = || div().role(Role::Button).visually_hidden().pointer_events_none().aria_label(crate::strings::KitMessage::Dismiss)
@@ -933,12 +937,12 @@ struct MenuSearch<'b> {
 }
 
 impl<'b> MenuSearch<'b> {
-    fn new(cx: &mut crate::rx::Sub<'b, '_>, enabled: &'b [bool], words: &'b [String], panel: Option<Input<'b, Option<crate::view::ElementRef>>>) -> Self {
+    fn new(cx: &mut crate::rx::Sub<'b, '_>, enabled: &'b [bool], words: &'b [crate::rx::Text], panel: Option<Input<'b, Option<crate::view::ElementRef>>>) -> Self {
         let focus = crate::rx::text_input::MenuFocus { active: cx.input(None), keyboard: cx.input(true), field: cx.input(false) };
         let query = cx.input(String::new());
         let visible = cx.derive(move |cx| {
             let needle = crate::intl::fold(cx[query].trim());
-            words.iter().map(|words| needle.is_empty() || crate::intl::fold(words).contains(&needle)).collect::<Vec<_>>()
+            words.iter().map(|words| needle.is_empty() || crate::intl::fold(&words.words()).contains(&needle)).collect::<Vec<_>>()
         });
         let matching = cx.derive(move |cx| cx[visible].iter().zip(enabled).map(|(visible, enabled)| *visible && *enabled).collect::<Vec<_>>());
         let pending = cx.input(false);
@@ -988,7 +992,7 @@ impl<'b> MenuSearch<'b> {
         row.style_with(move |cx, style| if cx[self.visible][matches.clone()].contains(&true) { style } else { style.hidden() })
     }
 
-    fn input(self, label: crate::rx::Text, rtl: bool, refs: &'b [Input<'b, Option<crate::view::ElementRef>>]) -> crate::rx::text_input::TextInput<'b> {
+    fn input(self, label: crate::rx::Text, refs: &'b [Input<'b, Option<crate::view::ElementRef>>]) -> crate::rx::text_input::TextInput<'b> {
         crate::rx::text_input::TextInput::new(self.query).node_ref(self.field).placeholder(label)
             .input_kind(crate::editing::InputKind::Search)
             .searching_list(self.panel, move |cx| cx[self.pasted] = cx[self.pasted].wrapping_add(1))
@@ -1017,7 +1021,7 @@ impl<'b> MenuSearch<'b> {
                         true
                     }
                     Key::Left | Key::Right | Key::Enter => {
-                        if (event.key == Key::Enter || (event.key == Key::Left) == rtl)
+                        if (event.key == Key::Enter || (event.key == Key::Left) == super::rtl_here())
                             && let Some(at) = cx[self.focus.active]
                             && let Some(action) = self.keys.borrow()[at]
                             && (if event.repeat { event.key == Key::Enter } else { action(cx, event.key != Key::Enter) }) { return true; }

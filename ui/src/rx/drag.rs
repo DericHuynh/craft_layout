@@ -70,6 +70,8 @@ pub struct DropItems<K> {
     pub data: Vec<DragItem>,
     /// Paths of files dropped.
     pub files: Vec<String>,
+    /// Readable files from the host. Scripted lists of paths grant no read access.
+    pub handles: Vec<crate::rx::components::FileHandle>,
 }
 
 /// Items of a collection dragged to another place in it (React Aria's
@@ -427,6 +429,7 @@ pub(crate) struct ExternalFiles {
     pub point: (f32, f32),
     pub types: Vec<String>,
     pub names: Option<Vec<String>>,
+    pub handles: Vec<crate::rx::components::FileHandle>,
     pub operations: Operations,
     pub modifiers: Modifiers,
 }
@@ -1316,7 +1319,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 if operation == DropOperation::Cancel { return; }
                 result.set(operation);
                 if let Some(names) = &offer.names {
-                    let items = DropItems { keys: Vec::new(), texts: Vec::new(), data: Vec::new(), files: names.clone() };
+                    let items = DropItems { keys: Vec::new(), texts: Vec::new(), data: Vec::new(), files: names.clone(), handles: offer.handles.clone() };
                     self.perform_as(cx, target, items, &inc, operation);
                 } else if cx[self.target] != Some(target.clone()) {
                     cx[self.target] = Some(target);
@@ -1332,7 +1335,7 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
                 let Some(inc) = self.incoming() else { return };
                 let Some(data) = SESSION.with(|s| s.borrow().as_ref().map(|s| s.data.clone())) else { return };
                 let texts = data.iter().filter_map(|item| item.get_text("text/plain").map(String::from)).collect();
-                let items = DropItems { keys: inc.keys.clone().unwrap_or_default(), texts, data, files: Vec::new() };
+                let items = DropItems { keys: inc.keys.clone().unwrap_or_default(), texts, data, files: Vec::new(), handles: Vec::new() };
                 let keyboard = cx[self.keyboard];
                 let op = self.perform(cx, items, &inc);
                 SESSION.with(|s| if let Some(s) = s.borrow_mut().as_mut() { s.result = op; });
@@ -1710,14 +1713,15 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
             let texts = match &e.data { crate::events::DragData::Text(t) => alloc::vec![t.clone()], _ => Vec::new() };
             let data = texts.iter().map(|text| DragItem::text("text/plain", text.as_str())).collect();
             let keys = match &e.data { crate::events::DragData::App(a) => a.downcast_ref::<Vec<K>>().cloned(), _ => None };
+            let file_types: Vec<_> = e.handles.iter().map(|file| file.mime()).filter(|mime| !mime.is_empty()).map(String::from).collect();
             let inc = Incoming {
-                internal: false, keys: keys.clone(), text: !texts.is_empty(), files: !files.is_empty(), file_types: &[],
+                internal: false, keys: keys.clone(), text: !texts.is_empty(), files: !files.is_empty(), file_types: &file_types,
                 operations: Operations::ALL, modifiers: Modifiers::default(),
             };
             let t = zone.target_at(cx, &inc, e.position.0, e.position.1);
             if t.is_none() { return; }
             cx[zone.target] = t;
-            zone.perform(cx, DropItems { keys: keys.unwrap_or_default(), texts, data, files }, &inc);
+            zone.perform(cx, DropItems { keys: keys.unwrap_or_default(), texts, data, files, handles: e.handles.clone() }, &inc);
             cx[zone.target] = None;
         });
         let live = {

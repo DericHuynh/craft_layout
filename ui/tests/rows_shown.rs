@@ -304,3 +304,18 @@ fn rows_changed_above_the_window_move_nothing_shown() {
     assert_eq!(seen(&apps[1]), before, "nothing shown moved");
     same(&mut apps, "marked");
 }
+
+#[test]
+fn repeated_resizes_recheck_newly_visible_rows_without_accumulating_scroll() {
+    let mut apps = both(160);
+    for height in [220.0, 850.0, 140.0, 370.0, 860.0, 200.0, 1200.0, 260.0] {
+        let [all, shown] = apps.each_mut().map(|app| {
+            app.resize(500.0, height);
+            let _ = app.frame();
+            app.text_inks().into_iter().filter(|(_, b)| b.y < height)
+                .map(|(s, _)| s).collect::<Vec<_>>()
+        });
+        assert!(!all.is_empty());
+        assert_eq!(all, shown, "viewport height {height}");
+    }
+}

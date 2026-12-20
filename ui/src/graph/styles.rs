@@ -245,7 +245,17 @@ impl Graph<'_> {
     /// Whether `el` is kept (`set_kept`).
     pub(crate) fn is_kept(&self, el: El) -> bool { self.data(el).and_then(|data| data.extra()).is_some_and(|extra| extra.kept.is_some()) }
 
-    pub(super) fn apply_style(&mut self, el: El, shared: Arc<Style>) {
+    pub(super) fn apply_style(&mut self, el: El, mut shared: Arc<Style>) {
+        // Cached styles can predate a direction change. Refresh the
+        // scope before comparing, including when restoring a kept row.
+        if let Some(scope) = shared.layout {
+            let current = scope.current();
+            if current != scope {
+                let mut updated = (*shared).clone();
+                updated.layout = Some(current);
+                shared = self.styles.intern(updated);
+            }
+        }
         if self.data(el).is_some_and(|data| Arc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
             return;
         }

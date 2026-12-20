@@ -2,7 +2,7 @@
 //! component stories (searchable, in groups), the theme, density and
 //! update-flash settings, and what is open.
 //!
-//! The explorer is a sidebar down the left that collapses to a rail of
+//! The explorer is a sidebar on the leading edge that collapses to a rail of
 //! icons. On a wide window it sits beside the content, open or a rail by
 //! its button. Below `NARROW` an app bar names what is open and holds the
 //! button; the sidebar is a rail, and opened it lies over the content
@@ -10,6 +10,7 @@
 //! The same pages and stories show either way, and keep their state when
 //! the window crosses the width.
 
+use crate::Language;
 use crate::icons::{self, GalleryIcon};
 use crate::pages::{self, Density, Task};
 use crate::stories::{self, Group, Story};
@@ -29,6 +30,7 @@ enum Ids {
     /// The phone's app bar's theme switch (the sidebar's settings have
     /// their own).
     BarTheme,
+    Language,
     Density,
     Flash,
     Content,
@@ -65,6 +67,10 @@ pub enum ShellMsg {
     #[text("Search pages and components")] Search,
     #[text("Pages and components")] Navigation,
     #[text("Settings")] Settings,
+    #[text("Language")] Language,
+    #[text("English")] English,
+    #[text("Español")] Spanish,
+    #[text("العربية")] Arabic,
     #[text("Show or hide the pages and components")] ToggleNavigation,
     #[text("Nothing matches")] NoMatch,
 }
@@ -92,37 +98,38 @@ macro_rules! pages {
         pub enum PageTitle { $(#[text($title)] $page),* }
 
         craft_ui::message_root! {
-            /// Everything the gallery says: the kit's words and each page's.
-            pub enum GalleryMessage {
-                Kit(KitMessage),
-                Shell(ShellMsg),
-                Title(PageTitle),
-                Story(crate::stories::StoryMsg),
-                FormatSummary(crate::story_messages::FormatSummary),
-                SearchMenuMsg(crate::story_messages::SearchMenuMsg),
-                MenuDialogMsg(crate::story_messages::MenuDialogMsg),
-                VirtualMenuMsg(crate::story_messages::VirtualMenuMsg),
-                DropZoneMsg(crate::story_messages::DropZoneMsg),
-                SliderSample(crate::story_messages::SliderSample),
-                ComboboxSample(crate::story_messages::ComboboxSample),
-                CalendarSample(crate::story_messages::CalendarSample),
-                NumberSample(crate::story_messages::NumberSample),
-                TimeLocaleMsg(crate::story_messages::TimeLocaleMsg),
-                ZonedDateCopy(crate::story_messages::ZonedDateCopy),
-                ListboxMsg(crate::story_messages::ListboxMsg),
-                GridListMsg(crate::story_messages::GridListMsg),
-                Announcement(crate::story_messages::Announcement),
-                TableSample(crate::story_messages::TableSample),
-                FileKind(crate::story_messages::FileKind),
-                ToolbarExample(crate::story_messages::ToolbarExample),
-                WizardMessage(crate::story_messages::WizardMessage),
-                DialogCopy(crate::story_messages::DialogCopy),
-                FocusCopy(crate::story_messages::FocusCopy),
-                SheetExample(crate::story_messages::SheetExample),
-                Explorer(crate::explorer::ExplorerMsg),
-                Theme(crate::themes::ThemeMsg),
-                $($($msgs($mty),)*)*
-            }
+          /// Everything the gallery says, including shared controls.
+          pub enum GalleryMessage {
+            Kit(KitMessage),
+            ColorNames(rx::components::ColorNameMessage),
+            Shell(ShellMsg),
+            Title(PageTitle),
+            Story(crate::stories::StoryMsg),
+            FormatSummary(crate::story_messages::FormatSummary),
+            SearchMenuMsg(crate::story_messages::SearchMenuMsg),
+            MenuDialogMsg(crate::story_messages::MenuDialogMsg),
+            VirtualMenuMsg(crate::story_messages::VirtualMenuMsg),
+            DropZoneMsg(crate::story_messages::DropZoneMsg),
+            SliderSample(crate::story_messages::SliderSample),
+            ComboboxSample(crate::story_messages::ComboboxSample),
+            CalendarSample(crate::story_messages::CalendarSample),
+            NumberSample(crate::story_messages::NumberSample),
+            TimeLocaleMsg(crate::story_messages::TimeLocaleMsg),
+            ZonedDateCopy(crate::story_messages::ZonedDateCopy),
+            ListboxMsg(crate::story_messages::ListboxMsg),
+            GridListMsg(crate::story_messages::GridListMsg),
+            Announcement(crate::story_messages::Announcement),
+            TableSample(crate::story_messages::TableSample),
+            FileKind(crate::story_messages::FileKind),
+            ToolbarExample(crate::story_messages::ToolbarExample),
+            WizardMessage(crate::story_messages::WizardMessage),
+            DialogCopy(crate::story_messages::DialogCopy),
+            FocusCopy(crate::story_messages::FocusCopy),
+            SheetExample(crate::story_messages::SheetExample),
+            Explorer(crate::explorer::ExplorerMsg),
+            Theme(crate::themes::ThemeMsg),
+            $($($msgs($mty),)*)*
+          }
         }
 
         impl Page {
@@ -149,6 +156,15 @@ pages! {
     Reactive => "Reactivity", Reactivity, |cx, _s| pages::reactive::page(cx), [Reactive(crate::pages::reactive::ReactiveMsg)];
     Overlays => "Overlays", Overlays, |cx, _s| pages::overlays::page(cx), [Overlays(crate::pages::overlays::OverlaysMsg), OverlaysChoice(crate::pages::overlays::OverlaysChoice)];
     Lists => "Virtual list", VirtualList, |cx, _s| pages::lists::page(cx), [Lists(crate::pages::lists::ListsMsg), Team(crate::pages::lists::Team)];
+    Secure => "Password & inline edit", TextField, |cx, _s| pages::secure::page(cx), [Secure(crate::pages::secure::SecureMsg)];
+    Series => "Interactive charts", Chart, |cx, _s| pages::series::page(cx), [Series(crate::pages::series::SeriesMsg)];
+    Patterns => "Periods & navigation", Calendar, |cx, _s| pages::patterns::page(cx), [Patterns(crate::pages::patterns::PatternsMsg)];
+    Grid => "Data grid", Table, |cx, _s| pages::grid::page(cx), [Grid(crate::pages::grid::GridMsg)];
+    Workspace => "Dock & preview", Resizable, |cx, _s| pages::workspace::page(cx), [Workspace(crate::pages::workspace::WorkspaceMsg)];
+    Tiles => "Virtual layouts", GridList, |cx, _s| pages::tiles::page(cx), [Tiles(crate::pages::tiles::TilesMsg)];
+    Files => "File upload", DropZone, |cx, _s| pages::files::page(cx), [Files(crate::pages::files::FilesMsg)];
+    Pickers => "Tree, mentions & transfer", Tree, |cx, _s| pages::pickers::page(cx), [Pickers(crate::pages::pickers::PickersMsg)];
+    Rich => "Rich text", Markdown, |cx, _s| pages::rich::page(cx), [Rich(crate::pages::rich::RichMsg)];
     Tests => "Tests", Tests, |cx, _s| crate::explorer::page(cx), [];
 }
 
@@ -166,6 +182,16 @@ pub fn app(cx: &mut rx::Ui) {
 
 /// The width (logical pixels) below which the shell is a phone's.
 pub const NARROW: f32 = 700.0;
+
+/// The first frame has a viewport but no measured root yet. Starting a
+/// phone with desktop padding would resize already fitted panels.
+pub(crate) fn narrow_window<'b>(cx: &mut rx::Ui<'b>, size: rx::Derived<'b, Bounds>) -> rx::Derived<'b, bool> {
+    let initial = craft_ui::viewport().x;
+    cx.derive(move |cx| {
+        let width = if cx[size].width > 0.0 { cx[size].width } else { initial };
+        width > 0.0 && width < NARROW
+    })
+}
 
 /// What is open: a page, or a story.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -197,9 +223,18 @@ const RAIL: f32 = 56.0;
 const SIDEBAR: f32 = 272.0;
 
 /// Whether `key` matches what is typed in the search.
-fn matches(query: &str, key: &str) -> bool {
+fn matches(query: &str, key: &str, target: Open) -> bool {
     let q = query.trim();
-    q.is_empty() || key.to_lowercase().contains(&q.to_lowercase())
+    if q.is_empty() { return true; }
+    let q = craft_ui::intl::fold(q);
+    if craft_ui::intl::fold(key).contains(&q) { return true; }
+    use craft_ui::strings::text;
+    let title = match target {
+        Open::Page(p) => text(&p.title()),
+        Open::Story(s) => text(&s.title()),
+        Open::Designer => text(&themes::ThemeMsg::Designer),
+    };
+    craft_ui::intl::fold(&title).contains(&q)
 }
 
 #[view]
@@ -239,14 +274,20 @@ fn shell(cx: &mut rx::Ui) {
     // explorer counts them.
     let tasks = cx.input(pages::tasks::starter());
     let size = cx.bounds_cell();
-    let narrow = cx.derive(move |cx| { let w = cx[size].width; w > 0.0 && w < NARROW });
+    let narrow = narrow_window(cx, size);
     let nav = Nav { open, visited, tasks, query: cx.input(String::new()), rail: cx.input(false), narrow };
     // A phone starts with the rail: the content gets the width.
     cx.effect(move |cx| cx[narrow], move |cx, narrow| if narrow && !cx[nav.rail] { cx[nav.rail] = true; });
     // A picker's "Design a theme…" opens the designer.
     cx.effect(move |cx| cx[themes.design], move |cx, on| if on { cx[themes.design] = false; go(cx, nav, Open::Designer); });
-    let settings = Settings { themes, compact, shown: cx.input(false) };
-    Shell { nav, settings, window: size }.view(toasts)
+    let language = cx.input(None);
+    let selected = cx.derive(move |cx| cx[language].unwrap_or_else(|| Language::for_tag(&env::get(cx, env::Region).tag())));
+    let settings = Settings { themes, compact, language, selected, shown: cx.input(false) };
+    let shell = Shell { nav, settings, window: size };
+    crate::language::locales().provide(
+        move |cx| cx[selected].region(env::get(cx, env::Region)),
+        move |_| shell.view(toasts),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -326,6 +367,7 @@ impl<'b> Shell<'b> {
                 // A phone's button is in the app bar.
                 .child(rx::show(move |cx| !cx[narrow]).then(move |_| nav.menu(Ids::Menu))))
             .child(search(nav).style_with(folded));
+        // Overlay insets follow the parent's origin, including in RTL.
         let panel = rx::column().id(Ids::Sidebar).role(Role::Navigation).aria_label(ShellMsg::Navigation)
             .border_r_1()
             .border_color(Sides::ALL, colors().border)
@@ -360,7 +402,7 @@ impl<'b> Shell<'b> {
         let title = move |cx: &rx::Ctx<'b>| -> rx::Text { match cx[nav.open] { Open::Page(p) => p.title().into(), Open::Story(s) => s.title().into(), Open::Designer => themes::ThemeMsg::Designer.into() } };
         rx::row().items_center().gap_3().pl_2().pr_4().h_14().flex_shrink_0()
             // The fixed bar and its shadow paint over the scrolling content.
-            .z_order(1)
+            .z_order(1).shadow_md()
             .bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
             .child(nav.menu(Ids::BarMenu))
             .child(icons::tile(GalleryIcon::Gallery, 32.0))
@@ -384,6 +426,8 @@ impl FlashScope {
 struct Settings<'b> {
     themes: Themes<'b>,
     compact: rx::Input<'b, bool>,
+    language: rx::Input<'b, Option<Language>>,
+    selected: rx::Derived<'b, Language>,
     /// A phone's settings are unfolded.
     shown: rx::Input<'b, bool>,
 }
@@ -412,7 +456,7 @@ fn link<'b>(nav: Nav<'b>, to: Open, icon: GalleryIcon, title: rx::Text, key: &'s
             let s = if selected(cx) { s.bg(colors().accent).font_semibold().text_color(colors().foreground) } else { s.font_medium().text_color(colors().muted_foreground) };
             // In the rail: the chip alone, centered, and every link (the
             // search is folded away with the rest).
-            if cx[nav.rail] { s.justify_center().px_0() } else if matches(&cx[nav.query], key) { s } else { s.hidden() }
+            if cx[nav.rail] { s.justify_center().px_0() } else if matches(&cx[nav.query], key, to) { s } else { s.hidden() }
         })
         .on(Click, move |cx, _| go(cx, nav, to))
         .child(icons::tile(icon, 26.0))
@@ -443,7 +487,7 @@ fn text_input_entry<'b>(nav: Nav<'b>) -> rx::Element<'b> {
     rx::div().role(craft_ui::a11y::Role::Group).aria_label(TextInputStory)
         .gap_0p5().rounded_lg().border_1().border_color(Sides::ALL, colors().border)
         .style_with(move |cx, s| {
-            if cx[nav.rail] || presets.iter().any(|story| matches(&cx[nav.query], story.key())) { s } else { s.hidden() }
+            if cx[nav.rail] || presets.iter().any(|story| matches(&cx[nav.query], story.key(), Open::Story(*story))) { s } else { s.hidden() }
         })
         .child(beside(nav, rx::div().px_2().pt_1().text_xs().font_semibold()
             .text_color(colors().muted_foreground).child(rx::label(TextInputStory))))
@@ -461,7 +505,7 @@ fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
         .child(link(nav, Open::Designer, GalleryIcon::ThemeDesigner, themes::ThemeMsg::Designer.into(), "theme designer colors palette"));
     list = list.child(group_heading(nav, stories::StoryMsg::Components));
     for group in Group::ALL {
-        let any = move |cx: &rx::Ctx<'b>| Story::ALL.iter().any(|s| s.group() == group && matches(&cx[nav.query], s.key()));
+        let any = move |cx: &rx::Ctx<'b>| Story::ALL.iter().any(|s| s.group() == group && matches(&cx[nav.query], s.key(), Open::Story(*s)));
         list = list.child(rx::div().px_2().pt_2().pb_0p5().text_xs().font_semibold().text_color(colors().muted_foreground)
             .style_with(move |cx, s| if any(cx) && !cx[nav.rail] { s } else { s.hidden() })
             .child(rx::label(group.title())));
@@ -473,7 +517,12 @@ fn explorer<'b>(nav: Nav<'b>) -> rx::Element<'b> {
             }
         }
     }
-    let none = move |cx: &rx::Ctx<'b>| !Page::ALL.iter().any(|p| matches(&cx[nav.query], p.key())) && !matches(&cx[nav.query], "theme designer colors palette") && !Story::ALL.iter().any(|s| matches(&cx[nav.query], s.key()));
+    let none = move |cx: &rx::Ctx<'b>| {
+        let query = &cx[nav.query];
+        !Page::ALL.iter().any(|p| matches(query, p.key(), Open::Page(*p)))
+            && !matches(query, "theme designer colors palette", Open::Designer)
+            && !Story::ALL.iter().any(|s| matches(query, s.key(), Open::Story(*s)))
+    };
     list.child(rx::div().px_2().py_6().text_sm().text_color(colors().muted_foreground).style_with(move |cx, s| if none(cx) && !cx[nav.rail] { s } else { s.hidden() }).child(rx::label(ShellMsg::NoMatch)))
 }
 
@@ -490,6 +539,10 @@ fn settings_list<'b>(s: Settings<'b>) -> rx::Element<'b> {
     let flash = s.themes.flash;
     use rx::components::Toggle;
     rx::div().gap_1()
+        .child(rx::components::Select::labeled(
+            rx::components::Binding::split(move |cx| Some(cx[s.selected]), move |cx, lang: Option<Language>| cx[s.language] = lang),
+            |_, lang: &Language| lang.label())
+            .id(Ids::Language).items(Language::ALL).accessibility_label(ShellMsg::Language).w_full())
         .child(s.themes.picker(Scope::Ui))
         .child(s.themes.picker(Scope::Components))
         .child(rx::div().h(px(1.0)).mx_2().my_1().bg(colors().border))

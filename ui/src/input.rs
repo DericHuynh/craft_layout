@@ -272,8 +272,23 @@ pub trait Host {
     fn semantics(&self) -> Vec<crate::a11y::A11yNode>;
 }
 
-/// A host that keeps the text form of everything sent through it: a
-/// session to [`replay`] elsewhere.
+impl Input<'_> {
+    /// Decide before delivery, while the receiving field still has focus.
+    /// Suppress individual printable keys as well as bulk edits.
+    pub(crate) fn recording(&self, host: &impl Host) -> Option<String> {
+        let writes_text = matches!(self,
+            Self::Type(_) | Self::Compose(_) | Self::Commit(_) | Self::Paste(_) | Self::ReplaceText { .. }
+            | Self::Press(Key::Char(_) | Key::Space, _) | Self::Repeat(Key::Char(_) | Key::Space, _)
+            | Self::Composing(_, _));
+        if writes_text && host.semantics().iter().any(|n| n.focused && n.password.is_some()) {
+            return None;
+        }
+        Some(self.to_string())
+    }
+}
+
+/// A session to [`replay`] elsewhere. Password edits are deliberately
+/// omitted. Supply a test credential separately if replay needs one.
 pub struct Recorder<H> {
     host: H,
     lines: Vec<String>,
@@ -292,7 +307,7 @@ impl<H: Host> Recorder<H> {
 
 impl<H: Host> Host for Recorder<H> {
     fn send(&mut self, input: Input<'_>) -> Result<(), String> {
-        self.lines.push(input.to_string());
+        if let Some(line) = input.recording(&self.host) { self.lines.push(line); }
         self.host.send(input)
     }
     fn semantics(&self) -> Vec<crate::a11y::A11yNode> { self.host.semantics() }

@@ -39,6 +39,14 @@ pub static INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
 #[cfg(feature = "font-hebrew")]
 pub static NOTO_SANS_HEBREW: &[u8] = include_bytes!("../assets/fonts/NotoSansHebrew.ttf");
 
+/// Noto Sans Arabic fallback. See `assets/fonts/NotoSansArabic-LICENSE.txt`.
+#[cfg(feature = "font-arabic")]
+pub static NOTO_SANS_ARABIC: &[u8] = include_bytes!("../assets/fonts/NotoSansArabic.ttf");
+
+/// Japanese kana, punctuation and JIS X 0208 kanji. See `assets/fonts/NotoSansJP-LICENSE.txt`.
+#[cfg(feature = "font-japanese")]
+pub static NOTO_SANS_JP: &[u8] = include_bytes!("../assets/fonts/NotoSansJP.otf");
+
 /// A shaped font: a face at one weight. Glyph runs carry it to the renderer.
 pub type FontKey = u32;
 
@@ -48,6 +56,19 @@ pub type FontKey = u32;
 /// cannot be read.
 pub fn add_font(data: &'static [u8]) -> bool {
     crate::graph::add_font(data)
+}
+
+/// Code points missing from the compiled fonts and supplied fallbacks.
+/// This checks the shipped faces only, without relying on OS font discovery.
+/// Rendering tests still need to check shaping and face selection.
+pub fn missing_glyphs(text: &str, fallbacks: &[&'static [u8]]) -> Vec<char> {
+    let mut system = TextSystem::new();
+    for font in fallbacks { system.add_font(font); }
+    let mut chars: alloc::collections::BTreeSet<_> = text.chars().collect();
+    chars.retain(|&c| !c.is_whitespace() && !c.is_control()
+        && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FE0E}' | '\u{FE0F}')
+        && !system.faces.iter().any(|face| face.font.charmap().map(c).is_some_and(|id| id.to_u32() != 0)));
+    chars.into_iter().collect()
 }
 
 /// Drop the shaping and outline caches, keeping the fonts: for benchmarks
@@ -774,6 +795,10 @@ impl TextSystem {
         system.add_font(INTER);
         #[cfg(feature = "font-hebrew")]
         system.add_font(NOTO_SANS_HEBREW);
+        #[cfg(feature = "font-arabic")]
+        system.add_font(NOTO_SANS_ARABIC);
+        #[cfg(feature = "font-japanese")]
+        system.add_font(NOTO_SANS_JP);
         system
     }
 
@@ -1923,8 +1948,10 @@ impl TextBlock {
             for candidate in paragraph.shaped.breaks.iter() {
                 if candidate.end > start {
                     widest = widest.max(paragraph.visible_width(start, candidate.end.min(count)));
+                    // An empty break before leading spaces is skipped by
+                    // break_lines. Those spaces stay with the first word.
+                    start = candidate.next.min(count);
                 }
-                start = start.max(candidate.next.min(count));
             }
             if count > start {
                 widest = widest.max(paragraph.visible_width(start, count));
@@ -2550,6 +2577,15 @@ mod tests {
         let last_row = shown[2].shape.unwrap().row as f32;
         assert_eq!(planes.y[at], last_row * block.format.line_height + block.baseline(), "on the last line's row");
         assert_eq!(planes.ids.iter().filter(|&&id| id == mark).count(), 1, "one ellipsis");
+    }
+
+    #[test]
+    fn minimum_width_keeps_leading_spaces_with_the_first_word() {
+        let mut system = TextSystem::new();
+        for text in [" README.md", "  folder name", "   ", "left   right", "a\n leading"] {
+            let block = system.layout(text, format());
+            assert_eq!(block.min_content_width(), block.measure(Some(0.0)).0, "{text:?}");
+        }
     }
 
     #[test]

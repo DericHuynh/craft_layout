@@ -18,11 +18,11 @@ pub(super) const TAG: Spec = Spec {
 };
 
 fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let label = cx.input(craft_ui::strings::text(&M::Beta));
+    let (label, label_text) = cx.translated_draft(M::Beta);
     let variant = cx.input(1u8);
-    let args = move |cx: &rx::Ctx<'b>| (cx[label].clone(), cx[variant]);
-    let canvas = dynamic(args, |_, (label, variant)| {
-        let t = Tag::new(Text::data(label));
+    let args = move |cx: &rx::Ctx<'b>| (cx[label_text].words(), cx[variant]);
+    let canvas = dynamic(args, move |cx, (_, variant)| {
+        let t = Tag::new(cx.untracked(label_text).clone());
         match variant { 0 => t.primary(), 1 => t.info(), 2 => t.success(), 3 => t.warning(), _ => t.danger() }.into()
     });
     let code = cx.derive(move |cx| { let (label, variant) = args(cx); format!("Tag::new({}){}", quoted(&label), [".primary()", ".info()", ".success()", ".warning()", ".danger()"][variant as usize]) });
@@ -189,12 +189,12 @@ pub(super) const ALERT: Spec = Spec {
 fn alert<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     const VARIANTS: [(AlertVariant, &str); 5] = [(AlertVariant::Info, "Info"), (AlertVariant::Success, "Success"), (AlertVariant::Warning, "Warning"), (AlertVariant::Error, "Error"), (AlertVariant::Neutral, "Neutral")];
     let variant = cx.input(0u8);
-    let title = cx.input(craft_ui::strings::text(&M::HeadsUp));
+    let (title, title_text) = cx.translated_draft(M::HeadsUp);
     let icon = cx.input(true);
     let dismissible = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[variant], cx[title].clone(), cx[icon], cx[dismissible]);
-    let canvas = rx::div().w_full().max_w(px(480.0)).child(dynamic(args, |_, (variant, title, icon, dismissible)| {
-        let mut alert = Alert::new(VARIANTS[variant as usize].0, M::AlertAbout).title(Text::data(title));
+    let args = move |cx: &rx::Ctx<'b>| (cx[variant], cx[title_text].words(), cx[icon], cx[dismissible]);
+    let canvas = rx::div().w_full().max_w(px(480.0)).child(dynamic(args, move |cx, (variant, _, icon, dismissible)| {
+        let mut alert = Alert::new(VARIANTS[variant as usize].0, M::AlertAbout).title(cx.untracked(title_text).clone());
         if !icon { alert = alert.no_icon(); }
         if dismissible { alert = alert.dismissible(); }
         alert.into()
@@ -259,15 +259,15 @@ const KINDS: [&str; 9] = ["h1", "h2", "h3", "h4", "paragraph", "lead", "small", 
 
 fn typography<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::components::{TextKind, TextTone};
-    let text = cx.input(craft_ui::strings::text(&M::Pangram));
+    let (text, display_text) = cx.translated_draft(M::Pangram);
     let kind = cx.input(1u8);
     let tone = cx.input(0u8);
     let truncate = cx.input(false);
     let bold = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[text].clone(), cx[kind], cx[tone], cx[truncate], cx[bold]);
-    let canvas = rx::div().w_full().max_w(px(480.0)).id(Ids::Subject).child(dynamic(args, |_, (text, kind, tone, truncate, bold)| {
+    let args = move |cx: &rx::Ctx<'b>| (cx[display_text].words(), cx[kind], cx[tone], cx[truncate], cx[bold]);
+    let canvas = rx::div().w_full().max_w(px(480.0)).id(Ids::Subject).child(dynamic(args, move |cx, (_, kind, tone, truncate, bold)| {
         let kinds = [TextKind::H1, TextKind::H2, TextKind::H3, TextKind::H4, TextKind::Paragraph, TextKind::Lead, TextKind::Small, TextKind::Blockquote, TextKind::Code];
-        let mut t = Typography::new(kinds[kind as usize], Text::data(text));
+        let mut t = Typography::new(kinds[kind as usize], cx.untracked(display_text).clone());
         if tone > 0 { t = t.tone([TextTone::Default, TextTone::Muted, TextTone::Danger, TextTone::Accent][tone as usize]); }
         if truncate { t = t.truncate(); }
         if bold { t = t.bold(); }
@@ -740,13 +740,13 @@ fn table_invoice_sample<'b>(cx: &mut rx::Ui<'b>, grouped: bool) -> View<'b> {
 
 #[derive(Clone, PartialEq)]
 struct Fruit {
-    name: &'static str,
+    name: M,
     inventory: TableSample,
 }
 
 const FRUIT: [Fruit; 4] = [
-    Fruit { name: "Apple", inventory: TableSample::OneBox }, Fruit { name: "Apricot", inventory: TableSample::TwoBoxes },
-    Fruit { name: "Avocado", inventory: TableSample::ThreeBoxes }, Fruit { name: "Banana", inventory: TableSample::FourBoxes },
+    Fruit { name: M::Apple, inventory: TableSample::OneBox }, Fruit { name: M::Apricot, inventory: TableSample::TwoBoxes },
+    Fruit { name: M::Avocado, inventory: TableSample::ThreeBoxes }, Fruit { name: M::Banana, inventory: TableSample::FourBoxes },
 ];
 
 fn stock_fruit<'b>(cx: &mut rx::Ui<'b>, fruit: rx::Keyed<'b, u32, Fruit>) {
@@ -1142,14 +1142,14 @@ fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let fruit = cx.keyed::<u32, Fruit>();
     stock_fruit(cx, fruit);
     let table = Table::new(fruit).label(TableSample::Fruit).id(Ids::Group)
-        .row_label(|_, item| TableSample::Row(String::from(item.name)))
-        .column(|c| c.text(TableSample::FruitColumn, |_, item: &Fruit| Text::data(item.name))
+        .row_label(|_, item| TableSample::Row(craft_ui::strings::text(&item.name)))
+        .column(|c| c.text(TableSample::FruitColumn, |_, item: &Fruit| Text::from(item.name.clone()))
             .width(px(72.0)).row_header().span_columns(|key| match key { 3 => 4, 4 => 3, _ => 1 }))
-        .column(|c| c.text(TableSample::Bin, |_, item: &Fruit| TableSample::FruitBin(String::from(item.name)))
+        .column(|c| c.text(TableSample::Bin, |_, item: &Fruit| TableSample::FruitBin(craft_ui::strings::text(&item.name)))
             .width(px(64.0)).span_columns(|key| if *key == 1 { 2 } else { 1 }))
-        .column(|c| c.text(TableSample::Aisle, |_, item: &Fruit| TableSample::FruitAisle(String::from(item.name)))
+        .column(|c| c.text(TableSample::Aisle, |_, item: &Fruit| TableSample::FruitAisle(craft_ui::strings::text(&item.name)))
             .width(px(64.0)))
-        .column(|c| c.text(TableSample::Cost, |_, item: &Fruit| TableSample::FruitCost(String::from(item.name)))
+        .column(|c| c.text(TableSample::Cost, |_, item: &Fruit| TableSample::FruitCost(craft_ui::strings::text(&item.name)))
             .width(px(64.0)));
     rx::column().gap_2().items_start().w_full()
         .child(Button::new(TableSample::Before).outline())
@@ -1159,13 +1159,13 @@ fn table_spans_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 fn fruit_table<'b>(inventory: impl rx::Shown<'b, u32, Fruit> + 'b, numbered: bool, cell_focus: bool) -> Table<'b, u32, Fruit> {
     use craft_ui::rx::collection::FocusMode;
     let table = Table::new(inventory).label(TableSample::Fruit).id(Ids::Group)
-        .row_label(|_, item| TableSample::Row(String::from(item.name)))
+        .row_label(|_, item| TableSample::Row(craft_ui::strings::text(&item.name)))
         .column(move |c| c.text(TableSample::FruitColumn, move |_, item: &Fruit| {
-            if numbered { Text::from(TableSample::NamedFruit(String::from(item.name))) } else { Text::data(item.name) }
-        }).width(px(140.0)).sort_by_key(|item| item.name))
+            if numbered { Text::from(TableSample::NamedFruit(craft_ui::strings::text(&item.name))) } else { Text::from(item.name.clone()) }
+        }).width(px(140.0)).sort_by_key(|item| craft_ui::strings::text(&item.name)))
         .column(|c| c.text(TableSample::InventoryColumn, |_, item: &Fruit| item.inventory.clone()).width(px(120.0)));
     let table = if cell_focus { table.focus_mode(FocusMode::Cell) } else { table };
-    if numbered { table.search_text(|_, item| Text::data(item.name)) } else { table }
+    if numbered { table.search_text(|_, item| Text::from(item.name.clone())) } else { table }
 }
 
 fn table_keyboard_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8, cell_focus: bool, empty: rx::Input<'b, bool>) -> rx::View<'b> {
@@ -1360,7 +1360,7 @@ pub(super) const MARKDOWN: Spec = Spec {
 };
 
 fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
-    let source = cx.input(rx::Text::from(M::MarkdownSample).into_words());
+    let source = cx.translated_input(M::MarkdownSample);
     let opened = cx.input(None::<String>);
     let selection = cx.input(craft_ui::markdown::Selection::new());
     // Streaming: the marks the document ends in shown closed, and the

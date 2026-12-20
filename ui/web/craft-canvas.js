@@ -171,6 +171,76 @@ function roundedRect(ctx, x, y, w, h, r, n = 2) {
   ctx.closePath();
 }
 
+// Allocate first. Growing WASM memory can detach the preceding buffer.
+function writeBytes(k, bytes) {
+  const ptr = k.craft_text_buffer(bytes.length);
+  new Uint8Array(k.memory.buffer, ptr, bytes.length).set(bytes);
+}
+
+// JavaScript owns File objects, WASM only receives opaque ids and metadata.
+// A release follows the last Rust handle. No bytes cross this boundary until
+// an app reads a slice, and the same ids work for a picker and a drop.
+export function fileBridge(k) {
+  const files = new Map();
+  const active = new Set();
+  let nextId = 1;
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const retain = (list) => Array.from(list, (file) => {
+    const id = nextId++;
+    files.set(id, file);
+    return { id, name: file.name, type: file.type, size: file.size };
+  });
+  const finish = (id, kind, bytes = new Uint8Array()) => {
+    writeBytes(k, bytes);
+    k.craft_file_result(id, kind);
+  };
+  function pick({ id, pick, multiple }) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = pick;
+    input.multiple = multiple;
+    active.add(input);
+    const complete = (kind) => {
+      if (!active.delete(input)) return;
+      if (kind === 1 && input.files.length) {
+        finish(id, 1, encoder.encode(JSON.stringify(retain(input.files))));
+      } else {
+        finish(id, kind === 1 ? 0 : kind);
+      }
+    };
+    input.addEventListener('change', () => complete(1), { once: true });
+    input.addEventListener('cancel', () => complete(0), { once: true });
+    try {
+      if (input.showPicker) input.showPicker();
+      else input.click();
+    } catch {
+      complete(3);
+    }
+  }
+  async function read({ id, read, offset, length }) {
+    let bytes;
+    try {
+      const file = files.get(read);
+      bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+    } catch {
+      finish(id, 3);
+      return;
+    }
+    finish(id, 2, bytes);
+  }
+  function drain() {
+    let len;
+    while ((len = k.craft_file_request())) {
+      const msg = JSON.parse(decoder.decode(new Uint8Array(k.memory.buffer, k.craft_text_ptr(), len)));
+      if ('release' in msg) files.delete(msg.release);
+      else if ('read' in msg) read(msg);
+      else pick(msg);
+    }
+  }
+  return { retain, drain };
+}
+
 // Start a compiled module built by `export_app!` (through wasm-bindgen) or
 // with no imports at all. wasm-bindgen's glue caches one instance; this makes
 // a fresh one each call (the benchmarks need that). The only import a
@@ -532,6 +602,7 @@ export async function run(canvas, source, options = {}) {
     // the app takes one (Tab moving its focus), the browser must not act on
     // it too, or the two would move focus to different places.
     a11y.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       const forwarded = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, repeat: e.repeat, cancelable: true });
       canvas.dispatchEvent(forwarded);
       if (forwarded.defaultPrevented) e.preventDefault();
@@ -576,6 +647,7 @@ export async function run(canvas, source, options = {}) {
   // here, inside the input event, where browsers allow new windows.
   function openRequested() {
     clipboardRequested();
+    fileIO?.drain();
     if (!k.craft_open_url || !k.craft_text_ptr) return;
     const len = k.craft_open_url();
     if (len === 0) return;
@@ -601,20 +673,21 @@ export async function run(canvas, source, options = {}) {
   const decoder = new TextDecoder();
   const sendText = (text, call) => {
     if (!k.craft_text_buffer) return;
-    const bytes = encoder.encode(text);
-    new Uint8Array(k.memory.buffer, k.craft_text_buffer(bytes.length), bytes.length).set(bytes);
+    writeBytes(k, encoder.encode(text));
     call();
   };
   const readText = (len) => decoder.decode(new Uint8Array(k.memory.buffer, k.craft_text_ptr(), len));
-  const ours = () => document.activeElement === canvas || (a11y && a11y.contains(document.activeElement)) || (ime && document.activeElement === ime.el);
+  const ours = () => document.activeElement === canvas || (passwordInput && document.activeElement === passwordInput) || (a11y && a11y.contains(document.activeElement)) || (ime && document.activeElement === ime.el);
   if (k.craft_copy) {
     document.addEventListener('copy', (e) => {
       if (!ours()) return;
+      if (passwordInput) { e.preventDefault(); return; }
       const len = k.craft_copy();
       if (len > 0) { e.clipboardData.setData('text/plain', readText(len)); e.preventDefault(); }
     });
     document.addEventListener('cut', (e) => {
       if (!ours()) return;
+      if (passwordInput) { e.preventDefault(); return; }
       const len = k.craft_cut();
       if (len > 0) { e.clipboardData.setData('text/plain', readText(len)); e.preventDefault(); }
     });
@@ -624,6 +697,7 @@ export async function run(canvas, source, options = {}) {
       e.preventDefault();
     });
   }
+  const fileIO = k.craft_file_request && k.craft_file_result ? fileBridge(k) : null;
   if (k.craft_file_drag && k.craft_text_buffer) {
     const allowed = { none: 0, move: 1, copy: 2, copyMove: 3, link: 4, linkMove: 5, copyLink: 6, all: 7, uninitialized: 7 };
     const effects = { 1: 'move', 2: 'copy', 4: 'link' };
@@ -640,6 +714,7 @@ export async function run(canvas, source, options = {}) {
       if (kind === 1) {
         const files = Array.from(transfer.files);
         data.names = files.map((file) => file.name);
+        if (fileIO) data.handles = fileIO.retain(files);
         data.types = [...new Set([...types, ...files.map((file) => file.type).filter(Boolean)])];
       }
       let operation = 0;
@@ -694,15 +769,42 @@ export async function run(canvas, source, options = {}) {
   let finishComposition = null;
   let dropComposition = null;
   let editing = false;
+  let passwordInput = null;
+  let fallbackPassword = null;
   // Follow whether the app edits text now. Called inside input events too,
   // so a tap that puts the caret in a field opens the keyboard within the
   // user's gesture, as browsers require.
   const syncEditing = (gesture = false) => {
     const now = !!(k.craft_ime && k.craft_ime());
-    const changed = now !== editing;
-    if (!changed && !gesture) return;
+    let changed = now !== editing;
+    if (!changed && !gesture && (!now || (a11y && a11y._craftPassword === passwordInput))) return;
     if (now && !editing && primaryTouchDown && !gesture) return;
     editing = now;
+    const field = now && fieldText ? fieldText.read() : null;
+    if (field?.password) {
+      // The browser must see type=password before the user gesture
+      // ends. Never attach a credential field to EditContext.
+      if (gesture && a11y) syncA11y();
+      const target = a11y?._craftPassword || passwordFallback(field);
+      if (target !== passwordInput) {
+        if (dropComposition) dropComposition();
+        if (editContext) canvas.editContext = null;
+        passwordInput = target;
+      }
+      applyKeyboard(target, field.keyboard);
+      if (gesture || document.activeElement === canvas || document.activeElement === ime?.el) {
+        target.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (passwordInput) {
+      if (document.activeElement === passwordInput) canvas.focus({ preventScroll: true });
+      passwordInput.value = '';
+      if (passwordInput === fallbackPassword) passwordInput.hidden = true;
+      passwordInput = null;
+      changed = true;
+    }
+    if (!changed && !gesture) return;
     if (!now) {
       if (changed && dropComposition) dropComposition();
       if (editContext) canvas.editContext = null;
@@ -748,12 +850,13 @@ export async function run(canvas, source, options = {}) {
       const len = k.craft_text_input();
       if (len < 0) return null;
       const text = readText(len);
-      const n = new Float64Array(k.memory.buffer, k.craft_numbers_ptr(), 20);
+      const n = new Float64Array(k.memory.buffer, k.craft_numbers_ptr(), 21);
       const r = canvas.getBoundingClientRect();
       const rect = (i) => new DOMRect(r.left + n[i], r.top + n[i + 1], n[i + 2], n[i + 3]);
       return {
         text, anchor: n[0], caret: n[1], composition: n[2] < 0 ? null : [n[2], n[3]],
         control: rect(4), selection: rect(8), editable: n[12] === 1, multiline: n[13] === 1,
+        password: [null, 'current-password', 'new-password'][n[20]],
         // What the keyboard is told (`craft_ui::editing`'s enums, in order).
         keyboard: {
           inputmode: ['text', 'decimal', 'email', 'url', 'search', 'numeric', 'tel'][n[15]] ?? 'text',
@@ -792,6 +895,59 @@ export async function run(canvas, source, options = {}) {
       const value = keyboard?.[name];
       if (value == null) { if (el.hasAttribute(name)) el.removeAttribute(name); } else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
     }
+  };
+  // A password control receives native autofill and IME events. Keep
+  // the credential in the application, clearing the temporary DOM input
+  // immediately. Keyboard edits use the same selection as every field.
+  const bindPassword = (host) => {
+    const secure = (e) => e.target?.type === 'password';
+    host.addEventListener('beforeinput', (e) => { if (secure(e)) deleteInput(e); });
+    host.addEventListener('compositionstart', (e) => { if (secure(e)) composing = true; });
+    host.addEventListener('compositionupdate', (e) => { if (secure(e)) sendText(e.data || '', k.craft_compose); });
+    host.addEventListener('compositionend', (e) => {
+      if (!secure(e)) return;
+      if (composing) sendText(e.data || '', k.craft_commit);
+      composing = false;
+      e.target.value = '';
+    });
+    host.addEventListener('input', (e) => {
+      if (!secure(e) || composing || e.isComposing) return;
+      const text = e.target.value;
+      e.target.value = '';
+      if (!text) return;
+      // Password managers may fill a field without first focusing it.
+      if (document.activeElement !== e.target) e.target.focus({ preventScroll: true });
+      const field = fieldText?.read();
+      if (!field?.password || !field.editable) return;
+      if (e.inputType === 'insertText' && e.data != null) {
+        sendText(text, k.craft_commit);
+      } else {
+        fieldText.replace(0, field.text.length, text, text.length, text.length);
+      }
+    });
+  };
+  if (a11y) bindPassword(a11y);
+  const passwordFallback = (field) => {
+    // A host without an accessibility mirror still gets a native input.
+    if (!fallbackPassword) {
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.tabIndex = -1;
+      Object.assign(input.style, { position: 'fixed', opacity: '0', pointerEvents: 'none' });
+      input.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        const key = new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, repeat: e.repeat, cancelable: true });
+        canvas.dispatchEvent(key);
+        if (key.defaultPrevented) e.preventDefault();
+      });
+      bindPassword(input);
+      document.body.appendChild(input);
+      fallbackPassword = input;
+    }
+    fallbackPassword.hidden = false;
+    fallbackPassword.setAttribute('autocomplete', field.password);
+    Object.assign(fallbackPassword.style, { left: field.control.left + 'px', top: field.control.top + 'px' });
+    return fallbackPassword;
   };
   // The composition's underlines (EditContext's text formats) to the app.
   const UNDERLINES = { None: 'none', Solid: 'solid', Dotted: 'dotted', Dashed: 'dashed', Wavy: 'wavy' };
@@ -1176,20 +1332,21 @@ export async function run(canvas, source, options = {}) {
       // benchmarks.
       options.onFrame?.(performance.now() - t, drew);
     }
+    fileIO?.drain();
     if (drew) { frames += 1; stats.frames += 1; }
     // A selection the platform made (a handle dragged) reaches the app
     // whether or not anything drew.
-    if (ime && ime.poll) ime.poll();
+    if (!passwordInput && ime && ime.poll) ime.poll();
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
     collectFlashes(now);
     drawFlashes(now);
     if (k.craft_long_press_feedback?.()) navigator.vibrate?.(10);
-    if (drew) syncEditing();
     if (drew || a11yPending) {
       a11yPending = false;
       syncA11y();
     }
-    if (drew && ime) ime.place();
+    if (drew) syncEditing();
+    if (drew && !passwordInput && ime) ime.place();
     return drew;
   };
   // Pixel capture, for checking the renderers against each other: the next
@@ -1305,7 +1462,15 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
     if (tag === 'input') attr(el, 'role', editableCombo ? 'combobox' : node.editableText ? node.role : undefined);
     if ((editableCombo || node.editableText) && el.value !== (node.valueText || '')) el.value = node.valueText || '';
-    if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : node.role === 'searchbox' ? 'search' : 'text'; if (el.type !== type) el.type = type; }
+    if (tag === 'input') {
+      const type = node.password ? 'password' : node.role === 'checkbox' ? 'checkbox' : node.role === 'searchbox' ? 'search' : 'text';
+      if (el.type !== type) el.type = type;
+      attr(el, 'autocomplete', node.password);
+      if (node.password) {
+        el.readOnly = !!node.readOnly;
+        el.disabled = !!node.disabled;
+      }
+    }
     // A native checkbox reads its `checked` property, not `aria-checked`.
     // Mixed is neither: the native box shows it as indeterminate.
     const mixed = node.checked === 'mixed';
@@ -1413,14 +1578,16 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     const labels = [el._craftOwnLabel, el._craftLabelledBy, el._craftAlsoLabelledBy].map(idOf).filter(Boolean);
     attr(el, 'aria-labelledby', labels.join(' ') || undefined);
   }
+  const focused = update.focus == null ? null : byId.get(update.focus);
+  layer._craftPassword = focused?.type === 'password' ? focused : null;
   if (update.focus != null) {
-    const el = byId.get(update.focus);
+    const el = focused;
     if (el && canvas && (inputTarget || el._craftEditsText)) {
       if (!el.id) el.id = prefix + update.focus;
       canvas.setAttribute('aria-activedescendant', el.id);
       // Keep the live input method focused. A segmented editor may be
       // represented by a spin button, and the fallback uses a textarea.
-      const target = inputTarget || canvas;
+      const target = layer._craftPassword || inputTarget || canvas;
       if (appHasFocus && document.activeElement !== target) target.focus({ preventScroll: true });
     } else if (el) {
       if (canvas) canvas.removeAttribute('aria-activedescendant');

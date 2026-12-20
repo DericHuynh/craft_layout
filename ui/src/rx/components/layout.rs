@@ -185,7 +185,6 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     let TabBar { tabs, panels, value, variant, prefix, suffix, wrap, orientation, activation, focus_wrap, disabled, size, id, style } = bar;
     let size = crate::env::control_size(cx, size);
     let disabled = cx.disabled_flag(disabled);
-    let rtl = super::rtl_here();
     // At a size the bar is that tall: a segmented list's tabs sit inside
     // its padding, underlined tabs over the bar's line.
     let segmented = variant == crate::components::TabVariant::Segmented;
@@ -230,6 +229,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             // The tab focus is on (the arrows go on from it), else the
             // chosen one.
             let here = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused())).unwrap_or(cx[chosen]);
+            let rtl = super::rtl_here();
             let delegate = LinearDelegate::new(usable).orientation(orientation).rtl(rtl).along_only();
             let options = KeyOptions::stops(focus_wrap, false, rtl);
             let Some((key, modifiers)) = super::stop_key(event) else { return };

@@ -241,3 +241,131 @@ fn a_styled_argument_keeps_its_style_in_a_new_language() {
     assert!(after[0] < before[0], "where French puts it, first: {before:?} {after:?}");
     assert_eq!(app.texts(), ["Hello Ana"], "and back");
 }
+
+#[messages]
+pub enum EditorMsg {
+    #[text("Save", Tooltip = "Save this file")] Save,
+    #[text("Command")] Command,
+}
+
+#[test]
+fn a_locale_change_refreshes_captured_words_parts_spans_and_accessible_text() {
+    use craft_ui::strings::{self, Locale, MessagePart};
+    let mut app = Harness::rx(600.0, 300.0, |_| {
+        let captured = Text::from(EditorMsg::Save);
+        let part = Text::part(EditorMsg::Save, MessagePart::Tooltip).unwrap();
+        let joined = Text::spans([span(captured.clone()).font_bold(), span(Text::data(" README.md"))]);
+        let value = captured.clone();
+        column()
+            .child(text(move |_| captured.clone()))
+            .child(label(joined))
+            .child(label(part.clone()))
+            .child(div().size_8().role(Role::Button)
+                .aria_label(EditorMsg::Save)
+                .aria_description(part)
+                .aria_role_description(EditorMsg::Command)
+                .aria_value_text(move |_| value.clone()))
+            .into()
+    });
+    let _ = app.frame();
+    let button = |app: &Harness| app.accessibility().into_iter().find(|n| n.role == Role::Button).unwrap();
+    let initial = button(&app);
+    env::set(env::Locale, Locale::Pseudo);
+    let _ = app.frame();
+    let changed = button(&app);
+    let texts = app.texts();
+    let name = strings::text(&EditorMsg::Save);
+    let hint = strings::part(&EditorMsg::Save, MessagePart::Tooltip).unwrap();
+    let role = strings::text(&EditorMsg::Command);
+    env::set(env::Locale, Locale::Translated);
+    let _ = app.frame();
+    assert_eq!(texts, [name.clone(), format!("{name} README.md"), hint.clone()]);
+    assert_eq!(initial.id, changed.id);
+    assert_eq!(changed.name, name);
+    assert_eq!(changed.description, hint);
+    assert_eq!(changed.role_description, role);
+    assert_eq!(changed.value_text, Some(name));
+    assert_eq!(button(&app).name, "Save");
+    assert_eq!(app.texts(), ["Save", "Save README.md", "Save this file"]);
+}
+
+#[test]
+fn a_catalog_change_refreshes_template_semantics_and_snapshot_rules() {
+    let mut app = Harness::rx(600.0, 300.0, |cx| {
+        let items = cx.keyed::<u32, u32>();
+        for i in 0..2 { cx.insert(items, i, i); }
+        let shown = cx.filter(items, |_, _| true);
+        column().child(for_each_in(shown).template(move |_| {
+            let name = Text::from(Greet::Hello("Ana".into()));
+            let hint = name.clone();
+            let value = name.clone();
+            row().role(Role::Button)
+                .aria_label_with(move |_| name.clone())
+                .aria_description_with(move |_| hint.clone())
+                .aria_role_description(Greet::Hello("Ana".into()))
+                .child(text(move |_| value.clone()))
+                .into()
+        })).into()
+    });
+    let _ = app.frame();
+    env::set(env::Messages::<Greet>::KEY, std::rc::Rc::new(French));
+    let _ = app.frame();
+    let texts = app.texts();
+    let buttons: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Button).collect();
+    env::set(env::Messages::<Greet>::KEY, std::rc::Rc::new(craft_ui::strings::English));
+    let _ = app.frame();
+    assert_eq!(texts, ["Ana, bonjour", "Ana, bonjour"]);
+    assert_eq!(buttons.len(), 2);
+    for button in buttons {
+        assert_eq!(button.name, "Ana, bonjour");
+        assert_eq!(button.description, "Ana, bonjour");
+        assert_eq!(button.role_description, "Ana, bonjour");
+    }
+    assert_eq!(app.texts(), ["Hello Ana", "Hello Ana"]);
+}
+
+#[test]
+fn a_live_language_scope_updates_text_and_template_rows_without_remounting() {
+    use craft_ui::{intl::Language, strings::{Locales, MessagePart}};
+    let language = HostCell::new(Language::parse("en").unwrap());
+    let selected = language.clone();
+    let locales = Locales::<EditorMsg>::new("en")
+        .include("es", "# catalog EditorMsg es version 1\nSave = Guardar\nSave.tooltip = Guardar este archivo\nCommand = Comando\n")
+        .include("ar", "# catalog EditorMsg ar version 1\nSave = حفظ\nSave.tooltip = حفظ هذا الملف\nCommand = أمر\n");
+    let mut app = Harness::rx(600.0, 300.0, move |_| {
+        let snapshot = Text::from(EditorMsg::Save);
+        let part = Text::part(EditorMsg::Save, MessagePart::Tooltip).unwrap();
+        locales.provide(move |cx| selected.get(cx), move |cx| {
+            let items = cx.keyed::<u32, u32>();
+            cx.insert(items, 1, 1);
+            let shown = cx.filter(items, |_, _| true);
+            column()
+                .child(text(move |_| snapshot.clone()))
+                .child(for_each_in(shown).template(move |_| {
+                    row().role(Role::Button)
+                        .aria_label(EditorMsg::Save)
+                        .aria_description(part.clone())
+                        .aria_role_description(EditorMsg::Command)
+                        .child(label(EditorMsg::Save))
+                        .child(label(Text::data(" README.md")))
+                        .into()
+                }))
+        })
+    });
+    let mut id = None;
+    for (tag, name, hint, role) in [
+        ("en", "Save", "Save this file", "Command"),
+        ("es", "Guardar", "Guardar este archivo", "Comando"),
+        ("ar", "حفظ", "حفظ هذا الملف", "أمر"),
+        ("en", "Save", "Save this file", "Command"),
+    ] {
+        language.set(Language::parse(tag).unwrap());
+        let _ = app.frame();
+        assert_eq!(app.texts(), [name, name, " README.md"], "{tag}");
+        let node = app.accessibility().into_iter().find(|n| n.role == Role::Button).unwrap();
+        assert_eq!(node.id, *id.get_or_insert(node.id));
+        assert_eq!(node.name, name);
+        assert_eq!(node.description, hint);
+        assert_eq!(node.role_description, role);
+    }
+}

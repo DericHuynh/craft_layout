@@ -49,6 +49,8 @@ pub trait DateValue: Clone + PartialEq + 'static {
         self.pick(day);
         true
     }
+    /// All days changed by a single pick, checked against date limits and exclusions.
+    fn selection_span(&self, day: Date) -> (Date, Date) { (day, day) }
     /// Whether `day` is picked (a range's ends).
     fn picked(&self, day: Date) -> bool;
     /// Whether `day` lies within a picked range, between its ends.
@@ -255,7 +257,7 @@ impl CalendarDuration {
     }
 }
 
-fn start_of_week(date: Date, weekday: u8) -> Date {
+pub(super) fn start_of_week(date: Date, weekday: u8) -> Date {
     date.add_days(-i32::from((date.weekday() + 7 - weekday) % 7))
 }
 
@@ -537,7 +539,12 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         cx[value].pending_start().zip(unavailable_end.as_ref()).is_some_and(|(start, off)| off(start, day))
     };
     let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
-    let off: &'b dyn Fn(Date) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: Date| false };
+    let excluded = disabled.map(|f| &**cx.alloc(f));
+    let available = move |value: &V, day: Date| {
+        let (start, end) = value.selection_span(day);
+        start <= end && contains(start) && contains(end)
+            && excluded.is_none_or(|off| !(0..=end.days_since(start)).any(|d| off(start.add_days(d as i32))))
+    };
     let disabled = cx.disabled_flag(disabled_with);
     let error = error.map(|error| &*cx.alloc(error));
     let on_select: Option<&'b dyn Fn(&mut Ui<'b>, &V)> = match on_select { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -623,7 +630,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
         crate::rx::enter(cx, this, move |cx| {
             if disabled.holds(cx) || !contains(day) || blocked_end(cx, day) { return; }
             move_day(cx, day);
-            if off(day) { return; }
+            if !available(&cx[value], day) { return; }
             let zone = cx[zone].clone().or_else(|| now(cx).map(|instant| instant.time_zone()));
             if !cx[value].pick_with_zone(day, zone.as_ref()) { return; }
             if cx[value].complete() && let Some(f) = on_select {
@@ -772,9 +779,12 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
             let weekday = (first_weekday + d) % 7;
             // A day of that weekday (2024-01-01 was a Monday).
             let sample = Date::new(2024, 1, 1).map_or(start, |m| m.add_days(weekday as i32));
-            let name = crate::strings::KitMessage::Formatted(crate::intl::date_part(sample, DatePart::Weekday));
+            let weekday = crate::intl::date_part(sample, DatePart::Weekday);
+            let narrow = if weekday.chars().count() > 4 { crate::intl::narrow_weekday(sample) } else { None };
+            let name = crate::strings::KitMessage::Formatted(weekday);
+            let short = narrow.map(crate::strings::KitMessage::Formatted).unwrap_or_else(|| name.clone());
             names = names.child(div().role(Role::ColumnHeader).h_8().flex_row().items_center().justify_center().text_xs().text_color(colors.muted_foreground)
-                .aria_label(name.clone()).child(crate::rx::label(name)).flex_1());
+                .aria_label(name).child(crate::rx::label(short)).flex_1());
         }
         // A row per week by position: its cells stay as the month turns, each
         // following the day it shows, so a focused cell keeps focus.
@@ -792,7 +802,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 let blocked = w.cx.reader(move |cx| disabled.holds(cx) || at(cx).is_none_or(|x| {
                     !contains(x) || cx[value].pending_start().zip(unavailable_end.as_ref()).is_some_and(|(start, off)| off(start, x))
                 }));
-                let unavailable = w.cx.reader(move |cx| at(cx).is_some_and(off));
+                let unavailable = w.cx.reader(move |cx| at(cx).is_some_and(|day| !available(&cx[value], day)));
                 let picked = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].picked(x)));
                 let between = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].between(x)));
                 let selected = w.cx.reader(move |cx| picked(cx) || between(cx));
@@ -805,6 +815,13 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                 let cell = div().size_9().rounded_md().flex_row().items_center().justify_center().text_sm()
                     .role(Role::Button).node_ref(me).focusable()
                     .tab_stop(move |cx| at(cx) == Some(cx[active_day]))
+                    // Assistive technology can move focus straight to a day
+                    // without first sending arrow keys to the grid.
+                    .on(crate::rx::Focus, move |cx, &focused| {
+                        if focused && !blocked(cx) && let Some(day) = at(cx) && day != cx[active_day] {
+                            cx[cursor] = day;
+                        }
+                    })
                     .aria_label_with(move |cx| {
                         let date = at(cx).map(|x| system.format_date(x, crate::intl::DateStyle::Full)).unwrap_or_default();
                         if at(cx) == Some(cx[today]) { crate::strings::KitMessage::TodayDate(date) } else { crate::strings::KitMessage::Formatted(date) }

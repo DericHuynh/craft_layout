@@ -164,7 +164,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             } else {
                 reactive
             };
-            let Semantics { role, label, label_message, description, role_description, live, href, value, value_text, controls, label_source, description_source, details_source, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
+            let Semantics { role, label, description, role_description, live, href, value, value_text, controls, label_source, description_source, details_source, description_rule, label_rule, set_position_rule, structure_rule, declared } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, restore_target, restore_callback, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
             let Drawing { icon, image, canvas, flash } = drawing.map(|p| *p).unwrap_or_default();
@@ -389,8 +389,11 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if let Some((data, mirrored, stroke_width, fill)) = icon {
                 graph::with(|graph| graph.set_icon(el, Some(crate::graph::IconPaint { data, mirrored, stroke_width, fill })));
             }
+            let (label, label_rule) = super::element::semantic_text(label, label_rule);
+            let (description, description_rule) = super::element::semantic_text(description, description_rule);
+            let (role_description, role_description_rule) = super::element::semantic_text(role_description, None);
             if role.is_some() || label.is_some() || href.is_some() || description.is_some() || role_description.is_some() || declared != Default::default() {
-                let semantics = crate::a11y::Semantics { role, label: label.map(ElementText::Owned), label_message, href: href.map(ElementText::Owned), description: description.map(ElementText::Owned), role_description: role_description.map(ElementText::Owned), declared, ..Default::default() };
+                let semantics = crate::a11y::Semantics { role, label: label.map(ElementText::Owned), href: href.map(ElementText::Owned), description: description.map(ElementText::Owned), role_description: role_description.map(ElementText::Owned), declared, ..Default::default() };
                 graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().semantics = Some(Box::new(semantics)) });
             }
             // After the semantics above, which it fills in.
@@ -415,6 +418,9 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             if let Some(f) = description_rule {
                 cx.bind(families.description, el, f);
+            }
+            if let Some(f) = role_description_rule {
+                cx.bind(families.role_description, el, f);
             }
             if let Some(f) = inert {
                 cx.bind(families.inert, el, f);

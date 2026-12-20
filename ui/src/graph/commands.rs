@@ -67,6 +67,8 @@ pub(crate) enum Attr {
     DetailsSource(Option<crate::view::ElementRef>),
     /// Its description (`aria-description`); empty: none.
     Description(ElementText),
+    /// Its localized role name (`aria-roledescription`).
+    RoleDescription(ElementText),
     /// A range's value, minimum and maximum, for assistive technology.
     Value(Option<[f32; 3]>),
     /// Its place in its set and the set's size, for assistive technology.
@@ -209,6 +211,11 @@ impl Graph<'_> {
             Attr::Description(text) => {
                 if let Some(data) = self.data_mut(el) {
                     data.extra_mut().semantics.get_or_insert_with(Default::default).description = (!text.as_str().is_empty()).then_some(text);
+                }
+            }
+            Attr::RoleDescription(text) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).role_description = Some(text);
                 }
             }
             Attr::Inert(inert) => {

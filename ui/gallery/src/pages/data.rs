@@ -150,7 +150,7 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let attempt = cx.input(1u32);
     let status = cx.resource(move |cx| cx[attempt], |attempt| async move {
         sleep(LATENCY).await;
-        if attempt % 2 == 0 { Err(Text::from(M::ServerError)) } else { Ok(Text::from(M::Succeeded(attempt))) }
+        if attempt % 2 == 0 { Err(M::ServerError) } else { Ok(M::Succeeded(attempt)) }
     });
     let value = status.value;
     // Keep the current branch while the response stays in the same state.
@@ -159,9 +159,9 @@ fn flaky<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             0 => rx::row().items_center().gap_2().child(spinner().size(Axes::BOTH, px(14.0))).child(caption(rx::label(M::Requesting))),
             1 => rx::row().items_center().gap_2()
                 .child(rx::icon(IconName::CircleCheck).size(Axes::BOTH, px(16.0)).text_color(rgb(0x16a34a)))
-                .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => s.clone(), _ => Text::default() }))),
+                .child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Ok(s)) => Text::from(s.clone()), _ => Text::default() }))),
             _ => rx::div().gap_2()
-                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Err(error)) => error.clone(), _ => Text::default() }))))
+                .child(rx::row().items_center().gap_2().child(rx::icon(IconName::CircleAlert).size(Axes::BOTH, px(16.0)).text_color(rgb(0xdc2626))).child(rx::div().text_sm().child(rx::text(move |cx| match &cx[value] { Some(Err(error)) => Text::from(error.clone()), _ => Text::default() }))))
                 .child(rx::row().child(Button::new(M::Retry).id(Ids::Retry).with_size(Size::Small).outline().on_click(move |cx| cx[attempt] += 1))),
         }
     });

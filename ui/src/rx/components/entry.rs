@@ -490,9 +490,9 @@ impl<'b> OtpInput<'b> {
     pub fn on_complete(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.complete = Some(Box::new(f)); self }
 }
 
-/// The digits of `text`, at most `length`: ASCII and full-width digits.
+/// The digits of `text`, at most `length`: normalized like a number field.
 pub(crate) fn otp_digits(text: &str, length: usize) -> String {
-    text.chars().filter_map(|c| if c.is_ascii_digit() { Some(c) } else { (c as u32).checked_sub('０' as u32).and_then(|d| char::from_digit(d, 10)) }).take(length).collect()
+    text.chars().filter_map(super::forms::digit).take(length).collect()
 }
 
 impl<'b> From<OtpInput<'b>> for View<'b> {
