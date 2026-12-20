@@ -392,6 +392,17 @@ pub(super) fn damage_change(old: &Segment, new: &Segment, place: &Place, text: &
         out.push(place.device(old.drawn));
         out.push(place.device(new.drawn));
     } else {
+        // A clipped document can have many more glyphs than the viewport
+        // can show. Replaying its visible area is cheaper than flattening
+        // and comparing two document-sized sequences of damage units.
+        if old.glyphs.len() + new.glyphs.len() > 32_768 && place.matrix.is_none() {
+            let drawn = damage::union(&old.drawn, &new.drawn);
+            let height = |rect: IRect| i64::from(rect.y1) - i64::from(rect.y0);
+            if height(drawn) > 4 * height(place.clip) {
+                out.push(place.device(drawn));
+                return;
+            }
+        }
         diff_damage(old, new, place, text, scale, scratch, out);
     }
 }

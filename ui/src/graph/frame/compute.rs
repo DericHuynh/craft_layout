@@ -353,13 +353,19 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
             block.place(lines, content.x, content.y, room, align, cuts, glyphs, decorated.then_some(&mut spans));
             let end = glyphs.len() as u32;
             let skew = if resolved.italic { 0.2 } else { 0.0 };
-            let placed = if runs.is_empty() { Vec::new() } else { block.placed(lines, room, cuts) };
-            if !runs.is_empty() && placed.len() as u32 == end - start {
+            // Bound a long text run's footprint so incremental replay can
+            // skip the glyphs above and below a scrolling viewport.
+            let band_rows = 8;
+            let banded = lines.len() > 64 && (!runs.is_empty() || (!decorated && ellipsis.is_none()));
+            let grouped = banded || !runs.is_empty();
+            let placed = if grouped { block.placed(lines, room, cuts) } else { Vec::new() };
+            if grouped && placed.len() as u32 == end - start {
                 // Rich text: each glyph takes its run's color, slant and
                 // decoration by the byte it starts at (an ellipsis takes the
                 // element's), and its font from the shaping.
-                let look = |glyph: &crate::text::Placed| {
-                    let style = runs.iter().find(|run| glyph.byte >= run.start && glyph.byte < run.end).map(|run| run.style).unwrap_or_default();
+                let mut lookup = crate::text::SpanLookup::new(runs);
+                let mut look = |glyph: &crate::text::Placed| {
+                    let style = lookup.at(glyph.byte);
                     (
                         glyph.font,
                         style.color.unwrap_or(resolved.color),
@@ -368,15 +374,22 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
                     )
                 };
                 // One glyph run per stretch of one font, color and slant.
-                let mut run = start;
-                for (i, glyph) in placed.iter().enumerate() {
-                    let (font, color, skew, _) = look(glyph);
-                    let ends = placed.get(i + 1).is_none_or(|next| { let (f, c, s, _) = look(next); (f, c, s) != (font, color, skew) });
-                    if ends {
-                        let stop = start + i as u32 + 1;
-                        ops.push(PaintOp::Glyphs { font, size: resolved.size, color, skew, opacity, start: run, end: stop });
-                        run = stop;
+                if let Some((first, rest)) = placed.split_first() {
+                    let (mut font, mut color, mut skew, _) = look(first);
+                    let mut band = first.line / band_rows;
+                    let mut run = start;
+                    for (i, glyph) in rest.iter().enumerate() {
+                        let (next_font, next_color, next_skew, _) = look(glyph);
+                        let next_band = glyph.line / band_rows;
+                        if (font, color, skew) != (next_font, next_color, next_skew) || (banded && band != next_band) {
+                            let stop = start + i as u32 + 1;
+                            ops.push(PaintOp::Glyphs { font, size: resolved.size, color, skew, opacity, start: run, end: stop });
+                            (font, color, skew) = (next_font, next_color, next_skew);
+                            band = next_band;
+                            run = stop;
+                        }
                     }
+                    ops.push(PaintOp::Glyphs { font, size: resolved.size, color, skew, opacity, start: run, end });
                 }
                 // Decorations: under each stretch of glyphs of one line,
                 // decoration and color that touch.

@@ -8,6 +8,7 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::view::SpanRange;
+use crate::held::{ElementText, TextContent};
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -19,7 +20,7 @@ use alloc::vec::Vec;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     /// Its words, as read (inserted values not marked).
-    words: Cow<'static, str>,
+    words: ElementText,
     /// What few texts have (inserted values, runs, a message's arguments
     /// and tooltip): boxed, `None` when it would be empty, so a text is
     /// five words.
@@ -34,6 +35,7 @@ struct More {
     isolates: Vec<(u32, u32)>,
     /// Runs in styles of their own, over `words`.
     runs: Vec<SpanRange>,
+    viewport: Option<crate::text::TextViewport>,
     /// A message's arguments: where each landed in `words` (a translation
     /// may move them).
     args: Vec<Option<(u32, u32)>>,
@@ -77,6 +79,8 @@ enum Source {
     Message { key: crate::name::NameId },
     /// The user's or a server's words: not the app's to translate.
     Data,
+    /// A document whose byte offsets include its literal bidi controls.
+    Document,
     /// English written in place, not yet a message.
     Untranslated,
     /// Runs joined ([`Text::spans`]): where the least translated run came
@@ -95,7 +99,7 @@ pub(crate) enum TextOrigin {
 impl core::ops::Deref for Text {
     type Target = str;
     /// Its words (a message's in the language it was built in).
-    fn deref(&self) -> &str { &self.words }
+    fn deref(&self) -> &str { self.words.as_str() }
 }
 
 impl Default for Text {
@@ -105,7 +109,8 @@ impl Default for Text {
 
 impl Text {
     fn new(words: impl Into<Cow<'static, str>>, more: More, source: Source) -> Self {
-        Text { words: words.into(), more: more.boxed(), source }
+        let words = match words.into() { Cow::Borrowed(words) => ElementText::Static(words), Cow::Owned(words) => ElementText::Owned(words) };
+        Text { words, more: more.boxed(), source }
     }
 
     /// A message's words translated again, in the locale now (`None` for
@@ -157,7 +162,7 @@ impl Text {
         let mut origin = TextOrigin::Message;
         for span in spans {
             let at = words.len() as u32;
-            words.push_str(&span.text.words);
+            words.push_str(&span.text);
             isolates.extend(span.text.isolates().iter().map(|&(a, b)| (a + at, b + at)));
             runs.extend(span.text.runs().iter().map(|r| SpanRange { start: r.start + at, end: r.end + at, ..*r }));
             if let Some(run) = span.range(at, words.len() as u32) { runs.push(run); }
@@ -165,6 +170,28 @@ impl Text {
         }
         runs.sort_by_key(|r| r.start);
         Text::new(words, More { isolates, runs, ..More::default() }, Source::Joined(origin))
+    }
+
+    /// Styles already indexed into the same data string, in start order.
+    pub(crate) fn styled_data(words: String, runs: Vec<SpanRange>) -> Text {
+        Text::new(words, More { runs, ..More::default() }, Source::Joined(TextOrigin::Data))
+    }
+
+    pub(crate) fn styled_document(words: alloc::sync::Arc<str>, runs: Vec<SpanRange>) -> Text {
+        Text { words: ElementText::Shared(words), more: More { runs, ..More::default() }.boxed(), source: Source::Document }
+    }
+
+    pub(crate) fn document_value(words: String) -> Text {
+        Text::new(words, More::default(), Source::Document)
+    }
+
+    pub(crate) fn in_viewport(mut self, viewport: crate::text::TextViewport) -> Self {
+        self.more.get_or_insert_with(Default::default).viewport = Some(viewport);
+        self
+    }
+
+    pub(crate) fn viewport(&self) -> Option<&crate::text::TextViewport> {
+        self.more.as_ref()?.viewport.as_ref()
     }
 
     /// The message's argument `index` (in its declaration's order) in a
@@ -175,7 +202,7 @@ impl Text {
     pub fn style_arg(mut self, index: usize, style: impl FnOnce(Span) -> Span) -> Text {
         let Source::Message { .. } = &self.source else { return self };
         let Some(&Some((start, end))) = self.more.as_ref().and_then(|m| m.args.get(index)) else { return self };
-        let words = String::from(&self.words[start as usize..end as usize]);
+        let words = String::from(&self[start as usize..end as usize]);
         if let Some(run) = style(span(Text::data(words))).range(start, end) {
             let more = self.more.get_or_insert_with(Default::default);
             more.runs.push(run);
@@ -187,7 +214,7 @@ impl Text {
 
     /// Its words now, in the active strings (for names, tooltips and
     /// placeholders).
-    pub fn words(&self) -> String { String::from(&*self.words) }
+    pub fn words(&self) -> String { String::from(self.words.as_str()) }
 
     /// Its words now, taking it.
     pub fn into_words(self) -> String { self.words.into_owned() }
@@ -211,7 +238,17 @@ impl Text {
     /// Its text as the graph takes it: inserted values marked for
     /// isolation (the graph strips the marks).
     pub(crate) fn shown(&self) -> String {
-        if self.isolates().is_empty() { self.words() } else { crate::strings::mark_isolates(&self.words, self.isolates()) }
+        if self.isolates().is_empty() { self.words() } else { crate::strings::mark_isolates(self, self.isolates()) }
+    }
+
+    pub(crate) fn graph_text(&self) -> TextContent {
+        if !self.isolates().is_empty() { return TextContent::Marked(ElementText::Owned(self.shown())); }
+        self.graph_value_text()
+    }
+
+    pub(crate) fn graph_value_text(&self) -> TextContent {
+        if self.source == Source::Document { TextContent::Verbatim(self.words.clone()) }
+        else { TextContent::Marked(self.words.clone()) }
     }
 
     /// Its styled runs.
@@ -219,7 +256,7 @@ impl Text {
 
     /// Where its words came from.
     pub(crate) fn origin(&self) -> TextOrigin {
-        match self.source { Source::Message { .. } => TextOrigin::Message, Source::Data => TextOrigin::Data, Source::Untranslated => TextOrigin::Untranslated, Source::Joined(origin) => origin }
+        match self.source { Source::Message { .. } => TextOrigin::Message, Source::Data | Source::Document => TextOrigin::Data, Source::Untranslated => TextOrigin::Untranslated, Source::Joined(origin) => origin }
     }
 
     /// Whether it is English written in place ([`Text::untranslated`]), or has a

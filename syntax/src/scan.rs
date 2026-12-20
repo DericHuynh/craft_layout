@@ -380,13 +380,32 @@ pub fn block_comment(s: &[u8], at: usize) -> Scan {
     let mut depth = 1;
     let mut i = at + 2;
     loop {
+        // A viewport can cut through a long or still-open comment. Skip
+        // ordinary bytes in blocks while retaining the same logical peek.
+        let tail = &s[i..];
+        let skipped = tail.as_chunks::<8>().0.iter().take_while(|chunk| {
+            let bytes = u64::from_ne_bytes(**chunk);
+            !has_zero_byte(bytes ^ u64::from_ne_bytes([b'*'; 8])) && !has_zero_byte(bytes ^ u64::from_ne_bytes([b'/'; 8]))
+        }).count() * 8;
+        let Some(delimiter) = tail[skipped..].iter().position(|&b| matches!(b, b'*' | b'/')) else {
+            let _ = c.get(s.len());
+            return c.none(at);
+        };
+        i += skipped + delimiter;
         match c.get(i) {
-            None => return c.none(at),
             Some(b'*') if c.get(i + 1) == Some(b'/') => { depth -= 1; i += 2; if depth == 0 { return c.ok(i); } }
             Some(b'/') if c.get(i + 1) == Some(b'*') => { depth += 1; i += 2; }
-            Some(_) => i += 1,
+            _ => i += 1,
         }
     }
+}
+
+/// Subtracting one sets a high bit in any zero byte. Mask away high
+/// bits already present in the original word.
+fn has_zero_byte(bytes: u64) -> bool {
+    let low = u64::from_ne_bytes([1; 8]);
+    let high = u64::from_ne_bytes([0x80; 8]);
+    bytes.wrapping_sub(low) & !bytes & high != 0
 }
 
 pub fn starts_slash(b: u8) -> bool { b == b'/' }

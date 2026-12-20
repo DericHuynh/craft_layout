@@ -11,20 +11,14 @@
 //!   (`image_changed`).
 
 use super::*;
+use crate::held::TextContent;
 
 impl Graph<'_> {
-    pub(crate) fn set_text(&mut self, el: El, text: ElementText) {
-        // Marked values (a message's arguments) become isolated ranges; the
-        // marks are not part of the text.
-        let (text, isolates) = if text.as_str().contains(['\u{2068}', '\u{2069}']) {
-            let (text, isolates) = crate::strings::strip_isolates(text.as_str());
-            (ElementText::Owned(text), isolates)
-        } else {
-            (text, Vec::new())
-        };
+    pub(crate) fn set_text(&mut self, el: El, content: TextContent) {
+        let (text, isolates) = content.resolve();
         self.set_isolates(el, isolates);
         let Some(data) = self.data_mut(el) else { return };
-        if data.text() == text.as_str() {
+        if data.text_part.get().map_or(text.as_str().is_empty(), |part| *part.text == text) {
             return;
         }
         let change = data.text_part_mut().text.set(text);
@@ -32,9 +26,6 @@ impl Graph<'_> {
         self.announce_from(el);
         self.refresh_text(el, true);
     }
-
-
-
     pub(crate) fn set_spans(&mut self, el: El, spans: Vec<crate::text::TextSpan>) {
         let Some(data) = self.data_mut(el) else { return };
         if data.text_spans() == &spans[..] {
@@ -45,6 +36,13 @@ impl Graph<'_> {
         // again either way (its color does not).
         self.refresh_text(el, true);
         self.invalidate_with(el, crate::invalidation::flags_for(class::TEXT));
+    }
+
+    pub(crate) fn set_text_viewport(&mut self, el: El, viewport: Option<crate::text::TextViewport>) {
+        let Some(data) = self.data_mut(el) else { return };
+        if data.text_part.get().and_then(TextPart::viewport) == viewport.as_ref() { return; }
+        data.text_part_mut().edit_rare(|rare| rare.viewport = viewport);
+        self.refresh_text(el, true);
     }
 
     pub(crate) fn set_isolates(&mut self, el: El, isolates: Vec<(u32, u32)>) {
@@ -221,7 +219,7 @@ impl Graph<'_> {
         {
             let texts: Vec<(&str, TextFormat, &[(u32, u32)])> = jobs.iter().filter_map(|(el, _, text, format, plain)| {
                 let data = self.tree.context(*el)?;
-                if !data.text_spans().is_empty() { return None; }
+                if !data.text_spans().is_empty() || data.text_part.get().and_then(TextPart::viewport).is_some() { return None; }
                 Some(if *plain { (data.text(), *format, data.text_part.get().map_or(&[][..], TextPart::isolates)) } else { (text.as_str(), *format, &[][..]) })
             }).collect();
             let _s = crate::stages::span("shape.prepare");
@@ -230,7 +228,10 @@ impl Graph<'_> {
         let _s = crate::stages::span("shape.apply");
         for (el, no_wrap_changed, text, format, plain) in jobs {
             let Some(data) = self.tree.context(el) else { continue };
-            let block = if plain {
+            let viewport = data.text_part.get().and_then(TextPart::viewport);
+            let block = if let Some(viewport) = viewport.filter(|_| plain && data.text_style().no_wrap && !data.text_style().fit) {
+                Arc::new(self.win.text.layout_viewport(data.text(), format, data.text_spans(), viewport, data.block()))
+            } else if plain {
                 let isolates = data.text_part.get().map_or(&[][..], TextPart::isolates);
                 self.win.text.shared(data.text(), format, isolates, data.text_spans())
             } else {

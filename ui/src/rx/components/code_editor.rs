@@ -1,16 +1,16 @@
 //! A code editor: a text field for code, with syntax colors, numbered
 //! lines and a status line, after the kit's `Editor`.
 //!
-//! With the `syntax` feature, Rust, JSON, TOML and JavaScript are parsed by craft_syntax and
-//! kept parsed as the code is edited ([`LiveHighlight`](crate::highlight::LiveHighlight)):
-//! a keystroke reparses around itself and matches the highlight query
-//! again only on the chunks of the tree it made (the function typed in,
-//! and the few large nodes above it). Other languages, and builds without
-//! the feature, go through the tokenizer ([`crate::highlight::tokens`]).
+//! With the `syntax` feature, Rust, JSON, TOML and JavaScript use a
+//! retained craft_syntax parse through the visible lines. An edit reuses
+//! unchanged syntax nodes and their highlight captures. Other languages
+//! and builds without the feature use the tokenizer.
 
 use super::{Binding, Bound, IntoBinding, Labeled, Ui, View, div};
 use crate::a11y::Role;
-use crate::highlight::{CodeHighlighting, Language, SyntaxColors, SyntaxTheme};
+use crate::highlight::{CodeHighlighting, Language, SyntaxColors};
+#[cfg(all(test, feature = "syntax"))]
+use crate::highlight::SyntaxTheme;
 use crate::rx::Text;
 use crate::strings::KitMessage;
 use crate::style::{StyleRefinement, Styled};
@@ -29,6 +29,7 @@ pub fn highlighted(language: Language, text: &str) -> Text {
 
 /// `text` as code is highlighted under `syntax` ([`CodeHighlighting`]):
 /// in its colors, or plain when it is off.
+#[cfg(all(test, feature = "syntax"))]
 fn highlighted_as(syntax: SyntaxTheme, language: Language, text: &str) -> Text {
     match syntax.colors() {
         Some(colors) => crate::highlight::styled(language, text, &colors),
@@ -38,26 +39,33 @@ fn highlighted_as(syntax: SyntaxTheme, language: Language, text: &str) -> Text {
 
 /// What an editor keeps to highlight its code through edits: its parse,
 /// with the `syntax` feature.
-#[cfg(feature = "syntax")]
+#[cfg(all(test, feature = "syntax"))]
 pub(crate) type Live = core::cell::RefCell<Option<crate::highlight::LiveHighlight>>;
-#[cfg(not(feature = "syntax"))]
-pub(crate) type Live = ();
 
 /// `text` as an editor highlights it under `syntax`: Rust, JSON, TOML and JavaScript from its
 /// parse kept in `live` (made at the first call), with the `syntax`
 /// feature; every other language, and without the feature, as
 /// [`highlighted_as`].
-pub(crate) fn highlighted_live(live: &Live, syntax: SyntaxTheme, language: Language, text: &str) -> Text {
-    #[cfg(feature = "syntax")]
+#[cfg(all(test, feature = "syntax"))]
+fn highlighted_live(live: &Live, syntax: SyntaxTheme, language: Language, text: &str) -> Text {
+    if text.is_empty() && live.borrow().is_none() {
+        return Text::default();
+    }
     if let Some(colors) = syntax.colors() && crate::highlight::LiveHighlight::covers(language) {
         let mut live = live.borrow_mut();
-        if live.is_none() { *live = crate::highlight::LiveHighlight::new(language, text); }
+        if live.is_none() {
+            let _stage = crate::stages::span("editor.syntax.init");
+            *live = crate::highlight::LiveHighlight::new(language, text);
+        }
         if let Some(h) = live.as_mut() {
-            let tokens = h.tokens(text);
+            let tokens = {
+                let _stage = crate::stages::span("editor.syntax.update");
+                h.tokens(text)
+            };
+            let _stage = crate::stages::span("editor.syntax.style");
             return crate::highlight::styled_tokens(text, tokens.iter().cloned(), &colors);
         }
     }
-    let _ = live;
     highlighted_as(syntax, language, text)
 }
 
@@ -139,6 +147,7 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             let CodeEditor { value, language, rows, read_only, caret, scroll_row, name, id, style: _ } = editor;
             let value: Bound<'b, String> = cx.place(value);
             let len = cx[value].len();
+            let controlled_caret = caret.is_some();
             let caret: Bound<'b, usize> = cx.bound_or(caret, len);
             let anchor = cx.input(len);
             let colors = crate::theme::colors();
@@ -146,10 +155,26 @@ impl<'b> From<CodeEditor<'b>> for View<'b> {
             // above, else the window's, followed as it changes), as
             // Markdown's code blocks are.
             let provided = crate::env::EnvKey::subtree(&CodeHighlighting, cx);
-            // The parse kept through edits (Rust, JSON, TOML, JavaScript; `syntax`).
-            let live: alloc::rc::Rc<Live> = alloc::rc::Rc::new(Default::default());
+            // The editor keeps the parse of the source needed by its viewport.
+            #[cfg(feature = "syntax")]
+            let viewport = core::cell::RefCell::new(None::<crate::highlight::ViewportHighlight>);
             let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
-                .highlight_with(move |cx, text| highlighted_live(&live, provided.unwrap_or_else(|| crate::env::get(cx, CodeHighlighting)), language, text))
+                .preserve_bound_caret(controlled_caret)
+                .viewport_highlight(move |cx, text, range| {
+                    let syntax = provided.unwrap_or_else(|| crate::env::get(cx, CodeHighlighting));
+                    let Some(colors) = syntax.colors() else { return Text::styled_document(text.clone(), Vec::new()); };
+                    if text.is_empty() || language == Language::Plain { return Text::styled_document(text.clone(), Vec::new()); }
+                    #[cfg(feature = "syntax")]
+                    {
+                        let mut viewport = viewport.borrow_mut();
+                        if viewport.is_none() { *viewport = crate::highlight::ViewportHighlight::new(language); }
+                        if let Some(viewport) = viewport.as_mut() {
+                            let _stage = crate::stages::span("editor.viewport_syntax");
+                            return crate::highlight::styled_document_tokens(text, viewport.tokens(text, range).iter().cloned(), &colors);
+                        }
+                    }
+                    crate::highlight::styled_viewport(language, text, range, &colors)
+                })
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
             if let Some(f) = read_only { field = field.read_only_with(f); }
             if let Some(row) = scroll_row { field = field.scroll_row(row); }

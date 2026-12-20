@@ -645,6 +645,51 @@ fn offset(text: &str, row: usize, col: usize) -> usize {
 mod editor {
     use super::*;
 
+    #[test]
+    fn literal_bidi_controls_survive_in_source_and_the_accessible_value() {
+        let line = "let name = \"\u{2068}שלום\u{2069}\";";
+        for source in [String::from(line), format!("{line}\n{}", numbered(200))] {
+            let mut editor = code_editor(&source, 8, 0, 0);
+            let harness = editor.app.harness();
+            assert_eq!(harness.value(Target::Named("Code editor")), source);
+            assert!(harness.texts().iter().any(|text| text == &source));
+        }
+    }
+
+    #[test]
+    fn active_row_is_painted_behind_the_code_and_gutter() {
+        use craft_ui::exhaustive::PaintOpRef;
+        let mut editor = code_editor("let a = 1;\nlet b = 2;", 3, 0, 0);
+        let scene = editor.app.harness().paint_of(Target::Named("Code editor"));
+        let active_row = scene.ops.iter().position(|op| matches!(op.as_exhaustive(), PaintOpRef::Quad { background: Some(_), opacity, bounds, .. }
+            if (*opacity - 0.6).abs() < 0.01 && (bounds.height - 20.0).abs() < 0.01));
+        let first_text = scene.ops.iter().position(|op| matches!(op.as_exhaustive(), PaintOpRef::Glyphs { .. }));
+        assert!(active_row.expect("active row fill") < first_text.expect("editor text"));
+    }
+
+    #[test]
+    fn opening_a_large_buffer_honors_the_app_owned_caret() {
+        let document = HostCell::new((String::new(), 0usize));
+        let incoming = document.clone();
+        let mut app = WebApp::rx(600.0, 420.0, move |cx| {
+            let code = cx.input(String::new());
+            let caret = cx.input(0usize);
+            cx.effect(move |cx| incoming.get(cx), move |cx, (text, at)| {
+                cx[code] = text;
+                cx[caret] = at;
+            });
+            CodeEditor::new(code).rows(8).caret(caret).into()
+        });
+        app.frame(0.0);
+        app.harness().focus(Target::Named("Code editor"));
+        document.set((numbered(4096), 3));
+        app.frame(16.0);
+        let state = app.text_input_state().unwrap();
+        assert_eq!(state.selection, (3, 3));
+        assert!(state.text.ends_with("Line 4095"));
+        assert!(state.selection_rect.y < state.control_rect.y + 30.0);
+    }
+
     /// The app sets the top row, and reads it back; as far as the last
     /// line at the top.
     #[test]

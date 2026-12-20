@@ -117,6 +117,48 @@ pub(crate) struct TextSpan {
     pub style: SpanStyle,
 }
 
+/// Finds the first matching span in start order. Most glyphs stay inside
+/// the previous match or gap. For overlapping spans, prefix ends retain
+/// first-match precedence even when individual ends run out of order.
+pub(crate) struct SpanLookup<'a> {
+    spans: &'a [TextSpan],
+    prefix_ends: Vec<u32>,
+    cached: (u32, u32, SpanStyle),
+}
+
+impl<'a> SpanLookup<'a> {
+    pub(crate) fn new(spans: &'a [TextSpan]) -> Self {
+        debug_assert!(spans.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        let mut prefix_ends = Vec::new();
+        if spans.windows(2).any(|pair| pair[0].end > pair[1].end) {
+            let mut last = 0;
+            prefix_ends.extend(spans.iter().map(|span| { last = last.max(span.end); last }));
+        }
+        Self { spans, prefix_ends, cached: (0, 0, SpanStyle::default()) }
+    }
+
+    #[inline]
+    pub(crate) fn at(&mut self, byte: u32) -> SpanStyle {
+        let (start, end, style) = self.cached;
+        if start <= byte && byte < end { return style; }
+        if byte == u32::MAX { return SpanStyle::default(); }
+        let index = if self.prefix_ends.is_empty() {
+            self.spans.partition_point(|span| span.end <= byte)
+        } else {
+            self.prefix_ends.partition_point(|&end| end <= byte)
+        };
+        let after = if index == 0 { 0 } else {
+            self.prefix_ends.get(index - 1).copied().unwrap_or(self.spans[index - 1].end)
+        };
+        self.cached = match self.spans.get(index) {
+            Some(span) if span.start <= byte => (after.max(span.start), span.end, span.style),
+            Some(span) => (after, span.start, SpanStyle::default()),
+            None => (after, u32::MAX, SpanStyle::default()),
+        };
+        self.cached.2
+    }
+}
+
 /// `[start, end)` cut where the font changes: each of `runs`' parts in it
 /// (byte ranges with their font, in order), and `base` between them.
 /// One run's glyphs: ids, advances (ems), offsets (ems) and clusters
@@ -668,11 +710,45 @@ impl Shaped {
     }
 }
 
+/// A paragraph's shaping inputs. Look up borrowed ranges without
+/// serializing them or copying the paragraph on a cache hit.
+#[derive(Clone, Hash, Eq, PartialEq)]
+struct ShapeKey {
+    font: FontKey,
+    rtl: bool,
+    features: u32,
+    text: Box<str>,
+    isolates: Box<[(u32, u32)]>,
+    runs: Box<[(u32, u32, FontKey)]>,
+}
+
+#[derive(Hash)]
+struct ShapeQuery<'a> {
+    font: FontKey,
+    rtl: bool,
+    features: u32,
+    text: &'a str,
+    isolates: &'a [(u32, u32)],
+    runs: &'a [(u32, u32, FontKey)],
+}
+
+impl ShapeQuery<'_> {
+    fn to_key(&self) -> ShapeKey {
+        ShapeKey { font: self.font, rtl: self.rtl, features: self.features, text: self.text.into(), isolates: self.isolates.into(), runs: self.runs.into() }
+    }
+}
+
+impl hashbrown::Equivalent<ShapeKey> for ShapeQuery<'_> {
+    fn equivalent(&self, key: &ShapeKey) -> bool {
+        self.font == key.font && self.rtl == key.rtl && self.features == key.features
+            && self.text == &*key.text && self.isolates == &*key.isolates && self.runs == &*key.runs
+    }
+}
+
 /// The fonts and caches. One per UI.
 pub(crate) struct TextSystem {
     faces: Vec<Face>,
-    shaped: HashMap<(FontKey, bool, u32), HashMap<Box<str>, Arc<Shaped>>>,
-    shaped_count: usize,
+    shaped: HashMap<ShapeKey, Arc<Shaped>>,
     outlines: HashMap<(FontKey, u32), Rc<[f32]>>,
     /// Each font instance's glyph ink boxes, by glyph id, from the
     /// outlines: NaN not read yet, `x0 > x1` no ink.
@@ -693,7 +769,7 @@ const SHAPE_CACHE_LIMIT: usize = 16_384;
 impl TextSystem {
     pub(crate) fn new() -> Self {
         #[allow(unused_mut)]
-        let mut system = Self { faces: Vec::new(), shaped: HashMap::new(), shaped_count: 0, outlines: HashMap::new(), ink: Vec::new(), asked: Vec::new(), asked_chars: alloc::collections::BTreeSet::new(), blocks: Vec::new() };
+        let mut system = Self { faces: Vec::new(), shaped: HashMap::new(), outlines: HashMap::new(), ink: Vec::new(), asked: Vec::new(), asked_chars: alloc::collections::BTreeSet::new(), blocks: Vec::new() };
         #[cfg(feature = "font-inter")]
         system.add_font(INTER);
         #[cfg(feature = "font-hebrew")]
@@ -726,7 +802,6 @@ impl TextSystem {
 
     pub(crate) fn clear_caches(&mut self) {
         self.shaped.clear();
-        self.shaped_count = 0;
         self.blocks.clear();
         self.outlines.clear();
         self.ink.clear();
@@ -897,15 +972,12 @@ impl TextSystem {
     /// reorders each line for display.
     fn shape(&mut self, font: FontKey, text: &str, format: &TextFormat, isolates: &[(u32, u32)], runs: &[(u32, u32, FontKey)]) -> Arc<Shaped> {
         let (rtl, features) = (format.rtl, format.features);
-        // Isolates change the levels and runs the fonts, so they are part
-        // of the key.
-        let key: alloc::borrow::Cow<'_, str> = if isolates.is_empty() && runs.is_empty() { text.into() } else { alloc::format!("{text}\u{0}{isolates:?}{runs:?}").into() };
-        if let Some(shaped) = self.shaped.get(&(font, rtl, features)).and_then(|strings| strings.get(&*key)) {
+        let query = ShapeQuery { font, rtl, features, text, isolates, runs };
+        if let Some(shaped) = self.shaped.get(&query) {
             return shaped.clone();
         }
-        if self.shaped_count >= SHAPE_CACHE_LIMIT {
+        if self.shaped.len() >= SHAPE_CACHE_LIMIT {
             self.shaped.clear();
-            self.shaped_count = 0;
         }
         let Glyphs { mut ids, mut advances, mut dx, mut dy, mut clusters, mut levels, mut fonts } = shape_primary(text, font, rtl, features, isolates, runs, &mut |f, t, r, feat| self.shape_run(f, t, r, feat));
         // Font fallback: runs of glyphs the font lacks (glyph 0), shaped
@@ -955,8 +1027,7 @@ impl TextSystem {
             }
         }
         let shaped = Arc::new(finish(text, font, Glyphs { ids, advances, dx, dy, clusters, levels, fonts }));
-        self.shaped.entry((font, rtl, features)).or_default().insert(key.into(), shaped.clone());
-        self.shaped_count += 1;
+        self.shaped.insert(query.to_key(), shaped.clone());
         shaped
     }
 
@@ -966,10 +1037,8 @@ impl TextSystem {
     /// is left to that (fallback fonts load on this thread).
     #[cfg(feature = "std")]
     pub(crate) fn prepare(&mut self, texts: &[(&str, TextFormat, &[(u32, u32)])]) {
-        struct Miss { font: FontKey, rtl: bool, features: u32, key: String, paragraph: String, isolates: Vec<(u32, u32)> }
-        let no_runs: &[(u32, u32, FontKey)] = &[];
-        let mut misses: Vec<Miss> = Vec::new();
-        let mut seen: hashbrown::HashSet<(FontKey, bool, u32, String)> = hashbrown::HashSet::new();
+        let mut misses = Vec::new();
+        let mut seen = hashbrown::HashSet::new();
         // A group's first paragraph is shaped here: its instance makes its
         // plans once, for the threads to share.
         let mut warmed: Vec<(FontKey, bool, u32)> = Vec::new();
@@ -991,15 +1060,16 @@ impl TextSystem {
                         (a < b).then(|| ((a - start) as u32, (b - start) as u32))
                     })
                     .collect();
-                let key: String = if local.is_empty() { paragraph.into() } else { alloc::format!("{paragraph}\u{0}{local:?}{no_runs:?}") };
-                if self.shaped.get(&(font, rtl, features)).is_some_and(|strings| strings.contains_key(&*key)) { continue; }
+                let query = ShapeQuery { font, rtl, features, text: paragraph, isolates: &local, runs: &[] };
+                if self.shaped.contains_key(&query) { continue; }
                 if !warmed.contains(&(font, rtl, features)) {
                     warmed.push((font, rtl, features));
                     self.shape(font, paragraph, &format, &local, &[]);
                     continue;
                 }
-                if !seen.insert((font, rtl, features, key.clone())) { continue; }
-                misses.push(Miss { font, rtl, features, key, paragraph: paragraph.into(), isolates: local });
+                let key = query.to_key();
+                if !seen.insert(key.clone()) { continue; }
+                misses.push(key);
             }
         }
         if misses.is_empty() { return; }
@@ -1016,22 +1086,20 @@ impl TextSystem {
         // In chunks, each with the plans it makes for segment properties
         // the instances lack (a plan costs more than a short paragraph).
         let chunk = misses.len().div_ceil(64).max(16);
-        let chunks: Vec<&[Miss]> = misses.chunks(chunk).collect();
+        let chunks: Vec<&[ShapeKey]> = misses.chunks(chunk).collect();
         let shaped: Vec<Option<Shaped>> = craft_scene::__par_map_by(&chunks, 1, |part| {
             let mut made = Vec::new();
             part.iter().map(|m| {
-                let glyphs = shape_primary(&m.paragraph, m.font, m.rtl, m.features, &m.isolates, &[], &mut |f, t, r, feat| shape_run_shared(faces, &mut made, f, t, r, feat));
-                (!(fallback && glyphs.ids.contains(&0))).then(|| finish(&m.paragraph, m.font, glyphs))
+                let glyphs = shape_primary(&m.text, m.font, m.rtl, m.features, &m.isolates, &[], &mut |f, t, r, feat| shape_run_shared(faces, &mut made, f, t, r, feat));
+                (!(fallback && glyphs.ids.contains(&0))).then(|| finish(&m.text, m.font, glyphs))
             }).collect::<Vec<_>>()
         }).into_iter().flatten().collect();
         for (m, shaped) in misses.into_iter().zip(shaped) {
             let Some(shaped) = shaped else { continue };
-            if self.shaped_count >= SHAPE_CACHE_LIMIT {
+            if self.shaped.len() >= SHAPE_CACHE_LIMIT {
                 self.shaped.clear();
-                self.shaped_count = 0;
             }
-            self.shaped.entry((m.font, m.rtl, m.features)).or_default().insert(m.key.into(), Arc::new(shaped));
-            self.shaped_count += 1;
+            self.shaped.insert(m, Arc::new(shaped));
         }
     }
 
@@ -1088,6 +1156,8 @@ impl TextSystem {
             }
         }
         fonts.sort_by_key(|run| run.0);
+        let mut next_font = 0;
+        let mut active_fonts = Vec::new();
         let mut base = 0usize;
         let mut last = format.rtl;
         let paragraphs: Vec<Paragraph> = text
@@ -1104,7 +1174,15 @@ impl TextSystem {
                         (a < b).then(|| ((a - start) as u32, (b - start) as u32))
                     })
                     .collect();
-                let runs: Vec<(u32, u32, FontKey)> = fonts.iter()
+                // Advance the font runs once in text order; a run that
+                // crosses a newline remains active on the next paragraph.
+                active_fonts.retain(|&(_, end, _)| end as usize > start);
+                let end = start + paragraph.len();
+                while let Some(&run) = fonts.get(next_font).filter(|run| (run.0 as usize) < end) {
+                    if run.1 as usize > start { active_fonts.push(run); }
+                    next_font += 1;
+                }
+                let runs: Vec<(u32, u32, FontKey)> = active_fonts.iter()
                     .filter_map(|&(a, b, key)| {
                         let (a, b) = ((a as usize).max(start), (b as usize).min(start + paragraph.len()));
                         (a < b && paragraph.is_char_boundary(a - start) && paragraph.is_char_boundary(b - start))
@@ -1124,7 +1202,40 @@ impl TextSystem {
             .collect();
         let width = paragraphs.iter().map(Paragraph::width).fold(0.0, f32::max);
         let metrics = self.face(font).1.metrics;
-        TextBlock { format, font: Some(font), paragraphs, width, metrics, lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
+        TextBlock { format, font: Some(font), paragraphs, width, metrics, viewport: None, lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
+    }
+
+    /// Lay out the requested unwrapped lines, keeping their document byte
+    /// offsets and logical y positions. Adjacent requested lines share one
+    /// shaping job, including their inline font runs.
+    pub(crate) fn layout_viewport(&mut self, text: &str, format: TextFormat, spans: &[TextSpan], viewport: &TextViewport, previous: Option<&TextBlock>) -> TextBlock {
+        let Some(font) = self.select(&format) else { return TextBlock::empty(format) };
+        let mut paragraphs = Vec::new();
+        let mut width = previous.filter(|block| block.format == format && block.viewport.as_ref().is_some_and(|old| Arc::ptr_eq(&old.starts, &viewport.starts)))
+            .map_or(0.0, |block| block.width);
+        for rows in &viewport.rows {
+            let start = viewport.starts[rows.start];
+            let end = viewport.starts.get(rows.end).map_or(text.len(), |&next| next - 1);
+            let mut rtl = format.rtl;
+            if format.auto {
+                // Neutral lines inherit the last strong paragraph, even
+                // when it is above the viewport.
+                for line in text[..start].rsplit('\n') {
+                    if let Some(direction) = crate::intl::direction(line) { rtl = direction == crate::style::Dir::Rtl; break; }
+                }
+            }
+            let local: Vec<_> = spans.iter().take_while(|span| (span.start as usize) < end)
+                .filter_map(|span| {
+                    let lo = start.max(span.start as usize);
+                    let hi = end.min(span.end as usize);
+                    (lo < hi).then(|| TextSpan { start: (lo - start) as u32, end: (hi - start) as u32, style: span.style })
+                }).collect();
+            let piece = self.layout_rich(&text[start..end], TextFormat { rtl, ..format }, &[], &local);
+            width = width.max(piece.width);
+            paragraphs.extend(piece.paragraphs.into_iter().map(|mut paragraph| { paragraph.base += start; paragraph }));
+        }
+        crate::stages::count("editor.shaped_rows", paragraphs.len());
+        TextBlock { format, font: Some(font), paragraphs, width, metrics: self.face(font).1.metrics, viewport: Some(viewport.clone()), lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
     }
 
     /// The ellipsis glyph and its advance at `size`, for truncation.
@@ -1409,11 +1520,40 @@ pub(crate) struct TextBlock {
     #[allow(dead_code)]
     pub width: f32,
     metrics: VMetrics,
+    viewport: Option<TextViewport>,
     /// Locked, not borrowed: a layout on several threads measures it
     /// (`graph::scene::UiMeasure`).
     lines: craft_flat::Lock<Option<(u32, Arc<[Line]>)>>,
     /// The wrap width balanced or pretty lines chose, by box width and mode.
     shaped_wrap: craft_flat::Lock<Option<(u32, TextWrap, f32)>>,
+}
+
+/// The lines available in an unwrapped text block. `rows` are sorted,
+/// disjoint, nonempty ranges into the document's line `starts`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TextViewport {
+    pub starts: Arc<[usize]>,
+    pub rows: Vec<core::ops::Range<usize>>,
+}
+
+impl TextViewport {
+    fn row(&self, mut paragraph: usize) -> usize {
+        for rows in &self.rows {
+            if paragraph < rows.len() { return rows.start + paragraph; }
+            paragraph -= rows.len();
+        }
+        self.starts.len()
+    }
+
+    fn paragraph(&self, row: usize) -> Option<usize> {
+        let mut index = 0;
+        for rows in &self.rows {
+            if row < rows.start { break; }
+            if rows.contains(&row) { return Some(index + row - rows.start); }
+            index += rows.len();
+        }
+        None
+    }
 }
 
 /// How wrapping text chooses its lines (CSS `text-wrap`).
@@ -1501,7 +1641,7 @@ impl TextBlock {
     }
 
     fn empty(format: TextFormat) -> Self {
-        Self { format, font: None, paragraphs: Vec::new(), width: 0.0, metrics: VMetrics::default(), lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
+        Self { format, font: None, paragraphs: Vec::new(), width: 0.0, metrics: VMetrics::default(), viewport: None, lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
     }
 
     /// The lines for `wrap` (no wrapping when `None`), greedy at the break
@@ -1522,6 +1662,7 @@ impl TextBlock {
     /// measure on any thread, which keeps its own answers (a block is
     /// shared by elements, and threads would take turns at its cache).
     pub(crate) fn measure_apart(&self, wrap: Option<f32>) -> (f32, f32) {
+        if let Some(viewport) = &self.viewport { return (self.width, viewport.starts.len() as f32 * self.format.line_height); }
         if self.paragraphs.is_empty() {
             return (0.0, self.format.line_height);
         }
@@ -1800,6 +1941,7 @@ impl TextBlock {
 
     /// The size of the text with lines wrapped at `wrap`.
     pub(crate) fn measure(&self, wrap: Option<f32>) -> (f32, f32) {
+        if let Some(viewport) = &self.viewport { return (self.width, viewport.starts.len() as f32 * self.format.line_height); }
         if self.paragraphs.is_empty() {
             return (0.0, self.format.line_height);
         }
@@ -1918,13 +2060,20 @@ impl TextBlock {
     pub(crate) fn caret(&self, byte: usize, wrap: Option<(f32, f32)>, aligned: Option<(f32, f32)>) -> (f32, f32) {
         let lines = self.wrapped(wrap);
         let mut answer = (0.0, 0.0);
-        for (index, line) in lines.iter().enumerate() {
+        let indices = if let Some(viewport) = &self.viewport {
+            let row = viewport.starts.partition_point(|&start| start <= byte).saturating_sub(1);
+            answer.1 = row as f32 * self.format.line_height;
+            let Some(index) = viewport.paragraph(row) else { return answer };
+            index..index + 1
+        } else { 0..lines.len() };
+        for index in indices {
+            let line = &lines[index];
             let Some(paragraph) = self.paragraphs.get(line.paragraph as usize) else { continue };
             if byte < paragraph.base {
                 break;
             }
             let left = aligned.map_or(0.0, |(width, align)| self.line_left(line, width, align));
-            let top = index as f32 * self.format.line_height;
+            let top = self.viewport.as_ref().map_or(index, |view| view.row(index)) as f32 * self.format.line_height;
             let xs = paragraph.visual_xs(line.start, line.end);
             let advance = |g: u32| paragraph.xs[g as usize + 1] - paragraph.xs[g as usize];
             let clusters = &paragraph.shaped.clusters;
@@ -1986,7 +2135,9 @@ impl TextBlock {
             // The break ending the paragraph, on its last line.
             let last = lines.get(index + 1).is_none_or(|next| next.paragraph != line.paragraph);
             let at = paragraph.base + paragraph.len;
-            if last && (line.paragraph as usize) + 1 < self.paragraphs.len() && at >= from && at < to {
+            let row = self.viewport.as_ref().map_or(index, |view| view.row(index));
+            let has_next = self.viewport.as_ref().map_or((line.paragraph as usize) + 1 < self.paragraphs.len(), |view| row + 1 < view.starts.len());
+            if last && has_next && at >= from && at < to {
                 let x = if paragraph.rtl { left - BREAK } else { left + line.width };
                 spans.push((x, x + BREAK));
             }
@@ -1998,7 +2149,7 @@ impl TextBlock {
                     _ => merged.push((a, b)),
                 }
             }
-            let top = index as f32 * height;
+            let top = row as f32 * height;
             out.extend(merged.into_iter().map(|(a, b)| (a, top, b - a, height)));
         }
         out
@@ -2010,7 +2161,12 @@ impl TextBlock {
     /// `aligned` as [`TextBlock::caret`] takes it.
     pub(crate) fn byte_at(&self, x: f32, y: f32, wrap: Option<(f32, f32)>, aligned: Option<(f32, f32)>) -> usize {
         let lines = self.wrapped(wrap);
-        let index = (crate::math::floor(y / self.format.line_height.max(1.0)).max(0.0) as usize).min(lines.len() - 1);
+        let row = crate::math::floor(y / self.format.line_height.max(1.0)).max(0.0) as usize;
+        let index = if let Some(viewport) = &self.viewport {
+            let row = row.min(viewport.starts.len() - 1);
+            let Some(index) = viewport.paragraph(row) else { return viewport.starts[row] };
+            index
+        } else { row.min(lines.len() - 1) };
         let line = lines[index];
         let Some(paragraph) = self.paragraphs.get(line.paragraph as usize) else { return 0 };
         let x = x - aligned.map_or(0.0, |(width, align)| self.line_left(&line, width, align));
@@ -2079,7 +2235,7 @@ impl TextBlock {
             // cut lands on the last line shown, not on the row of that number.
             let (x, width, row) = match line.shape {
                 Some(shaped) => (x + shaped.offset, shaped.width, shaped.row as usize),
-                None => (x, width, index),
+                None => (x, width, self.viewport.as_ref().map_or(index, |view| view.row(index))),
             };
             // A middle cut: the line's start, the ellipsis, the line's end.
             if let Some((glyph, advance)) = ellipsis
@@ -2157,6 +2313,42 @@ impl TextBlock {
 #[cfg(all(test, feature = "font-inter"))]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "font-inter")]
+    #[test]
+    fn text_viewport_shapes_only_requested_rows_and_preserves_document_geometry() {
+        let text = "let a = 42;\n\nשלום\nlet b = a + 1;\n\nlast";
+        let starts: Arc<[usize]> = core::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect();
+        let mut system = TextSystem::new();
+        let format = TextFormat { auto: true, ..TextFormat::default() };
+        let full = system.layout(text, format);
+        let viewport = TextViewport { starts: starts.clone(), rows: alloc::vec![1..3, 4..6] };
+        let window = system.layout_viewport(text, format, &[], &viewport, None);
+        assert_eq!(window.paragraphs.len(), 4);
+        assert_eq!(window.measure(None).1, full.measure(None).1);
+        for row in [1, 2, 4, 5] {
+            assert_eq!(window.caret(starts[row], None, None), full.caret(starts[row], None, None));
+            let y = row as f32 * format.line_height;
+            assert_eq!(window.byte_at(9.0, y, None, None), full.byte_at(9.0, y, None, None));
+        }
+        assert_eq!(window.caret(starts[3], None, None).1, 3.0 * format.line_height);
+    }
+
+    #[test]
+    fn span_lookup_keeps_first_match_through_overlaps_gaps_and_reordered_glyphs() {
+        let span = |start, end, weight| TextSpan { start, end, style: SpanStyle { weight: Some(weight), ..SpanStyle::default() } };
+        for spans in [
+            [span(2, 5, 500), span(7, 11, 600), span(11, 13, 700)],
+            [span(2, 10, 500), span(4, 7, 600), span(8, 13, 700)],
+        ] {
+            let mut lookup = SpanLookup::new(&spans);
+            for byte in (0..16).chain([u32::MAX]).chain((0..16).rev()) {
+                let expected = spans.iter().find(|span| span.start <= byte && byte < span.end)
+                    .map_or_else(SpanStyle::default, |span| span.style);
+                assert_eq!(lookup.at(byte), expected, "byte {byte} in {spans:?}");
+            }
+        }
+    }
 
     fn format() -> TextFormat {
         tests_format()

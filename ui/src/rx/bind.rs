@@ -34,7 +34,7 @@ pub(super) struct TextTarget {
     /// The subtree's theme, for its runs' colors.
     pub(super) own: Option<crate::theme::RxTheme>,
     /// Whether it last sent runs, and a message key.
-    pub(super) had: (bool, bool),
+    pub(super) had: TextPresence,
 }
 
 /// The root's binding families, one per kind of element property.
@@ -164,7 +164,7 @@ pub(super) fn install(root: &mut Ctx<'static>) {
         label_source: root.bindings_around(|_, at, targets: &[Option<crate::view::ElementRef>; 2]| graph::set(at.to, graph::Attr::LabelSource(*targets)), around),
         description_source: root.bindings_around(|_, at, targets: &[Option<crate::view::ElementRef>; 2]| graph::set(at.to, graph::Attr::DescriptionSource(*targets)), around),
         details_source: root.bindings_around(|_, at, target: &Option<crate::view::ElementRef>| graph::set(at.to, graph::Attr::DetailsSource(*target)), around),
-        value_text: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))), around),
+        value_text: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::ValueText(text.graph_value_text())), around),
         description: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::Description(ElementText::Owned(text.clone().into_words()))), around),
         value: root.bindings_around(|_, at, v: &Option<[f32; 3]>| graph::set(at.to, graph::Attr::Value(*v)), around),
         set_position: root.bindings_around(|_, at, p: &Option<(usize, usize)>| graph::set(at.to, graph::Attr::SetPosition(*p)), around),
@@ -203,7 +203,7 @@ fn deliver_text(_: &mut Ctx<'static>, at: &mut At<TextTarget>, (text, _): &(supe
 /// subtree's theme is the site's).
 pub(super) struct TextAt {
     pub(super) el: El,
-    pub(super) had: (bool, bool),
+    pub(super) had: TextPresence,
 }
 
 impl Target for TextAt {
@@ -223,21 +223,32 @@ impl Target for StyleTarget {
 
 /// Sends `text` to `el`: its words, its runs' colors under `own` (else the
 /// current theme), its message key; `had` what it last sent.
-pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut (bool, bool), text: &super::Text) {
-    graph::set(el, graph::Attr::Text(ElementText::Owned(text.shown())));
-    let (had_runs, had_key) = *had;
-    if !text.runs().is_empty() || had_runs {
+pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut TextPresence, text: &super::Text) {
+    graph::set(el, graph::Attr::Text(text.graph_text()));
+    let viewport = text.viewport();
+    if viewport.is_some() || had.viewport {
+        graph::set(el, graph::Attr::TextViewport(viewport.cloned()));
+    }
+    if !text.runs().is_empty() || had.runs {
         let theme = own.map_or_else(crate::theme::current_theme, |t| t.now());
         graph::set(el, graph::Attr::TextSpans(text.runs().iter().map(|run| run.resolve(&theme)).collect()));
     }
     let (key, origin) = (text.key(), text.origin());
-    *had = (!text.runs().is_empty(), key.is_some());
     graph::with(|graph| if let Some(data) = graph.data_mut(el) {
-        if key.is_some() || had_key {
+        if key.is_some() || had.message {
             data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = key;
         }
         data.text_origin = Some(origin);
     });
+    *had = TextPresence { runs: !text.runs().is_empty(), message: key.is_some(), viewport: viewport.is_some() };
+}
+
+/// Optional attributes last sent for this element, so the next text can clear them.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TextPresence {
+    runs: bool,
+    message: bool,
+    viewport: bool,
 }
 
 impl<'b> Ui<'b> {

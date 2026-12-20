@@ -14,6 +14,7 @@
 //! highlighting off).
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -247,12 +248,16 @@ impl Rules {
 /// The runs of `text` that are something, in order, without overlaps;
 /// what lies between them is plain.
 pub fn tokens(language: Language, text: &str) -> Vec<(Range<usize>, Token)> {
+    tokens_through(language, text, text.len())
+}
+
+fn tokens_through(language: Language, text: &str, end: usize) -> Vec<(Range<usize>, Token)> {
     let rules = language.rules();
     let mut out = Vec::new();
     if language == Language::Plain || text.len() > MAX_HIGHLIGHT_BYTES { return out; }
     let bytes = text.as_bytes();
     let mut i = 0;
-    while i < text.len() {
+    while i < end {
         let rest = &text[i..];
         let c = rest.chars().next().unwrap();
         // Comments.
@@ -315,6 +320,15 @@ pub fn tokens(language: Language, text: &str) -> Vec<(Range<usize>, Token)> {
         i += c.len_utf8();
     }
     out
+}
+
+/// Highlight just the requested range when no grammar is available. The
+/// scanner still sees enough source to classify tokens crossing either edge.
+pub(crate) fn styled_viewport(language: Language, text: &Arc<str>, range: Range<usize>, colors: &SyntaxColors) -> crate::rx::Text {
+    styled_document_tokens(text, tokens_through(language, text, range.end).into_iter().filter_map(|(span, token)| {
+        let overlap = span.start.max(range.start)..span.end.min(range.end);
+        (overlap.start < overlap.end).then_some((overlap, token))
+    }), colors)
 }
 
 /// Where a block comment whose opener ends at `from` ends: after its
@@ -452,29 +466,47 @@ pub fn styled(language: Language, text: &str, colors: &SyntaxColors) -> crate::r
 /// [`styled`] draws a language's: from another highlighter (craft_syntax's,
 /// `LiveHighlight` with the `syntax` feature).
 pub fn styled_tokens(text: &str, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> crate::rx::Text {
-    use crate::rx::{span, Text};
-    let mut spans = Vec::new();
+    crate::rx::Text::styled_data(String::from(text), token_runs(text, tokens, colors))
+}
+
+pub(crate) fn styled_document_tokens(text: &Arc<str>, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> crate::rx::Text {
+    crate::rx::Text::styled_document(text.clone(), token_runs(text, tokens, colors))
+}
+
+fn token_runs(text: &str, tokens: impl IntoIterator<Item = (Range<usize>, Token)>, colors: &SyntaxColors) -> Vec<crate::view::SpanRange> {
+    use crate::view::SpanRange;
+    let tokens = tokens.into_iter();
+    let mut runs = Vec::with_capacity(tokens.size_hint().0);
     let mut at = 0;
     for (range, token) in tokens {
-        if range.start < at || range.end > text.len() || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) { continue; }
-        if range.start > at { spans.push(span(Text::data(String::from(&text[at..range.start])))); }
-        let words = span(Text::data(String::from(&text[range.clone()])));
-        spans.push(match token {
-            Token::Keyword => words.text_color(colors.keyword),
-            Token::String => words.text_color(colors.string),
-            Token::Number => words.text_color(colors.number),
-            Token::Function => words.text_color(colors.function),
-            Token::Comment => words.text_color(colors.comment).italic(),
-            Token::Type => words.font_semibold(),
+        if range.start < at || range.start >= range.end || range.end > text.len()
+            || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) { continue; }
+        let color = match token {
+            Token::Keyword => Some(colors.keyword),
+            Token::String => Some(colors.string),
+            Token::Number => Some(colors.number),
+            Token::Function => Some(colors.function),
+            Token::Comment => Some(colors.comment),
+            Token::Type => None,
+        };
+        runs.push(SpanRange {
+            start: range.start as u32,
+            end: range.end as u32,
+            weight: (token == Token::Type).then_some(crate::style::FontWeight::SEMIBOLD.0),
+            italic: (token == Token::Comment).then_some(true),
+            color,
+            decoration: None,
+            font: None,
         });
         at = range.end;
     }
-    if at < text.len() || spans.is_empty() { spans.push(span(Text::data(String::from(&text[at..])))); }
-    Text::spans(spans)
+    runs
 }
 
 #[cfg(feature = "syntax")]
 pub use live::LiveHighlight;
+#[cfg(feature = "syntax")]
+pub(crate) use live::ViewportHighlight;
 
 /// Highlighting by craft_syntax (feature `syntax`): Rust, JSON, TOML and JavaScript parsed,
 /// and kept through edits.
@@ -487,8 +519,9 @@ mod live {
     use alloc::vec::Vec;
     use core::cell::RefCell;
     use core::ops::Range;
-    use craft_syntax::highlight::{Class, Highlighter};
+    use craft_syntax::highlight::{Class, HighlightPrefix, Highlighter};
     use craft_syntax::reactive::Syntax;
+    use craft_syntax::{Document, NodeId};
 
     type Compiled = Option<(Arc<craft_syntax::Language>, Rc<Highlighter>)>;
 
@@ -528,6 +561,68 @@ mod live {
             Class::Keyword => Token::Keyword,
             Class::Type => Token::Type,
             Class::Function => Token::Function,
+        }
+    }
+
+    /// A source prefix sufficient to parse the viewport's grammatical
+    /// context. Keeping the document lets edits and scrolls reuse its tree;
+    /// queries and painted spans are confined to the requested bytes.
+    pub(crate) struct ViewportHighlight {
+        doc: Document,
+        source: Arc<str>,
+        prefix: HighlightPrefix,
+        highlighter: Rc<Highlighter>,
+        captures: hashbrown::HashMap<NodeId, Vec<craft_syntax::highlight::Captured>>,
+        last_range: Range<usize>,
+        tokens: Vec<(Range<usize>, Token)>,
+    }
+
+    impl ViewportHighlight {
+        pub(crate) fn new(language: Language) -> Option<Self> {
+            let (lang, highlighter) = compiled(language)?;
+            Some(Self { doc: Document::parse(lang, String::new()), source: Arc::from(""), prefix: HighlightPrefix::default(), highlighter, captures: hashbrown::HashMap::new(), last_range: 0..0, tokens: Vec::new() })
+        }
+
+        pub(crate) fn tokens(&mut self, text: &Arc<str>, range: Range<usize>) -> &[(Range<usize>, Token)] {
+            // A small amount of grammatical lookahead keeps a cut at the
+            // viewport from ending immediately in a partial next line.
+            let following = &text[range.end..];
+            let wanted = range.end + following.match_indices('\n').nth(1).map_or(following.len(), |(at, _)| at + 1);
+            let existing = self.doc.text();
+            let unchanged = if Arc::ptr_eq(&self.source, text) { true } else {
+                let start = crate::rx::editor_viewport::common_prefix(&self.source, text);
+                let changed_lookahead = self.prefix.invalidate(start);
+                self.source = text.clone();
+                start > existing.len() && !changed_lookahead
+            };
+            if unchanged && wanted <= existing.len() && range == self.last_range { return &self.tokens; }
+            if !unchanged || wanted > existing.len() {
+                let end = self.prefix.end(self.doc.language(), text, wanted);
+                let prefix = &text[..end];
+                if prefix != existing {
+                    let (start, suffix) = crate::rx::editor_viewport::edit_bounds(existing, prefix);
+                    self.doc.edit(start..existing.len() - suffix, &prefix[start..prefix.len() - suffix]);
+                    for node in self.doc.reparse().removed { self.captures.remove(&node); }
+                    crate::stages::count("editor.parsed_prefix_bytes", prefix.len());
+                }
+            }
+            let tree = self.doc.tree();
+            let chunks = self.highlighter.chunks_in(tree, range.clone());
+            for chunk in &chunks {
+                self.captures.entry(chunk.node).or_insert_with(|| {
+                    self.highlighter.chunk_captures(tree.node(chunk.node).expect("live chunk"), chunk.whole, self.doc.text())
+                });
+            }
+            let spans = craft_syntax::highlight::paint(chunks.iter().map(|chunk| (chunk, self.captures[&chunk.node].as_slice())));
+            self.tokens.clear();
+            self.tokens.extend(spans.into_iter().filter_map(|span| {
+                let start = span.range.start.max(range.start);
+                let end = span.range.end.min(range.end);
+                if start >= end { return None; }
+                Some((start..end, token(self.highlighter.class(span.capture)?)))
+            }));
+            self.last_range = range;
+            &self.tokens
         }
     }
 
@@ -602,6 +697,42 @@ mod tests {
     use super::*;
     use super::Token::*;
     use alloc::vec;
+
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn viewport_syntax_preserves_multiline_context_and_matches_full_highlighting_after_edit() {
+        let mut text = alloc::string::String::from("fn show() {\n    let raw = r##\"opening\ninside raw string\nclosing\"##;\n    /* comment above\nstill a comment */\n    let value = 42;\n}\n");
+        for _ in 0..100 { text.push_str("fn offscreen() {}\n"); }
+        let mut window = ViewportHighlight::new(Language::Rust).unwrap();
+        let mut full = LiveHighlight::new(Language::Rust, &text).unwrap();
+        for edit in [false, true] {
+            if edit { text = text.replace("42;", "'x';"); }
+            let from = text.find("inside raw").unwrap();
+            let to = text.find("}\n").unwrap();
+            let expected: Vec<_> = full.tokens(&text).iter().filter_map(|(span, token)| {
+                let overlap = span.start.max(from)..span.end.min(to);
+                (overlap.start < overlap.end).then_some((overlap, *token))
+            }).collect();
+            assert_eq!(window.tokens(&Arc::from(text.as_str()), from..to), expected);
+        }
+    }
+
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn viewport_lexer_discards_checkpoints_after_a_changed_multiline_delimiter() {
+        use craft_syntax::highlight::HighlightPrefix;
+        let lang = craft_syntax::langs::rust::language();
+        let old = "fn test() {\n let raw = r#\"a\ninside string\nend\"#;\n let n = 42;\n}\n";
+        let new = old.replace("r#\"", "r##\"") + "\"##";
+        let boundary = old.find("inside string").unwrap() + 3;
+        let mut prefix = HighlightPrefix::default();
+        let before = prefix.end(&lang, old, boundary);
+        assert!(before < old.len());
+        assert!(prefix.invalidate(old.find("r#\"").unwrap() + 2));
+        let expected = HighlightPrefix::default().end(&lang, &new, boundary + 1);
+        assert_eq!(expected, new.len());
+        assert_eq!(prefix.end(&lang, &new, boundary + 1), expected);
+    }
 
     fn d(language: Language, text: &str) -> Vec<(Token, &'static str)> {
         describe(language, text).into_iter().map(|(t, s)| (t, &*alloc::boxed::Box::leak(s.into_boxed_str()))).collect()

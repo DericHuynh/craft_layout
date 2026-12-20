@@ -206,7 +206,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 // Its target keeps what it last sent: runs to clear, a key
                 // to clear (a key it did not set is an `aria_label`'s, and
                 // stays).
-                let target = super::bind::TextTarget { el, own: subtree_theme(), had: (false, false) };
+                let target = super::bind::TextTarget { el, own: subtree_theme(), had: Default::default() };
                 cx.bind(families.text, target, Box::new(move |cx| {
                     let text = f(cx);
                     // Runs' colors follow the theme (its version is part of
@@ -233,7 +233,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     true
                 });
                 cx.effect(move |cx| cx[words].0, move |cx, _| {
-                    graph::set(el, graph::Attr::Text(ElementText::Owned(cx[words].1.clone())));
+                    let text = crate::held::TextContent::Marked(ElementText::Owned(cx[words].1.clone()));
+                    graph::set(el, graph::Attr::Text(text));
                     graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.text_origin = Some(super::words::TextOrigin::Data); });
                 });
             }

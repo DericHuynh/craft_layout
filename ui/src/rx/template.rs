@@ -395,7 +395,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
             graph::set(el, graph::Attr::Label(ElementText::Owned(text.clone().into_words()), key));
         }));
     }
-    if let Some(f) = value_text { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))))); }
+    if let Some(f) = value_text { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::ValueText(text.graph_value_text())))); }
     if let Some(f) = description_rule { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::Description(ElementText::Owned(text.clone().into_words()))))); }
     if inert.is_some() { own.push(Own { kind: HoleKind::Input, layout: false, paint: false }); }
     for _ in 0..app_states.len() + flags.len() { own.push(Own { kind: HoleKind::State, layout: false, paint: false }); }
@@ -450,7 +450,7 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
         }
         if graph::recording_sites() { graph::with(|graph| graph.tools.made_at.insert(el, site.made_at)); }
         if let Some(layers) = &site.layers { graph::send(Command::SharedLayers(el, layers.clone())); }
-        if let Some(text) = site.text { cx.put_member(text, row.slot, TextAt { el, had: (false, false) }); }
+        if let Some(text) = site.text { cx.put_member(text, row.slot, TextAt { el, had: Default::default() }); }
         if site.names.iter().any(Option::is_some) {
             graph::with(|graph| if let Some(data) = graph.data_mut(el) {
                 let extra = data.extra_mut();

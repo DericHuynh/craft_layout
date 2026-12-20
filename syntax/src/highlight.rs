@@ -84,6 +84,50 @@ pub struct Chunk {
 /// Nodes larger than this are split into chunks for their children.
 pub const CHUNK_BYTES: usize = 2048;
 
+/// Reusable lexer boundaries for choosing where a viewport parse ends.
+/// Invalidate the affected boundaries before querying a changed source.
+#[derive(Default)]
+pub struct HighlightPrefix {
+    checkpoints: Vec<Checkpoint>,
+}
+
+struct Checkpoint {
+    offset: usize,
+    read: usize,
+}
+
+impl HighlightPrefix {
+    /// Discards checkpoints that inspected an edited byte or looked past EOF.
+    pub fn invalidate(&mut self, from: usize) -> bool {
+        let keep = self.checkpoints.partition_point(|point| point.read <= from);
+        let discarded = keep < self.checkpoints.len();
+        self.checkpoints.truncate(keep);
+        discarded
+    }
+
+    /// Extends a source prefix through the token intersecting `end`. In
+    /// particular, a viewport boundary inside a raw string or block
+    /// comment does not turn the token into a parse error at artificial EOF.
+    pub fn end(&mut self, lang: &Language, text: &str, end: usize) -> usize {
+        if end >= text.len() { return text.len(); }
+        let keep = self.checkpoints.partition_point(|point| point.offset <= end);
+        let (mut at, mut read) = self.checkpoints[..keep].last().map_or((0, 0), |point| (point.offset, point.read));
+        let mut tokens = 0;
+        while at < end {
+            let token = lang.lexer.lex(text.as_bytes(), at);
+            if token.start as usize >= end { return end; }
+            at = token.end as usize;
+            read = read.max(token.peek as usize);
+            tokens += 1;
+            if (tokens == 16 || at >= end) && self.checkpoints.last().is_none_or(|point| point.offset < at) {
+                self.checkpoints.push(Checkpoint { offset: at, read });
+                tokens = 0;
+            }
+        }
+        at
+    }
+}
+
 /// A highlight query, compiled, with the class of each capture.
 pub struct Highlighter {
     query: Query,
@@ -112,14 +156,26 @@ impl Highlighter {
     /// The tree's chunks, in document order (a large node before its
     /// children's).
     pub fn chunks(&self, tree: &Tree) -> Vec<Chunk> {
+        self.collect_chunks(tree, None)
+    }
+
+    /// Chunks that can contribute highlights in `range`, including the
+    /// outer nodes whose captures can cover a child inside the range.
+    pub fn chunks_in(&self, tree: &Tree, range: Range<usize>) -> Vec<Chunk> {
+        self.collect_chunks(tree, Some(range))
+    }
+
+    fn collect_chunks(&self, tree: &Tree, range: Option<Range<usize>>) -> Vec<Chunk> {
         let mut out = Vec::new();
         let mut stack = alloc::vec![(tree.root(), 0u16)];
         while let Some((n, depth)) = stack.pop() {
+            if range.as_ref().is_some_and(|range| n.start() >= range.end || n.end() <= range.start) { continue; }
             let whole = Highlighter::is_whole(n);
             out.push(Chunk { node: n.id(), whole, start: n.start(), depth });
             if !whole {
                 let at = stack.len();
-                stack.extend(n.children().map(|(c, _)| (c, depth + 1)));
+                let children = range.as_ref().map_or_else(|| n.children(), |range| n.children_from(range.start));
+                stack.extend(children.map(|(c, _)| (c, depth + 1)).take_while(|(c, _)| range.as_ref().is_none_or(|range| c.start() < range.end)));
                 stack[at..].reverse();
             }
         }

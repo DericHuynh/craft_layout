@@ -239,16 +239,18 @@ pub(super) struct RareText {
     pub(super) isolates: Vec<(u32, u32)>,
     /// Its runs with styles of their own (`Text::spans`), colors resolved.
     pub(super) spans: Vec<crate::text::TextSpan>,
+    pub(super) viewport: Option<crate::text::TextViewport>,
 }
 
 impl TextPart {
     pub(super) fn isolates(&self) -> &[(u32, u32)] { self.rare.as_ref().map_or(&[], |r| &r.isolates[..]) }
     pub(super) fn spans(&self) -> &[crate::text::TextSpan] { self.rare.as_ref().map_or(&[], |r| &r.spans[..]) }
+    pub(super) fn viewport(&self) -> Option<&crate::text::TextViewport> { self.rare.as_ref()?.viewport.as_ref() }
 
     /// Changes its rarer parts, unboxed again once both are empty.
     pub(super) fn edit_rare(&mut self, edit: impl FnOnce(&mut RareText)) {
         edit(self.rare.get_or_insert_with(Default::default));
-        if self.rare.as_ref().is_some_and(|r| r.isolates.is_empty() && r.spans.is_empty()) { self.rare = None; }
+        if self.rare.as_ref().is_some_and(|r| r.isolates.is_empty() && r.spans.is_empty() && r.viewport.is_none()) { self.rare = None; }
     }
 }
 

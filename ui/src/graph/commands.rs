@@ -8,6 +8,7 @@
 //!   inside a borrow) is queued, never dropped or applied re-entrantly.
 
 use super::*;
+use crate::held::TextContent;
 
 /// A mutation of the element graph from view code: bindings, cleanups and
 /// reconciliation queue these instead of borrowing the graph, so a mutation
@@ -52,12 +53,13 @@ pub(crate) enum FocusScope {
 /// one of its input attributes, written by its binding family's delivery
 /// straight into the element, not through the command queue.
 pub(crate) enum Attr {
-    Text(ElementText),
+    Text(TextContent),
     TextSpans(Vec<crate::text::TextSpan>),
+    TextViewport(Option<crate::text::TextViewport>),
     /// The accessible name, and the message it came from.
     Label(ElementText, Option<crate::name::NameId>),
     /// The value as text, for assistive technology.
-    ValueText(ElementText),
+    ValueText(TextContent),
     /// The node operated by this control.
     Controls(Option<crate::view::ElementRef>),
     LabelSource([Option<crate::view::ElementRef>; 2]),
@@ -154,6 +156,7 @@ impl Graph<'_> {
         match attr {
             Attr::Text(text) => self.set_text(el, text),
             Attr::TextSpans(spans) => self.set_spans(el, spans),
+            Attr::TextViewport(viewport) => self.set_text_viewport(el, viewport),
             // Applied after the next layout, against the content it lays
             // out: an offset written with the content that needs it (rows
             // inserted above, then the offset that keeps the reader's
@@ -200,9 +203,7 @@ impl Graph<'_> {
             }
             Attr::ValueText(text) => {
                 if let Some(data) = self.data_mut(el) {
-                    // Read aloud, not shaped: the isolation marks go.
-                    let text = if text.as_str().contains(['\u{2068}', '\u{2069}']) { ElementText::Owned(crate::strings::strip_isolates(text.as_str()).0) } else { text };
-                    data.extra_mut().semantics.get_or_insert_with(Default::default).value_text = Some(text);
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).value_text = Some(text.resolve().0);
                 }
             }
             Attr::Description(text) => {

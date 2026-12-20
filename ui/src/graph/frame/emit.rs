@@ -434,6 +434,12 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
             let shift = place.shift;
             let at = segment.landing(self.scale);
             for index in 0..segment.ops.len() {
+                // Glyph runs carry their own paint state. Skip runs outside
+                // the clip or damage without omitting group delimiters.
+                let drawn = if data.kind == NodeKind::Text && matches!(segment.ops[index], PaintOp::Glyphs { .. }) {
+                    meeting(self.damage, drawn, &place.device(segment.footprints[index]))
+                } else { drawn };
+                if drawn == 0 { continue; }
                 let cover = place.device_opaque(segment.opaque[index].0);
                 for_each_rect(drawn, |r| {
                     let pass = &mut self.passes[r];

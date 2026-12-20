@@ -142,6 +142,7 @@ pub mod components;
 pub mod collection;
 /// The text field on the new API.
 pub(crate) mod text_input;
+pub(crate) mod editor_viewport;
 pub(crate) mod virtual_list;
 pub(crate) mod switch;
 pub use switch::{Switch, SwitchItem, switch};

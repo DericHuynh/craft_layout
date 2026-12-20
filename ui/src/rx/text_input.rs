@@ -22,6 +22,9 @@ use crate::style::px;
 use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
 use crate::rx::{Input};
+use super::editor_viewport::{self, EditorViewport, IndexedDocument, LineIndex};
+
+type ViewportHighlight<'b> = dyn Fn(&Ctx<'b>, &alloc::sync::Arc<str>, core::ops::Range<usize>) -> Text + 'b;
 
 mod token_field;
 pub use token_field::{Segment, TokenField};
@@ -84,6 +87,7 @@ struct Options<'b> {
     /// the app's when bound.
     caret: Option<crate::rx::components::Binding<'b, usize>>,
     anchor: Option<crate::rx::components::Binding<'b, usize>>,
+    preserve_bound_caret: bool,
     /// Several lines (a textarea), this many tall: the text wraps, Enter
     /// starts a line, Up and Down move between lines.
     rows: Option<u32>,
@@ -99,6 +103,7 @@ struct Options<'b> {
     select_on_tab: bool,
     /// Its text drawn in styled runs (syntax colors).
     highlight: Option<Box<dyn Fn(&Ctx<'b>, &str) -> crate::rx::Text + 'b>>,
+    viewport_highlight: Option<Box<ViewportHighlight<'b>>>,
     /// The first row shown (several lines), the app's to read and write.
     scroll_row: Option<crate::rx::components::Binding<'b, usize>>,
     /// One line: Up and Down are left to what is around the field (a
@@ -232,6 +237,11 @@ impl<'b> TextInput<'b> {
     /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
     /// leaves the selection's other end where it was.
     pub fn caret(mut self, at: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.caret = Some(at.into_binding()); self }
+
+    pub(crate) fn preserve_bound_caret(mut self, preserve: bool) -> Self {
+        self.options.preserve_bound_caret = preserve;
+        self
+    }
     /// Where the selection starts (a byte offset; the caret is its other
     /// end; equal to it, nothing is selected), kept where the app says:
     /// write both to select a range.
@@ -267,6 +277,10 @@ impl<'b> TextInput<'b> {
     /// when what `f` reads changes (a theme, `CodeHighlighting`), not only
     /// when the text does.
     pub fn highlight_with(mut self, f: impl Fn(&Ctx<'b>, &str) -> crate::rx::Text + 'b) -> Self { self.options.highlight = Some(Box::new(f)); self }
+    pub(crate) fn viewport_highlight(mut self, f: impl Fn(&Ctx<'b>, &alloc::sync::Arc<str>, core::ops::Range<usize>) -> Text + 'b) -> Self {
+        self.options.viewport_highlight = Some(Box::new(f));
+        self
+    }
     /// Several lines: the first row shown, kept where the app says. The
     /// field's scrolling writes it; a write scrolls the field there (code
     /// as far as its last line at the top).
@@ -393,6 +407,7 @@ struct Editor<'b> {
     /// Several lines: a line break is text, and a cut with
     /// nothing selected takes the caret's line.
     multiline: bool,
+    preserve_bound_caret: bool,
     /// The text as the field last wrote or saw it, and the text and the
     /// selection before its last edit: a value that is neither is the
     /// app's write, one that is the second is the app refusing the edit.
@@ -416,6 +431,14 @@ struct Editor<'b> {
 }
 
 impl<'b> Editor<'b> {
+    fn display<'a>(&self, cx: &'a Ctx<'b>) -> alloc::borrow::Cow<'a, str> {
+        let value = &cx[self.value];
+        let pending = &cx[self.preedit];
+        if pending.is_empty() { return alloc::borrow::Cow::Borrowed(value); }
+        let mut composed = value.clone();
+        composed.insert_str(self.latest(cx).1, pending);
+        alloc::borrow::Cow::Owned(composed)
+    }
     fn within(text: &str, at: usize) -> usize {
         let mut at = at.min(text.len());
         while !text.is_char_boundary(at) { at -= 1; }
@@ -705,9 +728,9 @@ impl<'b> Editor<'b> {
     /// The value changed. By the field's own edit, nothing more; by the
     /// app refusing that edit (it put back the text from before), the
     /// selection goes back too; by the app writing it, the field starts
-    /// over, as a native one does: the caret at the end of the new text,
-    /// nothing selected or being composed, nothing to undo. One line
-    /// takes its line breaks out.
+    /// over: the caret at the bound position or, for an uncontrolled
+    /// caret, the end of the new text. Nothing selected or being composed,
+    /// nothing to undo. One line takes its line breaks out.
     fn heard(&self, cx: &mut Ctx<'b>, now: String) {
         if *self.known.borrow() == now { return; }
         let refused = self.prior.borrow_mut().take_if(|prior| prior.text == now);
@@ -717,13 +740,13 @@ impl<'b> Editor<'b> {
             return;
         }
         let now = if self.multiline { now } else { one_line(&now).into_owned() };
-        let end = now.len();
+        let at = if self.preserve_bound_caret { Self::within(&now, cx[self.caret]) } else { now.len() };
         *self.prior.borrow_mut() = None;
         *self.history.borrow_mut() = History::default();
         if cx[self.value] != now { cx[self.value] = now.clone(); }
         *self.known.borrow_mut() = now;
         cx[self.preedit] = String::new();
-        self.select(cx, (end, end));
+        self.select(cx, (at, at));
     }
 }
 
@@ -937,6 +960,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         (kind, options.enter_action, autocapitalize, autocorrect, options.spellcheck.unwrap_or(prose))
     };
     let highlight: Option<&'b dyn Fn(&Ctx<'b>, &str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
+    let viewport_highlight: Option<&'b ViewportHighlight<'b>> = options.viewport_highlight.take().map(|f| &**cx.alloc(f));
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let known = RefCell::new(cx[value].clone());
@@ -948,7 +972,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let text_ref = cx.node_ref();
     let reveal_tokens = (rows.is_some() && tokenize.is_some()).then_some(text_ref);
     let ed: &'b Editor<'b> = cx.alloc(Editor {
-        value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(), known,
+        value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(),
+        preserve_bound_caret: options.preserve_bound_caret, known,
         prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, reveal_tokens, accept,
     });
     // The app's writes to the value (and its refusals of the field's).
@@ -969,12 +994,14 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Bytes of the shown text the host asked where they are (for the
     // platform's character boxes), beside the caret and selection's ends.
     let extra = cx.input(Vec::<usize>::new());
+    let navigation_row = cx.input(None::<usize>);
     let asked = cx.derive(move |cx| {
         let (anchor, caret) = ed.latest(cx);
         let at = caret + cx[ed.preedit].len();
         let mut bytes = alloc::vec![at, anchor.min(caret), anchor.max(caret)];
         // And those the host asked about (`HostOp::Ask`).
         bytes.extend_from_slice(&cx[extra]);
+        bytes.extend(cx[navigation_row]);
         bytes.sort_unstable();
         bytes.dedup();
         bytes
@@ -1098,15 +1125,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     cx.on_cleanup(move |_| { ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) }); release_copy(erased); });
     // A selection made in the focused field is the one a copy takes.
     cx.effect(move |cx| cx[focused] && { let (a, c) = ed.range(cx); a != c }, move |_, now| if now { claim_copy(erased) });
-    // The value with the composition at the caret.
-    let shown = move |cx: &Ctx<'b>| {
-        let mut shown = cx[value].clone();
-        if !cx[preedit].is_empty() {
-            let at = ed.latest(cx).1;
-            shown.insert_str(at, &cx[preedit]);
-        }
-        shown
-    };
+    let code_index = viewport_highlight.map(|_| {
+        let index = RefCell::new(LineIndex::default());
+        cx.derive(move |cx| index.borrow_mut().update(&ed.display(cx)))
+    });
     let caret_place = move |cx: &Ctx<'b>| place(cx, ed.latest(cx).1 + cx[preedit].len());
     // The selection's boxes, each line's from its own runs, while the
     // field has focus.
@@ -1136,6 +1158,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // edit or a caret move: a restyle (hover, a theme switch) that moves
     // nothing leaves a field the user scrolled where it is (sheet row 43).
     let scroll = cx.input((0.0f32, 0.0f32));
+    let line_count = move |cx: &Ctx<'b>| code_index.map_or_else(|| cx[value].matches('\n').count() + 1, |index| cx[index].starts.len());
+    let gutter_width = move |cx: &Ctx<'b>| 8.0 * (line_count(cx).ilog10() as f32 + 1.0).max(2.0) + 8.0;
+    let viewport = code_index.zip(rows).map(|(index, rows)| cx.derive(move |cx| {
+        EditorViewport::new((cx[scroll].1 / LINE) as usize, rows as usize, cx[index].starts.len())
+    }));
     let follow = cx.input(false);
     // The scroll the last layout put the text at: what its bounds say
     // until the next layout, whatever the scroll has become since.
@@ -1157,7 +1184,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // Once laid out (it scrolls nowhere before its text is).
         cx.effect(move |cx| (cx[top], cx[field_bounds].height > 0.0), move |cx, (row, laid_out)| {
             if !laid_out { return; }
-            let y = (row.min(cx[value].matches('\n').count()) as f32 * LINE).min(max_scroll(cx));
+            let y = (row.min(line_count(cx) - 1) as f32 * LINE).min(max_scroll(cx));
             if cx[scroll].1 != y { cx[scroll].1 = y; }
         });
         // (Not at first: the field starts where the app says.)
@@ -1224,6 +1251,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some((step, range, text)) = spin_text {
         root = root.aria_role_description(crate::strings::KitMessage::NumberField).aria_value_step(step).aria_value(range)
             .aria_value_text(move |cx| Text::data(text(cx).unwrap_or_else(|| cx[value].clone()).replace('-', "−")));
+    } else if let Some(index) = code_index {
+        root = root.aria_value_text(move |cx| {
+            if cx[preedit].is_empty() { Text::styled_document(cx[index].text.clone(), Vec::new()) }
+            else { Text::document_value(cx[value].clone()) }
+        });
     } else if !plain {
         root = root.aria_value_text(move |cx| Text::data(cx[value].clone()));
     }
@@ -1237,6 +1269,17 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .style_with(move |cx, s| if bad.holds(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
         .style_with(move |cx, s| if !plain && read_only.holds(cx) && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
     if affixed { root = root.flex_1().min_w(px(0.0)); } else if !plain { root = framed(root); }
+    if code {
+        // Paint the active row before the selection, text, and gutter.
+        root = root.child(div().bg(crate::theme::colors().muted).opacity(0.6)
+            .style_with(move |cx, s| match caret_place(cx) {
+                Some((_, y, h)) => {
+                    let inset = gutter_width(cx) + 12.0;
+                    at(s.w(px(cx[text_bounds].width.max(cx[field_bounds].width) + inset)).h(px(h)), -inset, y)
+                }
+                None => s.invisible().h(px(0.0)),
+            }).place(crate::rx::At::overlay(|at| at)));
+    }
     root = root
         .on(crate::rx::KeyDown, move |cx, event| {
             // Disabled, it takes no key, even with focus (focused by the
@@ -1345,7 +1388,15 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     let lines = if matches!(event.key, Key::PageUp | Key::PageDown) { crate::math::floor(shown_height(cx) / rect.height.max(1.0)).max(2.0) - 1.0 } else { 1.0 };
                     let x = ed.goal.get().filter(|&(byte, _)| byte == at).map_or(rect.x, |(_, x)| x);
                     let y = if up { rect.y - rect.height * (lines - 0.5) } else { rect.y + rect.height * (lines + 0.5) };
+                    if let Some(index) = code_index {
+                        let starts = &cx[index].starts;
+                        let row = editor_viewport::row(starts, at);
+                        let target = if up { row.saturating_sub(lines as usize) } else { (row + lines as usize).min(starts.len() - 1) };
+                        cx[navigation_row] = Some(starts[target]);
+                        let _ = cx[places].as_ref();
+                    }
                     let to = byte_at(cx, text_ref, (x, y)).unwrap_or(if up { 0 } else { cx[value].len() });
+                    if cx[navigation_row].is_some() { cx[navigation_row] = None; }
                     ed.set_caret(cx, to, m.shift);
                     ed.goal.set(Some((to, x)));
                     if lines > 1.0 {
@@ -1463,14 +1514,24 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // Code scrolls on until its last line is at the top, as code
             // editors do: room for a field's height less a line below it.
             Some(rows) if code => div().text_no_wrap().w_fit().min_w_full()
-                .style_with(move |cx, s| s.min_h(px(LINE * (cx[value].matches('\n').count() + rows as usize) as f32))),
+                .style_with(move |cx, s| s.min_h(px(LINE * (line_count(cx) + rows as usize - 1) as f32))),
             // Growing, it starts this many lines tall and then follows its text.
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
         // Each paragraph runs the way its first strong character says (a
         // field typed in Hebrew or Arabic starts at the right), the
         // field's own direction for one with none (`Dir::Auto`).
-        }.dir(crate::style::Dir::Auto).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| match highlight { Some(f) => f(cx, &shown(cx)), None => Text::data(shown(cx)) })))
+        }.dir(crate::style::Dir::Auto).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| {
+            if let (Some(index), Some(color)) = (code_index, viewport_highlight) {
+                let document = &cx[index];
+                return match viewport.and_then(|view| cx[view].as_ref()) {
+                    Some(view) => color(cx, &document.text, view.bytes(document)).in_viewport(view.layout(document, &cx[asked])),
+                    None => color(cx, &document.text, 0..document.text.len()),
+                };
+            }
+            let shown = ed.display(cx);
+            match highlight { Some(f) => f(cx, &shown), None => Text::data(shown.into_owned()) }
+        })))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))
@@ -1479,20 +1540,25 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             _ => s.invisible().h(px(0.0)),
         }).place(crate::rx::At::overlay(|at| at)));
     if code {
-        // The gutter, left of the text: each line's number, at the lines'
-        // own height; and a band behind the caret's line.
-        let lines = move |cx: &Ctx<'b>| cx[value].bytes().filter(|b| *b == b'\n').count() + 1;
-        let gutter = move |cx: &Ctx<'b>| 8.0 * (lines(cx).ilog10() as f32 + 1.0).max(2.0) + 8.0;
+        // The gutter aligns each number with its source row.
+        let gutter_count = cx.derive(line_count);
+        let gutter_document = cx.derive(move |cx| IndexedDocument::numbered(cx[gutter_count]));
         let colors = crate::theme::colors();
-        root = root.font_mono().style_with(move |cx, s| s.pl(px(gutter(cx) + 20.0)))
-            .child(div().role(Role::Presentation).text_right().text_color(colors.muted_foreground)
-                .style_with(move |cx, s| at(s.w(px(gutter(cx))), -gutter(cx) - 12.0, 0.0))
-                .child(text(move |cx| Text::data((1..=lines(cx)).map(|n| n.to_string()).collect::<alloc::vec::Vec<_>>().join("\n"))))
-                .place(crate::rx::At::overlay(|at| at)))
-            .child(div().bg(colors.muted).opacity(0.6).style_with(move |cx, s| match caret_place(cx) {
-                Some((_, y, h)) => at(s.w(px(cx[text_bounds].width.max(cx[field_bounds].width) + gutter(cx) + 12.0)).h(px(h)), -gutter(cx) - 12.0, y),
-                None => s.invisible().h(px(0.0)),
-            }).place(crate::rx::At::overlay(|at| at)));
+        root = root.font_mono().style_with(move |cx, s| s.pl(px(gutter_width(cx) + 20.0)))
+            .child(div().role(Role::Presentation).text_right().text_no_wrap().text_color(colors.muted_foreground)
+                .style_with(move |cx, s| {
+                    let width = gutter_width(cx);
+                    at(s.w(px(width)), -width - 12.0, 0.0)
+                })
+                .child(text(move |cx| {
+                    let document = &cx[gutter_document];
+                    let gutter_text = Text::styled_document(document.text.clone(), Vec::new());
+                    match viewport.and_then(|view| cx[view].as_ref()) {
+                        Some(view) => gutter_text.in_viewport(view.layout(document, &[])),
+                        None => gutter_text,
+                    }
+                }))
+                .place(crate::rx::At::overlay(|at| at)));
     }
     if let Some(name) = name { root = root.aria_label(name.clone()); }
     if let Some(by) = options.labelled_by { root.semantics_part().declared.labelled_by = Some(by); }

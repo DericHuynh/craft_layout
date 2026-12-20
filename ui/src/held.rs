@@ -30,9 +30,11 @@ impl<T: ?Sized> Held<T> {
     }
 }
 
-/// An element's text: owned, or a literal.
+/// An element's text: owned, shared by a document, or a literal.
+#[derive(Clone)]
 pub(crate) enum ElementText {
     Owned(String),
+    Shared(alloc::sync::Arc<str>),
     Static(&'static str),
 }
 
@@ -45,8 +47,13 @@ impl ElementText {
     pub(crate) fn as_str(&self) -> &str {
         match self {
             ElementText::Owned(text) => text,
+            ElementText::Shared(text) => text,
             ElementText::Static(text) => text,
         }
+    }
+
+    pub(crate) fn into_owned(self) -> String {
+        match self { Self::Owned(text) => text, other => String::from(other.as_str()) }
     }
 }
 
@@ -58,12 +65,32 @@ impl Default for ElementText {
 
 impl PartialEq for ElementText {
     fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
+        matches!((self, other), (Self::Shared(a), Self::Shared(b)) if alloc::sync::Arc::ptr_eq(a, b)) || self.as_str() == other.as_str()
     }
 }
 
 impl core::fmt::Debug for ElementText {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         core::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+/// What the graph receives, independently of how the string is stored.
+pub(crate) enum TextContent {
+    /// Source characters are kept and are part of the byte offsets.
+    Verbatim(ElementText),
+    /// U+2068 and U+2069 encode isolation ranges in translated text.
+    Marked(ElementText),
+}
+
+impl TextContent {
+    pub(crate) fn resolve(self) -> (ElementText, Vec<(u32, u32)>) {
+        match self {
+            Self::Marked(words) if words.as_str().contains(['\u{2068}', '\u{2069}']) => {
+                let (words, isolates) = crate::strings::strip_isolates(words.as_str());
+                (ElementText::Owned(words), isolates)
+            }
+            Self::Verbatim(words) | Self::Marked(words) => (words, Vec::new()),
+        }
     }
 }

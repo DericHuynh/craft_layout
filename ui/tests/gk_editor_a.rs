@@ -594,6 +594,21 @@ mod editor {
         assert_eq!(scroll_row(&app, inset), 0, "clamped at the top");
     }
 
+    #[test]
+    fn editing_and_hit_testing_after_a_large_viewport_jump() {
+        let mut app = editor_rows(&numbered(4096), 8);
+        let inset = inset(&mut app);
+        set_scroll_row(&mut app, 2048);
+        assert_eq!(visible_rows(&app, inset), 2048..2056);
+        let (field, line) = (field(&app), line_height(&app));
+        let point = (field.x + field.width * 0.5, field.y + inset + line * 2.5);
+        app.pointer_down(point).pointer_up(point);
+        assert_eq!(status(&app), (2050, "Line 2050".len()));
+        app.type_text(" edited");
+        assert_eq!(value(&app).lines().nth(2050), Some("Line 2050 edited"));
+        assert_eq!(scroll_row(&app, inset), 2048);
+    }
+
     /// An empty editor shows its one empty line.
     #[test]
     fn test_empty_buffer_scroll() {
