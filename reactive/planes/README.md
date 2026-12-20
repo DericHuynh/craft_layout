@@ -29,12 +29,14 @@ effects delivered at a transaction's end or `flush`), checked against it.
   `mapwrite`).
 - **Marks are planes**, interleaved per block of 64 slots (`[u64; 8]`):
   dirty, check, computing, present, pending, deliver, general. A slot's
-  marks share a cache line.
+  marks share a cache line. Effect delivery visits the blocks that
+  acquired pending bits in the current round, in slot order.
 - **Edges.** A slot's readers are one word: a reader in place, or an index
-  of a list of (reader family, slots), the slots a plane past three: a
-  write reaches a family's readers a word of 64 at a time. A slot's sources
-  likewise. Reads are deduplicated in the run (no stamps), on one shared
-  stack of reads.
+  of reader groups by family. Small groups use bounded lists. Large groups
+  use trees keyed by family or by occupied 64-slot word. A write reaches
+  dense readers a word at a time and skips gaps after readers leave. A
+  slot keeps one source in place or an index into its source list. Reads
+  are deduplicated on one shared stack.
 - **Values.** Derived values in chunks that never move (written while
   others are borrowed); inputs in a `Vec` (written only through
   `&mut Cx`); `state` cells packed by rank in blocks of 64, a cell at its
@@ -559,6 +561,46 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 | keyed insertion (/insert) | 57.6 | 56.7 | 1.0x |
 | row mutation + fold + key reader | 58.5 | 44.5 | 1.3x |
 | making an input and a derive (/pair) | 74.1 | 20.4 | 3.6x |
+
+### Sparse updates
+
+Run `cargo run --release --features std --example graph_scaling` to vary
+family size and affected readers independently. Setup and subscription
+churn happen before timing. Each result is the median of nine batches of
+2,000 writes and settles, after 20 warmup updates.
+
+Large reader indexes take O(log n) per edge insertion or removal.
+Routing to the occupied words and draining pending effects take at most
+O(k log n), where k counts the edges visited or effects queued. The
+fresh-slot check is O(1).
+Full parallel settling, selector discovery, and application rules have
+their own traversal costs.
+
+Compared with `046ed83` on one AMD EPYC 9V74 logical CPU, using Rust
+1.100.1 release builds. Values are medians of three process runs.
+
+| Workload | Baseline ns | Indexed ns |
+|---|---:|---:|
+| One pending effect in 1,024 slots | 58.6 | 51.0 |
+| One pending effect in 262,144 slots | 5,468.0 | 50.3 |
+| One reader left after churn in 1,024 slots | 73.0 | 29.3 |
+| One reader left after churn in 262,144 slots | 10,435.4 | 29.7 |
+| Write and flush 10,000 effects, per effect | 22.1 | 22.7 |
+| Write and read 200,000 bindings, per binding | 23.3 | 22.8 |
+| Switch a conditional dependency | 47.8 | 38.2 |
+
+The matching 5,000-message inbox replay used the same CPU, viewport,
+fixtures, and event sequence for Craft, GPUI, and Rune. Each column
+reports the median of 100 samples across four fresh processes, with four
+warmups per process. Timing ends at CPU scene generation and app settling.
+
+| Inbox interaction | Craft baseline ms | Craft indexed ms | GPUI ms | Rune ms |
+|---|---:|---:|---:|---:|
+| Open message | 0.244 | 0.255 | 1.001 | 14.581 |
+| Enter search query | 2.234 | 2.232 | 1.771 | 3.927 |
+| Switch to Starred | 1.778 | 1.829 | 1.043 | 18.733 |
+| Scroll six rows | 0.484 | 0.497 | 0.741 | 1.370 |
+| Toggle read state | 0.138 | 0.155 | 0.651 | 0.933 |
 
 ## Parity with craft_reactive
 

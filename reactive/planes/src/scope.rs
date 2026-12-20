@@ -469,7 +469,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         *w = NONE;
         let (b, bit) = fam.marks.block(s);
         let present = b[PRESENT] & bit != 0;
+        let pending = b[PENDING] & bit;
         for p in b.iter_mut() { *p &= !bit; }
+        // Leave the word queued until it drains, even if its last effect was disposed.
+        b[PENDING] |= pending;
         b[DEAD] |= bit;
         // Read through a handle, a dead cell is dirty and check at once. An
         // effect or watcher (never read) looks fresh, with nothing to
@@ -515,6 +518,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &mut g.fams[f as usize];
         let present = fam.marks.plane(PRESENT);
         fam.marks.blocks.clear();
+        fam.marks.pending_blocks.clear();
         fam.readers.0.clear();
         fam.readers_over.clear();
         fam.readers_free.clear();

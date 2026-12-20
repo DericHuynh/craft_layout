@@ -1248,16 +1248,7 @@ fn settled<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, fam: u32, block: u
         if w == NONE { continue; }
         if w & OVER == 0 { one(w); }
         else {
-            for (rf, set) in &f.readers_over[(w & !OVER) as usize] {
-                match set {
-                    Set::Small(n, a) => for &rs in &a[..*n as usize] { one(id(*rf, rs)); },
-                    Set::List(v) => for &rs in v { one(id(*rf, rs)); },
-                    Set::Big(p) => for (wi, &b) in p.words.iter().enumerate() {
-                        let mut b = b;
-                        while b != 0 { one(id(*rf, (wi as u32) << 6 | b.trailing_zeros())); b &= b - 1; }
-                    },
-                }
-            }
+            f.readers_over[(w & !OVER) as usize].for_each(one);
         }
         if ch && outside { tell |= bit; }
     }

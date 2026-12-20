@@ -176,7 +176,11 @@ impl Plane {
 /// A family's marks: its planes interleaved by block of 64 slots, so a
 /// slot's marks share one cache line (a bit per plane per slot).
 #[derive(Default)]
-struct Marks { blocks: Vec<Block> }
+struct Marks {
+    blocks: Vec<Block>,
+    // An effect block joins this list when its first pending bit is set.
+    pending_blocks: Vec<u32>,
+}
 
 /// One block of marks: 64 slots' planes, a cache line, aligned to one.
 #[repr(C, align(64))]
@@ -264,6 +268,31 @@ impl Marks {
         b[CHECK] &= !bit;
     }
 
+    #[inline(always)]
+    fn pend(&mut self, slot: u32) {
+        self.pend_word(slot >> 6, 1 << (slot & 63));
+    }
+
+    #[inline(always)]
+    fn pend_word(&mut self, word: u32, bits: u64) {
+        debug_assert_ne!(bits, 0);
+        let pending = &mut self.blocks[word as usize][PENDING];
+        if *pending == 0 { self.pending_blocks.push(word); }
+        *pending |= bits;
+    }
+
+    fn drain_pending(&mut self, mut visit: impl FnMut(u32)) {
+        self.pending_blocks.sort_unstable();
+        for word in self.pending_blocks.drain(..) {
+            let block = &mut self.blocks[word as usize];
+            let mut bits = core::mem::take(&mut block[PENDING]) & !block[DEAD];
+            while bits != 0 {
+                visit(word << 6 | bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+    }
+
     /// Slot `s`, dead, made a fresh cell's: not dead, dirty or check.
     #[inline(always)]
     fn revive(&mut self, s: u32) {
@@ -277,11 +306,9 @@ impl Marks {
     fn plane(&self, p: usize) -> Plane { Plane { words: self.blocks.iter().map(|b| b[p]).collect() } }
 }
 
-/// A set of a family's slots: up to three in place, then a sorted list,
-/// then a plane once dense (a slot per word of the plane's span, or more:
-/// a plane is walked word by word from slot 0, so a sparse one spread over
-/// a large family costs its whole span to walk, and to keep).
-enum Set { Small(u32, [u32; 3]), List(Vec<u32>), Big(Box<Plane>) }
+/// A set of a family's reader slots. Small sets stay compact. Larger sets
+/// store only occupied words, so a high slot or churn cannot extend a scan.
+enum Set { Small(u32, [u32; 3]), List(Vec<u32>), Words(BTreeMap<u32, u64>) }
 
 impl Set {
     fn one(s: u32) -> Set { Set::Small(1, [s, 0, 0]) }
@@ -297,29 +324,158 @@ impl Set {
             Set::List(v) => {
                 let Err(at) = v.binary_search(&s) else { return };
                 v.insert(at, s);
-                // Dense: a plane.
-                if v.len() >= 32 && v.len() as u32 > *v.last().unwrap() >> 6 {
-                    let mut p = Plane::default();
-                    for &x in v.iter() { p.insert(x); }
-                    *self = Set::Big(Box::new(p));
+                if v.len() == 32 {
+                    let mut words = BTreeMap::new();
+                    for &slot in v.iter() { Self::insert_bit(&mut words, slot); }
+                    *self = Set::Words(words);
                 }
             }
-            Set::Big(p) => { p.insert(s); }
+            Set::Words(words) => Self::insert_bit(words, s),
         }
     }
     fn remove(&mut self, s: u32) {
         match self {
             Set::Small(n, a) => if let Some(k) = a[..*n as usize].iter().position(|&x| x == s) { a[k] = a[*n as usize - 1]; *n -= 1; },
             Set::List(v) => if let Ok(at) = v.binary_search(&s) { v.remove(at); },
-            Set::Big(p) => { p.remove(s); }
+            Set::Words(words) => if let alloc::collections::btree_map::Entry::Occupied(mut entry) = words.entry(s >> 6) {
+                *entry.get_mut() &= !(1 << (s & 63));
+                if *entry.get() == 0 { entry.remove(); }
+            },
         }
     }
     fn is_empty(&self) -> bool {
-        match self { Set::Small(n, _) => *n == 0, Set::List(v) => v.is_empty(), Set::Big(p) => p.words.iter().all(|&w| w == 0) }
+        match self { Set::Small(n, _) => *n == 0, Set::List(v) => v.is_empty(), Set::Words(words) => words.is_empty() }
+    }
+
+    fn single(&self) -> Option<u32> {
+        match self {
+            Self::Small(1, slots) => Some(slots[0]),
+            Self::List(slots) if slots.len() == 1 => Some(slots[0]),
+            Self::Words(words) if words.len() == 1 => {
+                let (&word, &bits) = words.first_key_value()?;
+                bits.is_power_of_two().then(|| word << 6 | bits.trailing_zeros())
+            }
+            _ => None,
+        }
     }
     /// The `j`th slot of a list (none past its end, or of another kind).
     #[inline(always)]
     fn list_at(&self, j: usize) -> Option<u32> { match self { Set::List(v) => v.get(j).copied(), _ => None } }
+
+    fn insert_bit(words: &mut BTreeMap<u32, u64>, slot: u32) {
+        *words.entry(slot >> 6).or_default() |= 1 << (slot & 63);
+    }
+
+    /// Copies a bounded run of words so raising their readers can borrow
+    /// the graph mutably without looking up every word again.
+    fn word_batch<'a>(&self, next: u32, buffer: &'a mut [(u32, u64)]) -> &'a [(u32, u64)] {
+        let Self::Words(words) = self else { return &[]; };
+        let mut len = 0;
+        for (output, (&word, &bits)) in buffer.iter_mut().zip(words.range(next..)) {
+            *output = (word, bits);
+            len += 1;
+        }
+        &buffer[..len]
+    }
+
+    fn for_each(&self, mut visit: impl FnMut(u32)) {
+        match self {
+            Self::Small(n, slots) => slots[..*n as usize].iter().copied().for_each(visit),
+            Self::List(slots) => slots.iter().copied().for_each(visit),
+            Self::Words(words) => for (&word, &bits) in words {
+                let mut bits = bits;
+                while bits != 0 {
+                    visit(word << 6 | bits.trailing_zeros());
+                    bits &= bits - 1;
+                }
+            },
+        }
+    }
+}
+
+/// Reader slots grouped by family. A few families fit in a sorted vector;
+/// at larger fan-out, updating an edge uses a tree lookup and no shifts.
+enum ReaderGroups {
+    Small(Vec<(u32, Set)>),
+    Many(BTreeMap<u32, Set>),
+}
+
+impl ReaderGroups {
+    fn new() -> Self { Self::Small(Vec::new()) }
+
+    fn insert(&mut self, reader: Id) {
+        let (family, slot) = (fam_of(reader), slot_of(reader));
+        match self {
+            Self::Small(groups) => match groups.iter_mut().find(|group| group.0 == family) {
+                Some((_, set)) => set.insert(slot),
+                None => {
+                    groups.push((family, Set::one(slot)));
+                    if groups.len() > 8 { *self = Self::Many(groups.drain(..).collect()); }
+                }
+            },
+            Self::Many(groups) => match groups.entry(family) {
+                alloc::collections::btree_map::Entry::Occupied(mut entry) => entry.get_mut().insert(slot),
+                alloc::collections::btree_map::Entry::Vacant(entry) => { entry.insert(Set::one(slot)); }
+            },
+        }
+    }
+
+    fn remove(&mut self, reader: Id) {
+        let (family, slot) = (fam_of(reader), slot_of(reader));
+        match self {
+            Self::Small(groups) => if let Some(index) = groups.iter().position(|group| group.0 == family) {
+                let readers = &mut groups[index].1;
+                readers.remove(slot);
+                if readers.is_empty() { groups.swap_remove(index); }
+            },
+            Self::Many(groups) => if let alloc::collections::btree_map::Entry::Occupied(mut entry) = groups.entry(family) {
+                entry.get_mut().remove(slot);
+                if entry.get().is_empty() { entry.remove(); }
+            },
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self { Self::Small(groups) => groups.is_empty(), Self::Many(groups) => groups.is_empty() }
+    }
+
+    fn single(&self) -> Option<Id> {
+        let (family, readers) = match self {
+            Self::Small(groups) if groups.len() == 1 => (groups[0].0, &groups[0].1),
+            Self::Many(groups) if groups.len() == 1 => { let (&family, readers) = groups.first_key_value()?; (family, readers) },
+            _ => return None,
+        };
+        readers.single().map(|slot| id(family, slot))
+    }
+
+    fn clear(&mut self) {
+        match self { Self::Small(groups) => groups.clear(), Self::Many(groups) => groups.clear() }
+    }
+
+    /// The next group and cursor across graph writes. Small groups use
+    /// their vector position, large groups use the family ID.
+    #[inline]
+    fn next(&self, cursor: u32) -> Option<(u32, &Set, u32)> {
+        match self {
+            Self::Small(groups) => groups.get(cursor as usize).map(|(f, set)| (*f, set, cursor + 1)),
+            Self::Many(groups) => groups.range(cursor..).next().map(|(&f, set)| (f, set, f + 1)),
+        }
+    }
+
+    #[inline]
+    fn get(&self, cursor: u32, family: u32) -> &Set {
+        match self {
+            Self::Small(groups) => &groups[cursor as usize].1,
+            Self::Many(groups) => &groups[&family],
+        }
+    }
+
+    fn for_each(&self, mut visit: impl FnMut(Id)) {
+        match self {
+            Self::Small(groups) => for (family, set) in groups { set.for_each(|slot| visit(id(*family, slot))); },
+            Self::Many(groups) => for (&family, set) in groups { set.for_each(|slot| visit(id(family, slot))); },
+        }
+    }
 }
 
 // ---------------------------------------------------------------- columns
@@ -570,7 +726,7 @@ struct Fam<M: Mode, B: Brand> {
     marks: Marks,
     /// Each slot's readers: one in place, `OVER | i` for list `i`, `NONE`.
     readers: Col<u64>,
-    readers_over: Vec<Vec<(u32, Set)>>,
+    readers_over: Vec<ReaderGroups>,
     /// Each slot's sources, likewise.
     sources: Col<u64>,
     sources_over: Vec<Vec<Id>>,
@@ -1422,23 +1578,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             NONE => *w = reader,
             x if x & OVER == 0 => {
                 if x == reader { return; }
-                let mut list = alloc::vec![(fam_of(x), Set::one(slot_of(x)))];
-                Self::add_reader(&mut list, reader);
                 let i = match fam.readers_free.pop() {
-                    Some(i) => { fam.readers_over[i as usize] = list; i as usize }
-                    None => { fam.readers_over.push(list); fam.readers_over.len() - 1 }
+                    Some(i) => i as usize,
+                    None => { fam.readers_over.push(ReaderGroups::new()); fam.readers_over.len() - 1 }
                 };
+                let groups = &mut fam.readers_over[i];
+                groups.insert(x);
+                groups.insert(reader);
                 *w = OVER | i as u64;
             }
-            x => Self::add_reader(&mut fam.readers_over[(x & !OVER) as usize], reader),
-        }
-    }
-
-    fn add_reader(list: &mut Vec<(u32, Set)>, reader: Id) {
-        let (rf, rs) = (fam_of(reader), slot_of(reader));
-        match list.iter_mut().find(|e| e.0 == rf) {
-            Some(e) => e.1.insert(rs),
-            None => list.push((rf, Set::one(rs))),
+            x => fam.readers_over[(x & !OVER) as usize].insert(reader),
         }
     }
 
@@ -1450,10 +1599,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             NONE => {}
             x if x & OVER == 0 => if x == reader { *w = NONE },
             x => {
-                let list = &mut fam.readers_over[(x & !OVER) as usize];
-                if let Some(k) = list.iter().position(|e| e.0 == fam_of(reader)) {
-                    list[k].1.remove(slot_of(reader));
-                    if list[k].1.is_empty() { list.swap_remove(k); }
+                let index = (x & !OVER) as usize;
+                let groups = &mut fam.readers_over[index];
+                groups.remove(reader);
+                if groups.is_empty() {
+                    *w = NONE;
+                    fam.readers_free.push(index as u32);
+                } else if let Some(reader) = groups.single() {
+                    *w = reader;
+                    groups.clear();
+                    fam.readers_free.push(index as u32);
                 }
             }
         }
@@ -1496,6 +1651,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn reconcile_slow(&self, reader: Id, start: usize, w: u64) {
         let Graph { fams, reads, scratch, .. } = self.g();
         let n = reads.len() - start;
+        // Conditional reads often keep the condition and swap the second source.
+        if n == 2 && w != NONE && w & OVER != 0 {
+            let family = fam_of(reader) as usize;
+            let index = (w & !OVER) as usize;
+            let previous = &fams[family].sources_over[index];
+            if previous.len() == 2 && previous[0] == reads[start] {
+                let (old, new) = (previous[1], reads[start + 1]);
+                Self::unsubscribe(fams, old, reader);
+                Self::subscribe(fams, new, reader);
+                fams[family].sources_over[index][1] = new;
+                reads.truncate(start);
+                return;
+            }
+        }
         if n > SMALL {
             reads[start..].sort_unstable();
             let mut k = start + 1;
@@ -1546,7 +1715,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if dirty { b[DIRTY] |= bit; b[CHECK] &= !bit; }
         else if was_check { return false; } else { b[CHECK] |= bit; }
         if kind == Kind::Effect {
-            b[PENDING] |= bit;
+            fam.marks.pend(s);
             if !fam.queued { fam.queued = true; g.pending.push(f); }
         }
         !was_check
@@ -1581,78 +1750,109 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 b[DIRTY] |= bit;
                 b[CHECK] &= !bit;
                 if kind == Kind::Effect {
-                    b[PENDING] |= bit;
+                    fam.marks.pend(rs);
                     if !fam.queued { fam.queued = true; g.pending.push(rf); }
                 }
                 if !was_check && has_readers { g.work.push(w); }
             }
         } else {
-            let list_at = (w & !OVER) as usize;
-            let n = g.fams[fam_of(x) as usize].readers_over[list_at].len();
-            for k in 0..n {
-                let (rf, small, list) = {
-                    let e = &g.fams[fam_of(x) as usize].readers_over[list_at][k];
-                    (e.0, match &e.1 { Set::Small(n, a) => Some((*n, *a)), _ => None }, matches!(e.1, Set::List(_)))
-                };
-                let one = |g: &mut Graph<M, B>, rs: u32| {
-                    if g.fams[rf as usize].kind == Kind::Sum {
-                        let fam = &mut g.fams[rf as usize];
-                        if fam.marks.get(COMPUTING, rs) { fam.marks.set(GENERAL, rs); g.missed.push((id(rf, rs), x)); }
-                        else if !fam.marks.get(GENERAL, rs) && !unsafe { (*fam.ops).cell_changed(x) } { fam.marks.set(GENERAL, rs); }
-                    }
-                    if Self::raise(g, rf, rs, true) && g.fams[rf as usize].readers[rs as usize] != NONE { g.work.push(id(rf, rs)); }
-                };
-                match small {
-                    Some((n, a)) => for &rs in &a[..n as usize] { one(g, rs) },
-                    None if list => {
-                        let mut j = 0;
-                        while let Some(rs) = g.fams[fam_of(x) as usize].readers_over[list_at][k].1.list_at(j) { one(g, rs); j += 1; }
-                    }
-                    None => Self::raise_words(g, x, list_at, k, rf),
-                }
-            }
+            Self::raise_overflow::<true>(g, x, (w & !OVER) as usize);
         }
         if !self.g().work.is_empty() { self.propagate(); }
     }
 
-    /// Raises to dirty every slot of family `rf` in the plane at entry `k`
-    /// of `src`'s reader list `list_at`: a word at a time.
-    fn raise_words(g: &mut Graph<M, B>, x: Id, list_at: usize, k: usize, rf: u32) {
-        let src = fam_of(x);
-        let words = match &g.fams[src as usize].readers_over[list_at][k].1 { Set::Big(p) => p.words.len(), _ => 0 };
-        for w in 0..words {
-            let bits = match &g.fams[src as usize].readers_over[list_at][k].1 { Set::Big(p) => p.words[w], _ => 0 };
-            if bits == 0 { continue; }
-            let fam = &mut g.fams[rf as usize];
-            let kind = fam.kind;
-            if kind == Kind::Sum {
-                let mut b = bits & fam.marks.blocks[w][COMPUTING];
-                while b != 0 { g.missed.push((id(rf, (w as u32) << 6 | b.trailing_zeros()), x)); b &= b - 1; }
+    /// Walks only the source's reader families and their occupied words.
+    /// A mark changes queues and slot state, never the subscription index.
+    fn raise_overflow<const DIRTY: bool>(g: &mut Graph<M, B>, source: Id, index: usize) {
+        let source_family = fam_of(source) as usize;
+        let mut cursor = 0;
+        while let Some((family, readers, next)) = g.fams[source_family].readers_over[index].next(cursor) {
+            let slot = |g: &mut Graph<M, B>, reader: u32| {
+                if DIRTY && g.fams[family as usize].kind == Kind::Sum {
+                    let fam = &mut g.fams[family as usize];
+                    if fam.marks.get(COMPUTING, reader) {
+                        fam.marks.set(GENERAL, reader);
+                        g.missed.push((id(family, reader), source));
+                    } else if !fam.marks.get(GENERAL, reader) && !unsafe { (*fam.ops).cell_changed(source) } {
+                        fam.marks.set(GENERAL, reader);
+                    }
+                }
+                if Self::raise(g, family, reader, DIRTY) && g.fams[family as usize].readers[reader as usize] != NONE {
+                    g.work.push(id(family, reader));
+                }
+            };
+            match readers {
+                Set::Small(n, slots) => {
+                    let (n, slots) = (*n, *slots);
+                    for &reader in &slots[..n as usize] { slot(g, reader); }
+                }
+                Set::List(_) => {
+                    let mut at = 0;
+                    while let Some(reader) = g.fams[source_family].readers_over[index].get(cursor, family).list_at(at) {
+                        slot(g, reader);
+                        at += 1;
+                    }
+                }
+                Set::Words(_) => {
+                    let mut next_word = 0;
+                    let mut buffer = [(0, 0); 16];
+                    loop {
+                        let capacity = buffer.len();
+                        let batch = g.fams[source_family].readers_over[index].get(cursor, family).word_batch(next_word, &mut buffer);
+                        for &(word, mut bits) in batch {
+                            if DIRTY {
+                                Self::raise_word(g, source, family, word, bits);
+                            } else {
+                                while bits != 0 {
+                                    slot(g, word << 6 | bits.trailing_zeros());
+                                    bits &= bits - 1;
+                                }
+                            }
+                        }
+                        if batch.len() < capacity { break; }
+                        next_word = batch[capacity - 1].0 + 1;
+                    }
+                }
             }
-            let fam = &mut g.fams[rf as usize];
-            if kind == Kind::Fan {
-                let mut b = bits;
-                while b != 0 { Self::fan_out(g, rf, (w as u32) << 6 | b.trailing_zeros()); b &= b - 1; }
-                continue;
+            cursor = next;
+        }
+    }
+
+    /// Marks one occupied reader word dirty as a batch.
+    fn raise_word(g: &mut Graph<M, B>, source: Id, family: u32, word: u32, bits: u64) {
+        let at = word as usize;
+        let fam = &mut g.fams[family as usize];
+        let kind = fam.kind;
+        if kind == Kind::Sum {
+            let mut computing = bits & fam.marks.blocks[at][COMPUTING];
+            while computing != 0 {
+                g.missed.push((id(family, word << 6 | computing.trailing_zeros()), source));
+                computing &= computing - 1;
             }
-            let block = &mut fam.marks.blocks[w];
-            let new = bits & !block[DIRTY];
-            if new == 0 { continue; }
-            block[DIRTY] |= new;
-            let was_clean = new & !block[CHECK];
-            block[CHECK] &= !new;
-            if kind == Kind::Sum { block[GENERAL] |= new; }
-            if kind == Kind::Effect {
-                block[PENDING] |= new;
-                if !fam.queued { fam.queued = true; g.pending.push(rf); }
+        }
+        if kind == Kind::Fan {
+            let mut bits = bits;
+            while bits != 0 {
+                Self::fan_out(g, family, word << 6 | bits.trailing_zeros());
+                bits &= bits - 1;
             }
-            let fam = &g.fams[rf as usize];
-            let mut b = was_clean;
-            while b != 0 {
-                let s = (w as u32) << 6 | b.trailing_zeros();
-                b &= b - 1;
-                if fam.readers[s as usize] != NONE { g.work.push(id(rf, s)); }
-            }
+            return;
+        }
+        let block = &mut fam.marks.blocks[at];
+        let new = bits & !block[DIRTY];
+        if new == 0 { return; }
+        block[DIRTY] |= new;
+        let mut was_clean = new & !block[CHECK];
+        block[CHECK] &= !new;
+        if kind == Kind::Sum { block[GENERAL] |= new; }
+        if kind == Kind::Effect {
+            fam.marks.pend_word(word, new);
+            if !fam.queued { fam.queued = true; g.pending.push(family); }
+        }
+        while was_clean != 0 {
+            let slot = word << 6 | was_clean.trailing_zeros();
+            was_clean &= was_clean - 1;
+            if fam.readers[slot as usize] != NONE { g.work.push(id(family, slot)); }
         }
     }
 
@@ -1677,36 +1877,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let w = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
             if w == NONE { continue; }
             if w & OVER == 0 {
-                if Self::raise(g, fam_of(w), slot_of(w), false) { g.work.push(w); }
+                let (family, slot) = (fam_of(w), slot_of(w));
+                if Self::raise(g, family, slot, false) && g.fams[family as usize].readers[slot as usize] != NONE {
+                    g.work.push(w);
+                }
                 continue;
             }
-            let list_at = (w & !OVER) as usize;
-            let n = g.fams[fam_of(x) as usize].readers_over[list_at].len();
-            for k in 0..n {
-                let (rf, small, words) = match &g.fams[fam_of(x) as usize].readers_over[list_at][k] {
-                    (rf, Set::Small(n, a)) => (*rf, Some((*n, *a)), 0),
-                    (rf, Set::List(_)) => (*rf, None, usize::MAX),
-                    (rf, Set::Big(p)) => (*rf, None, p.words.len()),
-                };
-                match small {
-                    Some((n, a)) => for &rs in &a[..n as usize] { if Self::raise(g, rf, rs, false) { g.work.push(id(rf, rs)); } },
-                    None if words == usize::MAX => {
-                        let mut j = 0;
-                        while let Some(rs) = g.fams[fam_of(x) as usize].readers_over[list_at][k].1.list_at(j) {
-                            if Self::raise(g, rf, rs, false) { g.work.push(id(rf, rs)); }
-                            j += 1;
-                        }
-                    }
-                    None => for wi in 0..words {
-                        let mut bits = match &g.fams[fam_of(x) as usize].readers_over[list_at][k].1 { Set::Big(p) => p.words[wi], _ => 0 };
-                        while bits != 0 {
-                            let rs = (wi as u32) << 6 | bits.trailing_zeros();
-                            bits &= bits - 1;
-                            if Self::raise(g, rf, rs, false) { g.work.push(id(rf, rs)); }
-                        }
-                    },
-                }
-            }
+            Self::raise_overflow::<false>(g, x, (w & !OVER) as usize);
         }
     }
 
@@ -1823,13 +2000,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if w == NONE { return Vec::new(); }
         if w & OVER == 0 { return alloc::vec![w]; }
         let mut out = Vec::new();
-        for (rf, set) in &fam.readers_over[(w & !OVER) as usize] {
-            match set {
-                Set::Small(n, a) => out.extend(a[..*n as usize].iter().map(|&s| id(*rf, s))),
-                Set::List(v) => out.extend(v.iter().map(|&s| id(*rf, s))),
-                Set::Big(p) => for (wi, &bits) in p.words.iter().enumerate() { let mut b = bits; while b != 0 { out.push(id(*rf, (wi as u32) << 6 | b.trailing_zeros())); b &= b - 1; } },
-            }
-        }
+        fam.readers_over[(w & !OVER) as usize].for_each(|reader| out.push(reader));
         out
     }
 
@@ -2064,14 +2235,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 fam.fresh = false;
                 // Reused slots break a family's creation order.
                 if fam.reused { families += 1; }
-                for w in 0..fam.marks.blocks.len() {
-                    let mut b = core::mem::take(&mut fam.marks.blocks[w][PENDING]);
-                    while b != 0 {
-                        let s = (w as u32) << 6 | b.trailing_zeros();
-                        b &= b - 1;
-                        round.push((fam.made[s as usize], id(f, s)));
-                    }
-                }
+                fam.marks.drain_pending(|s| round.push((fam.made[s as usize], id(f, s))));
             }
             // Each family's slots come in creation order already: one family
             // needs nothing, several a stable sort that merges the runs.
@@ -2121,7 +2285,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn repend(&mut self, x: Id) {
         let g = self.g.get_mut();
         let fam = &mut g.fams[fam_of(x) as usize];
-        fam.marks.set(PENDING, slot_of(x));
+        fam.marks.pend(slot_of(x));
         fam.marks.set(DELIVER, slot_of(x));
         if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
     }
@@ -2184,7 +2348,7 @@ impl<M: Mode, B: Brand> Drop for Repend<M, B> {
         let g = cx.g();
         for &(_, x) in round {
             let fam = &mut g.fams[fam_of(x) as usize];
-            fam.marks.set(PENDING, slot_of(x));
+            fam.marks.pend(slot_of(x));
             if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
         }
     }
@@ -3213,7 +3377,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &mut g.fams[f as usize];
         if reused { fam.made[s as usize] = made; fam.reused = true; } else { fam.made.push(made); }
         fam.marks.set(DIRTY, s);
-        fam.marks.set(PENDING, s);
+        fam.marks.pend(s);
         if !fam.queued { fam.queued = true; g.pending.push(f); }
         self.own(id(f, s));
         let (scope, generation) = self.building();
@@ -3274,7 +3438,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let made = g.made;
         g.made += 1;
         fam.marks.set(DIRTY, s);
-        fam.marks.set(PENDING, s);
+        fam.marks.pend(s);
         if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
         self.own(id(fam_id, s));
         let (scope, generation) = self.building();

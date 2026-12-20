@@ -272,7 +272,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 None => { let s = col.rules.push((compute, target)); col.vals.push(MaybeUninit::uninit()); fam.slot(); fam.made.push(made); s }
             };
             fam.marks.set(DIRTY, s);
-            fam.marks.set(PENDING, s);
+            fam.marks.pend(s);
             if !fam.queued { fam.queued = true; g.pending.push(f); }
             fam.fresh |= fam.fenced;
             if owned { cx.own(id(f, s)); }

@@ -513,7 +513,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         for e in waiting {
             let fam = &mut g.fams[fam_of(e) as usize];
             if fam.marks.get(DEAD, slot_of(e)) { continue; }
-            fam.marks.set(PENDING, slot_of(e));
+            fam.marks.pend(slot_of(e));
             if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
         }
         // Boundaries that showed a fallback run again.
@@ -777,7 +777,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         for e in waiting {
             let fam = &mut g.fams[fam_of(e) as usize];
             if fam.marks.get(DEAD, slot_of(e)) { continue; }
-            fam.marks.set(PENDING, slot_of(e));
+            fam.marks.pend(slot_of(e));
             if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
         }
         if g.tasks.waiting_rules.is_empty() { return; }

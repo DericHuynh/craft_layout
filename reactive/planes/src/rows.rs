@@ -229,7 +229,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fam.made[row as usize] = made;
             fam.reused = true;
             fam.marks.set(DIRTY, row);
-            fam.marks.set(PENDING, row);
+            fam.marks.pend(row);
             if !fam.queued { fam.queued = true; g.pending.push(f); }
             fam.fresh |= fam.fenced;
         })

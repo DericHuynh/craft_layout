@@ -203,10 +203,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         while let Some(f) = g.pending.pop() {
             let fam = &mut g.fams[f as usize];
             fam.queued = false;
-            for w in 0..fam.marks.blocks.len() {
-                let mut b = core::mem::take(&mut fam.marks.blocks[w][PENDING]);
-                while b != 0 { dropped.push(id(f, (w as u32) << 6 | b.trailing_zeros())); b &= b - 1; }
-            }
+            fam.marks.drain_pending(|s| dropped.push(id(f, s)));
         }
         for &x in &dropped {
             self.outermost(|| self.refresh(x));
