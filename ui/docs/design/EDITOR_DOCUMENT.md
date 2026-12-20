@@ -63,6 +63,14 @@ deleted ranges and evicted undo separately. Whole-buffer reads through
 the existing `String` binding, clipboard, and platform APIs can still
 cost the size of the document.
 
+The [storage replay](../../../tools/editor-benchmark/storage/README.md)
+implements both trees with the same balancing and indexing logic. On the
+5.98 MB fixture the piece tree had the lowest edit median and a similar
+open time to the flat baseline. The rope read the viewport slightly
+faster. The piece tree is the first integration candidate. The next
+measurement should account for complete-string materialization through
+the binding as well as direct reads of viewport ranges.
+
 ## 3. Resume syntax within a frame budget
 
 Start by letting the syntax engine read from snapshot ranges. Its
