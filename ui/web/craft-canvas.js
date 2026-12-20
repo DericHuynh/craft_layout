@@ -34,6 +34,7 @@
 //                                         in window coordinates, for tools)
 //   craft_a11y_action(id, action)         0 activate, 1 focus
 //   craft_text_buffer(len) -> ptr, craft_text_ptr()   (optional: text editing)
+//   craft_browser_language(), craft_browser_time_zone()  (UTF-8 in the text buffer)
 //   craft_file_drag(kind, x, y, allowed, modifiers) -> operation (optional:
 //   native file drag metadata in the text buffer: 0 preview, 1 drop, 2 leave)
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
@@ -432,7 +433,7 @@ export async function run(canvas, source, options = {}) {
   });
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
-    if (!a11y?.contains(document.activeElement)) canvas.focus({ preventScroll: true });
+    if (document.activeElement !== ime?.el && !a11y?.contains(document.activeElement)) canvas.focus({ preventScroll: true });
     a11yPending = true;
     if (touch(e)) {
       if (e.isPrimary) {
@@ -464,7 +465,7 @@ export async function run(canvas, source, options = {}) {
       k.craft_pointer(2, ...point(e), button(e), modifiers(e));
     }
     openRequested();
-    syncEditing();
+    syncEditing(true);
   });
   canvas.addEventListener('pointercancel', (e) => {
     if (touch(e)) {
@@ -561,7 +562,7 @@ export async function run(canvas, source, options = {}) {
       k.craft_a11y_action(id, action);
       a11yPending = true;
       openRequested();
-    }, canvas, options.testIdAttribute ?? 'data-testid');
+    }, canvas, options.testIdAttribute ?? 'data-testid', editing && ime ? ime.el || canvas : null);
     work({ t, a11y: performance.now() - t, app, nodes: update.nodes.length });
   };
   // What the host did besides drawing, for benchmarks: when, how long the
@@ -689,25 +690,37 @@ export async function run(canvas, source, options = {}) {
   };
   let ime = null;
   let editContext = null;
+  let contextMode = null;
   let finishComposition = null;
   let dropComposition = null;
   let editing = false;
   // Follow whether the app edits text now. Called inside input events too,
   // so a tap that puts the caret in a field opens the keyboard within the
   // user's gesture, as browsers require.
-  const syncEditing = () => {
+  const syncEditing = (gesture = false) => {
     const now = !!(k.craft_ime && k.craft_ime());
-    if (now === editing) return;
+    const changed = now !== editing;
+    if (!changed && !gesture) return;
+    if (now && !editing && primaryTouchDown && !gesture) return;
     editing = now;
-    // The field left committed what was being composed (as a native field
-    // does): the input method's copy is dropped, not sent to the next one.
-    if (!now && dropComposition) dropComposition();
-    if (!editContext) return;
-    if (now && ime && ime.attach) ime.attach();
-    canvas.editContext = now ? editContext : null;
-    if (now) {
+    if (!now) {
+      if (changed && dropComposition) dropComposition();
+      if (editContext) canvas.editContext = null;
+      if (ime?.el && document.activeElement === ime.el) canvas.focus({ preventScroll: true });
+      return;
+    }
+    // Set keyboard attributes before attaching or focusing an editable
+    // element. On mobile the focus call runs in the tap's user gesture.
+    if (editContext) {
+      ime.attach();
+      const mode = canvas.getAttribute('inputmode');
+      if (!changed && contextMode === mode) return;
+      contextMode = mode;
+      canvas.editContext = editContext;
       canvas.blur();
       canvas.focus({ preventScroll: true });
+    } else if (ime) {
+      ime.place(gesture);
     }
   };
   // A delete the keyboard sends as an edit rather than as a key (a phone
@@ -743,7 +756,7 @@ export async function run(canvas, source, options = {}) {
         control: rect(4), selection: rect(8), editable: n[12] === 1, multiline: n[13] === 1,
         // What the keyboard is told (`craft_ui::editing`'s enums, in order).
         keyboard: {
-          inputmode: ['text', 'decimal', 'email', 'url', 'search'][n[15]] ?? 'text',
+          inputmode: ['text', 'decimal', 'email', 'url', 'search', 'numeric', 'tel'][n[15]] ?? 'text',
           enterkeyhint: ['enter', 'done', 'go', 'next', 'previous', 'search', 'send'][n[16]],
           autocapitalize: ['none', 'sentences', 'words', 'characters'][n[17]],
           autocorrect: n[18] === 1 ? 'on' : 'off',
@@ -923,14 +936,21 @@ export async function run(canvas, source, options = {}) {
       // Handled by the app: the area must not take the key as text too.
       if (forwarded.defaultPrevented) e.preventDefault();
     });
+    let focusedMode = null;
     ime = {
-      place() {
+      place(gesture = false) {
+        if (!editing) return;
         const rect = caretRect();
         if (!rect) return;
         area.style.left = `${rect.left}px`;
         area.style.top = `${rect.top}px`;
         if (fieldText) applyKeyboard(area, fieldText.read()?.keyboard);
-        if (document.activeElement === canvas) area.focus({ preventScroll: true });
+        const mode = area.getAttribute('inputmode');
+        if (document.activeElement === area && gesture && focusedMode !== mode) area.blur();
+        if (gesture || document.activeElement === canvas) {
+          area.focus({ preventScroll: true });
+          focusedMode = mode;
+        }
       },
     };
     ime.el = area;
@@ -965,8 +985,8 @@ export async function run(canvas, source, options = {}) {
   // A tool locale for scripts and layout checks: `?locale=identity|pseudo`.
   const locale = { identity: 1, pseudo: 2 }[new URLSearchParams(location.search).get('locale')];
   if (locale && k.craft_locale) k.craft_locale(locale);
-  if (k.craft_language) {
-    const updateLanguage = () => k.craft_language(navigator.language);
+  if (k.craft_browser_language) {
+    const updateLanguage = () => sendText(navigator.language, k.craft_browser_language);
     updateLanguage();
     window.addEventListener('languagechange', updateLanguage);
   }
@@ -976,9 +996,9 @@ export async function run(canvas, source, options = {}) {
   const updateWallTime = () => k.craft_wall_time?.(Date.now());
   const updateTimeZone = () => {
     const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (zone) k.craft_time_zone(zone);
+    if (zone) sendText(zone, k.craft_browser_time_zone);
   };
-  if (k.craft_time_zone) {
+  if (k.craft_browser_time_zone) {
     updateTimeZone();
     window.addEventListener('focus', updateTimeZone);
   }
@@ -1245,9 +1265,9 @@ const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', tex
 // (a focused text box points the canvas at it instead, where typing
 // arrives). Each element carries its element id in `testId`.
 let a11yMirrorSerial = 0;
-export function applyAccessibility(layer, update, act, canvas = null, testId = 'data-testid') {
+export function applyAccessibility(layer, update, act, canvas = null, testId = 'data-testid', inputTarget = null) {
   const active = document.activeElement;
-  const appHasFocus = !active || active === document.body || active === canvas || layer.contains(active);
+  const appHasFocus = !active || active === document.body || active === canvas || active === inputTarget || layer.contains(active);
   const byId = layer._craft || (layer._craft = new Map());
   const prefix = layer._craftIdPrefix || (layer._craftIdPrefix = `craft-a11y-${++a11yMirrorSerial}-`);
   if (!byId.has(0)) { byId.set(0, layer); layer._craftKids = []; layer._craftRel = [0, 0]; }
@@ -1395,10 +1415,13 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   }
   if (update.focus != null) {
     const el = byId.get(update.focus);
-    if (el && el._craftEditsText && canvas) {
+    if (el && canvas && (inputTarget || el._craftEditsText)) {
       if (!el.id) el.id = prefix + update.focus;
       canvas.setAttribute('aria-activedescendant', el.id);
-      if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });
+      // Keep the live input method focused. A segmented editor may be
+      // represented by a spin button, and the fallback uses a textarea.
+      const target = inputTarget || canvas;
+      if (appHasFocus && document.activeElement !== target) target.focus({ preventScroll: true });
     } else if (el) {
       if (canvas) canvas.removeAttribute('aria-activedescendant');
       if (appHasFocus && document.activeElement !== el) {

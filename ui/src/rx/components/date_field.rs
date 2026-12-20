@@ -1,5 +1,5 @@
 use super::{Binding, Bound, Ctx, IntoBinding, Ui, View, div};
-use super::segmented_field::{SegmentTyper, SegmentedField};
+use super::segmented_field::{SegmentInput, SegmentedField};
 use crate::a11y::{Role, State};
 use crate::intl::{Date, Language};
 use crate::rx::Text;
@@ -309,7 +309,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
         .aria_described_by_ref(error_ref)
         .when(State::has(State::FocusVisible), move |s| s.outline(2.0, colors.ring));
     if let Some(name) = name { group = group.aria_label(name); }
-    let mut typers: Vec<SegmentTyper<'b>> = Vec::new();
+    let mut inputs = Vec::new();
     for piece in pattern {
         let part = match piece {
             Piece::Literal(text) => {
@@ -318,7 +318,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
             }
             Piece::Part(part) => part,
         };
-        let i = typers.len();
+        let i = inputs.len();
         let current = move |cx: &Ctx<'b>| cx[parts].get(part);
         let set = move |cx: &mut Ctx<'b>, v: Option<u32>| {
             let next = cx[parts].with(part, v);
@@ -334,7 +334,16 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
             field.finish_digit(cx, i, held, pending);
             true
         };
-        typers.push(cx.alloc(typed));
+        let backspace = move |cx: &mut Ctx<'b>| {
+            if let Some(v) = current(cx) { set(cx, (v >= 10).then_some(v / 10)); }
+            else if i > 0 { field.focus(cx, i - 1); }
+            cx[held] = None;
+        };
+        inputs.push(SegmentInput {
+            kind: crate::editing::InputKind::Numeric,
+            text: cx.alloc(move |cx: &Ctx<'b>| current(cx).map(crate::intl::number).unwrap_or_default()),
+            type_char: cx.alloc(typed), backspace: cx.alloc(backspace),
+        });
         let number = move |cx: &Ctx<'b>| current(cx).map(|v| Text::data(crate::intl::number(v))).unwrap_or_else(|| part.placeholder().into());
         let segment = field.segment(i, part.name(), held)
             .state(State::Invalid, invalid)
@@ -359,11 +368,7 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
                         cx[held] = None;
                     }
                     Key::Left | Key::Right => field.move_horizontal(cx, i, event.key, rtl),
-                    Key::Backspace if field.can_edit(cx) => {
-                        if let Some(v) = current(cx) { set(cx, (v >= 10).then_some(v / 10)); }
-                        else if i > 0 { field.focus(cx, i - 1); }
-                        cx[held] = None;
-                    }
+                    Key::Backspace if field.can_edit(cx) => backspace(cx),
                     Key::Delete if field.can_edit(cx) => { set(cx, None); cx[held] = None; }
                     Key::Enter => {}
                     Key::Char(c) if typed(cx, c) => {}
@@ -374,7 +379,8 @@ pub(super) fn date_segments<'b>(cx: &mut Ui<'b>, segments: DateSegments<'b>) -> 
             .child(crate::rx::text(number));
         group = group.child(segment);
     }
-    field.typed(group, cx.alloc(typers))
+    let inputs = &*cx.alloc(inputs);
+    field.typed(cx, group, inputs)
 }
 
 controls! {

@@ -925,6 +925,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
     let width = 24.0 + 256.0 * month_count as f32 + 8.0 * (month_count - 1) as f32;
     let mut root = crate::rx::column().role(Role::Application).gap_2().p_3().max_w_full()
         .style_with(move |cx, s| {
+            if s.width.is_some() { return s; }
             crate::rx::env::track(cx, crate::rx::env::Env::Window);
             let ideal = if *duration.get(cx) == CalendarDuration::Month { width } else { 280.0 };
             let available = crate::graph::window_size().x;

@@ -1177,6 +1177,16 @@ impl<'b> Element<'b> {
     /// press it again. Without it, a press shows as pressed only while the
     /// pointer is over it, and clicks if released there.
     pub fn cancel_press_on_exit(self) -> Self { self.bind(|h, _| h.cancel_on_exit = true) }
+    /// A move handler on this element still allows touch panning until
+    /// the interaction claims the gesture with `events::keep_touch`.
+    pub(crate) fn allows_touch_pan(self) -> Self { self.bind(|h, _| h.pans = true) }
+
+    pub(crate) fn touch_drag_axis(self, axis: crate::a11y::Orientation) -> Self {
+        self.allows_touch_pan().bind(move |h, _| h.touch_drag_axis = Some(axis))
+    }
+    /// Focus on a touch tap or a claimed long press, after panning has had
+    /// a chance to take the gesture.
+    pub(crate) fn touch_focus(self) -> Self { self.bind(|h, _| h.touch_focus = true) }
     /// A pointer press on it leaves focus where it is (React Aria's
     /// `preventFocusOnPress`): a toolbar's button that acts on the field
     /// being edited. The keyboard still focuses it.

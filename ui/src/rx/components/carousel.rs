@@ -35,7 +35,7 @@ pub(crate) fn landing(at: usize, delta: f32, extent: f32, count: usize, looping:
 /// along its axis (Home and End to the ends), and dragging it, which snaps
 /// to the slide nearest where it is let go. At the ends it stops, or with
 /// [`Carousel::looping`] goes around. Keys it does not use (the other
-/// axis's arrows) pass on to what holds it.
+/// axis's arrows) and pans across its axis pass on to what holds it.
 pub struct Carousel<'b> {
     index: Binding<'b, usize>,
     slides: Vec<View<'b>>,
@@ -106,20 +106,28 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                     .child(slide);
                 track = track.child(item.flex_shrink_0());
             }
-            let viewport = div().size_full().overflow_hidden().bounds(frame)
+            let gesture_target = cx.node_ref();
+            let viewport = div().size_full().overflow_hidden().bounds(frame).node_ref(gesture_target)
+                .touch_drag_axis(if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal })
                 .on(crate::rx::Drag, move |cx, event| {
                     use crate::events::DragPhase;
                     let along = if vertical { event.delta.1 } else { event.delta.0 };
                     match event.phase {
-                        DragPhase::Start => { dragging.set(true); cx[drag] = Some(0.0); }
-                        DragPhase::Move => cx[drag] = Some(along),
-                        _ => {
-                            dragging.set(false);
+                        DragPhase::Start => {
+                            dragging.set(!crate::events::pressed_by_touch());
+                            cx[drag] = dragging.get().then_some(0.0);
+                        }
+                        DragPhase::Move if dragging.get() || cx[gesture_target].is_some_and(|el| crate::events::touch_axis_drag_started(el.0)) => {
+                            dragging.set(true);
+                            cx[drag] = Some(along);
+                        }
+                        DragPhase::End if dragging.replace(false) => {
                             let to = landing(cx[index], along, extent(cx), count, looping);
                             // The snap eases from where the drag left the track.
                             cx[drag] = None;
                             go(cx, to);
                         }
+                        _ => {}
                     }
                 })
                 .child(track);

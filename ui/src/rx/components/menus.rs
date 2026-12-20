@@ -990,6 +990,7 @@ impl<'b> MenuSearch<'b> {
 
     fn input(self, label: crate::rx::Text, rtl: bool, refs: &'b [Input<'b, Option<crate::view::ElementRef>>]) -> crate::rx::text_input::TextInput<'b> {
         crate::rx::text_input::TextInput::new(self.query).node_ref(self.field).placeholder(label)
+            .input_kind(crate::editing::InputKind::Search)
             .searching_list(self.panel, move |cx| cx[self.pasted] = cx[self.pasted].wrapping_add(1))
             .menu_focus(self.focus, move |cx, event| {
                 use crate::events::Key;

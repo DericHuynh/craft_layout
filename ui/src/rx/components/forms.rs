@@ -830,6 +830,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let increment = if step > 0.0 { step } else { (max - min) / 100.0 };
             let page = page_step(max - min, increment);
             let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
+                .allows_touch_pan()
                 .aria_orientation(orientation).aria_value_step(step)
                 .when(State::FocusVisible, |s| s.outline(2.0, crate::theme::colors().ring))
                 .state(State::Disabled, is_disabled)
@@ -838,12 +839,13 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 .aria_value(move |cx| Some([cx[value], min, max]))
                 .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, e| {
                     if is_disabled(cx) { return; }
+                    if e.touch { crate::events::keep_touch(); }
                     cx[dragging] = Some(get(cx));
                     put(cx, value_at(at(e), min, max, step));
                 })
                 .on(crate::rx::MouseUp(crate::events::MouseButton::Left), move |cx, _| end_drag(cx))
                 .on(crate::rx::MouseMove, move |cx, e| {
-                    if e.pressed { put(cx, value_at(at(e), min, max, step)); }
+                    if e.pressed && cx[dragging].is_some() { put(cx, value_at(at(e), min, max, step)); }
                     else { end_drag(cx); }
                 })
                 .on(crate::rx::KeyDown, move |cx, event| {

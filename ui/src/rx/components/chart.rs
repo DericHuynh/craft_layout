@@ -234,13 +234,13 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                         })
                     }
                     _ => {
-                        let (px, _, pw, _) = plot(b);
-                        if pw <= 0.0 || x < px || x > px + pw { return None; }
+                        let (px, py, pw, ph) = plot(b);
+                        if pw <= 0.0 || ph <= 0.0 || x < px || x > px + pw || y < py || y > py + ph { return None; }
                         Some((((x - px) / pw * n as f32) as usize).min(n - 1))
                     }
                 }
             };
-            let canvas = div().size_full().bounds(frame)
+            let canvas = div().size_full().bounds(frame).allows_touch_pan()
                 .on(crate::rx::MouseMove, move |cx, event| {
                     let local = event.local;
                     let at = row_at(cx, local);
@@ -566,7 +566,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                 let (nodes, joined) = &cx[graph];
                 sankey_layout(nodes.len(), joined, (b.width - 2.0 * inset).max(0.0), (b.height - 8.0).max(0.0))
             };
-            let canvas = div().size_full().bounds(frame)
+            let canvas = div().size_full().bounds(frame).allows_touch_pan()
                 .on(crate::rx::MouseMove, move |cx, event| {
                     let (x, y) = (event.local.0 - inset, event.local.1 - 4.0);
                     let (nodes, _) = layout(crate::rx::outer(cx));

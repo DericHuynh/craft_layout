@@ -518,6 +518,22 @@ pub(super) fn places_cell<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::vie
     })
 }
 
+/// Reactive window caret geometry for a document with several text runs.
+pub(crate) fn document_caret<'b>(cx: &mut Ui<'b>) -> impl Fn(&Ctx<'b>, crate::view::ElementRef, usize) -> Option<(f32, f32, f32)> + use<'b> {
+    let l = layout();
+    watch(cx, true);
+    move |cx, el, byte| {
+        ensure_layout();
+        read_chain(cx, &l, el.0);
+        let _ = cx.get(l.subtree, &(el.0.slot_index() as u32));
+        super::context::layout_stratum(|| graph::with(|g| {
+            let text = g.first_text_child(el.0)?;
+            let caret = g.text_caret(text, byte)?;
+            Some((caret.x, caret.y, caret.height))
+        }).flatten())
+    }
+}
+
 /// A composition marks cell: for each of `marks` (bytes `from..to` of the
 /// text of the element in `node`, a style, thick or not), the boxes its
 /// range covers, `(x, y, width, height)` relative to that element, with

@@ -213,6 +213,10 @@ pub enum InputKind {
     Url,
     /// A search query.
     Search,
+    /// Digits only, for one-time codes and date or time segments.
+    Numeric,
+    /// A telephone number.
+    Tel,
 }
 
 /// What Enter does in a field, for the label of a keyboard's Enter key

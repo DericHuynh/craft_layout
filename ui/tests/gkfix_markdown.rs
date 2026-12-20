@@ -611,3 +611,41 @@ mod code_editor_highlighting {
         assert_eq!(glyph_colors(&provided.paint_of(code)).len(), 1, "a subtree's own value too");
     }
 }
+
+#[test]
+fn long_press_selects_markdown_and_its_handles_extend_to_another_paragraph() {
+    use craft_ui::input::{Host, Input};
+
+    let (mut app, seen) = doc(HostCell::new(String::from("**Hello** world.\n\nNext paragraph.")));
+    let text = app.bounds("Hello world.");
+    let (x, y) = (text.x + 4.0, text.y + text.height / 2.0);
+    app.send(Input::parse(&format!("long-press:{x},{y}")).unwrap()).unwrap();
+    assert_eq!(seen.borrow().text(), Some("Hello"));
+    assert!(app.exists("@Selection start") && app.exists("@Selection end"));
+    assert!(app.exists("@Copy") && !app.exists("@Paste"));
+    let end = app.bounds("@Selection end");
+    let next = app.bounds("Next paragraph.");
+    let (dx, dy) = (next.right() - end.x, next.y - text.y);
+    app.send(Input::parse(&format!("touch-drag:@Selection end:{dx},{dy}")).unwrap()).unwrap();
+    assert_eq!(seen.borrow().text(), Some("Hello world.\nNext paragraph."));
+    let _ = craft_ui::platform::take_clipboard_requests();
+    app.send(Input::parse("tap:@Copy").unwrap()).unwrap();
+    assert_eq!(craft_ui::platform::take_clipboard_requests(), vec![String::from("Hello world.\nNext paragraph.")]);
+}
+
+#[test]
+fn a_markdown_link_taps_to_open_and_holds_to_select() {
+    use craft_ui::input::{Host, Input};
+
+    let visited = Rc::new(RefCell::new(Vec::new()));
+    let report = visited.clone();
+    let (mut app, selection) = doc_with(HostCell::new(String::from("[Documentation](https://example.com)")), move |doc| {
+        let report = report.clone();
+        doc.on_link(move |_, url| report.borrow_mut().push(String::from(url)))
+    });
+    app.send(Input::parse("long-press:@Documentation").unwrap()).unwrap();
+    assert_eq!(selection.borrow().text(), Some("Documentation"));
+    assert!(visited.borrow().is_empty());
+    app.send(Input::parse("tap:@Documentation").unwrap()).unwrap();
+    assert_eq!(*visited.borrow(), ["https://example.com"]);
+}

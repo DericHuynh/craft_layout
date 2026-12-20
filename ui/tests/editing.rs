@@ -546,3 +546,108 @@ fn the_keyboard_follows_the_field() {
     let words = state(|t| t.autocapitalize(Some(Autocapitalize::Words)).spellcheck(false));
     assert_eq!((words.autocapitalize, words.spellcheck, words.autocorrect), (Some(Autocapitalize::Words), false, true));
 }
+
+#[test]
+fn a_scroll_from_a_field_does_not_focus_it_but_a_tap_does() {
+    let mut web = WebApp::rx(400.0, 240.0, |cx| {
+        let value = cx.input(String::from("starting value"));
+        column().size_full().overflow_y_scroll()
+            .child(TextInput::new(value).id(Ids::Name))
+            .child(div().h(px(700.0)).flex_shrink_0()).into()
+    });
+    web.frame(0.0);
+    let field = web.harness().bounds(Ids::Name);
+    let (x, y) = field.center();
+    web.touch(1, x, y, 0.0);
+    assert!(web.ime_rect().is_none(), "the finger is still down");
+    web.touch(0, x, y - 30.0, 50.0);
+    web.touch(2, x, y - 30.0, 150.0);
+    assert_eq!(web.harness().bounds(Ids::Name).y, field.y - 30.0);
+    assert!(web.ime_rect().is_none(), "a pan does not open the keyboard");
+
+    web.wheel(x, 90.0, 0.0, -30.0, Modifiers::default());
+    web.touch(1, x, y, 200.0);
+    web.touch(2, x, y, 235.0);
+    assert!(web.ime_rect().is_some());
+
+    let selection = web.text_input_state().unwrap().selection;
+    let start = field.x + 12.0;
+    web.touch(1, start, y, 300.0);
+    web.touch(0, start, y - 30.0, 350.0);
+    web.touch(2, start, y - 30.0, 450.0);
+    assert_eq!(web.text_input_state().unwrap().selection, selection, "scrolling a focused field preserves its caret");
+}
+
+#[test]
+fn holding_selectable_emoji_keeps_the_app_handles_and_copies_without_a_keyboard() {
+    let mut web = WebApp::rx(400.0, 200.0, |_| {
+        column().p_6().child(selectable_text(Text::data("🧑‍💻"))).into()
+    });
+    web.frame(0.0);
+    // The platform handles belong to an active editing context. Read-only
+    // text continues to use the framework's selection controls.
+    craft_ui::env::set(craft_ui::env::SystemTextHandles, true);
+    send(&mut web, "long-press:🧑‍💻");
+    assert_eq!(web.copy_text().as_deref(), Some("🧑‍💻"));
+    assert!(web.ime_rect().is_none());
+    assert!(web.harness().exists("@Selection start") && web.harness().exists("@Selection end"));
+    assert!(!web.harness().exists("@Cut") && !web.harness().exists("@Paste"));
+    let _ = craft_ui::platform::take_clipboard_requests();
+    send(&mut web, "tap:@Copy");
+    assert_eq!(craft_ui::platform::take_clipboard_requests(), vec![String::from("🧑‍💻")]);
+    craft_ui::env::set(craft_ui::env::SystemTextHandles, false);
+}
+
+#[test]
+fn numeric_controls_report_their_keyboards_through_platform_edits() {
+    use craft_ui::editing::InputKind;
+    use craft_ui::rx::components::{DateField, HourCycle, NumberInput, OtpInput, TimeField};
+
+    let mut web = WebApp::rx(400.0, 380.0, |cx| {
+        let date = cx.input(None);
+        let time = cx.input(None);
+        let code = cx.input(String::new());
+        let number = cx.input(0.0);
+        column().p_4().gap_3()
+            .child(DateField::<craft_ui::intl::Date>::new(date))
+            .child(TimeField::new(time).hour_cycle(HourCycle::H12))
+            .child(OtpInput::new(code))
+            .child(NumberInput::new(number).label(Text::untranslated("Amount")))
+            .into()
+    });
+    web.frame(0.0);
+
+    send(&mut web, "tap:@Month");
+    assert_eq!(web.text_input_state().unwrap().input_kind, InputKind::Numeric);
+    assert!(web.replace_text(0, 0, "12", None));
+    assert!(web.harness().accessibility().iter().any(|node| node.name == "Day" && node.focused));
+    assert_eq!(web.text_input_state().unwrap().input_kind, InputKind::Numeric);
+    send(&mut web, "tap:@Month");
+    assert_eq!(web.text_input_state().unwrap().text, "12");
+    assert!(web.replace_text(0, 2, "", None), "a mobile keyboard can delete a digit");
+    assert_eq!(web.text_input_state().unwrap().text, "1");
+
+    send(&mut web, "tap:@Hour");
+    assert_eq!(web.text_input_state().unwrap().input_kind, InputKind::Numeric);
+    assert!(web.replace_text(0, 0, "12", None));
+    assert!(web.replace_text(0, 0, "34", None));
+    assert!(web.harness().accessibility().iter().any(|node| node.name == "AM or PM" && node.focused));
+    assert_eq!(web.text_input_state().unwrap().input_kind, InputKind::Text);
+    assert!(web.replace_text(0, 0, "p", None));
+    assert!(web.harness().accessibility().iter().any(|node| node.name == "AM or PM" && node.value_text.as_deref() == Some("PM")));
+
+    send(&mut web, "tap:@One-time code");
+    assert_eq!(web.text_input_state().unwrap().input_kind, InputKind::Numeric);
+    send(&mut web, "tap:@Amount");
+    assert_eq!(web.text_input_state().unwrap().input_kind, InputKind::Number);
+}
+
+#[test]
+fn the_web_host_opens_the_right_keyboard_on_touch() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/web_keyboard.mjs");
+    match std::process::Command::new("node").arg(script).output() {
+        Ok(output) => assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => eprintln!("skipping the web host check: Node.js is unavailable"),
+        Err(error) => panic!("could not run the web host check: {error}"),
+    }
+}

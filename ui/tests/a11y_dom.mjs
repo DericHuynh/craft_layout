@@ -206,4 +206,17 @@ if (overview.tagName !== 'A' || overview.href !== tab.href || overview.attrs.rol
 }
 overview.fire('click');
 if (actions.filter(([id, a]) => id === tab.id && a === 0).length !== 1) fail('a linked tab click did not reach the app once');
+const canvas = new El('canvas'), textarea = new El('textarea');
+const day = { ...notes, id: 911, name: 'Day', role: 'spinbutton', multiline: false };
+const date = { nodes: [{ ...root, children: [...root.children, day.id] }, day], removed: [], focus: day.id };
+for (const target of [canvas, textarea]) {
+  document.activeElement = target;
+  applyAccessibility(layer, date, () => {}, canvas, 'data-testid', target);
+  if (document.activeElement !== target || canvas.attrs['aria-activedescendant'] !== byLabel('Day').id) {
+    fail('a focused date segment must update the mirror while retaining the keyboard target');
+  }
+}
+document.activeElement = canvas;
+applyAccessibility(layer, { nodes: [], removed: [], focus: saveId }, () => {}, canvas);
+if (canvas.hasAttribute('aria-activedescendant') || document.activeElement !== save) fail('leaving an editor must restore mirror focus');
 console.log('a11y mirror ok');

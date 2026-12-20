@@ -3,7 +3,7 @@ use crate::style::{StyleRefinement, Styled};
 use crate::a11y::State;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
-use super::segmented_field::{SegmentTyper, SegmentedField};
+use super::segmented_field::{SegmentInput, SegmentedField};
 
 /// A time of day.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -204,7 +204,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             let own_invalid = move |cx: &Ctx<'b>| error.as_ref().is_some_and(|f| f(cx).is_some());
             let invalid = move |cx: &Ctx<'b>| picker_error.is_some_and(|(invalid, _)| invalid(cx)) || own_invalid(cx);
             let description = move |cx: &Ctx<'b>| error.as_ref().and_then(|f| f(cx)).unwrap_or_default();
-            let announcement = cx.input(String::new());
+            let announcement = cx.input(crate::rx::Text::default());
             let mut parts = alloc::vec![Part::Hour, Part::Minute];
             if precision == TimePrecision::Second { parts.push(Part::Second); }
             let periods = if cycle == HourCycle::H12 { day_periods(&crate::intl::region()) } else { None };
@@ -226,7 +226,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             if let Some(name) = name { root = root.aria_label(name); }
             if let Some((_, error)) = picker_error { root = root.aria_described_by_ref(error); }
             // What each part does with a character typed into it.
-            let mut typers: Vec<SegmentTyper<'b>> = Vec::new();
+            let mut inputs = Vec::new();
             for (i, &part) in parts.iter().enumerate() {
                 if i > 0 && part != Part::Period && parts[i - 1] != Part::Period {
                     root = root.child(div().text_color(colors.muted_foreground).child(crate::rx::label(crate::rx::Text::data(":"))));
@@ -253,7 +253,17 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                     segments.finish_digit(cx, i, held, (!full).then_some(v));
                     true
                 };
-                typers.push(cx.alloc(typed_char));
+                let backspace = move |cx: &mut Ctx<'b>| { cx[value] = None; cx[held] = None; };
+                let displayed = move |cx: &Ctx<'b>| match (part, current(cx)) {
+                    (Part::Period, Some(period)) => Some(markers[usize::from(period)].clone()),
+                    (_, Some(v)) => Some(crate::rx::Text::data(alloc::format!("{v:02}"))),
+                    (_, None) => None,
+                };
+                inputs.push(SegmentInput {
+                    kind: if part == Part::Period { crate::editing::InputKind::Text } else { crate::editing::InputKind::Numeric },
+                    text: cx.alloc(move |cx: &Ctx<'b>| displayed(cx).map(crate::rx::Text::into_words).unwrap_or_default()),
+                    type_char: cx.alloc(typed_char), backspace: cx.alloc(backspace),
+                });
                 let name = match part {
                     Part::Hour => crate::strings::KitMessage::Hour,
                     Part::Minute => crate::strings::KitMessage::Minute,
@@ -268,7 +278,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 // Watching the value, not focus, prevents an unnecessary
                 // live announcement when merely entering the segment.
                 cx.effect(current, move |cx, _| if cx[segments.node(i)].is_some_and(|el| el.is_focused()) {
-                    cx[announcement] = spoken(cx).into_words();
+                    cx[announcement] = spoken(cx);
                 });
                 let mut segment = segments.segment(i, name, held)
                     .state(State::Invalid, invalid).aria_description_with(description)
@@ -293,22 +303,19 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                                 cx[held] = None;
                             }
                             Key::Left | Key::Right => segments.move_horizontal(cx, i, event.key, false),
-                            Key::Backspace | Key::Delete if segments.can_edit(cx) => { cx[value] = None; cx[held] = None; }
+                            Key::Backspace | Key::Delete if segments.can_edit(cx) => backspace(cx),
                             Key::Char(c) if typed_char(cx, c) => {}
                             _ => return,
                         }
                         event.stop_propagation();
                     })
-                    .child(crate::rx::text(move |cx| match (part, current(cx)) {
-                        (Part::Period, Some(period)) => markers[usize::from(period)].clone(),
-                        (_, Some(v)) => crate::rx::Text::data(alloc::format!("{v:02}")),
-                        (_, None) => crate::rx::Text::data("--"),
-                    }));
+                    .child(crate::rx::text(move |cx| displayed(cx).unwrap_or_else(|| crate::rx::Text::data("--"))));
                 if let Some((_, error)) = picker_error { segment = segment.aria_described_by_ref(error); }
                 root = root.child(segment);
             }
-            root = segments.typed(root, cx.alloc(typers));
-            root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| crate::rx::Text::data(cx[announcement].clone()))));
+            let inputs = &*cx.alloc(inputs);
+            root = segments.typed(cx, root, inputs);
+            root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| cx[announcement].clone())));
             root.id = id;
             div().gap_1().child(root).child(crate::rx::show(own_invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
         }), style)

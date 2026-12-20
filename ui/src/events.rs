@@ -295,6 +295,10 @@ pub struct Handlers<'a> {
     /// what scrolls, until a long press keeps it ([`keep_touch`]): a
     /// collection's row that a long press starts dragging.
     pub(crate) pans: bool,
+    /// A drag that claims touch only along this axis after the slop.
+    pub(crate) touch_drag_axis: Option<crate::a11y::Orientation>,
+    /// A tap on this text control focuses it when the gesture ends.
+    pub(crate) touch_focus: bool,
     /// A press on it ends, without a click, when the pointer leaves it
     /// (`Element::cancel_press_on_exit`).
     pub(crate) cancel_on_exit: bool,
@@ -788,15 +792,24 @@ pub fn pressed_by_touch() -> bool { TOUCHING.with(Cell::get) }
 /// press (a text field selects the word under it), in milliseconds.
 pub const LONG_PRESS_MS: f64 = 500.0;
 
-/// The finger's press, held past a long press on an element whose moves
-/// let it pan (a collection's row), is kept: its moves go to the pressed
-/// element from now on (a drag), and it no longer pans. Whether a finger
-/// was down and not yet panning.
+/// Keeps the current touch for a pointer interaction, such as dragging a
+/// slider thumb or extending a long-press selection. Returns whether a
+/// finger was down and had yet to start panning.
 pub fn keep_touch() -> bool {
-    TOUCH.with(|touch| match touch.borrow_mut().as_mut() {
-        Some(t) if !t.panning => { t.keeps = true; true }
-        _ => false,
-    })
+    let focus = TOUCH.with(|touch| match touch.borrow_mut().as_mut() {
+        Some(t) if !t.panning => { t.keeps = true; Some(t.focus.take()) }
+        _ => None,
+    });
+    if let Some(Some(el)) = focus { focus_touch(el); }
+    focus.is_some()
+}
+
+fn focus_touch(el: El) {
+    if graph::with(|g| g.focus_exposed(el)).unwrap_or(false) { focus_with(Some(el), false); }
+}
+
+pub(crate) fn touch_axis_drag_started(el: El) -> bool {
+    TOUCH.with(|touch| touch.borrow().as_ref().is_some_and(|t| t.axis_drag_started == Some(el)))
 }
 
 /// A press at `(x, y)`, by a mouse button or a finger.
@@ -821,6 +834,9 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     }
     let Some(hit) = graph::with(|graph| graph.hit(x, y)).flatten() else { return };
     let path = graph::with(|graph| graph.path(hit)).unwrap_or_default();
+    if pressed_by_touch() {
+        TOUCH.with(|touch| if let Some(touch) = touch.borrow_mut().as_mut() { touch.path.clone_from(&path); });
+    }
     // Focus the nearest focusable element.
     let focus_target = graph::with(|graph| {
         let focusable: Vec<bool> = path.iter().map(|&el| graph.data(el).is_some_and(graph::Graph::takes_focus)).collect();
@@ -832,7 +848,13 @@ fn press(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     let keep = (focus_target.is_none() && graph::with(|graph| graph.top_modal().is_some() || graph.in_focus_scope(&path)).unwrap_or(false))
         || focus_target.and_then(handlers_unplaced).is_some_and(|h| h.keeps_focus);
     if button == MouseButton::Left && !keep {
-        focus_with(focus_target, false);
+        let deferred = focus_target.filter(|&el| pressed_by_touch() && handlers_unplaced(el).is_some_and(|h| h.touch_focus));
+        let queued = deferred.is_some_and(|el| TOUCH.with(|touch| {
+            let mut touch = touch.borrow_mut();
+            if let Some(touch) = touch.as_mut() { touch.focus = Some(el); true }
+            else { false }
+        }));
+        if !queued { focus_with(focus_target, false); }
     }
     graph::with(|graph| {
         for &el in &path {
@@ -1409,16 +1431,19 @@ pub fn type_text(text: &str) {
 /// positions with their times (milliseconds), for the fling.
 struct Touch {
     start: (f32, f32),
+    /// Focus deferred until a text control gets a tap or claims the touch.
+    focus: Option<El>,
     /// What it pans: the element under where it went down, with its
-    /// ancestors, found when the pan began. The content moves under the
-    /// finger as it pans; what is at that point of the window later is
-    /// something else.
+    /// ancestors. The content moves under the finger as it pans, so the
+    /// path is captured before the gesture can change the layout.
     path: Vec<El>,
     last: (f32, f32),
     panning: bool,
     /// The pressed element drags with moves (a slider, a text field's
     /// selection): the touch stays a press.
     keeps: bool,
+    axis_drag: Option<(El, crate::a11y::Orientation)>,
+    axis_drag_started: Option<El>,
     /// A sheet that was fully shown when the touch began.
     sheet: Option<El>,
     samples: Vec<(f64, f32, f32)>,
@@ -1514,13 +1539,21 @@ fn touch_down_with(x: f32, y: f32, t: f64, assistive: bool) {
     set_focus_modality(crate::focus::Modality::Pointer);
     settle();
     unhover();
+    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch {
+        start: (x, y), last: (x, y), panning: false, keeps: false, axis_drag: None, axis_drag_started: None,
+        sheet: None, focus: None, samples: vec![(t, x, y)], path: Vec::new(),
+    }));
     press(x, y, MouseButton::Left, Modifiers::default());
     let pressed = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default();
     let keeps = pressed.iter().any(|&el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty() && !h.pans));
-    let sheet = if keeps { None } else {
-        pressed.into_iter().find(|&el| handlers_unplaced(el).is_some_and(|h| h.sheet_swipe.as_ref().is_some_and(|s| s.ready.get())))
-    };
-    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, sheet, samples: vec![(t, x, y)], path: Vec::new() }));
+    let axis_drag = pressed.iter().find_map(|&el| handlers_unplaced(el)?.touch_drag_axis.map(|axis| (el, axis)));
+    let sheet = pressed.into_iter().find(|&el| handlers_unplaced(el).is_some_and(|h| h.sheet_swipe.as_ref().is_some_and(|s| s.ready.get())));
+    TOUCH.with(|touch| {
+        if let Some(touch) = touch.borrow_mut().as_mut() {
+            touch.keeps |= keeps;
+            if !touch.keeps { touch.sheet = sheet; touch.axis_drag = axis_drag; }
+        }
+    });
 }
 
 /// The browser confirmed a native drag from an assistive touch. A
@@ -1542,12 +1575,17 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
     let step = TOUCH.with(|touch| {
         let mut touch = touch.borrow_mut();
         let touch = touch.as_mut()?;
-        let far = libm::hypotf(x - touch.start.0, y - touch.start.1) > TOUCH_SLOP;
-        let starts = !touch.panning && !touch.keeps && far && pans(&path_at(touch.start.0, touch.start.1), (touch.start.0 - x, touch.start.1 - y));
-        if starts {
-            touch.panning = true;
-            touch.path = path_at(touch.start.0, touch.start.1);
+        let delta = (touch.start.0 - x, touch.start.1 - y);
+        let far = libm::hypotf(delta.0, delta.1) > TOUCH_SLOP;
+        if !touch.panning && !touch.keeps && far && let Some((el, axis)) = touch.axis_drag.take() {
+            let vertical = delta.1.abs() > delta.0.abs();
+            if vertical == (axis == crate::a11y::Orientation::Vertical) {
+                touch.axis_drag_started = Some(el);
+                touch.keeps = true;
+            }
         }
+        let starts = !touch.panning && !touch.keeps && far && pans(&touch.path, delta);
+        if starts { touch.panning = true; }
         // A pan that starts catches up from where the finger went down, so
         // the content stays under it.
         let from = if starts { touch.start } else { touch.last };
@@ -1557,17 +1595,17 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
         if touch.samples.len() > 8 {
             touch.samples.remove(0);
         }
-        Some((touch.panning, starts, (x, y), delta, touch.path.clone()))
+        Some(touch.panning.then(|| (starts, delta, touch.path.clone())))
     });
     match step {
-        Some((true, starts, at, delta, path)) => {
+        Some(Some((starts, delta, path))) => {
             if starts {
                 cancel_press();
             }
             settle();
-            scroll_path(&path, at, delta, Modifiers::default());
+            scroll_path(&path, (x, y), delta, Modifiers::default());
         }
-        Some((false, ..)) => move_to(x, y, Modifiers::default(), false),
+        Some(None) => move_to(x, y, Modifiers::default(), false),
         None => {}
     }
 }
@@ -1578,6 +1616,10 @@ pub fn touch_up(x: f32, y: f32, t: f64) {
     let Some(touch) = TOUCH.with(|touch| touch.borrow_mut().take()) else { return };
     if !touch.panning {
         if !finish_sheet_swipe(&touch, x, y) {
+            if let Some(el) = touch.focus && current_press().is_some() {
+                let distance = libm::hypotf(x - touch.start.0, y - touch.start.1);
+                if distance <= TOUCH_SLOP && path_at(x, y).contains(&el) { focus_touch(el); }
+            }
             pointer_up(x, y, MouseButton::Left, Modifiers::default());
         }
         return;

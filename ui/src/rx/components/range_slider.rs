@@ -127,9 +127,11 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
             let colors = crate::theme::colors();
             let look = |part| kit::<crate::looks::Slider>(&part);
             let mut root = div().role(Role::Group).look(&look(SliderPart::Root)).node_ref(track)
+                .allows_touch_pan()
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
                 .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
                     if disabled.holds(cx) { return; }
+                    if event.touch { crate::events::keep_touch(); }
                     let at = track_value(event.position, event.bounds);
                     let index = nearest(&cx[values], at);
                     cx[drag] = Some((index, 0.0));
@@ -171,6 +173,7 @@ impl<'b, const N: usize> From<RangeSlider<'b, N>> for View<'b> {
                     .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event: &PointerEvent| {
                         if disabled.holds(cx) { return; }
                         if let Some(track) = cx[track] {
+                            if event.touch { crate::events::keep_touch(); }
                             cx[drag] = Some((index, track_value(event.position, track.bounds()) - cx[values][index]));
                             event.stop_propagation();
                         }

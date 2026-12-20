@@ -9,10 +9,13 @@ use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
+use crate::events::MouseButton;
+use crate::rx::text_input::{TouchOp, touch_overlays, touch_points, touch_range_at};
 
 /// A Markdown document, shown as it is parsed ([`crate::markdown`]):
 /// CommonMark with GitHub's tables, task lists, strikethrough, footnotes
@@ -29,8 +32,9 @@ use core::cell::Cell;
 /// or turns them off).
 ///
 /// Its text is selectable: a drag from its words selects across its
-/// blocks, a double click a word, a triple click a block's text
-/// ([`Markdown::selection`]). Text arriving at its end keeps the
+/// blocks, a double click or touch hold selects a word, and a triple click
+/// selects a block's text ([`Markdown::selection`]). On touch, the handles
+/// adjust the range and the toolbar copies it. Text arriving at its end keeps the
 /// selection; a source that changes otherwise clears it.
 pub struct Markdown<'b> {
     source: Binding<'b, String>,
@@ -148,6 +152,18 @@ struct Select<'c> {
     over: &'c Cell<Option<(usize, crate::view::ElementRef)>>,
     presses: &'c Presses,
     next: &'c Cell<usize>,
+    runs: Bound<'c, Runs>,
+    touch: Bound<'c, DocumentTouch>,
+}
+
+type Runs = BTreeMap<usize, crate::view::ElementRef>;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct DocumentTouch {
+    menu: bool,
+    held: Option<(u64, (f32, f32))>,
+    long: Option<u64>,
+    drag: Option<(Point, (f32, f32), f32)>,
 }
 
 /// The presses so far, counted as a text field counts them.
@@ -158,6 +174,19 @@ type Presses = crate::rx::text_input::Clicks;
 fn point_at(run: usize, el: crate::view::ElementRef, (x, y): (f32, f32)) -> Option<Point> {
     let offset = crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_byte_at(text, x, y))).flatten()?;
     Some(Point::new(run, offset))
+}
+
+/// Find the run closest to a handle dragged across lines or the gaps
+/// between blocks.
+fn point_near(runs: &Runs, at: (f32, f32)) -> Option<Point> {
+    let distance = |element: crate::view::ElementRef| {
+        let b = element.bounds();
+        let dx = (b.x - at.0).max(at.0 - b.right()).max(0.0);
+        let dy = (b.y - at.1).max(at.1 - b.bottom()).max(0.0);
+        dx * dx + dy * dy
+    };
+    let (&run, &el) = runs.iter().min_by(|(_, a), (_, b)| distance(**a).total_cmp(&distance(**b)))?;
+    point_at(run, el, at)
 }
 
 /// A run of the document's text: `content`, its words `words`, in a box
@@ -175,15 +204,57 @@ fn run<'c>(cx: &mut Ui<'c>, words: &str, content: crate::rx::Element<'c>, select
     let len = words.len();
     let words: Rc<str> = Rc::from(words);
     let sel = select.selection;
+    let runs = select.runs;
+    let touch = select.touch;
+    let registered = cx.alloc(Cell::new(None));
+    cx.effect(move |cx| cx[at], move |cx, el| {
+        if let Some(el) = el {
+            registered.set(Some(el));
+            cx[runs].insert(n, el);
+        }
+    });
+    cx.on_cleanup(move |cx| {
+        if cx[runs].get(&n).copied() == registered.get() { cx[runs].remove(&n); }
+    });
     // What is selected of it, marked behind its words, each line's from
     // its own runs.
     let look = crate::recipe::Look { base: StyleRefinement::default().bg(crate::theme::colors().selection), ..Default::default() };
     let marked = crate::rx::text_input::selection_highlight(cx, at, move |cx| cx[sel].range_in_run(n, len).map(|r| (r.start, r.end)), look);
     let (over, presses) = (select.over, select.presses);
-    let el = el.cursor_text().child(marked).child(content)
+    let touch_words = words.clone();
+    let el = el.cursor_text().child(marked).child(content).allows_touch_pan()
+        .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
+            cx[touch] = DocumentTouch::default();
+            if !event.touch { return; }
+            let Some(press) = crate::events::current_press() else { return };
+            cx[sel].clear();
+            cx[touch].held = Some((press, event.position));
+            let words = touch_words.clone();
+            cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
+                let Some((held, at_point)) = cx[touch].held else { return };
+                if held != press || crate::events::current_press() != Some(press) { return; }
+                let Some(point) = cx[at].and_then(|el| point_at(n, el, at_point)) else { return };
+                let range = touch_range_at(&words, point.offset);
+                if range.is_empty() || !crate::events::keep_touch() { return; }
+                cx[sel].select_in_run(n, range);
+                cx[touch] = DocumentTouch { menu: true, long: Some(press), ..Default::default() };
+                crate::events::press_dragged();
+                crate::platform::long_press_feedback();
+            });
+        })
+        .on(crate::rx::MouseMove, move |cx, event| {
+            if !event.touch || !event.pressed { return; }
+            if let Some((_, at)) = cx[touch].held
+                && libm::hypotf(event.position.0 - at.0, event.position.1 - at.1) > crate::events::TOUCH_SLOP
+            { cx[touch].held = None; }
+            if let Some(held) = cx[touch].long && crate::events::current_press() == Some(held)
+                && let Some(point) = point_near(&cx[runs], event.position)
+            { cx[sel].extend(point); }
+        })
         .on(crate::rx::Hover, move |cx, &on| if on && let Some(el) = cx[at] { over.set(Some((n, el))) })
         .on(crate::rx::Drag, move |cx, event| {
             use crate::events::DragPhase;
+            if crate::events::pressed_by_touch() { return; }
             match event.phase {
                 // A press starts a selection there; two in a row select the
                 // word there, three the whole run.
@@ -231,11 +302,11 @@ fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>, dress: impl FnOn
 /// [`prose`]'s box: as wide as its words, with its links over them.
 fn prose_box<'c>(cx: &mut Ui<'c>, text: Text, links: Links, words: String, env: Env<'c>) -> crate::rx::Element<'c> {
     let open = env.open;
-    let (body, at, bounds) = run(cx, &words, text.element(), env.select);
+    let (mut body, at, bounds) = run(cx, &words, text.element(), env.select);
     // No wider than the column; as wide as its words unless it reads
     // right to left ([`prose`]), so what is under a click is a word of it.
-    let mut el = div().max_w_full().child(body);
-    if links.is_empty() { return el; }
+    let el = div().max_w_full();
+    if links.is_empty() { return el.child(body); }
     let ends: Vec<usize> = links.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
     let asked = cx.derive(move |_| ends.clone());
     let places = cx.caret_places_cell(at, asked);
@@ -243,7 +314,7 @@ fn prose_box<'c>(cx: &mut Ui<'c>, text: Text, links: Links, words: String, env: 
         let name = Text::data(String::from(&words[range.clone()]));
         let (start, end) = (range.start, range.end);
         let target = url.clone();
-        el = el.child(div().role(Role::Link).aria_label(name).focusable().look(&super::kit::<crate::looks::Link>(&()))
+        body = body.child(div().role(Role::Link).aria_label(name).focusable().look(&super::kit::<crate::looks::Link>(&()))
             .style_with(move |cx, s| {
                 let Some(places) = cx[places].as_ref() else { return s.invisible() };
                 match (places.at(start), places.at(end)) {
@@ -259,7 +330,7 @@ fn prose_box<'c>(cx: &mut Ui<'c>, text: Text, links: Links, words: String, env: 
             .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter) { open(cx, &url); event.stop_propagation(); })
             .place(crate::rx::At::overlay(|at| at)));
     }
-    el.on(crate::rx::Click, move |cx, event| {
+    el.child(body).on(crate::rx::Click, move |cx, event| {
         let Some(el) = cx[at] else { return };
         let byte = crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_byte_at(text, event.position.0, event.position.1))).flatten();
         if let Some((_, url)) = byte.and_then(|byte| links.iter().find(|(range, _)| range.contains(&byte))) { open(cx, url); }
@@ -502,6 +573,62 @@ impl<'b> From<Markdown<'b>> for View<'b> {
             crate::rx::text_input::copy_target(cx, move |cx| cx[selection].text().map(String::from));
             let over: &'b Cell<Option<(usize, crate::view::ElementRef)>> = cx.alloc(Cell::new(None));
             let presses: &'b Presses = cx.alloc(Presses::new());
+            let runs = cx.input(Runs::new());
+            let touch = cx.input(DocumentTouch::default());
+            let runs: Bound<'b, Runs> = cx.alloc(runs);
+            let touch: Bound<'b, DocumentTouch> = cx.alloc(touch);
+            let bounds = cx.bounds_cell();
+            let caret = crate::rx::layout::document_caret(cx);
+            let ends = cx.derive(move |cx| {
+                if !cx[touch].menu && cx[touch].drag.is_none() { return None; }
+                let (a, b) = cx[selection].range()?;
+                let at = |point: Point| caret(cx, *cx[runs].get(&point.run)?, point.offset);
+                Some((at(a)?, at(b)?))
+            });
+            let points = touch_points(cx, ends, bounds);
+            let act = cx.alloc(move |cx: &mut Ui<'b>, op| match op {
+                    TouchOp::Grab(start, at) => if let Some((a, b)) = cx[selection].range() && let Some(geometry) = cx[ends] {
+                        let (x, y) = cx[points.ends[usize::from(!start)]];
+                        let height = if start { geometry.0.2 } else { geometry.1.2 };
+                        cx[touch].drag = Some((if start { b } else { a }, (at.0 - x, at.1 - y), height));
+                        cx[touch].menu = false;
+                    }
+                    TouchOp::Drag(_, at) => if let Some((fixed, (x, y), height)) = cx[touch].drag
+                        && let Some(point) = point_near(&cx[runs], (at.0 - x, at.1 - y - height / 2.0)) && point != fixed
+                    { cx[selection].select(fixed, point); }
+                    TouchOp::Let => { cx[touch].drag = None; cx[touch].menu = true; }
+                    TouchOp::Copy => {
+                        if let Some(text) = cx[selection].text() { crate::platform::copy(text); }
+                        cx[touch].menu = false;
+                    }
+                    TouchOp::SelectAll => {
+                        let words = crate::markdown::runs(&cx[parsed]);
+                        if let Some(end) = words.last() {
+                            cx[selection].select(Point::new(0, 0), Point::new(words.len() - 1, end.len()));
+                        }
+                    }
+                    _ => {}
+            });
+            let controls = touch_overlays(
+                cx, points,
+                move |cx| cx[ends].is_some(),
+                move |cx| cx[touch].menu && cx[touch].drag.is_none() && cx[ends].is_some(),
+                move |cx, start| {
+                    let (x, y) = cx[points.ends[usize::from(!start)]];
+                    let b = cx[bounds];
+                    x >= b.x - 1.0 && x <= b.right() + 1.0 && y >= b.y && y <= b.bottom() + 1.0
+                },
+                move |cx, op| match op {
+                    TouchOp::Copy => !cx[selection].is_empty(),
+                    TouchOp::SelectAll => {
+                        let words = crate::markdown::runs(&cx[parsed]);
+                        words.last().is_some_and(|last| cx[selection].range()
+                            != Some((Point::new(0, 0), Point::new(words.len() - 1, last.len()))))
+                    }
+                    _ => false,
+                },
+                act,
+            );
             // One row per block, keyed by where it is, its first run's number
             // and what it says: an edit rebuilds the blocks it changed.
             let blocks = crate::rx::for_each(move |cx| {
@@ -515,11 +642,15 @@ impl<'b> From<Markdown<'b>> for View<'b> {
                 .key(|b: &(usize, usize, Block)| b.clone())
                 .row(move |row| {
                     let (_, first, b) = row.cx[row.item].clone();
-                    let select = Select { selection: row.cx.alloc(crate::rx::Outer(selection)), over, presses, next: row.cx.alloc(Cell::new(first)) };
+                    let select = Select {
+                        selection: row.cx.alloc(crate::rx::Outer(selection)), over, presses, next: row.cx.alloc(Cell::new(first)),
+                        runs: row.cx.alloc(crate::rx::Outer(runs)), touch: row.cx.alloc(crate::rx::Outer(touch)),
+                    };
                     let env = Env { open: opener(row.cx, on_link, this), images, select: Some(select) };
                     block(row.cx, &b, env).into()
                 });
-            let mut root = crate::rx::column().gap_3().w_full().dir(crate::style::Dir::Auto).child(blocks);
+            let mut root = crate::rx::column().gap_3().w_full().dir(crate::style::Dir::Auto).bounds(bounds)
+                .child(blocks).child(controls.place(crate::rx::At::overlay(|at| at)));
             if let Some(name) = name { root = root.role(Role::Region).aria_label(name); }
             root.id = id;
             root

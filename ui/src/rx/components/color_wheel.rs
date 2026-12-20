@@ -127,6 +127,7 @@ impl<'b> From<ColorWheel<'b>> for View<'b> {
                 .place(At::overlay(|at| at.translate_center_x().translate_center_y()));
             slider.id = id;
             let mut root = div().size_32().rounded_full().bg(gradient).flex_col().items_center().justify_center()
+                .allows_touch_pan()
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s.cursor_pointer() })
                 .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
                     cx[offset] = None;
@@ -141,6 +142,7 @@ impl<'b> From<ColorWheel<'b>> for View<'b> {
                         if let Some(hue) = point_hue(x, y) { put(cx, hue); }
                         cx[offset] = Some((0.0, 0.0));
                     } else { return; }
+                    if event.touch { crate::events::keep_touch(); }
                     if let Some(slider) = cx[thumb] { crate::events::focus_with(Some(slider.0), false); }
                     event.stop_propagation();
                 })

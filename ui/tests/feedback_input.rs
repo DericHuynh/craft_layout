@@ -478,11 +478,10 @@ fn row59_two_shortcuts_one_command_and_a_menu_bar() {
     keymap::reset();
 }
 
-/// A flick keeps its momentum as a browser's does, in a scroll container
-/// and in a virtual list alike: at 1.5 px/ms it coasts on for well over a
-/// second and several hundred pixels after the finger lifts.
+/// At 1500 DIP/s, Chromium's mobile scroll curve coasts for about 748 ms
+/// and 393 DIP. A scroll container and a virtual list both follow it.
 #[test]
-fn a_flick_coasts_like_a_browsers_in_lists_and_virtual_lists() {
+fn a_flick_coasts_at_the_mobile_curve_in_lists_and_virtual_lists() {
     for virtual_list in [false, true] {
         let mut web = WebApp::rx(400.0, 800.0, move |cx| {
             if virtual_list {
@@ -517,7 +516,8 @@ fn a_flick_coasts_like_a_browsers_in_lists_and_virtual_lists() {
             frames += 1;
         }
         let coasted = top(&mut web) - lifted;
-        assert!(frames * 16 > 1500, "virtual {virtual_list}: it coasts over a second and a half: {} ms", frames * 16);
-        assert!(coasted > 600.0, "virtual {virtual_list}: and on for several hundred pixels: {coasted}");
+        assert!((720..=768).contains(&(frames * 16)), "virtual {virtual_list}: coasting duration {} ms", frames * 16);
+        // The first visible row's ink can be clipped by the viewport.
+        assert!((370.0..=420.0).contains(&coasted), "virtual {virtual_list}: coasting distance {coasted}");
     }
 }

@@ -104,6 +104,7 @@ impl<'b> From<ColorArea<'b>> for View<'b> {
                 .place(At::overlay(|at| at.translate_center_x().translate_center_y()));
             let fixed = cx.derive(move |cx| y.set(x.set(cx[value], 0.0), 0.0));
             let mut plane = crate::rx::column().size_32().role(Role::Group).aria_label(name)
+                .allows_touch_pan()
                 .disabled(move |cx| disabled.holds(cx))
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s.cursor_pointer() })
                 .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
@@ -118,6 +119,7 @@ impl<'b> From<ColorArea<'b>> for View<'b> {
                         cx[offset] = Some((0.0, 0.0));
                         put_point(cx, x_pos, y_pos);
                     }
+                    if event.touch { crate::events::keep_touch(); }
                     if let Some(slider) = cx[thumb] { crate::events::focus_with(Some(slider.0), false); }
                     event.stop_propagation();
                 })

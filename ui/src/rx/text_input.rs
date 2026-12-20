@@ -919,6 +919,43 @@ pub(crate) fn copy_target<'b>(cx: &mut Ui<'b>, selected: impl Fn(&Ctx<'b>) -> Op
     cx.on_cleanup(move |_| release_copy(id));
 }
 
+pub(crate) fn segment_keyboard<'b>(
+    cx: &mut Ui<'b>,
+    element: super::Element<'b>,
+    target: impl Fn(&Ctx<'b>) -> Option<(Bounds, crate::editing::InputKind, String)> + 'b,
+    typed: impl Fn(&mut Ctx<'b>, &str) -> bool + 'b,
+    backspace: impl Fn(&mut Ctx<'b>) -> bool + 'b,
+) -> super::Element<'b> {
+    use crate::editing::{Autocapitalize, TextInputState};
+    let id = cx.handler(move |cx, req: &HostReq| {
+        let Some((bounds, input_kind, text)) = target(cx) else { return; };
+        let caret = Bounds::new(bounds.x + bounds.width / 2.0, bounds.y, 1.0, bounds.height.max(1.0));
+        let selection = (0, text.len());
+        let out = match &req.op {
+            OwnedOp::Caret => HostOut::Caret(Some(caret)),
+            OwnedOp::State => HostOut::State(TextInputState {
+                version: text_input_version(&text, selection, None, [bounds, caret, bounds], true, false,
+                    [input_kind as usize, 99, Autocapitalize::None as usize, 0, 0]),
+                text, selection, composition: None, control_rect: bounds, selection_rect: bounds,
+                editable: true, multiline: false, input_kind, enter_action: None,
+                autocapitalize: Some(Autocapitalize::None), autocorrect: false, spellcheck: false,
+            }),
+            OwnedOp::Replace(start, end, text, _) if start != end && text.is_empty() => HostOut::Applied(backspace(cx)),
+            OwnedOp::Replace(_, _, text, _) => HostOut::Applied(typed(cx, text)),
+            OwnedOp::Paste(text) => { typed(cx, text); HostOut::Done }
+            OwnedOp::Select(a, b) => HostOut::Applied((*a, *b) == selection),
+            _ => HostOut::Done,
+        };
+        *req.out.borrow_mut() = Some(out);
+    });
+    let clear = move || ACTIVE.with(|active| if active.get() == Some(id) { active.set(None); });
+    cx.on_cleanup(move |_| clear());
+    element.on(crate::rx::FocusWithin, move |_, &inside| {
+        if inside { ACTIVE.with(|active| active.set(Some(id))); }
+        else { clear(); }
+    })
+}
+
 /// Asks the focused field on the new API (a copy, the latest selection);
 /// `None` when there is none.
 pub(crate) fn host(op: HostOp<'_>) -> Option<HostOut> {
@@ -1015,7 +1052,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         let prose = !options.code && kind == InputKind::Text;
         let autocorrect = options.autocorrect.unwrap_or(!options.code && matches!(kind, InputKind::Text | InputKind::Search));
         let autocapitalize = options.autocapitalize.unwrap_or(if prose { None } else { Some(crate::editing::Autocapitalize::None) });
-        (kind, options.enter_action, autocapitalize, autocorrect, options.spellcheck.unwrap_or(prose))
+        let enter = options.enter_action.or((kind == InputKind::Search).then_some(crate::editing::EnterAction::Search));
+        (kind, enter, autocapitalize, autocorrect, options.spellcheck.unwrap_or(prose))
     };
     let highlight: Option<&'b dyn Fn(&Ctx<'b>, &str) -> Text> = match options.highlight.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let viewport_highlight: Option<&'b ViewportHighlight<'b>> = options.viewport_highlight.take().map(|f| &**cx.alloc(f));
@@ -1102,6 +1140,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             }
             OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
+            OwnedOp::Caret if !ed.editable(cx) => HostOut::Caret(None),
             OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
             OwnedOp::State => {
                 let (text, anchor, caret) = ed.shown(cx);
@@ -1241,7 +1280,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // A finger's selection: handles at its ends and a bar of actions
     // above it (`touch_selection`).
     let (touched, menu, dragging) = (cx.input(false), cx.input(false), cx.input(false));
-    let touch = cx.alloc(Touch {
+    let touch: &'b Touch<'b> = cx.alloc(Touch {
         shown: touched, menu, dragging,
         held: Cell::new(None), long: Cell::new(false), fixed: Cell::new(0), grab: Cell::new((0.0, 0.0)),
     });
@@ -1370,6 +1409,31 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 None => s.invisible().h(px(0.0)),
             }).place(crate::rx::At::overlay(|at| at)));
     }
+    // Mouse clicks place the caret immediately for selection drags. A
+    // finger places it only after the press resolves to a tap or hold.
+    let place_press = move |cx: &mut Ctx<'b>, event: &crate::events::PointerEvent| {
+        let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
+        let on_atom = ed.atoms(cx).into_iter().find(|&(a, b)| a < byte && byte < b);
+        let clicks = ed.presses.press(event.position);
+        ed.loose.set(clicks == 2 && on_atom.is_none() && mac_keys.unwrap_or_else(crate::platform::primary_is_command));
+        match clicks {
+            1 | 2 if on_atom.is_some() && !event.modifiers.shift => { let (a, b) = on_atom.unwrap_or_default(); ed.select(cx, (a, b)) }
+            2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); cx[touch.menu] = event.touch; }
+            3 => {
+                let text = &cx[value];
+                let (start, end) = (line_start(text, byte), line_end(text, byte));
+                let end = if end < text.len() { end + 1 } else { end };
+                ed.select(cx, (start, end));
+                cx[touch.menu] = event.touch;
+            }
+            _ => {
+                // Shift extends over whole atoms.
+                let anchor = ed.latest(cx).0;
+                let byte = if event.modifiers.shift { let (from, to) = ed.whole(cx, (anchor.min(byte), anchor.max(byte))); if byte >= anchor { to } else { from } } else { byte };
+                ed.set_caret(cx, byte, event.modifiers.shift)
+            }
+        }
+    };
     root = root
         .on(crate::rx::KeyDown, move |cx, event| {
             // Disabled, it takes no key, even with focus (focused by the
@@ -1522,27 +1586,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             if cx[touch.menu] { cx[touch.menu] = false; }
             if cx[touch.dragging] { cx[touch.dragging] = false; }
             touch.long.set(false);
-            let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
-            let on_atom = ed.atoms(cx).into_iter().find(|&(a, b)| a < byte && byte < b);
-            let clicks = ed.presses.press(event.position);
-            ed.loose.set(clicks == 2 && on_atom.is_none() && mac_keys.unwrap_or_else(crate::platform::primary_is_command));
-            match clicks {
-                1 | 2 if on_atom.is_some() && !event.modifiers.shift => { let (a, b) = on_atom.unwrap_or_default(); ed.select(cx, (a, b)) }
-                2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); cx[touch.menu] = event.touch; }
-                3 => {
-                    let text = &cx[value];
-                    let (start, end) = (line_start(text, byte), line_end(text, byte));
-                    let end = if end < text.len() { end + 1 } else { end };
-                    ed.select(cx, (start, end));
-                    cx[touch.menu] = event.touch;
-                }
-                _ => {
-                    // Shift extends over whole atoms.
-                    let anchor = ed.latest(cx).0;
-                    let byte = if event.modifiers.shift { let (from, to) = ed.whole(cx, (anchor.min(byte), anchor.max(byte))); if byte >= anchor { to } else { from } } else { byte };
-                    ed.set_caret(cx, byte, event.modifiers.shift)
-                }
-            }
             // A finger resting without moving selects the word under it,
             // and its bar of actions shows (as a phone's long press does).
             if event.touch {
@@ -1550,15 +1593,26 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 touch.held.set(Some(event.position));
                 cx.task(crate::tasks::sleep(crate::events::LONG_PRESS_MS), move |cx, ()| {
                     let Some(at) = touch.held.get() else { return };
-                    if crate::events::current_press() != press { return; }
+                    if press.is_none() || crate::events::current_press() != press || off.holds(cx) { return; }
                     let Some(byte) = byte_at(cx, text_ref, at) else { return };
-                    let word = word_range_at(&cx[value], byte);
-                    ed.select(cx, (word.start, word.end));
+                    if !crate::events::keep_touch() { return; }
+                    let range = touch_range_at(&cx[value], byte);
+                    ed.select(cx, (range.start, range.end));
                     touch.long.set(true);
+                    crate::events::press_dragged();
+                    crate::platform::long_press_feedback();
                     cx[touch.menu] = true;
                 });
+            } else { place_press(cx, event); }
+        })
+        .on(crate::rx::MouseUp(MouseButton::Left), move |cx, event| {
+            if !event.touch || off.holds(cx) { return; }
+            let Some(at) = touch.held.take() else { return; };
+            if !touch.long.get() && libm::hypotf(event.position.0 - at.0, event.position.1 - at.1) <= crate::events::TOUCH_SLOP {
+                place_press(cx, event);
             }
         })
+        .allows_touch_pan().touch_focus()
         .on(crate::rx::MouseMove, move |cx, event| {
             if !event.pressed || off.holds(cx) { return; }
             // A finger selects only after a long press, from the word it
@@ -1821,6 +1875,18 @@ fn composition_underlines<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::vie
     div().role(Role::Presentation).child(rows).place(crate::rx::At::overlay(|at| at))
 }
 
+pub(crate) fn touch_range_at(text: &str, at: usize) -> Range<usize> {
+    let word = word_range_at(text, at);
+    if !word.is_empty() { return word; }
+    let end = next_boundary(text, at);
+    let start = prev_boundary(text, end);
+    if text.get(start..end).is_some_and(|part| part.chars().any(|c| !c.is_whitespace())) {
+        start..end
+    } else {
+        at..at
+    }
+}
+
 /// A finger's selection in a field: whether its touch handles show (the
 /// last press was a finger's), whether its bar of actions shows, and a
 /// handle's drag.
@@ -1841,7 +1907,7 @@ struct Touch<'b> {
 
 /// What a touch handle or the touch bar asks of its field.
 #[derive(Clone, Copy)]
-enum TouchOp {
+pub(crate) enum TouchOp {
     /// A finger took the start's handle (or the end's) at a point.
     Grab(bool, (f32, f32)),
     /// It moved there.
@@ -1866,9 +1932,8 @@ const BAR: f32 = 40.0;
 /// moves its end; pressing them leaves focus in the field.
 #[allow(clippy::too_many_arguments)]
 fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>, focused: Input<'b, bool>, text_ref: Input<'b, Option<crate::view::ElementRef>>, text_bounds: crate::rx::Derived<'b, Bounds>, field_bounds: crate::rx::Derived<'b, Bounds>, places: crate::rx::Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>) -> super::Element<'b> {
-    use crate::graph::Placement;
-    use crate::strings::KitMessage;
-    let on = move |cx: &Ctx<'b>| cx[touch.shown] && cx[focused] && !crate::env::get(cx, crate::env::SystemTextHandles);
+    let on = move |cx: &Ctx<'b>| cx[touch.shown] && cx[focused]
+        && !(ed.editable(cx) && crate::env::get(cx, crate::env::SystemTextHandles));
     // The selection's ends in the window, the start's first: where the
     // caret goes at each, `(x, y, line height)`.
     let ends = cx.derive(move |cx| {
@@ -1877,22 +1942,8 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
         let at = |byte: usize| cx[places].as_ref()?.at(byte).map(|(x, y, h)| (origin.x + x, origin.y + y, h));
         Some((at(a.min(c))?, at(a.max(c))?))
     });
-    // Each handle hangs from the bottom of its end's caret.
-    let (start_at, end_at) = (cx.input((0.0f32, 0.0f32)), cx.input((0.0f32, 0.0f32)));
-    cx.effect(move |cx| cx[ends], move |cx, ends| if let Some(((x0, y0, h0), (x1, y1, h1))) = ends {
-        if cx[start_at] != (x0, y0 + h0) { cx[start_at] = (x0, y0 + h0); }
-        if cx[end_at] != (x1, y1 + h1) { cx[end_at] = (x1, y1 + h1); }
-    });
-    // The bar: centered over the selection, below it when there is no room
-    // above.
-    let bar_at = cx.input((0.0f32, 0.0f32));
-    cx.effect(move |cx| (cx[ends], cx[field_bounds]), move |cx, (ends, field)| if let Some(((x0, y0, h0), (x1, y1, h1))) = ends {
-        let (top, bottom) = (y0.min(y1), (y0 + h0).max(y1 + h1));
-        let x = if (y0 - y1).abs() < 0.5 { (x0 + x1) / 2.0 } else { field.x + field.width / 2.0 };
-        let above = top - BAR - 8.0;
-        let at = (x, if above >= 0.0 { above } else { bottom + HANDLE + 8.0 });
-        if cx[bar_at] != at { cx[bar_at] = at; }
-    });
+    let points = touch_points(cx, ends, field_bounds);
+    let [start_at, end_at] = points.ends;
     let selected = move |cx: &Ctx<'b>| { let (a, c) = ed.range(cx); a != c };
     // What the handles and the bar do, in this scope (they are built in
     // scopes of their own, shown and gone).
@@ -1930,8 +1981,6 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
         TouchOp::Paste => { crate::platform::request_paste(); cx[touch.menu] = false; }
         TouchOp::SelectAll => ed.select_all(cx),
     });
-    let act: &'b dyn Fn(&mut Ui<'b>, TouchOp) = act;
-    let this = cx.this();
     // Whether a handle's end shows in the field (not scrolled away).
     let inside = move |cx: &Ctx<'b>, start: bool| {
         let (x, y) = cx[if start { start_at } else { end_at }];
@@ -1945,8 +1994,61 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
         TouchOp::Paste => ed.editable(cx),
         _ => ed.range(cx) != (0, cx[ed.value].len()),
     };
+    touch_overlays(cx, points,
+        move |cx| on(cx) && selected(cx) && cx[ends].is_some(),
+        move |cx| on(cx) && cx[touch.menu] && !cx[touch.dragging],
+        inside, offers, act)
+}
+
+/// The positions shared by editable fields and read-only document selections.
+#[derive(Clone, Copy)]
+pub(crate) struct TouchPoints<'b> {
+    pub ends: [Input<'b, (f32, f32)>; 2],
+    bar: Input<'b, (f32, f32)>,
+}
+
+type Endpoints = Option<((f32, f32, f32), (f32, f32, f32))>;
+
+pub(crate) fn touch_points<'b>(
+    cx: &mut Ui<'b>, ends: crate::rx::Derived<'b, Endpoints>, field_bounds: crate::rx::Derived<'b, Bounds>,
+) -> TouchPoints<'b> {
+    // Each handle hangs from the bottom of its end's caret.
+    let (start_at, end_at) = (cx.input((0.0f32, 0.0f32)), cx.input((0.0f32, 0.0f32)));
+    cx.effect(move |cx| cx[ends], move |cx, ends| if let Some(((x0, y0, h0), (x1, y1, h1))) = ends {
+        if cx[start_at] != (x0, y0 + h0) { cx[start_at] = (x0, y0 + h0); }
+        if cx[end_at] != (x1, y1 + h1) { cx[end_at] = (x1, y1 + h1); }
+    });
+    // The bar: centered over the selection, below it when there is no room
+    // above.
+    let bar_at = cx.input((0.0f32, 0.0f32));
+    cx.effect(move |cx| (cx[ends], cx[field_bounds]), move |cx, (ends, field)| if let Some(((x0, y0, h0), (x1, y1, h1))) = ends {
+        let (top, bottom) = (y0.min(y1), (y0 + h0).max(y1 + h1));
+        let x = if (y0 - y1).abs() < 0.5 { (x0 + x1) / 2.0 } else { field.x + field.width / 2.0 };
+        let above = top - BAR - 8.0;
+        let at = (x, if above >= 0.0 { above } else { bottom + HANDLE + 8.0 });
+        if cx[bar_at] != at { cx[bar_at] = at; }
+    });
+    TouchPoints { ends: [start_at, end_at], bar: bar_at }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn touch_overlays<'b>(
+    cx: &mut Ui<'b>, points: TouchPoints<'b>,
+    show_handles: impl Fn(&Ctx<'b>) -> bool + 'b,
+    show_bar: impl Fn(&Ctx<'b>) -> bool + 'b,
+    inside: impl Fn(&Ctx<'b>, bool) -> bool + 'b,
+    offers: impl Fn(&Ctx<'b>, TouchOp) -> bool + 'b,
+    act: &'b dyn Fn(&mut Ui<'b>, TouchOp),
+) -> super::Element<'b> {
+    use crate::graph::Placement;
+    use crate::strings::KitMessage;
+    let [start_at, end_at] = points.ends;
+    let bar_at = points.bar;
+    let this = cx.this();
+    let inside = cx.alloc(inside);
+    let offers = cx.alloc(offers);
     div().role(Role::Presentation)
-        .child(super::show(move |cx| on(cx) && selected(cx) && cx[ends].is_some()).then(move |_| {
+        .child(super::show(move |cx| show_handles(cx)).then(move |_| {
             let handle = |start: bool| {
                 let point = if start { start_at } else { end_at };
                 let el = div().role(Role::Image).aria_label(if start { KitMessage::SelectionStart } else { KitMessage::SelectionEnd })
@@ -1968,7 +2070,7 @@ fn touch_selection<'b>(cx: &mut Ui<'b>, ed: &'b Editor<'b>, touch: &'b Touch<'b>
             };
             super::portal(div().role(Role::Presentation).child(handle(true)).child(handle(false)))
         }))
-        .child(super::show(move |cx| on(cx) && cx[touch.menu] && !cx[touch.dragging]).then(move |_| {
+        .child(super::show(move |cx| show_bar(cx)).then(move |_| {
             let action = |label: KitMessage, op: TouchOp| {
                 div().role(Role::Button).aria_label(label.clone()).px_3().py_2().text_sm().text_no_wrap().cursor_pointer()
                     .style_with(move |cx, s| if offers(super::outer(cx), op) { s } else { s.hidden() })

@@ -89,6 +89,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
                     icon.style_with(move |cx, s| { let s = if on(cx) { s.text_color(lit) } else { s }; if chosen(cx) == filled { s } else { s.hidden() } })
                 };
                 root = root.child(div().look(&look(RatingPart::Cell))
+                    .allows_touch_pan()
                     .on(crate::rx::MouseMove, move |cx, _| if !disabled.holds(cx) && cx[hovered] != star { cx[hovered] = star })
                     .on(crate::rx::Click, move |cx, _| { let now = cx[value]; put(cx, if now == star { star - 1 } else { star }) })
                     .child(icon(true))
@@ -520,7 +521,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
                 let clean = otp_digits(&v, length);
                 if cx[draft] != clean { cx[draft] = clean; }
             });
-            let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field).input_kind(crate::editing::InputKind::Number);
+            let mut input = crate::rx::text_input::TextInput::new(draft).node_ref(field).input_kind(crate::editing::InputKind::Numeric);
             input = input.label(name.clone().unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::OneTimeCode)));
             let mut cells = crate::rx::row().look(&look(OtpPart::Root))
                 .on(crate::rx::FocusWithin, move |cx, &on| cx[focused] = on)

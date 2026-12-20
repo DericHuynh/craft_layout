@@ -555,6 +555,12 @@ pub fn language(tag: &str) {
     });
 }
 
+/// The browser's language, received through the host text buffer.
+pub fn browser_language() { language(&text_in()); }
+
+/// The browser's time zone, received through the host text buffer.
+pub fn browser_time_zone() { time_zone(&text_in()); }
+
 /// Switch the tool locale before the app starts: 0 translated, 1 identity,
 /// 2 pseudo.
 pub fn locale(code: u32) {
@@ -691,12 +697,20 @@ macro_rules! export_app {
                 h::language(tag)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_browser_language() {
+                h::browser_language()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_wall_time(millis: f64) {
                 h::wall_time(millis)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_time_zone(zone: &str) {
                 h::time_zone(zone)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_browser_time_zone() {
+                h::browser_time_zone()
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_pref(code: u32, on: u32) {

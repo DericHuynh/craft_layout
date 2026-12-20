@@ -1,12 +1,18 @@
 use super::{Ctx, Flag, Ui, div, kit};
 use crate::a11y::{Role, State};
 use crate::alloc_prelude::*;
+use crate::editing::InputKind;
 use crate::events::{Key, MouseButton};
 use crate::rx::{Element, Input, Text};
 use crate::style::Styled;
 use crate::view::ElementRef;
 
-pub(super) type SegmentTyper<'b> = &'b dyn Fn(&mut Ctx<'b>, char) -> bool;
+pub(super) struct SegmentInput<'b> {
+    pub kind: InputKind,
+    pub text: &'b dyn Fn(&Ctx<'b>) -> String,
+    pub type_char: &'b dyn Fn(&mut Ctx<'b>, char) -> bool,
+    pub backspace: &'b dyn Fn(&mut Ctx<'b>),
+}
 
 /// Focus, editability and digit entry shared by date and time segments.
 #[derive(Clone, Copy)]
@@ -54,31 +60,51 @@ impl<'b> SegmentedField<'b> {
         let look = kit::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field);
         self.states(crate::rx::row().items_center().gap_0p5().look(&look).role(Role::Group))
             .style_with(move |cx, s| if self.disabled(cx) { s.opacity(0.5) } else { s })
-            .on(crate::rx::MouseDown(MouseButton::Left), move |cx, _| {
-                if !self.disabled(cx) { self.focus(cx, 0); }
+            .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
+                if !event.touch && !self.disabled(cx) { self.focus(cx, 0); }
+            })
+            .on(crate::rx::Click, move |cx, event| {
+                if event.touch && !self.disabled(cx) && self.focused(cx).is_none() { self.focus(cx, 0); }
             })
     }
 
     pub fn segment<T: 'static>(self, index: usize, name: impl Into<Text>, buffer: Input<'b, Option<T>>) -> Element<'b> {
         let accent = crate::theme::colors().accent;
         self.states(div().px_1().rounded_sm().role(Role::SpinButton).aria_label(name).node_ref(self.node(index))
-            .focusable().tab_stop(move |cx| !self.disabled(cx)))
+            .focusable().touch_focus().tab_stop(move |cx| !self.disabled(cx)))
             .when(State::Focus, move |s| s.bg(accent))
             .on(crate::rx::Focus, move |cx, _| cx[buffer] = None)
             .on(crate::rx::MouseDown(MouseButton::Left), move |cx, event| {
-                if !self.disabled(cx) { self.focus(cx, index); }
+                if !event.touch && !self.disabled(cx) { self.focus(cx, index); }
                 event.stop_propagation();
             })
     }
 
+    fn focused(self, cx: &Ctx<'b>) -> Option<usize> {
+        self.nodes.iter().position(|node| cx[*node].is_some_and(|element| element.is_focused()))
+    }
+
     /// Rechecks focus after each character because a full segment advances it.
-    pub fn typed(self, element: Element<'b>, typers: &'b [SegmentTyper<'b>]) -> Element<'b> {
-        element.on(crate::rx::Typed, move |cx, text| {
-            if !self.can_edit(cx) { return; }
+    pub fn typed(self, cx: &mut Ui<'b>, element: Element<'b>, segments: &'b [SegmentInput<'b>]) -> Element<'b> {
+        let input = move |cx: &mut Ctx<'b>, text: &str| {
+            if !self.can_edit(cx) { return false; }
+            let mut accepted = false;
             for c in text.chars() {
-                let Some(index) = self.nodes.iter().position(|node| cx[*node].is_some_and(|element| element.is_focused())) else { break; };
-                typers[index](cx, c);
+                let Some(index) = self.focused(cx) else { break; };
+                accepted |= (segments[index].type_char)(cx, c);
             }
+            accepted
+        };
+        let element = element.on(crate::rx::Typed, move |cx, text| { input(cx, text); });
+        crate::rx::text_input::segment_keyboard(cx, element, move |cx| {
+            let index = self.focused(cx)?;
+            if !self.can_edit(cx) { return None; }
+            let segment = &segments[index];
+            Some((cx[self.node(index)]?.bounds(), segment.kind, (segment.text)(cx)))
+        }, input, move |cx| {
+            let Some(index) = self.focused(cx) else { return false; };
+            (segments[index].backspace)(cx);
+            true
         })
     }
 }

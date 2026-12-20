@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Ids { List, Row(u32) }
+enum Ids { List, Row(u32), Wheel }
 impl Names<kind::Id> for Ids {}
 
 fn app(clicks: Rc<Cell<u32>>) -> WebApp {
@@ -198,4 +198,115 @@ fn a_tap_clicks() {
     app.touch(2, 151.0, 62.0, 60.0);
     assert_eq!(clicks.get(), 1);
     assert_eq!(offset(&mut app), 0.0);
+}
+
+#[test]
+fn a_touch_can_scroll_from_empty_space_in_each_chart_family() {
+    use craft_ui::rx::components::{Chart, Sankey};
+
+    for shape in 0..3 {
+        let mut app = WebApp::rx(300.0, 260.0, move |_| {
+            let chart: View<'_> = match shape {
+                0 => Chart::pie(|_| vec![(Text::untranslated("One"), 4.0)], |_, row| row.0.clone(), |row| row.1)
+                    .inner_radius(0.7).into(),
+                1 => Chart::bars(|_| Vec::<(&str, f32)>::new()).into(),
+                _ => Sankey::new(|_| Vec::<(u8, u8, f32)>::new(), |_, id| Text::data(id.to_string())).into(),
+            };
+            column().id(Ids::List).size_full().overflow_y_scroll()
+                .child(div().id(Ids::Row(0)).w_full().h(px(220.0)).flex_shrink_0().child(chart))
+                .child(div().h(px(500.0)).flex_shrink_0()).into()
+        });
+        app.frame(0.0);
+        let (x, y) = app.harness().bounds(Ids::Row(0)).center();
+        app.wheel(x, y, 0.0, 20.0, Modifiers::default());
+        assert_eq!(offset(&mut app), 20.0, "wheel over chart {shape}");
+        app.touch(1, x, y, 0.0);
+        app.touch(0, x, y - 58.0, 60.0);
+        app.touch(2, x, y - 58.0, 190.0);
+        assert_eq!(offset(&mut app), 78.0, "touch over chart {shape}");
+    }
+}
+
+#[test]
+fn a_pan_keeps_its_original_scrollport_when_the_content_moves_before_the_slop() {
+    let cover = HostCell::new(false);
+    let reveal = cover.clone();
+    let mut app = WebApp::rx(300.0, 240.0, move |_| {
+        let scroll = column().id(Ids::List).size_full().overflow_y_scroll()
+            .child(div().id(Ids::Row(0)).h(px(650.0)).flex_shrink_0());
+        let cover = div().style_with(move |cx, s| if reveal.get(cx) { s } else { s.hidden() })
+            .place(At::overlay(|at| at.inset_0()));
+        div().size_full().child(scroll).child(cover).into()
+    });
+    app.frame(0.0);
+    app.touch(1, 140.0, 150.0, 0.0);
+    cover.set(true);
+    app.frame(20.0);
+    app.touch(0, 140.0, 90.0, 60.0);
+    app.touch(2, 140.0, 90.0, 190.0);
+    assert_eq!(offset(&mut app), 60.0);
+}
+
+#[test]
+fn a_color_wheel_keeps_hue_drags_and_passes_pans_from_its_center() {
+    use craft_ui::rx::components::ColorWheel;
+    use craft_ui::style::Hsla;
+
+    let hue = Rc::new(Cell::new(0.0));
+    let seen = hue.clone();
+    let mut app = WebApp::rx(300.0, 240.0, move |cx| {
+        let color = cx.input(Hsla { h: 0.0, s: 1.0, l: 0.5, a: 1.0 });
+        let seen = seen.clone();
+        cx.effect(move |cx| cx[color].h, move |_, value| seen.set(value));
+        column().id(Ids::List).size_full().overflow_y_scroll()
+            .child(div().id(Ids::Row(0)).h(px(220.0)).flex_shrink_0()
+                .child(ColorWheel::new(color).id(Ids::Wheel)))
+            .child(div().h(px(500.0)).flex_shrink_0()).into()
+    });
+    app.frame(0.0);
+    // The wheel exposes its thumb as its named slider. At zero degrees
+    // that thumb is at 90% of the wheel's width.
+    let (thumb_x, y) = app.harness().bounds(Ids::Wheel).center();
+    let x = thumb_x - 0.4 * 128.0;
+    app.touch(1, thumb_x, y, 0.0);
+    app.touch(0, x, y - 51.0, 60.0);
+    app.touch(2, x, y - 51.0, 190.0);
+    assert_eq!(offset(&mut app), 0.0);
+    assert!((hue.get() - 270.0).abs() <= 1.0);
+
+    app.touch(1, x, y, 200.0);
+    app.touch(0, x, y - 42.0, 260.0);
+    app.touch(2, x, y - 42.0, 390.0);
+    assert_eq!(offset(&mut app), 42.0);
+    assert!((hue.get() - 270.0).abs() <= 1.0);
+}
+
+#[test]
+fn a_horizontal_carousel_allows_vertical_pans_and_keeps_diagonal_swipes_along_its_axis() {
+    use craft_ui::rx::components::Carousel;
+
+    let index = Rc::new(Cell::new(0));
+    let selected = index.clone();
+    let mut app = WebApp::rx(300.0, 260.0, move |cx| {
+        let item = cx.input(0usize);
+        let selected = selected.clone();
+        column().id(Ids::List).size_full().overflow_y_scroll()
+            .child(div().id(Ids::Row(0)).w_full().h(px(220.0)).flex_shrink_0()
+                .child(Carousel::new(item).slide(label(Text::untranslated("First"))).slide(label(Text::untranslated("Second")))
+                    .on_change(move |_, value| selected.set(value))))
+            .child(div().h(px(500.0)).flex_shrink_0()).into()
+    });
+    app.frame(0.0);
+
+    app.touch(1, 225.0, 125.0, 0.0);
+    app.touch(0, 215.0, 75.0, 60.0);
+    app.touch(2, 215.0, 75.0, 190.0);
+    assert_eq!(offset(&mut app), 50.0);
+    assert_eq!(index.get(), 0);
+
+    app.touch(1, 225.0, 70.0, 200.0);
+    app.touch(0, 55.0, 60.0, 260.0);
+    app.touch(2, 55.0, 60.0, 390.0);
+    assert_eq!(offset(&mut app), 50.0);
+    assert_eq!(index.get(), 1);
 }
