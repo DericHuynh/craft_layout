@@ -111,10 +111,12 @@ impl<'b> ToolbarGroup<'b> {
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
 }
 
-impl<'b> From<ToolbarGroup<'b>> for View<'b> {
-    fn from(g: ToolbarGroup<'b>) -> View<'b> {
-        let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(g.label).children(g.children);
-        group.style.refine(&g.style);
+impl<'b> crate::rx::Component<'b> for ToolbarGroup<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        let mut group = crate::rx::row().items_center().gap_1().role(Role::Group).aria_label(self.label).children(self.children);
+        group.style.refine(&self.style);
         group.into()
     }
 }
@@ -145,9 +147,11 @@ impl<'b> Default for StatusBar<'b> {
     fn default() -> Self { StatusBar::new() }
 }
 
-impl<'b> From<StatusBar<'b>> for View<'b> {
-    fn from(b: StatusBar<'b>) -> View<'b> {
-        let StatusBar { left, right, children, id, style } = b;
+impl<'b> crate::rx::Component<'b> for StatusBar<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        let StatusBar { left, right, children, id, style } = self;
         let region = |items: Vec<View<'b>>| crate::rx::row().items_center().gap_2().min_w_0().overflow_hidden().children(items);
         let (has_left, has_right) = (!left.is_empty(), !right.is_empty());
         let center = region(children);

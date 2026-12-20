@@ -924,9 +924,13 @@ impl<'b, C: Branch> Show<'b, C> {
     pub fn presence(mut self, motion: crate::motion::Motion) -> Self { self.presence = Some(motion); self }
 }
 
-impl<'b, C: Branch> From<Show<'b, C>> for View<'b> {
-    fn from(s: Show<'b, C>) -> View<'b> {
-        let Show { when, then, otherwise, presence, style } = s;
+impl<'b, C: Branch> crate::rx::Component<'b> for Show<'b, C> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        // Apply the style to the branch as a whole. An unstyled branch
+        // can then defer just its rules without capturing an empty style.
+        let Show { when, then, otherwise, presence, style } = self;
         let branch = view(move |cx| {
             // Computed once, read by both branches.
             let now = cx.derive(when);

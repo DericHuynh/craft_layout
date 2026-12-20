@@ -37,26 +37,24 @@ impl<'b> Label<'b> {
     pub fn for_control(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.control = Some(slot); self }
 }
 
-impl<'b> From<Label<'b>> for View<'b> {
-    fn from(l: Label<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Label<'b> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         use crate::looks::LabelPart;
-        let Label { text, secondary, required, disabled, control, style } = l;
-        crate::rx::view(move |cx| {
-            let disabled = cx.disabled_flag(disabled);
-            let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(text.element())
-                .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s });
-            if required {
-                row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Required)).role(Role::Text).aria_label(crate::strings::KitMessage::Required).child(crate::rx::Text::data("*").element()));
-            }
-            if let Some(secondary) = secondary {
-                row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(secondary.element()));
-            }
-            if let Some(slot) = control {
-                row = row.cursor_pointer().on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && let Some(el) = cx[slot] { el.focus_within(); });
-            }
-            row.style.refine(&style);
-            row
-        })
+        let Label { text, secondary, required, disabled, control, style } = self;
+        let disabled = cx.disabled_flag(disabled);
+        let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(text.element())
+            .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s });
+        if required {
+            row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Required)).role(Role::Text).aria_label(crate::strings::KitMessage::Required).child(crate::rx::Text::data("*").element()));
+        }
+        if let Some(secondary) = secondary {
+            row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(secondary.element()));
+        }
+        if let Some(slot) = control {
+            row = row.cursor_pointer().on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && let Some(el) = cx[slot] { el.focus_within(); });
+        }
+        row.style.refine(&style);
+        row
     }
 }
 
@@ -75,17 +73,22 @@ impl Kbd {
     pub fn combo(keys: impl IntoIterator<Item = impl Into<crate::rx::Text>>) -> Self { Kbd { keys: keys.into_iter().map(Into::into).collect(), size: None, style: StyleRefinement::default() } }
 }
 
-impl<'b> From<Kbd> for View<'b> {
-    fn from(k: Kbd) -> View<'b> {
-        // Unsized, it may take its subtree's size: read in a scope.
-        if k.size.is_some() { return kbd(k, None); }
-        crate::rx::view(move |cx| { let size = crate::env::control_size(cx, None); kbd(k, size) })
+impl<'b> crate::rx::Component<'b> for Kbd {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let size = crate::env::control_size(cx, self.size);
+        kbd(self, size)
+    }
+
+    fn into_component_view(self) -> View<'b> {
+        match self.size {
+            Some(size) => kbd(self, Some(size)),
+            None => crate::rx::view(move |cx| self.view(cx).into_view()),
+        }
     }
 }
 
 #[crate::view]
-fn kbd<'b>(k: Kbd, from_scope: Option<Size>) {
-    let size = k.size.or(from_scope);
+fn kbd<'b>(k: Kbd, size: Option<Size>) {
     // At a size, each cap is that size's height (a cap's own text stays small).
     let cap = |key: crate::rx::Text| sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap(), size, |cap, size| cap.h(crate::style::px(size.height())).min_w(crate::style::px(size.height())).px(crate::style::px(size.padding_x() / 2.0))).child(key.element());
     let mut keys = k.keys;
@@ -114,36 +117,38 @@ impl Separator {
     pub fn decorative(mut self) -> Self { self.decorative = true; self }
 }
 
-impl<'b> From<Separator> for View<'b> {
-    fn from(s: Separator) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Separator {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::SeparatorPart;
         let line = |vertical: bool, dashed: bool| -> Element<'b> {
             let line = if vertical { div().w_px().h_fill().border_l_1() } else { div().h_px().border_t_1() };
             let line = line.look(&kit::<crate::looks::Separator>(&SeparatorPart::Line));
             if dashed { line.border_dashed() } else { line }
         };
-        let mut root = match s.label {
+        let mut root = match self.label {
             // Its words name it: read once, as the separator's name.
-            Some(text) if !s.vertical => crate::rx::row().items_center().aria_label(text.clone())
+            Some(text) if !self.vertical => crate::rx::row().items_center().aria_label(text.clone())
                 .look(&kit::<crate::looks::Separator>(&SeparatorPart::Labeled))
-                .child(line(false, s.dashed).flex_1())
+                .child(line(false, self.dashed).flex_1())
                 .child(div().text_no_wrap().child(text.element()))
-                .child(line(false, s.dashed).flex_1()),
+                .child(line(false, self.dashed).flex_1()),
             _ => {
-                let line = line(s.vertical, s.dashed);
-                if s.vertical { line } else { line.w_full() }
+                let line = line(self.vertical, self.dashed);
+                if self.vertical { line } else { line.w_full() }
             }
         };
         // A separator to assistive technology (ARIA `separator`, which
         // way it runs), not a stray box; or, decorative, nothing.
-        if s.decorative {
+        if self.decorative {
             root = root.role(crate::a11y::Role::Presentation);
         } else {
             root = root.role(crate::a11y::Role::Separator);
-            if s.vertical { root = root.aria_orientation(crate::a11y::Orientation::Vertical); }
+            if self.vertical { root = root.aria_orientation(crate::a11y::Orientation::Vertical); }
         }
-        root.id = s.id;
-        root.style.refine(&s.style);
+        root.id = self.id;
+        root.style.refine(&self.style);
         root.into()
     }
 }
@@ -181,17 +186,22 @@ impl Tag {
     pub fn with_size(mut self, size: Size) -> Self { self.size = Some(size); self }
 }
 
-impl<'b> From<Tag> for View<'b> {
-    fn from(t: Tag) -> View<'b> {
-        // Unsized, it may take its subtree's size: read in a scope.
-        if t.size.is_some() { return tag(t, None); }
-        crate::rx::view(move |cx| { let size = crate::env::control_size(cx, None); tag(t, size) })
+impl<'b> crate::rx::Component<'b> for Tag {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let size = crate::env::control_size(cx, self.size);
+        tag(self, size)
+    }
+
+    fn into_component_view(self) -> View<'b> {
+        match self.size {
+            Some(size) => tag(self, Some(size)),
+            None => crate::rx::view(move |cx| self.view(cx).into_view()),
+        }
     }
 }
 
 #[crate::view]
-fn tag<'b>(t: Tag, from_scope: Option<Size>) {
-    let size = t.size.or(from_scope);
+fn tag<'b>(t: Tag, size: Option<Size>) {
     let options = crate::looks::TagOptions { variant: t.variant, size: size.unwrap_or(Size::Medium), outline: t.outline, rounded_full: t.rounded_full };
     let content = t.text.element();
     let mut row = sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Tag>(&options)), size, |tag, size| tag.h(crate::style::px(size.height()))).child(content);
@@ -236,10 +246,12 @@ impl Default for Badge<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Badge<'b>> for View<'b> {
-    fn from(b: Badge<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Badge<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::BadgeMark;
-        let Badge { count, max, dot, icon, color, child, style } = b;
+        let Badge { count, max, dot, icon, color, child, style } = self;
         let color = color.unwrap_or(crate::theme::colors().danger);
         let look = move |mark| kit::<crate::looks::Badge>(&crate::looks::BadgeOptions { mark, color });
         let (dot_look, icon_look, count_look) = (look(BadgeMark::Dot), look(BadgeMark::Icon), look(BadgeMark::Count));
@@ -487,9 +499,11 @@ impl<'b> Link<'b> {
     pub fn current(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.current = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Link<'b>> for View<'b> {
-    fn from(l: Link<'b>) -> View<'b> {
-        let Link { text, href, on_click, disabled, current, style } = l;
+impl<'b> crate::rx::Component<'b> for Link<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        let Link { text, href, on_click, disabled, current, style } = self;
         let mut root = div().role(Role::Link).focusable().w_fit().h_fit().look(&kit::<crate::looks::Link>(&())).child(text.element());
         if let Some(href) = &href { root = root.href(&href.text()); }
         if let Some(off) = disabled.clone() {
@@ -530,22 +544,24 @@ impl Default for Empty<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Empty<'b>> for View<'b> {
-    fn from(e: Empty<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Empty<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::EmptyPart;
         let look = |part| kit::<crate::looks::Empty>(&part);
         let mut root = div().look(&look(EmptyPart::Root));
-        if let Some(media) = e.media { root = root.child(media); }
+        if let Some(media) = self.media { root = root.child(media); }
         let mut header = div().look(&look(EmptyPart::Header));
-        if let Some(t) = &e.title { header = header.child(div().look(&look(EmptyPart::Title)).child(t.element())); }
-        if let Some(d) = &e.description { header = header.child(div().look(&look(EmptyPart::Description)).child(d.element())); }
+        if let Some(t) = &self.title { header = header.child(div().look(&look(EmptyPart::Title)).child(t.element())); }
+        if let Some(d) = &self.description { header = header.child(div().look(&look(EmptyPart::Description)).child(d.element())); }
         root = root.child(header);
-        if !e.actions.is_empty() {
+        if !self.actions.is_empty() {
             let mut actions = crate::rx::row().items_center().look(&look(EmptyPart::Actions));
-            for a in e.actions { actions = actions.child(a); }
+            for a in self.actions { actions = actions.child(a); }
             root = root.child(actions);
         }
-        root.style.refine(&e.style);
+        root.style.refine(&self.style);
         root.into()
     }
 }
@@ -572,14 +588,16 @@ impl Default for GroupBox<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<GroupBox<'b>> for View<'b> {
-    fn from(g: GroupBox<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for GroupBox<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::GroupBoxPart;
-        let look = |part| kit::<crate::looks::GroupBox>(&crate::looks::GroupBoxOptions { variant: g.variant, part });
+        let look = |part| kit::<crate::looks::GroupBox>(&crate::looks::GroupBoxOptions { variant: self.variant, part });
         let mut root = div().role(Role::Group).look(&look(GroupBoxPart::Root));
-        if let Some(t) = &g.title { root = root.child(div().look(&look(GroupBoxPart::Title)).child(t.element())); }
-        root = root.child(div().look(&look(GroupBoxPart::Body)).children(g.children));
-        root.style.refine(&g.style);
+        if let Some(t) = &self.title { root = root.child(div().look(&look(GroupBoxPart::Title)).child(t.element())); }
+        root = root.child(div().look(&look(GroupBoxPart::Body)).children(self.children));
+        root.style.refine(&self.style);
         root.into()
     }
 }
@@ -619,31 +637,33 @@ impl Default for Card<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Card<'b>> for View<'b> {
-    fn from(c: Card<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Card<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::CardPart;
         let look = |part| kit::<crate::looks::Card>(&part);
         let mut root = div().role(Role::Group).look(&look(CardPart::Root));
-        if let Some(t) = &c.title { root = root.aria_label(t.clone()); }
-        if let Some(h) = c.header { root = root.child(div().look(&look(CardPart::Header)).child(h)); }
+        if let Some(t) = &self.title { root = root.aria_label(t.clone()); }
+        if let Some(h) = self.header { root = root.child(div().look(&look(CardPart::Header)).child(h)); }
         // The title and the body share one padded column, so the space
         // between them is the column's gap whichever is left out.
-        let titled = c.title.is_some() || c.description.is_some();
-        if titled || !c.body.is_empty() {
+        let titled = self.title.is_some() || self.description.is_some();
+        if titled || !self.body.is_empty() {
             let mut content = div().look(&look(CardPart::Content));
             if titled {
                 let mut heading = div().look(&look(CardPart::Heading));
-                if let Some(t) = &c.title { heading = heading.child(div().look(&look(CardPart::Title)).child(t.element())); }
-                if let Some(d) = &c.description { heading = heading.child(div().look(&look(CardPart::Description)).child(d.element())); }
+                if let Some(t) = &self.title { heading = heading.child(div().look(&look(CardPart::Title)).child(t.element())); }
+                if let Some(d) = &self.description { heading = heading.child(div().look(&look(CardPart::Description)).child(d.element())); }
                 content = content.child(heading);
             }
-            if !c.body.is_empty() {
-                content = content.child(div().look(&look(CardPart::Body)).children(c.body));
+            if !self.body.is_empty() {
+                content = content.child(div().look(&look(CardPart::Body)).children(self.body));
             }
             root = root.child(content);
         }
-        if let Some(f) = c.footer { root = root.child(crate::rx::row().items_center().look(&look(CardPart::Footer)).child(f)); }
-        root.take_app_style(&c.style);
+        if let Some(f) = self.footer { root = root.child(crate::rx::row().items_center().look(&look(CardPart::Footer)).child(f)); }
+        root.take_app_style(&self.style);
         root.into()
     }
 }
@@ -694,16 +714,18 @@ impl Typography {
     pub fn truncate(mut self) -> Self { self.truncate = true; self }
 }
 
-impl<'b> From<Typography> for View<'b> {
-    fn from(t: Typography) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Typography {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::components::{TextKind, TextTone};
-        let tone = t.tone.unwrap_or(if t.kind == TextKind::Lead { TextTone::Muted } else { TextTone::Default });
-        let mut root = div().look(&kit::<crate::looks::Typography>(&crate::looks::TypographyOptions { kind: t.kind, tone }));
-        if let Some(level) = t.kind.heading_level() { root = root.role(Role::Heading(level)); }
-        if t.truncate { root = root.truncate(); }
-        if t.bold { root = root.font_bold(); }
-        root = root.child(t.text.element());
-        root.take_app_style(&t.style);
+        let tone = self.tone.unwrap_or(if self.kind == TextKind::Lead { TextTone::Muted } else { TextTone::Default });
+        let mut root = div().look(&kit::<crate::looks::Typography>(&crate::looks::TypographyOptions { kind: self.kind, tone }));
+        if let Some(level) = self.kind.heading_level() { root = root.role(Role::Heading(level)); }
+        if self.truncate { root = root.truncate(); }
+        if self.bold { root = root.font_bold(); }
+        root = root.child(self.text.element());
+        root.take_app_style(&self.style);
         root.into()
     }
 }
@@ -732,15 +754,17 @@ impl Default for Avatar {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Avatar> for View<'b> {
-    fn from(a: Avatar) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Avatar {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::{AvatarKind, AvatarOptions};
-        let side = crate::looks::avatar_side(a.size);
-        let name = a.name.unwrap_or_default();
+        let side = crate::looks::avatar_side(self.size);
+        let name = self.name.unwrap_or_default();
         let hash = name.bytes().fold(7u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(u32::from(byte)));
         let kind = if name.is_empty() { AvatarKind::Placeholder } else { AvatarKind::Initials };
-        let mut root = crate::rx::row().look(&kit::<crate::looks::Avatar>(&AvatarOptions { kind, size: a.size, tint: (hash % 8) as u8 }));
-        let picture = a.image.filter(|&image| crate::image::size(image).is_some());
+        let mut root = crate::rx::row().look(&kit::<crate::looks::Avatar>(&AvatarOptions { kind, size: self.size, tint: (hash % 8) as u8 }));
+        let picture = self.image.filter(|&image| crate::image::size(image).is_some());
         if !name.is_empty() { root = root.role(Role::Image).aria_label(name.clone()); }
         root = if let Some(image) = picture {
             root.child(div().size_full().image(image).role(Role::Presentation))
@@ -749,7 +773,7 @@ impl<'b> From<Avatar> for View<'b> {
         } else {
             root.child(crate::rx::label(crate::strings::KitMessage::Initials(crate::components::avatar::initials(&name))))
         };
-        root.style.refine(&a.style);
+        root.style.refine(&self.style);
         root.into()
     }
 }
@@ -955,10 +979,12 @@ impl Default for DescriptionList<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<DescriptionList<'b>> for View<'b> {
-    fn from(d: DescriptionList<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for DescriptionList<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::{DescriptionListOptions, DescriptionListPart};
-        let DescriptionList { items, columns, vertical, bordered, label_width, style } = d;
+        let DescriptionList { items, columns, vertical, bordered, label_width, style } = self;
         let look = |part| kit::<crate::looks::DescriptionList>(&DescriptionListOptions { part, bordered });
         // Rows: items until the next would pass `columns`.
         let mut rows: Vec<Vec<_>> = Vec::new();
@@ -1249,6 +1275,7 @@ pub fn skeleton<'b>() -> Element<'b> {
 }
 
 controls! {
+    { [] Kbd => size: size }
     { [] Separator => label: label; id: id }
     { ['b] Label<'b> => disabled: disabled }
     { ['b] Spinner<'b> => label: label }

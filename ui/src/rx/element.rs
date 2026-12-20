@@ -94,8 +94,8 @@ pub trait IntoView<'b> {
 
 
 /// A mountable component: a function of the mounting context, or ordinary
-/// Rust state with a default presentation. Converting it to a view defers
-/// construction until mounting, without adding another reactive scope.
+/// Rust state with a default presentation. By default, conversion defers
+/// construction until mounting without adding another reactive scope.
 ///
 /// Constructor-owned state may survive remounts; state made here belongs
 /// to the mounting scope. Handles may be exposed to callers as fields
@@ -115,6 +115,15 @@ pub trait IntoView<'b> {
 pub trait Component<'b>: Sized {
     /// Build the component in its mounting scope.
     fn view(self, cx: &mut Ui<'b>) -> impl IntoView<'b>;
+
+    /// Convert this component for use as a child. The default calls
+    /// [`view`](Self::view) once the mounting context is available.
+    /// Components that need no context can return their view directly,
+    /// avoiding a boxed callback and keeping elements usable in row templates.
+    /// In that case, delegate `view` to this method for the same presentation.
+    fn into_component_view(self) -> View<'b> where Self: 'b {
+        super::view(move |cx| self.view(cx).into_view())
+    }
 }
 
 impl<'b, F, V> Component<'b> for F
@@ -124,7 +133,7 @@ where F: FnOnce(&mut Ui<'b>) -> V, V: IntoView<'b> {
 
 impl<'b, C: Component<'b> + 'b> From<C> for View<'b> {
     fn from(component: C) -> Self {
-        super::view(move |cx| component.view(cx).into_view())
+        component.into_component_view()
     }
 }
 

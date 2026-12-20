@@ -447,9 +447,9 @@ impl Styled for ProgressListItemContent<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl<'b> From<ProgressListItemContent<'b>> for View<'b> {
-    fn from(content: ProgressListItemContent<'b>) -> Self {
-        crate::rx::view(move |_| content.marker(None))
+impl<'b> crate::rx::Component<'b> for ProgressListItemContent<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        self.marker(None)
     }
 }
 

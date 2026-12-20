@@ -209,10 +209,12 @@ impl<'b, K> Access<'b, K> {
     }
 }
 
-impl<'b, K, D> From<Access<'b, K, D>> for View<'b>
+impl<'b, K, D> crate::rx::Component<'b> for Access<'b, K, D>
 where K: Ord + Clone + 'static, D: Into<Decision> + Ord + Clone + 'static {
-    fn from(gate: Access<'b, K, D>) -> Self {
-        let Access { key, decide, allowed, pending, denied, unavailable } = gate;
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        let Access { key, decide, allowed, pending, denied, unavailable } = self;
         dynamic(move |cx| (key(cx), decide(cx)), move |cx, (_, decision)| {
             let branch = match decision.into() {
                 Decision::Allowed => &allowed,

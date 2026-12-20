@@ -802,8 +802,9 @@ impl<K: 'static> Styled for KeyedVirtualList<'_, K> {
     fn style_mut(&mut self) -> &mut crate::style::StyleRefinement { self.container.style_mut() }
 }
 
-impl<'b, K: 'static> From<KeyedVirtualList<'b, K>> for View<'b> {
-    fn from(list: KeyedVirtualList<'b, K>) -> View<'b> { list.container.into() }
+impl<'b, K: 'static> crate::rx::Component<'b> for KeyedVirtualList<'b, K> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.container }
+    fn into_component_view(self) -> View<'b> { self.container.into() }
 }
 
 /// A windowed list's queries and moves, usable from any handler or rule.

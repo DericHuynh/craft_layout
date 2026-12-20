@@ -1977,7 +1977,9 @@ pub(crate) fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ct
 }
 
 impl<'b> crate::rx::Component<'b> for Form<'b> {
-    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         let Form { children, on_submit, validation, errors, style } = self;
         crate::env::provide(crate::env::Validation, validation, move |cx| {
             let (root, submitted) = (cx.node_ref(), cx.input(false));

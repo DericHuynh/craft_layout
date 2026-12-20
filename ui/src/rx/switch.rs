@@ -149,40 +149,38 @@ impl<'b, K: PartialEq + Clone + 'static> Switch<'b, K> {
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.id = Some(crate::name::intern(&key)); self }
 }
 
-impl<'b, K: PartialEq + Clone + 'static> From<Switch<'b, K>> for View<'b> {
-    fn from(s: Switch<'b, K>) -> View<'b> {
-        super::view(move |cx| {
-            let Switch { key, cases, default, entries, unmount_hidden, style, id } = s;
-            // The key, and which case it picks: what every case reads.
-            let key = cx.derive(key);
-            let mut tests = Vec::new();
-            let mut looks = Vec::new();
-            for (test, style, kind) in cases { tests.push(test); looks.push((style, kind)); }
-            let active = cx.derive(move |cx| { let k = &cx[key]; tests.iter().position(|t| t(k)).or(default) });
-            let looks: &'b [(StyleRefinement, Kind)] = cx.alloc(looks);
-            let mut root = div().style_with(move |cx, s| match cx[active] { Some(i) => { let mut s = s; s.refine(&looks[i].0); s } None => s });
-            root.style.refine(&style);
-            root.id = id;
-            for entry in entries {
-                root = match entry {
-                    Entry::Shared(child, slots) => {
-                        root.child(child.style_with(move |cx, s| {
-                            let kind = cx[active].map_or(Kind::Sequence, |i| looks[i].1);
-                            let mut s = s;
-                            s.refine(&slots[kind as usize]);
-                            s
-                        }))
-                    }
-                    // A case's own elements are built once: kept, hidden.
-                    Entry::Own(index, view) => root.child(view.hidden_unless(move |cx| cx[active] == Some(index))),
-                    Entry::Content(index, make) if unmount_hidden => root.child(super::show(move |cx| cx[active] == Some(index)).then(move |crate::rx::Row { cx, .. }| make(cx))),
-                    // Built once, at mount, and kept: hidden while another
-                    // case shows.
-                    Entry::Content(index, make) => root.child(View::from(super::show(|_| true).then(move |crate::rx::Row { cx, .. }| make(cx))).hidden_unless(move |cx| cx[active] == Some(index))),
-                    Entry::Matched(index, make) => root.child(make(key, active, index)),
-                };
-            }
-            root
-        })
+impl<'b, K: PartialEq + Clone + 'static> crate::rx::Component<'b> for Switch<'b, K> {
+    fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
+        let Switch { key, cases, default, entries, unmount_hidden, style, id } = self;
+        // The key, and which case it picks: what every case reads.
+        let key = cx.derive(key);
+        let mut tests = Vec::new();
+        let mut looks = Vec::new();
+        for (test, style, kind) in cases { tests.push(test); looks.push((style, kind)); }
+        let active = cx.derive(move |cx| { let k = &cx[key]; tests.iter().position(|t| t(k)).or(default) });
+        let looks: &'b [(StyleRefinement, Kind)] = cx.alloc(looks);
+        let mut root = div().style_with(move |cx, s| match cx[active] { Some(i) => { let mut s = s; s.refine(&looks[i].0); s } None => s });
+        root.style.refine(&style);
+        root.id = id;
+        for entry in entries {
+            root = match entry {
+                Entry::Shared(child, slots) => {
+                    root.child(child.style_with(move |cx, s| {
+                        let kind = cx[active].map_or(Kind::Sequence, |i| looks[i].1);
+                        let mut s = s;
+                        s.refine(&slots[kind as usize]);
+                        s
+                    }))
+                }
+                // A case's own elements are built once: kept, hidden.
+                Entry::Own(index, view) => root.child(view.hidden_unless(move |cx| cx[active] == Some(index))),
+                Entry::Content(index, make) if unmount_hidden => root.child(super::show(move |cx| cx[active] == Some(index)).then(move |crate::rx::Row { cx, .. }| make(cx))),
+                // Built once, at mount, and kept: hidden while another
+                // case shows.
+                Entry::Content(index, make) => root.child(View::from(super::show(|_| true).then(move |crate::rx::Row { cx, .. }| make(cx))).hidden_unless(move |cx| cx[active] == Some(index))),
+                Entry::Matched(index, make) => root.child(make(key, active, index)),
+            };
+        }
+        root
     }
 }

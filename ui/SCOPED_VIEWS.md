@@ -118,9 +118,10 @@ Tuples, arrays, vectors and options of view values convert directly.
 
 ### Building controls in the kit
 
-Stateful controls such as `Table`, `Editable`, `Checkbox` and `TextInput`
-implement `Component`. Use the same `.child(control)` syntax for them as
-for your own components. The blanket `From<C> for View` handles conversion,
+Every mountable kit builder implements `Component`, from `Separator` and
+`Card` to `Table` and `TextInput`. The same applies to `KeyedVirtualList`,
+`Access`, `Show` and `Switch` in `rx`. Use the same `.child(control)` syntax
+for them as for your own components. The blanket `From<C> for View` handles conversion,
 so a generic helper that needs a mountable control can take
 `impl Component<'b> + 'b`. A helper that accepts arbitrary children,
 including text and layout elements, should take `impl IntoView<'b>`.
@@ -130,15 +131,24 @@ inherited settings in `Component::view`, where the mounting context is
 available. Return the root element directly when possible. A second
 `rx::view` around the body would add another deferred call. Introduce
 a provider when descendants need a different environment, as fieldsets
-do for disabled and read-only controls. Pure conversions such as
-`Separator` can continue to implement `From` alone.
+do for disabled and read-only controls.
+
+For builders that already have everything they need, override
+`Component::into_component_view` to construct the view directly and call
+it from `view`. This avoids allocating a callback and lets a row template
+inspect the elements once and share them across rows. A `Separator` always
+takes this path. A `Kbd` or `Tag` with an explicit `.with_size(...)` can
+also build immediately. Without an explicit size they wait for the
+mounting context to read the inherited control size. Keep the default
+conversion whenever the component needs its mounting scope.
 
 The grid illustrates scope ownership. The caller owns the keyed rows,
 selection and sort handles. A mounted grid owns its navigation state,
 and opening a cell creates a temporary editor with its own draft.
-See `tests/kit_components.rs` for remount and inheritance tests.
+See `tests/kit_components.rs` for the builder type checks, remounting,
+inherited sizes, and row template sharing.
 Run `CRAFT_THREADS=1 cargo run --release --example bench_component_mount -- 51`
-from `ui/` to measure grid and form construction. The CSV gives warm
+from `ui/` to measure grid, form and dashboard construction. The CSV gives warm
 mount time, cumulative time through first paint and requested allocations
 for the complete operation. Each timed iteration has a separate counting
 iteration.

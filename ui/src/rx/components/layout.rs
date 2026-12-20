@@ -32,9 +32,11 @@ impl Default for Header<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Header<'b>> for View<'b> {
-    fn from(h: Header<'b>) -> View<'b> {
-        let Header { start, title, end, id, style } = h;
+impl<'b> crate::rx::Component<'b> for Header<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        let Header { start, title, end, id, style } = self;
         // The sides share what the title leaves equally (basis 0), so the
         // title sits at the header's center.
         use crate::style::px;
@@ -452,18 +454,20 @@ impl Default for Breadcrumb<'_> {
     fn default() -> Self { Self::new() }
 }
 
-impl<'b> From<Breadcrumb<'b>> for View<'b> {
-    fn from(b: Breadcrumb<'b>) -> View<'b> {
+impl<'b> crate::rx::Component<'b> for Breadcrumb<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
         use crate::looks::BreadcrumbPart;
         let look = |part| kit::<crate::looks::Breadcrumb>(&part);
         let (step_look, current_look, separator_look) = (look(BreadcrumbPart::Step), look(BreadcrumbPart::Current), look(BreadcrumbPart::Separator));
-        let count = b.steps.len();
-        let separator = b.separator;
+        let count = self.steps.len();
+        let separator = self.separator;
         let mut list = crate::rx::row().items_center().role(Role::List).look(&look(BreadcrumbPart::Root));
         let mut root = crate::rx::div().role(Role::Navigation);
         // Its landmark's name: the app's, else the kit's message.
-        root = root.aria_label(b.label.clone().unwrap_or_else(|| crate::strings::KitMessage::Breadcrumb.into()));
-        for (index, (Step { text, text_with, icon, disabled }, on_click)) in b.steps.into_iter().enumerate() {
+        root = root.aria_label(self.label.clone().unwrap_or_else(|| crate::strings::KitMessage::Breadcrumb.into()));
+        for (index, (Step { text, text_with, icon, disabled }, on_click)) in self.steps.into_iter().enumerate() {
             let last = index + 1 == count;
             let mut step = crate::rx::row().items_center();
             if let Some(icon) = icon { step = step.child(crate::rx::icon(icon)); }
@@ -492,7 +496,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
                 list = list.child(div().look(&separator_look).role(Role::Presentation).child(mark));
             }
         }
-        root.style.refine(&b.style);
+        root.style.refine(&self.style);
         root.child(list).into()
     }
 }
@@ -717,13 +721,15 @@ impl<'b> AspectRatio<'b> {
     pub fn contain(mut self) -> Self { self.contain = true; self }
 }
 
-impl<'b> From<AspectRatio<'b>> for View<'b> {
-    fn from(a: AspectRatio<'b>) -> View<'b> {
-        let mut root = crate::rx::row().w_full().aspect_ratio(a.ratio).overflow_hidden().items_center().justify_center();
-        if let Some(child) = a.child {
-            root = root.child(if a.contain { child.max_w_full().max_h_full() } else { child.size_full() });
+impl<'b> crate::rx::Component<'b> for AspectRatio<'b> {
+    fn view(self, _: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> { self.into_component_view() }
+
+    fn into_component_view(self) -> View<'b> {
+        let mut root = crate::rx::row().w_full().aspect_ratio(self.ratio).overflow_hidden().items_center().justify_center();
+        if let Some(child) = self.child {
+            root = root.child(if self.contain { child.max_w_full().max_h_full() } else { child.size_full() });
         }
-        root.take_app_style(&a.style);
+        root.take_app_style(&self.style);
         root.into()
     }
 }

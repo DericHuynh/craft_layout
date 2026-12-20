@@ -128,6 +128,33 @@ fn settings<'b>(cx: &mut Ui<'b>) -> View<'b> {
     form.into()
 }
 
+// A dashboard mixes context-free display components with controls that
+// read the inherited size or disabled state when mounted.
+fn dashboard<'b>(_: &mut Ui<'b>) -> View<'b> {
+    use rx::components::{Card, Kbd, Label, Link, Separator, Tag};
+    let mut dashboard = rx::column().gap_2();
+    for _ in 0..3 {
+        let mut cards = rx::row().gap_2();
+        for name in ["Billing", "Accounts", "Reports"] {
+            cards = cards.child(
+                Card::new()
+                    .w(px(310.))
+                    .title(title(name))
+                    .child(Label::new(title("Last deployment")))
+                    .child(Tag::new(title("Healthy")))
+                    .child(Separator::horizontal())
+                    .footer(
+                        rx::row()
+                            .child(Link::new(title("Details")))
+                            .child(Kbd::new(title("D"))),
+                    ),
+            );
+        }
+        dashboard = dashboard.child(cards);
+    }
+    dashboard.into()
+}
+
 type Build = for<'b> fn(&mut Ui<'b>) -> View<'b>;
 
 fn sample(build: Build, count: bool) -> (u128, u128, usize, usize) {
@@ -155,10 +182,11 @@ fn main() {
         .map(|s| s.parse().unwrap())
         .unwrap_or(51);
     assert!(n > 0);
-    let cases: [(&str, Build); 3] = [
+    let cases: [(&str, Build); 4] = [
         ("grid12", grid::<12>),
         ("grid512", grid::<512>),
         ("settings", settings),
+        ("dashboard", dashboard),
     ];
     println!("case,mount_ns,through_frame_ns,calls,requested_bytes");
     for (name, build) in cases {
