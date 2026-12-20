@@ -16,10 +16,11 @@ directory.
 The toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
 The crates are `no_std` with `alloc`; `std` is a feature.
 
-Design history is in [`docs/history/`](docs/history/). The layout engine
-craft_flat replaced, `craft_layout` (a fork of
-[keru](https://github.com/kekelp/keru/)'s layout crate), is in this
-repository's git history.
+Design history is in [`docs/history/`](docs/history/). The standalone
+`keru_layout` crate also builds from the repository root. Its layout
+rules, examples, and conformance commands are in its
+[`KERU_LAYOUT.md`](KERU_LAYOUT.md) guide. The Craft framework uses
+`craft_flat` from `flat/`.
 
 ## Try a UI
 
