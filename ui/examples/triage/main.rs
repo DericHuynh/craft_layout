@@ -84,7 +84,9 @@ fn main() {
     // The board: a card's click asks the app, through an app event, to
     // open its issue.
     ui.click(Role::Button.named(M::Board));
-    ui.click(Ids::Card(1));
+    let card = |stage| Id::new(Ids::Column(app::column_of(&stage))).child(Ids::Card(1));
+    assert!(!ui.exists(card(app::Stage::Doing)));
+    ui.click(card(app::Stage::Review));
     assert!(ui.exists(Ids::Detail), "the board card opened its issue");
 
     // Insights: every query in one line.
@@ -101,6 +103,8 @@ fn main() {
 
     // Settings: an app key provided to a subtree; scoped ids.
     ui.click(Role::Button.named(M::Settings));
+    assert!(ui.exists(Id::new(Ids::Settings).child(Part::Search)));
+    assert!(ui.exists(Id::new(Ids::Reviewers).child(Part::Search)));
     assert!(ui.exists("Grace is the owner"));
     assert_eq!(ui.text(craft_ui::name::Id::new(Ids::Scoped).child(Ids::Value)), "Profile");
     assert!(ui.semantics::<M>().find(|n| matches!(n.label, craft_ui::a11y::Label::Message(M::Settings))).is_some(), "the semantic tree names elements by message");
@@ -119,5 +123,7 @@ fn main() {
     assert_eq!(german.text(Ids::Status), "3 offen");
     assert!(german.exists("Tickets") && german.exists("Dringend"));
     assert!(craft_ui::strings::untranslated().is_empty(), "{:?}", craft_ui::strings::untranslated());
+    let warnings = craft_ui::debug::take_warnings();
+    assert!(!warnings.iter().any(|w| w.starts_with("duplicate id ")), "{warnings:?}");
     println!("triage: every check passed");
 }

@@ -194,7 +194,7 @@ craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanRole, GermanH
 // derives and the impl its kind needs.
 /// Element ids, found by tests, scripts and assistive technology.
 #[name(Id)]
-enum Ids { Count, New, Draft, Table, Palette, Section(u8), Row(u32), Hover, Wheel, Dropzone, Probe, Scoped, Badge, Pinned, Toast, Echo, Value, Region }
+enum Ids { Count, New, Draft, Table, Settings, Choices, Palette, Section(u8), Row(u32), Hover, Wheel, Dropzone, Probe, Scoped, Badge, Pinned, Toast, Echo, Value, Region }
 
 /// A group: its children style themselves by its state.
 #[name(Group)]
@@ -502,10 +502,10 @@ fn components_page(cx: &mut Ui) {
         Carousel::new(slide).label(M::Slides).slide(label(M::One)).slide(label(M::Two)),
         div().h(px(40.0)).child(ScrollArea::new(column().children((0..20).map(|i| label(M::Line(i)))))),
         div().h(px(40.0)).child(Resizable::horizontal().panel(ResizablePanel::new(label(M::Files)).size(px(80.0))).panel(ResizablePanel::new(label(M::Panel)))),
-        List::labeled(chosen, |_, s: &&'static str| Text::data(*s)).sections(|_| vec![ListSection::new(["alpha", "beta"])]).searchable(),
+        List::labeled(chosen, |_, s: &&'static str| Text::data(*s)).sections(|_| vec![ListSection::new(["alpha", "beta"])]).searchable().id(Ids::Choices),
         Tree::new(picked, |_| vec![TreeItem::new(1u32, M::Files).child(TreeItem::new(2u32, M::Note))]),
         Sidebar::new().label(M::Workspace).group(SidebarGroup::new(M::Tasks).child(SidebarItem::new(M::Home).icon(IconName::Inbox))),
-        Settings::new().label(M::Settings).query(settings_query).page(SettingsPage::new(M::Settings).group(SettingsGroup::new().title(M::Theme).item(SettingsItem::new(M::Theme, Switch::new(dark))))),
+        Settings::new().id(Ids::Settings).label(M::Settings).query(settings_query).page(SettingsPage::new(M::Settings).group(SettingsGroup::new().title(M::Theme).item(SettingsItem::new(M::Theme, Switch::new(dark))))),
         StatusBar::new().left(label(M::Ready)).right(label(M::Status)),
         // Menus and overlays.
         MenuBar::new().menu(M::Edit, |m| m.item(M::Copy, |_| {}).action_of(Act::Save)),
@@ -663,6 +663,8 @@ fn main() {
     let host = online.clone();
     let mut ui = Harness::rx(1200.0, 2600.0, move |cx| app_with(cx, host));
     assert_eq!(ui.text(Ids::Count), "3 open");
+    assert!(ui.exists(Id::new(Ids::Settings).child(Part::Search)));
+    assert!(ui.exists(Id::new(Ids::Choices).child(Part::Search)));
     assert!(ui.text(Ids::Probe).starts_with("points 9 done 0 prios 3 top [1, 3] page [1, 3] urgent 1 lens 3 owners 3"), "{}", ui.text(Ids::Probe));
 
     // A new task through the dialog: Enter submits, the save action is
@@ -721,5 +723,7 @@ fn main() {
     assert_eq!(german.text(Ids::Count), "3 offen");
     assert!(german.exists("Werkbank") && german.exists("Dringend") && german.exists("Ada ist Besitzer") && german.exists("Beeinträchtigt"));
     assert!(craft_ui::strings::untranslated().is_empty(), "{:?}", craft_ui::strings::untranslated());
+    let warnings = craft_ui::debug::take_warnings();
+    assert!(!warnings.iter().any(|w| w.starts_with("duplicate id ")), "{warnings:?}");
     println!("tour: every check passed");
 }

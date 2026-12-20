@@ -275,7 +275,7 @@ craft_ui::language_pack! { pub German = GermanM, GermanPrio, GermanStage, German
 
 /// Element ids: what tests, scripts and assistive technology find.
 #[name(Id)]
-pub enum Ids { NewIssue, Draft, Table, Palette, Search, Card(u32), Column(u8), Comments, CommentDraft, Status, Estimate, Detail, Dropzone, Probe, Badge, Width, Log, Scoped, Value, Accent, Reviewed }
+pub enum Ids { NewIssue, Draft, Table, Settings, Reviewers, Palette, Search, Card(u32), Column(u8), Comments, CommentDraft, Status, Estimate, Detail, Dropzone, Probe, Badge, Width, Log, Scoped, Value, Accent, Reviewed }
 
 /// A group: a card's parts style themselves by the card's hover.
 #[name(Group)]
@@ -368,7 +368,7 @@ const PEOPLE: [&str; 2] = ["Ada", "Linus"];
 
 /// A priority's or stage's place, for sorting and grouping.
 fn rank(p: &Prio) -> u8 { Prio::ALL.iter().position(|q| q == p).unwrap_or(0) as u8 }
-fn column_of(s: &Stage) -> u8 { Stage::ALL.iter().position(|q| q == s).unwrap_or(0) as u8 }
+pub(super) fn column_of(s: &Stage) -> u8 { Stage::ALL.iter().position(|q| q == s).unwrap_or(0) as u8 }
 
 /// The comment service: answers after a delay, as a network does.
 #[derive(Clone, Default)]
@@ -773,7 +773,8 @@ impl<'b> Tracker<'b> {
                         let id = *entry.item.key();
                         let card = cells(entry.cx.alloc(self.issues.within().entry(id)));
                         ContextMenu::new().menu(move |m| m.check_item(M::Watch, move |cx| cx[card.done], move |cx| cx[card.done] = !cx[card.done]))
-                            .child(column().id(Ids::Card(id)).group(Lift::Card).p_2().rounded_md().bg(ColorToken::Background)
+                            // During a move both columns can briefly own a row for this issue.
+                            .child(column().part(Ids::Card(id)).group(Lift::Card).p_2().rounded_md().bg(ColorToken::Background)
                                 .focusable()
                                 // A group's hover styles the card's parts; the
                                 // compact preference tightens it.
@@ -935,13 +936,13 @@ impl<'b> Tracker<'b> {
         // Compact rows, by the switch, for everything below.
         env::provide_rule(env::Pref(Density::Compact), move |cx| cx[compact], move |_| column().p_4().gap_3().children((
             Header::new().title(M::Settings),
-            Settings::new().label(M::Settings).query(query).page(page),
+            Settings::new().id(Ids::Settings).label(M::Settings).query(query).page(page),
             Accordion::new(sections)
                 .section(0, M::Integrations, move |_| row().gap_2().children((label(M::Repository), Tag::new(M::Connected).success())).into())
                 .section(1, M::Chat, |_| label(M::Ready).into()),
             OtpInput::new(code).length(6).label(M::Verify),
             Tree::new(area, |_| vec![TreeItem::new(1u32, M::Engine).child(TreeItem::new(2u32, M::Widgets))]),
-            List::labeled(reviewer, |_, s: &&'static str| Text::data(*s)).sections(|_| vec![ListSection::new(PEOPLE)]).searchable(),
+            List::labeled(reviewer, |_, s: &&'static str| Text::data(*s)).sections(|_| vec![ListSection::new(PEOPLE)]).searchable().id(Ids::Reviewers),
         )).children((
             // A preview in the other look: the design swapped for a subtree.
             show(move |cx| cx[dark]).then(|_| env::refine(env::Design, craft_ui::design::Design::new().theme(Theme::dark), |_| div().p_2().style(card()).child(label(M::Profile))).into()),
