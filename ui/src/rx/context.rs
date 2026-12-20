@@ -1,0 +1,236 @@
+//! Values a subtree provides (`provide`, `context`, `env::Messages`, ...):
+//! captured when rules and handlers are built and restored when they run.
+
+#[allow(unused_imports)]
+use super::*;
+
+// The id scope views mount in: what `.id(key)` puts `key` under.
+crate::local::ui_local! {
+    pub(super) static ID_SCOPE: core::cell::Cell<Option<crate::name::Id>> = core::cell::Cell::new(None);
+}
+
+/// Runs `f` with ids under `scope`.
+pub(super) fn with_id_scope<R>(scope: Option<crate::name::Id>, f: impl FnOnce() -> R) -> R {
+    let outer = ID_SCOPE.with(|s| s.replace(scope));
+    let out = f();
+    ID_SCOPE.with(|s| s.set(outer));
+    out
+}
+
+// The owner a portal's parts are named under (`Element::part`).
+crate::local::ui_local! {
+    pub(super) static PART_OWNER: core::cell::Cell<Option<crate::name::Id>> = core::cell::Cell::new(None);
+}
+
+pub(super) fn with_part_owner<R>(owner: Option<crate::name::Id>, f: impl FnOnce() -> R) -> R {
+    let outer = PART_OWNER.with(|o| o.replace(owner));
+    let out = f();
+    PART_OWNER.with(|o| o.set(outer));
+    out
+}
+
+// Values provided to a subtree ([`provide`]), innermost last; rows mounted
+// later get the list their region was built under.
+pub(super) type Contexts = Rc<Vec<(core::any::TypeId, Rc<dyn core::any::Any>)>>;
+
+crate::local::ui_local! {
+    pub(super) static CONTEXTS: RefCell<Contexts> = RefCell::new(Rc::new(Vec::new()));
+}
+
+// The style a view was given (`impl Styled for View`), on its way to the
+// elements the view puts in its parent: the first element mounted under
+// it takes it, and its children mount without it.
+crate::local::ui_local! {
+    pub(super) static VIEW_STYLE: RefCell<Option<Rc<StyleRefinement>>> = const { RefCell::new(None) };
+}
+
+/// The style the view being mounted was given, if any.
+pub(super) fn view_style() -> Option<Rc<StyleRefinement>> { VIEW_STYLE.with(|s| s.borrow().clone()) }
+
+/// What a region's rows mount under, kept where the region mounts: rows
+/// mount later, from its effect, under the id scope, the part owner and
+/// the provided values there, and with the style the region was given.
+#[derive(Clone)]
+pub(super) struct Here { ids: Option<crate::name::Id>, owner: Option<crate::name::Id>, contexts: Contexts, style: Option<Rc<StyleRefinement>> }
+
+impl Here {
+    pub(super) fn capture() -> Self {
+        Here { ids: ID_SCOPE.with(|s| s.get()), owner: PART_OWNER.with(|o| o.get()), contexts: captured(), style: view_style() }
+    }
+    /// `f`, under the id scope, part owner and provided values here.
+    pub(super) fn within<R>(&self, f: impl FnOnce() -> R) -> R {
+        with_contexts(self.contexts.clone(), || with_part_owner(self.owner, || with_id_scope(self.ids, f)))
+    }
+    /// A row's `view`, with the style the region was given.
+    pub(super) fn styled<'c>(&self, view: View<'c>) -> View<'c> {
+        match &self.style { Some(style) => View(super::element::Inner::Styled(Box::new((**style).clone()), Box::new(view))), None => view }
+    }
+}
+
+/// The context views are being built in, for a rule made now to run under
+/// later (a rule's `theme()`, strings and recipes are its subtree's).
+pub(super) fn captured() -> Contexts {
+    CONTEXTS.with(|c| c.borrow().clone())
+}
+
+/// `f`, run under the context it was made in.
+pub(super) fn rule<'f, C: ?Sized, T>(f: impl Fn(&C) -> T + 'f) -> impl Fn(&C) -> T + 'f {
+    let contexts = captured();
+    move |cx| {
+        let _rule = RuleRunning::enter();
+        if contexts.is_empty() { f(cx) } else { with_contexts(contexts.clone(), || f(cx)) }
+    }
+}
+
+crate::local::ui_local! {
+    /// How many rules are running, nested (debug builds): the window must
+    /// not be read inside one (`in_rule`).
+    static RULES: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
+/// A rule running, while alive (debug builds; nothing otherwise).
+pub(crate) struct RuleRunning;
+
+impl RuleRunning {
+    #[inline(always)]
+    pub(crate) fn enter() -> Self {
+        #[cfg(debug_assertions)]
+        RULES.with(|r| r.set(r.get() + 1));
+        RuleRunning
+    }
+}
+
+impl Drop for RuleRunning {
+    #[inline(always)]
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        RULES.with(|r| r.set(r.get() - 1));
+    }
+}
+
+/// `f`, the layout family's rule reading the window: the stratum that owns
+/// the tree reads it, under the tree's revision (`rx::layout`); no other
+/// rule may.
+pub(crate) fn layout_stratum<R>(f: impl FnOnce() -> R) -> R {
+    let outer = RULES.with(|r| r.replace(0));
+    let out = f();
+    RULES.with(|r| r.set(outer));
+    out
+}
+
+/// Whether a rule is running (debug builds): a rule reads cells, never the
+/// window, which shows what the projection delivered and is read back as
+/// cells the frame writes (bounds, caret places): `reactive/FAMILIES.md`
+/// §3.9.
+pub(crate) fn in_rule() -> bool { RULES.with(|r| r.get()) != 0 }
+
+#[inline(always)]
+pub(super) fn with_contexts<R>(contexts: Contexts, f: impl FnOnce() -> R) -> R {
+    let outer = enter_contexts(contexts);
+    let out = f();
+    leave_contexts(outer);
+    out
+}
+
+/// `with_contexts`' entry, shared by every caller: the contexts it
+/// replaced.
+fn enter_contexts(contexts: Contexts) -> Contexts { CONTEXTS.with(|c| c.replace(contexts)) }
+
+/// `with_contexts`' exit: `outer` back.
+fn leave_contexts(outer: Contexts) { CONTEXTS.with(|c| *c.borrow_mut() = outer) }
+
+/// `view` with `value` provided to it: what it builds finds it with
+/// [`context`] (the nearest one of its type), portals and rows mounted later
+/// included. For values a subtree shares (a feature's store, a section's
+/// settings); a component's own dependencies are better passed as
+/// arguments.
+pub(crate) fn provide<'b, T: 'static>(value: T, view: impl IntoView<'b>) -> View<'b> {
+    View(Inner::Provided(core::any::TypeId::of::<T>(), Rc::new(value), Box::new(view.into_view())))
+}
+
+/// The nearest value of type `T` provided above what is being built
+/// ([`provide`]); `None` if there is none. Read while building (in a
+/// component, `view(|cx| ..)`).
+pub(crate) fn context<T: 'static>() -> Option<Rc<T>> {
+    CONTEXTS.with(|c| c.borrow().iter().rev().find(|(t, _)| *t == core::any::TypeId::of::<T>()).map(|(_, v)| v.clone()))
+        .and_then(|v| v.downcast::<T>().ok())
+}
+
+/// `f` of the value of type `T` the context provides, if one does (what
+/// strings, recipes, icons, the region and layout rules look up).
+pub(crate) fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
+    context::<T>().map(|value| f(&value))
+}
+
+/// `children`, built with `value` provided ([`provide`]): what they build
+/// finds it while being built (strings, recipes, a region resolve then).
+pub(crate) fn provide_with<'b, T: 'static>(value: T, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    provide(value, View(Inner::Component(Box::new(children))))
+}
+
+/// `children` with `strings` for messages of type `M` over the strings
+/// above, or over `base` ([`env::Messages`](crate::env::Messages)).
+pub(crate) fn provide_strings<'b, M: crate::name::Message>(base: Option<crate::inherit::Inherit<crate::strings::SharedStrings<M>>>, strings: crate::strings::SharedStrings<M>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    // A translation puts the subtree in its language, so a message type
+    // with no strings in it is noticed (`strings::untranslated`).
+    // Its direction also belongs to the subtree when the window's language changes.
+    let language = strings.language();
+    View(Inner::Component(Box::new(move |_| provide_with(crate::strings::rx_strings_node::<M>(base, strings, false), move |_| match language {
+        Some(language) => {
+            let mut rules = crate::style::layout_defaults();
+            let rtl = crate::strings::right_to_left(language) || crate::strings::locale() == crate::strings::Locale::PseudoRtl;
+            rules.dir = if rtl { crate::style::Dir::Rtl } else { crate::style::Dir::Ltr };
+            rules.dir_auto = false;
+            provide_with(crate::strings::Language(language), move |_| provide_with(crate::style::ScopedLayout(crate::style::new_scope(rules)), children))
+        }
+        None => View(Inner::Component(Box::new(children))),
+    }))))
+}
+
+/// `children` with `recipe` styling every `C` built in them over the
+/// recipe above, or over `base` ([`env::Looks`](crate::env::Looks)).
+pub(crate) fn provide_recipe<'b, C: crate::recipe::Styleable>(base: Option<crate::inherit::Inherit<crate::recipe::SharedRecipe<C>>>, recipe: crate::recipe::SharedRecipe<C>, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
+where crate::recipe::Kit: crate::recipe::Recipe<C> {
+    View(Inner::Component(Box::new(move |_| provide_with(crate::recipe::rx_recipe_node::<C>(base, recipe, false), children))))
+}
+
+/// `children` drawing the kit's icons from `icons` over those above, or
+/// over `base` ([`env::Icons`](crate::env::Icons)).
+pub(crate) fn provide_icons<'b>(base: Option<crate::inherit::Inherit<crate::components::SharedIcons>>, icons: crate::components::SharedIcons, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    View(Inner::Component(Box::new(move |_| provide_with(crate::components::icon::rx_icons_node(base, icons, false), children))))
+}
+
+/// `children` under `design` (`env::refine(env::Design, ..)`): its theme,
+/// layout rules, recipes, strings and icons, as a scope `Lookup::Scope`
+/// finds.
+pub(crate) fn design_view<'b>(design: crate::design::Design, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    View(Inner::Component(Box::new(move |_| {
+        let mut list: Vec<_> = CONTEXTS.with(|c| c.borrow().as_ref().clone());
+        // Each part over what is above, in order.
+        for part in design.rx_parts() {
+            let (ty, value) = with_contexts(Rc::new(list.clone()), || part());
+            list.push((ty, value));
+        }
+        let contexts: Contexts = Rc::new(list);
+        View(Inner::Contexts(contexts, Box::new(View(Inner::Component(Box::new(children))))))
+    })))
+}
+
+/// `C`'s look here: the recipes installed above
+/// (`env::Looks`), layered over the kit's. Read while
+/// building.
+pub fn look<C: crate::recipe::Styleable>(options: &C::Options) -> crate::recipe::Look where crate::recipe::Kit: crate::recipe::Recipe<C> {
+    crate::recipe::ambient_look::<C>(options)
+}
+
+/// `children` with a theme of their own: `own` over the theme above, or
+/// over `base` ([`env::Theme`](crate::env::Theme)); it offers itself to
+/// the lookups below unless `offers` is `Some(false)`.
+pub(crate) fn provide_theme<'b>(base: Option<crate::inherit::Inherit<Rc<crate::theme::Theme>>>, offers: Option<bool>, own: impl Fn(Rc<crate::theme::Theme>) -> Rc<crate::theme::Theme> + 'static, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    View(Inner::Component(Box::new(move |_| provide_with(crate::theme::rx_theme(base, offers, false, Rc::new(own)), children))))
+}
+
+/// The subtree theme where an element mounts: a maker, `None` for the
+/// window's.
+pub(crate) fn subtree_theme() -> Option<crate::theme::RxTheme> { context::<crate::theme::RxTheme>().map(|t| (*t).clone()) }
+

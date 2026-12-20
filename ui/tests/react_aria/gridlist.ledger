@@ -1,0 +1,98 @@
+rac/GridList.browser.test.tsx::restores focus to the last focused row, not a selection checkbox, when tabbing into a GridList inside a Dialog	ported	gallery/tests/cases/inputs.rs::a_grid_inside_a_dialog_restores_the_focused_row_before_its_checkbox
+rac/GridList.browser.test.tsx::virtualizer renders items after toggling display:none	n/a	virtualizer after display:none toggling
+rac/GridList.browser.test.tsx::scrolls focused drop indicators into view during keyboard reordering	ported	gallery/tests/cases/inputs.rs::a_virtual_grid_scrolls_the_focused_keyboard_drop_indicator_into_view
+rac/GridList.shadow.test.tsx::should not throw when a text selection inside a shadow root is dragged	n/a	shadow DOM
+rac/GridList.shadow.test.tsx::should start dragging when the drag button is inside a shadow root	n/a	shadow DOM
+rac/GridList.shadow.test.tsx::should start dragging when dragstart originates inside a shadow root within the drag button	n/a	shadow DOM
+rac/GridList.shadow.test.tsx::should ignore drags from a non-handle button inside a shadow root	n/a	shadow DOM
+rac/GridList.ssr.test.js::GridList SSR > should render without errors	n/a	SSR
+rac/GridList.test.js::GridList > should render with default classes	n/a	class names, DOM props, slots, refs and render functions
+rac/GridList.test.js::GridList > should render with custom classes	n/a	class names, DOM props, slots, refs and render functions
+rac/GridList.test.js::GridList > should support DOM props	n/a	class names, DOM props, slots, refs and render functions
+rac/GridList.test.js::GridList > should support slot	n/a	class names, DOM props, slots, refs and render functions
+rac/GridList.test.js::GridList > should support refs	n/a	class names, DOM props, slots, refs and render functions
+rac/GridList.test.js::GridList > should support custom render function	n/a	class names, DOM props, slots, refs and render functions
+rac/GridList.test.js::GridList > should support autoFocus	ported	gallery/tests/cases/inputs.rs::a_grid_can_take_focus_when_it_mounts
+rac/GridList.test.js::GridList > autoFocus with selectOnFocus (selectionBehavior="replace") > does not select the autofocused row when selectionMode="none"	ported	gallery/tests/cases/inputs.rs::autofocus_leaves_a_grid_with_no_selection_empty
+rac/GridList.test.js::GridList > autoFocus with selectOnFocus (selectionBehavior="replace") > does not change an existing "all" selection when autofocusing	ported	gallery/tests/cases/inputs.rs::autofocus_preserves_the_all_selection_in_a_replacing_grid
+rac/GridList.test.js::GridList > should support hover	n/a	hover render-state data attributes
+rac/GridList.test.js::GridList > should show hover state on draggable rows even when not selectable/actionable	n/a	hover render-state data attributes
+rac/GridList.test.js::GridList > should not show hover state when item is not interactive	n/a	hover render-state data attributes
+rac/GridList.test.js::GridList > should support focus ring	ported	gallery/tests/cases/inputs.rs::a_row_focused_by_keys_shows_a_ring
+rac/GridList.test.js::GridList > should support press state	n/a	press render-state data attributes
+rac/GridList.test.js::GridList > should not show press state when not interactive	n/a	press render-state data attributes
+rac/GridList.test.js::GridList > should support selection state with %s	ported	gallery/tests/cases/inputs.rs::checkboxes_show_and_toggle_the_selection
+rac/GridList.test.js::GridList > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/inputs.rs::escape_clears_rows_unless_told_not_to
+rac/GridList.test.js::GridList > should not handle Escape when the selection cannot be emptied	ported	gallery/tests/cases/inputs.rs::escape_bubbles_when_a_grid_requires_a_selection
+rac/GridList.test.js::GridList > should support disabled state	ported	gallery/tests/cases/inputs.rs::a_disabled_rows_controls_are_disabled
+rac/GridList.test.js::GridList > should support isDisabled prop on items	ported	gallery/tests/cases/inputs.rs::a_disabled_row_is_passed_over
+rac/GridList.test.js::GridList > should support onAction on items	ported	gallery/tests/cases/inputs.rs::a_row_acts
+rac/GridList.test.js::GridList > should support onAction on list and list items	ported	gallery/tests/cases/inputs.rs::a_row_acts
+rac/GridList.test.js::GridList > items arriving after an empty list > should navigate to the new rows while the list is focused	ported	gallery/tests/cases/inputs.rs::rows_arriving_while_the_list_has_focus_take_it
+rac/GridList.test.js::GridList > items arriving after an empty list > should leave focus outside the list when items arrive after tabbing away	ported	gallery/tests/cases/inputs.rs::rows_arriving_after_focus_left_leave_it_be
+rac/GridList.test.js::GridList > should support empty state	ported	gallery/tests/cases/inputs.rs::an_empty_list_says_so
+rac/GridList.test.js::GridList > should tab through interactive empty state (shift=%s)	ported	gallery/tests/cases/inputs.rs::tab_goes_through_an_empty_states_controls
+rac/GridList.test.js::GridList > should allow text selection in an empty state input	ported	gallery/tests/cases/inputs.rs::a_field_in_the_empty_state_keeps_its_keys
+rac/GridList.test.js::GridList > should support dynamic collections	n/a	React dynamic collections and DOM scroll event
+rac/GridList.test.js::GridList > should support onScroll	n/a	React dynamic collections and DOM scroll event
+rac/GridList.test.js::GridList > should support grid layout	ported	gallery/tests/cases/inputs.rs::a_grid_layouts_arrows_move_between_rows_and_tab_into_one
+rac/GridList.test.js::GridList > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::a_horizontal_grid_list
+rac/GridList.test.js::GridList > should support horizontal orientation with grid layout	ported	gallery/tests/cases/inputs.rs::a_horizontal_grid_list
+rac/GridList.test.js::GridList > should support selectionMode="replace" with checkboxes	ported	gallery/tests/cases/inputs.rs::a_checkbox_adds_where_presses_replace
+rac/GridList.test.js::GridList > should support sections	ported	gallery/tests/cases/inputs.rs::sections_are_row_groups
+rac/GridList.test.js::GridList > should update collection when moving item to a different section	n/a	React collection moving items between sections
+rac/GridList.test.js::GridList > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	gallery/tests/cases/inputs.rs::one_row_selected_follows_focus_and_presses
+rac/GridList.test.js::GridList > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	ported	gallery/tests/cases/inputs.rs::modified_mouse_and_keyboard_presses_toggle_rows_in_a_replacing_grid
+rac/GridList.test.js::GridList > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	ported	gallery/tests/cases/inputs.rs::plain_presses_replace_rows_with_mouse_and_keys_but_toggle_by_touch
+rac/GridList.test.js::GridList > should support virtualizer	ported	gallery/tests/cases/inputs.rs::a_long_lists_rows_say_their_place
+rac/GridList.test.js::GridList > should support rendering a TagGroup inside a GridListItem	ported	gallery/tests/cases/inputs.rs::arrows_enter_and_leave_a_tag_group_inside_a_grid_row
+rac/GridList.test.js::GridList > should support rendering a TagGroup with tabbing navigation inside a GridListItem	ported	gallery/tests/cases/inputs.rs::tabbing_into_tags_reaches_the_focused_tags_remove_button
+rac/GridList.test.js::GridList > should not propagate the checkbox context from selection into other cells	n/a	React context leakage and colliding keys
+rac/GridList.test.js::GridList > should support nested collections with colliding keys	n/a	React context leakage and colliding keys
+rac/GridList.test.js::GridList > drag and drop > should support drag button slot	ported	gallery/tests/cases/inputs.rs::a_grid_row_exposes_its_named_drag_handle
+rac/GridList.test.js::GridList > drag and drop > should start after the last item when all items are selected	ported	gallery/tests/cases/inputs.rs::a_drag_of_all_selected_grid_rows_starts_after_the_last_one
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > after touch selection > should drag from the %s with %s after long pressing to select	ported	gallery/tests/cases/inputs.rs::a_grid_can_drag_by_touch_or_mouse_after_a_separate_long_press_selects
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > after touch selection > should prevent native dragging of item content on touch when long press selects (dnd: %s)	ported	gallery/tests/cases/inputs.rs::touching_image_content_selects_a_grid_row_without_dragging_it
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > should allow dragging from anywhere on the item by default	ported	gallery/tests/cases/inputs.rs::a_pointer_drag_can_start_from_grid_row_content_by_default
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > should only allow pointer dragging from the drag button when set to "handle"	ported	gallery/tests/cases/inputs.rs::a_grid_can_limit_pointer_dragging_to_the_handle
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > should position custom drag previews relative to the item when set to "handle"	ported	gallery/tests/cases/inputs.rs::a_custom_grid_drag_preview_keeps_the_row_offset_when_dragging_by_the_handle
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > should ignore native drag events from item content when set to "handle"	ported	gallery/tests/cases/inputs.rs::a_grid_can_limit_pointer_dragging_to_the_handle
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > should select on mouse down only when pointerDragSource is "handle" (%s)	ported	gallery/tests/cases/inputs.rs::a_draggable_grid_selects_on_mouse_down_only_when_the_handle_owns_dragging
+rac/GridList.test.js::GridList > drag and drop > pointerDragSource > should support keyboard dragging via the drag button when set to "handle"	ported	gallery/tests/cases/inputs.rs::a_grid_drag_handle_starts_keyboard_dragging_in_handle_only_mode
+rac/GridList.test.js::GridList > drag and drop > should render drop indicators	ported	gallery/tests/cases/inputs.rs::a_grid_exposes_custom_drop_indicators_and_draws_only_the_active_one
+rac/GridList.test.js::GridList > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/inputs.rs::a_disabled_grid_row_keeps_the_drop_positions_on_both_sides
+rac/GridList.test.js::GridList > drag and drop > should support dropping on rows	ported	gallery/tests/cases/inputs.rs::a_keyboard_grid_drag_can_drop_on_a_specific_row
+rac/GridList.test.js::GridList > drag and drop > should support dropping on the root	ported	gallery/tests/cases/inputs.rs::a_keyboard_grid_drag_can_drop_on_the_whole_destination_grid
+rac/GridList.test.js::GridList > drag and drop > should support dropping with horizontal arrow keys when orientation is horizontal	ported	gallery/tests/cases/inputs.rs::a_horizontal_grid_drag_moves_its_drop_indicator_left_and_right
+rac/GridList.test.js::GridList > drag and drop > should support drag and drop with sections	ported	gallery/tests/cases/inputs.rs::grid_rows_can_move_within_and_between_sections_by_pointer
+rac/GridList.test.js::GridList > links > %s [each] > should support links with selectionMode="none"	ported	gallery/tests/cases/inputs.rs::grid_links_navigate_by_pointer_or_keyboard_with_no_selection
+rac/GridList.test.js::GridList > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	ported	gallery/tests/cases/inputs.rs::grid_links_toggle_selection_when_space_or_checkboxes_select
+rac/GridList.test.js::GridList > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	ported	gallery/tests/cases/inputs.rs::grid_links_with_replace_select_on_click_or_space_and_navigate_on_activation
+rac/GridList.test.js::GridList > links > %s [each] > should work with RouterProvider	n/a	client router integration
+rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_row_as_it_goes_down_unless_told_otherwise
+rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_row_as_it_goes_down_unless_told_otherwise
+rac/GridList.test.js::GridList > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_row_as_it_goes_down_unless_told_otherwise
+rac/GridList.test.js::GridList > async loading > should render the loading element when loading	ported	gallery/tests/cases/inputs.rs::rows_arriving_while_the_list_has_focus_take_it
+rac/GridList.test.js::GridList > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
+rac/GridList.test.js::GridList > async loading > should properly render the renderEmptyState if gridlist is empty	ported	gallery/tests/cases/inputs.rs::an_empty_grid_exposes_its_message_row_even_while_loading
+rac/GridList.test.js::GridList > async loading > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel
+rac/GridList.test.js::GridList > async loading > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer and virtualizer sentinel
+rac/GridList.test.js::GridList > async loading > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer and virtualizer sentinel
+rac/GridList.test.js::GridList > async loading > virtualized > should have the correct row indicies after loading more items	ported	gallery/tests/cases/inputs.rs::virtual_grid_rows_keep_their_absolute_indices_when_a_page_arrives
+rac/GridList.test.js::GridList > item focus events > should report item focus transitions using %s	n/a	React item focus callbacks
+rac/GridList.test.js::GridList > item focus events > should not report focus changes when a focused item rerenders	n/a	React item focus callbacks
+rac/GridList.test.js::GridList > item focus events > should not report descendant focus as item focus	n/a	React item focus callbacks
+rac/GridList.test.js::GridList > tab navigation and textfields > should not navigate rows when arrow keys are pressed while a text input child has focus (%s)	ported	gallery/tests/cases/inputs.rs::a_field_in_a_row_keeps_its_keys
+rac/GridList.test.js::GridList > tab navigation and textfields > should not trigger typeahead when typing in a text input child (%s)	ported	gallery/tests/cases/inputs.rs::a_field_in_a_row_keeps_its_keys
+rac/GridList.test.js::GridList > tab navigation and textfields > should not trigger selection when pressing Space or Enter in a text input child (%s)	ported	gallery/tests/cases/inputs.rs::a_field_in_a_row_keeps_its_keys
+rac/GridList.test.js::GridList > tab navigation and textfields > should not trigger selection when clicking on a tabbable child in arrow navigation mode	ported	gallery/tests/cases/inputs.rs::a_click_on_a_rows_control_is_the_controls
+rac/GridList.test.js::GridList > tab navigation and textfields > should not trigger selection when clicking on a tabbable child element (%s)	ported	gallery/tests/cases/inputs.rs::a_click_on_a_rows_control_is_the_controls
+rac/GridList.test.js::GridList > tab navigation and textfields > should still trigger selection when clicking on a row with no tabbable children (%s)	ported	gallery/tests/cases/inputs.rs::a_click_on_a_rows_control_is_the_controls
+rac/GridList.test.js::GridList > tab navigation and textfields > should exit the grid when tabbing from a combobox or toolbar, not focus the next row (%s)	ported	gallery/tests/cases/inputs.rs::tab_exits_nested_combobox_and_toolbar_in_both_grid_navigation_styles
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > focusMode="child" auto-focuses first child when item receives focus	ported	gallery/tests/cases/inputs.rs::with_tab_keys_the_arrows_move_rows_from_a_row_or_when_asked
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > allowsArrowNavigation allows arrow key row navigation when focused on child	ported	gallery/tests/cases/inputs.rs::with_tab_keys_the_arrows_move_rows_from_a_row_or_when_asked
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowDown from child navigates to first child of next item	ported	gallery/tests/cases/inputs.rs::focus_coming_to_a_row_goes_to_its_first_control
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowUp from child navigates to first child of previous item	ported	gallery/tests/cases/inputs.rs::focus_coming_to_a_row_goes_to_its_first_control
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowLeft/Right cycles through children and row element	ported	gallery/tests/cases/inputs.rs::left_and_right_go_round_a_rows_controls
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > RTL > ArrowLeft/Right RTL cycle: ArrowLeft advances forward, ArrowRight wraps to last child	ported	gallery/tests/cases/inputs.rs::right_to_left_the_arrows_swap
+rac/GridList.test.js::GridList > focusMode and allowsArrowNavigation > focusMode="row" (default) with tab navigation > Tab into list focuses row, Tab from row enters child, Shift+Tab returns to row	ported	gallery/tests/cases/inputs.rs::tab_goes_into_a_rows_controls

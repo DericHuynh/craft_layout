@@ -1,0 +1,82 @@
+dialog/useDialog.test.js::useDialog > should have role="dialog" by default	ported	tests/kit.rs::a_dialog_takes_an_accessible_name
+dialog/useDialog.test.js::useDialog > should accept role="alertdialog"	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
+dialog/useDialog.test.js::useDialog > should focus the overlay on mount	ported	gallery/tests/cases/overlays.rs::a_plain_dialog_can_focus_its_own_title_on_opening
+dialog/useDialog.test.js::useDialog > should not focus the overlay if something inside is auto focused	ported	gallery/tests/cases/overlays.rs::opening_a_dialog_preserves_the_child_that_requested_focus
+dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should set aria-describedby on alertdialog when content is rendered	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
+dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should not auto-wire aria-describedby on regular dialog, but contentProps.id is still provided	n/a	hook return value (content id)
+dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should allow aria-describedby override on alertdialog	ported	gallery/tests/cases/overlays.rs::an_alert_dialog_can_reference_an_alternate_description
+dialog/useDialog.test.js::useDialog > aria-describedby for alertdialog > should not generate contentProps.id when aria-describedby is provided	n/a	hook return value (content id)
+dialog/useDialog.test.js::useDialog > dev warnings > should warn when dialog has no accessible title	ported	tests/gkfix_a11y.rs::the_name_rule_covers_the_roles_that_are_nothing_without_one
+dialog/useDialog.test.js::useDialog > dev warnings > should not warn when aria-label is provided	n/a	absence of a React dev warning
+dialog/useDialog.test.js::useDialog > dev warnings > should not warn when aria-labelledby is provided	n/a	absence of a React dev warning
+dialog/useDialog.test.js::useDialog > dev warnings > should not warn when a title element is rendered	n/a	absence of a React dev warning
+rac/Dialog.browser.test.tsx::a %s that was open on mount restores focus to its trigger	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_its_trigger_without_previous_focus
+rac/Dialog.browser.test.tsx::a %s that was open on mount restores focus to the element focused before it	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_the_previously_focused_control
+rac/Dialog.ssr.test.js::Dialog SSR > should render without errors	n/a	SSR
+rac/Dialog.test.js::Dialog > should have a base default set of attributes	ported	tests/kit.rs::a_dialog_takes_an_accessible_name
+rac/Dialog.test.js::Dialog > works with modal	ported	tests/kit.rs::behind_a_modal_is_hidden_from_assistive_technology
+rac/Dialog.test.js::Dialog > should set aria-describedby when Text slot="description" is used in alertdialog	ported	tests/gkfix_menus.rs::a_confirmation_announces_an_alert_dialog_named_by_its_question
+rac/Dialog.test.js::Dialog > works with modal and custom underlay	n/a	custom underlay element
+rac/Dialog.test.js::Dialog > has dismiss button when isDismissable	ported	tests/kit.rs::close_trigger_supplies_accessible_button
+rac/Dialog.test.js::Dialog > works with popover	ported	gallery/tests/cases/overlays.rs::a_popover_dialog_uses_its_visible_heading_and_restores_focus
+rac/Dialog.test.js::Dialog > should get default aria label from trigger	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
+rac/Dialog.test.js::Dialog > should support render props	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > should support Modal being used standalone	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > isOpen and defaultOpen should override state from context	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > supports isEntering and isExiting props	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > calls onEnter on ModalOverlay and Modal with their elements when opening	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > remains entering until the promise returned by ModalOverlay onEnter resolves	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > remains entering until the promise returned by Modal onEnter resolves	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > calls onExit on ModalOverlay and Modal with their elements when closing	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > remains mounted until the promise returned by ModalOverlay onExit resolves	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > remains mounted until the promise returned by Modal onExit resolves	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > waits for both ModalOverlay and Modal onExit promises before unmounting	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > unmounts when the exit animation is cancelled	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > calls the latest onEnter and onExit callbacks	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > onEnter and onExit > supports onEnter and onExit on a standalone Modal	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > portalProvider > should render the dialog in the portal container provided by the PortalProvider	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > portalContainer > should render the dialog in the portal container	n/a	render props, standalone modal, context state, entering/exiting states, enter/exit animation callbacks and portals
+rac/Dialog.test.js::Dialog > ensure Input autoFocus works when opening Modal from MenuItem via keyboard	ported	gallery/tests/cases/overlays.rs::keyboard_activation_of_a_menu_item_preserves_the_dialog_fields_autofocus
+rac/Dialog.test.js::Dialog > should not close Modal when DateRangePicker is dismissed by outside click	ported	gallery/tests/cases/overlays.rs::dismissing_the_date_range_calendar_does_not_also_close_the_dialog
+rac/Dialog.test.js::Dialog > restoreFocus > a %s %s sends focus to the %s when its row is deleted from it	ported	gallery/tests/cases/overlays.rs::deleting_a_row_returns_to_its_records_only_with_an_explicit_target
+rac/Dialog.test.js::Dialog > restoreFocus > a %s restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::a_modal_dialog_uses_the_callback_destination
+rac/Dialog.test.js::Dialog > restoreFocus > does not restore focus when restoreFocus is false	n/a	React option (restoreFocus=false); craft_ui dialogs always restore
+rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to its trigger	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_its_trigger_without_previous_focus
+rac/Dialog.test.js::Dialog > restoreFocus > a %s that was open on mount restores focus to the element focused before it	ported	gallery/tests/cases/overlays.rs::each_initially_open_overlay_returns_to_the_previously_focused_control
+rac/Sheet.test.js::Sheet > renders an accessible modal dialog with default class names and attributes	ported	tests/rx_components.rs::a_sheet_slides_from_its_edge_and_a_hover_card_waits
+rac/Sheet.test.js::Sheet > passes sheet render props to className, style, and children functions	n/a	render props and class names
+rac/Sheet.test.js::Sheet > supports custom class names on SheetContent	n/a	render props and class names
+rac/Sheet.test.js::Sheet > closes on Escape and restores focus to the trigger	ported	gallery/tests/cases/overlays.rs::open_and_close
+rac/Sheet.test.js::Sheet > restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::a_sheet_uses_the_callback_destination
+rac/Sheet.test.js::Sheet > defers hiding outside content and focusing the dialog until the enter animation completes	n/a	animation timing of hiding outside content
+rac/Sheet.test.js::Sheet > does not scroll the page when a native autoFocus field inside the sheet is focused	n/a	scroll-driven entrance details
+rac/Sheet.test.js::Sheet > enter scroll > skips the part where the sheet is still off screen past the end edge	n/a	scroll-driven entrance details
+rac/Sheet.test.js::Sheet > enter scroll > skips the part where the sheet is still off screen past the start edge	n/a	scroll-driven entrance details
+rac/Sheet.test.js::Sheet > enter scroll > does not skip when the sheet is already partly on screen	n/a	scroll-driven entrance details
+rac/Sheet.test.js::Sheet > enter scroll > ignores the scrollend from the jump and waits for the enter scroll to finish	n/a	scroll-driven entrance details
+rac/Sheet.test.js::Sheet > closes via the close function passed to SheetContent children	n/a	render-function close callback
+rac/Sheet.test.js::Sheet > closes when interacting outside the sheet by default	ported	gallery/tests/cases/overlays.rs::outside_presses_follow_the_sheets_dismissal_policy
+rac/Sheet.test.js::Sheet > does not close when interacting outside a non-dismissable sheet	ported	gallery/tests/cases/overlays.rs::outside_presses_follow_the_sheets_dismissal_policy
+rac/Sheet.test.js::Sheet > supports controlled open state	n/a	React controlled open state
+rac/Sheet.test.js::Sheet > visibility > observes the sheet content visibility	n/a	IntersectionObserver visibility tracking
+rac/Sheet.test.js::Sheet > visibility > marks the sheet as expanded only when fully visible	n/a	IntersectionObserver visibility tracking
+rac/Sheet.test.js::Sheet > visibility > closes when the sheet is swiped out of view	ported	gallery/tests/cases/overlays.rs::an_outward_swipe_dismisses_a_sheet_and_restores_its_trigger
+rac/Sheet.test.js::Sheet > visibility > calls onOpenChange when a controlled sheet without a trigger is swiped out of view	ported	gallery/tests/cases/overlays.rs::a_controlled_sheet_without_a_trigger_reports_a_swipe_before_the_app_closes_it
+rac/Sheet.test.js::Sheet > visibility > closes an uncontrolled sheet without a trigger when swiped out of view	ported	gallery/tests/cases/overlays.rs::an_uncontrolled_sheet_without_a_trigger_dismisses_by_swipe
+rac/Sheet.test.js::Sheet > visibility > calls the overlay onOpenChange when a controlled sheet inside a trigger is swiped out of view	ported	gallery/tests/cases/overlays.rs::a_swipe_requests_a_controlled_sheet_close_without_invoking_its_trigger
+rac/Sheet.test.js::Sheet > visibility > does not close before the sheet has become visible	ported	gallery/tests/cases/overlays.rs::a_sheet_does_not_dismiss_before_its_entrance_lands
+rac/Sheet.test.js::Sheet > visibility > processes the latest entry when multiple entries are delivered in a single callback	n/a	IntersectionObserver entry handling
+rac/Sheet.test.js::Sheet > visibility > does not close when the latest entry has a positive intersection ratio	n/a	IntersectionObserver entry handling
+rac/Sheet.test.js::Sheet > snap points > renders a snap marker for each snap point with the first as the initial position	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > snap points > does not render snap markers without snap points	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > snap points > measures the sheet when non-dismissable to clamp swiping to the smallest snap point	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > stacking > does not hide a nested sheet while it is entering	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > stacking > gives a nested sheet its own timeline before it registers in the stack	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > stacking > keeps a sheet timeline when an earlier sheet is removed	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > stacking > tracks the stack index and descendants of nested sheets	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > stacking > animates parent sheets along the view timelines of their descendants	n/a	snap points, stacking timelines and animations
+rac/Sheet.test.js::Sheet > stacking > closes only the topmost sheet on Escape	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted
+rac/Sheet.test.js::Sheet > overscroll padding > does not add padding when the sheet is not swiped toward its edge	n/a	overscroll padding and scroll-driven animation timelines
+rac/Sheet.test.js::Sheet > swipe animations > limits swipe animations to the given snap point range	n/a	overscroll padding and scroll-driven animation timelines
+rac/Sheet.test.js::Sheet > swipe animations > does not add animations by default	n/a	overscroll padding and scroll-driven animation timelines
+rac/Sheet.test.js::Sheet > view timelines > names the view timeline on SheetContent	n/a	overscroll padding and scroll-driven animation timelines

@@ -1,0 +1,4134 @@
+//! craft_reactive's model on families, bit planes and typed columns: a
+//! prototype to measure against craft_reactive (`examples/compare.rs`).
+//!
+//! - **Families by type.** Every `cx.input::<T>` is a slot of one family
+//!   per `T`; every `cx.derive(f)` (and `cx.effect`) of one closure type a
+//!   slot of one family, whose column holds each instance's closure (its
+//!   captures) and value: no node, no rule part, no box. A `cx.family` and a
+//!   `cx.keyed` collection are a family each.
+//! - **Marks are planes.** Dirty, check, computing, present (a derived value
+//!   is computed), pending (an effect to look at), deliver (an effect whose
+//!   value changed) and general (a sink must fold again): a bit per slot.
+//! - **Edges.** A slot's readers are one word: a reader in place, or an
+//!   index of a list of (reader family, set of its slots), a set becoming a
+//!   plane past three; a write reaches a family's readers a word of 64 at a
+//!   time. A slot's sources: one in place, or a list. No stamps: reads are
+//!   deduplicated in the run.
+//! - **Values.** Derived values in chunks that double and never move (a
+//!   value is written while others are borrowed); inputs in a `Vec`
+//!   (written only through `&mut Cx`, when nothing is borrowed); `state`
+//!   cells packed by rank in blocks of 64, a default costing its bit.
+//! - **Chains.** `iter().map(f).sum()` is one sink: the map is virtual (never
+//!   stored), the sink applies each changed entry's difference, and folds
+//!   again only when a cell the map read changed.
+//!
+//! Semantics as craft_reactive's: lazy, pulled through Clean/Check/Dirty,
+//! equality cutoff, dynamic dependencies; effects delivered when the
+//! outermost transaction ends (or at `flush`).
+
+#![no_std]
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+mod sorted;
+use sorted::Sorted;
+mod scope;
+pub use scope::{Scope, Child, Parent, Dispose, Effect, Handler};
+mod chain;
+mod chunk_place;
+#[cfg(kani)]
+mod kani_checks;
+mod fold_tree;
+mod hold_groups;
+mod map_fold;
+pub use map_fold::MapChain;
+mod sort_by;
+pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick, Same};
+mod project;
+pub use project::{Collection, Draft, Entry};
+mod inspect;
+pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
+mod bindings;
+pub use bindings::{Bindings, Binding, Fenced, SharedCompute};
+mod rows;
+pub use rows::{RowTable, Site};
+mod app;
+pub use app::{App, Lens, LensPlace, LensPlaceMut, lens};
+mod log;
+mod model;
+pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
+/// `#[derive(Model)]`: a struct whose fields are cells of their own.
+pub use craft_macros::Model;
+#[doc(hidden)]
+pub use alloc::vec::Vec as __Vec;
+mod tasks;
+mod trace;
+#[cfg(feature = "std")]
+pub use trace::panicking;
+pub use tasks::NotReady;
+#[cfg(feature = "std")]
+pub use tasks::{track, untrack};
+mod actions;
+pub use actions::{Task, Action, Joined, Resource, Optimistic};
+#[cfg(feature = "std")]
+mod level_cuts;
+#[cfg(feature = "std")]
+mod par;
+#[cfg(feature = "std")]
+mod shared;
+mod measured;
+pub mod runs;
+pub use measured::Measured;
+mod ranked;
+pub use ranked::Ranked;
+mod members;
+pub use members::{Members, MemberSet, KeySet};
+mod pset;
+pub use pset::PersistentSet;
+mod splice;
+pub use splice::{Splice, SpliceLog, Order, apply_splices};
+#[cfg(feature = "std")]
+pub use shared::{SharedCx, Writer};
+#[cfg(feature = "std")]
+pub use par::{Pool, Part, Spawner};
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use par::__parallel_runs;
+
+#[cfg(feature = "dioxus")]
+pub mod dioxus;
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use core::any::TypeId;
+use core::cell::UnsafeCell;
+use core::marker::PhantomData;
+use core::mem::MaybeUninit;
+use core::ops::{Add, Index, IndexMut, Sub};
+
+// ---------------------------------------------------------------- ids
+
+/// A run's reads are deduplicated as they come up to this many; past it,
+/// sorted at the end (and a source list that long is kept sorted).
+const SMALL: usize = 8;
+
+/// A slot of a family: the family in the high half, the slot in the low.
+type Id = u64;
+const NONE: u64 = u64::MAX;
+/// In a reader or source word: an index of an overflow list.
+const OVER: u64 = 1 << 63;
+/// `running` while rules run on several threads (`Cx::settle`): a read is
+/// kept in the reading thread's own list, and one that would refresh or
+/// change the graph stops the rule (it runs again alone).
+const PAR: u64 = u64::MAX - 1;
+/// Creation numbers of bindings: after every effect's.
+pub(crate) const LATE: u64 = 1 << 63;
+/// No rule runs, in a context with async cells: a read outside rules there
+/// looks whether a hold covers what it reads (in the branch `PAR` takes:
+/// no test of its own for other contexts).
+const OUTA: u64 = u64::MAX - 2;
+
+/// Whether `running` is no rule's (outside every rule).
+#[inline(always)]
+fn outside(running: u64) -> bool { running == NONE || running == OUTA }
+
+#[inline(always)]
+fn id(fam: u32, slot: u32) -> Id { (fam as u64) << 32 | slot as u64 }
+#[inline(always)]
+fn fam_of(i: Id) -> u32 { (i >> 32) as u32 }
+#[inline(always)]
+fn slot_of(i: Id) -> u32 { i as u32 }
+
+// ---------------------------------------------------------------- planes
+
+/// A bit per slot.
+#[derive(Default, Clone)]
+struct Plane { words: Vec<u64> }
+
+impl Plane {
+    #[inline(always)]
+    fn contains(&self, i: u32) -> bool {
+        match self.words.get((i >> 6) as usize) { Some(w) => w >> (i & 63) & 1 != 0, None => false }
+    }
+    /// Sets bit `i`; whether it was clear.
+    #[inline(always)]
+    fn insert(&mut self, i: u32) -> bool {
+        let w = (i >> 6) as usize;
+        if w >= self.words.len() { self.words.resize(w + 1, 0); }
+        let b = 1u64 << (i & 63);
+        let was = self.words[w] & b != 0;
+        self.words[w] |= b;
+        !was
+    }
+    /// Clears bit `i`; whether it was set.
+    #[inline(always)]
+    fn remove(&mut self, i: u32) -> bool {
+        let w = (i >> 6) as usize;
+        match self.words.get_mut(w) {
+            Some(word) => { let b = 1u64 << (i & 63); let was = *word & b != 0; *word &= !b; was }
+            None => false,
+        }
+    }
+}
+
+/// A family's marks: its planes interleaved by block of 64 slots, so a
+/// slot's marks share one cache line (a bit per plane per slot).
+#[derive(Default)]
+struct Marks {
+    blocks: Vec<Block>,
+    // An effect block joins this list when its first pending bit is set.
+    pending_blocks: Vec<u32>,
+}
+
+/// One block of marks: 64 slots' planes, a cache line, aligned to one.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Default)]
+struct Block([u64; 8]);
+
+impl core::ops::Deref for Block {
+    type Target = [u64; 8];
+    #[inline(always)]
+    fn deref(&self) -> &[u64; 8] { &self.0 }
+}
+
+impl core::ops::DerefMut for Block {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [u64; 8] { &mut self.0 }
+}
+
+const DIRTY: usize = 0;
+const CHECK: usize = 1;
+const COMPUTING: usize = 2;
+/// A derived slot holds a value; an entry of a collection is there.
+const PRESENT: usize = 3;
+/// An effect to look at in the flush.
+const PENDING: usize = 4;
+/// An effect whose value changed, to deliver.
+const DELIVER: usize = 5;
+/// A sink to fold again whole (a cell its map reads changed).
+const GENERAL: usize = 6;
+/// A collection's slot made by a missing key's read: free to reuse while
+/// not present (an insert leaves the mark, a removal takes it off: a slot
+/// that held an entry is never reused, sinks may still owe it a
+/// difference). A plane sinks and effects use, never a collection.
+const GHOST: usize = GENERAL;
+/// How many times a sink folds again in one run (`Cx::refold`) before it
+/// is left to fold whole at its next run.
+const REFOLD_LIMIT: usize = 8;
+/// A slot whose cell was disposed (its scope ended): free, to be reused. A
+/// dead slot is also marked dirty and check at once (never so otherwise):
+/// a read's test for fresh is dirty or check, unchanged, and what marks
+/// readers skips a dirty slot already.
+const DEAD: usize = 7;
+
+impl Marks {
+    /// Makes room for slot `s` (every slot of the family is made so).
+    fn ensure(&mut self, s: u32) {
+        let b = (s >> 6) as usize;
+        if b >= self.blocks.len() { self.blocks.resize(b + 1, Block::default()); }
+    }
+    #[inline(always)]
+    fn get(&self, p: usize, s: u32) -> bool {
+        // SAFETY: `s` is a slot of the family, made with `ensure`.
+        unsafe { self.blocks.get_unchecked((s >> 6) as usize)[p] >> (s & 63) & 1 != 0 }
+    }
+    /// Sets the mark; whether it was clear.
+    #[inline(always)]
+    fn set(&mut self, p: usize, s: u32) -> bool {
+        let w = unsafe { &mut self.blocks.get_unchecked_mut((s >> 6) as usize)[p] };
+        let b = 1u64 << (s & 63);
+        let was = *w & b != 0;
+        *w |= b;
+        !was
+    }
+    /// Clears the mark; whether it was set.
+    #[inline(always)]
+    fn clear(&mut self, p: usize, s: u32) -> bool {
+        let w = unsafe { &mut self.blocks.get_unchecked_mut((s >> 6) as usize)[p] };
+        let b = 1u64 << (s & 63);
+        let was = *w & b != 0;
+        *w &= !b;
+        was
+    }
+    /// Slot `s`'s block of marks and its bit there: for several marks of one
+    /// slot at once.
+    #[inline(always)]
+    fn block(&mut self, s: u32) -> (&mut [u64; 8], u64) {
+        // SAFETY: `s` is a slot of the family, made with `ensure`.
+        (unsafe { &mut self.blocks.get_unchecked_mut((s >> 6) as usize).0 }, 1u64 << (s & 63))
+    }
+
+    /// Slot `s` dirty (not check: dirty and check at once is dead).
+    #[inline(always)]
+    fn dirty(&mut self, s: u32) {
+        let (b, bit) = self.block(s);
+        b[DIRTY] |= bit;
+        b[CHECK] &= !bit;
+    }
+
+    #[inline(always)]
+    fn pend(&mut self, slot: u32) {
+        self.pend_word(slot >> 6, 1 << (slot & 63));
+    }
+
+    #[inline(always)]
+    fn pend_word(&mut self, word: u32, bits: u64) {
+        debug_assert_ne!(bits, 0);
+        let pending = &mut self.blocks[word as usize][PENDING];
+        if *pending == 0 { self.pending_blocks.push(word); }
+        *pending |= bits;
+    }
+
+    fn drain_pending(&mut self, mut visit: impl FnMut(u32)) {
+        self.pending_blocks.sort_unstable();
+        for word in self.pending_blocks.drain(..) {
+            let block = &mut self.blocks[word as usize];
+            let mut bits = core::mem::take(&mut block[PENDING]) & !block[DEAD];
+            while bits != 0 {
+                visit(word << 6 | bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+    }
+
+    /// Slot `s`, dead, made a fresh cell's: not dead, dirty or check.
+    #[inline(always)]
+    fn revive(&mut self, s: u32) {
+        let (b, bit) = self.block(s);
+        b[DEAD] &= !bit;
+        b[DIRTY] &= !bit;
+        b[CHECK] &= !bit;
+    }
+
+    /// Plane `p` alone.
+    fn plane(&self, p: usize) -> Plane { Plane { words: self.blocks.iter().map(|b| b[p]).collect() } }
+}
+
+/// A set of a family's reader slots. Small sets stay compact. Larger sets
+/// store only occupied words, so a high slot or churn cannot extend a scan.
+enum Set { Small(u32, [u32; 3]), List(Vec<u32>), Words(BTreeMap<u32, u64>) }
+
+impl Set {
+    fn one(s: u32) -> Set { Set::Small(1, [s, 0, 0]) }
+    fn insert(&mut self, s: u32) {
+        match self {
+            Set::Small(n, a) => {
+                if a[..*n as usize].contains(&s) { return; }
+                if (*n as usize) < 3 { a[*n as usize] = s; *n += 1; return; }
+                let mut v = alloc::vec![a[0], a[1], a[2], s];
+                v.sort_unstable();
+                *self = Set::List(v);
+            }
+            Set::List(v) => {
+                let Err(at) = v.binary_search(&s) else { return };
+                v.insert(at, s);
+                if v.len() == 32 {
+                    let mut words = BTreeMap::new();
+                    for &slot in v.iter() { Self::insert_bit(&mut words, slot); }
+                    *self = Set::Words(words);
+                }
+            }
+            Set::Words(words) => Self::insert_bit(words, s),
+        }
+    }
+    fn remove(&mut self, s: u32) {
+        match self {
+            Set::Small(n, a) => if let Some(k) = a[..*n as usize].iter().position(|&x| x == s) { a[k] = a[*n as usize - 1]; *n -= 1; },
+            Set::List(v) => if let Ok(at) = v.binary_search(&s) { v.remove(at); },
+            Set::Words(words) => if let alloc::collections::btree_map::Entry::Occupied(mut entry) = words.entry(s >> 6) {
+                *entry.get_mut() &= !(1 << (s & 63));
+                if *entry.get() == 0 { entry.remove(); }
+            },
+        }
+    }
+    fn is_empty(&self) -> bool {
+        match self { Set::Small(n, _) => *n == 0, Set::List(v) => v.is_empty(), Set::Words(words) => words.is_empty() }
+    }
+
+    fn single(&self) -> Option<u32> {
+        match self {
+            Self::Small(1, slots) => Some(slots[0]),
+            Self::List(slots) if slots.len() == 1 => Some(slots[0]),
+            Self::Words(words) if words.len() == 1 => {
+                let (&word, &bits) = words.first_key_value()?;
+                bits.is_power_of_two().then(|| word << 6 | bits.trailing_zeros())
+            }
+            _ => None,
+        }
+    }
+    /// The `j`th slot of a list (none past its end, or of another kind).
+    #[inline(always)]
+    fn list_at(&self, j: usize) -> Option<u32> { match self { Set::List(v) => v.get(j).copied(), _ => None } }
+
+    fn insert_bit(words: &mut BTreeMap<u32, u64>, slot: u32) {
+        *words.entry(slot >> 6).or_default() |= 1 << (slot & 63);
+    }
+
+    /// Copies a bounded run of words so raising their readers can borrow
+    /// the graph mutably without looking up every word again.
+    fn word_batch<'a>(&self, next: u32, buffer: &'a mut [(u32, u64)]) -> &'a [(u32, u64)] {
+        let Self::Words(words) = self else { return &[]; };
+        let mut len = 0;
+        for (output, (&word, &bits)) in buffer.iter_mut().zip(words.range(next..)) {
+            *output = (word, bits);
+            len += 1;
+        }
+        &buffer[..len]
+    }
+
+    fn for_each(&self, mut visit: impl FnMut(u32)) {
+        match self {
+            Self::Small(n, slots) => slots[..*n as usize].iter().copied().for_each(visit),
+            Self::List(slots) => slots.iter().copied().for_each(visit),
+            Self::Words(words) => for (&word, &bits) in words {
+                let mut bits = bits;
+                while bits != 0 {
+                    visit(word << 6 | bits.trailing_zeros());
+                    bits &= bits - 1;
+                }
+            },
+        }
+    }
+}
+
+/// Reader slots grouped by family. A few families fit in a sorted vector;
+/// at larger fan-out, updating an edge uses a tree lookup and no shifts.
+enum ReaderGroups {
+    Small(Vec<(u32, Set)>),
+    Many(BTreeMap<u32, Set>),
+}
+
+impl ReaderGroups {
+    fn new() -> Self { Self::Small(Vec::new()) }
+
+    fn insert(&mut self, reader: Id) {
+        let (family, slot) = (fam_of(reader), slot_of(reader));
+        match self {
+            Self::Small(groups) => match groups.iter_mut().find(|group| group.0 == family) {
+                Some((_, set)) => set.insert(slot),
+                None => {
+                    groups.push((family, Set::one(slot)));
+                    if groups.len() > 8 { *self = Self::Many(groups.drain(..).collect()); }
+                }
+            },
+            Self::Many(groups) => match groups.entry(family) {
+                alloc::collections::btree_map::Entry::Occupied(mut entry) => entry.get_mut().insert(slot),
+                alloc::collections::btree_map::Entry::Vacant(entry) => { entry.insert(Set::one(slot)); }
+            },
+        }
+    }
+
+    fn remove(&mut self, reader: Id) {
+        let (family, slot) = (fam_of(reader), slot_of(reader));
+        match self {
+            Self::Small(groups) => if let Some(index) = groups.iter().position(|group| group.0 == family) {
+                let readers = &mut groups[index].1;
+                readers.remove(slot);
+                if readers.is_empty() { groups.swap_remove(index); }
+            },
+            Self::Many(groups) => if let alloc::collections::btree_map::Entry::Occupied(mut entry) = groups.entry(family) {
+                entry.get_mut().remove(slot);
+                if entry.get().is_empty() { entry.remove(); }
+            },
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self { Self::Small(groups) => groups.is_empty(), Self::Many(groups) => groups.is_empty() }
+    }
+
+    fn single(&self) -> Option<Id> {
+        let (family, readers) = match self {
+            Self::Small(groups) if groups.len() == 1 => (groups[0].0, &groups[0].1),
+            Self::Many(groups) if groups.len() == 1 => { let (&family, readers) = groups.first_key_value()?; (family, readers) },
+            _ => return None,
+        };
+        readers.single().map(|slot| id(family, slot))
+    }
+
+    fn clear(&mut self) {
+        match self { Self::Small(groups) => groups.clear(), Self::Many(groups) => groups.clear() }
+    }
+
+    /// The next group and cursor across graph writes. Small groups use
+    /// their vector position, large groups use the family ID.
+    #[inline]
+    fn next(&self, cursor: u32) -> Option<(u32, &Set, u32)> {
+        match self {
+            Self::Small(groups) => groups.get(cursor as usize).map(|(f, set)| (*f, set, cursor + 1)),
+            Self::Many(groups) => groups.range(cursor..).next().map(|(&f, set)| (f, set, f + 1)),
+        }
+    }
+
+    #[inline]
+    fn get(&self, cursor: u32, family: u32) -> &Set {
+        match self {
+            Self::Small(groups) => &groups[cursor as usize].1,
+            Self::Many(groups) => &groups[&family],
+        }
+    }
+
+    fn for_each(&self, mut visit: impl FnMut(Id)) {
+        match self {
+            Self::Small(groups) => for (family, set) in groups { set.for_each(|slot| visit(id(*family, slot))); },
+            Self::Many(groups) => for (&family, set) in groups { set.for_each(|slot| visit(id(family, slot))); },
+        }
+    }
+}
+
+// ---------------------------------------------------------------- columns
+
+/// A `Vec` indexed without bounds checks where the index is a known slot
+/// (checked in debug builds).
+struct Col<T>(Vec<T>);
+
+impl<T> Col<T> {
+    const fn new() -> Self { Col(Vec::new()) }
+    fn push(&mut self, v: T) { self.0.push(v) }
+    fn len(&self) -> usize { self.0.len() }
+}
+
+impl<T> core::ops::Index<usize> for Col<T> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &T { debug_assert!(i < self.0.len()); unsafe { self.0.get_unchecked(i) } }
+}
+
+impl<T> core::ops::IndexMut<usize> for Col<T> {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut T { debug_assert!(i < self.0.len()); unsafe { self.0.get_unchecked_mut(i) } }
+}
+
+/// A cache line: chunks start on one, and parallel work is split in whole
+/// lines, so no two threads write one line (false sharing).
+const LINE: usize = 64;
+
+// Where a slot's value is (`src/chunk_place.rs`, verified as shipped).
+use chunk_place::{locate, chunk_len};
+
+/// Values that never move: chunks of 16, 32, 64, … slots, each starting on
+/// a cache line and kept as a raw pointer to its allocation, so a slot's
+/// pointer may be written through while others are borrowed (no reference
+/// to a whole chunk is ever made).
+struct Chunks<E> { chunks: UnsafeCell<Vec<*mut MaybeUninit<E>>>, len: core::cell::Cell<u32> }
+
+impl<E> Chunks<E> {
+    fn new() -> Self { Chunks { chunks: UnsafeCell::new(Vec::new()), len: core::cell::Cell::new(0) } }
+    #[inline(always)]
+    fn locate(s: u32) -> (usize, usize) { locate(s) }
+    /// Chunk `c`'s layout: its slots, starting on a cache line.
+    fn layout(c: usize) -> core::alloc::Layout {
+        core::alloc::Layout::array::<MaybeUninit<E>>(chunk_len(c)).unwrap().align_to(LINE).unwrap()
+    }
+    /// A new slot holding `e`.
+    fn push(&self, e: E) -> u32 {
+        let s = self.len.get();
+        let (c, o) = Self::locate(s);
+        // SAFETY: the list of chunk pointers is touched here and read by
+        // `at`, never borrowed across either.
+        let chunks = unsafe { &mut *self.chunks.get() };
+        if c == chunks.len() {
+            let layout = Self::layout(c);
+            let chunk = if layout.size() == 0 {
+                core::ptr::NonNull::<MaybeUninit<E>>::dangling().as_ptr()
+            } else {
+                new_chunk(layout) as *mut MaybeUninit<E>
+            };
+            chunks.push(chunk);
+        }
+        unsafe { (*chunks.as_ptr().add(c)).add(o).write(MaybeUninit::new(e)) };
+        self.len.set(s + 1);
+        s
+    }
+    /// Slot `s` (pushed, its element dropped) holding `e` again.
+    fn put(&self, s: u32, e: E) {
+        // SAFETY: slot `s` was pushed; its element is gone.
+        unsafe { self.at(s).write(e) }
+    }
+    /// No slots (their elements dropped by the owner); the chunks stay.
+    fn empty(&self) { self.len.set(0) }
+    #[inline(always)]
+    fn at(&self, s: u32) -> *mut E { self.at_in(Self::locate(s)) }
+    /// The slot at `locate`'s place: for columns of one family's slots,
+    /// located once.
+    #[inline(always)]
+    fn at_in(&self, (c, o): (usize, usize)) -> *mut E {
+        // SAFETY: the slot was pushed.
+        unsafe { (*(*self.chunks.get()).as_ptr().add(c)).add(o) as *mut E }
+    }
+}
+
+/// A chunk's memory (`Chunks::push`), of non-zero size: one copy for
+/// every element type.
+#[cold]
+fn new_chunk(layout: core::alloc::Layout) -> *mut u8 {
+    // SAFETY: a layout of non-zero size.
+    let p = unsafe { alloc::alloc::alloc(layout) };
+    if p.is_null() { alloc::alloc::handle_alloc_error(layout) }
+    p
+}
+
+/// The chunks' memory goes; their elements are their owner's to drop (a
+/// column's `release`: a freed slot's element is gone already).
+impl<E> Drop for Chunks<E> {
+    fn drop(&mut self) {
+        for (c, &p) in self.chunks.get_mut().iter().enumerate() {
+            let layout = Self::layout(c);
+            // SAFETY: allocated in `push` with this layout.
+            if layout.size() != 0 { unsafe { alloc::alloc::dealloc(p as *mut u8, layout) } }
+        }
+    }
+}
+
+/// `state` cells: packed by rank in blocks of 64, a cell at its default
+/// costing its bit.
+struct Packed<T> { default: T, blocks: Vec<(u64, Vec<T>)>, len: u32 }
+
+impl<T> Packed<T> {
+    #[inline(always)]
+    fn get(&self, s: u32) -> &T {
+        let (bits, vals) = &self.blocks[(s >> 6) as usize];
+        let b = 1u64 << (s & 63);
+        if bits & b == 0 { &self.default } else { &vals[(bits & (b - 1)).count_ones() as usize] }
+    }
+    /// Slot `s` back at the default (its value, if stored, dropped).
+    fn reset(&mut self, s: u32) {
+        let (bits, vals) = &mut self.blocks[(s >> 6) as usize];
+        let b = 1u64 << (s & 63);
+        if *bits & b != 0 { vals.remove((*bits & (b - 1)).count_ones() as usize); *bits &= !b; }
+    }
+}
+
+impl<T: PartialEq> Packed<T> {
+    /// Whether the value changed.
+    fn set(&mut self, s: u32, v: T) -> bool {
+        let (bits, vals) = &mut self.blocks[(s >> 6) as usize];
+        let b = 1u64 << (s & 63);
+        let at = (*bits & (b - 1)).count_ones() as usize;
+        if *bits & b != 0 {
+            if vals[at] == v { return false; }
+            if v == self.default { vals.remove(at); *bits &= !b; } else { vals[at] = v; }
+            true
+        } else {
+            if v == self.default { return false; }
+            vals.insert(at, v);
+            *bits |= b;
+            true
+        }
+    }
+    fn push(&mut self) -> u32 {
+        let s = self.len;
+        if s & 63 == 0 { self.blocks.push((0, Vec::new())); }
+        self.len += 1;
+        s
+    }
+}
+
+// ---------------------------------------------------------------- families
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project, Aspect, Fan }
+
+/// What a family's typed column does, seen by the graph.
+trait Ops<M: Mode, B: Brand> {
+    /// Runs slot `s`'s rule and keeps its result: whether it changed.
+    /// `at`: the slot's place in its columns' chunks (`locate(s)`; a block
+    /// run finds it from the block's). `had`: it holds a value; `full`: a
+    /// sink folds everything again.
+    fn run(&self, _cx: &Cx<M, B>, _s: u32, _at: (usize, usize), _had: bool, _full: bool) -> bool { unreachable!() }
+    /// Whether slot `s`'s rule, run now, gives other than the value kept
+    /// (`__audit`): nothing stored. A rule's second call site, so only in
+    /// `audit` builds (it keeps the rule from being inlined into `run`).
+    #[cfg(feature = "audit")]
+    fn audit(&self, _cx: &Cx<M, B>, _s: u32, _at: (usize, usize)) -> bool { false }
+    /// Delivers effect slot `s`'s value.
+    fn apply(&self, _cx: &mut Cx<M, B>, _s: u32) {}
+    /// A `which` family (`f`): marks the members whose answer the choice
+    /// moved.
+    fn settle(&self, _cx: &Cx<M, B>, _f: u32) {}
+    /// A sink: entry `slot` of its source is about to change (`old`: a
+    /// pointer to its value before, if it had one).
+    fn note(&self, _slot: u32, _old: Option<*const ()>) {}
+    /// A sink: cell `x`, which it read, changed. Whether it noted the
+    /// entries that read it (then it runs those alone; else it folds
+    /// everything again).
+    fn cell_changed(&self, _x: Id) -> bool { false }
+    /// The oracle: a collection's key index against its keys (one-to-one:
+    /// each key's slot holds that key, every slot's key is indexed).
+    #[cfg(feature = "oracle")]
+    fn oracle_index(&self) -> Result<(), alloc::string::String> { Ok(()) }
+    /// The cells' value type (its id with lifetimes erased): what a read in
+    /// a future checks a handle against (asked only there, so kept here, not
+    /// in the family's record, which every access indexes).
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { TypeId::of::<()>() }
+    /// An async family: polls slot `s`'s future of run `run` (`None`: no
+    /// such future); whether its answer changed.
+    fn poll(&self, _cx: &Cx<M, B>, _s: u32, _run: u32) -> Option<bool> { None }
+    /// An async slot's landed answer not committed yet (null: none).
+    fn stashed(&self, _s: u32) -> *const () { core::ptr::null() }
+    /// Commits slot `s`'s landed answer: whether its value changed.
+    fn commit(&self, _cx: &Cx<M, B>, _s: u32) -> bool { false }
+    /// Drops what the slots hold, when the context ends: values of the
+    /// present ones, rules and keys of those not `dead` (a freed slot's are
+    /// gone already).
+    fn release(&mut self, _present: &Plane, _dead: &Plane) {}
+    /// Frees slot `s` (its cell disposed): drops its rule, and its value if
+    /// `present`. Its slot is then reused.
+    fn free(&self, _s: u32, _present: bool) {}
+    /// Empties the family (disposed whole, its handle may outlive it):
+    /// drops every value and key; it works on, empty.
+    fn clear(&mut self, present: &Plane) { self.release(present, &Plane::default()) }
+    /// Where its values are, for the reads by type (`Fam::vals`).
+    fn vals(&self) -> *const ();
+    /// The column's type: which code made it (`__census`, `__audit`).
+    fn site(&self) -> &'static str { site_name::<Self>() }
+}
+
+/// `settle`: runs the slots left of a claimed block of column `ops`
+/// (`par::run_block`). From block 1 on, a block's 64 slots are in one chunk
+/// of each column: their places are the block's first, plus the slot
+/// within the block. One copy for every column: a slot's run is a call
+/// through the column's vtable, as its rule is through the rules'.
+#[cfg(feature = "std")]
+fn run_block<M: Mode, B: Brand>(ops: &dyn Ops<M, B>, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run) {
+    let _through = trace::Through::new(ops, "rule");
+    if w.block == 0 { return par::run_block(cx, w, r, |s, had| ops.run(cx, s, locate(s), had, false)); }
+    let (c, o) = locate(w.block << 6);
+    par::run_block(cx, w, r, |s, had| ops.run(cx, s, (c, o + (s & 63) as usize), had, false))
+}
+
+/// Type `T`'s name, for `Ops::site`. `compact` builds keep no type names:
+/// every site reads `?`.
+pub(crate) fn site_name<T: ?Sized>() -> &'static str {
+    #[cfg(feature = "compact")]
+    { "?" }
+    #[cfg(not(feature = "compact"))]
+    { core::any::type_name::<T>() }
+}
+
+/// Keeps `v` in `slot` (holding a value when `had`): whether it changed.
+#[inline(always)]
+fn keep<T: PartialEq>(slot: &mut MaybeUninit<T>, v: T, had: bool) -> bool {
+    if had {
+        // SAFETY: a slot that had a value holds it.
+        let old = unsafe { slot.assume_init_mut() };
+        if *old == v { return false; }
+        *old = v;
+    } else { slot.write(v); }
+    true
+}
+
+struct Fam<M: Mode, B: Brand> {
+    kind: Kind,
+    marks: Marks,
+    /// Each slot's readers: one in place, `OVER | i` for list `i`, `NONE`.
+    readers: Col<u64>,
+    readers_over: Vec<ReaderGroups>,
+    /// Each slot's sources, likewise.
+    sources: Col<u64>,
+    sources_over: Vec<Vec<Id>>,
+    /// Overflow source lists no slot uses, to reuse.
+    sources_free: Vec<u32>,
+    /// Overflow reader lists no slot uses, to reuse.
+    readers_free: Vec<u32>,
+    /// Slots freed (their cells disposed), to reuse.
+    free: Vec<u32>,
+    /// An effect family whose slots were reused: their creation order is
+    /// no longer theirs.
+    reused: bool,
+    /// A family whose members nothing reads are freed, to reuse (`which`'s:
+    /// one per key asked, as Solid's `createSelector`).
+    transient: bool,
+    /// What a change to the family as a whole reaches: sinks folding it
+    /// (`iter().map(f).sum()`, told each entry's value before it changes)
+    /// and its proxy. One list, so a write tests once.
+    notify: Vec<Id>,
+    /// The family as a whole, a cell (a slot of the graph's `Whole`
+    /// family; `NONE` until first read whole): what `depend_on`, iterating
+    /// and a missing key read. A collection's proxy is raised by its
+    /// writes; a family's reads every member (an edge each), so a member's
+    /// change reaches it as any reader's.
+    proxy: u32,
+    /// A collection's members, a cell (a slot of the `Whole` family, as
+    /// `proxy`; `NO_PROXY` until first read): what reading its keys or its
+    /// length reads. Raised when an entry arrives or goes, not when one
+    /// changes.
+    members: u32,
+    /// Queued with the graph's effect families.
+    queued: bool,
+    /// Fenced by its host (`Cx::fence`): what its new members deliver
+    /// first changes what a host's round hook reads, which waits for them.
+    fenced: bool,
+    /// A fenced family's member made since it last delivered: its first
+    /// value is still to come.
+    fresh: bool,
+    /// A row table's (`Kind::Fan`): the site families its rows' slots
+    /// stand for (`rows.rs`). A raise of row `r` raises slot `r` of each.
+    fan_to: Vec<u32>,
+    /// A site family's slots are placed by its row table (`rows.rs`): a
+    /// freed one is not reused by another binding.
+    placed: bool,
+    /// A projection's collection: the next family's slot 0 writes it, and
+    /// its proxy reads that producer (checked through it, the producer's
+    /// writes raise it before a reader walks past).
+    produced: bool,
+
+    /// An effect family's slots' creation numbers: the flush delivers in
+    /// creation order across families.
+    made: Col<u64>,
+    /// Its typed column, owned (`Box::into_raw`; freed with the graph): a
+    /// raw pointer, so pointers into it stay valid as the tables move.
+    ops: *mut dyn Ops<M, B>,
+    /// The typed column's values (by kind).
+    vals: *const (),
+}
+
+impl<M: Mode, B: Brand> Fam<M, B> {
+    fn new(kind: Kind, ops: Box<dyn Ops<M, B>>) -> Fam<M, B> {
+        let ops = Box::into_raw(ops);
+        // SAFETY: just made.
+        let vals = unsafe { (*ops).vals() };
+        Fam {
+            kind, marks: Marks::default(),
+            readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
+            readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
+            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, made: Col::new(), ops, vals,
+        }
+    }
+    fn slot(&mut self) {
+        self.marks.ensure(self.readers.len() as u32);
+        self.readers.push(NONE);
+        if !matches!(self.kind, Kind::Input | Kind::State | Kind::Keyed) { self.sources.push(NONE); }
+    }
+}
+
+// ---------------------------------------------------------------- the graph
+
+
+struct Graph<M: Mode, B: Brand> {
+    fams: Col<Fam<M, B>>,
+    by_type: BTreeMap<(u8, TypeId), u32>,
+    /// The running rule (`NONE` outside one) and where its reads begin on
+    /// `reads`; an outer run's are kept on the Rust stack (`run`).
+    running: Id,
+    running_from: usize,
+    /// The running rules' reads, each rule's after its frame's `start`.
+    reads: Vec<Id>,
+    /// Cells that changed under a running sink (it, reading a projection,
+    /// brought that up to date) and that it has not read since: the sink
+    /// and the cell. Its value missed them (`Cx::run` folds it again).
+    missed: Vec<(Id, Id)>,
+    /// A rule's sources before its run, while they are compared.
+    scratch: Vec<Id>,
+    /// The rule (its id: unique among the runs under way, a rule running
+    /// twice being a cycle) whose reads an untrack block is cutting (`NONE`:
+    /// none; not where its reads start, which a nested run may share), and
+    /// the reads of track blocks inside it, put back after its cut
+    /// (`Cx::untrack`, `Cx::track`).
+    untracking: Id,
+    kept: Vec<Id>,
+    /// The slots being checked, each with the next of its sources to look
+    /// at: the pull is a loop, not a recursion.
+    checks: Vec<(Id, u32)>,
+    work: Vec<Id>,
+    pending: Vec<u32>,
+    depth: u32,
+    /// This context's number (`ROOTS`).
+    root: u64,
+    /// The next effect's creation number.
+    made: u64,
+    /// A flush round's pending effects, by creation number.
+    round: Vec<(u64, Id)>,
+    /// Edits sent from other threads (`Cx::writer`), applied at the next
+    /// flush.
+    #[cfg(feature = "std")]
+    inbox: Option<alloc::sync::Arc<shared::Inbox<M, B>>>,
+    /// Scopes (`scope.rs`).
+    sc: scope::Scopes<M, B>,
+    /// The `Whole` family: proxies of the families read whole.
+    whole: u32,
+    /// Async cells (`tasks.rs`); whether there are any (a run then catches
+    /// a stop).
+    tasks: tasks::Tasks,
+    /// Rounds a flush may take ([`Cx::set_round_limit`]).
+    round_limit: u32,
+    /// Past the limit, what is pending waits for the next flush instead
+    /// of panicking ([`Cx::defer_past_round_limit`]).
+    round_defer: bool,
+    /// A flush stopped at the limit since `take_deferred` last looked.
+    deferred: bool,
+    /// Runs before each flush round ([`Cx::on_round`]).
+    round_hook: Option<fn(&mut Cx<M, B>)>,
+    /// The round of the flush running, from 0 ([`Cx::round_number`]).
+    round_now: u32,
+    /// Collections' change logs (`changed_since`), by collection family.
+    logs: BTreeMap<u32, u32>,
+    /// `which` families: each one's choice is looked at before a read from
+    /// outside rules and before each flush round (`settle_whiches`).
+    whiches: Vec<u32>,
+
+
+    /// Tasks, actions, optimistic undos (`actions.rs`).
+    acts: actions::Acts<M, B>,
+    #[cfg(feature = "std")]
+    has_async: bool,
+}
+
+// ---------------------------------------------------------------- modes
+
+/// How a context may be shared between threads: [`Local`] or [`Shared`].
+pub trait Mode: 'static {}
+
+/// A context that stays on its thread: cells, rules and effects may hold
+/// anything (`Rc`, `RefCell`, a UI's handles). The default.
+pub enum Local {}
+
+/// A context that may move to another thread (`Cx<Shared>: Send`): every
+/// value, rule and effect it holds is `Send`, which its creating methods
+/// require. Rules and effects receive a `Cx<Shared>`, so what they make
+/// inside is held to the same.
+///
+/// ```compile_fail
+/// craft_planes::root_shared(|cx| {
+///     let shared = std::rc::Rc::new(1u64);
+///     cx.derive(move |_| *shared); // an `Rc` is not `Send`
+/// });
+/// ```
+///
+/// ```compile_fail
+/// craft_planes::root_shared(|cx| {
+///     let x = cx.input(1u64);
+///     cx.effect(move |cx| cx[x], |cx, _| {
+///         let local = std::rc::Rc::new(2u64);
+///         cx.derive(move |_| *local); // nor inside an effect
+///     });
+/// });
+/// ```
+pub enum Shared {}
+
+impl Mode for Local {}
+impl Mode for Shared {}
+
+/// The rules and effects a context in mode `M` may hold: anything in
+/// [`Local`], what is `Send` in [`Shared`] (a rule is called by one thread
+/// at a time: it moves, it is not shared).
+pub trait Holds<M: Mode> {}
+impl<T: ?Sized> Holds<Local> for T {}
+impl<T: ?Sized + Send> Holds<Shared> for T {}
+
+/// The values a context in mode `M` may hold: anything in [`Local`], what
+/// is `Send + Sync` in [`Shared`] (rules on several threads may read one
+/// value at once: `parallel`).
+pub trait Shares<M: Mode> {}
+impl<T: ?Sized> Shares<Local> for T {}
+impl<T: ?Sized + Send + Sync> Shares<Shared> for T {}
+
+// SAFETY: everything a shared context holds is `Send` (its creating
+// methods require `Holds<Shared>`), and the context is owned: moving it
+// moves all of it. It is not `Sync`: a read through `&Cx` may refresh.
+unsafe impl<B: Brand> Send for Cx<Shared, B> {}
+
+// ---------------------------------------------------------------- brands
+
+/// Which context a handle belongs to, so a handle cannot be used with
+/// another (which would read another context's slots, of another type
+/// maybe). [`Dynamic`], the default: each handle carries its context's
+/// number, checked on every access (in release builds too). A named brand
+/// ([`brand!`]): the type system tells contexts apart, so handles carry
+/// nothing and nothing is checked; for that to hold, a brand names one
+/// context in the whole process (made twice, the second panics).
+pub trait Brand {
+    #[doc(hidden)]
+    type Stamp: Copy + 'static;
+    #[doc(hidden)]
+    fn stamp(root: u64) -> Self::Stamp;
+    #[doc(hidden)]
+    fn check(stamp: Self::Stamp, root: u64);
+    #[doc(hidden)]
+    fn claim();
+    /// Its scopes have lifetimes of their own ([`Fresh`]): what a flush's
+    /// effects make is the context's (`flush`).
+    #[doc(hidden)]
+    const SCOPED: bool = false;
+}
+
+/// The default brand: handles carry their context's number, checked.
+pub enum Dynamic {}
+
+impl Brand for Dynamic {
+    type Stamp = u64;
+    #[inline(always)]
+    fn stamp(root: u64) -> u64 { root }
+    #[inline(always)]
+    fn check(stamp: u64, root: u64) {
+        if stamp != root { wrong_context() }
+    }
+    fn claim() {}
+}
+
+#[cold]
+#[inline(never)]
+fn wrong_context() -> ! { panic!("a handle used with a context other than its own") }
+
+#[cold]
+#[inline(never)]
+fn disposed() -> ! { panic!("a cell read after its scope was disposed") }
+
+/// A fresh brand: the context [`fresh`] makes, told apart by a lifetime of
+/// its own (`'b`, which no other context has: each call gives a new one).
+/// Handles carry nothing and nothing is checked, and as many contexts may
+/// be made as wanted. What its cells hold need only outlive `'b`: a rule
+/// may borrow from around the `fresh` call. Its handles cannot leave the
+/// closure, nor be used with another context:
+///
+/// ```compile_fail
+/// let x = craft_planes::fresh(|cx| cx.input(1u64));
+/// ```
+///
+/// ```compile_fail
+/// craft_planes::fresh(|a| craft_planes::fresh(|b| { let x = a.input(1u64); let _ = b[x]; }));
+/// ```
+///
+/// A rule borrowing from outside:
+///
+/// ```
+/// let words = vec!["a", "bb", "ccc"];
+/// craft_planes::fresh(|cx| {
+///     let i = cx.input(1usize);
+///     let words = &words;
+///     let len = cx.derive(move |cx| words[cx[i]].len());
+///     assert_eq!(cx[len], 2);
+/// });
+/// ```
+/// `'r` is the context's own (each `fresh` call's): handles of one context
+/// are no other's. `'s` is the scope's: the root's is `'r`, a child scope's
+/// one of its build's own (`Cx::scope`), within its parent's `'p`
+/// (`&'s &'p ()` makes `'p: 's` implied; the root's parent is the caller's
+/// `'env`). A handle works in its own scope and those within it
+/// ([`Under`]): a parent's handle in a child, never a child's in its
+/// parent, where it would outlive its scope. The root lifetime stays
+/// invariant to distinguish contexts; the scope and parent lifetimes
+/// are covariant so plain data containing handles can narrow in Rust:
+///
+/// ```compile_fail
+/// craft_planes::fresh(|cx| {
+///     let mut kept = None;
+///     cx.scope(|cx| kept = Some(cx.input(1u64)));
+///     let _ = cx[kept.unwrap()];
+/// });
+/// ```
+///
+/// ```
+/// craft_planes::fresh(|cx| {
+///     let a = cx.input(1u64);
+///     let (s, sum) = cx.scope(|cx| {
+///         let b = cx.input(2u64);
+///         let d = cx.derive(move |cx| cx[a] + cx[b]);
+///         cx[d]
+///     });
+///     assert_eq!(sum, 3);
+///     cx.dispose(s);
+/// });
+/// ```
+pub struct Fresh<'r, 's, 'p>(PhantomData<(fn(&'r ()) -> &'r (), &'s &'p ())>);
+
+impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
+    type Stamp = ();
+    #[inline(always)]
+    fn stamp(_: u64) {}
+    #[inline(always)]
+    fn check(_: (), _: u64) {}
+    fn claim() { panic!("a fresh brand's context is made by `fresh` alone") }
+    const SCOPED: bool = true;
+}
+
+/// What a cell of a context of brand `B` may hold, or a rule capture: what
+/// outlives the brand. `'static` for [`Dynamic`] and named brands (their
+/// handles go anywhere); the scope's `'s` for [`Fresh<'r, 's, 'p>`](Fresh),
+/// so what outlives the caller's `'env`.
+pub trait Outlives<B> {}
+impl<T: ?Sized + 'static> Outlives<Dynamic> for T {}
+impl<T: ?Sized + 'static, N: Named> Outlives<N> for T {}
+impl<'r, 's, 'p, T: ?Sized + 's> Outlives<Fresh<'r, 's, 'p>> for T {}
+
+/// A brand whose scopes are the context's brand (handles of a scope are
+/// told apart from others' at run time: [`Dynamic`] and named brands).
+/// A fresh brand's scopes have lifetimes of their own instead.
+pub trait Persistent: Brand {}
+impl Persistent for Dynamic {}
+impl<N: Named> Persistent for N {}
+
+/// Handles of brand `Self` work in a context of brand `B`: the same brand;
+/// for fresh ones, the same context, and a scope within the handle's.
+///
+/// The stamps agree (`restamp` is the identity); it is a method, not an
+/// equality bound on `Stamp`, so stable's trait solver does not recurse
+/// through it.
+pub trait Under<B: Brand>: Brand {
+    #[doc(hidden)]
+    fn restamp(stamp: Self::Stamp) -> B::Stamp;
+}
+impl Under<Dynamic> for Dynamic {
+    #[inline(always)]
+    fn restamp(stamp: u64) -> u64 { stamp }
+}
+impl<N: Named> Under<N> for N {
+    #[inline(always)]
+    fn restamp(stamp: <N as Brand>::Stamp) -> <N as Brand>::Stamp { stamp }
+}
+impl<'r, 's, 'p, 't, 'q> Under<Fresh<'r, 't, 'q>> for Fresh<'r, 's, 'p> where 's: 't {
+    #[inline(always)]
+    fn restamp(_: ()) {}
+}
+
+/// Runs `f` with a new context of a fresh brand ([`Fresh`]); delivers the
+/// effects pending at its end.
+pub fn fresh<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Local, Fresh<'r, 'r, 'env>>) -> R) -> R {
+    let mut cx = Cx::<Local, Fresh<'_, '_, 'env>>::make();
+    let r = f(&mut cx);
+    cx.flush();
+    r
+}
+
+/// A context of a fresh brand that lives as long as its owner wants (a UI's
+/// root, kept in a thread-local across events): [`fresh`]'s, its
+/// lifetimes `'static`. Its scopes are still fresh (`Cx::scope` gives each
+/// build a lifetime of its own, so a scope's handles cannot outlive it),
+/// but the root's brand is the same type for every such context.
+///
+/// # Safety
+///
+/// Handles of one such root are never used with another (two roots alive
+/// at once, a window's and another's: each keeps its handles to itself).
+/// The brand, which would tell them apart for a `fresh` call, does not:
+/// another root's handle would index this root's families.
+#[inline]
+pub unsafe fn __fresh_root() -> Cx<Local, Fresh<'static, 'static, 'static>> { Cx::<Local, Fresh<'static, 'static, 'static>>::make() }
+
+/// [`fresh`] for a context that may move between threads (scoped ones: its
+/// handles cannot outlive the call).
+pub fn fresh_shared<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Shared, Fresh<'r, 'r, 'env>>) -> R) -> R {
+    let mut cx = Cx::<Shared, Fresh<'_, '_, 'env>>::make();
+    let r = f(&mut cx);
+    cx.flush();
+    r
+}
+
+/// A type's id with its lifetimes taken as `'static`: a family's key. In
+/// one context every handle's lifetime is the context's, so types told
+/// apart by lifetimes alone are one (the technique of dtolnay's `typeid`).
+fn type_key<T: ?Sized>() -> TypeId {
+    trait NonStatic { fn key(&self) -> TypeId where Self: 'static; }
+    impl<T: ?Sized> NonStatic for PhantomData<T> { fn key(&self) -> TypeId where Self: 'static { TypeId::of::<T>() } }
+    let p = PhantomData::<T>;
+    // SAFETY: only the lifetime bound of the object changes; `key` reads no
+    // data (a `PhantomData`), and gives `T`'s id as if `'static`.
+    let o = unsafe { core::mem::transmute::<&dyn NonStatic, &(dyn NonStatic + 'static)>(&p) };
+    o.key()
+}
+
+/// A column made for a context of brand `B`, its lifetime bound erased: it
+/// lives in the graph, which cannot outlive what the column holds
+/// (`Outlives<B>`; a fresh context ends within its `fresh` call).
+fn erase<'a, M: Mode, B: Brand>(ops: Box<dyn Ops<M, B> + 'a>) -> Box<dyn Ops<M, B>> {
+    // SAFETY: the same object with a longer bound; see above.
+    unsafe { core::mem::transmute::<Box<dyn Ops<M, B> + 'a>, Box<dyn Ops<M, B>>>(ops) }
+}
+
+/// A rule's return, which picks the cell `derive` makes: a value now (a
+/// derived cell), or a future of one (an async cell, `std` feature). `Mk`
+/// tells the two impls apart ([`Now`], [`Later`]); a value type needs
+/// `PartialEq` (the cutoff), which no future has, so one applies.
+pub trait Value<Mk>: Sized {
+    /// The cell's value.
+    type Out;
+    /// The cell's handle.
+    type Cell<B: Brand>;
+    #[doc(hidden)]
+    fn derive_in<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Self + Holds<M> + Outlives<B>>(cx: &mut Cx<M, B>, f: F) -> Self::Cell<B> where Self::Out: Shares<M> + Outlives<B>, Self: Holds<M> + Outlives<B>;
+}
+
+/// [`Value`]'s marker for a rule returning a value.
+pub enum Now {}
+/// [`Value`]'s marker for a rule returning a future.
+pub enum Later {}
+
+impl<T: PartialEq> Value<Now> for T {
+    type Out = T;
+    type Cell<B: Brand> = Derived<T, B>;
+    #[inline(always)]
+    fn derive_in<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(cx: &mut Cx<M, B>, f: F) -> Derived<T, B> where T: Shares<M> + Outlives<B> {
+        cx.derive_now(f)
+    }
+}
+
+/// A named brand, declared with [`brand!`]: its context is told apart by
+/// its type alone.
+pub trait Named: 'static {}
+
+impl<N: Named> Brand for N {
+    type Stamp = ();
+    #[inline(always)]
+    fn stamp(_: u64) {}
+    #[inline(always)]
+    fn check(_: (), _: u64) {}
+    fn claim() { claim_brand(TypeId::of::<N>(), core::any::type_name::<N>()) }
+}
+
+/// Declares a named brand: `brand!(pub App);` then `Cx::<Local, App>::new()`
+/// (once in the process) and handles typed `Input<T, App>`.
+///
+/// A handle used with a context of another brand does not compile:
+///
+/// ```compile_fail
+/// craft_planes::brand!(A);
+/// craft_planes::brand!(B);
+/// let mut a = craft_planes::Cx::<craft_planes::Local, A>::new();
+/// let mut b = craft_planes::Cx::<craft_planes::Local, B>::new();
+/// let x = a.input(1u64);
+/// let _ = b[x];
+/// ```
+///
+/// nor with a context of the default brand:
+///
+/// ```compile_fail
+/// craft_planes::brand!(A);
+/// let mut a = craft_planes::Cx::<craft_planes::Local, A>::new();
+/// let mut b = craft_planes::Cx::<craft_planes::Local>::new();
+/// let x = a.input(1u64);
+/// let _ = b[x];
+/// ```
+#[macro_export]
+macro_rules! brand {
+    ($(#[$m:meta])* $v:vis $name:ident) => {
+        $(#[$m])*
+        $v enum $name {}
+        impl $crate::Named for $name {}
+    };
+}
+
+/// The named brands whose context has been made: each names one, ever (a
+/// handle outlives its context, so a later context of the same brand could
+/// be handed it).
+struct Claims { lock: core::sync::atomic::AtomicBool, brands: UnsafeCell<alloc::collections::BTreeSet<TypeId>> }
+
+// SAFETY: `brands` is touched only while `lock` is held.
+unsafe impl Sync for Claims {}
+
+static CLAIMS: Claims = Claims { lock: core::sync::atomic::AtomicBool::new(false), brands: UnsafeCell::new(alloc::collections::BTreeSet::new()) };
+
+fn claim_brand(brand: TypeId, name: &str) {
+    use core::sync::atomic::Ordering;
+    while CLAIMS.lock.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() { core::hint::spin_loop(); }
+    // SAFETY: the lock is held.
+    let fresh = unsafe { (*CLAIMS.brands.get()).insert(brand) };
+    CLAIMS.lock.store(false, Ordering::Release);
+    assert!(fresh, "brand `{name}` names one context, and one was made already");
+}
+
+/// Each context's number: what a [`Dynamic`] handle carries.
+static ROOTS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// The reactive context: reads through `&Cx`, writes and creation through
+/// `&mut Cx`. `M`: whether it may move between threads ([`Local`],
+/// [`Shared`]). `B`: how its handles are told from other contexts'
+/// ([`Dynamic`], or a named brand).
+pub struct Cx<M: Mode = Local, B: Brand = Dynamic> { g: UnsafeCell<Graph<M, B>> }
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A new, empty context, owned (`root` scopes one to a closure). With a
+    /// named brand, the only one there will be of it.
+    pub fn new() -> Self {
+        B::claim();
+        Self::make()
+    }
+
+    /// A new context, its brand not claimed (`fresh`'s, `new`'s).
+    fn make() -> Self {
+        let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
+        cx.g.get_mut().whole = w;
+        cx
+    }
+
+    #[inline(always)]
+    fn root_id(&self) -> u64 { self.gr().root }
+}
+
+impl<M: Mode, B: Brand> Default for Cx<M, B> {
+    fn default() -> Self { Self::new() }
+}
+
+/// Runs `f` with a new context; delivers the effects pending at its end.
+pub fn root<R>(f: impl FnOnce(&mut Cx) -> R) -> R {
+    let mut cx = Cx::<Local>::new();
+    let r = f(&mut cx);
+    cx.flush();
+    r
+}
+
+/// [`root`] for a context that may move between threads.
+pub fn root_shared<R>(f: impl FnOnce(&mut Cx<Shared>) -> R) -> R {
+    let mut cx = Cx::<Shared>::new();
+    let r = f(&mut cx);
+    cx.flush();
+    r
+}
+
+impl<M: Mode, B: Brand> Drop for Cx<M, B> {
+    fn drop(&mut self) {
+        self.end_root();
+        for fam in &mut self.g.get_mut().fams.0 {
+            let (present, dead) = (fam.marks.plane(PRESENT), fam.marks.plane(DEAD));
+            // SAFETY: the graph owns the column; nothing reads it any more.
+            unsafe { (*fam.ops).release(&present, &dead); drop(Box::from_raw(fam.ops)); }
+        }
+    }
+}
+
+/// A cell's handle: an index of a slot, for what reads any cell
+/// (`on_change`, `is_pending`, the Dioxus bridge). Cells only: a family's
+/// or a collection's handle names no slot.
+///
+/// ```compile_fail
+/// craft_planes::root(|cx| {
+///     let c = cx.keyed::<u32, u64>();
+///     cx.on_change(c, |_| ());
+/// });
+/// ```
+pub trait Handle<B: Brand>: Copy {
+    #[doc(hidden)]
+    fn raw(self) -> u64;
+}
+
+macro_rules! handle {
+    ($(#[$m:meta])* $name:ident <$($t:ident),*>) => {
+        $(#[$m])*
+        pub struct $name<$($t,)* B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> {
+            id: Id,
+            /// Its context's number ([`Dynamic`]), or nothing (a named brand).
+            /// A separate type parameter avoids making the brand invariant via
+            /// an associated type. Only the real brand stamp has constructors.
+            stamp: Stamp,
+            /// Invariant in the value types (a handle shortened to a value
+            /// type of a shorter lifetime could store a value its original
+            /// reads after that value is gone); covariant in the brand.
+            _t: PhantomData<(fn(($($t,)*)) -> ($($t,)*), fn() -> B)>,
+        }
+        impl<'r, 's, 'p, $($t,)*> $name<$($t,)* Fresh<'r, 's, 'p>> {
+            /// This handle as one of a scope within its own (`'t` inside
+            /// `'s`): what reading it there allows already ([`Under`]),
+            /// as a type, to pass to code of that scope. Never the other
+            /// way: a handle cannot outlive its scope.
+            ///
+            /// ```compile_fail
+            /// craft_planes::fresh(|cx| {
+            ///     let x = cx.input(1u64);
+            ///     let (child, selected) = cx.scope(|cx| {
+            ///         let y = cx.input(2u64);
+            ///         if cx[x] == 1 { y.within() } else { x }
+            ///     });
+            ///     cx.dispose(child);
+            ///     let _ = cx[selected];
+            /// });
+            /// ```
+            #[inline(always)]
+            pub fn within<'t, 'q>(self) -> $name<$($t,)* Fresh<'r, 't, 'q>> where 's: 't { $name { id: self.id, stamp: (), _t: PhantomData } }
+        }
+        impl<$($t,)* B: Brand> Clone for $name<$($t,)* B> { fn clone(&self) -> Self { *self } }
+        impl<$($t,)* B: Brand> Copy for $name<$($t,)* B> {}
+        // A handle is an index: it may go to any thread (its context
+        // decides what it may hold).
+        unsafe impl<$($t,)* B: Brand> Send for $name<$($t,)* B> {}
+        unsafe impl<$($t,)* B: Brand> Sync for $name<$($t,)* B> {}
+        impl<$($t,)* B: Brand> PartialEq for $name<$($t,)* B> { fn eq(&self, other: &Self) -> bool { self.id == other.id } }
+        impl<$($t,)* B: Brand> Eq for $name<$($t,)* B> {}
+        impl<$($t,)* B: Brand> core::fmt::Debug for $name<$($t,)* B> {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "{}({}:{})", stringify!($name), fam_of(self.id), slot_of(self.id)) }
+        }
+        impl<$($t,)* B: Brand> $name<$($t,)* B> {
+            #[inline(always)]
+            // `Async::at` makes async cells only, which need `std`.
+            #[cfg_attr(not(feature = "std"), allow(dead_code))]
+            fn at(id: Id, root: u64) -> Self { $name { id, stamp: B::stamp(root), _t: PhantomData } }
+            /// The handle's slot, checked to be `cx`'s: by its number
+            /// ([`Dynamic`]), or by its type alone (a named brand).
+            #[inline(always)]
+            fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
+                C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id());
+                self.id
+            }
+        }
+    };
+}
+/// The cells' handles are [`Handle`]s.
+macro_rules! cell_handle {
+    ($name:ident) => {
+        impl<T, B: Brand, C: Brand> Handle<C> for $name<T, B> where B: Under<C> {
+            #[inline(always)]
+            fn raw(self) -> u64 { self.id }
+        }
+    };
+}
+cell_handle!(Input);
+cell_handle!(State);
+cell_handle!(Derived);
+cell_handle!(Writable);
+cell_handle!(Async);
+
+/// A family's or a collection's slot in its handle: no slot's (its family
+/// is what its handle names).
+const WHOLE: u32 = u32::MAX;
+
+handle!(
+    /// A cell written through `&mut Cx`.
+    ///
+    /// Its value type is fixed (invariant): a handle cannot be taken as
+    /// one of a shorter-lived value type, so no write stores a value that
+    /// is gone when the original handle reads it:
+    ///
+    /// ```compile_fail
+    /// craft_planes::root(|cx| {
+    ///     let h: craft_planes::Input<&'static str> = cx.input("static");
+    ///     {
+    ///         let local = String::from("local");
+    ///         let short: craft_planes::Input<&str> = h;
+    ///         cx.set(short, local.as_str());
+    ///     }
+    ///     let _ = cx[h];
+    /// });
+    /// ```
+    Input<T>);
+handle!(
+    /// A cell with a default, stored only when it differs (`cx.state`).
+    State<T>);
+handle!(
+    /// A cached value computed from other cells.
+    Derived<T>);
+handle!(
+    /// An async cell: `derive` of a rule returning a future (`tasks.rs`).
+    /// Its value is its last answer.
+    Async<T>);
+handle!(
+    /// A derived cell written locally too (`cx.writable`): a write holds
+    /// until a cell its rule read changes.
+    Writable<T>);
+handle!(
+    /// A family of derived values, one per key.
+    Family<K, V>);
+handle!(
+    /// A collection: keys to values, written through `&mut Cx`.
+    Keyed<K, V>);
+handle!(
+    /// A collection a cell writes: `cx.project(rule)`, or a chain's
+    /// `collect` in key order. Read as a collection (`get`, `iter`, `len`,
+    /// chains), never written.
+    Projection<K, V>);
+handle!(
+    /// `cx.map(collection, f)`: a value per entry of a collection, `f` of
+    /// the entry's key and value (and the cells it reads), kept while read.
+    Map<K, W>);
+handle!(
+    /// `cx.map(projection, f)`: a [`Map`] over a projection (its reads
+    /// bring the producer up to date first). A type of its own, so a plain
+    /// map's reads test nothing.
+    ProjectedMap<K, W>);
+
+/// A map handle: [`Map`] or [`ProjectedMap`].
+pub trait MapOf<B: Brand>: Copy {
+    type K;
+    type W;
+    /// Over a projection.
+    const PRODUCED: bool;
+    #[doc(hidden)]
+    fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32;
+}
+impl<B: Brand, H: Under<B>, K, W> MapOf<B> for Map<K, W, H> {
+    type K = K;
+    type W = W;
+    const PRODUCED: bool = false;
+    #[inline(always)]
+    fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32 { fam_of(self.of(cx)) }
+}
+impl<B: Brand, H: Under<B>, K, W> MapOf<B> for ProjectedMap<K, W, H> {
+    type K = K;
+    type W = W;
+    const PRODUCED: bool = true;
+    #[inline(always)]
+    fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32 { fam_of(self.of(cx)) }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    #[allow(clippy::mut_from_ref)]
+    #[inline(always)]
+    fn g(&self) -> &mut Graph<M, B> {
+        // SAFETY: a borrow of the graph never lasts across a call into a
+        // user's closure or another `g()`.
+        unsafe { &mut *self.g.get() }
+    }
+
+    /// The graph, to read: what the read paths use, so threads running
+    /// rules at once (`settle`) only ever share it.
+    #[inline(always)]
+    fn gr(&self) -> &Graph<M, B> {
+        // SAFETY: as `g`; while threads share the context nothing writes
+        // the graph.
+        unsafe { &*self.g.get() }
+    }
+
+    /// The family of `kind` for type key `t`, made by `make` if new.
+    #[inline(always)]
+    fn fam_for<'a>(&mut self, kind: Kind, t: TypeId, make: impl FnOnce() -> Box<dyn Ops<M, B> + 'a>) -> u32 {
+        match self.fam_of_type(kind, t) {
+            Some(f) => f,
+            None => self.add_fam_of_type(kind, t, make()),
+        }
+    }
+
+    /// The family of `kind` keyed by type `t`, if made (`fam_for`).
+    fn fam_of_type(&self, kind: Kind, t: TypeId) -> Option<u32> { self.gr().by_type.get(&(kind as u8, t)).copied() }
+
+    /// A new family of `kind` keyed by type `t` (`fam_for`).
+    fn add_fam_of_type<'a>(&mut self, kind: Kind, t: TypeId, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
+        let g = self.g.get_mut();
+        let f = g.fams.len() as u32;
+        g.fams.push(Fam::new(kind, erase(ops)));
+        g.by_type.insert((kind as u8, t), f);
+        f
+    }
+
+    /// A family of its own (a `family`, a `keyed`, a sum), owned by the
+    /// scope being built.
+    fn new_fam<'a>(&mut self, kind: Kind, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
+        let g = self.g.get_mut();
+        g.fams.push(Fam::new(kind, erase(ops)));
+        let f = g.fams.len() as u32 - 1;
+        self.own_fam(f);
+        f
+    }
+
+    // ------------------------------------------------------------ edges
+
+    /// Records that the running rule read `target`.
+    #[inline(always)]
+    fn record(&self, target: Id) {
+        // One compare in a rule: `PAR` and `NONE` are the two largest ids.
+        if self.gr().running >= OUTA { return self.record_outside(target); }
+        self.record_in(target)
+    }
+
+    /// `record` in a rule.
+    #[inline(always)]
+    fn record_in(&self, target: Id) {
+        let g = self.g();
+        if !g.missed.is_empty() { let r = g.running; g.missed.retain(|&m| m != (r, target)); }
+        let srcs = &g.reads[g.running_from..];
+        if srcs.len() <= SMALL && srcs.contains(&target) { return; }
+        g.reads.push(target);
+    }
+
+    /// `record` outside a rule (nothing), or on a thread of `settle`.
+    #[inline(always)]
+    fn record_outside(&self, _target: Id) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::record(_target) }
+    }
+
+    fn sources_of(g: &Graph<M, B>, x: Id) -> &[Id] { Self::sources_in(&g.fams, x) }
+
+    /// Runs `f` in the running rule with its reads apart: `into` gets
+    /// what `f` read; they stay the rule's reads (each once: `old`, the
+    /// rule's reads before, `new` those added since).
+    pub(crate) fn reads_apart<R>(&self, old: usize, new: &mut alloc::collections::BTreeSet<Id>, into: &mut Vec<Id>, f: impl FnOnce() -> R) -> R {
+        let g = self.g();
+        let a = g.reads.len();
+        let from = core::mem::replace(&mut g.running_from, a);
+        let r = f();
+        let g = self.g();
+        g.running_from = from;
+        into.clear();
+        let (head, tail) = g.reads.split_at(a);
+        let before = &head[from..old];
+        let mut keep = Vec::new();
+        for &x in tail {
+            into.push(x);
+            let had = if before.len() > SMALL { before.binary_search(&x).is_ok() } else { before.contains(&x) };
+            if !had && new.insert(x) { keep.push(x); }
+        }
+        g.reads.truncate(a);
+        g.reads.extend_from_slice(&keep);
+        r
+    }
+
+    fn sources_in(fams: &Col<Fam<M, B>>, x: Id) -> &[Id] {
+        let fam = &fams[fam_of(x) as usize];
+        let w = &fam.sources[slot_of(x) as usize];
+        if *w == NONE { &[] } else if *w & OVER == 0 { core::slice::from_ref(w) } else { &fam.sources_over[(*w & !OVER) as usize] }
+    }
+
+    fn subscribe(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
+        let fam = &mut fams[fam_of(target) as usize];
+        // A retired family's readers went with it.
+        let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
+        match *w {
+            NONE => *w = reader,
+            x if x & OVER == 0 => {
+                if x == reader { return; }
+                let i = match fam.readers_free.pop() {
+                    Some(i) => i as usize,
+                    None => { fam.readers_over.push(ReaderGroups::new()); fam.readers_over.len() - 1 }
+                };
+                let groups = &mut fam.readers_over[i];
+                groups.insert(x);
+                groups.insert(reader);
+                *w = OVER | i as u64;
+            }
+            x => fam.readers_over[(x & !OVER) as usize].insert(reader),
+        }
+    }
+
+    fn unsubscribe(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
+        let fam = &mut fams[fam_of(target) as usize];
+        // A retired family's readers went with it.
+        let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
+        match *w {
+            NONE => {}
+            x if x & OVER == 0 => if x == reader { *w = NONE },
+            x => {
+                let index = (x & !OVER) as usize;
+                let groups = &mut fam.readers_over[index];
+                groups.remove(reader);
+                if groups.is_empty() {
+                    *w = NONE;
+                    fam.readers_free.push(index as u32);
+                } else if let Some(reader) = groups.single() {
+                    *w = reader;
+                    groups.clear();
+                    fam.readers_free.push(index as u32);
+                }
+            }
+        }
+        // A missing key's slot, or a transient member, nothing reads now:
+        // free, to reuse.
+        let s = slot_of(target);
+        if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) { fam.free.push(s); }
+    }
+
+    /// Whether nothing reads slot `s` (subscribed: a read in a run not
+    /// reconciled yet is on the graph's `reads`, which a reuse looks at
+    /// too).
+    fn unread(fam: &Fam<M, B>, s: u32) -> bool {
+        match fam.readers[s as usize] { NONE => true, w if w & OVER == 0 => false, w => fam.readers_over[(w & !OVER) as usize].is_empty() }
+    }
+
+    /// Replaces `reader`'s sources with the reads on the stack from
+    /// `start` (deduplicated), changing the readers of those that came or
+    /// went; the stack is cut back to `start`. Allocates nothing once the
+    /// lists have grown.
+    #[inline(always)]
+    fn reconcile(&self, reader: Id, start: usize) {
+        let g = self.g();
+        let n = g.reads.len() - start;
+        let w = g.fams[fam_of(reader) as usize].sources[slot_of(reader) as usize];
+        // The common cases: the same one source, or none, as before.
+        if n == 1 && w == g.reads[start] { g.reads.truncate(start); return; }
+        if n == 0 && w == NONE { return; }
+        // Several, the same as before in the same order (small lists are
+        // kept in read order, large ones sorted: cells read in the order
+        // made): one compare, no copy, no sort.
+        if n > 1 && w & OVER != 0 && w != NONE {
+            let fam = &g.fams[fam_of(reader) as usize];
+            if fam.sources_over[(w & !OVER) as usize][..] == g.reads[start..] { g.reads.truncate(start); return; }
+        }
+        self.reconcile_slow(reader, start, w);
+    }
+
+    #[inline(never)]
+    fn reconcile_slow(&self, reader: Id, start: usize, w: u64) {
+        let Graph { fams, reads, scratch, .. } = self.g();
+        let n = reads.len() - start;
+        // Conditional reads often keep the condition and swap the second source.
+        if n == 2 && w != NONE && w & OVER != 0 {
+            let family = fam_of(reader) as usize;
+            let index = (w & !OVER) as usize;
+            let previous = &fams[family].sources_over[index];
+            if previous.len() == 2 && previous[0] == reads[start] {
+                let (old, new) = (previous[1], reads[start + 1]);
+                Self::unsubscribe(fams, old, reader);
+                Self::subscribe(fams, new, reader);
+                fams[family].sources_over[index][1] = new;
+                reads.truncate(start);
+                return;
+            }
+        }
+        if n > SMALL {
+            reads[start..].sort_unstable();
+            let mut k = start + 1;
+            for i in start + 1..reads.len() { if reads[i] != reads[k - 1] { reads[k] = reads[i]; k += 1; } }
+            reads.truncate(k);
+        }
+        scratch.clear();
+        scratch.extend_from_slice(Self::sources_in(fams, reader));
+        let new = &reads[start..];
+        if scratch[..] == *new { reads.truncate(start); return; }
+        let has = |list: &[Id], x: Id| if list.len() > SMALL { list.binary_search(&x).is_ok() } else { list.contains(&x) };
+        for &o in scratch.iter() { if !has(new, o) { Self::unsubscribe(fams, o, reader); } }
+        for &x in new { if !has(scratch, x) { Self::subscribe(fams, x, reader); } }
+        let fam = &mut fams[fam_of(reader) as usize];
+        let over = if w != NONE && w & OVER != 0 { Some((w & !OVER) as usize) } else { None };
+        let word = match new.len() {
+            0 | 1 => {
+                if let Some(i) = over { fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
+                new.first().copied().unwrap_or(NONE)
+            }
+            _ => {
+                let i = match over.or_else(|| fam.sources_free.pop().map(|i| i as usize)) {
+                    Some(i) => i,
+                    None => { fam.sources_over.push(Vec::new()); fam.sources_over.len() - 1 }
+                };
+                let list = &mut fam.sources_over[i];
+                list.clear();
+                list.extend_from_slice(new);
+                OVER | i as u64
+            }
+        };
+        fam.sources[slot_of(reader) as usize] = word;
+        reads.truncate(start);
+    }
+
+    // ------------------------------------------------------------ marks
+
+    /// Raises slot `s` of family `f` to dirty (`dirty`) or check; whether it
+    /// was clean (its readers still to mark).
+    #[inline(always)]
+    fn raise(g: &mut Graph<M, B>, f: u32, s: u32, dirty: bool) -> bool {
+        let fam = &mut g.fams[f as usize];
+        let kind = fam.kind;
+        if kind == Kind::Fan { Self::fan_out(g, f, s); return false; }
+        let (b, bit) = fam.marks.block(s);
+        if b[DIRTY] & bit != 0 { return false; }
+        let was_check = b[CHECK] & bit != 0;
+        if dirty { b[DIRTY] |= bit; b[CHECK] &= !bit; }
+        else if was_check { return false; } else { b[CHECK] |= bit; }
+        if kind == Kind::Effect {
+            fam.marks.pend(s);
+            if !fam.queued { fam.queued = true; g.pending.push(f); }
+        }
+        !was_check
+    }
+
+    /// `x`'s value changed: its readers dirty, theirs check.
+    #[inline(always)]
+    fn changed(&self, x: Id) {
+        let w = self.g().fams[fam_of(x) as usize].readers[slot_of(x) as usize];
+        if w == NONE { return; }
+        self.changed_readers(x, w);
+    }
+
+    #[inline(never)]
+    fn changed_readers(&self, x: Id, w: u64) {
+        let g = self.g();
+        if w & OVER == 0 {
+            let (rf, rs) = (fam_of(w), slot_of(w));
+            let fam = &mut g.fams[rf as usize];
+            let kind = fam.kind;
+            if kind == Kind::Fan { Self::fan_out(g, rf, rs); if !g.work.is_empty() { self.propagate(); } return; }
+            let has_readers = fam.readers[rs as usize] != NONE;
+            let (b, bit) = fam.marks.block(rs);
+            if kind == Kind::Sum {
+                if b[COMPUTING] & bit != 0 { b[GENERAL] |= bit; g.missed.push((w, x)); }
+                else if b[GENERAL] & bit == 0 && !unsafe { (*fam.ops).cell_changed(x) } { fam.marks.set(GENERAL, rs); }
+            }
+            let fam = &mut g.fams[rf as usize];
+            let (b, bit) = fam.marks.block(rs);
+            if b[DIRTY] & bit == 0 {
+                let was_check = b[CHECK] & bit != 0;
+                b[DIRTY] |= bit;
+                b[CHECK] &= !bit;
+                if kind == Kind::Effect {
+                    fam.marks.pend(rs);
+                    if !fam.queued { fam.queued = true; g.pending.push(rf); }
+                }
+                if !was_check && has_readers { g.work.push(w); }
+            }
+        } else {
+            Self::raise_overflow::<true>(g, x, (w & !OVER) as usize);
+        }
+        if !self.g().work.is_empty() { self.propagate(); }
+    }
+
+    /// Walks only the source's reader families and their occupied words.
+    /// A mark changes queues and slot state, never the subscription index.
+    fn raise_overflow<const DIRTY: bool>(g: &mut Graph<M, B>, source: Id, index: usize) {
+        let source_family = fam_of(source) as usize;
+        let mut cursor = 0;
+        while let Some((family, readers, next)) = g.fams[source_family].readers_over[index].next(cursor) {
+            let slot = |g: &mut Graph<M, B>, reader: u32| {
+                if DIRTY && g.fams[family as usize].kind == Kind::Sum {
+                    let fam = &mut g.fams[family as usize];
+                    if fam.marks.get(COMPUTING, reader) {
+                        fam.marks.set(GENERAL, reader);
+                        g.missed.push((id(family, reader), source));
+                    } else if !fam.marks.get(GENERAL, reader) && !unsafe { (*fam.ops).cell_changed(source) } {
+                        fam.marks.set(GENERAL, reader);
+                    }
+                }
+                if Self::raise(g, family, reader, DIRTY) && g.fams[family as usize].readers[reader as usize] != NONE {
+                    g.work.push(id(family, reader));
+                }
+            };
+            match readers {
+                Set::Small(n, slots) => {
+                    let (n, slots) = (*n, *slots);
+                    for &reader in &slots[..n as usize] { slot(g, reader); }
+                }
+                Set::List(_) => {
+                    let mut at = 0;
+                    while let Some(reader) = g.fams[source_family].readers_over[index].get(cursor, family).list_at(at) {
+                        slot(g, reader);
+                        at += 1;
+                    }
+                }
+                Set::Words(_) => {
+                    let mut next_word = 0;
+                    let mut buffer = [(0, 0); 16];
+                    loop {
+                        let capacity = buffer.len();
+                        let batch = g.fams[source_family].readers_over[index].get(cursor, family).word_batch(next_word, &mut buffer);
+                        for &(word, mut bits) in batch {
+                            if DIRTY {
+                                Self::raise_word(g, source, family, word, bits);
+                            } else {
+                                while bits != 0 {
+                                    slot(g, word << 6 | bits.trailing_zeros());
+                                    bits &= bits - 1;
+                                }
+                            }
+                        }
+                        if batch.len() < capacity { break; }
+                        next_word = batch[capacity - 1].0 + 1;
+                    }
+                }
+            }
+            cursor = next;
+        }
+    }
+
+    /// Marks one occupied reader word dirty as a batch.
+    fn raise_word(g: &mut Graph<M, B>, source: Id, family: u32, word: u32, bits: u64) {
+        let at = word as usize;
+        let fam = &mut g.fams[family as usize];
+        let kind = fam.kind;
+        if kind == Kind::Sum {
+            let mut computing = bits & fam.marks.blocks[at][COMPUTING];
+            while computing != 0 {
+                g.missed.push((id(family, word << 6 | computing.trailing_zeros()), source));
+                computing &= computing - 1;
+            }
+        }
+        if kind == Kind::Fan {
+            let mut bits = bits;
+            while bits != 0 {
+                Self::fan_out(g, family, word << 6 | bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+            return;
+        }
+        let block = &mut fam.marks.blocks[at];
+        let new = bits & !block[DIRTY];
+        if new == 0 { return; }
+        block[DIRTY] |= new;
+        let mut was_clean = new & !block[CHECK];
+        block[CHECK] &= !new;
+        if kind == Kind::Sum { block[GENERAL] |= new; }
+        if kind == Kind::Effect {
+            fam.marks.pend_word(word, new);
+            if !fam.queued { fam.queued = true; g.pending.push(family); }
+        }
+        while was_clean != 0 {
+            let slot = word << 6 | was_clean.trailing_zeros();
+            was_clean &= was_clean - 1;
+            if fam.readers[slot as usize] != NONE { g.work.push(id(family, slot)); }
+        }
+    }
+
+    /// Row `s` of row table `f` read what changed (or may have): slot `s`
+    /// of each of its site families dirty, whatever the raise (a site's
+    /// member does not keep the row's reads among its sources, so it
+    /// cannot check them: it runs again).
+    #[inline(never)]
+    fn fan_out(g: &mut Graph<M, B>, f: u32, s: u32) {
+        for k in 0..g.fams[f as usize].fan_to.len() {
+            let t = g.fams[f as usize].fan_to[k];
+            let fam = &g.fams[t as usize];
+            if s as usize >= fam.readers.len() || fam.marks.get(DEAD, s) { continue; }
+            Self::raise(g, t, s, true);
+        }
+    }
+
+    /// Marks check everything that reads what is on the work list.
+    fn propagate(&self) {
+        let g = self.g();
+        while let Some(x) = g.work.pop() {
+            let w = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
+            if w == NONE { continue; }
+            if w & OVER == 0 {
+                let (family, slot) = (fam_of(w), slot_of(w));
+                if Self::raise(g, family, slot, false) && g.fams[family as usize].readers[slot as usize] != NONE {
+                    g.work.push(w);
+                }
+                continue;
+            }
+            Self::raise_overflow::<false>(g, x, (w & !OVER) as usize);
+        }
+    }
+
+    // ------------------------------------------------------------ pulling
+
+    /// Brings derived slot `x` up to date.
+    #[inline]
+    fn refresh(&self, x: Id) {
+        let (f, s) = (fam_of(x), slot_of(x));
+        let fam = &self.gr().fams[f as usize];
+        // SAFETY: `s` is a slot of the family.
+        let b = unsafe { fam.marks.blocks.get_unchecked((s >> 6) as usize) };
+        // Fresh, the common case: one load, one test.
+        if (b[DIRTY] | b[CHECK]) >> (s & 63) & 1 == 0 { return; }
+        if b[DIRTY] >> (s & 63) & 1 != 0 {
+            // Dirty and check: dead.
+            if b[CHECK] >> (s & 63) & 1 != 0 { disposed() }
+            self.run(x)
+        } else { self.check(x) }
+    }
+
+    /// Settles check slot `x`: its sources looked at in turn, deepest
+    /// first, on an explicit stack. A source marked dirty runs (and, if it
+    /// changed, makes its readers dirty); one marked check is checked first;
+    /// a slot found dirty runs, its sources then all fresh; one whose
+    /// sources all stood is clean. Runs therefore go upward, each reading
+    /// only fresh values.
+    /// Looks at each `which` family's choice ([`WhichTask`]): before a
+    /// read from outside rules, a member's readers are marked as a
+    /// dependency on the choice would have marked them.
+    #[inline(never)]
+    fn settle_whiches_outside(&self) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { return; }
+        self.settle_whiches();
+    }
+
+    pub(crate) fn settle_whiches(&self) {
+        let mut i = 0;
+        while let Some(&f) = self.gr().whiches.get(i) {
+            let ops: *const dyn Ops<M, B> = self.gr().fams[f as usize].ops;
+            // SAFETY: the family stands (`retire_family` takes it off the list).
+            unsafe { (*ops).settle(self, f) };
+            i += 1;
+        }
+    }
+
+    #[inline(never)]
+    fn check(&self, x: Id) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
+        self.check_in(x)
+    }
+
+    /// Refreshes cell `x` and records the read: the read path. Outside a
+    /// rule (the same compare `record` makes) it is guarded: a panic in a
+    /// rule it runs resets the graph's frames.
+    #[inline(always)]
+    fn fetch(&self, x: Id) {
+        // One compare in a rule: `PAR` and `NONE` are the two largest ids.
+        if self.gr().running >= OUTA { return self.fetch_outside(x); }
+        self.refresh(x);
+        self.record_in(x);
+    }
+
+    #[inline(always)]
+    fn fetch_outside(&self, x: Id) {
+        if !self.gr().whiches.is_empty() { self.settle_whiches_outside(); }
+        // `PAR` (a thread of `settle`) or `OUTA` (outside rules, async
+        // cells about: a cell under an open hold shows its last value).
+        #[cfg(feature = "std")]
+        if self.gr().running != NONE { return self.fetch_other(x); }
+        self.outermost(|| self.refresh(x))
+    }
+
+    /// `fetch_outside` on a thread of `settle`, or outside rules with async
+    /// cells about (a cell under an open hold shows its last value).
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn fetch_other(&self, x: Id) {
+        if self.gr().running == PAR { self.refresh(x); return par::record(x); }
+        if self.held_outside(x) { return; }
+        self.outermost(|| self.refresh(x))
+    }
+
+    /// Whether a read outside rules of cell `x` shows its last value (a
+    /// hold is open over it, and it has one).
+    #[cfg(feature = "std")]
+    #[cold]
+    #[inline(never)]
+    fn held_outside(&self, x: Id) -> bool {
+        let fam = &self.gr().fams[fam_of(x) as usize];
+        let b = &fam.marks.blocks[(slot_of(x) >> 6) as usize];
+        let bit = 1u64 << (slot_of(x) & 63);
+        (b[DIRTY] | b[CHECK]) & bit != 0 && b[PRESENT] & bit != 0 && self.held(x)
+    }
+
+    /// What `running` is outside every rule: `OUTA` once async cells are
+    /// about.
+    #[inline]
+    fn top(g: &Graph<M, B>) -> u64 {
+        #[cfg(feature = "std")]
+        if g.has_async { return OUTA; }
+        let _ = g;
+        NONE
+    }
+
+    /// What reads `x`, directly.
+    pub(crate) fn readers_list(&self, x: Id) -> Vec<Id> {
+        let g = self.gr();
+        let fam = &g.fams[fam_of(x) as usize];
+        if slot_of(x) as usize >= fam.readers.len() { return Vec::new(); }
+        let w = fam.readers[slot_of(x) as usize];
+        if w == NONE { return Vec::new(); }
+        if w & OVER == 0 { return alloc::vec![w]; }
+        let mut out = Vec::new();
+        fam.readers_over[(w & !OVER) as usize].for_each(|reader| out.push(reader));
+        out
+    }
+
+    /// `f`, from outside any rule: a panic in a rule unwinds through a
+    /// guard that resets the graph's frames (`reset_frames`). Nothing on
+    /// the path that returns: the guard is forgotten.
+    #[inline(always)]
+    fn outermost(&self, f: impl FnOnce()) {
+        let guard = FrameGuard(self as *const Self);
+        f();
+        core::mem::forget(guard);
+    }
+
+    /// After a panic in a rule, caught outside every rule: no frame runs.
+    /// Each slot left computing is dirty and holds no value (it runs again,
+    /// afresh; a value it had is leaked, not dropped: it may be half
+    /// moved). The async path (`unwound`) has brought its frames down
+    /// already: nothing is left computing then.
+    #[cold]
+    #[inline(never)]
+    fn reset_frames(&self) {
+        let g = self.g();
+        g.running = Self::top(g);
+        g.running_from = 0;
+        g.reads.clear();
+        g.checks.clear();
+        g.untracking = NONE;
+        g.kept.clear();
+        for fam in g.fams.0.iter_mut() {
+            for b in fam.marks.blocks.iter_mut() {
+                let c = b[COMPUTING];
+                if c == 0 { continue; }
+                b[COMPUTING] = 0;
+                b[PRESENT] &= !c;
+                b[CHECK] &= !c;
+                b[DIRTY] |= c;
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn check_in(&self, x: Id) {
+        let base = self.g().checks.len();
+        self.g().checks.push((x, 0));
+        while self.g().checks.len() > base {
+            let g = self.g();
+            let top = g.checks.len() - 1;
+            let (n, i) = g.checks[top];
+            let (f, s) = (fam_of(n), slot_of(n));
+            if g.fams[f as usize].marks.get(DIRTY, s) {
+                g.checks.pop();
+                self.run(n);
+                continue;
+            }
+            let srcs = Self::sources_of(g, n);
+            let Some(&src) = srcs.get(i as usize) else {
+                g.fams[f as usize].marks.clear(CHECK, s);
+                g.checks.pop();
+                continue;
+            };
+            g.checks[top].1 = i + 1;
+            let marks = &g.fams[fam_of(src) as usize].marks;
+            if marks.get(DIRTY, slot_of(src)) {
+                if marks.get(CHECK, slot_of(src)) {
+                    // A source disposed: as if it changed. The slot runs
+                    // again (and drops it, or panics reading it).
+                    g.checks.pop();
+                    self.run(n);
+                    continue;
+                }
+                self.run(src);
+            }
+            else if marks.get(CHECK, slot_of(src)) { g.checks.push((src, 0)); }
+        }
+    }
+
+    /// Runs derived (or effect) slot `x`'s rule.
+    fn run(&self, x: Id) {
+        let (f, s) = (fam_of(x), slot_of(x));
+        let g = self.g();
+        #[cfg(feature = "std")]
+        if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
+        let fam = &mut g.fams[f as usize];
+        let (b, bit) = fam.marks.block(s);
+        if b[COMPUTING] & bit != 0 { panic!("cycle: a rule reads its own value"); }
+        // Dirty while computing: a rule reading its own slot comes back here
+        // (and stops), never to a value not yet made.
+        b[CHECK] &= !bit;
+        b[COMPUTING] |= bit;
+        let had = b[PRESENT] & bit != 0;
+        // Present from now (with the other marks, one write): a rule that
+        // reads its own slot stops on `COMPUTING` first; an async cell left
+        // with no answer clears it, a stop puts it back.
+        b[PRESENT] |= bit;
+        let kind = fam.kind;
+        let ops: *const dyn Ops<M, B> = fam.ops;
+        let start = g.reads.len();
+        let full = if kind == Kind::Sum {
+            let full = b[GENERAL] & bit != 0;
+            b[GENERAL] &= !bit;
+            // A sink applying differences reads only the changed entries'
+            // cells: what it read before stays read.
+            if had && !full { let old = Self::sources_of(g, x).to_vec(); g.reads.extend_from_slice(&old); }
+            full
+        } else { false };
+        let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
+        // SAFETY: a family's column lives as long as the graph.
+        let through = trace::Through::new(unsafe { &*ops }, if kind == Kind::Effect { "effect" } else { "rule" });
+        #[cfg(feature = "std")]
+        let changed = if g.has_async {
+            // A first run while a hold is open: it reads committed answers
+            // (no last value of its own to show while held).
+            let first = !had && matches!(kind, Kind::Derived | Kind::Member) && self.holds_open();
+            if first { self.g().tasks.first_runs += 1; }
+            // A rule may stop (an async cell with no answer): its frame
+            // comes down, it stays dirty, and the stop goes on.
+            let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| unsafe { (*ops).run(self, s, locate(s), had, full) }));
+            if first { self.g().tasks.first_runs -= 1; }
+            match r {
+                Ok(changed) => changed,
+                Err(p) => { trace::caught(); self.unwound(x, outer, start, had, p) }
+            }
+        } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
+        #[cfg(not(feature = "std"))]
+        let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
+        let changed = changed | (kind == Kind::Sum && self.refold(x, start, ops));
+        drop(through);
+        let g = self.g();
+        (g.running, g.running_from) = outer;
+        let fam = &mut g.fams[f as usize];
+        let (b, bit) = fam.marks.block(s);
+        b[COMPUTING] &= !bit;
+        b[DIRTY] &= !bit;
+        b[CHECK] &= !bit;
+        self.reconcile(x, start);
+        if changed {
+            if kind == Kind::Effect { self.g().fams[f as usize].marks.set(DELIVER, s); } else { self.changed(x); }
+        }
+    }
+
+    /// Sink `x`'s run brought a source up to date (a projection it reads
+    /// by key) whose writes changed cells `x` had read and did not read
+    /// again (`missed`): it folds every entry again, until none is missed;
+    /// whether a run reported a change. Marks the run raised are its own:
+    /// cleared (`GENERAL`; `run` clears the rest).
+    fn refold(&self, x: Id, start: usize, ops: *const dyn Ops<M, B>) -> bool {
+        let mut changed = false;
+        for _ in 0..REFOLD_LIMIT {
+            let g = self.g();
+            let n = g.missed.len();
+            g.missed.retain(|m| m.0 != x);
+            if g.missed.len() == n { break; }
+            g.reads.truncate(start);
+            // SAFETY: as `run`'s call.
+            changed |= unsafe { (*ops).run(self, slot_of(x), locate(slot_of(x)), true, true) };
+        }
+        let g = self.g();
+        if g.missed.iter().any(|m| m.0 == x) {
+            // Still missing cells: left to fold whole at its next run.
+            g.missed.retain(|m| m.0 != x);
+            return changed;
+        }
+        g.fams[fam_of(x) as usize].marks.clear(GENERAL, slot_of(x));
+        changed
+    }
+
+    // ------------------------------------------------------------ effects
+
+    /// Delivers the effects whose values changed.
+    pub fn flush(&mut self) {
+        self.g.get_mut().sc.flushing += 1;
+        // What other threads sent first: their edits are writes like any.
+        #[cfg(feature = "std")]
+        self.receive();
+        // Round by round: the effects pending now, in creation order; those
+        // an effect's apply makes pending go to the next round.
+        // Guarded: a panic in an effect leaves no frame behind, and the
+        // flush ends (its scopes are buried by a later one).
+        // A fresh context: what an effect's apply makes belongs to the
+        // context, not to the scope whose handler or build is running (the
+        // apply's handles are typed by its own scope, which may outlive
+        // that one). A UI enters the effect's scope itself (`Cx::enter`).
+        let outer = if B::SCOPED { core::mem::replace(&mut self.g.get_mut().sc.building, scope::ROOT) } else { 0 };
+        let guard = FlushGuard(self as *const Self);
+        for rounds in 0.. {
+            // A bug in the program (effects that keep writing what they
+            // read): a panic, the graph left sound.
+            if rounds == self.g.get_mut().round_limit {
+                if self.g.get_mut().round_defer {
+                    // The effects wait for the next flush; the bindings
+                    // deliver now, so what they show keeps up.
+                    let g = self.g.get_mut();
+                    let pending = core::mem::take(&mut g.pending);
+                    let (effects, bindings): (Vec<u32>, Vec<u32>) = pending.into_iter().partition(|&f| g.fams[f as usize].made.0.first().is_some_and(|&m| m < LATE));
+                    g.pending = bindings;
+                    self.deliver_round();
+                    let g = self.g.get_mut();
+                    g.pending.extend(effects);
+                    g.deferred = true;
+                    break
+                }
+                self.rounds_exceeded()
+            }
+            self.g.get_mut().round_now = rounds;
+            if !self.deliver_round() { break; }
+        }
+        self.g.get_mut().round_now = 0;
+        core::mem::forget(guard);
+        if B::SCOPED { self.g.get_mut().sc.building = outer; }
+        self.flushed();
+    }
+
+    /// Delivers the effects pending now, in creation order; whether there
+    /// were any.
+    fn deliver_round(&mut self) -> bool {
+        // What the host brings up to date before a round (a UI's layout,
+        // which rules then read as it is now): its writes join the round.
+        if let Some(hook) = self.g.get_mut().round_hook { hook(self); }
+        self.settle_whiches();
+        {
+            let g = self.g.get_mut();
+            if g.pending.is_empty() { return false; }
+            let mut round = core::mem::take(&mut g.round);
+            round.clear();
+            // Bindings wait while effects are pending (delivered once the
+            // effects have settled): their families stay queued.
+            let mut families = g.pending.len();
+            while let Some(f) = g.pending.pop() {
+                let fam = &mut g.fams[f as usize];
+                fam.queued = false;
+                // Its members made meanwhile deliver now.
+                fam.fresh = false;
+                // Reused slots break a family's creation order.
+                if fam.reused { families += 1; }
+                fam.marks.drain_pending(|s| round.push((fam.made[s as usize], id(f, s))));
+            }
+            // Each family's slots come in creation order already: one family
+            // needs nothing, several a stable sort that merges the runs.
+            if families > 1 { round.sort_by_key(|e| e.0); }
+            // A panic in an effect: the round is pending again (those
+            // delivered are fresh: nothing to deliver).
+            let guard = Repend(self as *const Self, &round as *const Vec<(u64, Id)>);
+            for &(_, x) in &round {
+                let (f, s) = (fam_of(x), slot_of(x));
+                // One disposed by an apply before it, this round, looks fresh
+                // and has nothing to deliver.
+                #[cfg(feature = "std")]
+                if self.g.get_mut().has_async {
+                    // Held work under it (a new question in flight, an answer
+                    // not committed, a write that asked): it waits for the
+                    // hold, computed and applied when it commits (its last
+                    // reads join the holds meanwhile).
+                    if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) { self.effect_waits(x); continue; }
+                    // Its compute may stop (an async cell with no answer): it
+                    // waits, looked at again when an answer lands.
+                    if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); continue; }
+                } else { self.refresh(x); }
+                #[cfg(not(feature = "std"))]
+                self.refresh(x);
+                if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
+                    let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[f as usize].ops;
+                    let _through = trace::Through::new(unsafe { &*ops }, "effect");
+                    unsafe { (*ops).apply(self, s) };
+                }
+            }
+            core::mem::forget(guard);
+            // Kept for the next round while small; a large one's memory goes
+            // (kept, it costs 16 to 32 bytes an effect).
+            if round.capacity() <= 1024 { self.g.get_mut().round = round; }
+        }
+        true
+    }
+
+    /// Whether effects (not bindings) are pending: a binding about to
+    /// deliver waits for them.
+    pub(crate) fn effects_pending(&self) -> bool {
+        let g = self.gr();
+        g.pending.iter().any(|&f| g.fams[f as usize].made.0.first().is_some_and(|&m| m < LATE))
+    }
+
+    /// Slot `x` (an effect's) delivers in a later round: pending again.
+    pub(crate) fn repend(&mut self, x: Id) {
+        let g = self.g.get_mut();
+        let fam = &mut g.fams[fam_of(x) as usize];
+        fam.marks.pend(slot_of(x));
+        fam.marks.set(DELIVER, slot_of(x));
+        if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
+    }
+
+    /// Writes deliver nothing by themselves: effects wait for `flush` or a
+    /// transaction's end, as craft_reactive's.
+    #[inline(always)]
+    fn before_write(&mut self) {}
+
+    #[inline(always)]
+    fn after_write(&mut self) {}
+
+    /// Groups writes: effects are delivered once, when the outermost
+    /// transaction ends.
+    pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.before_write();
+        self.g.get_mut().depth += 1;
+        let r = f(self);
+        let g = self.g.get_mut();
+        g.depth -= 1;
+        // Inside a flush (an effect's apply), the flush's next round
+        // delivers what this made pending: no nested flush, so mounting
+        // inside an effect cannot recurse.
+        if g.depth == 0 && g.sc.flushing == 0 { self.flush(); }
+        r
+    }
+}
+
+// ---------------------------------------------------------------- whole
+
+/// Dropped only while unwinding (forgotten otherwise): resets the frames of
+/// the graph it points to (`Cx::reset_frames`).
+struct FrameGuard<M: Mode, B: Brand>(*const Cx<M, B>);
+
+impl<M: Mode, B: Brand> Drop for FrameGuard<M, B> {
+    // SAFETY: made from a live `&Cx`, dropped within its borrow.
+    fn drop(&mut self) { unsafe { (*self.0).reset_frames() } }
+}
+
+/// `flush`'s: the frames reset, and the flush ends.
+struct FlushGuard<M: Mode, B: Brand>(*const Cx<M, B>);
+
+impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
+    fn drop(&mut self) {
+        // SAFETY: made from a live `&mut Cx`, dropped within its borrow.
+        let cx = unsafe { &*self.0 };
+        cx.reset_frames();
+        cx.g().sc.flushing -= 1;
+    }
+}
+
+/// A round of effects: on a panic, pending again (their families queued).
+struct Repend<M: Mode, B: Brand>(*const Cx<M, B>, *const Vec<(u64, Id)>);
+
+impl<M: Mode, B: Brand> Drop for Repend<M, B> {
+    fn drop(&mut self) {
+        // SAFETY: the context and the round outlive the guard (made before
+        // it in `deliver_round`).
+        let (cx, round) = unsafe { (&*self.0, &*self.1) };
+        let g = cx.g();
+        for &(_, x) in round {
+            let fam = &mut g.fams[fam_of(x) as usize];
+            fam.marks.pend(slot_of(x));
+            if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
+        }
+    }
+}
+
+/// `Fam::proxy` of a family not read whole. (A slot of the `Whole`
+/// family, not an id: it fits the record's padding.)
+const NO_PROXY: u32 = u32::MAX;
+
+/// The proxies: a family read as a whole, each a cell. A proxy runs only
+/// when raised to dirty: a member's value changed, a member was made, an
+/// entry inserted, written or removed. So a run is a change; it brings the
+/// other members up to date, so their changes are in it.
+struct WholeCol { slots: core::cell::Cell<u32> }
+
+impl<M: Mode, B: Brand> Ops<M, B> for WholeCol {
+    fn vals(&self) -> *const () { core::ptr::null() }
+    fn run(&self, cx: &Cx<M, B>, s: u32, _: (usize, usize), _: bool, _: bool) -> bool {
+        // Its members read again, each brought up to date (raised to
+        // dirty by the first that changed, the rest may be raised still).
+        let p = id(cx.gr().whole, s);
+        let members = Cx::<M, B>::sources_of(cx.g(), p).to_vec();
+        for m in members {
+            // A member disposed (dirty and check): no longer read.
+            let marks = &cx.gr().fams[fam_of(m) as usize].marks;
+            if marks.get(DIRTY, slot_of(m)) && marks.get(CHECK, slot_of(m)) { continue; }
+            cx.refresh(m);
+            cx.record(m);
+        }
+        true
+    }
+}
+
+// ---------------------------------------------------------------- inputs
+
+struct InputCol<T> { vals: UnsafeCell<Vec<T>> }
+
+impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
+    fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<T>() }
+    // Values stay until reused, and go with the `Vec`.
+}
+
+
+
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A new input cell.
+    pub fn input<T: Shares<M> + Outlives<B>>(&mut self, v: T) -> Input<T, B> { self.input_in(v) }
+
+    /// `input`, its bounds checked by the caller.
+    pub(crate) fn input_in<T>(&mut self, v: T) -> Input<T, B> {
+        self.before_write();
+        let f = self.fam_for(Kind::Input, type_key::<T>(), || {
+            let col = Box::new(InputCol::<T> { vals: UnsafeCell::new(Vec::new()) });
+            col
+        });
+        let fam = &mut self.g.get_mut().fams[f as usize];
+        // SAFETY: the column is `InputCol<T>` (its family is `T`'s).
+        let vals = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Vec<T>>)).get() };
+        let s = match fam.free.pop() {
+            // A freed slot keeps its value until reused (a stale handle reads
+            // a value, never freed memory).
+            Some(s) => { vals[s as usize] = v; fam.marks.revive(s); s }
+            None => { vals.push(v); fam.slot(); vals.len() as u32 - 1 }
+        };
+        self.own(id(f, s));
+        Input::at(id(f, s), self.g.get_mut().root)
+    }
+
+    #[inline(always)]
+    fn input_vals<T>(&self, x: Id) -> *mut Vec<T> {
+        let fam = &self.gr().fams[fam_of(x) as usize];
+        unsafe { (*(fam.vals as *const UnsafeCell<Vec<T>>)).get() }
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Input<T, H>> for Cx<M, B> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, h: Input<T, H>) -> &T {
+        let x = h.of(self);
+        self.record(x);
+        unsafe { (&*self.input_vals::<T>(x)).get_unchecked(slot_of(x) as usize) }
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Writes cell `h` (an input or a state cell): a change only if `v`
+    /// differs from its value (an equal value marks nothing, and wakes
+    /// nothing). `cx[h] = v` and in-place edits through `cx[h]` always
+    /// count as a change: the value is handed out before it is written, so
+    /// nothing is compared.
+    #[inline]
+    pub fn set<H: Settable<B>>(&mut self, h: H, v: H::Value) { h.set_in(self, v) }
+
+    /// Runs `f` with its reads untracked: the running rule does not depend
+    /// on what `f` reads (cells are brought up to date all the same), so a
+    /// change to it does not run the rule again. A rule's body is a track
+    /// block: [`track`](Self::track) inside `f` tracks again, at any depth.
+    /// Any read works inside (cells, keys, collections, helpers), and what
+    /// `f` returns may borrow (`cx.untrack(|cx| &cx[h])`). A read of an
+    /// async cell with no answer still stops the rule. Outside a rule, `f`.
+    ///
+    /// The reads are cut when `f` ends, unwinding too: nothing is checked
+    /// on the read path.
+    pub fn untrack<'a, R>(&'a self, f: impl FnOnce(&'a Self) -> R) -> R {
+        let running = self.gr().running;
+        if outside(running) { return f(self); }
+        #[cfg(feature = "std")]
+        if running == PAR { return par::untrack(|| f(self)); }
+        let g = self.g();
+        let frame = g.running;
+        let outer = core::mem::replace(&mut g.untracking, frame);
+        struct Back<'c, M: Mode, B: Brand> { cx: &'c Cx<M, B>, outer: Id, frame: Id, len: usize, kept: usize }
+        impl<M: Mode, B: Brand> Drop for Back<'_, M, B> {
+            fn drop(&mut self) {
+                let g = self.cx.g();
+                g.untracking = self.outer;
+                g.reads.truncate(self.len);
+                // The outermost untrack block of the frame: its track
+                // blocks' reads come back.
+                if self.outer != self.frame {
+                    while g.kept.len() > self.kept {
+                        let x = g.kept.pop().unwrap();
+                        let srcs = &g.reads[g.running_from..];
+                        if !(srcs.len() <= SMALL && srcs.contains(&x)) { g.reads.push(x); }
+                    }
+                }
+            }
+        }
+        let _back = Back { cx: self, outer, frame, len: g.reads.len(), kept: g.kept.len() };
+        f(self)
+    }
+
+    /// Runs `f` with its reads tracked: what a rule's body is, so this
+    /// matters only inside an [`untrack`](Self::untrack) block, where it
+    /// makes `f`'s reads dependencies again. Outside a rule, `f`.
+    pub fn track<'a, R>(&'a self, f: impl FnOnce(&'a Self) -> R) -> R {
+        let g = self.gr();
+        #[cfg(feature = "std")]
+        if g.running == PAR { return par::track(|| f(self)); }
+        if outside(g.running) || g.untracking != g.running { return f(self); }
+        let g = self.g();
+        let outer = core::mem::replace(&mut g.untracking, NONE);
+        struct Back<'c, M: Mode, B: Brand> { cx: &'c Cx<M, B>, outer: Id, start: usize }
+        impl<M: Mode, B: Brand> Drop for Back<'_, M, B> {
+            fn drop(&mut self) {
+                let g = self.cx.g();
+                g.untracking = self.outer;
+                // Kept: the enclosing untrack block cuts them, then puts
+                // them back.
+                for i in self.start..g.reads.len() { let x = g.reads[i]; g.kept.push(x); }
+            }
+        }
+        let _back = Back { cx: self, outer, start: g.reads.len() };
+        f(self)
+    }
+
+
+    /// Cell `h`'s value, read tracked: `cx[h]` by name (what every read in a
+    /// rule is, outside an untrack block).
+    #[inline]
+    pub fn tracked<H, T>(&self, h: H) -> &T where Self: Index<H, Output = T> { self.track(|cx| &cx[h]) }
+
+    /// Cell `h`'s value, read untracked: `untrack(|cx| &cx[h])`.
+    #[inline]
+    pub fn untracked<H, T>(&self, h: H) -> &T where Self: Index<H, Output = T> { self.untrack(|cx| &cx[h]) }
+
+    /// The running rule depends on `h` without reading it: when `h` changes,
+    /// the rule runs again. A trigger (a reload counter), an async cell (no
+    /// stop if it has not answered: the rule runs now, and again when it
+    /// does), a whole collection (any insert, removal or change; no walk).
+    /// Inside an untrack block, cut like any read. Outside a rule, nothing.
+    #[inline]
+    pub fn depend_on<H: Depend<B>>(&self, h: H) {
+        if outside(self.gr().running) { return; }
+        h.depend_in(self)
+    }
+
+    /// The running rule reads the whole of collection family `f` (a missing
+    /// key, `iter`, `depend_on`): any change to it runs the rule again.
+    /// The running rule reads family `f` as a whole: its proxy, made if
+    /// need be, brought up to date and read (an ordinary cell from there:
+    /// reconciled, untracked, recorded on `settle`'s threads as any).
+    #[inline]
+    fn read_whole(&self, f: u32) {
+        let p = self.proxy_of(f);
+        let p = if p == NONE { self.make_proxy(f) } else { p };
+        self.fetch(p);
+    }
+
+    /// The running rule reads collection `f`'s members: its members cell,
+    /// made if it has none.
+    fn read_members(&self, f: u32) {
+        let s = self.gr().fams[f as usize].members;
+        let p = if s == NO_PROXY { self.make_members(f) } else { id(self.gr().whole, s) };
+        self.fetch(p);
+    }
+
+    /// Collection `f`'s members cell, made: a slot of the `Whole` family
+    /// that reads nothing (a projection's, its producer), raised by
+    /// `members_changed`.
+    #[cold]
+    fn make_members(&self, f: u32) -> Id {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let g = self.g();
+        let w = g.whole;
+        // SAFETY: the `Whole` family's column is a `WholeCol`.
+        let col = unsafe { &*(g.fams[w as usize].ops as *const dyn Ops<M, B> as *const WholeCol) };
+        let s = col.slots.get();
+        col.slots.set(s + 1);
+        g.fams[w as usize].slot();
+        g.fams[w as usize].marks.set(DIRTY, s);
+        let p = id(w, s);
+        g.fams[f as usize].members = s;
+        if g.fams[f as usize].produced {
+            let start = g.reads.len();
+            g.reads.push(project::producer(f));
+            self.reconcile(p, start);
+        }
+        p
+    }
+
+    /// An entry of collection `f` arrived or went: its members cell (if
+    /// any) is raised.
+    pub(crate) fn members_changed(&self, f: u32) {
+        let s = self.gr().fams[f as usize].members;
+        if s == NO_PROXY { return; }
+        let g = self.g();
+        let p = id(g.whole, s);
+        if Self::raise(g, fam_of(p), slot_of(p), true) && g.fams[fam_of(p) as usize].readers[slot_of(p) as usize] != NONE { g.work.push(p); }
+        self.propagate();
+    }
+
+    /// Family `f`'s proxy, or `NONE`.
+    #[inline]
+    pub(crate) fn proxy_of(&self, f: u32) -> Id {
+        let g = self.gr();
+        let p = g.fams[f as usize].proxy;
+        if p == NO_PROXY { NONE } else { id(g.whole, p) }
+    }
+
+    /// Family `f`'s proxy, made: a slot of the `Whole` family, reading
+    /// every member of a family (a collection's proxy reads nothing: its
+    /// writes raise it).
+    #[cold]
+    fn make_proxy(&self, f: u32) -> Id {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let g = self.g();
+        let w = g.whole;
+        // SAFETY: the `Whole` family's column is a `WholeCol`.
+        let col = unsafe { &*(g.fams[w as usize].ops as *const dyn Ops<M, B> as *const WholeCol) };
+        let s = col.slots.get();
+        col.slots.set(s + 1);
+        g.fams[w as usize].slot();
+        g.fams[w as usize].marks.set(DIRTY, s);
+        let p = id(w, s);
+        let fam = &mut g.fams[f as usize];
+        fam.proxy = s;
+        fam.notify.push(p);
+        if fam.kind != Kind::Keyed {
+            let members = fam.readers.len() as u32;
+            let start = g.reads.len();
+            g.reads.extend((0..members).map(|m| id(f, m)));
+            self.reconcile(p, start);
+        } else if fam.produced {
+            // A projection's: its producer (its run reads its sources again).
+            let start = g.reads.len();
+            g.reads.push(project::producer(f));
+            self.reconcile(p, start);
+        }
+        p
+    }
+
+    /// Member `m` of family `f` was made (and computed): its proxy reads it
+    /// too, and runs now (the membership changed), so its readers are raised
+    /// to dirty: one being checked (past the proxy, a source that was
+    /// clean) runs again. A rule that read the proxy in its running frame
+    /// (it, or a rule it reads, made the member) is not raised: it is
+    /// subscribed when its run ends, or cleared then. The member is its own
+    /// doing (a family is read whole only by `depend_on`, which has no
+    /// value to be stale).
+    #[cold]
+    fn member_made(&self, f: u32, m: Id) {
+        let g = self.g();
+        let p = self.proxy_of(f);
+        let start = g.reads.len();
+        let old = Self::sources_of(g, p).to_vec();
+        g.reads.extend_from_slice(&old);
+        g.reads.push(m);
+        self.reconcile(p, start);
+        self.family_changed(f);
+        self.refresh(p);
+    }
+
+    /// Family `f`'s membership changed: its proxy (if any) is raised.
+    pub(crate) fn family_changed(&self, f: u32) {
+        let p = self.proxy_of(f);
+        if p == NONE { return; }
+        let g = self.g();
+        if Self::raise(g, fam_of(p), slot_of(p), true) && g.fams[fam_of(p) as usize].readers[slot_of(p) as usize] != NONE { g.work.push(p); }
+        self.propagate();
+    }
+}
+
+/// What [`Cx::depend_on`] takes: a cell's, a collection's or a family's
+/// handle.
+pub trait Depend<B: Brand>: Copy {
+    #[doc(hidden)]
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>);
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for Input<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.record(self.of(cx)) }
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for State<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.record(self.of(cx)) }
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for Derived<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        // Up to date first: a dependency on a dirty cell would miss its next
+        // change (marking goes from clean to dirty).
+        let x = self.of(cx);
+        cx.refresh(x);
+        cx.record(x)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<B: Brand, H: Under<B>, T> Depend<B> for Async<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        // Its future started if need be; no stop if it has no answer.
+        let x = self.of(cx);
+        let _ = cx.try_read(|cx| cx.refresh(x));
+        cx.record(x)
+    }
+}
+
+impl<B: Brand, H: Under<B>, K, V> Depend<B> for Keyed<K, V, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.read_whole(fam_of(self.of(cx))) }
+}
+
+/// A family, as a group: the rule runs again when a member's value changes
+/// or a member is made (by another's read: one made in the rule's own run
+/// finds it dirty already).
+impl<B: Brand, H: Under<B>, K, V> Depend<B> for Family<K, V, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.read_whole(fam_of(self.of(cx))) }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
+    #[inline(always)]
+    fn index_mut(&mut self, h: Input<T, H>) -> &mut T {
+        h.of(self);
+        self.before_write();
+        self.changed(h.id);
+        self.after_write();
+        unsafe { (&mut *self.input_vals::<T>(h.id)).get_unchecked_mut(slot_of(h.id) as usize) }
+    }
+}
+
+// ---------------------------------------------------------------- state
+
+struct StateCol<T> { packed: UnsafeCell<Packed<T>> }
+impl<M: Mode, B: Brand, T> Ops<M, B> for StateCol<T> {
+    fn vals(&self) -> *const () { &self.packed as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<T>() }
+    fn free(&self, s: u32, _: bool) {
+        // SAFETY: only the graph touches the column, through `&mut Cx`.
+        unsafe { (*self.packed.get()).reset(s) }
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A new cell at `T`'s default, stored only once it differs.
+    pub fn state<T: Default + PartialEq + Shares<M> + Outlives<B>>(&mut self) -> State<T, B> {
+        self.before_write();
+        let f = self.fam_for(Kind::State, type_key::<T>(), || {
+            let col = Box::new(StateCol::<T> { packed: UnsafeCell::new(Packed { default: T::default(), blocks: Vec::new(), len: 0 }) });
+            col
+        });
+        let fam = &mut self.g.get_mut().fams[f as usize];
+        let packed = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Packed<T>>)).get() };
+        let s = match fam.free.pop() {
+            Some(s) => { fam.marks.revive(s); s }
+            None => { let s = packed.push(); fam.slot(); s }
+        };
+        self.own(id(f, s));
+        State::at(id(f, s), self.g.get_mut().root)
+    }
+
+}
+
+/// A cell [`Cx::set`] writes, comparing first.
+pub trait Settable<B: Brand>: Handle<B> {
+    type Value: PartialEq;
+    #[doc(hidden)]
+    fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: Self::Value);
+}
+
+impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Input<T, H> {
+    type Value = T;
+    #[inline]
+    fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
+        let x = self.of(cx);
+        let slot = unsafe { (&mut *cx.input_vals::<T>(x)).get_unchecked_mut(slot_of(x) as usize) };
+        if *slot == v { return; }
+        *slot = v;
+        cx.changed(x);
+    }
+}
+
+impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for State<T, H> {
+    type Value = T;
+    #[inline]
+    fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
+        let x = self.of(cx);
+        let fam = &cx.g.get_mut().fams[fam_of(x) as usize];
+        let packed = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Packed<T>>)).get() };
+        if packed.set(slot_of(x), v) { cx.changed(x); }
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T: PartialEq> Index<State<T, H>> for Cx<M, B> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, h: State<T, H>) -> &T {
+        h.of(self);
+        self.record(h.id);
+        let fam = &self.gr().fams[fam_of(h.id) as usize];
+        unsafe { (*(*(fam.vals as *const UnsafeCell<Packed<T>>)).get()).get(slot_of(h.id)) }
+    }
+}
+
+// ---------------------------------------------------------------- derived
+
+/// A derived family's column (FAMILIES.md step B): its key space `S`
+/// (what a slot is besides its value), its values, its task `T` (how a
+/// slot's value is computed). `derive`: `Slots` and `PerSlot` (each slot
+/// its closure); `family`: `Keys` and `PerKey` (one closure given the
+/// key). Monomorphized: each pair compiles to what it was apart. `repr(C)`,
+/// space and values first: `at` reads a family's whatever its task
+/// (`MemberCol`).
+#[repr(C)]
+struct DerivedCol<S, V, T> { space: S, vals: Chunks<MaybeUninit<V>>, task: T }
+
+/// A family's column seen from `at`: its keys and values (the task left
+/// out: the prefix of any `DerivedCol<Keys<K>, V, _>`).
+type MemberCol<K, V> = DerivedCol<Keys<K>, V, ()>;
+
+/// A key space.
+trait Space {
+    /// Its slots are made by keys, and go only with the family: emptied
+    /// when it is.
+    const KEYED: bool;
+    /// Drops slot `s`'s key (the family goes).
+    fn drop_slot(&self, _s: u32) {}
+    /// Empties it (the family disposed whole).
+    fn empty(&mut self) {}
+    /// Slot `s` has something to compute from (a map's entry is there).
+    #[inline(always)]
+    fn present<M: Mode, B: Brand>(&self, _cx: &Cx<M, B>, _s: u32) -> bool { true }
+}
+
+/// Slots made one at a time (`derive`), nothing but their place.
+struct Slots;
+impl Space for Slots { const KEYED: bool = false; }
+
+/// Slots made by keys: a sorted index and the keys in slot order.
+#[repr(C)]
+struct Keys<K> { index: UnsafeCell<Sorted<K>>, keys: Chunks<K> }
+impl<K> Keys<K> {
+    fn new() -> Self { Keys { index: UnsafeCell::new(Sorted::new()), keys: Chunks::new() } }
+}
+impl<K> Space for Keys<K> {
+    const KEYED: bool = true;
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.keys.at(s)) } }
+    fn empty(&mut self) {
+        self.keys.empty();
+        *self.index.get_mut() = Sorted::new();
+    }
+}
+
+/// Slots over a collection's (`cx.map`): slot `s` is entry `s`, its key
+/// and value the task's input. `fam`: the map's own family.
+/// `P`: the collection is a projection's (a cell writes it): a member
+/// reads its producer first (an edge: checked through it), so it never
+/// runs over entries the producer has yet to write. A constant: a plain
+/// collection's maps test nothing.
+#[repr(C)]
+struct Over<K, V, const P: bool = false> { src: u32, fam: u32, _kv: PhantomData<fn() -> (K, V)> }
+impl<K, V, const P: bool> Space for Over<K, V, P> {
+    const KEYED: bool = false;
+    #[inline(always)]
+    fn present<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> bool {
+        if P { cx.fetch(project::producer(self.src)) }
+        cx.gr().fams[self.src as usize].marks.get(PRESENT, s)
+    }
+}
+
+/// How a family over key space `S` computes a slot's value.
+trait Work<M: Mode, B: Brand, S, V> {
+    /// Slot `s`'s value (at `at`).
+    fn call(&self, cx: &Cx<M, B>, space: &S, s: u32, at: (usize, usize)) -> V;
+    /// Drops slot `s`'s part of the task (it is freed, or the family goes).
+    fn drop_slot(&self, _s: u32) {}
+    /// Family `f`'s settle ([`Ops::settle`]).
+    fn settle(&self, _cx: &Cx<M, B>, _f: u32, _space: &S) {}
+    /// The rule's type, when the task hides it (`Ops::site`).
+    fn site(&self) -> Option<&'static str> { None }
+}
+
+/// A `which` family's task: a key's member is whether the choice is that
+/// key. Members read the choice without depending on it (a new choice
+/// would otherwise run every member, a check per row); `settle` marks the
+/// members of the key the choice left and the key it took.
+struct WhichTask<K> { source: Id, last: UnsafeCell<K> }
+impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> for WhichTask<K> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> bool {
+        cx.refresh(self.source);
+        // SAFETY: the slot was pushed with its key (at `at`).
+        cx.derived_value::<K>(self.source) == unsafe { &*space.keys.at_in(at) }
+    }
+    fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) {
+        cx.refresh(self.source);
+        let now = cx.derived_value::<K>(self.source);
+        // SAFETY: only settle touches `last`, never reentrantly.
+        let last = unsafe { &mut *self.last.get() };
+        if *now == *last { return; }
+        let old = core::mem::replace(last, now.clone());
+        // SAFETY: the index is not borrowed across these lookups.
+        let index = unsafe { &*space.index.get() };
+        for key in [&old, now] {
+            let Some(s) = index.get(key) else { continue };
+            let fam = &mut cx.g().fams[f as usize];
+            if fam.marks.get(DEAD, s) { continue; }
+            // Dirty, its readers checked through it (as a source that may
+            // have changed): they run only if its answer did.
+            fam.marks.dirty(s);
+            if fam.readers[s as usize] != NONE { cx.g().work.push(id(f, s)); cx.propagate(); }
+        }
+    }
+}
+
+/// A family's rules, one per slot, behind one vtable: the column's code
+/// is the value type's, shared by every rule of that type, and a rule's
+/// own code is its call and its drop.
+trait SlotRules<M: Mode, B: Brand, V> {
+    /// The rule at `at`, run.
+    fn call(&self, cx: &Cx<M, B>, at: (usize, usize)) -> V;
+    /// Drops slot `s`'s rule.
+    fn drop_slot(&self, s: u32);
+    /// The rule's type (`Ops::site`).
+    fn site(&self) -> &'static str;
+}
+impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> SlotRules<M, B, V> for Chunks<F> {
+    fn call(&self, cx: &Cx<M, B>, at: (usize, usize)) -> V {
+        // SAFETY: the slot was pushed (at `at`).
+        unsafe { (*self.at_in(at))(cx) }
+    }
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
+    fn site(&self) -> &'static str { site_name::<F>() }
+}
+
+/// Each slot its own closure, of the family's one type (`derive`'s).
+struct PerSlot<'a, M: Mode, B: Brand, V>(Box<dyn SlotRules<M, B, V> + 'a>);
+impl<'a, M: Mode, B: Brand, V> PerSlot<'a, M, B, V> {
+    fn new<F: Fn(&Cx<M, B>) -> V + 'a>() -> Self { PerSlot(Box::new(Chunks::<F>::new())) }
+    /// The rules, as their type.
+    ///
+    /// # Safety
+    /// `F` is the type the family was made with (`new`).
+    unsafe fn rules<F>(&self) -> &Chunks<F> { unsafe { &*(&*self.0 as *const dyn SlotRules<M, B, V> as *const Chunks<F>) } }
+}
+impl<M: Mode, B: Brand, V> Work<M, B, Slots, V> for PerSlot<'_, M, B, V> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, _: &Slots, _: u32, at: (usize, usize)) -> V { self.0.call(cx, at) }
+    fn drop_slot(&self, s: u32) { self.0.drop_slot(s) }
+    fn site(&self) -> Option<&'static str> { Some(self.0.site()) }
+}
+
+/// One closure, given the slot's key.
+struct PerKey<F>(F);
+impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKey<F> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
+        // SAFETY: the slot was pushed with its key (at `at`).
+        (self.0)(cx, unsafe { &*space.keys.at_in(at) })
+    }
+}
+
+/// One closure, given the source entry's key and value.
+struct PerEntry<F>(F);
+impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> Work<M, B, Over<K, V, P>, W> for PerEntry<F> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Over<K, V, P>, s: u32, _: (usize, usize)) -> W {
+        let d = cx.keyed_ref::<K, V>(space.src);
+        // SAFETY: entry `s` is present (`Over::present`, asked first).
+        (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() })
+    }
+}
+
+/// A map over a map: member `s` reads the source map's member `s` (an
+/// ordinary edge, as any read) and gives `f` of its key and value.
+struct PerMapped<F, W0> { f: F, from: u32, _w: PhantomData<fn() -> W0> }
+impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool> Work<M, B, Over<K, (), P>, W> for PerMapped<F, W0> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Over<K, (), P>, s: u32, _: (usize, usize)) -> W {
+        let x = cx.map_member::<W0>(self.from, s);
+        cx.fetch(x);
+        let d = cx.keyed_ref::<K, ()>(space.src);
+        (self.f)(cx, &d.keys[s as usize], cx.derived_value::<W0>(x))
+    }
+}
+
+impl<S: Space, V, T> DerivedCol<S, V, T> {
+    /// A map's member of an entry gone: no value (its old one dropped), a
+    /// change if it had one. So an entry that comes back is a change again
+    /// (a fold over the map sees it), whatever its value.
+    #[cold]
+    fn absent<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool) -> bool where S: MapSpace {
+        // On `settle`'s threads, the slots run are marked present after the
+        // block (a thread touches no marks): this one runs on the graph's.
+        #[cfg(feature = "std")]
+        if cx.gr().running == PAR { par::conflict() }
+        // `run` marked it present.
+        cx.g().fams[self.space.fam() as usize].marks.clear(PRESENT, s);
+        // SAFETY: it held a value when `had`.
+        if had { unsafe { (*self.vals.at_in(at)).assume_init_drop() } }
+        had
+    }
+}
+
+/// The family a key space's slots are in, for one whose slots may have
+/// nothing to compute from (a map's; the others never ask).
+trait MapSpace { fn fam(&self) -> u32 { unreachable!() } }
+impl MapSpace for Slots {}
+impl<K> MapSpace for Keys<K> {}
+impl<K, V, const P: bool> MapSpace for Over<K, V, P> { fn fam(&self) -> u32 { self.fam } }
+
+impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
+    fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    fn site(&self) -> &'static str { self.task.site().unwrap_or_else(site_name::<Self>) }
+    fn settle(&self, cx: &Cx<M, B>, f: u32) { self.task.settle(cx, f, &self.space) }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<V>() }
+    #[inline]
+    fn run(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // A map's member of an entry gone: a change (its readers see the
+        // entry missing), its value as it was (none if it had none).
+        if !self.space.present(cx, s) { return self.absent(cx, s, at, had) }
+        let v = self.task.call(cx, &self.space, s, at);
+        // SAFETY: slot `s` was pushed (at `at`); its value is initialized
+        // when `had`.
+        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
+    }
+    #[cfg(feature = "audit")]
+    fn audit(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize)) -> bool {
+        if !self.space.present(cx, s) { return false }
+        let v = self.task.call(cx, &self.space, s, at);
+        // SAFETY: a clean present slot holds its value.
+        unsafe { (*self.vals.at_in(at)).assume_init_ref() != &v }
+    }
+    fn release(&mut self, present: &Plane, dead: &Plane) {
+        // A keyed slot holds its key until the family goes; a slot's rule
+        // goes when it is freed (`dead`).
+        for s in 0..self.vals.len.get() {
+            if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+            self.space.drop_slot(s);
+            if !dead.contains(s) { self.task.drop_slot(s) }
+        }
+    }
+    fn free(&self, s: u32, present: bool) {
+        // SAFETY: slot `s` holds its rule (and its value when `present`);
+        // nothing runs it now.
+        if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+        self.task.drop_slot(s);
+    }
+    fn clear(&mut self, present: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+        if S::KEYED {
+            self.space.empty();
+            self.vals.empty();
+        }
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A value computed by `f` from the cells it reads, when read. If `f`
+    /// returns a future (`|cx| { let id = cx[x]; async move { … } }`), the
+    /// cell is async ([`Async`], `std` feature): its value is the future's
+    /// answer. Which it is, the compiler decides ([`Value`]): a rule
+    /// returning a value is today's derived cell, with no poll and no check.
+    pub fn derive<Mk, R: Value<Mk>, F: Fn(&Cx<M, B>) -> R + Holds<M> + Outlives<B>>(&mut self, f: F) -> R::Cell<B> where R::Out: Shares<M> + Outlives<B>, R: Holds<M> + Outlives<B> {
+        R::derive_in(self, f)
+    }
+
+    /// A derived cell (`derive` of a rule returning a value).
+    fn derive_now<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> { self.derive_in(f) }
+
+    /// `derive` of a rule returning a value, its bounds checked by the
+    /// caller.
+    pub(crate) fn derive_in<T: PartialEq, F: Fn(&Cx<M, B>) -> T>(&mut self, f: F) -> Derived<T, B> {
+        self.before_write();
+        let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
+            Box::new(DerivedCol::<Slots, T, PerSlot<M, B, T>> { space: Slots, vals: Chunks::new(), task: PerSlot::new::<F>() })
+        });
+        let fam = &self.g.get_mut().fams[fam_id as usize];
+        // SAFETY: the family's column is `DerivedCol<Slots, T, PerSlot<M,
+        // B, T>>` of rules `F` (its key is `F`'s type, which determines `T`).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Slots, T, PerSlot<M, B, T>>) };
+        let rules = unsafe { col.task.rules::<F>() };
+        let s = match self.reuse_slot(fam_id) {
+            Some(s) => { rules.put(s, f); s }
+            None => { let s = rules.push(f); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); s }
+        };
+        Derived::at(self.derived_made(fam_id, s), self.g.get_mut().root)
+    }
+
+    #[inline(always)]
+    fn derived_value<T>(&self, x: Id) -> &T {
+        let fam = &self.gr().fams[fam_of(x) as usize];
+        unsafe { (*(*(fam.vals as *const Chunks<MaybeUninit<T>>)).at(slot_of(x))).assume_init_ref() }
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Derived<T, H>> for Cx<M, B> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, h: Derived<T, H>) -> &T {
+        h.of(self);
+        self.fetch(h.id);
+        self.derived_value(h.id)
+    }
+}
+
+// ---------------------------------------------------------------- in place, writable, which
+
+/// `derive_in_place`'s column: values, and each slot's closure and first
+/// value.
+struct InPlace<F, V> { vals: Chunks<MaybeUninit<V>>, task: Chunks<(F, V)> }
+
+impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> for InPlace<F, V> {
+    fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<V>() }
+    #[inline]
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // SAFETY: slot `s` was pushed (at `at`) with its rule and first
+        // value; its value is initialized when `had`.
+        let (f, init) = unsafe { &*self.task.at_in(at) };
+        let slot = unsafe { &mut *self.vals.at_in(at) };
+        // The first run (or one after a panic left it without a value)
+        // starts from the first value.
+        if !had { slot.write(init.clone()); }
+        f(cx, unsafe { slot.assume_init_mut() }) || !had
+    }
+    fn release(&mut self, present: &Plane, dead: &Plane) {
+        for s in 0..self.vals.len.get() {
+            if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+            if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.task.at(s)) } }
+        }
+    }
+    fn free(&self, s: u32, present: bool) {
+        if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+        unsafe { core::ptr::drop_in_place(self.task.at(s)) }
+    }
+}
+
+/// `which`: the key a cell chooses, and per key whether it is the one.
+pub struct Which<K, B: Brand = Dynamic, Stamp = <B as Brand>::Stamp> { source: Derived<K, B, Stamp>, is: Family<K, bool, B, Stamp> }
+impl<K, B: Brand> Clone for Which<K, B> { fn clone(&self) -> Self { *self } }
+impl<K, B: Brand> Copy for Which<K, B> {}
+
+impl<K: Ord + Clone + PartialEq, B: Brand> Which<K, B> {
+    /// Whether `key` is the one chosen: a rule asking runs again only when
+    /// the answer for `key` changes (a new choice runs the rules of the
+    /// key it left and the key it took).
+    /// Outside rules, the source read: no member made.
+    pub fn is<M: Mode, C: Brand>(self, cx: &Cx<M, C>, key: &K) -> bool where B: Under<C> {
+        if outside(cx.gr().running) { return cx[self.source] == *key; }
+        *cx.at(self.is, key)
+    }
+    /// The key chosen (a read of the source cell).
+    pub fn get<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> &K where B: Under<C> { &cx[self.source] }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A derived cell whose rule edits its value in place, starting from
+    /// `init`, and returns whether it changed: a reader runs again only
+    /// then. For a value worth keeping between runs (a buffer rewritten, a
+    /// list updated where it differs) instead of built anew and compared.
+    pub fn derive_in_place<T: Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut T) -> bool + Holds<M> + Outlives<B>>(&mut self, init: T, f: F) -> Derived<T, B> {
+        self.before_write();
+        let fam_id = self.fam_for(Kind::Derived, type_key::<InPlace<F, T>>(), || {
+            let col = Box::new(InPlace::<F, T> { vals: Chunks::new(), task: Chunks::new() });
+            col
+        });
+        let fam = &mut self.g.get_mut().fams[fam_id as usize];
+        // SAFETY: the family's column is `InPlace<F, T>` (its key is that
+        // type).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const InPlace<F, T>) };
+        let s = match fam.free.pop() {
+            Some(s) => { col.task.put(s, (f, init)); fam.marks.revive(s); s }
+            None => { let s = col.task.push((f, init)); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
+        };
+        fam.marks.set(DIRTY, s);
+        self.own(id(fam_id, s));
+        Derived::at(id(fam_id, s), self.g.get_mut().root)
+    }
+
+    /// A derived cell that may also be written (`cx[w] = v`, `cx.set`): the
+    /// write holds until a cell `f` read changes, which computes it again.
+    /// A draft of a source (an edited name, reset when the source changes).
+    pub fn writable<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Writable<T, B> {
+        let d = self.derive_in(f);
+        Writable::at(d.id, self.g.get_mut().root)
+    }
+
+    /// The key `source` chooses, asked per key ([`Which::is`]): a list's
+    /// rows ask whether they are the selected one, and a new choice runs
+    /// two rows, not all.
+    pub fn which<K: Ord + Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> K + Holds<M> + Outlives<B>>(&mut self, source: F) -> Which<K, B> {
+        let source = self.derive_now(source);
+        let root = self.g.get_mut().root;
+        // The same as `family`, unbounded: a handle is `Send`, `Sync`, and
+        // as long-lived as the brand.
+        self.before_write();
+        // The choice now, computed (`derive_now` makes the cell dirty: its
+        // value is not there to read before it runs).
+        self.fetch(source.id);
+        let last = UnsafeCell::new(self.derived_value::<K>(source.id).clone());
+        let col = Box::new(DerivedCol::<Keys<K>, bool, WhichTask<K>> { space: Keys::new(), vals: Chunks::new(), task: WhichTask { source: source.id, last } });
+        let fam = self.new_fam(Kind::Member, col);
+        self.g.get_mut().fams[fam as usize].transient = true;
+        self.g.get_mut().whiches.push(fam);
+        Which { source, is: Family::at(id(fam, WHOLE), root) }
+    }
+
+    /// Writes `v` to input `h` and returns the value it had.
+    pub fn replace<T, H: Under<B>>(&mut self, h: Input<T, H>, v: T) -> T { core::mem::replace(&mut self[h], v) }
+
+    /// Writes `T::default()` to input `h` and returns the value it had.
+    pub fn take<T: Default, H: Under<B>>(&mut self, h: Input<T, H>) -> T { core::mem::take(&mut self[h]) }
+
+    /// Whether anything reads cell `h` now: a rule, a derived cell, an
+    /// effect or a watcher. A host asks it of an animation clock: no
+    /// reader, no frame to schedule.
+    pub fn is_observed<H: Handle<B>>(&self, h: H) -> bool {
+        let x = h.raw();
+        self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE
+    }
+
+    /// The number of entries of collection `c` (a read of its members: an
+    /// entry arriving or going runs the rule again, a change to one does
+    /// not).
+    pub fn len<C: Collection<B>>(&self, c: C) -> usize {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        self.read_members(f);
+        self.gr().fams[f as usize].marks.blocks.iter().map(|b| b[PRESENT].count_ones() as usize).sum()
+    }
+
+    /// The keys of collection `c`, in slot order (a read of its members, as
+    /// `len`: an edit to an entry does not run the rule again).
+    pub fn keys<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = &'a C::K> where C::K: Ord + Clone + 'a, C::V: 'a {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        self.read_members(f);
+        let col = self.keyed_ref::<C::K, C::V>(f);
+        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
+        col.keys.iter().enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, k)| k)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Writable<T, H>> for Cx<M, B> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, h: Writable<T, H>) -> &T {
+        h.of(self);
+        self.fetch(h.id);
+        self.derived_value(h.id)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Writable<T, H>> for Cx<M, B> {
+    /// The value to write: brought up to date first (a source changed
+    /// before would compute it again after, over the write); its readers
+    /// run again.
+    fn index_mut(&mut self, h: Writable<T, H>) -> &mut T {
+        let x = h.of(self);
+        self.before_write();
+        self.outermost(|| self.refresh(x));
+        self.changed(x);
+        self.after_write();
+        let fam = &self.gr().fams[fam_of(x) as usize];
+        // SAFETY: refreshed: the slot holds a value.
+        unsafe { (*(*(fam.vals as *const Chunks<MaybeUninit<T>>)).at(slot_of(x))).assume_init_mut() }
+    }
+}
+
+impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Writable<T, H> {
+    type Value = T;
+    fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
+        let x = self.of(cx);
+        cx.outermost(|| cx.refresh(x));
+        if *cx.derived_value::<T>(x) == v { return; }
+        cx[self] = v;
+    }
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for Writable<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        let x = self.of(cx);
+        cx.refresh(x);
+        cx.record(x)
+    }
+}
+
+// ---------------------------------------------------------------- effects
+
+/// An effect family's rules, a `(compute, apply)` pair per slot, behind
+/// one vtable: the column's code is the value type's (`SlotRules`).
+trait EffectRules<M: Mode, B: Brand, T> {
+    /// The compute at `at`, run.
+    fn compute(&self, cx: &Cx<M, B>, at: (usize, usize)) -> T;
+    /// Slot `s`'s apply, given `v`.
+    fn apply(&self, cx: &mut Cx<M, B>, s: u32, v: T);
+    /// Drops slot `s`'s pair.
+    fn drop_slot(&self, s: u32);
+    /// The pair's type (`Ops::site`).
+    fn site(&self) -> &'static str;
+}
+impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> EffectRules<M, B, T> for Chunks<(C, A)> {
+    fn compute(&self, cx: &Cx<M, B>, at: (usize, usize)) -> T {
+        // SAFETY: the slot was pushed (at `at`).
+        unsafe { ((*self.at_in(at)).0)(cx) }
+    }
+    fn apply(&self, cx: &mut Cx<M, B>, s: u32, v: T) {
+        // SAFETY: only the flush calls a slot's apply, never reentrantly.
+        unsafe { ((*self.at(s)).1)(cx, v) }
+    }
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
+    /// Its compute's type: the apply is made beside it.
+    fn site(&self) -> &'static str { site_name::<C>() }
+}
+
+struct EffectCol<'a, M: Mode, B: Brand, T> { rules: Box<dyn EffectRules<M, B, T> + 'a>, vals: Chunks<MaybeUninit<T>> }
+
+impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, T> {
+    fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    fn site(&self) -> &'static str { self.rules.site() }
+    #[inline]
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        let v = self.rules.compute(cx, at);
+        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
+    }
+    fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
+        // SAFETY: a delivered slot holds its value; it does not move.
+        let v = unsafe { (*self.vals.at(s)).assume_init_ref().clone() };
+        self.rules.apply(cx, s, v);
+    }
+    fn release(&mut self, present: &Plane, dead: &Plane) {
+        for s in 0..self.vals.len.get() {
+            if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+            if !dead.contains(s) { self.rules.drop_slot(s) }
+        }
+    }
+    fn free(&self, s: u32, present: bool) {
+        // SAFETY: as `DerivedCol`'s; freed after the flush, so its apply is
+        // not running.
+        if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+        self.rules.drop_slot(s);
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Runs `compute` (tracked) and hands its value to `apply` whenever it
+    /// changes, when the outermost transaction ends.
+    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) -> Effect<B> { self.effect_in(compute, apply) }
+
+    /// `effect`, its bounds checked by the caller.
+    pub(crate) fn effect_in<T: PartialEq + Clone, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T)>(&mut self, compute: C, apply: A) -> Effect<B> {
+        self.before_write();
+        let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
+            Box::new(EffectCol::<M, B, T> { rules: Box::new(Chunks::<(C, A)>::new()), vals: Chunks::new() })
+        });
+        let fam = &self.g.get_mut().fams[fam_id as usize];
+        // SAFETY: the family's column is `EffectCol<M, B, T>` of pairs
+        // `(C, A)` (its key is their type, which determines `T`).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const EffectCol<M, B, T>) };
+        let rules = unsafe { &*(&*col.rules as *const dyn EffectRules<M, B, T> as *const Chunks<(C, A)>) };
+        let (s, reused) = match self.reuse_slot(fam_id) {
+            Some(s) => { rules.put(s, (compute, apply)); (s, true) }
+            None => { let s = rules.push((compute, apply)); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); (s, false) }
+        };
+        self.effect_made(fam_id, s, reused)
+    }
+
+    /// A freed slot of family `f`, revived, for a new cell's rule (`None`:
+    /// none freed; the caller pushes one, then `new_slot`). The rest of a
+    /// new cell is its type's; this, every type's.
+    fn reuse_slot(&mut self, f: u32) -> Option<u32> {
+        let fam = &mut self.g.get_mut().fams[f as usize];
+        let s = fam.free.pop()?;
+        fam.marks.revive(s);
+        Some(s)
+    }
+
+    /// A slot pushed to family `f`'s columns: its marks and edges too.
+    fn new_slot(&mut self, f: u32) { self.g.get_mut().fams[f as usize].slot() }
+
+    /// Effect slot `s` of family `f`, its rule in place (in a freed slot
+    /// when `reused`): queued to run, owned by the scope being built.
+    fn effect_made(&mut self, f: u32, s: u32, reused: bool) -> Effect<B> {
+        let g = self.g.get_mut();
+        let made = g.made;
+        g.made += 1;
+        let fam = &mut g.fams[f as usize];
+        if reused { fam.made[s as usize] = made; fam.reused = true; } else { fam.made.push(made); }
+        fam.marks.set(DIRTY, s);
+        fam.marks.pend(s);
+        if !fam.queued { fam.queued = true; g.pending.push(f); }
+        self.own(id(f, s));
+        let (scope, generation) = self.building();
+        Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
+    }
+
+    /// Derived slot `s` of family `f`, its rule in place: dirty, owned by
+    /// the scope being built.
+    fn derived_made(&mut self, f: u32, s: u32) -> Id {
+        self.g.get_mut().fams[f as usize].marks.set(DIRTY, s);
+        self.own(id(f, s));
+        id(f, s)
+    }
+}
+
+// ---------------------------------------------------------------- families
+
+// ---------------------------------------------------------------- watchers
+
+/// Calls each slot's `f` when its cell's value changes: an effect without
+/// a value of its own (the cell's equality cutoff decides).
+struct WatchCol<F> { rules: Chunks<(Id, F)> }
+
+impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
+    fn vals(&self) -> *const () { core::ptr::null() }
+    #[inline]
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // Read (and so brought up to date) the cell: its changes reach the
+        // watcher only while it is fresh. The first run delivers nothing.
+        let target = unsafe { (*self.rules.at_in(at)).0 };
+        cx.refresh(target);
+        cx.record(target);
+        had
+    }
+    fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
+        // SAFETY: only the flush calls a slot's apply.
+        unsafe { ((*self.rules.at(s)).1)(cx) }
+    }
+    fn release(&mut self, _: &Plane, dead: &Plane) {
+        for s in 0..self.rules.len.get() { if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } } }
+    }
+    fn free(&self, s: u32, _: bool) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Calls `f` whenever cell `h`'s value changes (compared, as an
+    /// effect's), when the outermost transaction ends or at `flush`.
+    pub fn on_change<H: Handle<B>, F: FnMut(&mut Cx<M, B>) + Holds<M> + Outlives<B>>(&mut self, h: H, f: F) -> Effect<B> {
+        let target = h.raw();
+        let fam_id = self.fam_for(Kind::Effect, type_key::<WatchCol<F>>(), || Box::new(WatchCol::<F> { rules: Chunks::new() }));
+        let g = self.g.get_mut();
+        let fam = &mut g.fams[fam_id as usize];
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const WatchCol<F>) };
+        let s = match fam.free.pop() {
+            Some(s) => { col.rules.put(s, (target, f)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
+            None => { let s = col.rules.push((target, f)); fam.slot(); fam.made.push(g.made); s }
+        };
+        let made = g.made;
+        g.made += 1;
+        fam.marks.set(DIRTY, s);
+        fam.marks.pend(s);
+        if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
+        self.own(id(fam_id, s));
+        let (scope, generation) = self.building();
+        Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A value per key, `f`'s for that key, made when a key is first read.
+    /// `f` is shared by the members, which `settle` may run on several
+    /// threads at once: `Sync` too in a shared context.
+    pub fn family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, f: F) -> Family<K, V, B> { self.family_in(f) }
+
+    /// `family`, its bounds checked by the caller.
+    pub(crate) fn family_in<K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V>(&mut self, f: F) -> Family<K, V, B> {
+        self.before_write();
+        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f) });
+        let fam = self.new_fam(Kind::Member, col);
+        Family::at(id(fam, WHOLE), self.g.get_mut().root)
+    }
+
+    /// A family whose rule may read other keys of the same family (it is
+    /// handed its own handle), for attributes defined over a structure (a
+    /// node's depth from its parent's, a folder's size from its
+    /// children's). A key that reaches itself is a cycle and panics.
+    pub fn recursive_family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, rule: F) -> Family<K, V, B> {
+        self.before_write();
+        // The family's number is the next one: the rule captures its handle.
+        let g = self.g.get_mut();
+        let this = Family::<K, V, B>::at(id(g.fams.len() as u32, WHOLE), g.root);
+        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<_>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(move |cx: &Cx<M, B>, k: &K| rule(cx, this, k)) });
+        let fam = self.new_fam(Kind::Member, col);
+        debug_assert_eq!(id(fam, WHOLE), this.id);
+        this
+    }
+
+    /// Family `h`'s value for `key`.
+    pub fn at<K: Ord + Clone, V: PartialEq, H: Under<B>>(&self, h: Family<K, V, H>, key: &K) -> &V {
+        let f = fam_of(h.of(self));
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR {
+            // Threads share the graph: a member there already, or stop.
+            let col = self.gr().fams[f as usize].ops as *const dyn Ops<M, B> as *const MemberCol<K, V>;
+            let Some(s) = (unsafe { &*(*col).space.index.get() }).get(key) else { par::conflict() };
+            let x = id(f, s);
+            self.refresh(x);
+            self.record(x);
+            return self.derived_value(x);
+        }
+        let (s, made) = {
+            let fam = &mut self.g().fams[f as usize];
+            // SAFETY: a family's column begins with its keys and values
+            // (`repr(C)`), whatever its task's type: `MemberCol<K, V>`.
+            let col = fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>;
+            let index = unsafe { &mut *(*col).space.index.get() };
+            match index.get(key) {
+                Some(s) => (s, false),
+                None => {
+                    // A transient family's members nothing reads, or a
+                    // family's forgotten ones (`forget`): reused.
+                    let s = if !fam.free.is_empty() { self.reuse_member::<K, V>(f, key) } else { None };
+                    let fam = &mut self.g().fams[f as usize];
+                    let s = match s {
+                        Some(s) => s,
+                        None => {
+                            let s = unsafe { (*col).space.keys.push(key.clone()) };
+                            unsafe { (*col).vals.push(MaybeUninit::uninit()) };
+                            index.get_or_insert(key.clone(), || s);
+                            fam.slot();
+                            s
+                        }
+                    };
+                    fam.marks.set(DIRTY, s);
+                    (s, fam.proxy != NO_PROXY)
+                }
+            }
+        };
+        let x = id(f, s);
+        if made { self.refresh(x); self.member_made(f, x); }
+        self.fetch(x);
+        self.derived_value(x)
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Drops `key`'s member of family `h` when nothing reads it: its value
+    /// goes, it stops reading its sources, and its slot is taken by a key
+    /// read later. Whether it went (`false`: no member of `key`, or a rule
+    /// reads it, as a rule that read it last run does until it runs
+    /// again).
+    ///
+    /// For families keyed by what comes and goes (a parse's node ids, a
+    /// document's lines): a key that will not be asked again need not keep
+    /// its member. Read again, a forgotten key's member is made afresh.
+    pub fn forget<K: Ord + Clone, V: PartialEq, H: Under<B>>(&mut self, h: Family<K, V, H>, key: &K) -> bool {
+        let f = fam_of(h.of(self));
+        let g = self.g.get_mut();
+        let fam = &g.fams[f as usize];
+        // SAFETY: a family's column begins with its keys and values
+        // (`repr(C)`), whatever its task's type: `MemberCol<K, V>`.
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
+        // SAFETY: no rule runs (`&mut self`): nothing else holds the index.
+        let index = unsafe { &mut *col.space.index.get() };
+        let Some(s) = index.get(key) else { return false };
+        if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) || fam.proxy != NO_PROXY { return false; }
+        let x = id(f, s);
+        let mut k = 0;
+        while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
+        let fam = &mut g.fams[f as usize];
+        let w = &mut fam.sources[s as usize];
+        if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
+        *w = NONE;
+        // SAFETY: a present slot holds its value; its key stays in the slot
+        // (dropped when the slot is reused or the family goes).
+        if fam.marks.get(PRESENT, s) { unsafe { (*col.vals.at(s)).assume_init_drop() } }
+        index.remove(key);
+        let (b, bit) = fam.marks.block(s);
+        for p in b.iter_mut() { *p &= !bit; }
+        fam.free.push(s);
+        true
+    }
+
+    /// A freed member of transient family `f` nothing reads, made blank:
+    /// cut from its sources, its value and key dropped (the key taken off
+    /// the index). Those read again since are passed over.
+    /// Taken for `key` (its key and index entry set).
+    #[cold]
+    #[inline(never)]
+    fn reuse_member<K: Ord + Clone, V>(&self, f: u32, key: &K) -> Option<u32> {
+        let g = self.g();
+        loop {
+            let s = g.fams[f as usize].free.pop()?;
+            let fam = &g.fams[f as usize];
+            if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
+            let x = id(f, s);
+            let mut k = 0;
+            while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
+            let fam = &mut g.fams[f as usize];
+            let w = &mut fam.sources[s as usize];
+            if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
+            *w = NONE;
+            // SAFETY: a family's column is `MemberCol<K, V>` (`repr(C)`).
+            let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
+            unsafe {
+                if fam.marks.get(PRESENT, s) { (*col.vals.at(s)).assume_init_drop() }
+                let index = &mut *col.space.index.get();
+                // A forgotten member's key is off the index already, and may
+                // be another slot's since.
+                if index.get(&*col.space.keys.at(s)) == Some(s) { index.remove(&*col.space.keys.at(s)); }
+                core::ptr::drop_in_place(col.space.keys.at(s));
+                col.space.keys.put(s, key.clone());
+                index.get_or_insert(key.clone(), || s);
+            }
+            let (b, bit) = fam.marks.block(s);
+            for p in b.iter_mut() { *p &= !bit; }
+            return Some(s);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- keyed
+
+/// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
+/// ()>` (`Vec`'s layout does not depend on its element).
+#[repr(C)]
+struct KeyedData<K, V> { index: Sorted<K>, keys: Vec<K>, vals: Vec<MaybeUninit<V>> }
+/// What the oracle needs of a collection's keys: `Ord` (every key type
+/// a collection has), nothing in other builds.
+#[cfg(feature = "oracle")]
+pub(crate) trait KeyOracle: Sized { fn check<V>(d: &KeyedData<Self, V>) -> Result<(), alloc::string::String>; }
+#[cfg(feature = "oracle")]
+impl<K: Ord + Clone> KeyOracle for K {
+    fn check<V>(d: &KeyedData<K, V>) -> Result<(), alloc::string::String> {
+        let mut n = 0;
+        for (k, s) in d.index.entries() {
+            n += 1;
+            if d.keys.get(s as usize) != Some(k) { return Err(alloc::format!("index: a key's slot {s} holds another key")); }
+        }
+        for (s, k) in d.keys.iter().enumerate() {
+            if d.index.get(k) != Some(s as u32) { return Err(alloc::format!("index: slot {s}'s key not indexed to it")); }
+        }
+        if n > d.keys.len() { return Err(alloc::format!("index: {n} keys for {} slots", d.keys.len())); }
+        Ok(())
+    }
+}
+#[cfg(not(feature = "oracle"))]
+pub(crate) trait KeyOracle {}
+#[cfg(not(feature = "oracle"))]
+impl<K> KeyOracle for K {}
+
+/// A collection's column, changed in place through `&Cx` (by `UnsafeCell`).
+struct KeyedCol<K, V>(UnsafeCell<KeyedData<K, V>>);
+
+impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
+    fn vals(&self) -> *const () { self.0.get() as *const () }
+    #[cfg(feature = "oracle")]
+    fn oracle_index(&self) -> Result<(), alloc::string::String> {
+        // SAFETY: the oracle runs with no rule running.
+        let d = unsafe { &*self.0.get() };
+        K::check(d)
+    }
+    fn release(&mut self, present: &Plane, _: &Plane) {
+        for (s, v) in self.0.get_mut().vals.iter_mut().enumerate() { if present.contains(s as u32) { unsafe { v.assume_init_drop() } } }
+    }
+    fn clear(&mut self, present: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+        let d = self.0.get_mut();
+        d.vals.clear();
+        d.keys.clear();
+        d.index = d.index.emptied();
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A new collection.
+    pub fn keyed<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self) -> Keyed<K, V, B> {
+        self.keyed_in(Sorted::new())
+    }
+
+    /// A new collection whose keys are numbered densely by `number` (one
+    /// key a number, the numbers small: an element's slot): a key's entry
+    /// is found by its number, not searched for.
+    pub fn keyed_dense<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self, number: fn(&K) -> u32) -> Keyed<K, V, B> {
+        self.keyed_in(Sorted::dense(number))
+    }
+
+    fn keyed_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self, index: Sorted<K>) -> Keyed<K, V, B> {
+        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index, keys: Vec::new(), vals: Vec::new() })));
+        let fam = self.new_fam(Kind::Keyed, col);
+        Keyed::at(id(fam, WHOLE), self.g.get_mut().root)
+    }
+
+    /// Family `f`'s collection: boxed, so it stays put while the graph's
+    /// tables change.
+    #[allow(clippy::mut_from_ref)]
+    fn keyed_col<'a, K: 'a, V: 'a>(&self, f: u32) -> &'a mut KeyedData<K, V> {
+        unsafe { &mut *(self.g().fams[f as usize].vals as *mut KeyedData<K, V>) }
+    }
+
+    /// The same, to read.
+    fn keyed_ref<'a, K: 'a, V: 'a>(&self, f: u32) -> &'a KeyedData<K, V> {
+        unsafe { &*(self.gr().fams[f as usize].vals as *const KeyedData<K, V>) }
+    }
+
+    /// The sinks folding family `f`: entry `s` is about to change from `old`.
+    fn note_whole(&self, f: u32, s: u32, old: Option<*const ()>) {
+        let g = self.g();
+        let n = g.fams[f as usize].notify.len();
+        for k in 0..n {
+            let mut x = g.fams[f as usize].notify[k];
+            // A map: its member of entry `s`, if made.
+            if slot_of(x) == WHOLE {
+                if s as usize >= g.fams[fam_of(x) as usize].readers.len() { continue; }
+                x = id(fam_of(x), s);
+            }
+            // A sum notes the entry's value before; the proxy is raised.
+            else if g.fams[fam_of(x) as usize].kind == Kind::Sum {
+                let ops: *const dyn Ops<M, B> = g.fams[fam_of(x) as usize].ops;
+                unsafe { (*ops).note(s, old) };
+            }
+            if Self::raise(g, fam_of(x), slot_of(x), true) && g.fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE { g.work.push(x); }
+        }
+        self.propagate();
+    }
+
+    /// Inserts or replaces `key`'s value.
+    pub fn insert<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: K, v: V) {
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_col::<K, V>(f);
+        let next = col.keys.len() as u32;
+        let (s, made) = col.index.get_or_insert(key.clone(), || next);
+        if made {
+            col.keys.push(key);
+            col.vals.push(MaybeUninit::uninit());
+            self.g.get_mut().fams[f as usize].slot();
+        }
+        let had = self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
+        let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
+        self.note_whole(f, s, old);
+        if had { unsafe { col.vals[s as usize].assume_init_drop() } }
+        col.vals[s as usize].write(v);
+        self.g.get_mut().fams[f as usize].marks.set(PRESENT, s);
+        self.changed(id(f, s));
+        if !had { self.members_changed(f); }
+        self.after_write();
+    }
+
+    /// `key`'s value, if it has one (a rule reading a missing key reads a
+    /// slot made for it, so the key's arrival wakes that rule alone; the
+    /// slot is reused once nothing reads it).
+    pub fn get<'a, C: Collection<B>>(&'a self, c: C, key: &C::K) -> Option<&'a C::V> where C::K: Ord + Clone + 'a, C::V: 'a {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        let col = self.keyed_ref::<C::K, C::V>(f);
+        match col.index.get(key) {
+            Some(s) if self.gr().fams[f as usize].marks.get(PRESENT, s) => {
+                self.record(id(f, s));
+                Some(unsafe { col.vals[s as usize].assume_init_ref() })
+            }
+            Some(s) => { self.record(id(f, s)); None }
+            None => { self.absent_key::<C::K, C::V>(f, key); None }
+        }
+    }
+
+    /// A rule read `key`, missing from collection `f`: the key takes a slot
+    /// (no value), which the rule reads, so its arrival (an insert, a
+    /// projection's write) wakes that rule alone. Once nothing reads it
+    /// the slot is freed, to reuse (as Solid's `createSelector` drops a
+    /// key with its last listener). Outside a rule, nothing.
+    #[cold]
+    fn absent_key<K: Ord + Clone, V>(&self, f: u32, key: &K) {
+        if outside(self.gr().running) { return; }
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let s = if self.gr().fams[f as usize].free.is_empty() { self.keyed_slot::<K, V>(f, key.clone()).0 } else { self.keyed_reuse::<K, V>(f, key.clone()).0 };
+        self.g().fams[f as usize].marks.set(GHOST, s);
+        self.record(id(f, s));
+    }
+
+    /// `key`'s slot in collection `f`, made if it has none; whether made.
+    /// (Freed slots are reused by missing keys' reads, `absent_key`: an
+    /// insert tests nothing more.)
+    #[inline(always)]
+    pub(crate) fn keyed_slot<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
+        let col = self.keyed_col::<K, V>(f);
+        let next = col.keys.len() as u32;
+        let (s, made) = col.index.get_or_insert(key.clone(), || next);
+        if made {
+            col.keys.push(key);
+            col.vals.push(MaybeUninit::uninit());
+            self.g().fams[f as usize].slot();
+        }
+        (s, made)
+    }
+
+    /// The same, with freed slots to reuse (those read again since, or
+    /// taken by an insert, are passed over).
+    #[cold]
+    fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
+        let col = self.keyed_col::<K, V>(f);
+        if let Some(s) = col.index.get(&key) { return (s, false); }
+        let Graph { fams, reads, .. } = self.g();
+        let fam = &mut fams[f as usize];
+        let s = loop {
+            match fam.free.pop() {
+                Some(s) if fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s) && Self::unread(fam, s) && !reads.contains(&id(f, s)) => {
+                    col.index.remove(&col.keys[s as usize]);
+                    col.keys[s as usize] = key.clone();
+                    fam.marks.clear(GHOST, s);
+                    break s;
+                }
+                Some(_) => {}
+                None => {
+                    let s = col.keys.len() as u32;
+                    col.keys.push(key.clone());
+                    col.vals.push(MaybeUninit::uninit());
+                    fam.slot();
+                    break s;
+                }
+            }
+        };
+        col.index.get_or_insert(key, || s);
+        (s, true)
+    }
+
+    /// Wakes the rules that read each of `keys` in `c`, whatever its value
+    /// (none, for a source whose values live outside the graph: an owner's
+    /// columns, whose stage tells what it changed). A rule reading a key
+    /// took a member then (`get`, a missing key's ghost), so only keys some
+    /// rule read are found; any other costs a lookup.
+    pub fn touch<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, keys: impl IntoIterator<Item = K>) {
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_ref::<K, V>(f);
+        for key in keys {
+            if let Some(s) = col.index.get(&key) { self.changed(id(f, s)); }
+        }
+        self.after_write();
+    }
+
+    /// `key`'s value to change in place.
+    pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a mut self, c: Keyed<K, V, H>, key: &K) -> Option<&'a mut V> {
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_col::<K, V>(f);
+        let s = col.index.get(key)?;
+        if !self.g.get_mut().fams[f as usize].marks.get(PRESENT, s) { return None; }
+        let old = col.vals[s as usize].as_ptr() as *const ();
+        self.note_whole(f, s, Some(old));
+        self.changed(id(f, s));
+        self.after_write();
+        Some(unsafe { col.vals[s as usize].assume_init_mut() })
+    }
+
+    /// Removes every entry `keep` refuses; how many went. Each goes as
+    /// [`remove`](Self::remove) takes it: `cx.retain(tasks, |_, t| !t.done)`.
+    pub fn retain<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, mut keep: impl FnMut(&K, &V) -> bool) -> usize {
+        let gone: Vec<K> = self.iter(c).filter(|(k, v)| !keep(k, v)).map(|(k, _)| k.clone()).collect();
+        for key in &gone { self.remove(c, key); }
+        gone.len()
+    }
+
+    /// Removes `key`'s entry; its value, if it had one. Sums take off its
+    /// value, and rules that read the key run again (and see it missing).
+    /// The key keeps its slot: inserted again, it takes it back.
+    pub fn remove<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: &K) -> Option<V> {
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_col::<K, V>(f);
+        let s = col.index.get(key)?;
+        if !self.g.get_mut().fams[f as usize].marks.get(PRESENT, s) { return None; }
+        // The sinks see the value it had, then it goes.
+        let old = col.vals[s as usize].as_ptr() as *const ();
+        self.note_whole(f, s, Some(old));
+        // Gone, and no missing key's slot (it held an entry).
+        self.g.get_mut().fams[f as usize].marks.clear(PRESENT, s);
+        self.g.get_mut().fams[f as usize].marks.clear(GHOST, s);
+        // SAFETY: the entry was present (now marked gone): read out once.
+        let v = unsafe { col.vals[s as usize].assume_init_read() };
+        self.changed(id(f, s));
+        self.members_changed(f);
+        self.after_write();
+        Some(v)
+    }
+
+    /// The collection's entries in slot order.
+    /// The keys of `c`, in order (`iter` goes by slot): read from its
+    /// index, which keeps them sorted, without a sort.
+    pub fn keys_in_order<C: Collection<B>>(&self, c: C) -> Vec<C::K> where C::K: Ord + Clone {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        self.read_whole(f);
+        let col = self.keyed_ref::<C::K, C::V>(f);
+        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
+        match col.index.in_order() {
+            Some(entries) => entries.filter(|&(_, s)| present.contains(s)).map(|(k, _)| k.clone()).collect(),
+            None => {
+                let mut keys: Vec<C::K> = col.keys.iter().enumerate().filter(|&(s, _)| present.contains(s as u32)).map(|(_, k)| k.clone()).collect();
+                keys.sort_unstable();
+                keys
+            }
+        }
+    }
+
+    pub fn iter<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = (&'a C::K, &'a C::V)> where C::K: Ord + Clone + 'a, C::V: 'a {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        self.read_whole(f);
+        let col = self.keyed_ref::<C::K, C::V>(f);
+        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
+        col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))
+    }
+}
+
+// ---------------------------------------------------------------- maps
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A value per item of `source` (FAMILIES.md step C): `f` of its key
+    /// and value and the cells it reads.
+    /// - Over a collection (or a projection): a map. Member `k` is computed
+    ///   when read and kept: a write to entry `k` raises it alone (an edge
+    ///   per entry, kept by the collection's writes: no reader lists), and
+    ///   it runs again when a cell it read changes. Over a projection a
+    ///   member reads the producer first.
+    /// - Over a map: a map over the same collection, member `k` reading the
+    ///   source's member `k`.
+    /// - Over a family: a family, member `k` reading the source's.
+    ///
+    /// Shared by the members, which `settle` may run on several threads:
+    /// `Sync` too in a shared context.
+    pub fn map<S: MapSource<M, B>, W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &S::K, &S::V) -> W + Shares<M> + Outlives<B>>(&mut self, source: S, f: F) -> S::Out<W> { source.map_in(self, f) }
+
+    /// A map over collection family `src` with task `task`.
+    fn map_over<K, V, W, T, const P: bool>(&mut self, src: u32, task: T) -> Id where DerivedCol<Over<K, V, P>, W, T>: Ops<M, B> {
+        self.before_write();
+        let col = Box::new(DerivedCol::<Over<K, V, P>, W, T> { space: Over { src, fam: 0, _kv: PhantomData }, vals: Chunks::new(), task });
+        let m = self.new_fam(Kind::Member, col);
+        let g = self.g.get_mut();
+        // SAFETY: just made, a `DerivedCol<Over<K, V, P>, W, T>`.
+        unsafe { (*(g.fams[m as usize].ops as *mut DerivedCol<Over<K, V, P>, W, T>)).space.fam = m };
+        g.fams[src as usize].notify.push(id(m, WHOLE));
+        id(m, WHOLE)
+    }
+
+    /// Map `m`'s member for entry slot `s`, made if need be (with those
+    /// before it: a map's slots are its source's).
+    #[inline]
+    fn map_member<W>(&self, m: u32, s: u32) -> Id {
+        if s as usize >= self.gr().fams[m as usize].readers.len() { self.map_grow::<W>(m, s) }
+        id(m, s)
+    }
+
+    #[cold]
+    fn map_grow<W>(&self, m: u32, s: u32) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let fam = &mut self.g().fams[m as usize];
+        // SAFETY: a map's column begins with its space then its values
+        // (`repr(C)`); `Over`'s size does not depend on `K, V`.
+        let vals = unsafe { &(*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Over<(), (), false>, W, ()>)).vals };
+        while fam.readers.len() <= s as usize {
+            let n = vals.push(MaybeUninit::uninit());
+            fam.slot();
+            fam.marks.set(DIRTY, n);
+        }
+    }
+
+    /// Map `m`'s value for `key`, if the collection has the key (a rule
+    /// reading a missing key reads the whole collection, as `get`).
+    pub fn map_get<'a, Mp: MapOf<B>>(&'a self, m: Mp, key: &Mp::K) -> Option<&'a Mp::W> where Mp::K: Ord + Clone + 'a, Mp::W: 'a {
+        let mf = m.fam_in(self);
+        let src = self.map_src(mf);
+        // Over a projection: its producer first (the entries it writes).
+        if Mp::PRODUCED { self.fetch(project::producer(src)) }
+        let d = self.keyed_ref::<Mp::K, ()>(src);
+        match d.index.get(key) {
+            Some(s) if self.gr().fams[src as usize].marks.get(PRESENT, s) => {
+                let x = self.map_member::<Mp::W>(mf, s);
+                self.fetch(x);
+                Some(self.derived_value::<Mp::W>(x))
+            }
+            _ => { self.read_whole(src); None }
+        }
+    }
+
+    /// Map `m`'s entries, `(key, value)`, in the collection's slot order:
+    /// a group read (the rule runs again when an entry comes or goes, or a
+    /// value read changes).
+    #[inline(always)]
+    pub fn map_iter<'a, Mp: MapOf<B>>(&'a self, m: Mp) -> impl Iterator<Item = (&'a Mp::K, &'a Mp::W)> where Mp::K: Ord + Clone + 'a, Mp::W: 'a {
+        let mf = m.fam_in(self);
+        let src = self.map_src(mf);
+        if Mp::PRODUCED { self.fetch(project::producer(src)) }
+        self.read_whole(src);
+        let d = self.keyed_ref::<Mp::K, ()>(src);
+        let n = d.keys.len() as u32;
+        if n > 0 { self.map_member::<Mp::W>(mf, n - 1); }
+        MapIter { cx: self, mf, src, keys: &d.keys, slots: 0..n, _w: PhantomData }
+    }
+
+    /// The collection map family `m` is over.
+    fn map_src(&self, m: u32) -> u32 {
+        // SAFETY: a map's column begins with its `Over` (`repr(C)`), whose
+        // layout does not depend on `K, V, P`.
+        unsafe { (*(self.gr().fams[m as usize].ops as *const dyn Ops<M, B> as *const Over<(), (), false>)).src }
+    }
+}
+
+/// What `cx.map` maps: a collection or projection (a map), a map (a map
+/// over the same collection), a family (a family).
+pub trait MapSource<M: Mode, B: Brand>: Copy {
+    type K;
+    type V;
+    /// What the map is.
+    type Out<W>;
+    #[doc(hidden)]
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &Self::K, &Self::V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Self::Out<W>;
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>> MapSource<M, B> for Keyed<K, V, H> {
+    type K = K;
+    type V = V;
+    type Out<W> = Map<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
+        let src = fam_of(self.of(cx));
+        let m = cx.map_over::<K, V, W, PerEntry<F>, false>(src, PerEntry(f));
+        Map::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>> MapSource<M, B> for Projection<K, V, H> {
+    type K = K;
+    type V = V;
+    type Out<W> = ProjectedMap<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
+        let src = <Self as project::Collection<B>>::fam_in(self, cx);
+        let m = cx.map_over::<K, V, W, PerEntry<F>, true>(src, PerEntry(f));
+        ProjectedMap::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W0: Shares<M> + Outlives<B>> MapSource<M, B> for Map<K, W0, H> {
+    type K = K;
+    type V = W0;
+    type Out<W> = Map<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &W0) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
+        let from = fam_of(self.of(cx));
+        let src = cx.map_src(from);
+        let m = cx.map_over::<K, (), W, _, false>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        Map::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W0: Shares<M> + Outlives<B>> MapSource<M, B> for ProjectedMap<K, W0, H> {
+    type K = K;
+    type V = W0;
+    type Out<W> = ProjectedMap<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &W0) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
+        let from = fam_of(self.of(cx));
+        let src = cx.map_src(from);
+        let m = cx.map_over::<K, (), W, _, true>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        ProjectedMap::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>> MapSource<M, B> for Family<K, V, H> {
+    type K = K;
+    type V = V;
+    type Out<W> = Family<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Family<K, W, B> {
+        let source = self;
+        // The handle captured is `Copy` data (ids): it shares and outlives
+        // as the key and value types do.
+        cx.family_in(move |cx: &Cx<M, B>, k: &K| f(cx, k, cx.at(source, k)))
+    }
+}
+
+/// `map_iter`'s iterator: the present entries' keys and members, each
+/// member brought up to date and read. (A named type, its `next` inlined:
+/// as closures, they stopped being inlined into the caller's loop once
+/// `map_iter` took any map handle, 6.6% on `map`.)
+struct MapIter<'a, M: Mode, B: Brand, K, W> { cx: &'a Cx<M, B>, mf: u32, src: u32, keys: &'a Vec<K>, slots: core::ops::Range<u32>, _w: PhantomData<fn() -> W> }
+
+impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
+    type Item = (&'a K, &'a W);
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let (cx, src) = (self.cx, self.src);
+        let s = self.slots.find(|&s| cx.gr().fams[src as usize].marks.get(PRESENT, s))?;
+        let x = id(self.mf, s);
+        cx.fetch(x);
+        Some((&self.keys[s as usize], cx.derived_value::<W>(x)))
+    }
+    /// The whole pass in one loop (as `Filter`'s and `Map`'s `fold`).
+    #[inline(always)]
+    fn fold<Acc, G: FnMut(Acc, Self::Item) -> Acc>(self, init: Acc, mut g: G) -> Acc {
+        let (cx, src, mf, keys) = (self.cx, self.src, self.mf, self.keys);
+        self.slots.fold(init, move |acc, s| {
+            if !cx.gr().fams[src as usize].marks.get(PRESENT, s) { return acc; }
+            let x = id(mf, s);
+            cx.fetch(x);
+            g(acc, (&keys[s as usize], cx.derived_value::<W>(x)))
+        })
+    }
+}
+
+/// A map, as a group: as `map_iter` without the values.
+impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for Map<K, W, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.map_iter(self).for_each(drop) }
+}
+impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for ProjectedMap<K, W, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.map_iter(self).for_each(drop) }
+}
+
+/// For tests: bytes of a graph's own tables (not the columns).
+#[doc(hidden)]
+pub fn __sizes() -> (usize, usize) { (core::mem::size_of::<Fam<Local, Dynamic>>(), core::mem::size_of::<Set>()) }
+
+/// A handle by reference reads as the handle: `cx[&h]` is `cx[h]`, for
+/// code that keeps handles behind references.
+macro_rules! index_by_ref {
+    ($($ty:ident),*) => {$(
+        impl<'e, M: Mode, B: Brand, H: Under<B>, T> Index<&'e $ty<T, H>> for Cx<M, B> where Self: Index<$ty<T, H>> {
+            type Output = <Self as Index<$ty<T, H>>>::Output;
+            #[inline(always)]
+            fn index(&self, h: &'e $ty<T, H>) -> &Self::Output { &self[*h] }
+        }
+    )*};
+}
+index_by_ref!(Input, State, Derived, Writable);
+
+crate::__lens_place!(write [T, H: Brand] Input<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e Input<T, H>);
+crate::__lens_place!(write [T, H: Brand] State<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e State<T, H>);
+crate::__lens_place!(write [T, H: Brand] Derived<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e Derived<T, H>);
+crate::__lens_place!(write [T, H: Brand] Writable<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e Writable<T, H>);
+crate::__lens_place!(write [T, H: Brand] Async<T, H>);
+crate::__lens_place!(write ['e, K, V, H: Brand] &'e crate::Entry<K, V, H>);
+crate::__lens_place!(write [R, F, H: Brand] crate::Field<R, F, H>);
+
+impl<'e, M: Mode, B: Brand, H: Under<B>, T> IndexMut<&'e Input<T, H>> for Cx<M, B> {
+    #[inline(always)]
+    fn index_mut(&mut self, h: &'e Input<T, H>) -> &mut T { &mut self[*h] }
+}
+
+impl<'e, M: Mode, B: Brand, H: Under<B>, T> IndexMut<&'e Writable<T, H>> for Cx<M, B> {
+    #[inline(always)]
+    fn index_mut(&mut self, h: &'e Writable<T, H>) -> &mut T { &mut self[*h] }
+}

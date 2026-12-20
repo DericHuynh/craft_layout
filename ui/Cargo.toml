@@ -1,0 +1,123 @@
+[package]
+name = "craft_ui"
+description = "A GPUI-style UI framework with SolidJS 2.0 reactivity, styled with GPUI's Tailwind-named builders, laid out by craft_flat"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Its own workspace.
+[workspace]
+
+[features]
+# Capture dependencies and export interactive HTML from a headless window.
+inspector = ["std"]
+default = ["std", "font-inter"]
+# Thread-local runtimes (one per thread, as tests need), stderr diagnostics,
+# SVG files from the harness, frame checking against full repaints
+# (`WebApp::check_frames`) and layout split over threads.
+# Without it the crate is `no_std` + `alloc` for single-threaded targets
+# such as `wasm32-unknown-unknown`.
+std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std", "craft_syntax?/std", "jiff/std", "jiff/tz-system", "jiff/tzdb-zoneinfo"]
+# Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
+# Without it, add fonts with `text::add_font` before rendering text.
+font-inter = []
+# Bundle Noto Sans Hebrew (46 KB) as a fallback for Hebrew text, for hosts
+# whose platform has no fonts to fall back to (the web).
+font-hebrew = []
+# `CRAFT_AUDIT`: each settled frame checks every rule against its
+# recomputation (craft_planes' `__audit`, a second call site per rule).
+audit = ["std", "craft_planes/audit"]
+# Smaller code for the web; see craft_planes' `compact`.
+compact = ["craft_planes/compact"]
+# Export an app to the browser with `export_app!`, through `wasm-bindgen`
+# (built without std). The module is then built with the `wasm-bindgen`
+# CLI, at the version in Cargo.lock.
+bindgen = ["dep:wasm-bindgen"]
+# Code highlighting by craft_syntax (`../syntax`): `CodeEditor` parses
+# Rust and JSON and, as the code is edited, highlights again only the
+# chunks of the tree an edit made (`highlight::LiveHighlight`). Without it,
+# every language goes through the tokenizer (`highlight::tokens`). With
+# `diff` too, `DiffView` diffs by syntax tree.
+syntax = ["dep:craft_syntax", "craft_diff?/syntax"]
+# `DiffView` (`rx::components::diff_view`): a diff of two texts on
+# craft_diff (`../diff`), kept through edits.
+diff = ["dep:craft_diff"]
+# Tailwind's names (`p_4`, `rounded_lg`, `items_center`) over the style
+# core (`padding(Sides::ALL, space(4.0))`), as `style::tailwind`'s traits.
+tailwind = []
+# The accessibility tree as AccessKit tree updates (`a11y::to_accesskit`),
+# for hosts that give it to the platform's screen readers and automation
+# through an AccessKit adapter (the desktop runner, with accesskit_winit).
+accesskit = ["dep:accesskit"]
+
+[dependencies]
+# The reactive engine (`../reactive/planes/README.md`): cells, rules,
+# keyed families, effects, scopes and tasks.
+craft_planes = { path = "../reactive/planes" }
+# The layout engine (`../flat`): craft_scene lays out with it, and craft_ui
+# measures text for it (`graph/scene.rs`).
+craft_flat = { path = "../flat" }
+# The element tree, styles and layout as keys of the reactive graph
+# (`scene/README.md`): craft_ui's style and layout (`ARCHITECTURE.md`).
+craft_scene = { path = "scene" }
+craft_space = { path = "../space", default-features = false }
+# Parsing for highlighting (feature `syntax`).
+craft_syntax = { path = "../syntax", default-features = false, optional = true }
+# Diffs (feature `diff`).
+craft_diff = { path = "../diff", default-features = false, optional = true }
+# `#[open_enum]`, `#[messages]`, `#[name(..)]`.
+craft_macros = { path = "../reactive/macros" }
+slotmap = { version = "1.0", default-features = false }
+libm = "0.2"
+# Text: HarfBuzz shaping, font metrics and outlines, UAX #14 line breaks.
+harfrust = { version = "0.12", default-features = false, features = ["libm"] }
+skrifa = { version = "0.44", default-features = false, features = ["libm"] }
+unicode-linebreak = "0.1.5"
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
+# Grapheme clusters (UAX #29) for caret steps and deletion: a family emoji
+# or a flag is one character to edit.
+unicode-segmentation = { version = "1.12", default-features = false }
+wasm-bindgen = { version = "0.2.130", default-features = false, optional = true }
+accesskit = { version = "0.25", optional = true, default-features = false }
+hashbrown = { version = "0.16", default-features = false, features = ["default-hasher", "inline-more"] }
+# Localization (`src/intl.rs`): CLDR's plural rules and its number, date and
+# list formats, through ICU4X with its compiled data. Only what an app calls
+# is linked.
+icu_locale_core = { version = "2.4", default-features = false }
+icu_plurals = "2.4"
+icu_decimal = "2.4"
+icu_datetime = "2.4"
+icu_list = "2.4"
+icu_calendar = "2.4"
+jiff = { version = "0.2.18", default-features = false, features = ["tzdb-bundle-always"] }
+fixed_decimal = { version = "0.7", features = ["ryu"] }
+
+[dev-dependencies]
+# The tests and examples write Tailwind's names; the accessibility tests
+# read the tree as AccessKit's platform adapters do.
+craft_ui = { path = ".", features = ["tailwind", "accesskit", "syntax", "diff"] }
+accesskit_consumer = "0.39"
+# Compile-error snapshots: a mistake in a view names itself (`tests/errors`).
+trybuild = "1.0.115"
+
+[profile.release]
+opt-level = 3
+
+# Tests run optimized: the randomized oracle tests are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 1
+
+# Size-optimized builds for the web: `cargo build --profile wasm`.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[lints.rust]
+# `cargo kani` sets `kani` for the float harnesses (see `graph.rs`).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

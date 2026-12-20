@@ -1,0 +1,10 @@
+stately/toast/useToastState.test.js::useToastState > should add a new toast via add	ported	tests/rx_components.rs::toasts_show_in_the_corner_hide_after_their_time_and_close
+stately/toast/useToastState.test.js::useToastState > should add a new toast with a timer	ported	tests/kit.rs::lifecycle_clock_runs_only_while_a_notification_is_mounted
+stately/toast/useToastState.test.js::useToastState > should be able to add multiple toasts	ported	tests/rx_components.rs::toasts_show_in_the_corner_hide_after_their_time_and_close
+stately/toast/useToastState.test.js::useToastState > should be able to display three toasts and remove the middle toast via timeout then the visible toast	ported	gallery/tests/cases/display.rs::a_middle_toast_can_time_out_without_removing_either_neighbor
+stately/toast/useToastState.test.js::useToastState > should be able to display one toast, add multiple toasts, and remove the middle not visible one programmatically	ported	gallery/tests/cases/display.rs::removing_a_queued_toast_leaves_the_others_in_order
+stately/toast/useToastState.test.js::useToastState > should be able to display one toast, add multiple toasts	ported	gallery/tests/cases/display.rs::single_visible_toast_queue
+stately/toast/useToastState.test.js::useToastState > should maintain the toast queue order on close	ported	gallery/tests/cases/display.rs::single_visible_toast_queue
+stately/toast/useToastState.test.js::useToastState > should close a toast	ported	tests/kit.rs::close_with_id_and_element_id_removes_only_matching_key
+stately/toast/useToastState.test.js::useToastState > should queue toasts	ported	gallery/tests/cases/display.rs::single_visible_toast_queue
+stately/toast/useToastState.test.js::useToastState > should use provided wrapUpdate	n/a	view-transition update wrapper

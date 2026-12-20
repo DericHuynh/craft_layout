@@ -1,0 +1,95 @@
+rac/ListBox.ssr.test.js::ListBox SSR > should render without errors	n/a	SSR
+rac/ListBox.ssr.test.js::ListBox SSR > should render with sections	n/a	SSR
+rac/ListBox.test.js::ListBox > should have the base set of aria and data attributes	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
+rac/ListBox.test.js::ListBox > should not expose separators as role="separator" inside the listbox	ported	gallery/tests/cases/inputs.rs::sections_draw_a_divider_without_exposing_an_accessible_separator
+rac/ListBox.test.js::ListBox > should render with default classes	n/a	class names, DOM props and render functions
+rac/ListBox.test.js::ListBox > should render with custom classes	n/a	class names, DOM props and render functions
+rac/ListBox.test.js::ListBox > should support DOM props	n/a	class names, DOM props and render functions
+rac/ListBox.test.js::ListBox > should support custom render function	n/a	class names, DOM props and render functions
+rac/ListBox.test.js::ListBox > should support custom render function as a link	n/a	class names, DOM props and render functions
+rac/ListBox.test.js::ListBox > should support aria-label on the listbox items	ported	gallery/tests/cases/inputs.rs::options_can_have_names_distinct_from_their_visible_text
+rac/ListBox.test.js::ListBox > should support the slot prop	n/a	slots and refs
+rac/ListBox.test.js::ListBox > should support refs	n/a	slots and refs
+rac/ListBox.test.js::ListBox > should support slots	n/a	slots and refs
+rac/ListBox.test.js::ListBox > should support sections	ported	tests/gkfix_a11y.rs::list_sections_are_named_groups
+rac/ListBox.test.js::ListBox > should warn once when a DOM element is rendered inside a collection	n/a	React dev warning
+rac/ListBox.test.js::ListBox > should support dynamic collections	n/a	React collection rebuilding on data and render-function changes
+rac/ListBox.test.js::ListBox > should update collection when descendants update	n/a	React collection rebuilding on data and render-function changes
+rac/ListBox.test.js::ListBox > should update collection when moving item to a different section	n/a	React collection rebuilding on data and render-function changes
+rac/ListBox.test.js::ListBox > should support dynamic collection with non-object entries	n/a	React collection rebuilding on data and render-function changes
+rac/ListBox.test.js::ListBox > should update collection if render function changes	n/a	React collection rebuilding on data and render-function changes
+rac/ListBox.test.js::ListBox > should support autoFocus	ported	gallery/tests/cases/inputs.rs::a_virtual_focus_listbox_takes_focus_on_mount_when_requested
+rac/ListBox.test.js::ListBox > should support hover	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
+rac/ListBox.test.js::ListBox > should show hover state on draggable options even when not selectable/actionable	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
+rac/ListBox.test.js::ListBox > should not show hover state when item is not interactive	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
+rac/ListBox.test.js::ListBox > should support focus ring	ported	gallery/tests/cases/inputs.rs::an_option_focused_by_keys_shows_a_ring
+rac/ListBox.test.js::ListBox > should support press state	n/a	press render-state data attributes
+rac/ListBox.test.js::ListBox > should not show press state when not interactive	n/a	press render-state data attributes
+rac/ListBox.test.js::ListBox > should support selection state	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
+rac/ListBox.test.js::ListBox > should support disabled state	ported	gallery/tests/cases/inputs.rs::a_disabled_option_is_passed_over
+rac/ListBox.test.js::ListBox > should support isDisabled prop on items	ported	gallery/tests/cases/inputs.rs::a_disabled_option_is_passed_over
+rac/ListBox.test.js::ListBox > should trigger onAction on double click if selectionBehavior="replace"	ported	gallery/tests/cases/inputs.rs::a_double_click_acts_when_a_click_replaces
+rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform selection with single selection	ported	tests/kit.rs::it_is_a_listbox_of_options_with_one_selected
+rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform toggle selection in highlight mode when using modifier keys	ported	gallery/tests/cases/inputs.rs::replace_without_modifiers_toggle_with_them
+rac/ListBox.test.js::ListBox > selectionBehavior="replace" > %s [each] > should perform replace selection in highlight mode when not using modifier keys	ported	gallery/tests/cases/inputs.rs::replace_without_modifiers_toggle_with_them
+rac/ListBox.test.js::ListBox > with pointer events > should trigger selection on long press if both onAction and selection exist (touch only)	ported	gallery/tests/cases/inputs.rs::a_touch_hold_starts_multiple_selection_instead_of_running_the_action
+rac/ListBox.test.js::ListBox > should support onAction on list and list items	ported	tests/kit.rs::enter_and_a_click_confirm
+rac/ListBox.test.js::ListBox > should support empty state	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
+rac/ListBox.test.js::ListBox > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::horizontal
+rac/ListBox.test.js::ListBox > should support grid layout	ported	gallery/tests/cases/inputs.rs::a_grid_layout_moves_in_two_dimensions
+rac/ListBox.test.js::ListBox > should not throw TypeError at boundaries of vertical grid layout when keyboard navigating (up/down)	n/a	JS TypeError regression
+rac/ListBox.test.js::ListBox > should support horizontal grid layout	ported	gallery/tests/cases/inputs.rs::a_horizontal_grid_layout_runs_in_columns
+rac/ListBox.test.js::ListBox > should not throw TypeError at boundaries of horizontal grid layout when keyboard navigating (left/right)	n/a	JS TypeError regression
+rac/ListBox.test.js::ListBox > should support keyboard navigation across grid layout via the test util	ported	gallery/tests/cases/inputs.rs::a_grid_layout_moves_in_two_dimensions
+rac/ListBox.test.js::ListBox > should support onScroll	n/a	DOM scroll event
+rac/ListBox.test.js::ListBox > should support virtualizer	ported	gallery/tests/cases/inputs.rs::a_long_list_says_where_each_option_is
+rac/ListBox.test.js::ListBox > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/inputs.rs::escape_clears_unless_told_not_to
+rac/ListBox.test.js::ListBox > drag and drop > should support draggable items	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+rac/ListBox.test.js::ListBox > drag and drop > should render drop indicators	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+rac/ListBox.test.js::ListBox > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+rac/ListBox.test.js::ListBox > drag and drop > should support dropping on options	ported	gallery/tests/cases/inputs.rs::an_option_can_receive_a_keyboard_drop_on_it
+rac/ListBox.test.js::ListBox > drag and drop > should support dropping on the root	ported	gallery/tests/cases/inputs.rs::a_list_accepts_a_keyboard_drop_on_its_root
+rac/ListBox.test.js::ListBox > drag and drop > should support dropping into an empty ListBox with a ListBoxLoadMoreItem	ported	gallery/tests/cases/inputs.rs::a_list_accepts_a_root_drop_while_its_first_page_is_loading
+rac/ListBox.test.js::ListBox > drag and drop > should support horizontal orientation	ported	gallery/tests/cases/inputs.rs::horizontal_drop_positions_follow_reading_direction
+rac/ListBox.test.js::ListBox > drag and drop > should support grid layout	ported	gallery/tests/cases/inputs.rs::grid_drags_move_a_full_line_in_either_orientation
+rac/ListBox.test.js::ListBox > drag and drop > should support horizontal grid layout	ported	gallery/tests/cases/inputs.rs::grid_drags_move_a_full_line_in_either_orientation
+rac/ListBox.test.js::ListBox > drag and drop > should support onAction with drag and drop in virtualized list	ported	gallery/tests/cases/inputs.rs::virtualized_options_keep_their_action_and_their_separate_drag_shortcut
+rac/ListBox.test.js::ListBox > drag and drop > should support drag and drop with sections	ported	gallery/tests/cases/inputs.rs::items_reorder_in_their_section
+rac/ListBox.test.js::ListBox > inside modals > should clear selection on first Escape, then allow the modal to close on the second Escape	ported	gallery/tests/cases/inputs.rs::escape_clears_the_modal_listbox_before_closing_the_dialog
+rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="none"	ported	gallery/tests/cases/inputs.rs::linked_options_open_with_pointer_and_keyboard_without_selecting
+rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s"	ported	gallery/tests/cases/inputs.rs::linked_options_open_with_pointer_and_keyboard_without_selecting
+rac/ListBox.test.js::ListBox > links > %s [each] > should support links with selectionMode="%s" selectionBehavior="replace"	ported	gallery/tests/cases/inputs.rs::replace_mode_uses_single_click_and_space_for_selection_and_enter_for_links
+rac/ListBox.test.js::ListBox > selection with falsy keys > keyboard > should deselect item 0 when navigating back in replace selection mode	n/a	JS falsy-key (0) regression
+rac/ListBox.test.js::ListBox > selection with falsy keys > keyboard > should correctly handle starting selection at item 0 and extending to item 2	n/a	JS falsy-key (0) regression
+rac/ListBox.test.js::ListBox > selection with falsy keys > mouse > should deselect item 0 when clicking another item in replace selection mode	n/a	JS falsy-key (0) regression
+rac/ListBox.test.js::ListBox > selection with falsy keys > mouse > should correctly handle mouse selection starting at item 0 and extending to item 2	n/a	JS falsy-key (0) regression
+rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/inputs.rs::pointer_selection_respects_press_timing
+rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/inputs.rs::pointer_selection_respects_press_timing
+rac/ListBox.test.js::ListBox > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/inputs.rs::pointer_selection_respects_press_timing
+rac/ListBox.test.js::ListBox > shouldFocusOnHover > should focus options on hovering with shouldFocusOnHover	ported	tests/gkfix_menus.rs::hovering_a_row_moves_the_highlight
+rac/ListBox.test.js::ListBox > shouldFocusOnHover > should not focus options on hovering when shouldFocusOnHover is not true	ported	gallery/tests/cases/inputs.rs::a_plain_listbox_does_not_move_focus_on_hover
+rac/ListBox.test.js::ListBox > async loading > should render the loading element when loading	ported	gallery/tests/cases/inputs.rs::pages_load_as_the_list_scrolls
+rac/ListBox.test.js::ListBox > async loading > should render the sentinel but not the loading indicator when not loading	n/a	intersection sentinel
+rac/ListBox.test.js::ListBox > async loading > should properly render the renderEmptyState if listbox is empty	ported	gallery/tests/cases/inputs.rs::an_empty_listbox_says_so
+rac/ListBox.test.js::ListBox > async loading > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel
+rac/ListBox.test.js::ListBox > async loading > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer and virtualizer sentinel
+rac/ListBox.test.js::ListBox > async loading > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer and virtualizer sentinel
+rac/ListBox.test.js::ListBox > onKeyDown > should call key handler when key is pressed on item	n/a	DOM key handler on items
+rac/ListBox.test.js::ListBox > supports Activity	n/a	React Activity
+rac/ListBox.test.js::ListBox > supports Activity into a portal	n/a	React Activity
+rac/ListBox.test.js::ListBox > should only treat visible items as duplicate keys across Activity boundaries	n/a	React Activity
+rac/ListBox.test.js::ListBox > should not warn about collection components inside a hidden Activity	n/a	React Activity
+rac/ListBox.test.js::keyboard modifier keys > mac > should not navigate when using unsupported modifier keys	ported	gallery/tests/cases/inputs.rs::mac_unsupported_modifiers_do_not_move
+rac/ListBox.test.js::keyboard modifier keys > mac > does not activate an element focused during selection with Enter	ported	gallery/tests/cases/inputs.rs::enter_does_not_activate_a_button_focused_by_the_selection_callback
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection as focus moves with arrow keys	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > navigates focus without changing selection when Alt is held (non-contiguous)	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > extends selection when Shift is held	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > multiple selection, replace behavior > replaces selection with Home and End	ported	gallery/tests/cases/inputs.rs::mac_replace_behavior
+rac/ListBox.test.js::keyboard modifier keys > mac > selects all with Mod+A (Meta) in multiple selection mode	ported	gallery/tests/cases/inputs.rs::mac_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > mac > extends selection with Meta+Shift+End and Meta+Shift+Home	ported	gallery/tests/cases/inputs.rs::mac_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > mac > does not select all with Mod+A when selection mode is single	ported	gallery/tests/cases/inputs.rs::mac_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > windows > should not navigate when using unsupported modifier keys	ported	gallery/tests/cases/inputs.rs::windows_modifiers
+rac/ListBox.test.js::keyboard modifier keys > windows > navigates focus when Control is held (non-contiguous)	ported	gallery/tests/cases/inputs.rs::windows_modifiers
+rac/ListBox.test.js::keyboard modifier keys > windows > extends selection with Control+Shift+End and Control+Shift+Home	ported	gallery/tests/cases/inputs.rs::windows_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > windows > selects all with Mod+A (Control) in multiple selection mode	ported	gallery/tests/cases/inputs.rs::windows_select_all_and_extend_to_the_ends
+rac/ListBox.test.js::keyboard modifier keys > navigation keys prevent default without selecting > %s prevents the default	n/a	DOM preventDefault of navigation keys (page scrolling)

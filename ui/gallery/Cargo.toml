@@ -1,0 +1,48 @@
+[package]
+name = "craft_ui_gallery"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A gallery of craft_ui patterns: a dashboard, a task list, async data, overlays and a 10,000-row list."
+
+[workspace]
+
+[lib]
+# `cdylib` for the browser, `rlib` so the tests can drive it natively.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["component-tests"]
+# craft_ui's component tests in the page, run and replayed by each
+# component's Tests card (1.4 MB of the module after wasm-opt).
+component-tests = []
+# Draw with WebGPU (Vello on wgpu) where the browser has it. A std build
+# through wasm-bindgen; without it the module is no_std with no imports and
+# draws with the 2D canvas.
+gpu = ["dep:craft_ui_gpu"]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "bindgen", "tailwind", "syntax", "diff"] }
+craft_ui_gpu = { path = "../gpu", optional = true }
+# Float rounding without `std`.
+libm = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# A general allocator: the page runs indefinitely.
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[dev-dependencies]
+craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "font-hebrew", "std", "tailwind", "syntax", "diff"] }
+
+[profile.release]
+# Debug sections only: wasm-bindgen reads the target_features section.
+strip = "debuginfo"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Tests run optimized: the randomized oracle tests are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 1

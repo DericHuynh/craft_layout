@@ -1,0 +1,102 @@
+rac/TokenField.browser.test.tsx::rendering > should render textbox and tokens	ported	gallery/tests/cases/inputs.rs::a_named_textbox_with_its_tokens
+rac/TokenField.browser.test.tsx::rendering > does not allow editing when read only	ported	gallery/tests/cases/inputs.rs::read_only_refuses_edits
+rac/TokenField.browser.test.tsx::rendering > is not editable or focusable when disabled	ported	gallery/tests/cases/inputs.rs::disabled_takes_no_focus
+rac/TokenField.browser.test.tsx::focus management > does not focus the field on mount	ported	gallery/tests/cases/inputs.rs::focus_stays_where_it_is
+rac/TokenField.browser.test.tsx::focus management > does not steal focus when the value changes while another element is focused	ported	gallery/tests/cases/inputs.rs::focus_stays_where_it_is
+rac/TokenField.browser.test.tsx::caret movement > reports every caret move through onChange	n/a	React change callback for caret moves
+rac/TokenField.browser.test.tsx::caret movement > skips over token with ArrowRight from end of preceding text	ported	gallery/tests/cases/inputs.rs::arrows_cross_a_token_whole
+rac/TokenField.browser.test.tsx::caret movement > navigates between adjacent tokens with ArrowRight	ported	gallery/tests/cases/inputs.rs::arrows_between_tokens_side_by_side
+rac/TokenField.browser.test.tsx::caret movement > navigates between adjacent tokens with ArrowLeft	ported	gallery/tests/cases/inputs.rs::arrows_between_tokens_side_by_side
+rac/TokenField.browser.test.tsx::caret movement > skips over token with ArrowLeft from start of following text	ported	gallery/tests/cases/inputs.rs::arrows_cross_a_token_whole
+rac/TokenField.browser.test.tsx::caret movement > skips over token with ArrowRight from end of preceding text (#2)	ported	gallery/tests/cases/inputs.rs::arrows_cross_a_token_whole
+rac/TokenField.browser.test.tsx::caret movement > skips over adjacent token with ArrowRight from start of first token	ported	gallery/tests/cases/inputs.rs::arrows_between_tokens_side_by_side
+rac/TokenField.browser.test.tsx::caret movement > skips over adjacent token with ArrowLeft from start of second token	ported	gallery/tests/cases/inputs.rs::arrows_between_tokens_side_by_side
+rac/TokenField.browser.test.tsx::caret movement > moves over an emoji as a single grapheme	ported	tests/gk_input_a.rs::test_movement_with_emoji
+rac/TokenField.browser.test.tsx::caret movement > moves to field start with Home on single line	ported	tests/rx_text_input.rs::typing_moving_and_deleting
+rac/TokenField.browser.test.tsx::caret movement > moves to field end with End on single line	ported	tests/rx_text_input.rs::typing_moving_and_deleting
+rac/TokenField.browser.test.tsx::caret movement > moves to previous line boundary with Home in multiline field	ported	tests/gk_input_a.rs::test_home_moves_to_line_start
+rac/TokenField.browser.test.tsx::caret movement > moves to end of line with End in multiline field	ported	tests/gk_input_a.rs::test_end_moves_to_line_end
+rac/TokenField.browser.test.tsx::caret movement > moves caret backward by word with word navigation shortcut	ported	tests/gk_input_a.rs::test_word_left_stops_at_boundary
+rac/TokenField.browser.test.tsx::caret movement > moves caret forward by word with word navigation shortcut	ported	tests/gk_input_a.rs::test_word_right_stops_at_boundary
+rac/TokenField.browser.test.tsx::caret movement > word navigation skips over token backward as atomic unit	ported	gallery/tests/cases/inputs.rs::a_word_crosses_a_token_whole
+rac/TokenField.browser.test.tsx::caret movement > word navigation skips over token forward as atomic unit	ported	gallery/tests/cases/inputs.rs::a_word_crosses_a_token_whole
+rac/TokenField.browser.test.tsx::caret movement > moves to line start with line navigation shortcut in multiline field	ported	gallery/tests/cases/inputs.rs::command_arrows_go_to_the_line_ends_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > moves to line end with line navigation shortcut in multiline field	ported	gallery/tests/cases/inputs.rs::command_arrows_go_to_the_line_ends_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > moves to field start with Control+a on single line	ported	gallery/tests/cases/inputs.rs::control_keys_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > moves to field end with Control+e on single line	ported	gallery/tests/cases/inputs.rs::control_keys_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > moves to previous line boundary with Control+a in multiline field	ported	gallery/tests/cases/inputs.rs::control_keys_by_line_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > moves to end of line with Control+e in multiline field	ported	gallery/tests/cases/inputs.rs::control_keys_by_line_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > skips over token with Control+f from end of preceding text	ported	gallery/tests/cases/inputs.rs::control_keys_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > skips over token with Control+b from start of following text	ported	gallery/tests/cases/inputs.rs::control_keys_on_a_mac
+rac/TokenField.browser.test.tsx::caret movement > macOS Control shortcuts > moves over an emoji as a single grapheme with Control+f and Control+b	ported	gallery/tests/cases/inputs.rs::control_keys_on_a_mac
+rac/TokenField.browser.test.tsx::rtl caret movement > moves the caret in the visual direction in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::rtl caret movement > skips over a token in the visual direction in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::rtl caret movement > extends the selection in the visual direction in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::rtl caret movement > extends the selection across a token in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::rtl caret movement > moves the caret by word in the visual direction in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::rtl caret movement > moves to the line boundaries with Home and End in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::bidirectional text > deletes the previous character with Backspace in RTL text	ported	gallery/tests/cases/inputs.rs::right_to_left_text
+rac/TokenField.browser.test.tsx::bidirectional text > crosses a token atomically in mixed RTL and LTR text	ported	gallery/tests/cases/inputs.rs::mixed_directions_round_trip
+rac/TokenField.browser.test.tsx::bidirectional text > moves through and back across mixed bidirectional text	ported	gallery/tests/cases/inputs.rs::mixed_directions_round_trip
+rac/TokenField.browser.test.tsx::selection > handles triple click and End in an empty field	ported	gallery/tests/cases/inputs.rs::a_triple_click_in_an_empty_field
+rac/TokenField.browser.test.tsx::selection > selects token atomically when extending selection across it	ported	gallery/tests/cases/inputs.rs::a_selection_grows_over_a_token_whole
+rac/TokenField.browser.test.tsx::selection > marks token as selected on double-click	ported	gallery/tests/cases/inputs.rs::a_double_click_selects_a_token
+rac/TokenField.browser.test.tsx::selection > selects entire line including tokens on triple-click	ported	gallery/tests/cases/inputs.rs::a_triple_click_selects_the_line
+rac/TokenField.browser.test.tsx::selection > select-all then typing replaces entire field	ported	tests/rx_text_input.rs::selection_clipboard_and_undo
+rac/TokenField.browser.test.tsx::selection > deletes selection spanning token and text	ported	gallery/tests/cases/inputs.rs::an_edit_over_a_token_removes_it_whole
+rac/TokenField.browser.test.tsx::selection > extends selection across token with Shift+ArrowRight	ported	gallery/tests/cases/inputs.rs::a_selection_grows_over_a_token_whole
+rac/TokenField.browser.test.tsx::selection > extends selection across token with Shift+ArrowLeft	ported	gallery/tests/cases/inputs.rs::a_selection_grows_over_a_token_whole
+rac/TokenField.browser.test.tsx::selection > extends selection to the left with Shift+ArrowLeft	ported	tests/gk_input_a.rs::test_select_left_extends_selection
+rac/TokenField.browser.test.tsx::selection > moves selection back to the right with Shift+ArrowRight without extending past the anchor	ported	gallery/tests/cases/inputs.rs::a_selection_grows_over_a_token_whole
+rac/TokenField.browser.test.tsx::selection > extends back to the left after moving right with Shift+ArrowLeft	ported	gallery/tests/cases/inputs.rs::a_selection_grows_over_a_token_whole
+rac/TokenField.browser.test.tsx::selection > keeps direction when shrinking a selection across a token	ported	gallery/tests/cases/inputs.rs::a_selection_grows_over_a_token_whole
+rac/TokenField.browser.test.tsx::selection > collapses the selection to the right edge with ArrowRight	ported	tests/gk_input_a.rs::test_right_collapses_selection_to_end
+rac/TokenField.browser.test.tsx::selection > collapses the selection to the left edge with ArrowLeft	ported	tests/gk_input_a.rs::test_left_collapses_selection_to_start
+rac/TokenField.browser.test.tsx::selection > extends a double-clicked word to the left with Shift+ArrowLeft	ported	gallery/tests/cases/inputs.rs::shift_arrows_grow_a_double_clicked_word
+rac/TokenField.browser.test.tsx::selection > extends a double-clicked word to the right with Shift+ArrowRight	ported	gallery/tests/cases/inputs.rs::shift_arrows_grow_a_double_clicked_word
+rac/TokenField.browser.test.tsx::selection > extends selection backward by word with word selection shortcut	ported	gallery/tests/cases/inputs.rs::shift_word_keys_select_by_word
+rac/TokenField.browser.test.tsx::selection > extends selection forward by word with word selection shortcut	ported	gallery/tests/cases/inputs.rs::shift_word_keys_select_by_word
+rac/TokenField.browser.test.tsx::selection > extends selection backward by word across token	ported	gallery/tests/cases/inputs.rs::a_word_crosses_a_token_whole
+rac/TokenField.browser.test.tsx::selection > extends selection to line start with line selection shortcut	ported	gallery/tests/cases/inputs.rs::command_arrows_go_to_the_line_ends_on_a_mac
+rac/TokenField.browser.test.tsx::selection > extends selection to line end with line selection shortcut	ported	gallery/tests/cases/inputs.rs::command_arrows_go_to_the_line_ends_on_a_mac
+rac/TokenField.browser.test.tsx::insert and delete > types at end of empty text field	ported	tests/rx_text_input.rs::typing_moving_and_deleting
+rac/TokenField.browser.test.tsx::insert and delete > types in the middle of text	ported	tests/rx_text_input.rs::typing_moving_and_deleting
+rac/TokenField.browser.test.tsx::insert and delete > inserts at clicked position in text	ported	tests/editing.rs::a_press_places_the_caret_and_a_drag_selects
+rac/TokenField.browser.test.tsx::insert and delete > replaces token when typing after clicking token	ported	gallery/tests/cases/inputs.rs::a_press_selects_a_token_and_typing_replaces_it
+rac/TokenField.browser.test.tsx::insert and delete > deletes one character with Backspace	ported	tests/gk_input_a.rs::test_backspace_deletes_previous_grapheme
+rac/TokenField.browser.test.tsx::insert and delete > deletes one character with Delete	ported	tests/gk_input_a.rs::test_delete_deletes_next_grapheme
+rac/TokenField.browser.test.tsx::insert and delete > deletes full emoji as one grapheme with Backspace	ported	tests/gk_input_a.rs::test_backspace_deletes_entire_emoji
+rac/TokenField.browser.test.tsx::insert and delete > deletes full emoji as one grapheme with Delete	ported	tests/gk_input_b.rs::test_delete_removes_entire_emoji
+rac/TokenField.browser.test.tsx::insert and delete > deletes token with Backspace at boundary after token	ported	gallery/tests/cases/inputs.rs::backspace_and_delete_beside_a_token
+rac/TokenField.browser.test.tsx::insert and delete > deletes token with Delete at boundary before token	ported	gallery/tests/cases/inputs.rs::backspace_and_delete_beside_a_token
+rac/TokenField.browser.test.tsx::insert and delete > deletes selection with Delete key	ported	tests/gk_input_a.rs::test_delete_deletes_selection
+rac/TokenField.browser.test.tsx::insert and delete > deletes selection with Backspace key	ported	tests/gk_input_a.rs::test_backspace_deletes_selection
+rac/TokenField.browser.test.tsx::insert and delete > deletes previous word with word-delete shortcut	ported	tests/gkfix_text.rs::test_delete_word_left
+rac/TokenField.browser.test.tsx::insert and delete > deletes next word with word-delete shortcut	ported	tests/gkfix_text.rs::test_delete_word_right
+rac/TokenField.browser.test.tsx::insert and delete > deletes to start of line with line-delete shortcut	ported	tests/gkfix_text.rs::test_delete_to_beginning_of_line_multiline
+rac/TokenField.browser.test.tsx::insert and delete > deletes forward to end of line with line-delete forward shortcut	ported	gallery/tests/cases/inputs.rs::control_k_deletes_to_the_lines_end_on_a_mac
+rac/TokenField.browser.test.tsx::multiline > does not insert a newline on Enter in a single-line field	ported	tests/gk_input_b.rs::test_single_line_enter_does_nothing
+rac/TokenField.browser.test.tsx::multiline > inserts a newline on Enter in a multiline field	ported	tests/gk_input_a.rs::test_enter_inserts_newline
+rac/TokenField.browser.test.tsx::multiline > removes newlines from pasted text in a single-line field	ported	tests/gkfix_text.rs::test_single_line_set_content_strips_newlines
+rac/TokenField.browser.test.tsx::multiline > keeps newlines from pasted text in a multiline field	ported	gallery/tests/cases/inputs.rs::a_paste_keeps_its_lines
+rac/TokenField.browser.test.tsx::tokenFieldPositionToDOMRange > returns a collapsed range $name	n/a	DOM range conversion
+rac/TokenField.browser.test.tsx::clipboard > pastes plain text at caret	ported	tests/gk_input_a.rs::test_paste_inserts_text
+rac/TokenField.browser.test.tsx::clipboard > copy and paste preserves token segments within field	ported	gallery/tests/cases/inputs.rs::copy_and_paste_keep_tokens
+rac/TokenField.browser.test.tsx::clipboard > cuts selected text	ported	tests/gk_input_a.rs::test_cut_with_selection
+rac/TokenField.browser.test.tsx::clipboard > cut removes selection and paste restores elsewhere	ported	tests/rx_text_input.rs::selection_clipboard_and_undo
+rac/TokenField.browser.test.tsx::clipboard > ignores malformed data under the custom clipboard type without crashing	n/a	clipboard data types
+rac/TokenField.browser.test.tsx::clipboard > ignores valid JSON with invalid segments under the custom clipboard type	n/a	clipboard data types
+rac/TokenField.browser.test.tsx::undo and redo > undoes typing	ported	tests/gk_input_b.rs::test_undo_restores_content
+rac/TokenField.browser.test.tsx::undo and redo > coalesces consecutive typing into one undo step	ported	gallery/tests/cases/inputs.rs::typing_is_one_undo_step_per_field
+rac/TokenField.browser.test.tsx::undo and redo > coalesces consecutive typing in a second field instance	ported	gallery/tests/cases/inputs.rs::typing_is_one_undo_step_per_field
+rac/TokenField.browser.test.tsx::undo and redo > redoes after undo	ported	tests/gk_input_b.rs::test_redo_restores_undone_content
+rac/TokenField.browser.test.tsx::undo and redo > new edit after undo replaces redo branch	ported	tests/gk_input_b.rs::test_new_edit_clears_redo_stack
+rac/TokenField.browser.test.tsx::undo and redo > restores the selection when undoing a replacement	ported	tests/gk_input_b.rs::test_undo_restores_selection
+rac/TokenField.scroll.browser.test.tsx::keeps a visible tag field in place after $delimiter and Backspace ($dir)	n/a	browser scroll jump of a contenteditable
+rac/TokenField.scroll.browser.test.tsx::keeps a visible field in place when Backspace leaves a trailing token (%s)	n/a	browser scroll jump of a contenteditable
+rac/TokenField.scroll.browser.test.tsx::scrolls newly created tokens into view when they wrap below the viewport	ported	gallery/tests/cases/inputs.rs::a_wrapping_token_field_scrolls_a_new_token_into_its_viewport
+rac/TokenField.scroll.browser.test.tsx::keeps the caret in view when it moves before a trailing line break	n/a	contenteditable trailing <br> measurement
+rac/TokenField.test.js::TokenField > labeling > should link the input to the label via aria-labelledby	ported	gallery/tests/cases/inputs.rs::a_named_textbox_with_its_tokens
+rac/TokenField.test.js::TokenField > labeling > should link the input to the description via aria-describedby	ported	gallery/tests/cases/inputs.rs::a_named_textbox_with_its_tokens
+rac/TokenField.test.js::TokenField > labeling > should support aria-label when no visible label is provided	ported	gallery/tests/cases/inputs.rs::a_named_textbox_with_its_tokens
+rac/TokenField.test.js::TokenField > should not throw when measuring a position before a trailing <br>	n/a	contenteditable trailing <br> measurement

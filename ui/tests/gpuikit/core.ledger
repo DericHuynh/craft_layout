@@ -1,0 +1,81 @@
+a11y.rs::a_role_and_a_name_reach_the_node	ported	tests/gk_core.rs::a_role_and_a_name_reach_the_node
+a11y.rs::an_element_that_does_not_announce_has_no_node	ported	tests/gk_core.rs::an_element_that_does_not_announce_has_no_node
+a11y.rs::an_image_announces_nothing_however_hard_it_is_asked	n/a	pins a GPUI quirk (gpui's Img drops the role it is given); craft_ui elements report the role they are given
+a11y.rs::every_state_field_reaches_the_node	ported	tests/gkfix_a11y.rs::every_state_field_reaches_the_node
+a11y.rs::an_active_descendant_is_declared_rather_than_read_back	ported	tests/gkfix_a11y.rs::an_active_descendant_is_declared_rather_than_read_back
+a11y.rs::a_text_value_reaches_the_node	ported	tests/gk_core.rs::a_text_value_reaches_the_node
+a11y.rs::a_click_listener_is_what_offers_the_click_action	ported	tests/gkfix_a11y.rs::a_click_listener_is_what_offers_the_click_action
+a11y.rs::the_name_rule_covers_the_roles_that_are_nothing_without_one	ported	tests/gkfix_a11y.rs::the_name_rule_covers_the_roles_that_are_nothing_without_one
+a11y.rs::a_required_name_is_absent_blank_or_given	ported	tests/gk_core.rs::a_required_name_is_absent_blank_or_given
+a11y.rs::a_nameless_button_is_a_bug	ported	tests/gk_core.rs::a_nameless_button_is_a_bug
+a11y.rs::an_empty_name_is_no_name	ported	tests/gk_core.rs::an_empty_name_is_no_name
+a11y.rs::no_element_calls_gpuis_a11y_builders_directly	n/a	GPUI-Kit source-convention scan over its own src/ tree (and its matcher); no craft_ui counterpart (craft_ui elements set semantics through one builder API)
+a11y.rs::the_focus_rule_covers_the_roles_a_keyboard_operates	ported	tests/gkfix_a11y.rs::the_focus_rule_covers_the_roles_a_keyboard_operates
+a11y.rs::a_focus_decision_is_taken_declined_or_missing	ported	tests/gkfix_a11y.rs::a_focus_decision_is_taken_declined_or_missing
+a11y.rs::a_button_that_says_nothing_about_focus_is_a_bug	ported	tests/gkfix_a11y.rs::a_button_that_says_nothing_about_focus_is_a_bug
+a11y.rs::a_declined_control_still_announces	ported	tests/gk_core.rs::a_declined_control_still_announces
+a11y.rs::a_supplied_handle_is_made_a_tab_stop	ported	tests/gk_elements_a.rs::tab_reaches_a_button_holding_a_caller_supplied_handle
+a11y.rs::every_element_module_declares_a_role	n/a	coverage list over GPUI-Kit's src/elements.rs modules (ELEMENTS_WITHOUT_A_ROLE); no craft_ui counterpart
+a11y.rs::the_scan_reads_builder_calls_and_not_their_lookalikes	n/a	GPUI-Kit source-convention scan over its own src/ tree (and its matcher); no craft_ui counterpart
+a11y.rs::a_test_may_build_an_element_by_hand	n/a	not a test: a fixture fn inside the scan test's source string
+date.rs::month_name_is_empty_out_of_range_and_never_panics	ported	tests/gk_core.rs::month_name_is_empty_out_of_range_and_never_panics
+date.rs::a_day_that_does_not_exist_is_not_a_date	ported	tests/gk_core.rs::a_day_that_does_not_exist_is_not_a_date
+date.rs::leap_years_follow_the_gregorian_rule	ported	tests/gk_core.rs::leap_years_follow_the_gregorian_rule
+date.rs::the_epoch_is_a_thursday	ported	tests/gk_core.rs::the_epoch_is_a_thursday
+date.rs::known_weekdays	ported	tests/gk_core.rs::known_weekdays
+date.rs::round_trips_every_day_from_1800_to_2200	ported	tests/gk_core.rs::round_trips_every_day_from_1800_to_2200
+date.rs::days_before_the_epoch_are_negative	ported	tests/gk_core.rs::days_before_the_epoch_are_negative
+date.rs::add_months_clamps_and_does_not_round_trip	ported	tests/gk_core.rs::add_months_clamps_and_does_not_round_trip
+date.rs::add_months_across_year_zero_uses_euclidean_division	ported	tests/gk_core.rs::add_months_across_year_zero_uses_euclidean_division
+date.rs::a_week_starts_where_it_is_told_to	ported	tests/overlay_options.rs::a_calendar_starts_its_weeks_on_the_day_asked
+date.rs::names_are_the_english_defaults	ported	tests/gk_core.rs::names_are_the_english_defaults
+date.rs::ordering_is_chronological	ported	tests/gk_core.rs::ordering_is_chronological
+element_id.rs::for_entity_separates_two_instances	ported	tests/gk_core.rs::for_entity_separates_two_instances
+element_id.rs::scoped_parts_follow_their_parent	ported	tests/gk_core.rs::scoped_parts_follow_their_parent
+element_id.rs::no_element_mints_a_constant_id	ported	tests/gk_core.rs::no_element_mints_a_constant_id
+element_id.rs::the_scan_reads_constants_and_not_derived_ids	n/a	GPUI-Kit source-convention scan over its own src/ tree (and its matcher); no craft_ui counterpart
+element_id.rs::a_caller_may_name_its_own_element	n/a	not a test: a fixture fn inside the scan test's source string
+elements.rs::showcase_covers_every_element	n/a	checks GPUI-Kit's showcase app lists every module of its src/elements.rs; no craft_ui counterpart
+elements.rs::every_covered_page_is_reachable	n/a	checks GPUI-Kit's showcase app renders every page its coverage list names; no craft_ui counterpart
+keymap/extensions.rs::test_binding_builder	ported	tests/gk_core.rs::test_binding_builder
+keymap/extensions.rs::test_binding_builder_with_context	ported	tests/keymap.rs::a_subtree_binds_its_own_keys
+keymap/extensions.rs::test_create_bindings	ported	tests/gk_core.rs::test_create_bindings
+keymap/extensions.rs::test_bind	ported	tests/gk_core.rs::test_bind
+keymap/mod.rs::test_parse_simple_keymap	ported	tests/gkfix_display.rs::test_parse_simple_keymap
+keymap/mod.rs::test_parse_multiple_keymaps	ported	tests/gkfix_display.rs::test_parse_multiple_keymaps
+keymap/mod.rs::test_keymap_collection	ported	tests/gkfix_display.rs::test_keymap_collection
+keymap/mod.rs::test_find_action	ported	tests/gk_core.rs::test_find_action
+keymap/mod.rs::test_serialize_keymap	ported	tests/gkfix_display.rs::test_serialize_keymap
+selection.rs::wrap_index_moves_and_wraps_at_both_ends	ported	tests/gk_elements_c.rs::focus_wraps_at_both_ends
+selection.rs::wrap_index_enters_from_the_near_end_and_is_empty_on_nothing	ported	tests/gk_core.rs::wrap_index_enters_from_the_near_end_and_is_empty_on_nothing
+selection.rs::clamp_index_holds_at_both_ends	ported	tests/gk_core.rs::clamp_index_holds_at_both_ends
+selection.rs::single_select_replaces	ported	tests/gk_core.rs::single_select_replaces
+selection.rs::single_toggle_does_not_deselect_by_reclicking	ported	tests/gk_core.rs::single_toggle_does_not_deselect_by_reclicking
+selection.rs::multiple_toggle_flips_membership	ported	tests/gk_elements_d.rs::clicking_a_row_checkbox_asks_for_that_row
+selection.rs::extend_to_selects_the_inclusive_run_from_the_anchor	ported	tests/gkfix_layout.rs::extend_to_selects_the_inclusive_run_from_the_anchor
+selection.rs::extend_to_runs_backwards_from_the_anchor_too	ported	tests/gkfix_layout.rs::extend_to_runs_backwards_from_the_anchor_too
+selection.rs::extend_to_measures_every_step_from_the_same_anchor	ported	tests/gkfix_layout.rs::extend_to_measures_every_step_from_the_same_anchor
+selection.rs::extend_to_with_no_anchor_is_a_plain_select	ported	tests/gkfix_layout.rs::extend_to_with_no_anchor_is_a_plain_select
+selection.rs::move_highlight_wraps_or_clamps_by_policy	ported	tests/gk_core.rs::move_highlight_wraps_or_clamps_by_policy
+selection.rs::check_state_aggregates_over_a_total	ported	tests/gk_elements_d.rs::the_header_checkbox_has_three_states
+selection.rs::check_state_ignores_indices_a_shrunk_list_left_behind	ported	tests/gk_core.rs::check_state_ignores_indices_a_shrunk_list_left_behind
+theme/control.rs::the_rungs_are_the_documented_pixel_sizes	ported	tests/control_sizes.rs::the_sizes_are_20_24_32_and_40_pixels
+theme/control.rs::every_dimension_grows_with_the_rung	ported	tests/gkfix_display.rs::every_dimension_grows_with_the_rung
+theme/control.rs::the_line_box_fits_inside_the_rung	ported	tests/gk_core.rs::the_line_box_fits_inside_the_rung
+theme/control.rs::ink_is_smaller_than_the_box_it_fills	ported	tests/gk_core.rs::ink_is_smaller_than_the_box_it_fills
+theme/control.rs::the_thumb_fits_inside_its_track	ported	tests/gk_core.rs::the_thumb_fits_inside_its_track
+theme/control.rs::multiline_text_gets_a_looser_line_box	ported	tests/gk_core.rs::multiline_text_gets_a_looser_line_box
+theme/control.rs::medium_is_the_default_rung	ported	tests/gk_core.rs::medium_is_the_default_rung
+theme/mod.rs::from_themeable_is_lossless	ported	tests/gk_core.rs::from_themeable_is_lossless
+theme/mod.rs::snapshotting_a_theme_changes_nothing	ported	tests/gk_core.rs::snapshotting_a_theme_changes_nothing
+theme/mod.rs::an_unset_extension_derives_from_the_theme	ported	tests/gkfix_display.rs::an_unset_extension_derives_from_the_theme
+theme/mod.rs::an_explicit_extension_wins_over_derivation	ported	tests/gkfix_display.rs::an_explicit_extension_wins_over_derivation
+theme/mod.rs::extensions_are_keyed_by_type	ported	tests/gkfix_display.rs::extensions_are_keyed_by_type
+theme/mod.rs::extensions_survive_a_clone	ported	tests/gkfix_display.rs::extensions_survive_a_clone
+theme/mod.rs::test_default_theme	ported	tests/gk_core.rs::test_default_theme
+theme/mod.rs::test_minimal_theme	ported	tests/gk_core.rs::test_minimal_theme
+theme/mod.rs::destructive_text_clears_wcag_aa_on_every_built_in_theme	ported	tests/gk_core.rs::destructive_text_clears_wcag_aa_on_every_built_in_theme
+theme/mod.rs::destructive_text_is_the_better_of_black_and_white	ported	tests/gk_core.rs::destructive_text_is_the_better_of_black_and_white
+theme/mod.rs::luminance_and_hsl_lightness_are_different_quantities	ported	tests/gk_core.rs::luminance_and_hsl_lightness_are_different_quantities
+theme/mod.rs::a_theme_can_rescale_every_control_at_once	ported	tests/gkfix_display.rs::a_theme_can_rescale_every_control_at_once
+theme/mod.rs::test_hex_parsing	ported	tests/gk_core.rs::test_hex_parsing

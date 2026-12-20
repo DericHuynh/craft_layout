@@ -1,0 +1,20 @@
+[package]
+name = "craft_ui_desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Run a craft_ui app in a desktop window, drawn with Vello on wgpu; script it and take screenshots for development."
+
+[workspace]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["std", "font-inter", "accesskit"] }
+craft_ui_gpu = { path = "../gpu" }
+winit = "0.30.12"
+pollster = "0.4"
+# Screen readers and OS automation (UI Automation, AT-SPI, NSAccessibility)
+# read each window's accessibility tree through AccessKit.
+accesskit_winit = "0.34"
+
+[dev-dependencies]
+craft_ui_gallery = { path = "../gallery" }

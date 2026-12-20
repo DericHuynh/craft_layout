@@ -1,0 +1,14 @@
+spinbutton/useSpinButton.test.js::useSpinButton > should have role="spinbutton" and aria props	ported	tests/kit.rs::a_twelve_hour_field_has_am_and_pm
+spinbutton/useSpinButton.test.js::useSpinButton > should have aria-disabled if isDisabled is set	ported	gallery/tests/cases/inputs.rs::required_invalid_read_only_disabled_segments
+spinbutton/useSpinButton.test.js::useSpinButton > should have aria-readonly if isReadOnly is set	ported	gallery/tests/cases/inputs.rs::required_invalid_read_only_disabled_segments
+spinbutton/useSpinButton.test.js::useSpinButton > should trigger onIncrement on arrow up	ported	tests/kit.rs::digits_fill_a_part_and_move_on_arrows_step_around
+spinbutton/useSpinButton.test.js::useSpinButton > should trigger onDecrement on arrow down	ported	tests/kit.rs::digits_fill_a_part_and_move_on_arrows_step_around
+spinbutton/useSpinButton.test.js::useSpinButton > should trigger onIncrementPage on page up	ported	gallery/tests/cases/inputs.rs::spinbutton_keys_and_bounds
+spinbutton/useSpinButton.test.js::useSpinButton > should fall back to onIncrement on page up if onIncrementPage is not available	ported	gallery/tests/cases/inputs.rs::segment_spinbutton_keys
+spinbutton/useSpinButton.test.js::useSpinButton > should trigger onDecrementPage on page up	ported	gallery/tests/cases/inputs.rs::spinbutton_keys_and_bounds
+spinbutton/useSpinButton.test.js::useSpinButton > should fall back to onDecrement on page up if onDecrementPage is not available	ported	gallery/tests/cases/inputs.rs::segment_spinbutton_keys
+spinbutton/useSpinButton.test.js::useSpinButton > should trigger onDecrementToMin on home key	ported	gallery/tests/cases/inputs.rs::segment_spinbutton_keys
+spinbutton/useSpinButton.test.js::useSpinButton > should trigger onIncrementToMax on end key	ported	gallery/tests/cases/inputs.rs::segment_spinbutton_keys
+spinbutton/useSpinButton.test.js::useSpinButton > should announce on value change while focused	ported	gallery/tests/cases/inputs.rs::segment_spinbutton_keys
+spinbutton/useSpinButton.test.js::useSpinButton > should announce on textValue change while focused	ported	gallery/tests/cases/inputs.rs::formatted_spinbutton_value_changes_are_announced_only_while_focused
+spinbutton/useSpinButton.test.js::useSpinButton > should substitute a minus sign for hyphen in the textValue for negative values	ported	gallery/tests/cases/inputs.rs::negative_spinbutton_values_use_a_spoken_minus_sign

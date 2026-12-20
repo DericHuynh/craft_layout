@@ -1,0 +1,2 @@
+visually-hidden/VisuallyHidden.test.tsx::VisuallyHidden > hides element	ported	gallery/tests/cases/navigation.rs::a_skip_link_shows_only_while_focused
+visually-hidden/VisuallyHidden.test.tsx::VisuallyHidden > unhides element if focused and isFocusable	ported	gallery/tests/cases/navigation.rs::a_skip_link_shows_only_while_focused

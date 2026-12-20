@@ -1,0 +1,25 @@
+[package]
+name = "craft_scene"
+version = "0.1.0"
+edition = "2024"
+description = "craft_ui's element store on craft_planes: style and layout as one reactive graph (FAMILIES.md §3.10)"
+license = "MIT"
+publish = false
+
+# A member of craft_ui's workspace (craft_ui depends on it).
+
+[features]
+# craft_planes' `__oracle`: the Verus models' invariants checked on the
+# graph after each step of the random test.
+oracle = ["craft_planes/oracle"]
+# Pointwise work (resolving a level of elements) split over craft_planes'
+# pool of threads.
+parallel = ["craft_planes/std", "craft_flat/std", "craft_space/std"]
+
+[dependencies]
+craft_planes = { path = "../../reactive/planes" }
+craft_flat = { path = "../../flat" }
+craft_space = { path = "../../space", default-features = false }
+
+[dev-dependencies]
+rand = "0.9"

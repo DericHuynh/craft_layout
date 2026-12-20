@@ -1,0 +1,120 @@
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > should have the base set of aria and data attributes	ported	gallery/tests/cases/navigation.rs::a_rows_controls_are_reached_by_the_arrows
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > should have the expected attributes on the rows	ported	gallery/tests/cases/navigation.rs::rows_say_their_level_place_and_state
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > single selection > can select items	ported	gallery/tests/cases/navigation.rs::rows_say_their_level_place_and_state
+rac/AriaTree.test-util.tsx::prefix ? prefix + 'AriaTree' : 'AriaTree' > all interactions disabled > should not be able to interact with the tree	ported	gallery/tests/cases/navigation.rs::a_disabled_tree_opens_and_selects_nothing
+rac/NavigationTree.test.tsx::NavigationTree > renders a treegrid with default classes and nested items	ported	gallery/tests/cases/navigation.rs::a_navigation_trees_rows_are_links
+rac/NavigationTree.test.tsx::NavigationTree > expands and collapses a level with the chevron	ported	gallery/tests/cases/navigation.rs::a_navigation_trees_rows_are_links
+rac/NavigationTree.test.tsx::NavigationTree > exposes row render props via NavigationTreeItem className function	n/a	render props
+rac/NavigationTree.test.tsx::NavigationTree > marks the link matching selectedRoute with aria-current and data-current on the row	ported	gallery/tests/cases/navigation.rs::a_navigation_trees_rows_are_links
+rac/NavigationTree.test.tsx::NavigationTree > exposes isCurrent through NavigationTreeItemContent render props	n/a	render props
+rac/NavigationTree.test.tsx::NavigationTree > initial focus moves to the selected route	ported	gallery/tests/cases/navigation.rs::tab_goes_to_the_current_link_or_the_folder_it_is_in
+rac/NavigationTree.test.tsx::NavigationTree > falls back to the closest visible ancestor when selectedRoute is under a collapsed parent	ported	gallery/tests/cases/navigation.rs::tab_goes_to_the_current_link_or_the_folder_it_is_in
+rac/NavigationTree.test.tsx::NavigationTree > skips an expanded-but-hidden (by something higher up) ancestor and lands on the closest rendered ancestor	ported	gallery/tests/cases/navigation.rs::tab_goes_to_the_current_link_or_the_folder_it_is_in
+rac/NavigationTree.test.tsx::NavigationTree > exposes isCurrentAncestor (render prop + data-current-ancestor) for every ancestor of the current item, regardless of expanded state	ported	gallery/tests/cases/navigation.rs::current_route_ancestors_follow_navigation_even_when_collapsed
+rac/NavigationTree.test.tsx::NavigationTree > expands/collapses with ArrowRight/ArrowLeft on the link	ported	gallery/tests/cases/navigation.rs::the_arrows_move_through_links_and_open_folders
+rac/NavigationTree.test.tsx::NavigationTree > takes one tab to leave the NavigationTree from a link	ported	gallery/tests/cases/navigation.rs::tab_goes_to_the_current_link_or_the_folder_it_is_in
+rac/NavigationTree.test.tsx::NavigationTree > takes one shift+tab to leave the NavigationTree from a link	ported	gallery/tests/cases/navigation.rs::tab_goes_to_the_current_link_or_the_folder_it_is_in
+rac/NavigationTree.test.tsx::NavigationTree > keeps focus on the row (not a secondary action) for an item with no href/link	ported	gallery/tests/cases/navigation.rs::the_arrows_move_through_links_and_open_folders
+rac/NavigationTree.test.tsx::NavigationTree > toggles expansion when pressing the label (a no-href Link) of a parent row	ported	gallery/tests/cases/navigation.rs::a_navigation_trees_rows_are_links
+rac/NavigationTree.test.tsx::NavigationTree > arrow left from a deep leaf steps to parent, collapses it, then moves to the grandparent	ported	gallery/tests/cases/navigation.rs::the_arrows_move_through_links_and_open_folders
+rac/NavigationTree.test.tsx::NavigationTree > should render a NavigationTree with default classes, including sections and headers	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should support custom classes on NavigationTree and NavigationTreeItem	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should support DOM props on NavigationTree and NavigationTreeItem	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should support style on NavigationTree	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should have the base set of data attributes	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > should set data-current, data-expanded, data-has-child-items, data-level, and data-current-ancestor	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > sets data-focus-visible (and isFocusVisible) on the row for the link, not other children	n/a	class names, DOM props, styles and data attributes
+rac/NavigationTree.test.tsx::NavigationTree > exposes isCurrent on the NavigationTreeItem className render props	n/a	class names, DOM props, styles and data attributes
+rac/Tree.browser.test.tsx::virtualizer inside shadow DOM updates visible items on scroll	n/a	shadow DOM
+rac/Tree.ssr.test.js::Tree SSR > should render without errors	n/a	SSR
+rac/Tree.test.tsx::Tree > should render a Tree with default classes	n/a	class names
+rac/Tree.test.tsx::Tree > descriptions > includes the description in the row name	ported	gallery/tests/cases/navigation.rs::an_items_name_and_detail_name_its_row
+rac/Tree.test.tsx::Tree > descriptions > includes the description with an explicit item aria-label	ported	gallery/tests/cases/navigation.rs::an_items_name_and_detail_name_its_row
+rac/Tree.test.tsx::Tree > descriptions > keeps the row name when there is no description	ported	gallery/tests/cases/navigation.rs::an_items_name_and_detail_name_its_row
+rac/Tree.test.tsx::Tree > should render a Tree with custom classes	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should support DOM props	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should support custom render function	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should support style	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should have the base set of data attributes	n/a	class names, DOM props, render functions, styles and data attributes
+rac/Tree.test.tsx::Tree > should have the expected attributes on the rows	ported	gallery/tests/cases/navigation.rs::rows_say_their_level_place_and_state
+rac/Tree.test.tsx::Tree > should include the row as part of the expand/collapse button accessible label	ported	gallery/tests/cases/navigation.rs::a_folders_chevron_is_named_for_what_it_does
+rac/Tree.test.tsx::Tree > should not label an expandable row as having an action if it supports selection	n/a	React Aria's own action-hint wording on rows
+rac/Tree.test.tsx::Tree > should support dynamic trees	n/a	React dynamic collections and falsy keys
+rac/Tree.test.tsx::Tree > should support items with falsy keys	n/a	React dynamic collections and falsy keys
+rac/Tree.test.tsx::Tree > should render checkboxes for selection using %s	ported	gallery/tests/cases/navigation.rs::checkboxes_select_rows
+rac/Tree.test.tsx::Tree > should allow unslotted checkboxes in item content	n/a	unslotted checkbox in item content
+rac/Tree.test.tsx::Tree > should not render checkboxes for selection with selectionBehavior=replace	ported	gallery/tests/cases/navigation.rs::replace_selection_uses_tree_rows_without_checkboxes
+rac/Tree.test.tsx::Tree > should support virtualizer	ported	gallery/tests/cases/navigation.rs::a_long_tree_builds_the_rows_in_view
+rac/Tree.test.tsx::Tree > general interactions > should support hover on rows	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should show hover state on draggable rows even when not selectable/actionable	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should not update the hover state if the row is not interactive	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should support press on rows	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should not update the press state if the row is not interactive	n/a	hover and press render-state data attributes
+rac/Tree.test.tsx::Tree > general interactions > should support focus	ported	gallery/tests/cases/navigation.rs::a_tree_row_draws_a_focus_ring_when_it_is_keyboard_active
+rac/Tree.test.tsx::Tree > general interactions > should support actions on rows	ported	gallery/tests/cases/navigation.rs::keys_move_and_open
+rac/Tree.test.tsx::Tree > general interactions > should prevent Esc from clearing selection if escapeKeyBehavior is "none"	ported	gallery/tests/cases/navigation.rs::escape_keeps_the_selection_when_told_to
+rac/Tree.test.tsx::Tree > general interactions > should support onScroll	n/a	DOM scroll event
+rac/Tree.test.tsx::Tree > general interactions > links > %s [each] > should support links with selectionMode="none"	ported	gallery/tests/cases/navigation.rs::tree_links_activate_by_mouse_or_keyboard_without_selection
+rac/Tree.test.tsx::Tree > general interactions > links > %s [each] > should support links with selectionBehavior="toggle" selectionMode="%s"	ported	gallery/tests/cases/navigation.rs::toggle_tree_links_open_and_checkbox_or_space_selects_without_opening
+rac/Tree.test.tsx::Tree > general interactions > links > %s [each] > should support links with selectionBehavior="replace" selectionMode="%s"	ported	gallery/tests/cases/navigation.rs::replace_tree_links_select_then_open_on_enter_or_two_presses
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > left and right arrows should navigate between interactive elements in the row	ported	gallery/tests/cases/navigation.rs::a_rows_controls_are_reached_by_the_arrows
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should support type ahead	ported	gallery/tests/cases/navigation.rs::typing_finds_a_row
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should support collapse key to navigate to parent	ported	gallery/tests/cases/navigation.rs::arrows_home_and_end_walk_the_rows_that_show
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should navigate between visible rows when using Arrow Up/Down	ported	gallery/tests/cases/navigation.rs::arrows_home_and_end_walk_the_rows_that_show
+rac/Tree.test.tsx::Tree > general interactions > keyboard interactions > %s [each] > should navigate between visible rows when using Home/End	ported	gallery/tests/cases/navigation.rs::arrows_home_and_end_walk_the_rows_that_show
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should expand/collapse a row when clicking/using Enter on the row itself and there arent any other primary actions	ported	gallery/tests/cases/navigation.rs::rows_say_their_level_place_and_state
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row is selectable	ported	gallery/tests/cases/navigation.rs::many_selected_a_click_selects_and_shift_runs_over_what_shows
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has an action	ported	gallery/tests/cases/navigation.rs::folder_actions_do_not_toggle_expansion
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should not expand when clicking/using Enter on the row if the row has a link	ported	gallery/tests/cases/navigation.rs::a_folders_link_opens_its_page_not_the_folder
+rac/Tree.test.tsx::Tree > expanding and collapsing > %s [each] > should expand a row with hasChildItems even if it has no child rows	ported	gallery/tests/cases/navigation.rs::a_lazy_folder_loads_its_children
+rac/Tree.test.tsx::Tree > expanding and collapsing > should render and navigate into children that are added to the collection on expand	ported	gallery/tests/cases/navigation.rs::expanding_folders_adds_children_to_keyboard_navigation
+rac/Tree.test.tsx::Tree > expanding and collapsing > should apply the proper attributes to the chevron	ported	gallery/tests/cases/navigation.rs::a_folders_chevron_is_named_for_what_it_does
+rac/Tree.test.tsx::Tree > empty state > should tab through interactive empty state (shift=%s)	ported	gallery/tests/cases/navigation.rs::tab_visits_an_empty_trees_links_in_both_directions
+rac/Tree.test.tsx::Tree > empty state > should navigate to rows that arrive while the empty tree is focused	ported	gallery/tests/cases/navigation.rs::an_empty_tree_keeps_focus_when_its_rows_arrive
+rac/Tree.test.tsx::Tree > empty state > should allow the user to tab to the empty tree	ported	gallery/tests/cases/navigation.rs::an_empty_tree_is_one_keyboard_stop
+rac/Tree.test.tsx::Tree > load more > should render the load more element with the expected attributes	ported	gallery/tests/cases/navigation.rs::load_more_rows_expose_their_level_and_progress
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using ArrowDown/ArrowUp	ported	gallery/tests/cases/navigation.rs::up_and_down_skip_a_nested_loading_row
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using End	ported	gallery/tests/cases/navigation.rs::end_skips_the_root_loading_row
+rac/Tree.test.tsx::Tree > load more > should not focus the load more row when using PageDown	ported	gallery/tests/cases/navigation.rs::page_down_skips_the_root_loading_row
+rac/Tree.test.tsx::Tree > load more > should not render no results state and the loader at the same time	ported	gallery/tests/cases/navigation.rs::initial_loading_and_empty_states_do_not_overlap
+rac/Tree.test.tsx::Tree > loading sentinels > should render the loading elements when loading	ported	gallery/tests/cases/navigation.rs::loading_rows_follow_expanded_branches
+rac/Tree.test.tsx::Tree > loading sentinels > should render the sentinel but not the loading indicator when not loading	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > should only fire loadMore when intersection is detected regardless of loading state	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should always render the sentinel even when virtualized	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should not reserve room for the loader if isLoading is false	n/a	intersection observer and virtualizer sentinel
+rac/Tree.test.tsx::Tree > loading sentinels > virtualized > should restore focus to the tree if the loader is keyboard focused when loading finishes	n/a	skipped upstream
+rac/Tree.test.tsx::Tree > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/navigation.rs::a_press_selects_as_it_goes_down_unless_told_otherwise
+rac/Tree.test.tsx::Tree > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/navigation.rs::a_press_selects_as_it_goes_down_unless_told_otherwise
+rac/Tree.test.tsx::Tree > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/navigation.rs::a_press_selects_as_it_goes_down_unless_told_otherwise
+rac/Tree.test.tsx::Tree > drag and drop > should support drag button slot	ported	gallery/tests/cases/navigation.rs::tree_drag_handles_have_names_and_belong_to_their_rows
+rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should allow dragging from anywhere on the item by default	ported	gallery/tests/cases/navigation.rs::files_move_into_folders
+rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should only allow pointer dragging from the drag button when set to "handle"	ported	gallery/tests/cases/navigation.rs::a_tree_can_limit_mouse_and_touch_drags_to_the_handle
+rac/Tree.test.tsx::Tree > drag and drop > pointerDragSource > should support keyboard dragging via the drag button when set to "handle"	ported	gallery/tests/cases/navigation.rs::a_tree_handle_starts_a_keyboard_drag_in_handle_only_mode
+rac/Tree.test.tsx::Tree > drag and drop > should render drop indicators	ported	gallery/tests/cases/navigation.rs::a_tree_exposes_custom_drop_indicators_and_draws_the_active_one
+rac/Tree.test.tsx::Tree > drag and drop > should not skip drop positions before/after a disabled item	ported	gallery/tests/cases/navigation.rs::a_tree_drag_visits_both_edges_of_a_disabled_row
+rac/Tree.test.tsx::Tree > drag and drop > should support dropping on items	ported	gallery/tests/cases/navigation.rs::files_move_into_folders
+rac/Tree.test.tsx::Tree > drag and drop > should support dropping on the root	ported	gallery/tests/cases/navigation.rs::a_tree_root_drop_exposes_only_the_focused_drop_control
+rac/Tree.test.tsx::Tree > drag and drop > should automatically focus the newly added dropped item	ported	gallery/tests/cases/navigation.rs::a_tree_focuses_new_rows_after_pointer_and_keyboard_drops
+rac/Tree.test.tsx::Tree > drag and drop > should support disabled drag and drop	ported	gallery/tests/cases/navigation.rs::disabling_tree_drag_and_drop_disables_handles_and_row_dragging
+rac/Tree.test.tsx::Tree > drag and drop > should allow selection even when drag and drop is disabled	ported	gallery/tests/cases/navigation.rs::disabling_tree_drag_and_drop_leaves_row_selection_enabled
+rac/Tree.test.tsx::Tree > drag and drop > should filter out selected child keys in getItems if a parent is also selected	ported	gallery/tests/cases/navigation.rs::tree_drag_payload_carries_selected_ancestors_once
+rac/Tree.test.tsx::Tree > drag and drop > should select the parent and all its children when dropped	ported	gallery/tests/cases/navigation.rs::a_tree_selects_a_dropped_branch_and_all_its_children
+rac/Tree.test.tsx::Tree > drag and drop > should focus the parent row when dropped on if it isnt expanded	ported	gallery/tests/cases/navigation.rs::a_tree_focuses_the_closed_parent_after_dropping_inside_it
+rac/Tree.test.tsx::Tree > drag and drop > should focus the dropped row when dropped on a parent that is expanded	ported	gallery/tests/cases/navigation.rs::a_tree_focuses_the_new_child_when_dropped_into_an_open_parent
+rac/Tree.test.tsx::Tree > drag and drop > should support drag and drop with sections	ported	gallery/tests/cases/navigation.rs::tree_drag_reorders_siblings_and_moves_between_sections_onto_a_leaf
+rac/Tree.test.tsx::Tree > item focus events > should report item focus transitions using %s	n/a	React item focus callbacks
+rac/Tree.test.tsx::Tree > item focus events > should not report focus changes when expanding, collapsing, or rerendering a focused item	n/a	React item focus callbacks
+rac/Tree.test.tsx::Tree > item focus events > should not report descendant focus as item focus	n/a	React item focus callbacks
+rac/Tree.test.tsx::Tree > sections > should support sections	ported	gallery/tests/cases/navigation.rs::tree_sections_have_named_row_groups_and_a_visible_heading
+rac/Tree.test.tsx::Tree > should have the expected attributes on the rows in sections	ported	gallery/tests/cases/navigation.rs::tree_section_items_keep_their_levels_and_sibling_positions
+rac/Tree.test.tsx::Tree > should support dynamic trees with sections	n/a	React dynamic collections
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should not navigate rows when arrow keys are pressed while a text input child has focus	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should not trigger typeahead when typing in a text input child	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should not trigger selection when pressing Space in a text input child of a leaf row	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls
+rac/Tree.test.tsx::Tree > tab navigation and textfields > should allow typing space in the text input child of a parent row	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="child" auto-focuses first child when item receives focus	ported	gallery/tests/cases/navigation.rs::rows_can_send_focus_straight_to_their_controls
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > allowsArrowNavigation allows arrow key navigation when focused on child	ported	gallery/tests/cases/navigation.rs::with_tab_keys_up_and_down_can_still_move_rows
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowDown from child navigates to first child of next item	ported	gallery/tests/cases/navigation.rs::rows_can_send_focus_straight_to_their_controls
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="child" with default arrow navigation > ArrowUp from child navigates to first child of previous item	ported	gallery/tests/cases/navigation.rs::rows_can_send_focus_straight_to_their_controls
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="row" (default) with tab navigation > Tab into tree focuses row, Tab from row enters child, Shift+Tab returns to row	ported	gallery/tests/cases/navigation.rs::with_tab_keys_tab_goes_into_a_rows_controls
+rac/Tree.test.tsx::Tree > focusMode and allowsArrowNavigation > focusMode="row" (default) with tab navigation > ArrowRight expands collapsed parent item in tab mode	ported	gallery/tests/cases/navigation.rs::arrows_home_and_end_walk_the_rows_that_show

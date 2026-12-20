@@ -1,0 +1,28 @@
+impl crate::env::EnvKey for CodeHighlighting {
+    type Value = SyntaxTheme;
+    fn default() -> SyntaxTheme { SyntaxTheme::FollowApp }
+}
+
+/// `text` in `language`, drawn in `colors`: keywords, strings, numbers,
+/// comments and calls each in their own color, types in semibold,
+/// comments in italics.
+pub fn styled(language: Language, text: &str, colors: &SyntaxColors) -> crate::rx::Text {
+    use crate::rx::{span, Text};
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (range, token) in tokens(language, text) {
+        if range.start > at { spans.push(span(Text::data(String::from(&text[at..range.start])))); }
+        let words = span(Text::data(String::from(&text[range.clone()])));
+        spans.push(match token {
+            Token::Keyword => words.text_color(colors.keyword),
+            Token::String => words.text_color(colors.string),
+            Token::Number => words.text_color(colors.number),
+            Token::Function => words.text_color(colors.function),
+            Token::Comment => words.text_color(colors.comment).italic(),
+            Token::Type => words.font_semibold(),
+        });
+        at = range.end;
+    }
+    if at < text.len() || spans.is_empty() { spans.push(span(Text::data(String::from(&text[at..])))); }
+    Text::spans(spans)
+}

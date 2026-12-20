@@ -1,0 +1,67 @@
+[package]
+name = "craft_diff"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Content-aware diff: line matching, moves, intra-line atoms, git patch space and OSC 1717, kept incrementally on craft_planes families"
+
+# Its own workspace, beside craft_planes'.
+[workspace]
+
+[features]
+default = ["std"]
+# The `craft-diff` command line: files, git and the terminal.
+std = ["craft_syntax?/std"]
+# The structural diff on craft_syntax trees (`src/syntax/`): atoms from
+# syntax leaves, a tree diff inside the line diff's changed regions, and
+# `--syntax` on the command line.
+syntax = ["dep:craft_syntax"]
+
+[dependencies]
+# Documents are keyed collections; the diff's sets are `Members`.
+craft_planes = { path = "../reactive/planes" }
+# Interning lines and move grams.
+hashbrown = { version = "0.16", default-features = false, features = ["default-hasher"] }
+# Syntax trees for the structural diff (feature `syntax`).
+craft_syntax = { path = "../syntax", default-features = false, optional = true }
+
+[[bin]]
+name = "craft-diff"
+path = "src/bin/craft-diff.rs"
+required-features = ["std"]
+
+[[test]]
+name = "git"
+required-features = ["std"]
+
+[[test]]
+name = "cli"
+required-features = ["std"]
+
+[[test]]
+name = "structural"
+required-features = ["std", "syntax"]
+
+[[test]]
+name = "structural_incremental"
+required-features = ["std", "syntax"]
+
+[[test]]
+name = "structural_corpus"
+required-features = ["std", "syntax"]
+
+[[test]]
+name = "structural_git"
+required-features = ["std", "syntax"]
+
+[[example]]
+name = "bench"
+required-features = ["std"]
+
+[[example]]
+name = "structural_bench"
+required-features = ["std", "syntax"]
+
+[profile.release]
+debug = 0

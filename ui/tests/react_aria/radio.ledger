@@ -1,0 +1,40 @@
+rac/RadioGroup.test.js::%s [each] > should render a radio group with default classes	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should render a radio group with custom classes	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should support DOM props	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should support custom render function	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should support render props	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should support Radio render props	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should support slot	n/a	class names, DOM props, render functions, render props and slots
+rac/RadioGroup.test.js::%s [each] > should support hover	n/a	hover render-state data attribute
+rac/RadioGroup.test.js::%s [each] > should support focus ring	ported	gallery/tests/cases/inputs.rs::the_keyboard_rings_the_chosen_one
+rac/RadioGroup.test.js::%s [each] > should support press state	n/a	press render-state data attributes
+rac/RadioGroup.test.js::%s [each] > should support press state with keyboard	n/a	press render-state data attributes
+rac/RadioGroup.test.js::%s [each] > should support disabled state on radio	ported	tests/kit.rs::checked_and_disabled_radios_are_inert
+rac/RadioGroup.test.js::%s [each] > should support disabled state on group	ported	tests/kit.rs::a_disabled_group_does_not_change
+rac/RadioGroup.test.js::%s [each] > should support selected state	ported	tests/kit.rs::a_group_chooses_one_and_moves_with_the_arrows
+rac/RadioGroup.test.js::%s [each] > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::a_held_arrow_goes_on
+rac/RadioGroup.test.js::%s [each] > should notify an ancestor form onChange when a radio is clicked	n/a	HTML form change events
+rac/RadioGroup.test.js::%s [each] > should notify an ancestor form onChange when the selection moves with arrow keys	n/a	HTML form change events
+rac/RadioGroup.test.js::%s [each] > should not change the selection with arrow keys when read only	ported	gallery/tests/cases/inputs.rs::read_only_the_arrows_only_move
+rac/RadioGroup.test.js::%s [each] > should support read only state	ported	gallery/tests/cases/inputs.rs::read_only_the_arrows_only_move
+rac/RadioGroup.test.js::%s [each] > should support invalid state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
+rac/RadioGroup.test.js::%s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
+rac/RadioGroup.test.js::%s [each] > should support orientation	ported	gallery/tests/cases/inputs.rs::across_and_right_to_left
+rac/RadioGroup.test.js::%s [each] > supports help text	ported	gallery/tests/cases/inputs.rs::its_help_text_is_read
+rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab	ported	tests/kit.rs::a_group_has_one_tab_stop_and_arrows_move_focus
+rac/RadioGroup.test.js::%s [each] > should not navigate within the group using Tab in Dialog	ported	gallery/tests/cases/overlays.rs::tab_enters_an_unselected_radio_group_from_either_end
+rac/RadioGroup.test.js::%s [each] > should support aria-describedby on a radio	ported	gallery/tests/cases/overlays.rs::tab_stops_follow_selection_and_interleaved_controls_in_and_out_of_forms
+rac/RadioGroup.test.js::%s [each] > should render data- attributes only on the outer Radio element or RadioGroup	n/a	data attributes
+rac/RadioGroup.test.js::%s [each] > supports validation errors	ported	gallery/tests/cases/inputs.rs::groups_say_what_is_wrong
+rac/RadioGroup.test.js::%s [each] > supports validation errors when last radio is disabled	ported	gallery/tests/cases/inputs.rs::groups_say_what_is_wrong
+rac/RadioGroup.test.js::%s [each] > should support focus events	n/a	React focus callbacks
+rac/RadioGroup.test.js::%s [each] > should support refs	n/a	refs
+rac/RadioGroup.test.js::%s [each] > should support input ref	n/a	refs
+rac/RadioGroup.test.js::%s [each] > should support callback ref	n/a	refs
+rac/RadioGroup.test.js::%s [each] > should support and merge input ref on context	n/a	refs
+rac/RadioGroup.test.js::%s [each] > should navigate within the group using ArrowRight/Left but skip non-radios	ported	gallery/tests/cases/overlays.rs::radio_arrows_pass_over_other_controls_without_changing_their_focus_behavior
+rac/RadioGroup.test.js::%s [each] > should support form prop	n/a	HTML form attribute and name
+rac/RadioGroup.test.js::%s [each] > should update the name of the radios when the name prop changes	n/a	HTML form attribute and name
+rac/RadioGroup.test.js::%s [each] > should not trigger onBlur/onFocus on sequential presses of a Radio	n/a	React focus callbacks
+rac/RadioGroup.test.js::%s [each] > should trigger onBlur when moving focus between different Radio buttons	n/a	React focus callbacks
+rac/RadioGroup.test.js::%s [each] > should support implicit form submission from a focused radio on Enter	ported	gallery/tests/cases/inputs.rs::enter_submits_its_form

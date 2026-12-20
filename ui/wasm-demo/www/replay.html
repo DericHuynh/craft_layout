@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>craft_ui replay timing</title>
+  <style>html, body { margin: 0; height: 100%; } canvas { display: block; width: 100vw; height: 100vh; }</style>
+</head>
+<body>
+  <canvas id="app" tabindex="0"></canvas>
+  <pre id="result">running</pre>
+  <script type="module">
+    // Time hover frames (the pointer alternates between two buttons) drawn
+    // incrementally and as full repaints: the wasm frame, the canvas replay,
+    // and a one-pixel read-back that makes the canvas rasterize. Run it in
+    // headless Chromium with --dump-dom and --virtual-time-budget.
+    import { run } from './craft-canvas.js';
+    const canvas = document.getElementById('app');
+    const app = await run(canvas, './craft_ui_wasm_demo.wasm', { manual: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const ctx = canvas.getContext('2d');
+    const at = (x, y) => ({ clientX: x, clientY: y, bubbles: true, pointerId: 1, isPrimary: true });
+    let now = 0, flip = false;
+    const hover = () => {
+      flip = !flip;
+      canvas.dispatchEvent(new PointerEvent('pointermove', at(flip ? 507 : 604, 201)));
+    };
+    // Chrome rounds performance.now() to about 0.1 ms here, finer than one
+    // frame, so time blocks of frames and report the mean.
+    const frame = (full) => {
+      hover();
+      if (full) app.exports.craft_repaint_all();
+      app.tick((now += 16));
+      ctx.getImageData(0, 0, 1, 1);
+    };
+    const block = (f, n = 300) => {
+      const t = performance.now();
+      for (let i = 0; i < n; i++) f();
+      return (performance.now() - t) / n;
+    };
+    block(() => frame(false), 50);
+    block(() => frame(true), 50);
+    const results = { incremental: [], full: [], readback: [], hover: [] };
+    for (let round = 0; round < 5; round++) {
+      results.incremental.push(block(() => frame(false)));
+      results.full.push(block(() => frame(true)));
+      results.readback.push(block(() => ctx.getImageData(0, 0, 1, 1)));
+      results.hover.push(block(hover));
+    }
+    const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
+    const [incremental, full, readback] = [results.incremental, results.full, results.readback].map(median);
+    document.getElementById('result').textContent =
+      `RESULT size=${canvas.width}x${canvas.height} incremental_ms=${incremental.toFixed(3)} full_ms=${full.toFixed(3)} readback_ms=${readback.toFixed(3)} hover_event_ms=${median(results.hover).toFixed(3)}`;
+  </script>
+</body>
+</html>

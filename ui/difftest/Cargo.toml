@@ -1,0 +1,15 @@
+[package]
+name = "craft_ui_difftest"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Differential testing: drive the gallery through seeded random interactions and print what a user and assistive technology can observe after each step, to compare two builds of craft_ui."
+
+[workspace]
+
+[dependencies]
+craft_ui = { path = "..", default-features = false, features = ["std", "font-inter"] }
+craft_ui_gallery = { path = "../gallery" }
+
+[profile.release]
+debug-assertions = true

@@ -1,0 +1,24 @@
+rac/Switch.test.js::%s [each] > should render a s with default class	n/a	class names, data attributes, render functions, render props and slots
+rac/Switch.test.js::%s [each] > should render a s with custom class	n/a	class names, data attributes, render functions, render props and slots
+rac/Switch.test.js::%s [each] > should support data- props on label element	n/a	class names, data attributes, render functions, render props and slots
+rac/Switch.test.js::%s [each] > should support custom render function	n/a	class names, data attributes, render functions, render props and slots
+rac/Switch.test.js::%s [each] > should support render props	n/a	class names, data attributes, render functions, render props and slots
+rac/Switch.test.js::%s [each] > should support slot	n/a	class names, data attributes, render functions, render props and slots
+rac/Switch.test.js::%s [each] > should support hover	n/a	hover render-state data attribute
+rac/Switch.test.js::%s [each] > should support focus ring	ported	tests/kit.rs::focus_ring_hugs_the_track_when_the_switch_is_focused
+rac/Switch.test.js::%s [each] > should support focus events	n/a	React focus callbacks
+rac/Switch.test.js::%s [each] > should support press state	n/a	press render-state data attributes
+rac/Switch.test.js::%s [each] > should support press state with keyboard	n/a	press render-state data attributes
+rac/Switch.test.js::%s [each] > should support disabled state	ported	tests/kit.rs::disabled_switch_takes_no_focus_and_draws_no_ring
+rac/Switch.test.js::%s [each] > should support selected state	ported	tests/kit.rs::canonical_switch_supports_tab_and_space_but_not_enter
+rac/Switch.test.js::%s [each] > should support read only state	ported	gallery/tests/cases/inputs.rs::read_only_it_stays
+rac/Switch.test.js::%s [each] > should render data- attributes only on the outer element	n/a	data attributes, refs and form attribute
+rac/Switch.test.js::%s [each] > should support refs	n/a	data attributes, refs and form attribute
+rac/Switch.test.js::%s [each] > should support input ref	n/a	data attributes, refs and form attribute
+rac/Switch.test.js::%s [each] > should support callback ref	n/a	data attributes, refs and form attribute
+rac/Switch.test.js::%s [each] > should support and merge input ref on context	n/a	data attributes, refs and form attribute
+rac/Switch.test.js::%s [each] > should support form prop	n/a	data attributes, refs and form attribute
+rac/Switch.test.js::%s [each] > should support description	ported	gallery/tests/cases/inputs.rs::its_description_is_read
+rac/Switch.test.js::%s [each] > should update aria-describedby when changing description prop	ported	gallery/tests/cases/inputs.rs::its_description_is_read
+rac/Switch.test.js::%s [each] > should support required state	ported	gallery/tests/cases/inputs.rs::required_and_invalid
+rac/Switch.test.js::%s [each] > should support implicit form submission from a focused switch on Enter	ported	gallery/tests/cases/inputs.rs::enter_submits_its_form

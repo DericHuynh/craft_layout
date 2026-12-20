@@ -1,0 +1,7 @@
+stately/slider/useSliderState.test.js::useSliderState > should allow setting and reading values, percentages, and labels	ported	gallery/tests/cases/inputs.rs::a_currency_formatter_follows_the_value_and_clamps_to_the_range
+stately/slider/useSliderState.test.js::useSliderState > should enforce maxValue and minValue for multiple thumbs	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+stately/slider/useSliderState.test.js::useSliderState > should round values to nearest step with two thumbs	ported	gallery/tests/cases/inputs.rs::the_track_moves_the_thumb_on_the_clicked_side_of_a_stack
+stately/slider/useSliderState.test.js::useSliderState > should round values to nearest step with three thumbs	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+stately/slider/useSliderState.test.js::useSliderState > should call onChange and onChangeEnd appropriately	n/a	React change and change-end callbacks
+stately/slider/useSliderState.test.js::useSliderState > should not call onChange and onChangeEnd if not being moved	n/a	React change and change-end callbacks
+stately/slider/useSliderState.test.js::useSliderState > should not call onChange repeatedly when value is unchanged in controlled slider	n/a	React change and change-end callbacks

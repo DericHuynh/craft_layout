@@ -1,0 +1,88 @@
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one day with the left/right arrows	ported	gallery/tests/cases/inputs.rs::three_days_left_and_right
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the up/down arrows	ported	gallery/tests/cases/inputs.rs::three_days_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::three_days_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date by one row with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::three_days_shift_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 3 days > should move the focused date to the start/end of the visible range with the home/end keys	ported	gallery/tests/cases/inputs.rs::three_days_home_and_end
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one day with the left/right arrows	ported	gallery/tests/cases/inputs.rs::one_week_left_and_right
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one week with the up/down arrows	ported	gallery/tests/cases/inputs.rs::one_week_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one week with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::one_week_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date by one month with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::one_week_shift_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 1 week > should move the focused date to the start/end of the week with the home/end keys	ported	gallery/tests/cases/inputs.rs::one_week_home_and_end
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one day with the left/right arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_left_and_right
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the up/down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one week with the page up/page down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date by one month with the shift + page up/page down arrows	ported	gallery/tests/cases/inputs.rs::two_weeks_shift_page_up_and_down
+calendar/useCalendar.test.js::useCalendar > visibleDuration: 2 weeks > should move the focused date to the start/end of the visible range with the home/end keys	ported	gallery/tests/cases/inputs.rs::two_weeks_home_and_end
+calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > the $name should be formatted as $expected when there is only one month visible	ported	gallery/tests/cases/inputs.rs::a_retail_calendar_announces_all_twelve_single_periods
+calendar/useCalendar.test.js::useCalendar > custom calendar visible range description > should format the visible range for $name	ported	gallery/tests/cases/inputs.rs::retail_calendar_range_announces_months_with_one_or_two_years
+rac/Calendar.test.js::Calendar > should render with default classes	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should render with custom classes	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should support aria props on the Calendar	ported	gallery/tests/cases/inputs.rs::calendar_exposes_its_label_description_and_structured_details
+rac/Calendar.test.js::Calendar > should support custom CalendarGridHeader	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should support slot	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should support multi-month calendars	ported	gallery/tests/cases/inputs.rs::two_months_have_named_grids_and_page_together
+rac/Calendar.test.js::Calendar > should align the initial value $name	ported	gallery/tests/cases/inputs.rs::a_calendar_aligns_its_initial_date_in_a_month_span
+rac/Calendar.test.js::Calendar > should support hover	n/a	hover render-state data attribute
+rac/Calendar.test.js::Calendar > should support focus ring	ported	gallery/tests/cases/inputs.rs::day_focus_follows_the_input_method
+rac/Calendar.test.js::Calendar > should support press state	n/a	render-state data attributes
+rac/Calendar.test.js::Calendar > should support selected state	ported	tests/kit.rs::days_are_named_by_their_date_and_a_click_picks_one
+rac/Calendar.test.js::Calendar > should support unavailable state	ported	tests/gk_elements_d.rs::a_disabled_day_cannot_be_chosen
+rac/Calendar.test.js::Calendar > should support disabled state	ported	gallery/tests/cases/inputs.rs::disabled_single_and_range_calendars_refuse_focus_and_selection
+rac/Calendar.test.js::Calendar > should support invalid state	ported	gallery/tests/cases/inputs.rs::invalid_dates_expose_the_error
+rac/Calendar.test.js::Calendar > should support render props	n/a	class names, DOM props, render functions and slots
+rac/Calendar.test.js::Calendar > should support weekdayStyle	n/a	display option for the weekday headers' text
+rac/Calendar.test.js::Calendar > should support setting "null" for method setValue	n/a	state-hook API; craft_ui binds the value to a cell and is tested through the component
+rac/Calendar.test.js::Calendar > selectDate > selects a date before the visible range when isDateUnavailable is provided	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
+rac/Calendar.test.js::Calendar > selectDate > selects a date after the visible range when isDateUnavailable is provided	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
+rac/Calendar.test.js::Calendar > selectDate > selects the nearest earlier available date when the focused date is unavailable	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
+rac/Calendar.test.js::Calendar > selectDate > does not select anything when the focused date is unavailable and no earlier date in the visible range is available	n/a	programmatic selection through the state context; craft_ui picks only days a user presses and refuses ruled-out ones (tests/gk_elements_d.rs)
+rac/Calendar.test.js::Calendar > should not modify selection when trying to select an unavailable date by keyboard	ported	gallery/tests/cases/inputs.rs::unavailable_day_keeps_the_previous_selection
+rac/Calendar.test.js::Calendar > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::repeated_arrow_keys_keep_moving
+rac/Calendar.test.js::Calendar > should not become focused just by setting the focused date	ported	gallery/tests/cases/inputs.rs::changing_the_visible_month_leaves_focus_on_the_external_button
+rac/Calendar.test.js::Calendar > should support multiple selection	ported	gallery/tests/cases/inputs.rs::a_calendar_can_toggle_separate_dates_independently
+rac/Calendar.test.js::Calendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
+rac/Calendar.test.js::Calendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
+rac/Calendar.test.js::Calendar > should support week view	ported	gallery/tests/cases/inputs.rs::calendar_shows_one_week
+rac/Calendar.test.js::Calendar > should support day view	ported	gallery/tests/cases/inputs.rs::calendar_shows_two_days
+rac/Calendar.test.js::Calendar > should handle changing the visible duration	ported	gallery/tests/cases/inputs.rs::changing_duration_keeps_the_current_date
+rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarHeading with a custom calendar	ported	gallery/tests/cases/inputs.rs::the_retail_heading_uses_the_nominal_month_and_selects_the_iso_day
+rac/Calendar.test.js::Calendar > should use getFormattableMonth for CalendarMonthPicker with a custom calendar	ported	gallery/tests/cases/inputs.rs::the_retail_month_picker_starts_in_february_and_ends_in_january
+rac/Calendar.test.js::Calendar > supports minValue and maxValue	ported	gallery/tests/cases/inputs.rs::calendar_day_bounds_limit_day_navigation_and_year_options
+rac/Calendar.test.js::Calendar > should render the final supported year once	n/a	year dropdown option-list duplication; craft_ui's year pages end at the last year (tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back)
+rac/Calendar.test.js::Calendar > timeZone > should mark the current date in %s as today	ported	gallery/tests/cases/inputs.rs::today_follows_the_zone_in_single_and_range_calendars
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by clicking two dates	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range by dragging	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should not commit the selection when pressing the month navigation buttons	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should not clear the selection when clicking a date with commitBehavior="clear"	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should support selecting a range inside nested shadow roots	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should commit the selection when tabbing away mid selection	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should commit the selection when releasing a drag outside the calendar	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should commit the selection when releasing a drag outside the calendar but inside the shadow root	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.shadow.test.tsx::RangeCalendar shadow DOM > should not run tests in React 16, we do not support it anyways	n/a	shadow DOM; the same range behaviors are judged under rac/RangeCalendar.test.tsx
+rac/RangeCalendar.test.tsx::RangeCalendar > should render with default classes	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should render with custom classes	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should support custom CalendarGridHeader	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should support slot	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should support render props	n/a	class names, DOM props, render functions and slots
+rac/RangeCalendar.test.tsx::RangeCalendar > should support multi-month calendars	ported	gallery/tests/cases/inputs.rs::a_range_can_span_two_named_month_grids
+rac/RangeCalendar.test.tsx::RangeCalendar > should align the initial value $name	ported	gallery/tests/cases/inputs.rs::a_range_calendar_aligns_its_initial_date_in_a_month_span
+rac/RangeCalendar.test.tsx::RangeCalendar > should support hover	n/a	hover render-state data attribute
+rac/RangeCalendar.test.tsx::RangeCalendar > should support focus ring	ported	gallery/tests/cases/inputs.rs::range_day_focus_follows_the_input_method
+rac/RangeCalendar.test.tsx::RangeCalendar > should support press state	n/a	render-state data attributes
+rac/RangeCalendar.test.tsx::RangeCalendar > should support selected state	ported	tests/kit.rs::a_range_takes_two_picks_and_reports_when_whole
+rac/RangeCalendar.test.tsx::RangeCalendar > should support selected range states	ported	gallery/tests/cases/inputs.rs::all_days_of_the_selected_range_are_exposed_until_reset
+rac/RangeCalendar.test.tsx::RangeCalendar > should support controlled selected range states	ported	gallery/tests/cases/inputs.rs::all_days_of_the_selected_range_are_exposed_until_reset
+rac/RangeCalendar.test.tsx::RangeCalendar > should support unavailable state	ported	tests/gk_elements_d.rs::a_disabled_day_cannot_be_chosen
+rac/RangeCalendar.test.tsx::RangeCalendar > should allow changing the unavailable dates based on the anchor date	ported	gallery/tests/cases/inputs.rs::a_pending_range_can_disable_ends_relative_to_its_start
+rac/RangeCalendar.test.tsx::RangeCalendar > should support disabled state	ported	gallery/tests/cases/inputs.rs::disabled_single_and_range_calendars_refuse_focus_and_selection
+rac/RangeCalendar.test.tsx::RangeCalendar > should support invalid state	ported	gallery/tests/cases/inputs.rs::invalid_dates_expose_the_error
+rac/RangeCalendar.test.tsx::RangeCalendar > should support month and year dropdowns	ported	tests/kit.rs::the_heading_opens_months_then_years_and_picks_come_back
+rac/RangeCalendar.test.tsx::RangeCalendar > should keep the anchor date when selecting a month from a popover picker	ported	gallery/tests/cases/inputs.rs::changing_months_while_selecting_keeps_the_range_start
+rac/RangeCalendar.test.tsx::RangeCalendar > should support weeksInMonth prop	n/a	craft_ui always shows six weeks so the grid keeps its height (tests/gkfix_layout.rs)
+rac/RangeCalendar.test.tsx::RangeCalendar > should support week view	ported	gallery/tests/cases/inputs.rs::range_calendar_shows_one_week
+rac/RangeCalendar.test.tsx::RangeCalendar > should support day view	ported	gallery/tests/cases/inputs.rs::range_calendar_shows_two_days
+rac/RangeCalendar.test.tsx::RangeCalendar > timeZone > should mark the current date in %s as today	ported	gallery/tests/cases/inputs.rs::today_follows_the_zone_in_single_and_range_calendars

@@ -1,0 +1,30 @@
+progress/useProgressBar.test.js::useProgressBar > with default props if no props are provided	ported	tests/kit.rs::clamps_and_projects_numeric_accessibility
+progress/useProgressBar.test.js::useProgressBar > supports labeling	ported	tests/kit.rs::progress_projects_its_accessible_name
+progress/useProgressBar.test.js::useProgressBar > with value of 25%	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+progress/useProgressBar.test.js::useProgressBar > with indeterminate prop	ported	tests/kit.rs::indeterminate_progress_omits_numeric_value
+progress/useProgressBar.test.js::useProgressBar > with custom text value	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+progress/useProgressBar.test.js::useProgressBar > with custom label	ported	tests/kit.rs::progress_projects_its_accessible_name
+rac/ProgressBar.test.js::ProgressBar > renders	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > supports a custom range	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > renders 0 percent for an empty range with a non-zero bound	ported	gallery/tests/cases/display.rs::progress_formats_value_and_custom_range
+rac/ProgressBar.test.js::ProgressBar > supports indeterminate state	ported	tests/kit.rs::indeterminate_progress_omits_numeric_value
+rac/ProgressBar.test.js::ProgressBar > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ProgressBar.test.js::ProgressBar > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ProgressList.test.js::ProgressList > should render with default classes	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should render with custom classes	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should mark earlier steps as completed and the selected step as current	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/ProgressList.test.js::ProgressList > should update the completed and current steps when selectedKey changes	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/ProgressList.test.js::ProgressList > should mark no step as completed or current when selectedKey isn't in the collection	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/ProgressList.test.js::ProgressList > should provide isCurrent, isCompleted and the step number to render props	n/a	render props
+rac/ProgressList.test.js::ProgressList > should support DOM props	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should not forward the step id to the DOM	n/a	DOM prop filtering
+rac/ProgressList.test.js::ProgressList > should support custom render function	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should support refs	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should support slots	n/a	class names, DOM props, render functions, refs and slots
+rac/ProgressList.test.js::ProgressList > should expose each ProgressListItemContent as a non-focusable image labelled with its step state	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent with the step state and %j	ported	gallery/tests/cases/navigation.rs::a_progress_marker_names_its_status_before_its_custom_and_referenced_labels
+rac/ProgressList.test.js::ProgressList > should preserve the ProgressListItemContent id when labelling with its contents	n/a	DOM id preservation
+rac/ProgressList.test.js::ProgressList > should label ProgressListItemContent outside an item with %j	ported	gallery/tests/cases/navigation.rs::a_standalone_progress_marker_uses_its_content_or_supplied_labels
+rac/ProgressList.test.js::ProgressList > should apply the default class, replaced by a custom className, and style to ProgressListItemContent	n/a	class names and styles
+rac/ProgressList.test.js::ProgressList > should support custom render function on ProgressListItemContent	n/a	class names, DOM props, render functions, refs and slots

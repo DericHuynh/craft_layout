@@ -1,0 +1,60 @@
+slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting label	ported	gallery/tests/cases/inputs.rs::pressing_the_visible_label_focuses_the_named_slider
+slider/useSlider.test.js::useSlider > aria labels > should have the right labels when setting aria-label	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
+slider/useSlider.test.js::useSlider > interactions on track > should allow you to set value of closest thumb by dragging on track (vertical)	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of closest thumb by clicking on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of closest thumb by dragging on track	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when thumbs stacked	ported	gallery/tests/cases/inputs.rs::the_track_moves_the_thumb_on_the_clicked_side_of_a_stack
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when thumbs stacked	ported	gallery/tests/cases/inputs.rs::the_track_moves_the_thumb_on_the_clicked_side_of_a_stack
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of before thumbs when many thumbs and stacked	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should allow you to set value of after thumbs when many thumbs and stacked	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+slider/useSlider.test.js::useSlider > interactions on track using pointerEvents > should not allow you to set value if disabled	ported	tests/kit.rs::disabled_slider_is_inert
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider-level label	ported	gallery/tests/cases/inputs.rs::pressing_the_visible_label_focuses_the_named_slider
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb label	ported	gallery/tests/cases/inputs.rs::a_visible_thumb_label_names_the_slider_before_its_group
+slider/useSliderThumb.test.js::useSliderThumb > aria labels > should have the right labels with Slider thumb aria-label	ported	gallery/tests/cases/inputs.rs::explicit_thumb_names_precede_the_group_and_keep_neighbor_bounds
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track does not contain thumbs > using MouseEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using PointerEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using MouseEvents > can be moved by dragging (vertical)	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys	ported	tests/kit.rs::pointer_updates_the_migrated_state
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys at the beginning of the slider	ported	gallery/tests/cases/inputs.rs::pointer_and_keys
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys at the end of the slider	ported	tests/kit.rs::accessibility_steps_land_on_the_step_grid
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys (vertical)	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys (vertical) at the bottom of the slider	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+slider/useSliderThumb.test.js::useSliderThumb > interactions on thumbs, where track contains thumbs > using KeyEvents > can be moved with keys (vertical) at the top of the slider	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+rac/Slider.ssr.test.js::Slider SSR > should render with NumberField without hydration errors	n/a	SSR
+rac/Slider.test.js::Slider > should render a slider with default class	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should render a slider with custom class	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support DOM props	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support custom render function	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support render props	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support slot	n/a	class names, DOM props, render functions, render props and slots
+rac/Slider.test.js::Slider > should support focus ring	ported	gallery/tests/cases/inputs.rs::tab_focus_draws_the_slider_focus_ring
+rac/Slider.test.js::Slider > should show the focus ring on the thumb when clicking the label	ported	gallery/tests/cases/inputs.rs::pressing_the_visible_label_focuses_the_named_slider
+rac/Slider.test.js::Slider > should support dragging state	n/a	dragging and hover render-state data attributes
+rac/Slider.test.js::Slider > should support hover state	n/a	dragging and hover render-state data attributes
+rac/Slider.test.js::Slider > should support disabled state	ported	tests/kit.rs::a_disabled_thumb_marks_its_node_disabled
+rac/Slider.test.js::Slider > should support orientation	ported	gallery/tests/cases/inputs.rs::vertical_slider_keys_and_track
+rac/Slider.test.js::Slider > should support two thumbs	ported	gallery/tests/cases/inputs.rs::two_thumbs_have_independent_names_and_neighbor_bounds
+rac/Slider.test.js::Slider > should support three thumbs	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+rac/Slider.test.js::Slider > should support multiple thumbs (controlled)	ported	gallery/tests/cases/inputs.rs::three_controlled_thumbs_snap_to_the_shared_step_grid
+rac/Slider.test.js::Slider > should support repeat keydown events when holding Page Up/Page Down	ported	gallery/tests/cases/inputs.rs::page_keys_move_by_large_steps
+rac/Slider.test.js::Slider > should support clicking on the track to move the thumb	ported	tests/kit.rs::pointer_updates_the_migrated_state
+rac/Slider.test.js::Slider > should support input ref	n/a	input ref and form attribute
+rac/Slider.test.js::Slider > should support form prop	n/a	input ref and form attribute
+rac/Slider.test.js::Slider > should support horizontal SliderFill	n/a	fill drawing
+rac/Slider.test.js::Slider > should support horizontal SliderFill with offset	n/a	fill drawing
+rac/Slider.test.js::Slider > should support vertical SliderFill	n/a	fill drawing
+rac/Slider.test.js::Slider > should support vertical SliderFill with offset	n/a	fill drawing
+rac/Slider.test.js::Slider > commits pending NumberField text before a track press starts dragging	n/a	composed NumberField commit and ref plumbing
+rac/Slider.test.js::Slider > with PointerEvent > commits pending NumberField text before a range track press starts dragging	n/a	composed NumberField commit and ref plumbing
+rac/Slider.test.js::Slider > keeps the composed NumberField ref stable across value updates	n/a	composed NumberField commit and ref plumbing
+rac/Slider.test.js::Slider > should support composing a NumberField inside Slider	ported	gallery/tests/cases/inputs.rs::percentage_edits_commit_once_revert_empty_and_share_slider_steps
+rac/Slider.test.js::Slider > should support disabled state, aria-label, and form reset/submit with composed NumberField	ported	gallery/tests/cases/inputs.rs::a_named_slider_and_its_number_field_share_form_submission_and_reset
+rac/Slider.test.js::Slider > labels the slotted NumberField and leaves an independent NumberField alone	ported	gallery/tests/cases/inputs.rs::an_editable_slider_value_has_its_label_and_an_independent_field_keeps_its_own
+rac/Slider.test.js::Slider > resets both editable range values (controlled: %s)	n/a	form reset
+rac/Slider.test.js::Slider > keeps the NumberField disabled state in sync with the thumb	ported	gallery/tests/cases/inputs.rs::the_editable_value_and_thumb_share_both_disabled_states
+rac/Slider.test.js::Slider > should support slotted NumberFields and boundary arrow navigation for multi-thumb Sliders	ported	gallery/tests/cases/inputs.rs::range_fields_clamp_to_neighbors_and_move_focus_at_caret_boundaries

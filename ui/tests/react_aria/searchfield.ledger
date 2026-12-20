@@ -1,0 +1,20 @@
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with base props and value equal to state.value	ported	gallery/tests/cases/inputs.rs::a_search_box_with_its_value
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > preventDefault and stopPropagation are not called for Escape	n/a	DOM event plumbing
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > preventDefault is not called for Enter if onSubmit is not provided	n/a	DOM event plumbing
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > preventDefault and onSubmit are called for Enter if submit is provided	ported	tests/rx_text_input.rs::enter_commits_an_open_composition_before_submitting
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > pressing the Escape key sets the state value to "", if state.value is not empty, and calls onClear if provided and will not call onClear if escape pressed again	ported	gallery/tests/cases/inputs.rs::escape_empties_it_once
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > does not return an onKeyDown prop if isDisabled is true	n/a	DOM handler props
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > does not return an defaultValue prop	n/a	DOM props
+searchfield/useSearchField.test.js::useSearchField hook > should return inputProps > with specific onKeyDown behavior > onKeyDown prop is called	n/a	DOM handler plumbing
+searchfield/useSearchField.test.js::useSearchField hook > should return clearButtonProps > with a localized aria-label	ported	gallery/tests/cases/inputs.rs::the_clear_button
+searchfield/useSearchField.test.js::useSearchField hook > should return clearButtonProps > clear button should not be tabbable	ported	gallery/tests/cases/inputs.rs::the_clear_button
+searchfield/useSearchField.test.js::useSearchField hook > should return clearButtonProps > with specific onPress behavior > sets the state to "" and focuses the search field	ported	gallery/tests/cases/inputs.rs::the_clear_button
+searchfield/useSearchField.test.js::useSearchField hook > should return clearButtonProps > with specific onPress behavior > calls the user provided onClear if provided	ported	gallery/tests/cases/inputs.rs::the_clear_button
+rac/SearchField.test.js::SearchField > provides slots	n/a	class names, DOM props, render functions and slots
+rac/SearchField.test.js::SearchField > should support slot	n/a	class names, DOM props, render functions and slots
+rac/SearchField.test.js::SearchField > should support render props	n/a	class names, DOM props, render functions and slots
+rac/SearchField.test.js::SearchField > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/SearchField.test.js::SearchField > should render data- attributes only on the outer element	n/a	class names, DOM props, render functions and slots
+rac/SearchField.test.js::SearchField > supports validation errors	ported	gallery/tests/cases/inputs.rs::a_required_searchbox_links_its_error_until_focus_leaves
+rac/SearchField.test.js::SearchField > supports readonly	ported	gallery/tests/cases/inputs.rs::read_only
+rac/SearchField.test.js::SearchField > should support form prop	n/a	HTML form submission (hidden input, form attribute, name/value)

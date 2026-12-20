@@ -1,0 +1,27 @@
+elements/field.rs::a_field_announces_its_label_as_a_group	ported	tests/gk_elements_e.rs::a_field_announces_its_label_as_a_group
+elements/field.rs::a_field_publishes_its_label_as_the_ambient_name	ported	tests/gk_elements_e.rs::a_field_publishes_its_label_as_the_ambient_name
+elements/field.rs::a_field_inherits_an_enclosing_groups_disabled	ported	tests/gk_elements_e.rs::a_field_inherits_an_enclosing_groups_disabled
+elements/form.rs::an_empty_stack_reads_as_nothing	ported	tests/gk_elements_e.rs::an_empty_stack_reads_as_nothing
+elements/form.rs::a_scope_is_visible_inside_it_and_not_after_it	ported	tests/gk_elements_e.rs::a_scope_is_visible_inside_it_and_not_after_it
+elements/form.rs::nesting_cannot_re_enable	ported	tests/gk_elements_e.rs::nesting_cannot_re_enable
+elements/form.rs::a_name_is_inherited_until_something_nearer_answers	ported	tests/gk_elements_e.rs::a_name_is_inherited_until_something_nearer_answers
+elements/form.rs::the_guard_closes_the_scope_through_a_panic	n/a	GPUI-Kit keeps disabled/name scopes on a thread-local stack a panic could leave open; craft_ui's Fieldset scope is an env value carried by the view tree (env::provide), with no stack to unwind
+elements/form.rs::a_fieldset_announces_its_legend_as_a_group	ported	tests/gk_elements_e.rs::a_fieldset_announces_its_legend_as_a_group
+elements/form.rs::a_fieldset_without_a_legend_still_announces	ported	tests/gk_elements_e.rs::a_fieldset_without_a_legend_still_announces
+elements/form.rs::a_group_disables_a_checkbox_that_says_nothing_about_it	ported	tests/gk_elements_e.rs::a_group_disables_a_checkbox_that_says_nothing_about_it
+elements/form.rs::a_click_on_a_field_label_focuses_the_control_it_names	ported	tests/gk_elements_e.rs::a_click_on_a_field_label_focuses_the_control_it_names
+elements/form.rs::a_field_focus_handle_is_stable_per_id	ported	tests/gk_elements_e.rs::a_field_focus_handle_is_stable_per_id
+elements/form.rs::clearing_field_focus_handles_mints_fresh_ones	n/a	GPUI-Kit caches a FocusHandle per field id with an explicit clear; craft_ui's Field reaches its control through a node_ref slot of the view, with no handle cache to clear
+elements/text_field.rs::a_disabled_field_does_not_take_a_keystroke	ported	tests/gkfix_text.rs::a_disabled_field_does_not_take_a_keystroke
+elements/text_field.rs::a_read_only_field_does_not_take_a_keystroke	ported	tests/gk_elements_e.rs::a_read_only_field_does_not_take_a_keystroke
+elements/text_field.rs::an_editable_field_takes_a_keystroke	ported	tests/gk_elements_e.rs::an_editable_field_takes_a_keystroke
+elements/text_field.rs::each_field_renders_under_its_own_state	ported	tests/gk_elements_e.rs::each_field_renders_under_its_own_state
+elements/text_field.rs::the_fields_focus_handle_is_the_states	ported	tests/gk_elements_e.rs::the_fields_focus_handle_is_the_states
+elements/text_field.rs::a_disabled_field_shows_its_value_then_its_placeholder	ported	tests/gk_elements_e.rs::a_disabled_field_shows_its_value_then_its_placeholder
+elements/textarea.rs::tab_stays_inside_a_focused_text_input	ported	tests/gkfix_text.rs::tab_stays_inside_a_focused_text_input
+elements/textarea.rs::each_textarea_renders_under_its_own_state	ported	tests/gk_elements_e.rs::each_textarea_renders_under_its_own_state
+elements/textarea.rs::a_disabled_textarea_does_not_take_a_keystroke	ported	tests/gkfix_text.rs::a_disabled_textarea_does_not_take_a_keystroke
+elements/textarea.rs::a_read_only_textarea_does_not_take_a_keystroke	ported	tests/gk_elements_e.rs::a_read_only_textarea_does_not_take_a_keystroke
+elements/textarea.rs::an_editable_textarea_takes_a_keystroke	ported	tests/gk_elements_e.rs::an_editable_textarea_takes_a_keystroke
+elements/textarea.rs::a_plain_textarea_does_not_clear_a_read_only_state	ported	tests/gk_elements_e.rs::a_plain_textarea_does_not_clear_a_read_only_state
+elements/textarea.rs::read_only_false_lifts_a_read_only_state	ported	tests/gkfix_text.rs::read_only_false_lifts_a_read_only_state

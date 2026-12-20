@@ -1,0 +1,12 @@
+[package]
+name = "craft_check_fixture"
+description = "Mistakes cargo-craft must explain, one per binary; each fails to compile on purpose"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+craft_reactive = { path = "../.." }
+craft_ui = { path = "../../../ui" }

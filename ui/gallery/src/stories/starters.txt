@@ -1,0 +1,327 @@
+// Button
+let saved = cx.input(false);
+Button::new(t("Save")).primary()
+    .on_click(move |cx| cx[saved] = true)
+    .disabled(move |cx| cx[saved])
+
+// Shortcuts
+#[name(Action)]
+enum Edit { Reset }
+let count = cx.input(0);
+div().focusable().shortcut(craft_ui::shortcut!("f6"), Edit::Reset)
+    .on(Edit::Reset, move |cx, _| cx[count] = 0)
+    .child(Button::new(t("Add")).on_click(move |cx| cx[count] += 1))
+    .child(text(move |cx| Text::data(cx[count].to_string())))
+
+// Tabs
+let tab = cx.input(0u8);
+TabBar::new(tab).tab(0, t("Overview")).tab(1, t("Activity"))
+
+// ToggleGroup
+ButtonGroup::new().label(t("Format"))
+    .option(0u8, Button::new(t("Bold")))
+    .option(1, Button::new(t("Italic")))
+
+// Menu
+DropdownMenu::new().trigger(Button::new(t("File")))
+    .menu(|m| m.entry(MenuItem::new(t("New"))))
+
+// Toggle
+Toggle::new(cx.input(false)).label(t("Bold"))
+
+// Clipboard
+let value = cx.input(String::from("Sample item"));
+craft_ui::rx::button().child(craft_ui::rx::label(t("Clipboard item")))
+    .clipboard(craft_ui::rx::Clipboard::new()
+        .text(move |cx| Some(cx[value].clone()))
+        .on_cut(move |cx| cx[value] = String::new())
+        .on_paste(move |cx, text| cx[value] = String::from(text)))
+
+// DropZone
+let received = cx.input(String::new());
+column()
+    .child(DropZone::new(t("Drop notes here")).on_drop(move |cx, drop| cx[received] = drop.items.texts.join(", ")))
+    .child(text(move |cx| Text::data(cx[received].clone())))
+
+// Switch
+Switch::new(cx.input(true)).accessibility_label(t("Notifications"))
+
+// Checkbox
+Checkbox::new(cx.input(false)).label(t("Accept terms"))
+
+// Slider
+Slider::new(cx.input(25.0f32)).range(0.0, 100.0).label(t("Volume"))
+
+// Rating
+Rating::new(cx.input(3usize)).max(5).label(t("Rating"))
+
+// TextField
+TextInput::new(cx.input(String::new())).label(t("Name"))
+
+// Combobox
+let chosen = cx.input(None::<String>);
+Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone()))
+    .items_with(|_| vec!["Rust".into(), "Swift".into()])
+    .accessibility_label(t("Language"))
+
+// Label
+let control = cx.node_ref();
+column().child(Label::new(t("Email")).for_control(control))
+    .child(TextInput::new(cx.input(String::new())).node_ref(control))
+
+// Field
+let email = cx.input(String::new());
+Field::new(t("Email"), TextInput::new(email)).required()
+    .error(move |cx| cx[email].is_empty().then(|| t("Enter an email")))
+
+// RadioGroup
+let plan = cx.input(Some(0u8));
+RadioGroup::new(plan).option(0, t("Free")).option(1, t("Team"))
+
+// Fieldset
+Fieldset::new(t("Updates"))
+    .child(Checkbox::new(cx.input(false)).label(t("Email")))
+
+// Form
+let name = cx.input(String::new());
+Form::new()
+    .child(Field::new(t("Name"), TextInput::new(name)).required())
+    .child(Button::new(t("Save")).submit())
+    .on_submit(move |cx| println!("{}", cx[name]))
+
+// Calendar
+let day = cx.input(None::<craft_ui::intl::Date>);
+Calendar::new(day)
+
+// SearchField
+TextInput::new(cx.input(String::new())).search().label(t("Search"))
+
+// TokenField
+let value = cx.input(vec![Segment::token("@ada")]);
+TokenField::new(value).label(t("Message"))
+
+// Select
+let chosen = cx.input(None::<String>);
+Select::labeled(chosen, |_, s: &String| Text::data(s.clone()))
+    .items(vec!["Rust".into(), "Swift".into()])
+    .accessibility_label(t("Language"))
+
+// NumberInput
+NumberInput::new(cx.input(12.5)).label(t("Amount"))
+
+// OtpInput
+OtpInput::new(cx.input(String::new())).length(6).label(t("Code"))
+
+// TimeField
+TimeField::new(cx.input(None::<Time>)).label(t("Start"))
+
+// DateField
+DateField::new(cx.input(None::<craft_ui::intl::Date>)).label(t("Birth date"))
+
+// DatePicker
+DatePicker::new(cx.input(None::<craft_ui::intl::Date>))
+
+// ColorPicker
+ColorPicker::new(cx.input(Some(rgb(0x15806f))))
+
+// List
+let selected = cx.input(None::<u8>);
+List::labeled(selected, |_, i: &u8| Text::data(i.to_string()))
+    .label(t("Numbers")).sections(|_| vec![ListSection::new([1, 2, 3])])
+
+// Listbox
+Listbox::labeled(|_, i: &u8| Text::data(i.to_string()))
+    .label(t("Numbers")).items(vec![1, 2, 3])
+
+// GridList
+GridList::labeled(|_, i: &u8| Text::data(i.to_string()))
+    .label(t("Numbers")).items(vec![1, 2, 3])
+
+// CodeEditor
+let code = cx.input(String::from("fn main() {}"));
+CodeEditor::new(code).label(t("Rust")).language(craft_ui::highlight::Language::Rust)
+
+// DiffView
+let before = cx.input(String::from("old"));
+let after = cx.input(String::from("new"));
+DiffView::new(before, after).rows(6)
+
+// Tag
+Tag::new(t("Rust"))
+
+// TagGroup
+TagGroup::new(|_| vec!["Rust", "Swift"]).label(t("Languages"))
+
+// Progress
+Progress::new(|_| Some(0.6)).label(t("Upload"))
+
+// Spinner
+Spinner::new()
+
+// Alert
+Alert::new(craft_ui::components::AlertVariant::Info, t("Changes saved"))
+
+// Avatar
+Avatar::new().name(t("Ada Lovelace"))
+
+// Kbd
+Kbd::new(t("Esc"))
+
+// Typography
+Typography::new(craft_ui::components::TextKind::H2, t("Overview"))
+
+// Toast
+let toasts = Toasts::new(cx);
+column().child(Button::new(t("Save")).on_click(move |cx| {
+    toasts.push(cx, craft_ui::components::Notification::success(t("Saved")));
+})).child(toaster_at(toasts, ToastPosition::BottomRight))
+
+// LiveAnnouncer
+let announcements = LiveAnnouncer::new(cx);
+column().child(Button::new(t("Announce")).on_click(move |cx| {
+    announcements.announce(cx, LivePriority::Polite, t("Draft saved"));
+})).child(announcements.region(LivePriority::Polite, t("Polite announcements")))
+
+// Table
+let names = cx.keyed::<u32, String>();
+cx.insert(names, 1, "Ada".into());
+Table::new(names).label(t("Users"))
+    .column(|c| c.text(t("Name"), |_, name: &String| Text::data(name.clone())))
+
+// Badge
+Badge::new().count(|_| 3).child(label(t("Inbox")))
+
+// Separator
+column().child(label(t("One"))).child(Separator::horizontal()).child(label(t("Two")))
+
+// Skeleton
+skeleton().size(Axes::BOTH, px(48.0))
+
+// Empty
+Empty::new().title(t("No messages"))
+
+// DescriptionList
+DescriptionList::new().item(t("Name"), t("Ada"), 1)
+
+// Carousel
+Carousel::new(cx.input(0usize)).label(t("Places"))
+    .slide(label(t("Paris"))).slide(label(t("Edmonton")))
+
+// Chart
+Chart::bars(|_| vec![("Monday", 12.0), ("Tuesday", 18.0)])
+
+// Markdown
+Markdown::new(cx.input(String::from("**Hello**")))
+
+// Card
+Card::new().title(t("Account")).child(label(t("Ada")))
+
+// AspectRatio
+AspectRatio::new(16.0 / 9.0).child(div().bg(rgb(0x15806f)))
+
+// Collapsible
+Collapsible::new(cx.input(false)).trigger_label(t("Details"))
+    .content_element(move |_| label(t("Order shipped")))
+
+// ControlSizes
+use craft_ui::components::Size;
+row().child(Button::new(t("Small")).with_size(Size::Small))
+    .child(Button::new(t("Default")))
+
+// Accordion
+Accordion::new(cx.input(Vec::<u8>::new()))
+    .section(0, t("Shipping"), move |_| label(t("Two days")).into())
+
+// GroupBox
+GroupBox::new().title(t("Connection")).child(label(t("Online")))
+
+// Toolbar
+Toolbar::new().child(Button::new(t("Save")))
+
+// Resizable
+Resizable::horizontal()
+    .panel(ResizablePanel::new(label(t("Files"))))
+    .panel(ResizablePanel::new(label(t("Editor"))))
+
+// ScrollArea
+ScrollArea::new(column().children((1..100).map(|i| label(Text::data(i.to_string())))))
+
+// TitleBar
+TitleBar::new().child(label(t("Editor")))
+
+// StatusBar
+StatusBar::new().left(label(t("Ready")))
+
+// Header
+Header::new().start(Button::new(t("Back")))
+
+// FocusGroup
+column().focus_group().child(Button::new(t("First"))).child(Button::new(t("Next")))
+
+// Stepper
+Stepper::new(cx.input(0usize)).steps([Step::new(t("Cart")), Step::new(t("Payment"))])
+
+// Breadcrumb
+Breadcrumb::new().step(t("Home"), |_| {}).current(t("Library"))
+
+// Sidebar
+Sidebar::new().label(t("Mail"))
+    .group(SidebarGroup::new(t("Folders")).children([SidebarItem::new(t("Inbox"))]))
+
+// Pagination
+Pagination::new(cx.input(1usize), 10)
+
+// Link
+Link::new(t("Open docs")).on_click(|_| println!("Open docs"))
+
+// MenuBar
+MenuBar::new().menu(t("File"), move |m| m.entry(MenuItem::new(t("Open"))))
+
+// Tree
+let selected = cx.input(None::<u8>);
+Tree::new(selected, move |_| vec![
+    TreeItem::new(1, t("src")).child(TreeItem::new(2, t("main.rs")))
+]).label(t("Files"))
+
+// Settings
+let alerts = Switch::new(cx.input(true)).accessibility_label(t("Alerts"));
+Settings::new().page(SettingsPage::new(t("General"))
+    .group(SettingsGroup::new().item(SettingsItem::new(t("Alerts"), alerts))))
+
+// Landmarks
+column().child(div().role(Role::Navigation).child(label(t("Links"))))
+    .child(div().role(Role::Main).child(label(t("News"))))
+
+// Dialog
+let open = cx.input(false);
+column().child(Button::new(t("Edit")).on_click(move |cx| cx[open] = true))
+    .child(Dialog::new(open).title(t("Profile"))
+        .content_element(move |_| label(t("Ada"))))
+
+// AlertDialog
+let open = cx.input(false);
+column().child(Button::new(t("Delete")).on_click(move |cx| cx[open] = true))
+    .child(AlertDialog::new(open).title(t("Delete project?")))
+
+// Popover
+Popover::new().trigger(Button::new(t("More")))
+    .content_element(move |_| label(t("Details")))
+
+// Tooltip
+Button::new(t("Save")).tooltip_with(Tooltip::new(t("Save changes")))
+
+// HoverCard
+HoverCard::new(div().focusable().child(label(t("Ada"))), move |_| label(t("Engineer")).into())
+
+// Sheet
+let open = cx.input(false);
+column().child(Button::new(t("Cart")).on_click(move |cx| cx[open] = true))
+    .child(Sheet::new(open).title(t("Cart")).content_element(move |_| label(t("Two items"))))
+
+// ContextMenu
+ContextMenu::new().child(label(t("Document")))
+    .menu(move |m| m.entry(MenuItem::new(t("Rename"))))
+
+// CommandPalette
+let open = cx.input(true);
+CommandPalette::new(open).commands([Command::new(t("New file"), |_| {})])

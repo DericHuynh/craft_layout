@@ -1,0 +1,35 @@
+rac/Wizard.test.js::Wizard > should validate each story form before advancing and preserve values when going back	ported	gallery/tests/cases/navigation.rs::a_wizard_validates_each_mounted_form_and_preserves_earlier_values
+rac/Wizard.test.js::Wizard > should render a step list and the panel of the selected step	ported	gallery/tests/cases/navigation.rs::a_wizard_tablist_controls_the_selected_panel
+rac/Wizard.test.js::Wizard > should render with default classes	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should pass the default class name to className functions	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should support uncontrolled selection	ported	tests/kit.rs::clicking_a_step_moves_to_it_and_arrows_move_between_steps
+rac/Wizard.test.js::Wizard > should support controlled selection	n/a	React controlled selection
+rac/Wizard.test.js::Wizard > should identify only the selected step as the current step for assistive technology	ported	gallery/tests/cases/navigation.rs::readonly_progress_status
+rac/Wizard.test.js::Wizard > should move focus with arrow keys without selecting, stop at the last navigable step, and select on Enter	ported	gallery/tests/cases/navigation.rs::wizard_arrows_stop_at_the_completion_frontier_and_enter_selects
+rac/Wizard.test.js::Wizard > should base completion on the selected step by default, so going back marks later steps as not completed	ported	gallery/tests/cases/navigation.rs::inferred_completion_rewinds_when_an_earlier_step_is_selected
+rac/Wizard.test.js::Wizard > should provide the step state as render props	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should support refs	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should support slot	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should use the default class names when className functions return undefined	n/a	class names, render props, refs and slots
+rac/Wizard.test.js::Wizard > should select the first enabled step by default when the first step is disabled with %s	n/a	the current step is the app's cell, which craft_ui does not change on its own
+rac/Wizard.test.js::Wizard > should provide the step state to steps without an id	n/a	React collection ids; how a step's state is named is judged by the announce line
+rac/Wizard.test.js::Wizard > should announce whether a step labelled with %s is completed	ported	gallery/tests/cases/navigation.rs::a_wizard_announces_completion_with_its_own_or_a_referenced_label
+rac/Wizard.test.js::Wizard > should select another step when the selected step is removed	n/a	the current step is the app's cell, which craft_ui does not change on its own
+rac/Wizard.test.js::Wizard > should skip disabled steps with the previous and next buttons	ported	gallery/tests/cases/navigation.rs::navigation_controls_skip_disabled_steps
+rac/Wizard.test.js::Wizard > should disable the previous and next buttons when there is no previous or next step	ported	gallery/tests/cases/navigation.rs::navigation_controls_skip_disabled_steps
+rac/Wizard.test.js::Wizard > should disable the previous and next buttons when the wizard is disabled	ported	gallery/tests/cases/navigation.rs::navigation_controls_skip_disabled_steps
+rac/Wizard.test.js::Wizard > should move focus to the current step when the focused previous or next button becomes disabled	ported	gallery/tests/cases/navigation.rs::navigation_controls_skip_disabled_steps
+rac/Wizard.test.js::Wizard > should keep focus on %s with autoFocus in the new step when the focused previous button becomes disabled	ported	gallery/tests/cases/navigation.rs::autofocus_in_a_new_panel_wins_when_the_focused_previous_button_disables
+rac/Wizard.test.js::Wizard > should keep the button slots of its parent, like the close slot of a Dialog	n/a	slots
+rac/Wizard.test.js::Wizard > step navigation > should only allow navigating to the first step when %s	ported	gallery/tests/cases/navigation.rs::empty_or_unknown_completion_only_allows_the_first_step
+rac/Wizard.test.js::Wizard > step navigation > should allow navigating up to and including the step after the last completed step, without completing the steps before it	ported	gallery/tests/cases/navigation.rs::only_the_app_completes_steps_before_the_frontier
+rac/Wizard.test.js::Wizard > step navigation > should enable the next button once the application completes the current step, and leave completion to the application	ported	gallery/tests/cases/navigation.rs::only_changes_to_app_completion_unlock_the_next_button
+rac/Wizard.test.js::Wizard > step navigation > should keep the selected step navigable when it is beyond the step after the last completed step	ported	gallery/tests/cases/navigation.rs::a_controlled_step_beyond_the_frontier_remains_available
+rac/Wizard.test.js::Wizard > step navigation > should treat a step with key 0 as completed, making the next step navigable	ported	gallery/tests/cases/navigation.rs::completing_step_zero_unlocks_the_second_step
+rac/Wizard.test.js::Wizard > step navigation > should allow navigating to any step without completing steps with allowsSelectingIncompleteSteps	ported	tests/kit.rs::clicking_a_step_moves_to_it_and_arrows_move_between_steps
+rac/Wizard.test.js::Wizard > step navigation > should mark the completed steps with allowsSelectingIncompleteSteps, and move to the next step without completing the current one	ported	gallery/tests/cases/navigation.rs::random_access_keeps_explicit_completion_without_requiring_it_to_advance
+rac/Wizard.test.js::Wizard > step navigation > should never allow navigating to steps disabled with %s	ported	tests/kit.rs::a_disabled_step_cannot_be_chosen
+rac/Wizard.test.js::Wizard > step navigation > should allow navigating past a step disabled with %s after the last completed step	ported	gallery/tests/cases/navigation.rs::the_completion_frontier_skips_a_disabled_step
+rac/Wizard.test.js::Wizard > docs examples > should advance on form submit only when the current step's fields are valid	ported	gallery/tests/cases/navigation.rs::a_project_wizard_advances_only_on_valid_form_submission
+rac/Wizard.test.js::Wizard > docs examples > should update the navigable steps and the next button as the application changes completedKeys	ported	gallery/tests/cases/navigation.rs::editing_a_required_field_updates_ordered_wizard_completion_and_navigation
+rac/Wizard.test.js::Wizard > docs examples > should let users fill in steps in any order with allowsSelectingIncompleteSteps	ported	gallery/tests/cases/navigation.rs::random_access_wizard_forms_can_be_completed_out_of_order

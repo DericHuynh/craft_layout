@@ -1,0 +1,31 @@
+disclosure/useDisclosure.test.ts::useDisclosure > should return correct aria attributes when collapsed	ported	tests/form_options.rs::a_collapsible_has_a_trigger_of_its_own
+disclosure/useDisclosure.test.ts::useDisclosure > should return correct aria attributes when expanded	ported	tests/form_options.rs::a_collapsible_has_a_trigger_of_its_own
+disclosure/useDisclosure.test.ts::useDisclosure > should handle expanding on press event (with mouse)	ported	tests/form_options.rs::a_collapsible_has_a_trigger_of_its_own
+disclosure/useDisclosure.test.ts::useDisclosure > should handle expanding on press start event (with keyboard)	ported	tests/form_options.rs::a_collapsible_has_a_trigger_of_its_own
+disclosure/useDisclosure.test.ts::useDisclosure > should not toggle when disabled	ported	tests/kit.rs::pointer_requests_next_controlled_state_and_respects_disabled
+disclosure/useDisclosure.test.ts::useDisclosure > should keep panel hidden when toggling disabled state	ported	gallery/tests/cases/layout.rs::toggling_disabled_keeps_it_closed
+disclosure/useDisclosure.test.ts::useDisclosure > should set correct IDs for accessibility	ported	gallery/tests/cases/layout.rs::a_heading_over_a_named_panel
+disclosure/useDisclosure.test.ts::useDisclosure > should expand when beforematch event occurs	n/a	browser find-in-page revealing hidden=until-found content
+disclosure/useDisclosure.test.ts::useDisclosure > should not expand when beforematch event occurs if controlled and closed	n/a	browser find-in-page revealing hidden=until-found content
+rac/Disclosure.ssr.test.js::Disclosure SSR > should render without errors	n/a	SSR
+rac/Disclosure.test.js::Disclosure > should render a Disclosure with default class	n/a	class names, DOM props, render functions and slots
+rac/Disclosure.test.js::Disclosure > should render a Disclosure with custom class	n/a	class names, DOM props, render functions and slots
+rac/Disclosure.test.js::Disclosure > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/Disclosure.test.js::Disclosure > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/Disclosure.test.js::Disclosure > should support aria label	ported	gallery/tests/cases/layout.rs::a_heading_over_a_named_panel
+rac/Disclosure.test.js::Disclosure > should support disabled state	ported	tests/rx_components.rs::an_accordion_opens_one_section_at_a_time_and_matches_the_old_one
+rac/Disclosure.test.js::Disclosure > should expand a disabled disclosure via isExpanded	ported	gallery/tests/cases/layout.rs::the_app_opens_a_disabled_one
+rac/Disclosure.test.js::Disclosure > should support controlled isExpanded prop	ported	tests/kit.rs::settled_closed_panel_unmounts_its_content
+rac/Disclosure.test.js::Disclosure > should toggle expanded state when trigger is clicked	ported	tests/form_options.rs::a_collapsible_has_a_trigger_of_its_own
+rac/Disclosure.test.js::Disclosure > should support render props	n/a	render props
+rac/Disclosure.test.js::Disclosure > should support focus ring	n/a	focus-visible-within render-state data attribute
+rac/Disclosure.test.js::Disclosure > should support interactive elements adjacent to heading	ported	gallery/tests/cases/layout.rs::a_control_beside_its_trigger
+rac/Disclosure.test.js::Disclosure > should support nested Disclosures	ported	gallery/tests/cases/layout.rs::one_inside_another
+rac/Disclosure.test.js::Disclosure > should not expand or collapse on repeat keydown events	ported	gallery/tests/cases/layout.rs::a_held_key_toggles_once
+rac/Disclosure.test.js::DisclosureGroup > should render a DisclosureGroup with default class	n/a	class names, DOM props, render functions and slots
+rac/Disclosure.test.js::DisclosureGroup > should only allow one Disclosure to be expanded at a time by default	ported	tests/kit.rs::trigger_projects_expanded_accessibility_state
+rac/Disclosure.test.js::DisclosureGroup > should allow multiple Disclosures to be expanded when allowsMultipleExpanded is true	ported	tests/kit.rs::pointer_requests_next_controlled_state_and_respects_disabled
+rac/Disclosure.test.js::DisclosureGroup > should support controlled expandedKeys prop	ported	tests/kit.rs::settled_closed_panel_unmounts_its_content
+rac/Disclosure.test.js::DisclosureGroup > should call onExpandedChange when a Disclosure is toggled	n/a	React change callback; the bound cell is checked by the controlled line
+rac/Disclosure.test.js::DisclosureGroup > should disable all Disclosures when DisclosureGroup is disabled	ported	gallery/tests/cases/layout.rs::all_disabled_together
+rac/Disclosure.test.js::DisclosureGroup > should support nested DisclosureGroups	ported	gallery/tests/cases/layout.rs::an_accordion_inside_another

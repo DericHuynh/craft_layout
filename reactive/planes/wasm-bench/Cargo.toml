@@ -1,0 +1,22 @@
+[package]
+name = "craft_planes_wasm_bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# craft_planes against SolidJS 2.0: the js-reactivity-benchmark cases in
+# wasm, driven by `bench.mjs` under Node (V8). See README.md.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+craft_planes = { path = "..", default-features = false }
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

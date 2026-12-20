@@ -1,0 +1,15 @@
+breadcrumbs/useBreadcrumbItem.test.js::useBreadcrumbItem > handles span elements	ported	tests/kit.rs::breadcrumb_steps_are_links_with_noninteractive_current_page
+breadcrumbs/useBreadcrumbItem.test.js::useBreadcrumbItem > handles isCurrent	ported	gallery/tests/cases/navigation.rs::current_page_disabled_link_and_landmark_name
+breadcrumbs/useBreadcrumbItem.test.js::useBreadcrumbItem > handles isDisabled	ported	gallery/tests/cases/navigation.rs::current_page_disabled_link_and_landmark_name
+breadcrumbs/useBreadcrumbItem.test.js::useBreadcrumbItem > handles descendant link with href	n/a	DOM: an item wrapping a native anchor
+breadcrumbs/useBreadcrumbs.test.js::useBreadcrumbs > handles defaults	ported	tests/rx_components.rs::a_breadcrumb_matches_the_old_one_and_a_collapsible_toggles
+breadcrumbs/useBreadcrumbs.test.js::useBreadcrumbs > handles custom aria label	ported	gallery/tests/cases/navigation.rs::current_page_disabled_link_and_landmark_name
+rac/Breadcrumbs.ssr.test.js::Breadcrumbs SSR > should render without errors	n/a	SSR
+rac/Breadcrumbs.test.js::Breadcrumbs > should render with default class	ported	gallery/tests/cases/navigation.rs::current_page_disabled_link_and_landmark_name
+rac/Breadcrumbs.test.js::Breadcrumbs > should render with custom class	n/a	class names, DOM props, render functions, refs and slots
+rac/Breadcrumbs.test.js::Breadcrumbs > should support DOM props	n/a	class names, DOM props, render functions, refs and slots
+rac/Breadcrumbs.test.js::Breadcrumbs > should support custom render function	n/a	class names, DOM props, render functions, refs and slots
+rac/Breadcrumbs.test.js::Breadcrumbs > should support slot	n/a	class names, DOM props, render functions, refs and slots
+rac/Breadcrumbs.test.js::Breadcrumbs > should support dynamic collections	ported	gallery/tests/cases/navigation.rs::a_path_built_from_data_is_read_in_list_order
+rac/Breadcrumbs.test.js::Breadcrumbs > should support refs	n/a	class names, DOM props, render functions, refs and slots
+rac/Breadcrumbs.test.js::Breadcrumbs > should support render props	n/a	render props

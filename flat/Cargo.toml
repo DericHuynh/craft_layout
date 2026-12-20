@@ -1,0 +1,28 @@
+[package]
+name = "craft_flat"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Prototype: layout stored as topology, per-kind defaults and sparse solved sizes (docs/history/STORAGE.md §6c)"
+publish = false
+
+[dependencies]
+# `Paged`: per-node records in fixed pages.
+craft_space = { path = "../space", default-features = false }
+# The curves of outlines and footprints (`geometry`).
+libm = "0.2"
+
+[features]
+# Solves on several threads (`Tree::set_split`): a worker thread's marks.
+std = ["craft_space/std"]
+
+[dev-dependencies]
+craft_flat = { path = ".", features = ["std"] }
+rand = "0.9"
+# A pool for timing split solves (`tests/split.rs`).
+rayon-core = "1.13"
+
+# Tests run optimized: the randomized tests are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 1

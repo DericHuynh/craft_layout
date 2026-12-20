@@ -1,0 +1,10 @@
+rac/Group.test.tsx::Group > should render a group with default class	n/a	class names, DOM props, render functions and slots
+rac/Group.test.tsx::Group > should render a group with custom class	n/a	class names, DOM props, render functions and slots
+rac/Group.test.tsx::Group > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/Group.test.tsx::Group > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/Group.test.tsx::Group > should support slot	n/a	class names, DOM props, render functions and slots
+rac/Group.test.tsx::Group > should support hover	n/a	hover render-state data attribute
+rac/Group.test.tsx::Group > should support focus ring	n/a	focus-visible render state on the group for styling (data attribute)
+rac/Group.test.tsx::Group > should not show focus ring when typing in pointer modality	n/a	focus-visible render state on the group for styling (data attribute)
+rac/Group.test.tsx::Group > should support disabled state	ported	tests/form_options.rs::a_fieldset_groups_describes_and_disables
+rac/Group.test.tsx::Group > should support render props	n/a	render props

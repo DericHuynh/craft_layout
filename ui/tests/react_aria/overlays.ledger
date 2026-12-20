@@ -1,0 +1,109 @@
+overlays/DismissButton.test.tsx::DismissButton > should have a default aria-label	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
+overlays/DismissButton.test.tsx::DismissButton > should accept an aria-label	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
+overlays/DismissButton.test.tsx::DismissButton > should accept an aria-labelledby	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
+overlays/DismissButton.test.tsx::DismissButton > should accept an aria-labelledby and aria-label	ported	gallery/tests/cases/overlays.rs::hidden_dismiss_buttons_at_its_ends
+overlays/Overlay.test.js::Overlay > restores focus to the element returned by a restoreFocus function	ported	gallery/tests/cases/overlays.rs::an_anchored_overlay_uses_the_callback_destination
+overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [button]	ported	tests/kit.rs::behind_a_modal_is_hidden_from_assistive_technology
+overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except multiple elements	ported	gallery/tests/cases/inputs.rs::an_isolated_select_exposes_its_trigger_and_list_and_restores_the_page
+overlays/ariaHideOutside.test.js::ariaHideOutside > should not traverse into an already hidden container	n/a	DOM aria-hidden attribute bookkeeping
+overlays/ariaHideOutside.test.js::ariaHideOutside > should not overwrite an existing aria-hidden prop	n/a	DOM aria-hidden attribute bookkeeping
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added outside while active	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added to an already hidden container	n/a	DOM aria-hidden bookkeeping inside already-hidden containers
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added along with a top layer element	ported	gallery/tests/cases/overlays.rs::notifications_created_during_a_modal_stay_exposed_alongside_it
+overlays/ariaHideOutside.test.js::ariaHideOutside > should recognize dynamically added top layer element with data-react-aria-top-layer="" (attribute presence)	ported	gallery/tests/cases/overlays.rs::notifications_created_during_a_modal_stay_exposed_alongside_it
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added inside a target element	ported	gallery/tests/cases/overlays.rs::mounting_content_while_a_modal_is_open_exposes_only_its_own_content
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented	n/a	DOM reparenting under a MutationObserver
+overlays/ariaHideOutside.test.js::ariaHideOutside > should handle when a new element is added and then reparented to a hidden container	n/a	DOM reparenting under a MutationObserver
+overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted
+overlays/ariaHideOutside.test.js::ariaHideOutside > work when called multiple times and restored out of order	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
+overlays/ariaHideOutside.test.js::ariaHideOutside > should hide everything except the provided element [row]	ported	gallery/tests/cases/inputs.rs::accessible_drag_exposes_the_chosen_grid_row_and_its_cells
+overlays/ariaHideOutside.test.js::ariaHideOutside > should unhide after item reorder	n/a	DOM order of restored aria-hidden attributes
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > should hide everything except the provided element [button]	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should not apply aria-hidden to direct parents of the shadow root	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should correctly apply aria-hidden based on shadow DOM structure	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should hide non-direct parent elements like header when modal is in Shadow DOM	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should handle a modal inside nested Shadow DOM structures and hide sibling content in the outer shadow root	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should handle a modal inside deeply nested Shadow DOM structures	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with Shadow DOM > should handle dynamic content added to the shadow DOM after ariaHideOutside is applied	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with nested Shadow DOMs > should hide appropriate elements including those in nested shadow roots without targets	n/a	shadow DOM
+overlays/ariaHideOutside.test.js::ariaHideOutside with shadow DOM > ariaHideOutside with nested Shadow DOMs > should handle input and popup pattern in shadow DOM	n/a	shadow DOM
+overlays/calculatePosition.test.ts::calculatePosition > title	n/a	positioning math
+overlays/calculatePosition.test.ts::calculatePosition > overlay target has margin > checks if overlay positions correctly	n/a	positioning math
+overlays/useModal.ssr.test.js::OverlayContainer SSR > should render without errors	n/a	SSR
+overlays/useModal.test.js::useModal > should set aria-hidden on parent providers on mount and remove on unmount	ported	tests/kit.rs::behind_a_modal_is_hidden_from_assistive_technology
+overlays/useModal.test.js::useModal > should work with nested modals	ported	tests/kit.rs::closing_the_top_dialog_leaves_the_one_below_mounted
+overlays/useModal.test.js::useModal > can specify a different container from the default document.body	n/a	DOM container choice for the modal provider
+overlays/useModal.test.js::useModal > error state > if inside another container, throws an error	n/a	DOM container choice for the modal provider
+overlays/useModalOverlay.test.js::useModalOverlay > should hide the overlay when clicking outside if shouldCloseOnInteractOutside returns true	ported	tests/rx_components.rs::a_dialog_opens_centered_traps_focus_and_closes_three_ways
+overlays/useModalOverlay.test.js::useModalOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	ported	gallery/tests/cases/overlays.rs::a_modal_can_filter_backdrop_clicks
+overlays/useOverlay.shadow.test.js::useOverlay with shadow dom > should close the overlay when clicking outside if shouldCloseOnInteractOutside returns true	n/a	shadow DOM
+overlays/useOverlay.shadow.test.js::useOverlay with shadow dom > should not close the overlay when clicking outside if shouldCloseOnInteractOutside returns false	n/a	shadow DOM
+overlays/useOverlay.test.js::useOverlay > should not focus the overlay if a child is focused	ported	gallery/tests/cases/overlays.rs::opening_a_dialog_preserves_the_child_that_requested_focus
+overlays/useOverlay.test.js::useOverlay > should hide the overlay when clicking outside if isDismissble is true	ported	tests/a11y.rs::a_popover_menu_closes_on_outside_and_trigger_presses
+overlays/useOverlay.test.js::useOverlay > should hide the overlay when clicking outside if shouldCloseOnInteractOutside returns true	ported	tests/rx_components.rs::a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger
+overlays/useOverlay.test.js::useOverlay > should not hide the overlay when clicking outside if shouldCloseOnInteractOutside returns false	ported	gallery/tests/cases/overlays.rs::an_outside_press_can_be_allowed_or_ignored_based_on_its_element
+overlays/useOverlay.test.js::useOverlay > should not hide the overlay when clicking outside if isDismissable is false	ported	tests/kit.rs::backdrop_is_not_closable_by_default
+overlays/useOverlay.test.js::useOverlay > should only hide the top-most overlay	ported	gallery/tests/cases/overlays.rs::an_outside_press_closes_only_the_upper_modal
+overlays/useOverlay.test.js::useOverlay > should hide the overlay when pressing the escape key	ported	tests/rx_components.rs::a_popover_opens_anchored_and_closes_on_escape_outside_and_trigger
+overlays/useOverlay.test.js::useOverlay > should still hide the overlay when pressing the escape key if isDismissable is false	ported	tests/kit.rs::escape_cancels_an_alert_but_its_backdrop_does_not
+overlays/useOverlayPosition.browser.test.tsx::positions an overlay against a %s target without modifying its rectangle	n/a	positioning math
+overlays/useOverlayPosition.browser.test.tsx::limits the overlay to the visible space below the target with $name	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should position the overlay relative to the trigger	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should position the overlay relative to the trigger at top	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should update the position on window resize	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should update the position on props change	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should update the overlay's maxHeight by the given one if it's smaller than available viewport height.	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should close the overlay when the trigger scrolls	ported	gallery/tests/cases/overlays.rs::scrolling_its_trigger_closes_it
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should not close the overlay when an adjacent scrollable region scrolls	ported	gallery/tests/cases/overlays.rs::other_scrolling_keeps_it_open
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should close the overlay when the body scrolls	ported	gallery/tests/cases/overlays.rs::scrolling_its_trigger_closes_it
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should close the overlay when the document scrolls	ported	gallery/tests/cases/overlays.rs::scrolling_its_trigger_closes_it
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should close the overlay when target is window in a scroll event	ported	gallery/tests/cases/overlays.rs::scrolling_its_trigger_closes_it
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > should not close the overlay when a contentEditable trigger itself scrolls	n/a	contentEditable trigger
+overlays/useOverlayPosition.test.tsx::useOverlayPosition > arrow should be hidden when using assistive technologies	n/a	a decorative DOM element; craft_ui paints the arrow, it is never in the tree
+overlays/useOverlayPosition.test.tsx::useOverlayPosition with positioned container > should position the overlay relative to the trigger	n/a	positioning math
+overlays/useOverlayPosition.test.tsx::useOverlayPosition with positioned container > should position the overlay relative to the trigger at top	n/a	positioning math
+overlays/useOverlayTrigger.test.js::useOverlayTrigger > should close the overlay when the trigger scrolls with useOverlayPosition for backward compatibility	ported	gallery/tests/cases/overlays.rs::scrolling_its_trigger_closes_it
+overlays/useOverlayTrigger.test.js::useOverlayTrigger > should not close the overlay when an adjacent scrollable region scrolls with useOverlayPosition for backward compatibility	ported	gallery/tests/cases/overlays.rs::other_scrolling_keeps_it_open
+overlays/useOverlayTrigger.test.js::useOverlayTrigger > should close the overlay when the body scrolls with useOverlayPosition for backward compatibility	ported	gallery/tests/cases/overlays.rs::scrolling_its_trigger_closes_it
+overlays/usePopover.shadow.test.tsx::usePopover with Shadow DOM and UNSAFE_PortalProvider > should handle popover interactions with UNSAFE_PortalProvider in shadow DOM	n/a	shadow DOM
+overlays/usePopover.shadow.test.tsx::empty test > should pass	n/a	shadow DOM
+overlays/usePopover.test.tsx::usePopover > should not close popover on scroll	ported	gallery/tests/cases/overlays.rs::other_scrolling_keeps_it_open
+overlays/usePreventScroll.test.js::usePreventScroll > should set overflow: hidden on the body on mount and remove on unmount	ported	gallery/tests/cases/overlays.rs::the_underlying_page_cannot_scroll_until_a_modal_closes
+overlays/usePreventScroll.test.js::usePreventScroll > should work with nested modals	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
+overlays/usePreventScroll.test.js::usePreventScroll > should work with nested/multiple modals regardless of unmount order	ported	gallery/tests/cases/overlays.rs::stacked_modal_scroll_lock_lasts_until_the_last_modal_closes_in_either_order
+overlays/usePreventScroll.test.js::usePreventScroll > should remove overflow: hidden when isDisabled option is true	n/a	React option to disable scroll locking
+rac/Modal.browser.test.tsx::does not scroll the modal into view when the backdrop is pressed	n/a	browser scroll-into-view on focus
+rac/Popover.test.js::Popover > works with a dialog	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
+rac/Popover.test.js::Popover > applies overlay id to standalone popover	n/a	DOM id
+rac/Popover.test.js::Popover > prefers aria-label over the trigger label on a standalone popover	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
+rac/Popover.test.js::Popover > labels a standalone popover by its trigger when no aria-label is provided	ported	gallery/tests/cases/overlays.rs::a_dialog_named_by_its_trigger
+rac/Popover.test.js::Popover > should handle focus	ported	gallery/tests/cases/overlays.rs::focus_goes_in_and_back
+rac/Popover.test.js::Popover > should support render props	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > positions an arrow supplied by the custom render function	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > should support being used standalone	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > does not leak PopoverContext to nested popovers supplied through %s	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > isOpen and defaultOpen should override state from context	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > supports isEntering and isExiting props	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > supports overriding styles	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > portalProvider > should render the dialog in the portal container set by the PortalProvider	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > portalContainer > should render the dialog in the portal container	n/a	render props, styles, portals, React context and controlled props
+rac/Popover.test.js::Popover > should support custom Pressable trigger	n/a	render props, styles, portals, React context and controlled props
+rac/PreviewTrigger.test.js::PreviewTrigger > safe area > opens on hover, stays open across the safe area, and closes when the pointer leaves	ported	gallery/tests/cases/overlays.rs::the_pointer_may_move_onto_it
+rac/PreviewTrigger.test.js::PreviewTrigger > opens on keyboard focus	ported	gallery/tests/cases/overlays.rs::keyboard_focus_opens_it_after_a_moment
+rac/PreviewTrigger.test.js::PreviewTrigger > exposes aria-haspopup, aria-expanded, and aria-controls on the trigger	ported	gallery/tests/cases/overlays.rs::trigger_controls_the_mounted_preview
+rac/PreviewTrigger.test.js::PreviewTrigger > labels the preview dialog by its trigger by default	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own
+rac/PreviewTrigger.test.js::PreviewTrigger > labels the preview dialog by a trigger with its own id	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own
+rac/PreviewTrigger.test.js::PreviewTrigger > prefers an aria-label on the Popover over the trigger	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own
+rac/PreviewTrigger.test.js::PreviewTrigger > prefers an aria-labelledby on the Popover over the trigger	ported	gallery/tests/cases/overlays.rs::named_by_its_trigger_or_its_own
+rac/PreviewTrigger.test.js::PreviewTrigger > delays opening on keyboard focus	ported	gallery/tests/cases/overlays.rs::keyboard_focus_opens_it_after_a_moment
+rac/PreviewTrigger.test.js::PreviewTrigger > does not open when tabbing through before the delay elapses	ported	gallery/tests/cases/overlays.rs::tabbing_past_opens_nothing
+rac/PreviewTrigger.test.js::PreviewTrigger > is non-modal (no underlay)	ported	gallery/tests/cases/overlays.rs::the_pointer_may_move_onto_it
+rac/PreviewTrigger.test.js::PreviewTrigger > moves focus into the preview when tabbing from the link	ported	gallery/tests/cases/overlays.rs::tab_goes_through_it
+rac/PreviewTrigger.test.js::PreviewTrigger > stays open while focus is inside the preview	ported	gallery/tests/cases/overlays.rs::tab_goes_through_it
+rac/PreviewTrigger.test.js::PreviewTrigger > tabs out of the preview to the element after the trigger	ported	gallery/tests/cases/overlays.rs::tab_goes_through_it
+rac/PreviewTrigger.test.js::PreviewTrigger > closes on Escape and restores focus to the link	ported	gallery/tests/cases/overlays.rs::escape_closes_it_and_focus_goes_back
+rac/PreviewTrigger.test.js::PreviewTrigger > does not reopen when closed via the popover Dismiss button (focus restore)	ported	gallery/tests/cases/overlays.rs::escape_closes_it_and_focus_goes_back
+rac/PreviewTrigger.test.js::PreviewTrigger > does not open when disabled	ported	gallery/tests/cases/overlays.rs::a_disabled_one_never_opens
+rac/PreviewTrigger.test.js::PreviewTrigger > supports controlled open state	n/a	React controlled open state
+rac/PreviewTrigger.test.js::PreviewTrigger > long press (touch) > opens on long press and moves focus into the popover	ported	gallery/tests/cases/overlays.rs::a_long_press_opens_it_with_focus_inside
+rac/PreviewTrigger.test.js::PreviewTrigger > long press (touch) > only describes the long press interaction when using touch	ported	gallery/tests/cases/overlays.rs::the_preview_hint_is_described_only_during_touch_interaction

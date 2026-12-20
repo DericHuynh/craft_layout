@@ -1,0 +1,161 @@
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > sanity test collection	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > should navigate forward vertically	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > should navigate backward vertically	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > should navigate forward horizontally (ltr)	ported	gallery/tests/cases/inputs.rs::horizontal_drop_positions_follow_reading_direction
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > should navigate forward horizontally (rtl)	ported	gallery/tests/cases/inputs.rs::horizontal_drop_positions_follow_reading_direction
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > should navigate backward horizontally (ltr)	ported	gallery/tests/cases/inputs.rs::horizontal_drop_positions_follow_reading_direction
+dnd/DropTargetKeyboardNavigation.test.tsx::drop target keyboard navigation > should navigate backward horizontally (rtl)	ported	gallery/tests/cases/inputs.rs::horizontal_drop_positions_follow_reading_direction
+dnd/dnd.ssr.test.js::useDrag and useDrop SSR > should render without errors	n/a	SSR
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > should perform basic drag and drop	ported	tests/feedback_hosts.rs::row62_files_drag_between_panes_and_drop_in_from_the_desktop
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > useDrag should support isDisabled	ported	gallery/tests/cases/inputs.rs::a_disabled_option_cannot_start_a_pointer_drag
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > useDrop should support isDisabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > fires onDragMove only when the drag actually moves	n/a	DOM native drag event sequencing (move, exit)
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > fires onDropMove only when the drag actually moves	n/a	DOM native drag event sequencing (move, exit)
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > fires onDropExit when moving off a drop target	n/a	DOM native drag event sequencing (move, exit)
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > fires onDropExit on drop	n/a	DOM native drag event sequencing (move, exit)
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > fires onDropActivate when a drag is held over the target	ported	gallery/tests/cases/navigation.rs::a_held_drag_opens_a_folder
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > does not fire onDropActivate if the drag leaves the target before the timer fires	ported	gallery/tests/cases/navigation.rs::leaving_a_folder_before_its_drag_timer_expires_keeps_it_closed
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > does not fire onDropEnter and onDropExit for nested elements	n/a	DOM native drag event sequencing for nested elements and portals
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > does not fire onDropEnter and onDropExit repeatedly for portal children	n/a	DOM native drag event sequencing for nested elements and portals
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > nested drag targets > does not trigger parent drag when dragging child	n/a	DOM native drag event sequencing for nested elements and portals
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > nested drop targets > does not trigger parent onDrop and onDropExit when dropping on child	ported	tests/feedback_hosts.rs::a_drop_goes_to_the_deepest_handler
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > nested drop targets > does not trigger parent onDropEnter when entering drop child	n/a	DOM native drag event sequencing for nested drop targets
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > nested drop targets > does not trigger parent onDropExit when exiting child	n/a	DOM native drag event sequencing for nested drop targets
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > nested drop targets > does not trigger parent onDropActivate when hovering on drop child	n/a	DOM native drag event sequencing for nested drop targets
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > events > nested drop targets > does not trigger parent onDropMove when moving on drop child	n/a	DOM native drag event sequencing for nested drop targets
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > should work with custom data types	n/a	DataTransfer custom and native types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > should work with multiple items of the same custom type	n/a	DataTransfer custom and native types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > should work with items of multiple types	n/a	DataTransfer custom and native types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > should work with multiple items of multiple types	n/a	DataTransfer custom and native types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > should support dropping multiple native types	n/a	DataTransfer custom and native types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > files > should support dropping files	ported	tests/feedback_hosts.rs::row62_files_drag_between_panes_and_drop_in_from_the_desktop
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > files > should support dropping multiple files	n/a	DataTransfer file lists, directories and mime types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > files > should support dropping both text and files	n/a	DataTransfer file lists, directories and mime types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > files > should support dropping directories	n/a	DataTransfer file lists, directories and mime types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag data > files > should handle unknown file types using a generic mime type	n/a	DataTransfer file lists, directories and mime types
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should support getDropOperation to override the default operation	ported	gallery/tests/cases/actions.rs::a_drop_target_can_override_the_operation_or_decline_a_pointer_drag
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should support getAllowedDropOperations to limit allowed operations	ported	gallery/tests/cases/actions.rs::the_target_receives_the_sources_restricted_offer_for_pointer_and_keyboard_drags
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should support canceling drops with getDropOperation	ported	gallery/tests/cases/actions.rs::a_drop_target_can_override_the_operation_or_decline_a_pointer_drag
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should update drop operation if modifier key is pressed	ported	gallery/tests/cases/actions.rs::pointer_modifiers_change_the_operation_while_a_drag_is_held
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should update drop operation to cancel if modifier key is pressed that is not allowed	ported	gallery/tests/cases/actions.rs::pointer_modifiers_change_the_operation_while_a_drag_is_held
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should update drop operation if modifier key is pressed and browser does not update effectAllowed	ported	gallery/tests/cases/actions.rs::pointer_modifiers_change_the_operation_while_a_drag_is_held
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should handle when browser does not set effectAllowed properly	n/a	browser effectAllowed quirk
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should pass file types to getDropOperation	ported	gallery/tests/cases/actions.rs::a_file_drag_offers_mime_types_before_any_files_are_delivered
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should handle unknown file types using a generic mime type	n/a	DataTransfer mime type details
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should handle when no file types are available	n/a	DataTransfer mime type details
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drop operations > should not include react-aria custom type in list of types passed to getDropOperation	n/a	DataTransfer mime type details
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag preview > should support rendering a custom drag preview	n/a	drag preview image placement
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag preview > should center the drag image under the mouse if the size is smaller than the original target	n/a	drag preview image placement
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag preview > should use the offset returned from renderPreview	n/a	drag preview image placement
+dnd/dnd.test.js::useDrag and useDrop > native drag and drop > drag preview > should clamp the offset returned from renderPreview to the preview bounds	n/a	drag preview image placement
+dnd/dnd.test.js::useDrag and useDrop > keyboard > should perform basic drag and drop	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/dnd.test.js::useDrag and useDrop > keyboard > useDrag should support isDisabled	ported	gallery/tests/cases/actions.rs::a_focusable_source_with_dragging_disabled_cannot_start_a_keyboard_drag
+dnd/dnd.test.js::useDrag and useDrop > keyboard > useDrop should support isDisabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_a_keyboard_drag_and_is_skipped_when_disabled
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should Tab forward and skip non drop target elements	ported	gallery/tests/cases/inputs.rs::options_move_between_two_lists
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should Tab backward and skip non drop target elements	ported	gallery/tests/cases/inputs.rs::keyboard_drag_skips_collections_that_refuse_the_drop
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should prefer an ancestor drop target over the nearest drop target	ported	gallery/tests/cases/actions.rs::a_keyboard_drag_prefers_its_containing_destination
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should cancel the drag when pressing the escape key	ported	gallery/tests/cases/inputs.rs::escape_cancels_a_keyboard_drag
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should cancel the drag when pressing Enter on the original drag target	ported	gallery/tests/cases/actions.rs::tab_returns_to_the_source_and_enter_cancels_the_drag
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should handle when a drop target is removed	ported	gallery/tests/cases/actions.rs::removing_the_current_drop_target_advances_focus_to_the_next_target
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should ignore drop targets in aria-hidden trees	ported	gallery/tests/cases/actions.rs::a_target_hidden_from_assistive_technology_is_skipped_at_drag_start
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should handle when a drop target is hidden with aria-hidden	ported	gallery/tests/cases/actions.rs::hiding_the_focused_drop_target_advances_focus_without_a_key
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should not tab to the original draggable element if it is in an aria-hidden tree	ported	gallery/tests/cases/actions.rs::keyboard_drag_navigation_and_cancellation_skip_a_hidden_source
+dnd/dnd.test.js::useDrag and useDrop > keyboard > keyboard navigation > should not restore focus to the original draggable element on Escape if it is in an aria-hidden tree	ported	gallery/tests/cases/actions.rs::keyboard_drag_navigation_and_cancellation_skip_a_hidden_source
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drag data > should work with custom data types	ported	gallery/tests/cases/actions.rs::keyboard_drops_preserve_custom_formats_and_item_boundaries
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drag data > should work with multiple items of the same custom type	ported	gallery/tests/cases/actions.rs::keyboard_drops_preserve_custom_formats_and_item_boundaries
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drag data > should work with items of multiple types	ported	gallery/tests/cases/actions.rs::keyboard_drops_preserve_custom_formats_and_item_boundaries
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drag data > should work with multiple items of multiple types	ported	gallery/tests/cases/actions.rs::keyboard_drops_preserve_custom_formats_and_item_boundaries
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drop operations > should support getDropOperation to override the default operation	ported	gallery/tests/cases/actions.rs::a_keyboard_drop_uses_the_operation_selected_by_the_target
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drop operations > should support getAllowedDropOperations to limit allowed operations	ported	gallery/tests/cases/actions.rs::the_target_receives_the_sources_restricted_offer_for_pointer_and_keyboard_drags
+dnd/dnd.test.js::useDrag and useDrop > keyboard > drop operations > should hide drop targets where getDropOperation returns "cancel"	ported	gallery/tests/cases/actions.rs::a_keyboard_drag_hides_a_refusing_target_until_the_drop_ends
+dnd/dnd.test.js::useDrag and useDrop > keyboard > should support nested drop targets	ported	gallery/tests/cases/actions.rs::nested_keyboard_drop_targets_take_focus_from_inner_to_outer
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should allow navigating with only focus events	ported	gallery/tests/cases/actions.rs::assistive_drag_follows_focus_and_drops_by_activation
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should hide all non drop target elements from screen readers while dragging	ported	gallery/tests/cases/actions.rs::assistive_drag_exposes_its_source_and_destinations
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should support clicking the original drag target to cancel drag	ported	gallery/tests/cases/actions.rs::assistive_drag_exposes_its_source_and_destinations
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should support clicking the original drag target to cancel drag (virtual pointer event)	ported	tests/virtual_dnd.rs::android_detail_one_click_completes_and_cancels_a_virtual_drag
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should support double tapping the drop target to complete drag (virtual pointer event)	ported	tests/virtual_dnd.rs::android_detail_one_click_completes_and_cancels_a_virtual_drag
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should handle when a drop target is added	ported	gallery/tests/cases/actions.rs::assistive_drag_exposes_a_destination_mounted_during_the_drag
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should handle when a non drop target element is added	ported	gallery/tests/cases/actions.rs::assistive_drag_hides_unrelated_controls_mounted_during_the_drag
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should handle when a drop target is removed	ported	gallery/tests/cases/actions.rs::assistive_drag_recovers_focus_when_its_destination_unmounts
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should handle when a drop target is hidden with aria-hidden	ported	gallery/tests/cases/actions.rs::assistive_drag_recovers_focus_when_its_destination_is_hidden
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should restore focus to the current drop target when focusing a non drop target element	ported	gallery/tests/cases/actions.rs::assistive_drag_keeps_focus_when_an_unrelated_control_requests_it
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should restore focus to the drag target when focusing a non drop target element and there is no current drop target	ported	gallery/tests/cases/actions.rs::assistive_drag_keeps_focus_when_an_unrelated_control_requests_it
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should restore focus to the current drop target when blurring all elements	ported	gallery/tests/cases/actions.rs::assistive_drag_keeps_focus_when_every_control_is_blurred
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should restore focus to the drag target when blurring all elements and there is no current drop target	ported	gallery/tests/cases/actions.rs::assistive_drag_keeps_focus_when_every_control_is_blurred
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should ignore clicks not from screen readers to start dragging	ported	gallery/tests/cases/actions.rs::physical_clicks_do_not_start_or_complete_an_assistive_drag
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should ignore clicks not from screen readers during dragging	ported	gallery/tests/cases/actions.rs::physical_clicks_do_not_start_or_complete_an_assistive_drag
+dnd/dnd.test.js::useDrag and useDrop > screen reader > should use touch specific aria descriptions when available	ported	gallery/tests/cases/actions.rs::assistive_drag_announces_touch_specific_instructions
+dnd/dnd.test.js::useDrag and useDrop > description > should not re-render draggables that mount after the description already exists	n/a	React re-render of drag descriptions
+dnd/useClipboard.test.js::useClipboard > should copy items to the clipboard	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should only enable copying when focused	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should not enable copying when there is no getItems option	ported	gallery/tests/cases/actions.rs::copying_requires_a_source_and_cutting_also_requires_a_cut_handler
+dnd/useClipboard.test.js::useClipboard > should cut items to the clipboard	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should only enable cutting when focused	ported	gallery/tests/cases/actions.rs::copy_and_cut_only_read_the_focused_item
+dnd/useClipboard.test.js::useClipboard > should not enable cutting when there is no getItems option	ported	gallery/tests/cases/actions.rs::copying_requires_a_source_and_cutting_also_requires_a_cut_handler
+dnd/useClipboard.test.js::useClipboard > should not enable cutting when there is no onCut option	ported	gallery/tests/cases/actions.rs::copying_requires_a_source_and_cutting_also_requires_a_cut_handler
+dnd/useClipboard.test.js::useClipboard > should paste items from the clipboard	ported	gallery/tests/cases/actions.rs::pasting_only_reaches_a_focused_item_with_a_paste_handler
+dnd/useClipboard.test.js::useClipboard > should only enable pasting when focused	ported	gallery/tests/cases/actions.rs::pasting_only_reaches_a_focused_item_with_a_paste_handler
+dnd/useClipboard.test.js::useClipboard > should not enable pasting when there is no onPaste option	ported	gallery/tests/cases/actions.rs::pasting_only_reaches_a_focused_item_with_a_paste_handler
+dnd/useClipboard.test.js::useClipboard > data > should work with custom data types	n/a	clipboard data types
+dnd/useClipboard.test.js::useClipboard > data > should work with multiple items of the same custom type	n/a	clipboard data types
+dnd/useClipboard.test.js::useClipboard > data > should work with items of multiple types	n/a	clipboard data types
+dnd/useClipboard.test.js::useClipboard > data > should work with multiple items of multiple types	n/a	clipboard data types
+dnd/useClipboard.test.js::useClipboard > data > should show the action type of the clipboard event if cutting	n/a	clipboard data types
+dnd/useClipboard.test.js::useClipboard > data > should show the action type of the clipboard event if copying	n/a	clipboard data types
+dnd/useDraggableCollection.test.js::useDraggableCollection > native drag and drop > should drag a single item	ported	gallery/tests/cases/inputs.rs::options_reorder_by_the_pointer
+dnd/useDraggableCollection.test.js::useDraggableCollection > native drag and drop > should drag multiple selected items	ported	gallery/tests/cases/inputs.rs::a_drag_carries_the_selection
+dnd/useDraggableCollection.test.js::useDraggableCollection > native drag and drop > should only drag dragged item when not selected	ported	gallery/tests/cases/inputs.rs::a_pointer_drag_on_an_unselected_option_leaves_the_selection_in_place
+dnd/useDraggableCollection.test.js::useDraggableCollection > keyboard > should drag a single item	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/useDraggableCollection.test.js::useDraggableCollection > keyboard > should drag multiple selected items	ported	gallery/tests/cases/inputs.rs::a_drag_carries_the_selection
+dnd/useDraggableCollection.test.js::useDraggableCollection > keyboard > should only drag current item when not selected	ported	gallery/tests/cases/inputs.rs::a_keyboard_drag_on_an_unselected_option_leaves_the_selection_in_place
+dnd/useDraggableCollection.test.js::useDraggableCollection > keyboard > should work with a listbox without a drag button	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/useDraggableCollection.test.js::useDraggableCollection > keyboard > should support row actions	ported	gallery/tests/cases/inputs.rs::items_reorder_in_their_section
+dnd/useDraggableCollection.test.js::useDraggableCollection > screen reader > should drag a single item	ported	gallery/tests/cases/inputs.rs::assistive_activation_drags_one_grid_item_by_its_handle
+dnd/useDraggableCollection.test.js::useDraggableCollection > screen reader > should drag multiple selected items	ported	gallery/tests/cases/inputs.rs::assistive_activation_drags_the_selected_grid_items_together
+dnd/useDraggableCollection.test.js::useDraggableCollection > screen reader > should drag only clicked item when not selected	ported	gallery/tests/cases/inputs.rs::assistive_activation_of_an_unselected_grid_item_drags_it_alone
+dnd/useDraggableCollection.test.js::useDraggableCollection > screen reader > should work with a listbox without a drag button	ported	gallery/tests/cases/inputs.rs::assistive_touch_drags_selected_listbox_rows_without_a_grip
+dnd/useDraggableCollection.test.js::useDraggableCollection > screen reader > should support row actions	ported	gallery/tests/cases/inputs.rs::assistive_touch_preserves_row_actions_and_selects_before_dragging
+dnd/useDroppableCollection.test.js::useDroppableCollection > native drag and drop > should perform basic drag and drop	ported	gallery/tests/cases/inputs.rs::options_reorder_by_the_pointer
+dnd/useDroppableCollection.test.js::useDroppableCollection > native drag and drop > should auto scroll when near the bottom	ported	gallery/tests/cases/inputs.rs::a_drag_held_at_the_bottom_keeps_scrolling_without_pointer_movement
+dnd/useDroppableCollection.test.js::useDroppableCollection > native drag and drop > supports dropping on an item	ported	gallery/tests/cases/navigation.rs::files_move_into_folders
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should perform basic drag and drop	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should support arrow key navigation	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > supports Home and End	ported	gallery/tests/cases/inputs.rs::escape_cancels_a_keyboard_drag
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > supports PageUp and PageDown	ported	gallery/tests/cases/inputs.rs::page_keys_move_the_drop_target_in_both_directions
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should skip invalid targets with PageUp and PageDown	ported	gallery/tests/cases/inputs.rs::page_keys_skip_options_that_do_not_accept_drops
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should skip invalid targets at edges with PageUp and PageDown	ported	gallery/tests/cases/inputs.rs::page_keys_find_the_nearest_accepting_target_at_unavailable_ends
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should default to dropping after the last focused item if any	ported	gallery/tests/cases/inputs.rs::options_reorder_from_the_keyboard
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should default to dropping after the selected items if any	ported	gallery/tests/cases/inputs.rs::a_new_drag_inserts_after_the_last_selected_option_in_its_destination
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should default to before the selected items if the last focused item is the first selected item	ported	gallery/tests/cases/display.rs::rows_reorder_by_drag
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should default to on the first selected item if the last focused item is the first selected item and only dropping on items is allowed	ported	gallery/tests/cases/inputs.rs::a_new_item_drop_uses_the_focused_first_selected_option
+dnd/useDroppableCollection.test.js::useDroppableCollection > keyboard > should default to on the last selected item when only dropping on items is allowed	ported	gallery/tests/cases/inputs.rs::a_new_item_drop_uses_the_last_selected_option_when_focus_is_elsewhere
+dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should perform basic drag and drop	ported	gallery/tests/cases/inputs.rs::an_assistive_drop_inserts_and_focuses_a_grid_item
+dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should add descriptions to each item	ported	gallery/tests/cases/inputs.rs::assistive_grid_drop_controls_announce_how_to_drop
+dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should show insertion indicators	ported	gallery/tests/cases/inputs.rs::assistive_grid_insertion_controls_are_exposed_in_order
+dnd/useDroppableCollection.test.js::useDroppableCollection > screen reader > should hide items that do not accept the drop	ported	gallery/tests/cases/inputs.rs::assistive_grid_drops_hide_a_row_that_refuses_the_offer
+rac/DropZone.test.js::DropZone > should render a dropzone	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > should render a dropzone with custom class	n/a	class names, DOM props, slots and render functions
+rac/DropZone.test.js::DropZone > should support DOM props	n/a	class names, DOM props, slots and render functions
+rac/DropZone.test.js::DropZone > should support slot	n/a	class names, DOM props, slots and render functions
+rac/DropZone.test.js::DropZone > should support custom render function	n/a	class names, DOM props, slots and render functions
+rac/DropZone.test.js::DropZone > should support hover	n/a	hover render-state data attribute
+rac/DropZone.test.js::DropZone > should support focus ring	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > should apply correct default aria-labelledby	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > should allow custom aria-label	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > should support render props	n/a	render props, children, refs and data attributes
+rac/DropZone.test.js::DropZone > should render FileTrigger as a child	n/a	render props, children, refs and data attributes
+rac/DropZone.test.js::DropZone > should attach a ref to the dropzone if provided as a prop	n/a	render props, children, refs and data attributes
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > should support data attribute drop-target	n/a	render props, children, refs and data attributes
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > should not trigger drag events if disabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > should focus the dropzone visually hidden button if click happens on a non-focusable element	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > drag and drop > via mouse > when a focusable element in the drop zone is clicked, it should receive focus	ported	gallery/tests/cases/actions.rs::the_drop_zone_has_a_named_focus_target_and_preserves_child_focus
+rac/DropZone.test.js::DropZone > drag and drop > via keyboard > should allow drag and drop	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_a_keyboard_drag_and_is_skipped_when_disabled
+rac/DropZone.test.js::DropZone > drag and drop > via keyboard > should not allow drag and drop if disabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_a_keyboard_drag_and_is_skipped_when_disabled
+rac/DropZone.test.js::DropZone > useClipboard > should be able to paste items into the dropzone	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
+rac/DropZone.test.js::DropZone > useClipboard > should not allow paste into the dropzone if disabled	ported	gallery/tests/cases/actions.rs::a_drop_zone_accepts_files_and_focused_paste_until_disabled
+rac/FileTrigger.test.js::FileTrigger > should render a FileTrigger with Link	n/a	native file input (the platform file picker)
+rac/FileTrigger.test.js::FileTrigger > should render a FileTrigger with Button	n/a	native file input (the platform file picker)
+rac/FileTrigger.test.js::FileTrigger > should upload a file with Button	n/a	native file input (the platform file picker)
+rac/FileTrigger.test.js::FileTrigger > should upload a file with Link	n/a	native file input (the platform file picker)
+rac/FileTrigger.test.js::FileTrigger > should attach a ref to the input	n/a	native file input (the platform file picker)
+rac/FileTrigger.test.js::FileTrigger > should allow directory uploads when directory is true	n/a	native file input (the platform file picker)

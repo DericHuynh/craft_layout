@@ -1,0 +1,14 @@
+[package]
+name = "strings_fixture"
+version = "0.0.0"
+edition = "2024"
+build = "build.rs"
+publish = false
+
+[dependencies]
+craft_ui = { path = "../../.." }
+
+[build-dependencies]
+craft_ui_strings = { path = "../.." }
+
+[workspace]

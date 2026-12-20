@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Triage</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #f4f4f5; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  </style>
+</head>
+<body>
+  <canvas id="app" tabindex="0" aria-label="Triage, an issue tracker"></canvas>
+  <script type="module">
+    import { run } from './craft-canvas.js';
+    window.craft = await run(document.getElementById('app'), './triage.wasm');
+  </script>
+</body>
+</html>

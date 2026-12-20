@@ -1,0 +1,42 @@
+landmark/useLandmark.ssr.test.js::useLandmark SSR > should render without errors	n/a	SSR
+landmark/useLandmark.test.tsx::LandmarkManager > can tab into a landmark region	ported	gallery/tests/cases/navigation.rs::tab_goes_into_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > can F6 to a landmark region	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > can F6 to a landmark region when there is only one landmark	ported	gallery/tests/cases/navigation.rs::behind_a_dialog_only_its_landmark_counts
+landmark/useLandmark.test.tsx::LandmarkManager > can F6 to a nested landmark region that is first	ported	gallery/tests/cases/navigation.rs::a_landmark_around_another
+landmark/useLandmark.test.tsx::LandmarkManager > can F6 to a nested landmark region that is last	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > goes in dom order with two nested landmarks	ported	gallery/tests/cases/navigation.rs::landmarks_that_come_and_go
+landmark/useLandmark.test.tsx::LandmarkManager > can F6 to the next landmark region	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > landmark navigation forward wraps	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > can shift+tab into a landmark region	ported	gallery/tests/cases/navigation.rs::tab_goes_into_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > can shift+F6 to a landmark region	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > can shift+F6 to the previous landmark region	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > landmark navigation backward wraps	ported	gallery/tests/cases/navigation.rs::f6_moves_between_landmarks
+landmark/useLandmark.test.tsx::LandmarkManager > F6 should focus the last focused element in a landmark region	ported	gallery/tests/cases/navigation.rs::f6_returns_to_where_focus_was
+landmark/useLandmark.test.tsx::LandmarkManager > components that already handle focus management, should handle focus themselves	ported	gallery/tests/cases/navigation.rs::f6_returns_to_where_focus_was
+landmark/useLandmark.test.tsx::LandmarkManager > Should allow 2+ landmarks with same role if they are labelled.	ported	gallery/tests/cases/navigation.rs::landmarks_of_one_role_need_names_that_differ
+landmark/useLandmark.test.tsx::LandmarkManager > Should warn if 2+ landmarks with same role are used but not labelled.	ported	gallery/tests/cases/navigation.rs::landmarks_of_one_role_need_names_that_differ
+landmark/useLandmark.test.tsx::LandmarkManager > Should warn if 2+ landmarks with same role and same label	ported	gallery/tests/cases/navigation.rs::landmarks_of_one_role_need_names_that_differ
+landmark/useLandmark.test.tsx::LandmarkManager > Should not navigate to a landmark that has been removed from the DOM	ported	gallery/tests/cases/navigation.rs::landmarks_that_come_and_go
+landmark/useLandmark.test.tsx::LandmarkManager > Should navigate to a landmark that has been added to the DOM	ported	gallery/tests/cases/navigation.rs::landmarks_that_come_and_go
+landmark/useLandmark.test.tsx::LandmarkManager > Should navigate to a landmark that has been added as a child to an existing landmark.	ported	gallery/tests/cases/navigation.rs::landmarks_that_come_and_go
+landmark/useLandmark.test.tsx::LandmarkManager > Should navigate to a landmark that has been added as a parent to an existing landmark.	ported	gallery/tests/cases/navigation.rs::a_landmark_around_another
+landmark/useLandmark.test.tsx::LandmarkManager > can alt+F6 to main landmark	ported	gallery/tests/cases/navigation.rs::alt_f6_goes_to_the_main_landmark
+landmark/useLandmark.test.tsx::LandmarkManager > alt+F6 does nothing if no main landmark	ported	gallery/tests/cases/navigation.rs::alt_f6_goes_to_the_main_landmark
+landmark/useLandmark.test.tsx::LandmarkManager > can alt+F6 to main landmark if main is the only landmark	ported	gallery/tests/cases/navigation.rs::alt_f6_with_the_main_landmark_alone
+landmark/useLandmark.test.tsx::LandmarkManager > landmark has tabIndex="-1" when focused	n/a	DOM tabIndex juggling for focusing a container
+landmark/useLandmark.test.tsx::LandmarkManager > cannot focus landmark with mouse	ported	gallery/tests/cases/navigation.rs::a_click_does_not_focus_a_landmark
+landmark/useLandmark.test.tsx::LandmarkManager > focuses the landmark again after toggling browser tabs	ported	gallery/tests/cases/navigation.rs::the_landmark_keeps_focus_while_the_window_is_away
+landmark/useLandmark.test.tsx::LandmarkManager > focuses the landmark again after toggling browser windows	ported	gallery/tests/cases/navigation.rs::the_landmark_keeps_focus_while_the_window_is_away
+landmark/useLandmark.test.tsx::LandmarkManager > loses the tabIndex=-1 if something else is focused	n/a	DOM tabIndex juggling for focusing a container
+landmark/useLandmark.test.tsx::LandmarkManager > cleans up event listeners if all landmarks are unmounted	n/a	event listener cleanup
+landmark/useLandmark.test.tsx::LandmarkManager > updates the landmark if the label changes	ported	gallery/tests/cases/navigation.rs::a_landmark_name_that_changes
+landmark/useLandmark.test.tsx::LandmarkManager > focus restores to previously focused landmark after blur and F6.	ported	gallery/tests/cases/navigation.rs::the_landmark_keeps_focus_while_the_window_is_away
+landmark/useLandmark.test.tsx::LandmarkManager > landmark navigation fires custom event when wrapping forward	n/a	DOM custom event for handing focus to the browser chrome at the wrap
+landmark/useLandmark.test.tsx::LandmarkManager > landmark navigation fires custom event when wrapping backward	n/a	DOM custom event for handing focus to the browser chrome at the wrap
+landmark/useLandmark.test.tsx::LandmarkManager > skips over aria-hidden landmarks	ported	gallery/tests/cases/navigation.rs::behind_a_dialog_only_its_landmark_counts
+landmark/useLandmark.test.tsx::LandmarkManager > LandmarkController > should ensure keyboard listeners are active	n/a	listener bookkeeping
+landmark/useLandmark.test.tsx::LandmarkManager > LandmarkController > should navigate forward	ported	gallery/tests/cases/navigation.rs::landmarks_from_the_app
+landmark/useLandmark.test.tsx::LandmarkManager > LandmarkController > should navigate backward	ported	gallery/tests/cases/navigation.rs::landmarks_from_the_app
+landmark/useLandmark.test.tsx::LandmarkManager > LandmarkController > should focus main	ported	gallery/tests/cases/navigation.rs::landmarks_from_the_app
+landmark/useLandmark.test.tsx::LandmarkManager > singleton > should store the landmark manager on the document	n/a	document singleton bookkeeping
+landmark/useLandmark.test.tsx::LandmarkManager > singleton > should replace the singleton with a new version	n/a	document singleton bookkeeping

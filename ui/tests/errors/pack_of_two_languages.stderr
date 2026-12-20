@@ -1,0 +1,7 @@
+error[E0080]: evaluation panicked: every translation in `Mixed` must be in one language: `FrenchB` is not in `GermanA`'s
+ --> tests/errors/pack_of_two_languages.rs:6:1
+  |
+6 | craft_ui::language_pack! { pub Mixed = GermanA, FrenchB }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+  |
+  = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `craft_ui::language_pack` (in Nightly builds, run with -Z macro-backtrace for more info)

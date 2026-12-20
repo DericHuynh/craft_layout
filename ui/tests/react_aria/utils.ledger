@@ -1,0 +1,304 @@
+utils/DOMFunctions.test.tsx::nodeContains with shadow DOM > can tell if a node is contained even if it is within a shadow DOM	n/a	shadow DOM
+utils/DOMFunctions.test.tsx::nodeContains with shadow DOM > can tell if slotted light DOM content is contained by a node inside the shadow root	n/a	shadow DOM
+utils/DOMFunctions.test.tsx::nodeContains with shadow DOM > does not throw when the other node is a non-Node event target (e.g. window)	n/a	shadow DOM
+utils/DOMFunctions.test.tsx::getPropagationTargets with shadow DOM > can just get the global window	n/a	shadow DOM
+utils/DOMFunctions.test.tsx::getPropagationTargets with shadow DOM > can get the propagation targets from a shadow root	n/a	shadow DOM
+utils/DOMFunctions.test.tsx::getPropagationTargets with shadow DOM > can get the propagation targets for multiple nested shadow roots	n/a	shadow DOM
+utils/DOMFunctions.test.tsx::getPropagationTargets with shadow DOM > does not return propagation targets when given a null destination	n/a	shadow DOM
+utils/animation.test.tsx::animation > finishes an enter animation that starts on mount in StrictMode	n/a	React StrictMode and CSS animation event plumbing
+utils/animation.test.tsx::animation > ignores an interrupted exit animation that settles during a later exit	n/a	React StrictMode and CSS animation event plumbing
+utils/domHelpers.test.js::getOwnerDocument > returns the document if the argument is %p	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerDocument > returns the document if the argument is the document	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerDocument > returns the document if the argument is the window	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerDocument > returns the element's document if the element is in the document	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerDocument > returns the iframe's document if the argument is the iframe's document	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerDocument > returns the iframe's document if the element is in the iframe	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerWindow > returns the window if the argument is %p	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerWindow > returns the window if the element is in the window	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerWindow > returns the window if the element is the window	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getOwnerWindow > returns the iframe's window if the element is in the iframe	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getActiveElement > returns the body as the active element by default	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getActiveElement > returns the active element in the light DOM	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getActiveElement > returns the active element inside a shadow DOM	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getActiveElement > returns the active element from within nested shadow DOMs	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getActiveElement > returns the active element in document after focusing an element in shadow DOM and then in document	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::getActiveElement > returns the active element within an iframe	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::setStyle > returns a no-op cleanup and does not throw when the target is null	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::setStyle > sets a CSS property on a single element and removes the property on cleanup when there was no initial value	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::setStyle > restores the previous value on cleanup when one existed	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::setStyle > applies the given priority and restores the previous priority on cleanup	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/domHelpers.test.js::setStyle > ets the property on every element in an array and restores on cleanup, preserving each prior value	n/a	DOM helpers (owner document/window, active element, inline styles)
+utils/filterDOMProps.test.ts::filterDOMProps > always includes id	n/a	DOM prop filtering
+utils/filterDOMProps.test.ts::filterDOMProps > strips global attributes when global is not requested	n/a	DOM prop filtering
+utils/filterDOMProps.test.ts::filterDOMProps > includes global attributes when global is requested	n/a	DOM prop filtering
+utils/filterDOMProps.test.ts::filterDOMProps > includes suppressHydrationWarning when global is requested	n/a	DOM prop filtering
+utils/filterDOMProps.test.ts::filterDOMProps > strips suppressHydrationWarning when global is not requested	n/a	DOM prop filtering
+utils/getMetaValue.test.js::getMetaValue > returns undefined when no matching meta tag exists	n/a	DOM meta tag lookup
+utils/getMetaValue.test.js::getMetaValue > reads a value from the name attribute for an arbitrary key	n/a	DOM meta tag lookup
+utils/getMetaValue.test.js::getMetaValue > reads a value from the property attribute for an arbitrary key	n/a	DOM meta tag lookup
+utils/getMetaValue.test.js::getMetaValue > does not fall back to __webpack_nonce__ for non-nonce keys	n/a	DOM meta tag lookup
+utils/getMetaValue.test.js::getMetaValue > escapes special characters in the key when building the selector	n/a	DOM meta tag lookup
+utils/getNonce.test.js::getNonce > returns undefined when no nonce is configured	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > reads nonce from meta tag nonce attribute	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > reads nonce from meta tag content attribute	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > reads nonce from __webpack_nonce__ global	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > prefers meta tag nonce over __webpack_nonce__	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > prefers nonce attribute over content attribute on the same meta tag	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > caches the nonce per document	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > resetNonceCache clears the cached value	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > treats empty string nonce as no nonce	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > falls back to content when nonce attribute is empty	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > does not cache a missing nonce	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > detects a meta nonce added after an initial miss	n/a	CSP nonce for injected style tags
+utils/getNonce.test.js::getNonce > reads __webpack_nonce__ from the provided document window	n/a	CSP nonce for injected style tags
+utils/getScrollOffset.browser.test.tsx::getScrollTop > should return the block scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTop > should return the block reverse scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTop > should return the block root scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTop > supports document nodes	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTop > supports quirks mode documents	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeft > should return the inline scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeft > should return the inline reverse scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeft > should return the inline root scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeft > supports document nodes	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeft > supports quirks mode documents	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > should return the max block scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > should return zero for non-scrollable	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > should return the max block reverse scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > should return the max block root scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > should return the max block reverse root scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > should return zero when propagating overflow	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > supports document nodes	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollTop > supports quirks mode documents	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return the max inline scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return zero for non-scrollable	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return the max inline reverse scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return the max inline rtl scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return the max inline reverse rtl scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return the max inline root scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return the max inline rtl root scroll offset	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > should return zero when propagating overflow	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > supports document nodes	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getMaxScrollLeft > supports quirks mode documents	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTopDirection > should return ascending for normal scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTopDirection > should return descending for reverse scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTopDirection > should return ascending for root scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollTopDirection > should return ascending for reverse root scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return ascending for normal scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return descending for reverse scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return descending for rtl scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return ascending for reverse rtl scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return ascending for reverse root scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return descending for rtl root scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollOffset.browser.test.tsx::getScrollLeftDirection > should return descending for reverse rtl root scroll direction	n/a	DOM scroll offset math (RTL scrollLeft quirks)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should return a block snappable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should return an inline snappable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should return an inline snappable ancestor for a physical axis	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should return null for a non-snappable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should not skip past a non-snappable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should not skip past a potentially scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should return the root scrolling element for a snappable root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports querying the potentially scrollable snap ancestor > should return null for a snappable body	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports interaction modalities > should return a hidden snappable ancestor under virtual modality	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports interaction modalities > should return null for a hidden snappable axis under pointer modality	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports interaction modalities > should not skip past a hidden ancestor under pointer modality	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports interaction modalities > should return null for a hidden snappable root under pointer modality	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports checking for actual overflow > should return null for a non-scrollable snappable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports checking for actual overflow > should return null for a non-scrollable snappable axis	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports quirks mode documents > should return the root scrolling element for a snappable root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getSnapParent > supports a boundary container > should return null past the boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return the nearest scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should not return a scrollable element itself	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should skip past a non-containing scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should skip past a non-containing scrollable ancestor to the root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should skip past a transformed containing block	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return null for a fixed element	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return null for a hidden root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return null for a top layer element	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return the root scrolling element for a detached element	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return the root scrolling element under a scrollable root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return the root scrolling element for the body	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports querying the nearest potentially scrollable ancestor > should return the root scrolling element for itself	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports checking for actual overflow > should skip past a non-scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports quirks mode documents > should return the root scrolling element under a scrollable root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports quirks mode documents > should return the root scrolling element for the root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (disabled) > should return the nearest scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (disabled) > should not skip past a shadow boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (disabled) > should not skip past an assigned shadow slot	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (enabled) > should return the nearest scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (enabled) > should skip past a shadow boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (enabled) > should skip past an assigned shadow slot	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent (legacy) > supports shadow DOM (enabled) > should not skip past a containing scrollable ancestor of an assigned slot	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return all scrollable ancestors nearest first	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should not include a scrollable element itself	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should skip past a non-containing scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should skip past a non-containing scrollable ancestor to the root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should skip past a transformed containing block	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return an empty list for a fixed element	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return an empty list for a hidden root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return an empty list for a top layer element	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return the root scrolling element for a detached element	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return the root scrolling element under a scrollable root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return the root scrolling element for the body	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports querying all potentially scrollable ancestors > should return the root scrolling element for itself	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports checking for actual overflow > should skip past a non-scrollable ancestor	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports quirks mode documents > should return all scrollable ancestors nearest first	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports quirks mode documents > should return the root scrolling element for the root	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (disabled) > should return all scrollable ancestors nearest first	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (disabled) > should not skip past a shadow boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (disabled) > should not skip past an assigned shadow slot	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (enabled) > should return all scrollable ancestors nearest first	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (enabled) > should skip past a shadow boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (enabled) > should skip past an assigned shadow slot	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents (legacy) > supports shadow DOM (enabled) > should not skip past a containing scrollable ancestor of an assigned slot	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent > supports interaction modalities > should return a hidden ancestor under virtual modality	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent > supports axis isolation > should return the nearest scrollable ancestor of the queried axis	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent > supports a boundary container > should return null past the boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent > supports a boundary container > should return the boundary itself	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParent > supports legacy signature > should assert scrollable for the shorthand option	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents > supports interaction modalities > should include a hidden ancestor under virtual modality	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents > supports axis isolation > should return the scrollable ancestors of the queried axis	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents > supports a boundary container > should stop at the boundary	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents > supports a boundary container > should include the boundary itself	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/getScrollParents.browser.test.tsx::getScrollParents > supports legacy signature > should assert scrollable for the shorthand option	n/a	DOM scroll-parent lookup (CSS overflow, quirks mode, shadow DOM)
+utils/isFocusable.test.tsx::isFocusable > detects focusable elements in the document	n/a	DOM focusable/tabbable selector checks; craft_ui's focus order is judged in focus.ledger
+utils/isFocusable.test.tsx::isFocusable > detached nodes (ownerDocument.defaultView === null) > does not throw for isFocusable	n/a	DOM focusable/tabbable selector checks; craft_ui's focus order is judged in focus.ledger
+utils/isFocusable.test.tsx::isFocusable > detached nodes (ownerDocument.defaultView === null) > does not throw for isTabbable	n/a	DOM focusable/tabbable selector checks; craft_ui's focus order is judged in focus.ledger
+utils/isFocusable.test.tsx::isFocusable > detached nodes (ownerDocument.defaultView === null) > does not throw when an ancestor is inert	n/a	DOM focusable/tabbable selector checks; craft_ui's focus order is judged in focus.ledger
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for visible overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for hidden overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for auto overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for scroll overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for clip overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for single axis overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for visible root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for hidden root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for auto root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for scroll root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for clip root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for an inline box	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return true for an inline root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for an element replaced by its contents	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports potentially scrollable container > should return false for a table row group	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return true for visible body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return false for hidden body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return true for auto body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return true for scroll body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return false for clip body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return false when propagating overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should return true for non-propagating overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should not propagate under hidden root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should not propagate when hidden	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should not propagate under hidden root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports viewport overflow propagation > should not propagate under single axis visible root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return false for non-scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for block scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for inline scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for inline reverse scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return false for non-scrollable root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return false for block scrollable under hidden block overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return false for inline scrollable under hidden inline overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for block scrollable root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for inline scrollable root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for inline reverse scrollable root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for block reverse flex scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for inline reverse flex scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports checking for actual overflow > should return true for block reverse flex scrollable root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports quirks mode documents > should return true for visible root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports quirks mode documents > should return true for visible body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable (legacy) > supports quirks mode documents > should return true for the scrollable root	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports interaction modalities > should return true for hidden overflow under virtual modality	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports interaction modalities > should return false for clip overflow under virtual modality	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports interaction modalities > should return true for hidden root overflow under virtual modality	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports interaction modalities > should return true for clip root overflow under virtual modality	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports interaction modalities > should return true for hidden body overflow under virtual modality	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports interaction modalities > should return true for clip body overflow under virtual modality	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports axis isolation > should return true only for the scrollable axis	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports axis isolation > should return true only for the overflowing axis	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports axis isolation > should return true only for the scrollable root axis	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports document nodes > should return true for visible root overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports document nodes > should return false for hidden body overflow	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports document nodes > should return true for root scrollable	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports document nodes > should return true for visible root overflow in quirks mode	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/isScrollable.browser.test.tsx::isScrollable > supports legacy signature > should assert scrollable for the shorthand option	n/a	DOM overflow checks (CSS overflow, quirks mode, viewport propagation)
+utils/keyboard.test.ts::keyboard > willOpenKeyboard > returns true for focusable inputs and editable content areas	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > willOpenKeyboard > returns false for non-text input types and non-inputs	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > returns true when the keyboard is open	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > returns false when the keyboard is closed	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > ignores resizes below the threshold	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > stays open on input-to-input focus	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > stays open during focus marshalling	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > stays open when the content resizes	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > stays open until the closing resize	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > supports orientation changes	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > isKeyboardOpen > supports resizes before focus	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > returns the default while a transition is pending	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > returns true when the keyboard opened in time	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > returns false when the keyboard did not open in time	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > recovers when the keyboard opened in time	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > recovers when the keyboard opened before focus	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > does not consider non-text input types and non-inputs	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > returns false when the keyboard overlays the viewport	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard > supportsKeyboard > does not change on input-to-input focus	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/keyboard.test.ts::keyboard without screen.orientation > does not throw on import when screen.orientation is unavailable	n/a	mobile browser virtual-keyboard detection via visualViewport resizes
+utils/mergeProps.rsc.test.js::imports and merges props with the React server entry point	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > handles one argument	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > combines callbacks	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > merges props with different keys	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > combines classNames	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > combines ids	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > combines ids with aria ids	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > combines reoccuring ids	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > keeps labels associated when a registered id is overridden	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > overrides other props	n/a	prop merging
+utils/mergeProps.test.jsx::mergeProps > merges refs	n/a	prop merging
+utils/mergeRefs.test.tsx::mergeRefs > merge Refs	n/a	refs
+utils/mergeRefs.test.tsx::mergeRefs > merge Ref Cleanup	n/a	refs
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboard > flushes synchronously when akeyboard is unsupported	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboard > flushes after two frames when no keyboard change is expected	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboard > flushes after two frames when the keyboard is closing	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboard > flushes on resize end when the keyboard is opening	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboard > guarantees a flush when the keyboard did not open in time	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboard > does not flush when removed from the queue	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > flushes synchronously when a keyboard is unsupported	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > flushes after a frame when no keyboard change is expected	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > flushes on resize end when the keyboard is closing	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > flushes on animation finish when the keyboard is opening	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > guarantees a flush when the keyboard did not open in time	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > guarantees a flush when the keyboard did not close in time	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterKeyboard.test.ts::runAfterKeyboard > runAfterKeyboardTransition > does not flush when removed from the queue	n/a	mobile browser virtual-keyboard timing via visualViewport resizes
+utils/runAfterTransition.test.ts::runAfterTransition > calls callback immediately when no transition is running	n/a	CSS transitionend scheduling
+utils/runAfterTransition.test.ts::runAfterTransition > defers callback until transition end when a transition is running	n/a	CSS transitionend scheduling
+utils/runAfterTransition.test.ts::runAfterTransition > calls multiple queued callbacks after transition ends	n/a	CSS transitionend scheduling
+utils/runAfterTransition.test.ts::runAfterTransition > clears out detached elements from transitionsByElement	n/a	CSS transitionend scheduling
+utils/runAfterTransition.test.ts::runAfterTransition > calls transition end only after all its multiple transitions are cancelled	n/a	CSS transitionend scheduling
+utils/runAfterTransition.test.ts::runAfterTransition > calls transition end after multiple transitions are cancelled even after being removed from the document	n/a	CSS transitionend scheduling
+utils/runAfterTransition.test.ts::runAfterTransition > calls callback after transitions end when an element was removed before its transitionend was dispatched	n/a	CSS transitionend scheduling
+utils/scrollIntoView.test.ts::scrollIntoView > document root scrolling > excludes root border from scroll port when scrolling to start	n/a	positioning math (document root border in scroll port)
+utils/scrollIntoView.test.ts::scrollIntoView > document root scrolling > excludes root border from scroll port when scrolling to end	n/a	positioning math (document root border in scroll port)
+utils/shadowTreeWalker.test.tsx::ShadowTreeWalker > Shadow free > walks through the dom	n/a	shadow DOM
+utils/shadowTreeWalker.test.tsx::ShadowTreeWalker > Shadow free > walks through the dom with a filter function	n/a	shadow DOM
+utils/shadowTreeWalker.test.tsx::ShadowTreeWalker > Shadow free > walks through nested dom with a filter object	n/a	shadow DOM
+utils/shadowTreeWalker.test.tsx::ShadowTreeWalker > Shadow dom at root > walks through the dom with shadow dom	n/a	shadow DOM
+utils/shadowTreeWalker.test.tsx::ShadowTreeWalker > multiple shadow doms > walks through the dom with multiple peer level shadow doms	n/a	shadow DOM
+utils/shadowTreeWalker.test.tsx::ShadowTreeWalker > multiple shadow doms > walks through the dom with multiple nested shadow doms	n/a	shadow DOM
+utils/useEvent.test.tsx::useEvent > subscribes on mount and unsubscribes on unmount	n/a	React event listener subscription plumbing
+utils/useEvent.test.tsx::useEvent > removes the listener when it becomes undefined	n/a	React event listener subscription plumbing
+utils/useEvent.test.tsx::useEvent > re-subscribes when the event name changes	n/a	React event listener subscription plumbing
+utils/useEvent.test.tsx::useEvent > forwards listener options such as once	n/a	React event listener subscription plumbing
+utils/useFormReset.test.tsx::useFormReset > should call onReset on reset	n/a	HTML form reset
+utils/useFormReset.test.tsx::useFormReset > should call onReset on reset even if event is stopped	n/a	HTML form reset
+utils/useFormReset.test.tsx::useFormReset > should call every onReset on reset	n/a	HTML form reset
+utils/useFormReset.test.tsx::useFormReset > should not call onReset if reset is cancelled	n/a	HTML form reset
+utils/useFormReset.test.tsx::useFormReset > should not call onReset if reset is cancelled in capture phase	n/a	HTML form reset
+utils/useFormReset.test.tsx::useFormReset > should not call any onReset if reset is cancelled	n/a	HTML form reset
+utils/useId.test.jsx::useId > registers once per mounted id and uses an unregister token	n/a	useId plumbing
+utils/useId.test.jsx::useId > unregisters the previous id and re-registers when the id changes	n/a	useId plumbing
+utils/useObjectRef.test.js::useObjectRef > returns an empty object ref by default	n/a	refs
+utils/useObjectRef.test.js::useObjectRef > should support React.forwardRef for an object ref	n/a	refs
+utils/useObjectRef.test.js::useObjectRef > should support React.forwardRef for a function ref	n/a	refs
+utils/useObjectRef.test.js::useObjectRef > should only be called once	n/a	refs
+utils/useObjectRef.test.js::useObjectRef > when considering rendering order > takes precedence over useEffect	n/a	refs
+utils/useObjectRef.test.js::useObjectRef > when considering rendering order > batches up with useLayoutEffect	n/a	refs
+utils/useObjectRef.test.js::useObjectRef > calls cleanup function on unmount	n/a	refs
+utils/useViewportSize.ssr.test.tsx::useViewportSize SSR > should render without errors	n/a	SSR and hydration
+utils/useViewportSize.ssr.test.tsx::useViewportSize SSR > should update dimensions after hydration	n/a	SSR and hydration

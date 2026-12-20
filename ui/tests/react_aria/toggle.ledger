@@ -1,0 +1,25 @@
+rac/Toggle.browser.test.tsx::Toggle keyboard activation > should activate a $name once per keyboard press	ported	tests/kit.rs::pointer_and_keyboard_activation_fire_once
+rac/ToggleButton.test.js::ToggleButton > should render a toggle button with default class	n/a	class names, DOM props, render functions and slots
+rac/ToggleButton.test.js::ToggleButton > should render a toggle button with custom class	n/a	class names, DOM props, render functions and slots
+rac/ToggleButton.test.js::ToggleButton > should support DOM props	n/a	class names, DOM props, render functions and slots
+rac/ToggleButton.test.js::ToggleButton > should support render props	n/a	render props
+rac/ToggleButton.test.js::ToggleButton > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ToggleButton.test.js::ToggleButton > should support slot	n/a	class names, DOM props, render functions and slots
+rac/ToggleButton.test.js::ToggleButton > should support hover	n/a	hover render-state data attribute
+rac/ToggleButton.test.js::ToggleButton > should support focus ring	ported	gallery/tests/cases/actions.rs::a_ring_for_the_keyboard
+rac/ToggleButton.test.js::ToggleButton > should support press state	n/a	press render-state data attributes
+rac/ToggleButton.test.js::ToggleButton > should support disabled state	ported	gallery/tests/cases/actions.rs::a_disabled_toggle
+rac/ToggleButton.test.js::ToggleButton > should support selected state	ported	gallery/tests/cases/actions.rs::pressed_or_not
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should render a toggle button group with default class	n/a	class names, DOM props, render functions and slots
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should render a toggle button group with a custom class	n/a	class names, DOM props, render functions and slots
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support render props	n/a	render props
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support custom render function	n/a	class names, DOM props, render functions and slots
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support disabled state	ported	gallery/tests/cases/actions.rs::disabled_with_all_its_buttons
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should not show hover state when disabled	n/a	hover render-state data attribute
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support uncontrolled single selection	ported	gallery/tests/cases/actions.rs::one_at_a_time_is_a_radio_group
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support controlled single selection	ported	gallery/tests/cases/actions.rs::one_at_a_time_is_a_radio_group
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support uncontrolled multiple selection	ported	gallery/tests/cases/actions.rs::any_number_is_a_toolbar_of_toggles
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support controlled multiple selection	ported	gallery/tests/cases/actions.rs::any_number_is_a_toolbar_of_toggles
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support horizontal keyboard navigation	ported	gallery/tests/cases/actions.rs::arrows_move_between_them
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > should support vertical keyboard navigation	ported	gallery/tests/cases/actions.rs::arrows_move_between_them
+rac/ToggleButtonGroup.test.js::ToggleButtonGroup > supports aria labeling	ported	gallery/tests/cases/actions.rs::any_number_is_a_toolbar_of_toggles

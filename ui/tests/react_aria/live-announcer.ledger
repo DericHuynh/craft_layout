@@ -1,0 +1,2 @@
+live-announcer/LiveAnnouncer.test.ts::LiveAnnouncer > clears %s announcements	ported	gallery/tests/cases/display.rs::clearing_one_live_log_keeps_the_other_priority
+live-announcer/LiveAnnouncer.test.ts::LiveAnnouncer > clears announcements without assigning innerHTML	n/a	DOM innerHTML assignment

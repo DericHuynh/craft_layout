@@ -1,0 +1,40 @@
+[package]
+name = "craft_syntax"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "An incremental, parallel parsing engine on craft_planes: grammars in Rust, LALR(1) tables with GLR forks, error recovery, subtree reuse, queries and highlighting"
+publish = false
+
+# Its own workspace, beside craft_planes' and craft_ui's.
+[workspace]
+
+[dependencies]
+# Families, members and the thread pool (`std`).
+craft_planes = { path = "../reactive/planes", default-features = false }
+# The comparison benchmark only (`ts-compare`): needs a C compiler.
+tree-sitter = { version = "0.25", optional = true }
+tree-sitter-rust = { version = "0.24", optional = true }
+
+[features]
+default = ["std"]
+# Parallel lexing, parsing and query execution on craft_planes' pool.
+std = ["craft_planes/std"]
+# `examples/bench.rs` also times the tree-sitter crates (C code, built by `cc`).
+ts-compare = ["std", "dep:tree-sitter", "dep:tree-sitter-rust"]
+
+[dev-dependencies]
+# The JSON oracle: what serde_json accepts, the JSON grammar accepts.
+serde_json = "1"
+
+# Tests run optimized: the random-edit oracles are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 2
+
+[profile.release]
+debug = 0
+
+[[example]]
+name = "bench"
+required-features = ["std"]

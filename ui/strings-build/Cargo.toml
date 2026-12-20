@@ -1,0 +1,7 @@
+[package]
+name = "craft_ui_strings"
+version = "0.1.0"
+edition = "2024"
+description = "Compiles translators' resource files into craft_ui `Strings` implementations, from a build script"
+
+[workspace]
