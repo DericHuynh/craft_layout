@@ -1,4 +1,5 @@
 //! cargo run --release --example fanout > fanout.csv
+//! Add -- --observers to measure effect delivery against direct writes.
 //! Time parsing and maintenance only. Inputs and edit streams are prepared
 //! before timing. Each batch alternates two valid versions of the same rows.
 use craft_planes::{
@@ -221,6 +222,9 @@ fn graph(
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--observers") {
+        return observers();
+    }
     println!("plan,rows,edits,round,steps,ns_per_batch,sum,count");
     for n in [4096, 100_000] {
         let rows = dataset(n);
@@ -291,6 +295,109 @@ fn main() {
                     }
                 }
             }
+        }
+    }
+}
+
+// Force a different pair even for the one-row batch. Each observer
+// writes to its own cell, and must receive exactly one update per step.
+fn observers() {
+    use std::{cell::Cell, rc::Rc};
+
+    println!("plan,rows,edits,round,steps,ns_per_batch,sum,count");
+    let n = 100_000;
+    let rows = dataset(n);
+    let initial = dashboard_hand(&rows);
+    for k in [1, 32, 1024] {
+        let mut changed = rows.clone();
+        for r in &mut changed[..k] {
+            r.adjustment = -25_000_000;
+        }
+        let expected = [dashboard_hand(&changed), initial];
+        assert_ne!(expected[0], expected[1]);
+        let versions = [&changed[..k], &rows[..k]];
+        let keys: Vec<u32> = (0..k as u32).collect();
+        let steps = 2 * (16384 / k).min(2000);
+        for watchers in [0, 1, 8, 64] {
+            let mut cx = Cx::new();
+            let table = cx.keyed_dense::<u32, Row>(|&k| k);
+            for (i, &row) in rows.iter().enumerate() {
+                cx.insert(table, i as u32, row);
+            }
+            let stats = table
+                .incremental()
+                .map(|_: &Cx, _: &u32, r: &Row| parse(r))
+                .filter(|_, _, x| *x > 0)
+                .fold_with(&mut cx, sum().fanout(count()));
+            let watch = || {
+                (0..watchers)
+                    .map(|_| Rc::new(Cell::new((initial, 0usize))))
+                    .collect::<Vec<_>>()
+            };
+            let reactive = watch();
+            for c in &reactive {
+                let c = Rc::clone(c);
+                cx.effect(
+                    move |cx| cx[stats],
+                    move |_, value| {
+                        c.set((value, c.get().1 + 1));
+                    },
+                );
+            }
+            cx.flush();
+            assert_eq!(cx[stats], initial);
+            let callbacks = watch();
+            let mut table_hand = rows.clone();
+            let mut state = initial;
+            for round in 0..9 {
+                for j in 0..2 {
+                    if (round + j) % 2 == 0 {
+                        time(
+                            &format!("graph_{watchers}"),
+                            n,
+                            k,
+                            round,
+                            steps,
+                            expected,
+                            |d| {
+                                cx.transaction(|cx| {
+                                    cx.update_keys(table, &keys, |&key, r| {
+                                        *r = versions[d][key as usize]
+                                    })
+                                });
+                                cx[stats]
+                            },
+                        );
+                        for c in &reactive {
+                            assert_eq!(c.get(), (initial, 1 + (round + 1) * (4 + steps)));
+                        }
+                    } else {
+                        time(
+                            &format!("hand_{watchers}"),
+                            n,
+                            k,
+                            round,
+                            steps,
+                            expected,
+                            |d| {
+                                let old = state;
+                                let value =
+                                    hand_table(&mut table_hand, &mut state, &keys, versions[d]);
+                                if old != value {
+                                    for c in &callbacks {
+                                        c.set((value, c.get().1 + 1));
+                                    }
+                                }
+                                value
+                            },
+                        );
+                        for c in &callbacks {
+                            assert_eq!(c.get(), (initial, (round + 1) * (4 + steps)));
+                        }
+                    }
+                }
+            }
+            black_box(&table_hand);
         }
     }
 }

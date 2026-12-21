@@ -223,3 +223,77 @@ fn an_untracked_read_is_no_dependency() {
         assert_eq!(runs.get(), 2);
     });
 }
+
+#[test]
+fn promoting_scheduled_effects_does_not_consume_another_round() {
+    for n in [1, 2, 8, 31, 32, 64, 129, 1100] {
+        craft_planes::root(|cx| {
+            let input = cx.input(0);
+            let parity = cx.derive(move |cx| cx[input] % 2);
+            let log = Rc::new(RefCell::new(Vec::new()));
+            for i in 0..n {
+                let log = log.clone();
+                cx.effect(move |cx| cx[parity], move |_, value| log.borrow_mut().push((i, value)));
+            }
+            cx.flush();
+            log.borrow_mut().clear();
+            // One delivery round and the final check for more work.
+            cx.set_round_limit(2);
+            cx.transaction(|cx| cx[input] = 1);
+            assert!(log.borrow().iter().copied().eq((0..n).map(|i| (i, 1))));
+            log.borrow_mut().clear();
+            cx.transaction(|cx| cx[input] = 3);
+            assert!(log.borrow().is_empty());
+            cx.transaction(|cx| cx[input] = 4);
+            assert!(log.borrow().iter().copied().eq((0..n).map(|i| (i, 0))));
+        });
+    }
+}
+
+#[test]
+fn already_delivered_effects_requeue_when_an_apply_changes_the_source() {
+    craft_planes::root(|cx| {
+        let input = cx.input(0);
+        let value = cx.derive(move |cx| cx[input]);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        for i in 0..130 {
+            let log = log.clone();
+            cx.effect(move |cx| cx[value], move |cx, v| {
+                log.borrow_mut().push((i, v));
+                if i == 64 && v == 1 { cx[input] = 2; }
+            });
+        }
+        cx.flush();
+        log.borrow_mut().clear();
+        cx.transaction(|cx| cx[input] = 1);
+        let expected = (0..65).map(|i| (i, 1))
+            .chain((65..130).map(|i| (i, 2)))
+            .chain((0..65).map(|i| (i, 2)));
+        assert!(log.borrow().iter().copied().eq(expected));
+    });
+}
+
+#[test]
+fn panicking_apply_retries_the_remaining_effects_except_disposed_slots() {
+    craft_planes::root(|cx| {
+        let input = cx.input(0);
+        let value = cx.derive(move |cx| cx[input]);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut handles = Vec::new();
+        for i in 0..130 {
+            let log = log.clone();
+            handles.push(cx.effect(move |cx| cx[value], move |_, v| {
+                log.borrow_mut().push(i);
+                if i == 62 && v == 1 { panic!("interrupted delivery"); }
+            }));
+        }
+        cx.flush();
+        log.borrow_mut().clear();
+        cx[input] = 1;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.flush()));
+        assert!(result.is_err());
+        cx.dispose(handles[65]);
+        cx.flush();
+        assert!(log.borrow().iter().copied().eq((0..130).filter(|&i| i != 65)));
+    });
+}

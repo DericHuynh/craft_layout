@@ -162,9 +162,13 @@ impl<K: Ord + Clone> Sorted<K> {
     }
 
     /// `key`'s slot.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn get(&self, key: &K) -> Option<u32> {
         if let Some(number) = self.direct { return self.table.get(number(key) as usize).and_then(|&s| s.checked_sub(1)); }
+        self.get_ordered(key)
+    }
+
+    fn get_ordered(&self, key: &K) -> Option<u32> {
         if let Some((b, i)) = self.guess(key) {
             self.hint.store(hint(b, i), core::sync::atomic::Ordering::Relaxed);
             return Some(self.blocks[b].slots[i]);

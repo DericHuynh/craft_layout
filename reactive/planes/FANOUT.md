@@ -212,7 +212,7 @@ fell from 16.02 to 8.13 ns per edit, and the pull from 7.97 to 7.38 ns.
 Separate timing and code generation mean these probes do not sum to the
 end-to-end benchmark.
 
-### What remains
+### Effect costs before optimizing delivery
 
 The first row in the original stream stays below the filter threshold
 in both versions. A second probe used an adjustment of −25,000,000 for
@@ -232,6 +232,88 @@ The direct loop always writes the same list of cells. Craft schedules
 each effect, refreshes its dependencies and checks its output before
 applying it.
 For a single edit, 64 effects added about 2 µs, essentially unchanged
-from the baseline. The next measurement should isolate scheduling,
-dependency refresh and delivery for this case. These figures cover warm
-in-memory updates to a dense prefix and exclude construction and rendering.
+from the baseline. These figures cover warm in-memory updates to a dense
+prefix and exclude construction and rendering.
+
+## Effect delivery and scheduling
+
+A subscription can learn that its source might change before the source
+has recomputed. Craft schedules the effect at that point. If pulling the
+source then confirms a change, the existing turn runs the effect. An
+earlier version scheduled another turn at confirmation. That could exhaust
+the round limit even when no effect wrote a value. See the
+[round-limit, writeback and recovery tests](tests/effects.rs).
+
+Invalidation now marks groups of readers in 64-bit words for both possible
+and confirmed changes. Effects have no downstream readers. Their pending
+bits can be queued directly. A single family with no reused slots keeps
+its pending bits packed during delivery, with one 16-byte entry per
+occupied word. Other rounds still sort by creation order. The snapshot
+leaves the pending queue available for writes made by callbacks. On panic,
+the guard restores the round so remaining effects can run on the next
+flush.
+
+A synchronous effect with a single unchanged, already refreshed source
+can clear its check flag directly. Computations that need to run share
+the normal dependency tracking and cleanup logic. Async contexts retain
+the existing suspension and wake handling.
+
+### Reproduction
+
+From this directory run the following in release mode.
+
+```sh
+cargo run --release --example fanout -- --observers
+cargo run --release --example notifications
+cargo run --release --example fanout
+```
+
+The first command compares end-to-end dashboard edits with direct writes
+to the same number of destinations. The second measures invalidation and
+flush separately. It includes clock overhead, most visible for one
+subscriber. The third is the original collection and reduction benchmark.
+
+### Results against `aaa10ad`
+
+The following medians use identical copies of the updated examples on both
+revisions. Each benchmark ran in five alternating processes per version,
+nine measured rounds per process, pinned to CPU 2 on an AMD EPYC 9V74
+Linux guest. Rust 1.100.1 compiled both versions with default features,
+release optimization and one codegen unit. Each dashboard sample checks
+the result and delivery counts. Handwritten Rust iterates directly over
+the destinations. Craft supports dynamic subscriptions, including
+effects that write to the graph while other effects are waiting.
+
+| Dashboard edits | Effects | Baseline | Optimized | Handwritten |
+|---:|---:|---:|---:|---:|
+| 1 | 0 | 45.5 ns | 43.6 ns | 12.9 ns |
+| 1 | 1 | 119 ns | 106 ns | 12.8 ns |
+| 1 | 8 | 411 ns | 254 ns | 15.9 ns |
+| 1 | 64 | 2.05 µs | 1.30 µs | 44.8 ns |
+| 32 | 64 | 2.57 µs | 1.92 µs | 387 ns |
+| 1,024 | 64 | 20.26 µs | 18.22 µs | 11.27 µs |
+
+The original standalone observer harness gave a similar result for one
+edit and 64 effects, from 2.03 µs to 1.34 µs. With 1,024 replacements
+and 64 effects the optimized graph took 1.62× the time of the direct
+loop in the integrated example. At one edit it took 29× as long.
+
+| Cost per subscriber at 64 subscribers | Baseline | Optimized |
+|---|---:|---:|
+| Direct input effect | 21.74 ns | 16.85 ns |
+| Derived value changed | 30.71 ns | 20.13 ns |
+| Derived value unchanged | 16.55 ns | 6.54 ns |
+| `on_change` on a derived value | 29.98 ns | 19.01 ns |
+
+For the changed derived value, marking fell from 4.80 to 0.74 ns per
+subscriber and flushing fell from 25.56 to 19.38 ns. Flushing still
+includes tracking reads, comparing values, and calling the user code.
+The measurements do not isolate those three costs.
+
+The general rule runner stays out of the synchronous effect loop, and
+dense-key lookup can inline without copying the ordered search into
+every caller. At 1,024 edits without observers the original harness
+measured 1.4% less time for `update_keys`, 1.0% more for the `get_mut`
+loop and 2.4% less for separate folds. The integrated example measured
+8.3%, 3.5% and 9.3% less respectively. The variation across binaries
+makes small differences inconclusive.

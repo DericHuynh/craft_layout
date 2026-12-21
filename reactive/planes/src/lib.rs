@@ -290,14 +290,15 @@ impl Marks {
     }
 
     fn drain_pending(&mut self, mut visit: impl FnMut(u32)) {
+        self.drain_words(|word, bits| visit_bits(word, bits, &mut visit));
+    }
+
+    fn drain_words(&mut self, mut visit: impl FnMut(u32, u64)) {
         self.pending_blocks.sort_unstable();
         for word in self.pending_blocks.drain(..) {
             let block = &mut self.blocks[word as usize];
-            let mut bits = core::mem::take(&mut block[PENDING]) & !block[DEAD];
-            while bits != 0 {
-                visit(word << 6 | bits.trailing_zeros());
-                bits &= bits - 1;
-            }
+            let bits = core::mem::take(&mut block[PENDING]) & !block[DEAD];
+            if bits != 0 { visit(word, bits); }
         }
     }
 
@@ -850,7 +851,7 @@ struct Graph<M: Mode, B: Brand> {
     root: u64,
     /// The next effect's creation number.
     made: u64,
-    /// A flush round's pending effects, by creation number.
+    /// Scratch for a delivery round (see Delivery).
     round: Vec<(u64, Id)>,
     /// Edits sent from other threads (`Cx::writer`), applied at the next
     /// flush.
@@ -1755,7 +1756,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let was_check = b[CHECK] & bit != 0;
         if dirty { b[DIRTY] |= bit; b[CHECK] &= !bit; }
         else if was_check { return false; } else { b[CHECK] |= bit; }
-        if kind == Kind::Effect {
+        // CHECK effects already have a turn (or await an async wake).
+        // Promoting one while pulling its source must not queue it twice.
+        if kind == Kind::Effect && !was_check {
             fam.marks.pend(s);
             if !fam.queued { fam.queued = true; g.pending.push(f); }
         }
@@ -1797,7 +1800,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let was_check = b[CHECK] & bit != 0;
                 b[DIRTY] |= bit;
                 b[CHECK] &= !bit;
-                if kind == Kind::Effect {
+                if kind == Kind::Effect && !was_check {
                     fam.marks.pend(rs);
                     if !fam.queued { fam.queued = true; g.pending.push(rf); }
                 }
@@ -1836,6 +1839,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     let (n, slots) = (*n, *slots);
                     for &reader in &slots[..n as usize] { slot(g, reader); }
                 }
+                // A sorted list of nearby readers fits in one batch even
+                // before it grows into a persistent word index.
+                Set::List(slots) if !slots.is_empty() && slots[0] >> 6 == slots[slots.len() - 1] >> 6 => {
+                    let word = slots[0] >> 6;
+                    let bits = slots.iter().fold(0, |bits, s| bits | (1u64 << (s & 63)));
+                    Self::raise_word::<DIRTY>(g, source, family, word, bits);
+                }
                 Set::List(_) => {
                     let mut at = 0;
                     while let Some(reader) = g.fams[source_family].readers_over[index].get(cursor, family).list_at(at) {
@@ -1849,15 +1859,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     loop {
                         let capacity = buffer.len();
                         let batch = g.fams[source_family].readers_over[index].get(cursor, family).word_batch(next_word, &mut buffer);
-                        for &(word, mut bits) in batch {
-                            if DIRTY {
-                                Self::raise_word(g, source, family, word, bits);
-                            } else {
-                                while bits != 0 {
-                                    slot(g, word << 6 | bits.trailing_zeros());
-                                    bits &= bits - 1;
-                                }
-                            }
+                        for &(word, bits) in batch {
+                            Self::raise_word::<DIRTY>(g, source, family, word, bits);
                         }
                         if batch.len() < capacity { break; }
                         next_word = batch[capacity - 1].0 + 1;
@@ -1868,44 +1871,44 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
-    /// Marks one occupied reader word dirty as a batch.
-    fn raise_word(g: &mut Graph<M, B>, source: Id, family: u32, word: u32, bits: u64) {
+    /// Mark an occupied word in one pass, either for a possible change
+    /// or a confirmed change. Only clean readers need to propagate.
+    fn raise_word<const CHANGED: bool>(g: &mut Graph<M, B>, source: Id, family: u32, word: u32, bits: u64) {
         let at = word as usize;
         let fam = &mut g.fams[family as usize];
         let kind = fam.kind;
         // Map folds have one reader slot per family, always a small set.
         debug_assert!(kind != Kind::MapFold);
-        if kind == Kind::Sum {
-            let mut computing = bits & fam.marks.blocks[at][COMPUTING];
-            while computing != 0 {
-                g.missed.push((id(family, word << 6 | computing.trailing_zeros()), source));
-                computing &= computing - 1;
-            }
+        if CHANGED && kind == Kind::Sum {
+            visit_bits(word, bits & fam.marks.blocks[at][COMPUTING], |slot| {
+                g.missed.push((id(family, slot), source));
+            });
         }
         if kind == Kind::Fan {
-            let mut bits = bits;
-            while bits != 0 {
-                Self::fan_out(g, family, word << 6 | bits.trailing_zeros());
-                bits &= bits - 1;
-            }
+            visit_bits(word, bits, |slot| Self::fan_out(g, family, slot));
             return;
         }
         let block = &mut fam.marks.blocks[at];
         let new = bits & !block[DIRTY];
+        let was_clean = new & !block[CHECK];
         if new == 0 { return; }
-        block[DIRTY] |= new;
-        let mut was_clean = new & !block[CHECK];
-        block[CHECK] &= !new;
-        if kind == Kind::Sum { block[GENERAL] |= new; }
+        if CHANGED {
+            block[DIRTY] |= new;
+            block[CHECK] &= !new;
+            if kind == Kind::Sum { block[GENERAL] |= new; }
+        } else {
+            block[CHECK] |= was_clean;
+        }
+        if was_clean == 0 { return; }
         if kind == Kind::Effect {
-            fam.marks.pend_word(word, new);
+            fam.marks.pend_word(word, was_clean);
             if !fam.queued { fam.queued = true; g.pending.push(family); }
+            // Effects are terminal. Their outputs only go to apply.
+            return;
         }
-        while was_clean != 0 {
-            let slot = word << 6 | was_clean.trailing_zeros();
-            was_clean &= was_clean - 1;
+        visit_bits(word, was_clean, |slot| {
             if fam.readers[slot as usize] != NONE { g.work.push(id(family, slot)); }
-        }
+        });
     }
 
     /// Row `s` of row table `f` read what changed (or may have): slot `s`
@@ -2132,7 +2135,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Runs derived (or effect) slot `x`'s rule.
-    fn run(&self, x: Id) {
+    #[inline(never)]
+    fn run(&self, x: Id) { self.run_rule::<false>(x) }
+
+    // The synchronous delivery loop knows the family kind. Share the
+    // tracking and cleanup code while compiling out the fold machinery.
+    #[inline(always)]
+    fn run_rule<const EFFECT: bool>(&self, x: Id) {
         let (f, s) = (fam_of(x), slot_of(x));
         let g = self.g();
         #[cfg(feature = "std")]
@@ -2149,7 +2158,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // reads its own slot stops on `COMPUTING` first; an async cell left
         // with no answer clears it, a stop puts it back.
         b[PRESENT] |= bit;
-        let kind = fam.kind;
+        debug_assert!(!EFFECT || fam.kind == Kind::Effect);
+        let kind = if EFFECT { Kind::Effect } else { fam.kind };
         let ops: *const dyn Ops<M, B> = fam.ops;
         let start = g.reads.len();
         let full = if kind == Kind::MapFold {
@@ -2169,7 +2179,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: a family's column lives as long as the graph.
         let through = trace::Through::new(unsafe { &*ops }, if kind == Kind::Effect { "effect" } else { "rule" });
         #[cfg(feature = "std")]
-        let changed = if g.has_async {
+        let changed = if !EFFECT && g.has_async {
             // A first run while a hold is open: it reads committed answers
             // (no last value of its own to show while held).
             let first = !had && matches!(kind, Kind::Derived | Kind::Member) && self.holds_open();
@@ -2277,6 +2287,28 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.flushed();
     }
 
+    /// Refresh an effect on the synchronous delivery path. Disposed
+    /// effects are clean and have nothing left to deliver.
+    #[inline(always)]
+    fn refresh_effect(&self, x: Id) {
+        let (f, s) = (fam_of(x), slot_of(x));
+        let fam = &self.gr().fams[f as usize];
+        if fam.marks.get(DIRTY, s) {
+            self.run_rule::<true>(x);
+        } else if fam.marks.get(CHECK, s) {
+            // A sibling may already have pulled this effect's only source.
+            // A changed source would have promoted us to DIRTY.
+            if let &[source] = Self::sources_of(self.gr(), x) {
+                let m = &self.gr().fams[fam_of(source) as usize].marks;
+                if !m.get(DIRTY, slot_of(source)) && !m.get(CHECK, slot_of(source)) {
+                    self.g().fams[f as usize].marks.clear(CHECK, s);
+                    return;
+                }
+            }
+            self.check(x);
+        }
+    }
+
     /// Delivers the effects pending now, in creation order; whether there
     /// were any.
     fn deliver_round(&mut self) -> bool {
@@ -2289,52 +2321,52 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if g.pending.is_empty() { return false; }
             let mut round = core::mem::take(&mut g.round);
             round.clear();
-            // Bindings wait while effects are pending (delivered once the
-            // effects have settled): their families stay queued.
-            let mut families = g.pending.len();
+            // One family without reused slots is already in creation
+            // order. Keep its sparse pending words packed until delivery.
+            let packed = g.pending.len() == 1 && !g.fams[g.pending[0] as usize].reused;
             while let Some(f) = g.pending.pop() {
                 let fam = &mut g.fams[f as usize];
                 fam.queued = false;
-                // Its members made meanwhile deliver now.
                 fam.fresh = false;
-                // Reused slots break a family's creation order.
-                if fam.reused { families += 1; }
-                fam.marks.drain_pending(|s| round.push((fam.made[s as usize], id(f, s))));
-            }
-            // Each family's slots come in creation order already: one family
-            // needs nothing, several a stable sort that merges the runs.
-            if families > 1 { round.sort_by_key(|e| e.0); }
-            // A panic in an effect: the round is pending again (those
-            // delivered are fresh: nothing to deliver).
-            let guard = Repend(self as *const Self, &round as *const Vec<(u64, Id)>);
-            for &(_, x) in &round {
-                let (f, s) = (fam_of(x), slot_of(x));
-                // One disposed by an apply before it, this round, looks fresh
-                // and has nothing to deliver.
-                if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) {
-                    self.effect_waits(x);
-                    continue;
-                }
-                #[cfg(feature = "std")]
-                if self.g.get_mut().has_async {
-                    // Its compute may stop (an async cell with no answer): it
-                    // waits, looked at again when an answer lands.
-                    if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); continue; }
-                } else { self.refresh(x); }
-                #[cfg(not(feature = "std"))]
-                self.refresh(x);
-                if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
-                    let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[f as usize].ops;
-                    let _through = trace::Through::new(unsafe { &*ops }, "effect");
-                    unsafe { (*ops).apply(self, s) };
+                if packed {
+                    fam.marks.drain_words(|word, bits| round.push((bits, id(f, word))));
+                } else {
+                    fam.marks.drain_pending(|s| round.push((fam.made[s as usize], id(f, s))));
                 }
             }
+            if !packed { round.sort_by_key(|e| e.0); }
+            let delivery = if packed { Delivery::Words(&round) } else { Delivery::Ordered(&round) };
+            let guard = Repend(self, delivery);
+            delivery.visit(|x| guard.0.deliver_one(x));
             core::mem::forget(guard);
-            // Kept for the next round while small; a large one's memory goes
-            // (kept, it costs 16 to 32 bytes an effect).
+            // Reuse small snapshots without retaining a large peak.
             if round.capacity() <= 1024 { self.g.get_mut().round = round; }
         }
         true
+    }
+
+    #[inline]
+    fn deliver_one(&mut self, x: Id) {
+        let (f, s) = (fam_of(x), slot_of(x));
+        // One disposed by an apply before it, this round, looks fresh
+        // and has nothing to deliver.
+        if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) {
+            self.effect_waits(x);
+            return;
+        }
+        #[cfg(feature = "std")]
+        if self.g.get_mut().has_async {
+            // Its compute may stop (an async cell with no answer): it
+            // waits, looked at again when an answer lands.
+            if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); return; }
+        } else { self.refresh_effect(x); }
+        #[cfg(not(feature = "std"))]
+        self.refresh_effect(x);
+        if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
+            let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[f as usize].ops;
+            let _through = trace::Through::new(unsafe { &*ops }, "effect");
+            unsafe { (*ops).apply(self, s) };
+        }
     }
 
     /// Whether effects (not bindings) are pending: a binding about to
@@ -2415,20 +2447,45 @@ impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
     }
 }
 
-/// A round of effects: on a panic, pending again (their families queued).
-struct Repend<M: Mode, B: Brand>(*const Cx<M, B>, *const Vec<(u64, Id)>);
+#[inline]
+fn visit_bits(word: u32, mut bits: u64, mut visit: impl FnMut(u32)) {
+    while bits != 0 {
+        visit(word << 6 | bits.trailing_zeros());
+        bits &= bits - 1;
+    }
+}
 
-impl<M: Mode, B: Brand> Drop for Repend<M, B> {
+/// A snapshot of this round. Callbacks can enqueue work for the next one.
+#[derive(Clone, Copy)]
+enum Delivery<'a> {
+    /// (mask, family and word index)
+    Words(&'a [(u64, Id)]),
+    /// (creation number, effect id)
+    Ordered(&'a [(u64, Id)]),
+}
+
+impl Delivery<'_> {
+    fn visit(self, mut visit: impl FnMut(Id)) {
+        match self {
+            Self::Words(words) => for &(bits, x) in words {
+                visit_bits(slot_of(x), bits, |s| visit(id(fam_of(x), s)));
+            },
+            Self::Ordered(slots) => for &(_, x) in slots { visit(x); },
+        }
+    }
+}
+
+/// On a panic, queue the snapshot again. Already delivered slots are fresh.
+struct Repend<'a, M: Mode, B: Brand>(&'a mut Cx<M, B>, Delivery<'a>);
+
+impl<M: Mode, B: Brand> Drop for Repend<'_, M, B> {
     fn drop(&mut self) {
-        // SAFETY: the context and the round outlive the guard (made before
-        // it in `deliver_round`).
-        let (cx, round) = unsafe { (&*self.0, &*self.1) };
-        let g = cx.g();
-        for &(_, x) in round {
+        let g = self.0.g.get_mut();
+        self.1.visit(|x| {
             let fam = &mut g.fams[fam_of(x) as usize];
             fam.marks.pend(slot_of(x));
             if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
-        }
+        });
     }
 }
 
