@@ -2162,7 +2162,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             b[GENERAL] &= !bit;
             // A sink applying differences reads only the changed entries'
             // cells: what it read before stays read.
-            if had && !full { let old = Self::sources_of(g, x).to_vec(); g.reads.extend_from_slice(&old); }
+            if had && !full { g.reads.extend_from_slice(Self::sources_in(&g.fams, x)); }
             full
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
@@ -3762,42 +3762,48 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The sinks folding family `f`: entry `s` is about to change from `old`.
+    #[inline(always)]
     fn note_whole(&self, f: u32, s: u32, old: Option<*const ()>) {
         let g = self.g();
-        let n = g.fams[f as usize].notify.len();
-        for k in 0..n {
+        for k in 0..g.fams[f as usize].notify.len() {
             let mut x = g.fams[f as usize].notify[k];
-            // A map: its member of entry `s`, if made.
+            let target = &g.fams[fam_of(x) as usize];
             if slot_of(x) == WHOLE {
-                if s as usize >= g.fams[fam_of(x) as usize].readers.len() { continue; }
+                if s as usize >= target.readers.len() { continue; }
                 x = id(fam_of(x), s);
+            } else {
+                // A dirty fold still needs every entry's first old value.
+                // SAFETY: the registered sink knows this column's value type.
+                if target.kind == Kind::Sum { unsafe { (*target.ops).note(s, old); } }
+                // Fan nodes forward every change, even while dirty.
+                if target.kind != Kind::Fan && target.marks.get(DIRTY, slot_of(x)) { continue; }
             }
-            // A sum notes the entry's value before; the proxy is raised.
-            else if g.fams[fam_of(x) as usize].kind == Kind::Sum {
-                let ops: *const dyn Ops<M, B> = g.fams[fam_of(x) as usize].ops;
-                unsafe { (*ops).note(s, old) };
-            }
-            if Self::raise(g, fam_of(x), slot_of(x), true) {
-                let reader = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
-                if reader == NONE { continue; }
-                // Forward the common member -> single fold edge directly.
-                // Still enqueue each member when the fold is already dirty.
-                if reader & OVER == 0 {
-                    let target = fam_of(reader);
-                    let fold = &g.fams[target as usize];
-                    if fold.kind == Kind::MapFold {
-                        debug_assert_eq!(slot_of(reader), 0);
-                        Self::mark_map_fold(fold, x);
-                        if Self::raise(g, target, 0, true) && g.fams[target as usize].readers[0] != NONE {
-                            g.work.push(reader);
-                        }
-                        continue;
-                    }
-                }
-                g.work.push(x);
-            }
+            Self::wake_entry(g, x);
         }
         if !g.work.is_empty() { self.propagate(); }
+    }
+
+    #[inline(never)]
+    fn wake_entry(g: &mut Graph<M, B>, x: Id) {
+        if Self::raise(g, fam_of(x), slot_of(x), true) {
+            let reader = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
+            if reader == NONE { return; }
+            // Forward the common member -> single fold edge directly.
+            // Still enqueue each member when the fold is already dirty.
+            if reader & OVER == 0 {
+                let target = fam_of(reader);
+                let fold = &g.fams[target as usize];
+                if fold.kind == Kind::MapFold {
+                    debug_assert_eq!(slot_of(reader), 0);
+                    Self::mark_map_fold(fold, x);
+                    if Self::raise(g, target, 0, true) && g.fams[target as usize].readers[0] != NONE {
+                        g.work.push(reader);
+                    }
+                    return;
+                }
+            }
+            g.work.push(x);
+        }
     }
 
     /// Inserts or replaces `key`'s value.
@@ -3918,8 +3924,43 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// `key`'s value to change in place.
+    #[inline(always)]
     pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a mut self, c: Keyed<K, V, H>, key: &K) -> Option<&'a mut V> {
-        self.get_mut_by(c, |idx| idx.get(key))
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_col::<K, V>(f);
+        let s = col.index.get(key)?;
+        let value = self.edit_slot(f, s, &mut col.vals[s as usize], None)?;
+        self.after_write();
+        Some(value)
+    }
+
+    #[inline(always)]
+    fn edit_slot<'a, V>(
+        &self, f: u32, s: u32, value: &'a mut MaybeUninit<V>,
+        dirty_sink: Option<&dyn Ops<M, B>>,
+    ) -> Option<&'a mut V> {
+        if !self.gr().fams[f as usize].marks.get(PRESENT, s) { return None; }
+        let old = Some(value.as_ptr() as *const ());
+        if let Some(sink) = dirty_sink {
+            sink.note(s, old);
+        } else {
+            self.note_whole(f, s, old);
+        }
+        self.changed(id(f, s));
+        // SAFETY: PRESENT slots in this keyed column contain a live V.
+        Some(unsafe { value.assume_init_mut() })
+    }
+
+    /// Only a single direct fold can receive the rest of a batch through
+    /// one fixed column. Maps must wake a different member for each slot.
+    fn sole_sink(&self, f: u32) -> Option<&dyn Ops<M, B>> {
+        let fams = &self.gr().fams;
+        let &[x] = fams[f as usize].notify.as_slice() else { return None; };
+        let target = &fams[fam_of(x) as usize];
+        if slot_of(x) == WHOLE || target.kind != Kind::Sum { return None; }
+        // SAFETY: the graph owns this boxed column for the entire edit.
+        Some(unsafe { &*target.ops })
     }
 
     /// Edit existing entries in caller order, skipping absent keys and
@@ -3941,28 +3982,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if let Some(value) = self.get_mut(c, key) { update(key, value); }
             return;
         }
-        let mut cursor = sorted::Cursor::default();
-        for key in keys {
-            if let Some(value) = self.get_mut_by(c, |idx| idx.seek(&mut cursor, key)) {
-                update(key, value);
-            }
-        }
-    }
-
-    #[inline]
-    fn get_mut_by<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(
-        &'a mut self, c: Keyed<K, V, H>, find: impl FnOnce(&Sorted<K>) -> Option<u32>
-    ) -> Option<&'a mut V> {
+        if keys.is_empty() { return; }
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
-        let s = find(&col.index)?;
-        if !self.g.get_mut().fams[f as usize].marks.get(PRESENT, s) { return None; }
-        let old = col.vals[s as usize].as_ptr() as *const ();
-        self.note_whole(f, s, Some(old));
-        self.changed(id(f, s));
+        let mut cursor = sorted::Cursor::default();
+        // The callback cannot pull a result or change subscriptions while
+        // we hold the context. After the first present key wakes readers,
+        // a sole fold stays dirty until at least the end of this call.
+        let sole = self.sole_sink(f);
+        let mut sink = None;
+        for key in keys {
+            let Some(s) = col.index.seek(&mut cursor, key) else { continue; };
+            let Some(value) = self.edit_slot(f, s, &mut col.vals[s as usize], sink) else { continue; };
+            sink = sole;
+            update(key, value);
+        }
         self.after_write();
-        Some(unsafe { col.vals[s as usize].assume_init_mut() })
     }
 
     /// Removes every entry `keep` refuses; how many went. Each goes as

@@ -222,3 +222,74 @@ fn incremental_chains_and_snapshot_iterators_have_distinct_roles() {
         assert_eq!(snapshot.iter().copied().sum::<i64>(), 3);
     });
 }
+
+#[test]
+fn bulk_edits_wake_once_per_pull_and_keep_per_key_readers_live() {
+    root(|cx| {
+        let rows = cx.keyed_dense::<u32, i64>(|&k| k);
+        for k in 0..256 {
+            cx.insert(rows, k, 1);
+        }
+        let visits = Rc::new(Cell::new(0));
+        let calls = visits.clone();
+        let stats = rows
+            .incremental()
+            .inspect(move |_, _, _| calls.set(calls.get() + 1))
+            .fold_with(cx, sum().fanout(count()));
+        let key = cx.derive(move |cx| cx.get(rows, &255).copied());
+        let missing = cx.derive(move |cx| cx.get(rows, &256).copied());
+        let published = Rc::new(RefCell::new(Vec::new()));
+        let log = published.clone();
+        cx.effect(
+            move |cx| cx[stats],
+            move |_, pair| log.borrow_mut().push(pair),
+        );
+        cx.flush();
+        assert_eq!((cx[key], cx[missing]), (Some(1), None));
+        visits.set(0);
+        cx.transaction(|cx| {
+            cx.update_keys(rows, &[256, 512, 0, 255, 255], |_, v| *v += 1);
+            assert_eq!(cx[key], Some(3));
+            assert_eq!(cx[stats], (259, 256));
+            assert_eq!(visits.get(), 4);
+            let all: Vec<_> = (0..256).collect();
+            cx.update_keys(rows, &all, |_, v| *v += 1);
+            assert_eq!(cx[stats], (515, 256));
+            assert_eq!(visits.get(), 516);
+            cx.update_keys(rows, &[255, 0], |_, v| *v -= 1);
+            assert_eq!(published.borrow().len(), 1);
+        });
+        assert_eq!(visits.get(), 520);
+        assert_eq!(&*published.borrow(), &[(256, 256), (513, 256)]);
+        assert_eq!((cx[key], cx[missing]), (Some(3), None));
+        #[cfg(feature = "oracle")]
+        assert!(cx.__oracle().is_empty());
+    });
+}
+
+#[test]
+fn bulk_edits_reach_independently_pulled_folds_maps_and_snapshots() {
+    root(|cx| {
+        let rows = cx.keyed::<u32, i64>();
+        for k in 1..=3 {
+            cx.insert(rows, k, i64::from(k));
+        }
+        let total = rows.incremental().sum(cx);
+        let positives = rows.incremental().filter(|_, _, v| *v > 0).count(cx);
+        let doubled = cx.map(rows, |_, _, v| 2 * v).incremental().sum(cx);
+        let snapshot = cx.derive(move |cx| cx.iter(rows).map(|(_, v)| v * v).sum::<i64>());
+        assert_eq!(
+            (cx[total], cx[positives], cx[doubled], cx[snapshot]),
+            (6, 3, 12, 14)
+        );
+        cx.update_keys(rows, &[1, 2, 2], |_, v| *v -= 2);
+        assert_eq!(cx[total], 0);
+        cx.update_keys(rows, &[2, 3, 4], |_, v| *v += 1);
+        assert_eq!(
+            (cx[total], cx[positives], cx[doubled], cx[snapshot]),
+            (2, 1, 4, 18)
+        );
+        #[cfg(feature = "oracle")]
+        assert!(cx.__oracle().is_empty());
+    });
+}

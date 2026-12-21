@@ -135,13 +135,43 @@ fn time(
     );
 }
 
+// Unlike batch_hand, own the live rows and pay for reading and replacing
+// them. Like the graph, accept dense keys and publish once per batch.
+#[inline(never)]
+fn hand_table(table: &mut [Row], state: &mut Stats, keys: &[u32], updates: &[Row]) -> Stats {
+    let mut s = *state;
+    for &key in keys {
+        let i = key as usize;
+        let new = updates[i];
+        let old = std::mem::replace(&mut table[i], new);
+        if let Some(v) = accepted(&old) {
+            s.0 -= v;
+            s.1 -= 1;
+        }
+        if let Some(v) = accepted(&new) {
+            s.0 += v;
+            s.1 += 1;
+        }
+    }
+    *state = s;
+    s
+}
+
+#[derive(Clone, Copy)]
+enum GraphPlan {
+    Pair,
+    Separate,
+    Keys,
+}
+
 fn graph(
     rows: &[Row],
     changed: &[Row],
     round: usize,
     steps: usize,
     expected: [Stats; 2],
-    pair: bool,
+    plan: GraphPlan,
+    keys: &[u32],
 ) {
     let mut cx = Cx::new();
     let table = cx.keyed_dense::<u32, Row>(|&k| k);
@@ -154,7 +184,7 @@ fn graph(
             .map(|_: &Cx, _: &u32, r: &Row| parse(r))
             .filter(|_, _, x| *x > 0)
     };
-    let stats = if pair {
+    let stats = if !matches!(plan, GraphPlan::Separate) {
         chain().fold_with(&mut cx, sum().fanout(count()))
     } else {
         let total = chain().sum(&mut cx);
@@ -164,7 +194,11 @@ fn graph(
     assert_eq!(cx[stats], expected[1]);
     let k = changed.len();
     time(
-        if pair { "craft_pair" } else { "craft_separate" },
+        match plan {
+            GraphPlan::Pair => "craft_pair",
+            GraphPlan::Separate => "craft_separate",
+            GraphPlan::Keys => "craft_keys",
+        },
         rows.len(),
         k,
         round,
@@ -173,8 +207,12 @@ fn graph(
         |dir| {
             let updates = if dir == 0 { changed } else { &rows[..k] };
             cx.transaction(|cx| {
-                for (i, row) in updates.iter().enumerate() {
-                    *cx.get_mut(table, &(i as u32)).unwrap() = *row;
+                if matches!(plan, GraphPlan::Keys) {
+                    cx.update_keys(table, keys, |&key, row| *row = updates[key as usize]);
+                } else {
+                    for (i, row) in updates.iter().enumerate() {
+                        *cx.get_mut(table, &(i as u32)).unwrap() = *row;
+                    }
                 }
             });
             cx[stats]
@@ -218,10 +256,11 @@ fn main() {
                 .collect::<Vec<_>>();
             let reverse = forward.iter().map(|(a, b)| (*b, *a)).collect::<Vec<_>>();
             let edits = [forward.as_slice(), reverse.as_slice()];
+            let keys: Vec<u32> = (0..k as u32).collect();
             let steps = 2 * (32768 / k).clamp(4, 10000);
             for round in 0..9 {
-                for j in 0..4 {
-                    match (j + round) % 4 {
+                for j in 0..6 {
+                    match (j + round) % 6 {
                         0 => {
                             let mut live = sum().fanout(count()).maintain(accepted);
                             assert_eq!(live.apply(rows.iter().map(|r| (None, Some(r)))), initial);
@@ -235,7 +274,20 @@ fn main() {
                                 hand_batch(&mut state, black_box(edits[d]))
                             });
                         }
-                        v => graph(&rows, &changed, round, steps, expected, v == 2),
+                        2 => {
+                            let mut live = rows.clone();
+                            let mut state = initial;
+                            time("hand_table", n, k, round, steps, expected, |d| {
+                                let updates = if d == 0 { &changed[..] } else { &rows[..k] };
+                                hand_table(&mut live, &mut state, &keys, updates)
+                            });
+                            black_box(&live);
+                        }
+                        v => {
+                            let plan =
+                                [GraphPlan::Pair, GraphPlan::Separate, GraphPlan::Keys][v - 3];
+                            graph(&rows, &changed, round, steps, expected, plan, &keys);
+                        }
                     }
                 }
             }

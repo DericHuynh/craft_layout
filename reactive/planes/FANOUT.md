@@ -161,3 +161,77 @@ is specific to the standalone kernels. The benchmark alternates two
 versions of a fixed prefix, checks both against a fresh loop and excludes
 setup. The 1,024-edit paired batch took 6.52 µs at 4,096 rows and 6.62 µs
 at 100,000. The matching Craft times were 25.77 and 26.14 µs.
+
+## Notification costs after batching
+
+The standalone comparison above supplies the old and new rows
+directly. The new `hand_table` control looks up the same dense keys as
+`craft_keys`, replaces the stored rows, parses both versions and updates
+the pair. Both plans publish once per batch. Craft also supports missing
+keys, duplicate writes, subscriptions and a pull of the current result.
+Use the following when the keys are already available.
+
+```rust
+cx.transaction(|cx| {
+    cx.update_keys(table, &keys, |&key, row| *row = updates[key as usize]);
+});
+let dashboard = cx[stats];
+```
+
+A cursor and a validated column last for one call to `update_keys`. The
+first present key wakes the fold. With a single direct fold, later keys
+record old values directly until the call returns. Every key still
+notifies its own readers. A read between calls can clean the fold even
+inside a transaction, so the next call starts over. Maps and multiple
+sinks take the general path. Pulling a fold clears individual dirty bits
+for sparse edits and uses a contiguous clear only when the number of words
+is bounded by the number of edits. Dependencies go straight onto the read
+stack without a temporary vector.
+
+### Indexed replacements on 100,000 rows
+
+Both revisions used the updated [harness](examples/fanout.rs), Rust
+1.100.1, release builds with default features and one codegen unit on an
+AMD EPYC 9V74 Linux guest pinned to CPU 2. Medians cover five processes
+per revision in alternating order, nine rotating rounds per process.
+Each plan checks both versions against a full scan before timing and
+checks the final result afterward. The baseline is `cdbbde5`.
+
+| Edits | Handwritten table | Baseline `update_keys` | New `update_keys` | New `get_mut` loop | New separate sinks |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 12.45 ns | 52.19 ns | 47.84 ns | 48.79 ns | 107.69 ns |
+| 32 | 356 ns | 845 ns | 589 ns | 675 ns | 1,205 ns |
+| 1,024 | 11.20 µs | 27.62 µs | 18.07 µs | 21.12 µs | 35.17 µs |
+| 8,192 | 89.44 µs | 239.71 µs | 156.02 µs | 184.22 µs | 365.65 µs |
+
+For 1,024 edits, the indexed batch takes 1.61× the handwritten time,
+down 34.6% from the previous graph. The standalone paired reduction on
+prebuilt edits takes 6.48 µs against 6.47 µs by hand. A separate probe
+timed the write phase and the result pull independently. The write phase
+fell from 16.02 to 8.13 ns per edit, and the pull from 7.97 to 7.38 ns.
+Separate timing and code generation mean these probes do not sum to the
+end-to-end benchmark.
+
+### What remains
+
+The first row in the original stream stays below the filter threshold
+in both versions. A second probe used an adjustment of −25,000,000 for
+the replacement rows, forcing the pair to change every batch. It checked
+one delivery per effect per transaction. Each observer wrote the pair
+and a delivery count to its own cell. The handwritten control directly
+updated those cells when the pair changed.
+
+| Observers | Craft, one edit | Direct loop, one edit | Craft, 1,024 edits | Direct loop, 1,024 edits |
+|---:|---:|---:|---:|---:|
+| 0 | 47 ns | 13 ns | 17.18 µs | 11.03 µs |
+| 1 | 120 ns | 13 ns | 17.86 µs | 10.83 µs |
+| 8 | 404 ns | 16 ns | 18.39 µs | 11.12 µs |
+| 64 | 2,047 ns | 46 ns | 19.46 µs | 10.85 µs |
+
+The direct loop always writes the same list of cells. Craft schedules
+each effect, refreshes its dependencies and checks its output before
+applying it.
+For a single edit, 64 effects added about 2 µs, essentially unchanged
+from the baseline. The next measurement should isolate scheduling,
+dependency refresh and delivery for this case. These figures cover warm
+in-memory updates to a dense prefix and exclude construction and rendering.

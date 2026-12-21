@@ -349,7 +349,13 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
         let acc = unsafe { &mut *self.acc.get() };
-        for &(s, _) in deltas.iter() { noted.remove(s); }
+        // Clear a single bit directly. For larger batches, clear whole
+        // words only if that takes at most one store per changed slot.
+        if deltas.len() > 1 && deltas.len() >= noted.words.len() {
+            noted.words.fill(0);
+        } else {
+            for &(s, _) in deltas.iter() { noted.remove(s); }
+        }
         if had && !full {
             // Each changed entry's difference: what the stages gave before
             // (the cells they read unchanged), and now.
