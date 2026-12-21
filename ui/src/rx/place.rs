@@ -4,7 +4,7 @@
 //! or at the window's center. What draws above and what traps focus are
 //! separate (`.focus_scope()`, `.modal()`, a `portal`).
 
-use super::{Ctx, Element, Input};
+use super::{Ctx, Element, Input, components::{Binding, IntoBinding}};
 use crate::view::arrange::{ItemBuilder, OverlayItem};
 use alloc::boxed::Box;
 
@@ -15,7 +15,7 @@ enum Place<'b> {
     Overlay(crate::style::StyleRefinement),
     OverlayWith(Box<dyn Fn(&Ctx<'b>, OverlayItem<'static>) -> OverlayItem<'static> + 'b>),
     Anchored(Input<'b, Option<crate::view::ElementRef>>, crate::graph::Placement, f32),
-    Point(Input<'b, (f32, f32)>, crate::graph::Placement),
+    Point(Binding<'b, (f32, f32)>, crate::graph::Placement),
     WindowCenter,
 }
 
@@ -39,8 +39,8 @@ impl<'b> At<'b> {
     }
     /// In the overlay layer at a point that follows the cell (a context
     /// menu's), on `placement`'s side of it.
-    pub fn at_point<'a: 'b>(point: Input<'a, (f32, f32)>, placement: crate::graph::Placement) -> At<'b> {
-        At(Place::Point(point.within(), placement))
+    pub fn at_point(point: impl IntoBinding<'b, (f32, f32)>, placement: crate::graph::Placement) -> At<'b> {
+        At(Place::Point(point.into_binding(), placement))
     }
     /// In the overlay layer at the window's center (a dialog).
     pub fn window_center() -> At<'b> { At(Place::WindowCenter) }

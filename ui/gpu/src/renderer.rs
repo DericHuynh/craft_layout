@@ -15,6 +15,7 @@
 //! and stops at their own offsets, bound with dynamic offsets), recorded
 //! into one command encoder and submitted once.
 
+use crate::atlas;
 use crate::encode::{self, Frame, STRIDE};
 use crate::outlines::Outlines;
 use craft_ui::render::damage::IRect;
@@ -152,9 +153,12 @@ struct LayerTexture {
 
 /// Draws craft_ui frames on a wgpu device.
 pub struct Renderer {
-    /// Boxes blended, glyphs and paths blended, and clears.
+    /// Boxes, direct paths, coverage rasterization, cached glyphs and clears.
     blend: wgpu::RenderPipeline,
     blend_path: wgpu::RenderPipeline,
+    mask: wgpu::RenderPipeline,
+    glyph: wgpu::RenderPipeline,
+    glyph_cache: Option<atlas::Atlas>,
     replace: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     layer_layout: wgpu::BindGroupLayout,
@@ -234,16 +238,16 @@ impl Renderer {
             }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("craft_ui"), bind_group_layouts: &[Some(&layout), Some(&layer_layout)], immediate_size: 0 });
-        let pipeline = |blend: Option<wgpu::BlendState>, entry: &str, label: &str| {
+        let pipeline = |blend: Option<wgpu::BlendState>, entry: &str, label: &str, format| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some(if entry == "fs_solid" { "vs_solid" } else { "vs" }), compilation_options: Default::default(), buffers: &[] },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend, write_mask: wgpu::ColorWrites::ALL })],
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
                 }),
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: None,
@@ -252,15 +256,18 @@ impl Renderer {
                 cache: None,
             })
         };
-        let blend = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), "fs_box", "craft_ui boxes");
-        let blend_path = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), "fs_path", "craft_ui paths");
-        let replace = pipeline(None, "fs_box", "craft_ui replace");
+        let blend = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), "fs_box", "craft_ui boxes", FORMAT);
+        let blend_path = pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), "fs_path", "craft_ui paths", FORMAT);
+        let replace = pipeline(None, "fs_solid", "craft_ui replace", FORMAT);
         let storage_usage = wgpu::BufferUsages::STORAGE;
         let empty_texture = frame_texture(device, 1, 1, "craft_ui empty layer");
         let empty_bind = layer_bind(device, &layer_layout, &empty_texture.create_view(&Default::default()));
         Self {
             blend,
             blend_path,
+            mask: pipeline(None, "fs_glyph_mask", "craft_ui glyph raster", wgpu::TextureFormat::R32Float),
+            glyph: pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), "fs_glyph", "craft_ui cached glyphs", FORMAT),
+            glyph_cache: Some(atlas::Atlas::default()),
             replace,
             layout,
             layer_layout,
@@ -283,6 +290,21 @@ impl Renderer {
             job_stats: Vec::new(),
             scratch: None,
         }
+    }
+
+    /// Disable the coverage cache to release its texture and rasterize
+    /// directly. The append-only outline records remain valid in either mode.
+    pub fn set_glyph_cache(&mut self, enabled: bool) {
+        if enabled {
+            self.glyph_cache.get_or_insert_default();
+        } else {
+            self.glyph_cache = None;
+        }
+    }
+
+    /// Reuse and capacity counters for the most recent submission.
+    pub fn glyph_cache_stats(&self) -> crate::GlyphCacheStats {
+        self.glyph_cache.as_ref().map_or(Default::default(), |cache| cache.stats)
     }
 
     /// Draw `passes` (device rectangles and the operations meeting each)
@@ -412,6 +434,9 @@ impl Renderer {
         self.belt.finish();
         queue.submit([encoder.finish()]);
         self.belt.recall();
+        if let Some(cache) = &mut self.glyph_cache {
+            cache.submitted();
+        }
     }
 
     /// Encode `jobs`, upload them, and record their passes into `encoder`,
@@ -422,10 +447,15 @@ impl Renderer {
         glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
     ) {
         let before = self.uploaded;
-        let frames: Vec<Frame> = jobs.iter().map(|job| encode::encode_at(&job.passes, job.background, (job.target.width(), job.target.height()), job.origin, dpr, job.clear, &mut self.outlines, glyph)).collect();
+        let mut frames: Vec<Frame> = jobs.iter().map(|job| encode::encode_at(&job.passes, job.background, (job.target.width(), job.target.height()), job.origin, dpr, job.clear, &mut self.outlines, glyph)).collect();
+        let masks = self.glyph_cache.as_mut().map(|c| c.prepare(&mut frames)).unwrap_or_default();
         self.job_stats = frames.iter().zip(jobs).map(|(frame, job)| stats_of(frame, &job.passes)).collect();
         self.stats = self.job_stats.iter().fold(Stats::default(), |a, b| a.plus(b));
         self.stats.upload_bytes += 4 * self.outlines.words.len().saturating_sub(before) as u64;
+        // Misses share a single extra view of the instance buffer. They
+        // are all rasterized before the first job samples a cached glyph.
+        let mask_bytes = std::mem::size_of_val(masks.as_slice()) as u64;
+        self.stats.upload_bytes += mask_bytes;
         // Each job's views (its target, then its layers' textures) and
         // where its data goes in the shared buffers.
         let align = self.align;
@@ -469,6 +499,11 @@ impl Renderer {
             at_clip += bc.next_multiple_of(align);
             at_stop += bs.next_multiple_of(align);
         }
+        let mask_view = views.len();
+        if !masks.is_empty() {
+            views.push([atlas::SIDE as f32, atlas::SIDE as f32, 0.0, 0.0]);
+            max_inst = max_inst.max(mask_bytes);
+        }
         // Binding sizes grow in powers of two, so a batch rarely makes a
         // new bind group; each buffer holds the last job's offset plus its
         // binding size.
@@ -476,7 +511,7 @@ impl Renderer {
         let lasts = plans.last().map_or((0, 0, 0), |p| (p.2, p.3, p.4));
         let mut rebind = self.bind.is_none() || sizes != self.bound;
         rebind |= self.uniforms.reserve(device, views.len() as u64 * VIEW_STRIDE);
-        rebind |= self.instances.reserve(device, lasts.0 + sizes.0);
+        rebind |= self.instances.reserve(device, (if masks.is_empty() { lasts.0 } else { at_inst }) + sizes.0);
         rebind |= self.clips.reserve(device, lasts.1 + sizes.1);
         rebind |= self.stops.reserve(device, lasts.2 + sizes.2);
         let outline_words = self.outlines.words.len();
@@ -522,6 +557,46 @@ impl Renderer {
             self.uploaded = outline_words;
         }
         let Some(bind) = self.bind.clone() else { return };
+        if !masks.is_empty() {
+            self.upload(encoder, &instances, at_inst, bytemuck::cast_slice(&masks));
+            let cache = self.glyph_cache.as_mut().expect("glyph masks need an atlas");
+            let (view, _) = cache.coverage.get_or_insert_with(|| {
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("craft_ui glyph coverage"),
+                    size: wgpu::Extent3d { width: atlas::SIDE, height: atlas::SIDE, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R32Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let view = texture.create_view(&Default::default());
+                let bind = layer_bind(device, &self.layer_layout, &view);
+                (view, bind)
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("craft_ui glyph misses"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.mask);
+            pass.set_bind_group(0, &bind, &[(mask_view as u64 * VIEW_STRIDE) as u32, at_inst as u32, 0, 0]);
+            pass.set_bind_group(1, &self.empty.1, &[]);
+            pass.draw(0..6, 0..(masks.len() / STRIDE) as u32);
+            self.stats.render_passes += 1;
+            self.stats.draw_calls += 1;
+            self.stats.attachment_pixels += u64::from(atlas::SIDE).pow(2);
+            // Include the mask pass in GPU work totals. Destination damage
+            // and per-job counters still cover only the requested targets.
+            let pixels: u64 = masks.chunks_exact(STRIDE).map(|m| (m[18] * m[19]) as u64).sum();
+            self.stats.instances += (masks.len() / STRIDE) as u32;
+            self.stats.fragments += pixels;
+            self.stats.fragments_by_kind[encode::FILL_PATH as usize] += pixels;
+        }
         for ((frame, job), (view_base, slots, inst_at, clip_at, stop_at)) in frames.iter().zip(jobs).zip(&plans) {
             if frame.draws.is_empty() && frame.clear.is_none() {
                 continue;
@@ -570,9 +645,15 @@ impl Renderer {
                         pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
                         scissor = Some([x0, y0, x1, y1]);
                     }
-                    pass.set_pipeline(if draw.replace { &self.replace } else if draw.path { &self.blend_path } else { &self.blend });
+                    pass.set_pipeline(match draw.source {
+                        atlas::SOURCE => &self.glyph,
+                        _ if draw.replace => &self.replace,
+                        _ if draw.path => &self.blend_path,
+                        _ => &self.blend,
+                    });
                     let layer = match draw.source {
                         encode::NONE => &self.empty.1,
+                        atlas::SOURCE => &self.glyph_cache.as_ref().and_then(|c| c.coverage.as_ref()).expect("resident glyph").1,
                         source if source & encode::IMAGE_SOURCE != 0 => match self.images.get(&(source & !encode::IMAGE_SOURCE)) {
                             Some((_, _, bind)) => bind,
                             None => continue,

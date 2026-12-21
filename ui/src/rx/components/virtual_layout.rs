@@ -177,7 +177,7 @@ pub fn virtual_tiles<'b>(
     offset: impl IntoBinding<'b, (f32, f32)>,
     build: impl for<'c> Fn(&mut Sub<'c, 'b>, usize) -> View<'c> + 'b,
 ) -> Element<'b> {
-    let offset = cx.bound_input(offset.into_binding());
+    let offset = cx.place(offset.into_binding());
     let size = cx.bounds_cell();
     let count = layout.count();
     let (width, height) = layout.extent();

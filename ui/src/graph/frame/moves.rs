@@ -457,10 +457,13 @@ impl Graph<'_> {
     /// into view is damaged (`move_pixels`). False, having noted nothing,
     /// where that does not apply.
     pub(crate) fn move_scrolled(&mut self, el: El, by: (i32, i32)) -> bool {
-        if !self.pixel_moves || self.compositing || self.full_repaint || !framed() || by == (0, 0) {
+        if !self.pixel_moves || self.compositing || self.full_repaint || by == (0, 0) {
             return false;
         }
-        if self.sticky.iter().any(|&s| self.is_below(s, el)) {
+        // Unlike moving layout rows, a scroll changes only a whole-pixel
+        // shift, even when segments have window-relative coordinates. A
+        // sticky descendant stays put and a rotation changes its matrix.
+        if self.sticky.iter().chain(&self.rotations).any(|&s| self.is_below(s, el)) {
             return false;
         }
         let (_, place, layer) = self.context_at(el);

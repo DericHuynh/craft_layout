@@ -10,7 +10,7 @@
 //! | [`Cx::derive`] | a cell computed from others, lazily, with equality cutoff |
 //! | [`Cx::effect`] | `compute` reads like a derive; `apply` gets the result with `&mut Cx` |
 //! | [`Cx::keyed`] | a collection you write, a cell per key |
-//! | [`Keyed::iter`], [`Chain`] | a chain over a collection, as `Iterator`: `map`, `filter`, `filter_map`, then `collect` (a collection mapped entry by entry; a change re-runs only its entry), `sum`, `count`, `max`, `min`; returnable, extendable, cloneable into several consumers |
+//! | [`Keyed::incremental`], [`Chain`] | a chain over a collection, as `Iterator`: `map`, `filter`, `filter_map`, then `collect` (a collection mapped entry by entry; a change re-runs only its entry), `sum`, `count`, `max`, `min`; returnable, extendable, cloneable into several consumers |
 //! | [`Cx::project`] | a derived collection whose rule edits its previous output: selections, groupings |
 //! | [`Cx::family`] | a derived cell per key, made on first read, collected when unread |
 //! | [`Chain::sort_by`], [`Chain::unordered`] | the chain's order: sorted (O(log n) a change; `first`, `last`, `nth`, `position`, `take(n).collect`), or none (`collect` makes a bag) |

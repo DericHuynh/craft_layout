@@ -716,7 +716,9 @@ name = "craft_planes"
 version = "0.1.0"
 dependencies = [
  "craft_macros",
+ "futures-core",
  "rayon-core",
+ "spin 0.10.1",
 ]
 
 [[package]]

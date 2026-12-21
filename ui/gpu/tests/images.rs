@@ -81,7 +81,7 @@ fn row72_a_video_under_a_menu_updates_alone_and_stays_under_it() {
     app.frame(0.0);
     app.harness().click("Playback");
     app.frame(16.0);
-    let menu = app.harness().bounds(craft_ui::a11y::Role::Menu.labeled(""));
+    let menu = app.harness().bounds(craft_ui::a11y::Role::Menu.labeled("Playback"));
     let video_box = app.harness().bounds(Ids::Video);
     assert!(menu.y < video_box.bottom() && menu.bottom() > video_box.y, "the menu overlaps the video: {menu:?} {video_box:?}");
     let _ = app.harness().work();

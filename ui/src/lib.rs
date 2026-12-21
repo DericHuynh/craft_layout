@@ -399,6 +399,8 @@ pub mod prelude {
     pub use crate::motion::{Motion, Props};
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};
+    pub use crate::rx::{Model, ModelHandle};
+    pub use crate::rx::{ActionHandle, Cancellation, Live, Mutation, ResourcePolicy, TaskHandle, staged, try_staged};
     pub use crate::rx::{Chain, Children, Ctx, Derived, Element, EntryRow, Template, HostCell, Input, IntoView, Keyed, Row, Selection, Slice, Groups, Group, ItemText, Query, rows, Sub, SwitchItem, Ui, View, column, div, for_each, for_each_in, grid, id_scope, label, lens, portal, Presence, row, show, spacer, span, Span, switch, text, text_of, view};
     pub use crate::rx::components::{Binding, Bound, Changes, Control, Described, Disable, IntoBinding, Labeled, ReportsChanges, SelectionControl, Sizes, ValueView};
     pub use crate::rx::access::{access, permission, Decision, Decisions, Permission};

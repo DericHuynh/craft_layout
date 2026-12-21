@@ -57,9 +57,9 @@ impl<B: Brand, H: Under<B>, K, V> Depend<B> for Projection<K, V, H> {
 }
 
 impl<K, V, B: Brand> Projection<K, V, B> {
-    /// A chain over the projection's entries, in key order (its sinks
-    /// bring the producer up to date first).
-    pub fn iter<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed::at(self.id, 0).restamp(self.stamp), producer(fam_of(self.id))) }
+    /// Maintain a result over this projection, refreshing the producer
+    /// before each evaluation. Use [`Cx::iter`] to read the current entries.
+    pub fn incremental<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed::at(self.id, 0).restamp(self.stamp), producer(fam_of(self.id))) }
 }
 
 impl<K, V, B: Brand> Keyed<K, V, B> {

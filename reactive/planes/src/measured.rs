@@ -13,11 +13,11 @@
 //! measured rows alone).
 //!
 //! A row's top is the sum of the heights before it, a prefix sum: the
-//! pieces are a treap in order, each node its subtree's rows, estimated
+//! pieces form an AVL tree, each node storing its subtree's rows, estimated
 //! rows and measured height, so where a row is, which row is at a height,
 //! and putting in, taking out or measuring a row are each O(log pieces)
-//! expected. A measured row's key finds its node through a map, and the
-//! node its place by walking to the root.
+//! in the worst case for the tree walk. The key index finds a measured
+//! row's node, which finds its place by walking to the root.
 //!
 //! Heights are integers (fixed-point pixels, as `virtual_window`'s tops):
 //! sums are exact, so a top read twice is the same top. Changing the
@@ -41,7 +41,9 @@ struct Node<K> {
     e: u32,
     /// Its subtree's measured rows' height.
     sum: i64,
-    prio: u64,
+    /// AVL height in nodes. Independent of pixel height.
+    depth: u8,
+    dirty: bool,
     l: u32,
     r: u32,
     p: u32,
@@ -54,7 +56,6 @@ pub struct Measured<K> {
     free: Vec<u32>,
     root: u32,
     at: BTreeMap<K, u32>,
-    seed: u64,
     /// An estimated row's height.
     est: i64,
 }
@@ -64,7 +65,7 @@ impl<K: Ord + Clone> Default for Measured<K> {
 }
 
 impl<K: Ord + Clone> Measured<K> {
-    pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: BTreeMap::new(), seed: 0x9e37_79b9_7f4a_7c15, est: 0 } }
+    pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: BTreeMap::new(), est: 0 } }
 
     /// How many rows.
     pub fn len(&self) -> usize { self.size(self.root) as usize }
@@ -138,8 +139,7 @@ impl<K: Ord + Clone> Measured<K> {
         node.h = h;
         self.pull(m);
         self.at.insert(key, m);
-        let am = self.merge(a, m);
-        self.root = self.merge(am, c);
+        self.root = self.join(a, m, c);
         self.orphan_root();
     }
 
@@ -148,6 +148,47 @@ impl<K: Ord + Clone> Measured<K> {
         let Some(&x) = self.at.get(key) else { return false };
         self.set_height(x, h);
         true
+    }
+
+    /// Apply a layout pass in order. Return unmeasured keys with their
+    /// heights in the input buffer so the caller can locate new rows.
+    /// Already measured keys share the walk back to the root. The key
+    /// index still takes O(log measured) per lookup.
+    #[must_use]
+    pub fn set_measured_batch(&mut self, mut heights: Vec<(K, i64)>) -> Vec<(K, i64)> {
+        if let [(key, h)] = heights.as_slice() {
+            if self.set_measured(key, *h) { heights.clear(); }
+            return heights;
+        }
+        // Keep the summaries current even if key comparison panics.
+        struct Flush<'a, K: Ord + Clone>(&'a mut Measured<K>);
+        impl<K: Ord + Clone> Drop for Flush<'_, K> {
+            fn drop(&mut self) { self.0.repair(self.0.root); }
+        }
+        let batch = Flush(self);
+        heights.retain(|(key, h)| {
+            let tree = &mut *batch.0;
+            let Some(mut x) = tree.at.get(key).copied() else { return true };
+            if tree.nodes[x as usize].h == *h { return false; }
+            tree.nodes[x as usize].h = *h;
+            while x != NIL && !tree.nodes[x as usize].dirty {
+                tree.nodes[x as usize].dirty = true;
+                x = tree.nodes[x as usize].p;
+            }
+            false
+        });
+        heights
+    }
+
+    /// Changed pieces may be at different depths. Postorder over marked
+    /// paths repairs each shared ancestor once, children before parent.
+    fn repair(&mut self, x: u32) {
+        if x == NIL || !self.nodes[x as usize].dirty { return; }
+        let (l, r) = self.children(x);
+        self.repair(l);
+        self.repair(r);
+        self.nodes[x as usize].dirty = false;
+        self.refresh_sum(x);
     }
 
     /// `key`'s row estimated again (its height forgotten); its height.
@@ -169,8 +210,7 @@ impl<K: Ord + Clone> Measured<K> {
                 let x = self.alloc(Some(key.clone()), h, 1);
                 self.at.insert(key, x);
                 let (a, b) = self.split(self.root, i as u32);
-                let ax = self.merge(a, x);
-                self.root = self.merge(ax, b);
+                self.root = self.join(a, x, b);
                 self.orphan_root();
             }
         }
@@ -190,8 +230,7 @@ impl<K: Ord + Clone> Measured<K> {
         }
         let x = self.alloc(None, 0, k as u32);
         let (a, b) = self.split(self.root, i as u32);
-        let ax = self.merge(a, x);
-        self.root = self.merge(ax, b);
+        self.root = self.join(a, x, b);
         self.orphan_root();
     }
 
@@ -216,8 +255,7 @@ impl<K: Ord + Clone> Measured<K> {
         let mut gone = Vec::new();
         self.free_tree(m, &mut gone);
         let x = if est > 0 { self.alloc(None, 0, est as u32) } else { NIL };
-        let ax = self.merge(a, x);
-        self.root = self.merge(ax, c);
+        self.root = if x == NIL { self.merge(a, c) } else { self.join(a, x, c) };
         self.orphan_root();
         gone
     }
@@ -288,14 +326,8 @@ impl<K: Ord + Clone> Measured<K> {
     fn own(&self, x: u32) -> i64 { self.row_h(x) * self.nodes[x as usize].c as i64 }
 
     fn alloc(&mut self, key: Option<K>, h: i64, c: u32) -> u32 {
-        // splitmix64: priorities independent of the rows and their order.
-        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.seed;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        let prio = z ^ (z >> 31);
         let measured = key.is_some();
-        let node = Node { key, h, c, n: c, e: if measured { 0 } else { c }, sum: if measured { h } else { 0 }, prio, l: NIL, r: NIL, p: NIL };
+        let node = Node { key, h, c, n: c, e: if measured { 0 } else { c }, sum: if measured { h } else { 0 }, depth: 1, dirty: false, l: NIL, r: NIL, p: NIL };
         match self.free.pop() {
             Some(x) => { self.nodes[x as usize] = node; x }
             None => { self.nodes.push(node); (self.nodes.len() - 1) as u32 }
@@ -315,10 +347,23 @@ impl<K: Ord + Clone> Measured<K> {
         self.free_tree(r, gone);
     }
 
-    fn set_height(&mut self, x: u32, h: i64) {
-        if self.nodes[x as usize].h == h { return; }
+    fn set_height(&mut self, mut x: u32, h: i64) {
+        let old = self.nodes[x as usize].h;
+        if old == h { return; }
         self.nodes[x as usize].h = h;
-        self.pull_up(x);
+        // Structure and estimated counts are unchanged. A single path
+        // needs neither sibling reads nor pending marks.
+        while x != NIL {
+            let node = &mut self.nodes[x as usize];
+            node.sum = node.sum - old + h;
+            x = node.p;
+        }
+    }
+
+    fn refresh_sum(&mut self, x: u32) {
+        let node = &self.nodes[x as usize];
+        let own = if node.key.is_some() { node.h } else { 0 };
+        self.nodes[x as usize].sum = self.raw(node.l) + self.raw(node.r) + own;
     }
 
     /// Measured row `x` estimated again (it stays a piece of its own).
@@ -330,13 +375,14 @@ impl<K: Ord + Clone> Measured<K> {
     fn pull(&mut self, x: u32) {
         let (l, r) = (self.nodes[x as usize].l, self.nodes[x as usize].r);
         let own = &self.nodes[x as usize];
-        let (c, measured, h) = (own.c, own.key.is_some(), own.h);
+        let (c, measured) = (own.c, own.key.is_some());
         let n = self.size(l) + self.size(r) + c;
-        let s = self.raw(l) + self.raw(r) + if measured { h } else { 0 };
+        self.refresh_sum(x);
         let e = self.estimated(l) + self.estimated(r) + if measured { 0 } else { c };
+        let depth = 1 + self.depth(l).max(self.depth(r));
         let node = &mut self.nodes[x as usize];
+        node.depth = depth;
         node.n = n;
-        node.sum = s;
         node.e = e;
         if l != NIL { self.nodes[l as usize].p = x; }
         if r != NIL { self.nodes[r as usize].p = x; }
@@ -351,89 +397,110 @@ impl<K: Ord + Clone> Measured<K> {
 
     fn orphan_root(&mut self) { if self.root != NIL { self.nodes[self.root as usize].p = NIL; } }
 
-    /// `x`'s first `k` rows and the rest; a run `k` falls inside is cut in
-    /// two.
+    fn depth(&self, x: u32) -> u8 { if x == NIL { 0 } else { self.nodes[x as usize].depth } }
+
+    fn children(&self, x: u32) -> (u32, u32) {
+        let node = &self.nodes[x as usize];
+        (node.l, node.r)
+    }
+
+    /// Reuse an existing piece as a root. The caller attaches the result
+    /// to its parent or clears its parent link at the end of the edit.
+    fn branch(&mut self, l: u32, x: u32, r: u32) -> u32 {
+        self.nodes[x as usize].l = l;
+        self.nodes[x as usize].r = r;
+        self.pull(x);
+        x
+    }
+
+    /// One child grew or shrank by one. Rotate toward the taller side,
+    /// using a double rotation if its inner subtree is taller.
+    fn balance(&mut self, l: u32, x: u32, r: u32) -> u32 {
+        debug_assert!(self.depth(l).abs_diff(self.depth(r)) <= 2);
+        if self.depth(l) > self.depth(r) + 1 {
+            let (a, b) = self.children(l);
+            if self.depth(a) >= self.depth(b) {
+                let right = self.branch(b, x, r);
+                return self.branch(a, l, right);
+            }
+            let (bl, br) = self.children(b);
+            let left = self.branch(a, l, bl);
+            let right = self.branch(br, x, r);
+            return self.branch(left, b, right);
+        }
+        if self.depth(r) > self.depth(l) + 1 {
+            let (a, b) = self.children(r);
+            if self.depth(b) >= self.depth(a) {
+                let left = self.branch(l, x, a);
+                return self.branch(left, r, b);
+            }
+            let (al, ar) = self.children(a);
+            let left = self.branch(l, x, al);
+            let right = self.branch(ar, r, b);
+            return self.branch(left, a, right);
+        }
+        self.branch(l, x, r)
+    }
+
+    /// Concatenate l, one piece x, and r. Descend the taller spine until
+    /// x can bridge the two trees, then rebalance on the way back.
+    fn join(&mut self, l: u32, x: u32, r: u32) -> u32 {
+        if self.depth(l) > self.depth(r) + 1 {
+            let (a, b) = self.children(l);
+            let right = self.join(b, x, r);
+            self.balance(a, l, right)
+        } else if self.depth(r) > self.depth(l) + 1 {
+            let (a, b) = self.children(r);
+            let left = self.join(l, x, a);
+            self.balance(left, r, b)
+        } else {
+            self.branch(l, x, r)
+        }
+    }
+
+    /// Return the first k rows and the rest. Only a cut inside an
+    /// estimated run needs another node. Neither side needs parent links
+    /// at its root until the edit's final join.
     fn split(&mut self, x: u32, k: u32) -> (u32, u32) {
-        if x == NIL { return (NIL, NIL); }
-        let l = self.nodes[x as usize].l;
+        if k == 0 { return (NIL, x); }
+        if k >= self.size(x) { return (x, NIL); }
+        let (l, r) = self.children(x);
         let ls = self.size(l);
         let c = self.nodes[x as usize].c;
         if k <= ls {
             let (a, b) = self.split(l, k);
-            self.nodes[x as usize].l = b;
-            self.pull(x);
-            if a != NIL { self.nodes[a as usize].p = NIL; }
-            self.nodes[x as usize].p = NIL;
-            (a, x)
+            (a, self.join(b, x, r))
         } else if k >= ls + c {
-            let r = self.nodes[x as usize].r;
             let (a, b) = self.split(r, k - ls - c);
-            self.nodes[x as usize].r = a;
-            self.pull(x);
-            if b != NIL { self.nodes[b as usize].p = NIL; }
-            self.nodes[x as usize].p = NIL;
-            (x, b)
+            (self.join(l, x, a), b)
         } else {
-            // Inside a run (a measured row is one row): its first rows
-            // stay with `x`, the rest are a run of their own, first of the
-            // right side.
-            let r = self.nodes[x as usize].r;
             let keep = k - ls;
             self.nodes[x as usize].c = keep;
-            self.nodes[x as usize].r = NIL;
-            self.pull(x);
-            self.nodes[x as usize].p = NIL;
-            if r != NIL { self.nodes[r as usize].p = NIL; }
             let y = self.alloc(None, 0, c - keep);
-            let right = self.merge(y, r);
-            self.nodes[right as usize].p = NIL;
-            (x, right)
+            (self.join(l, x, NIL), self.join(NIL, y, r))
         }
     }
 
-    /// `a`'s rows, then `b`'s.
+    fn take_first(&mut self, x: u32) -> (u32, u32) {
+        let (l, r) = self.children(x);
+        if l == NIL { return (x, r); }
+        let (first, rest) = self.take_first(l);
+        (first, self.balance(rest, x, r))
+    }
+
     fn merge(&mut self, a: u32, b: u32) -> u32 {
         if a == NIL { return b; }
         if b == NIL { return a; }
-        if self.nodes[a as usize].prio > self.nodes[b as usize].prio {
-            let r = self.nodes[a as usize].r;
-            let m = self.merge(r, b);
-            self.nodes[a as usize].r = m;
-            self.pull(a);
-            a
-        } else {
-            let l = self.nodes[b as usize].l;
-            let m = self.merge(a, l);
-            self.nodes[b as usize].l = m;
-            self.pull(b);
-            b
-        }
+        let (x, rest) = self.take_first(b);
+        self.join(a, x, rest)
     }
 
-    /// The treap of pieces `xs`, in that order, by their priorities: the
-    /// Cartesian tree, built with a stack (each node pushed and popped
-    /// once). A node leaves the stack with its subtree whole, and is
-    /// counted and summed then.
     fn build(&mut self, xs: &[u32]) -> u32 {
-        let mut spine: Vec<u32> = Vec::new();
-        for &x in xs {
-            let mut last = NIL;
-            while let Some(&top) = spine.last() {
-                if self.nodes[top as usize].prio >= self.nodes[x as usize].prio { break; }
-                spine.pop();
-                self.pull(top);
-                last = top;
-            }
-            let node = &mut self.nodes[x as usize];
-            node.l = last;
-            node.r = NIL;
-            if let Some(&top) = spine.last() { self.nodes[top as usize].r = x; }
-            spine.push(x);
-        }
-        let root = spine.first().copied().unwrap_or(NIL);
-        while let Some(top) = spine.pop() { self.pull(top); }
-        if root != NIL { self.nodes[root as usize].p = NIL; }
-        root
+        if xs.is_empty() { return NIL; }
+        let mid = xs.len() / 2;
+        let left = self.build(&xs[..mid]);
+        let right = self.build(&xs[mid + 1..]);
+        self.branch(left, xs[mid], right)
     }
 
     /// Where piece `x`'s first row is, from 0.
@@ -512,7 +579,20 @@ mod tests {
         (first, end)
     }
 
+    fn check_tree(m: &Measured<u32>, x: u32, parent: u32) -> (u8, usize) {
+        if x == NIL { return (0, 0); }
+        let node = &m.nodes[x as usize];
+        assert_eq!(node.p, parent);
+        assert!(!node.dirty);
+        let (l, nl) = check_tree(m, node.l, x);
+        let (r, nr) = check_tree(m, node.r, x);
+        assert!(l.abs_diff(r) <= 1);
+        assert_eq!(node.depth, 1 + l.max(r));
+        (node.depth, 1 + nl + nr)
+    }
+
     fn check(m: &Measured<u32>, model: &[Row], next: &mut impl FnMut() -> u64) {
+        assert_eq!(check_tree(m, m.root, NIL).1, m.pieces());
         let est = m.estimate();
         assert_eq!(m.len(), model.len());
         let t = tops(model, est);
@@ -586,6 +666,31 @@ mod tests {
             }
             if step % 5 == 0 { check(&m, &model, &mut next); }
         }
+    }
+
+    #[test]
+    fn height_batches_and_ordered_splices_keep_the_tree_balanced() {
+        let mut m = Measured::new();
+        m.set_estimate(3);
+        for i in 0..4096 {
+            m.insert(i, Some((i as u32, 1)));
+        }
+        check_tree(&m, m.root, NIL);
+        let mut heights: Vec<_> = (0..4096).rev().map(|i| (i, i as i64)).collect();
+        heights.extend([(4096, 12), (18, 42), (4097, 13), (18, 24)]);
+        assert_eq!(m.set_measured_batch(heights), [(4096, 12), (4097, 13)]);
+        assert_eq!(m.total(), 4095 * 4096 / 2 + 6);
+        assert_eq!(m.top_of(&19), Some(18 * 19 / 2 + 6));
+        for _ in 0..120 {
+            assert_eq!(m.splice(6, 15, 0).len(), 15);
+            check_tree(&m, m.root, NIL);
+        }
+        m.insert_estimated(100, 1_000_000);
+        m.set(500_000, 5000, 10);
+        assert!(m.set_measured_batch(alloc::vec![(5000, 20), (0, 1)]).is_empty());
+        assert_eq!(m.index_of(&5000), Some(500_000));
+        assert_eq!(m.height_at(500_000), Some(20));
+        assert_eq!(check_tree(&m, m.root, NIL).1, m.pieces());
     }
 
     #[test]

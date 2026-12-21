@@ -513,6 +513,72 @@ and `hit_same`), `engine_steps`, and `engine_frames` (`frame_shows`:
 `incremental_composite`, chaining the canvas and the screen from the last
 frame).
 
+## 14. Glyph coverage on wgpu
+
+The native and WebGPU renderers keep a disposable coverage atlas per
+renderer. Scenes keep font and glyph IDs. The outline store owns the
+geometry, so eviction, a device rebuild or disabling the atlas never
+invalidates a scene. The Canvas 2D backend is unchanged.
+
+After culling, the renderer looks up each visible glyph by outline address,
+full device size and the inverse transform relative to its whole-pixel
+origin. Integer translation reuses a mask. A fractional move, a different
+scale or a rotation can require a new mask. Clip, opacity and color apply
+at the destination. Even one damaged pixel can populate a complete mask
+for a later unclipped draw.
+
+The first miss allocates a 1024 × 1024 R32Float texture (4 MiB). The
+Scanline Sweeper rasterizes misses together in one pass per batch. The
+destination shader reads individual texels without filtering. The 1,024
+cells each hold a glyph up to 32 × 32 device pixels including its fringe.
+A second-chance clock can only evict cells unused by the current batch,
+including all its tiles. Oversized glyphs and overflow draw directly.
+After two submissions that populated cells without a hit, a new key needs
+a second observation for admission. The set of candidates is bounded by
+the same cell count. This protects existing masks during continuous zoom.
+
+Use `Renderer::glyph_cache_stats()` or the equivalent on native `Gpu`
+after submission to inspect hits, misses, evictions, bypasses and resident
+cells. `set_glyph_cache(false)` releases the atlas and its lookup tables.
+Re-enable it with `set_glyph_cache(true)` to start empty.
+
+Run the direct versus cached pixel checks and timing probe from `ui/gpu`.
+
+```sh
+cargo test --release --locked --test glyph_cache -- --include-ignored --nocapture --test-threads=1
+```
+
+## 15. Native presentation and diagnostics
+
+The desktop host drains the event batch before committing pending damage.
+An expose can present the retained target without rebuilding the scene.
+The desktop and WebGPU hosts record painting and the final copy in the
+same command encoder. A missed surface acquisition still submits the
+retained frame, so the next incremental frame has a valid starting point.
+
+A clear or a region that culling has proved to be a fully covered, solid
+color uses a constant-color shader. Border pixels, gradients and partially
+clipped pixels continue through the coverage shader. Scrolling a plain
+subtree can copy whole pixels even when an unrelated element has a
+transform. Sticky descendants and rotations in the subtree still prevent
+a copy, as do rotated ancestors and nonuniform backdrops.
+
+Set `CRAFT_TRACE_FRAMES=1` on a native launch to write diagnostic records
+to stderr. All times are in milliseconds. This mode waits for GPU
+completion on each drawn frame and changes scheduling. Leave it unset
+for end-to-end timing.
+
+| Record | Fields after the record name |
+|---|---|
+| `input` | Start, event category, handler duration |
+| `frame` | Start, frame preparation, acquisition, recording and submission, remaining GPU wait, damaged pixels, fragments, draw calls, glyph hits, misses, bypasses |
+| `present` | Start, time in queue presentation |
+
+The event categories omit key values and typed text. Submission may
+block on the driver, so add its time to the remaining GPU wait when
+comparing rendering costs. Queue presentation time excludes the wait
+until a monitor displays a frame.
+
 ## F. Phone measurement (2026-12-01)
 
 The phone bench (the craft_ui Phone Bench artifact: the gallery with a

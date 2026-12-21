@@ -264,7 +264,7 @@ fn a_theme_switch_recolors_scroll_layers_at_once() {
         gpu.draw_frame(&mut app, now, &frames, scale);
     }
     for flip in 0..2 {
-        app.harness().click("#Ids::Theme");
+        app.harness().click("#Ids::BarTheme");
         now += 16.0;
         gpu.draw_frame(&mut app, now, &frames, scale);
         gpu.draw(&mut app, &reference, scale);

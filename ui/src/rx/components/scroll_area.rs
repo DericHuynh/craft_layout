@@ -100,7 +100,7 @@ impl<'b> crate::rx::Component<'b> for ScrollArea<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
         let ScrollArea { caps, content, axes, show, offset, id, style } = self;
         let root = {
-            let offset = cx.bound_input(offset);
+            let offset = cx.place(offset);
             let range = cx.scroll_range_cell();
             let bounds = cx.bounds_cell();
             let hovered = cx.input(false);
@@ -133,7 +133,7 @@ impl<'b> crate::rx::Component<'b> for ScrollArea<'b> {
 
 /// One scrollbar: its track along the area's end edge, and its thumb.
 #[crate::view]
-fn bar<'b>(vertical: bool, offset: crate::rx::Input<'b, (f32, f32)>, range: crate::rx::Derived<'b, (f32, f32)>, bounds: crate::rx::Derived<'b, crate::paint::Bounds>, visible: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) {
+fn bar<'b>(vertical: bool, offset: super::Bound<'b, (f32, f32)>, range: crate::rx::Derived<'b, (f32, f32)>, bounds: crate::rx::Derived<'b, crate::paint::Bounds>, visible: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) {
     crate::rx::view(move |cx| {
         let colors = crate::theme::colors();
         let pick = move |pair: (f32, f32)| if vertical { pair.1 } else { pair.0 };

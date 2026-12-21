@@ -31,14 +31,15 @@ const MAX_PASSES: usize = 64;
 pub fn settle() {
     // A new frame: each layout output may be written once again.
     crate::rx::new_frame();
+    let mut polls_left = 64;
     for _ in 0..MAX_PASSES {
         focus();
-        let ran = { let _s = crate::stages::span("reactive"); reactive() };
+        let ran = { let _s = crate::stages::span("reactive"); reactive(&mut polls_left) };
         { let _s = crate::stages::span("layout"); layout(); }
         let ran = ran | { let _s = crate::stages::span("outputs"); outputs() };
         // Effects that keep writing what they read: the rest waits for the
         // next frame (each frame runs them a bounded number of times).
-        if crate::rx::take_deferred() { return; }
+        if crate::rx::take_deferred() || polls_left == 0 { return; }
         if !ran && !crate::rx::due() && graph::installed() && !graph::with(|graph| graph.needs_layout()).unwrap_or(false) {
             // Settled: components that asked are told once (`Ui::on_settled`),
             // and what they do is settled in turn.
@@ -81,13 +82,13 @@ fn focus() {
 }
 
 /// Phase 2. Whether tasks delivered.
-fn reactive() -> bool {
+fn reactive(polls_left: &mut usize) -> bool {
     // Shared data changed by another window (or from outside) lands first.
     let pulled = crate::rx::pull_shared();
     // A new window theme: static styles that read tokens resolve again.
     crate::graph::with(|graph| graph.restyle_themed());
     crate::rx::tick();
-    let delivered = crate::rx::poll() | pulled;
+    let delivered = crate::rx::poll(polls_left) | pulled;
     // And a subtree theme a rule changed in this pass.
     crate::graph::with(|graph| graph.restyle_themed());
     delivered

@@ -298,6 +298,7 @@ struct History {
 #[derive(Clone, Copy)]
 pub struct RichEditor<'b> {
     doc: Input<'b, Rc<RichDocument>>,
+    source: Option<Bound<'b, RichDocument>>,
     text: Input<'b, String>,
     anchor: Input<'b, usize>,
     caret: Input<'b, usize>,
@@ -305,17 +306,52 @@ pub struct RichEditor<'b> {
 }
 
 impl<'b> RichEditor<'b> {
-    /// Begin an editing session with the caret at the end of the document.
-    pub fn new(cx: &mut Ui<'b>, initial: RichDocument) -> Self {
+    /// Start a local document or bind one owned by the caller. External
+    /// replacements start a fresh undo history with the caret at the end.
+    /// Pass `document.observed(handler)` to observe edits including marks.
+    pub fn new(cx: &mut Ui<'b>, value: impl IntoBinding<'b, RichDocument>) -> Self {
+        let (initial, source) = match value.into_binding() {
+            Binding::Own(initial) => (initial, None),
+            binding => {
+                let source = cx.place(binding);
+                (cx[source].clone(), Some(source))
+            }
+        };
         let end = initial.text.len();
-        Self {
+        let editor = Self {
             history: cx.alloc(RefCell::new(History::default())),
             text: cx.input(initial.text.clone()),
             doc: cx.input(Rc::new(initial)),
+            source,
             anchor: cx.input(end),
             caret: cx.input(end),
+        };
+        if let Some(source) = source {
+            // The local Rc holds a cheap snapshot for undo. Publish local
+            // edits synchronously so this rule only imports external writes.
+            cx.effect(
+                move |cx| (cx[source] != *cx[editor.doc]).then(|| cx[source].clone()),
+                move |cx, replacement| {
+                    let Some(next) = replacement else { return };
+                    let end = next.text.len();
+                    *editor.history.borrow_mut() = History::default();
+                    cx[editor.text] = next.text.clone();
+                    cx[editor.doc] = Rc::new(next);
+                    cx[editor.anchor] = end;
+                    cx[editor.caret] = end;
+                },
+            );
         }
+        editor
     }
+
+    fn publish(self, cx: &mut Ctx<'b>, doc: Rc<RichDocument>) {
+        if let Some(source) = self.source {
+            cx[source] = (*doc).clone();
+        }
+        cx[self.doc] = doc;
+    }
+
     /// Read the current document reactively.
     pub fn document<'a>(self, cx: &'a Ctx<'b>) -> &'a RichDocument
     where
@@ -351,7 +387,7 @@ impl<'b> RichEditor<'b> {
         }
         h.undo.push(self.snapshot(cx));
         h.redo.clear();
-        cx[self.doc] = Rc::new(doc);
+        self.publish(cx, Rc::new(doc));
     }
     /// Apply or remove a mark on the selection as one undo step.
     pub fn toggle(self, cx: &mut Ctx<'b>, mark: RichMark) -> bool {
@@ -417,7 +453,7 @@ impl<'b> RichEditor<'b> {
             h.redo.push(self.snapshot(cx));
         }
         cx[self.text] = step.doc.text.clone();
-        cx[self.doc] = step.doc;
+        self.publish(cx, step.doc);
         cx[self.anchor] = step.anchor;
         cx[self.caret] = step.caret;
         true

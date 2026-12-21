@@ -58,11 +58,11 @@ fn costs() {
         craft!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } for i in 0..n as u32 { let d = cx.derive(move |cx| cx.get(c, &i).copied()); black_box(cx[d]); } }),
         planes!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } for i in 0..n as u32 { let d = cx.derive(move |cx| cx.get(c, &i).copied()); black_box(cx[d]); } }));
     row("keyed entry under map + sum",
-        craft!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.iter().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); }),
-        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.iter().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); }));
+        craft!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); }),
+        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); }));
     row("keyed entry under map + sum, reading a cell",
-        craft!(n, cx, { let c = cx.keyed::<u32, u64>(); let k = cx.input(3u64); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.iter().map(move |cx, _, &v| v * cx[k]).sum(cx); black_box(cx[s]); }),
-        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); let k = cx.input(3u64); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.iter().map(move |cx, _, &v| v * cx[k]).sum(cx); black_box(cx[s]); }));
+        craft!(n, cx, { let c = cx.keyed::<u32, u64>(); let k = cx.input(3u64); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental().map(move |cx, _, &v| v * cx[k]).sum(cx); black_box(cx[s]); }),
+        planes!(n, cx, { let c = cx.keyed::<u32, u64>(); let k = cx.input(3u64); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.incremental().map(move |cx, _, &v| v * cx[k]).sum(cx); black_box(cx[s]); }));
     row("family member u32 -> u64 (read)",
         craft!(n, cx, { let x = cx.input(2u64); let f = cx.family(move |cx, &k: &u32| cx[x] * k as u64); for i in 0..n as u32 { black_box(*cx.at(f, &i)); } }),
         planes!(n, cx, { let x = cx.input(2u64); let f = cx.family(move |cx, &k: &u32| cx[x] * k as u64); for i in 0..n as u32 { black_box(*cx.at(f, &i)); } }));

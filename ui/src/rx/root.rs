@@ -109,11 +109,19 @@ fn fresh_woken() -> alloc::sync::Arc<Due> { alloc::sync::Arc::new(Due(core::sync
 
 /// Polls the root's tasks if one was started or woken, and delivers what
 /// is ready; whether any landed (`app::settle` repeats while work lands).
-pub(crate) fn poll() -> bool {
+pub(crate) fn poll(budget: &mut usize) -> bool {
     let started = DUE.with(|due| due.replace(false));
     let woken = WOKEN.with(|w| w.borrow().0.swap(false, core::sync::atomic::Ordering::AcqRel));
     if !started && !woken { return false; }
-    with_root(|cx| cx.poll_ready() > 0).unwrap_or(false)
+    with_root(|cx| {
+        let n = cx.poll_ready_budget(*budget);
+        *budget = budget.saturating_sub(n);
+        if cx.has_ready_tasks() {
+            *budget = 0;
+            DUE.with(|due| due.set(true));
+        }
+        n > 0
+    }).unwrap_or(false)
 }
 
 // The root's animation clock: a cell of the root, written each settle pass.

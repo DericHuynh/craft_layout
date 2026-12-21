@@ -15,7 +15,7 @@ fn main() {
         app.harness().click(page);
         for _ in 0..30 { now += 16.0; gpu.draw_frame(&mut app, now, &target, scale); }
         for flip in 0..2 {
-            app.harness().click("#Ids::Theme");
+            app.harness().click("#Ids::BarTheme");
             let mut last = String::new();
             for f in 0..30 {
                 now += 16.0;

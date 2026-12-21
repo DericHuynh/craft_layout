@@ -66,8 +66,8 @@ fn a_fold_over_a_collected_chain() {
     root(|cx| {
         let tasks = cx.keyed::<u32, (bool, u32)>();
         for (id, done, hours) in [(1, false, 3), (2, true, 5), (3, false, 1)] { cx.insert(tasks, id, (done, hours)); }
-        let open = tasks.iter().filter_map(|_: &Cx, _, &(done, h): &(bool, u32)| (!done).then_some(h)).collect(cx);
-        let hours = open.iter().sum(cx);
+        let open = tasks.incremental().filter_map(|_: &Cx, _, &(done, h): &(bool, u32)| (!done).then_some(h)).collect(cx);
+        let hours = open.incremental().sum(cx);
         assert_eq!(cx[hours], 4);
         cx.get_mut(tasks, &2).unwrap().0 = false;
         assert_eq!(cx[hours], 9);
@@ -86,12 +86,12 @@ fn collect_composes_and_reads_cells() {
         for k in 0..10 { cx.insert(items, k, k); }
         let factor = cx.input(2u32);
         let r = runs.clone();
-        let out = items.iter()
+        let out = items.incremental()
             .map(move |cx: &Cx, _, &v: &u32| { r.set(r.get() + 1); v * cx[factor] })
             .filter(|_, &k, _| k % 2 == 0)
             .filter_map(|_, _, &v| (v != 8).then_some(v + 1))
             .collect(cx);
-        let total = out.iter().sum(cx);
+        let total = out.incremental().sum(cx);
         // Keys 0, 2, 6, 8 (4 gives 8, left out): 1 + 5 + 13 + 17.
         assert_eq!(cx[total], 36);
         assert_eq!(runs.get(), 10, "each entry's stages once");
@@ -112,8 +112,8 @@ fn projections_read_cells_and_compose() {
         let items = cx.keyed::<u32, u32>();
         for k in 0..10 { cx.insert(items, k, k); }
         let threshold = cx.input(5u32);
-        let above = items.iter().filter_map(move |cx: &Cx, _, &v: &u32| (v >= cx[threshold]).then_some(v)).collect(cx);
-        let even = above.iter().filter_map(|_: &Cx, _, &v: &u32| (v % 2 == 0).then_some(v)).collect(cx);
+        let above = items.incremental().filter_map(move |cx: &Cx, _, &v: &u32| (v >= cx[threshold]).then_some(v)).collect(cx);
+        let even = above.incremental().filter_map(|_: &Cx, _, &v: &u32| (v % 2 == 0).then_some(v)).collect(cx);
         let count = cx.derive(move |cx| (cx.len(above), cx.len(even)));
         assert_eq!(cx[count], (5, 2));
         cx[threshold] = 8;
@@ -190,7 +190,7 @@ fn a_filter_map_of_a_projection_follows_its_keys() {
     root(|cx| {
         let at = cx.input(1u32);
         let window = cx.project(move |cx, out| { let n = cx[at]; out.clear(); for k in n..n + 5 { out.insert(k, k * 10); } });
-        let even = window.iter().filter_map(|_: &Cx, &k: &u32, &v: &u32| (k % 2 == 0).then_some(v)).collect(cx);
+        let even = window.incremental().filter_map(|_: &Cx, &k: &u32, &v: &u32| (k % 2 == 0).then_some(v)).collect(cx);
         let four = cx.derive(move |cx| cx.get(even, &4).copied());
         assert_eq!((cx[four], cx.len(even)), (Some(40), 2));
         cx[at] = 5;
@@ -213,7 +213,7 @@ fn len_follows_inserts_removals_and_projections() {
         for k in (0..50).step_by(3) { cx.remove(items, &k); }
         cx.remove(items, &0);
         assert_eq!(cx[len], 33);
-        let odd = items.iter().filter_map(|_: &Cx, _, &v: &u32| (v % 2 == 1).then_some(v)).collect(cx);
+        let odd = items.incremental().filter_map(|_: &Cx, _, &v: &u32| (v % 2 == 1).then_some(v)).collect(cx);
         let odd_len = cx.derive(move |cx| cx.len(odd));
         macro_rules! odd { ($cx:expr) => { $cx.iter(items).filter(|(_, v)| **v % 2 == 1).count() } }
         assert_eq!(cx[odd_len], odd!(cx));
@@ -242,7 +242,7 @@ fn a_scopes_projection_is_freed_with_it() {
         for round in 0..200u32 {
             let s = seen.clone();
             let (child, ()) = cx.scope(|cx| {
-                let evens = source.iter().filter_map(|_: &Cx, _, v: &u32| (v % 20 == 0).then_some(v + 1)).collect(cx);
+                let evens = source.incremental().filter_map(|_: &Cx, _, v: &u32| (v % 20 == 0).then_some(v + 1)).collect(cx);
                 cx.effect(move |cx| (cx.get(evens, &2).copied(), cx.get(evens, &6).copied(), cx.len(evens)), move |_, v| s.borrow_mut().push(v));
             });
             cx.flush();
@@ -264,13 +264,13 @@ fn over_a_projection_and_in_a_scope() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..20 { cx.insert(items, k, k * 3 % 11); }
-        let even = items.iter().filter_map(|_: &Cx, &k: &u32, &v: &u32| (k % 2 == 0).then_some(v)).collect(cx);
-        let top = even.iter().max(cx);
+        let even = items.incremental().filter_map(|_: &Cx, &k: &u32, &v: &u32| (k % 2 == 0).then_some(v)).collect(cx);
+        let top = even.incremental().max(cx);
         let reference = |items: &BTreeMap<u32, u32>| items.iter().filter(|(k, _)| *k % 2 == 0).map(|(&k, &v)| (v, k)).max().map(|(v, k)| (k, v));
         let mut model: BTreeMap<u32, u32> = (0..20).map(|k| (k, k * 3 % 11)).collect();
         assert_eq!(cx[top], reference(&model));
         for k in [4, 10, 12] { cx.remove(items, &k); model.remove(&k); assert_eq!(cx[top], reference(&model)); }
-        let (child, first) = cx.scope(|cx| { let low = even.iter().min(cx); cx[low] });
+        let (child, first) = cx.scope(|cx| { let low = even.incremental().min(cx); cx[low] });
         assert_eq!(first, model.iter().filter(|(k, _)| *k % 2 == 0).map(|(&k, &v)| (v, k)).min().map(|(v, k)| (k, v)));
         cx.dispose(child);
         cx.insert(items, 2, 0);
@@ -286,7 +286,7 @@ fn a_projection_in_effects() {
     let shown = Rc::new(RefCell::new(Vec::new()));
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
-        let big = items.iter().filter(|_: &Cx, _, &v: &u32| v >= 10).collect(cx);
+        let big = items.incremental().filter(|_: &Cx, _, &v: &u32| v >= 10).collect(cx);
         let s = shown.clone();
         cx.effect(move |cx| cx.iter(big).map(|(&k, _)| k).collect::<Vec<_>>(), move |_, v| s.borrow_mut().push(v));
         cx.flush();
@@ -308,8 +308,8 @@ fn a_chain_over_a_projection_it_reads_by_key_sees_its_whole_refold() {
         let items = cx.keyed::<u32, u32>();
         for k in 0..20 { cx.insert(items, k, k); }
         let cut = cx.input(10u32);
-        let kept = items.iter().filter_map(move |cx: &Cx, _: &u32, &v: &u32| (v < cx[cut]).then_some(())).collect(cx);
-        let shown = items.iter().filter_map(move |cx: &Cx, k: &u32, &v: &u32| cx.get(kept, k).map(|_| v)).collect(cx);
+        let kept = items.incremental().filter_map(move |cx: &Cx, _: &u32, &v: &u32| (v < cx[cut]).then_some(())).collect(cx);
+        let shown = items.incremental().filter_map(move |cx: &Cx, k: &u32, &v: &u32| cx.get(kept, k).map(|_| v)).collect(cx);
         let keys = cx.derive(move |cx| cx.keys(shown).copied().collect::<Vec<_>>());
         assert_eq!(cx[keys], (0..10).collect::<Vec<_>>());
         cx[cut] = 15;

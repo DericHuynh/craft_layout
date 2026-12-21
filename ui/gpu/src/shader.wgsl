@@ -4,14 +4,15 @@
 // pixels: an incremental frame's damage is a scissor, as the 2D canvas's is
 // a clip, and a pixel comes out the same whichever frame paints it.
 //
-// Instances are 36 floats (`encode.rs` writes them):
+// Instances are 40 floats (`encode.rs` writes them):
 //   0..4   device bounds x0 y0 x1 y1 (what is rasterized)
 //   4..10  device to local: x = a X + c Y + e, y = b X + d Y + f
 //   10     kind (u32)            11 innermost clip (u32, NONE for none)
 //   12..16 color, straight RGBA (its alpha includes the opacity)
 //   16..20 rect x y w h (local)  20..24 radii tl tr br bl
 //   24..36 three parameter vectors, by kind
-// Clips are 16 floats: device to local (6), rect (4), radii (4), parent (u32).
+//   36..38 whole device shift (glyph origin for text), then two padding words
+// Clips are 20 floats: device to local (6), rect (4), radii (4), parent (u32).
 
 const NONE: u32 = 0xffffffffu;
 const FILL: u32 = 0u;
@@ -48,17 +49,36 @@ struct VOut {
     @location(0) @interpolate(flat) id: u32,
 }
 
-@vertex
-fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VOut {
+fn device_vertex(v: u32, i: u32) -> vec4<f32> {
     let bounds = inst[i * 10u];
     var corners = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
     let corner = corners[v];
     let x = mix(bounds.x, bounds.z, corner.x);
     let y = mix(bounds.y, bounds.w, corner.y);
-    var out: VOut;
-    out.pos = vec4((x - u.origin.x) / u.size.x * 2.0 - 1.0, 1.0 - (y - u.origin.y) / u.size.y * 2.0, 0.0, 1.0);
-    out.id = i;
-    return out;
+    return vec4((x - u.origin.x) / u.size.x * 2.0 - 1.0, 1.0 - (y - u.origin.y) / u.size.y * 2.0, 0.0, 1.0);
+}
+
+@vertex
+fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VOut {
+    return VOut(device_vertex(v, i), i);
+}
+
+// Only whole-pixel clears and the proven opaque interiors of solid fills
+// enter the replace pipeline. Culling leaves their fringes on fs_box.
+struct Solid {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_solid(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Solid {
+    let c = inst[i * 10u + 3u];
+    return Solid(device_vertex(v, i), vec4(c.rgb * c.a, c.a));
+}
+
+@fragment
+fn fs_solid(input: Solid) -> @location(0) vec4<f32> {
+    return input.color;
 }
 
 
@@ -595,7 +615,7 @@ fn finish(c: Ctx, out: vec4<f32>, cover: f32) -> vec4<f32> {
     return out * k;
 }
 
-// Two entry points, so boxes (most of a frame's pixels) are not shaded by a
+// Separate entry points, so boxes (most of a frame's pixels) are not shaded by a
 // program sized for the sweeper's loops: the compiler keeps only what each
 // reaches, and the renderer draws each run with its own pipeline.
 
@@ -703,4 +723,22 @@ fn fs_path(input: VOut) -> @location(0) vec4<f32> {
         cover = stroke_cover(bitcast<u32>(c.pa.x), c.p, c.m, c.pa.y);
     }
     return finish(c, out, cover);
+}
+
+// Misses use the same outline records, inverse map and Scanline Sweeper.
+// R32Float keeps coverage unquantized until final compositing.
+@fragment
+fn fs_glyph_mask(input: VOut) -> @location(0) f32 {
+    let c = context(input);
+    return fill_cover(bitcast<u32>(c.pa.x), c.p, c.m);
+}
+
+// Hit and miss both composite from the atlas. No filtering across cells.
+// Clip and color stay in the destination pass and are never cached.
+@fragment
+fn fs_glyph(input: VOut) -> @location(0) vec4<f32> {
+    let c = context(input);
+    let texel = vec2<i32>(c.pos - c.rect.xy + c.pa.zw);
+    let cover = textureLoad(layer, texel, 0).r;
+    return finish(c, vec4(c.color.rgb * c.color.a, c.color.a), cover);
 }

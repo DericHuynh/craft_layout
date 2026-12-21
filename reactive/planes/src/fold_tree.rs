@@ -1,4 +1,4 @@
-//! The segment tree behind `fold`, `reduce` and `product`: slot `s`'s item
+//! The reference point-update tree for testing the batched fold. Slot `s`'s item
 //! at leaf `cap + s` (absent: `None`), each node the join of its children
 //! (`join`: an absent side gives the other), so a change is O(log n) and
 //! `op` needs no inverse.
@@ -10,15 +10,18 @@
 //! slot order.
 #![allow(unexpected_cfgs)]
 
+#[cfg(any(test, verus_keep_ghost))]
 use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 /// A segment tree: leaf `s` the item of slot `s`, each node its children
 /// combined.
+#[cfg(any(test, verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Tree<T> { pub(crate) cap: usize, pub(crate) nodes: Vec<Option<T>> }
 
+#[cfg(any(test, verus_keep_ghost))]
 impl<T> Default for Tree<T> { fn default() -> Self { Tree { cap: 0, nodes: Vec::new() } } }
 
 /// `a` and `b` combined by `op`; an absent side gives the other.
@@ -28,12 +31,13 @@ impl<T> Default for Tree<T> { fn default() -> Self { Tree { cap: 0, nodes: Vec::
     requires clones_equal::<T>(), op_ok::<T, O>(*op),
     ensures r == join_spec(op_fn(*op), *a, *b),
 ))]
-fn join<T: Clone, O: Fn(&T, &T) -> T>(a: &Option<T>, b: &Option<T>, op: &O) -> Option<T> {
+pub(crate) fn join<T: Clone, O: Fn(&T, &T) -> T>(a: &Option<T>, b: &Option<T>, op: &O) -> Option<T> {
     #[cfg(verus_keep_ghost)]
     proof! { reveal(clones_equal); reveal(op_is); let f = choose|f: spec_fn(T, T) -> T| op_is(*op, f); }
     match (a, b) { (Some(a), Some(b)) => Some(op(a, b)), (Some(a), None) => Some(a.clone()), (None, Some(b)) => Some(b.clone()), (None, None) => None }
 }
 
+#[cfg(any(test, verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<T: Clone> Tree<T> {
     /// Slot `s`'s item `v` (absent: `None`); grown to fit, the nodes above

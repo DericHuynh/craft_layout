@@ -168,7 +168,7 @@ falls only where something materializes). How the parts meet:
 
 | Chain part | In the family model |
 |---|---|
-| `items.iter()` | the source family's slots, and its changed slots since the chain last ran (its `dirty` words ANDed with the slots that ran and changed): the Z-set delta of PIPELINES §3f, read from bit planes instead of `Touch` notices and `LazyEntries` |
+| `items.incremental()` | the source family's slots, and its changed slots since the chain last ran (its `dirty` words ANDed with the slots that ran and changed): the Z-set delta of PIPELINES §3f, read from bit planes instead of `Touch` notices and `LazyEntries` |
 | `map`, `filter`, `filter_map`, `sort_by` stages | fused into the chain family's one task; its value column is today's `Items<(order key, item)>`, presence included (a filtered-out entry is an absent slot) |
 | an entry reading an outside cell | the chain family's edge: broadcast (a cell many entries read) or general; today's `materialize` and per-entry nodes go |
 | sinks (`Total`, `Folded`, `BestSink`, `OrderSink`) | folds attached to the chain family's value column, fed its delta; their state is over the same slot space and the same 64-slot blocks: `Folded`'s leaf per word is the family's block, bulk rebuild sweeps the family's full blocks, the threshold is a popcount of the changed plane |

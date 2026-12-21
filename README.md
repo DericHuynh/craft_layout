@@ -7,6 +7,7 @@ directory.
 | Directory | Crate | What it is |
 |---|---|---|
 | [`ui/`](ui/) | `craft_ui` | The framework: elements, styles (Tailwind-named builders), text, paint, compositing, a component kit. Start at [`ui/ARCHITECTURE.md`](ui/ARCHITECTURE.md). |
+| [`ui/ide/`](ui/ide/README.md) | `craft-ide` | Native editor, project search, Git, terminal, Rust tools and optional VS Code extension host. |
 | [`ui/scene/`](ui/scene/README.md) | `craft_scene` | craft_ui's element tree, inherited styles and layout as stages over an element space. |
 | [`flat/`](flat/) | `craft_flat` | The layout engine: layout stored as topology, per-kind declarations and sparse solved sizes, solved incrementally and over threads. Stacks, wraps, grids, text, shapes and layout transforms ([`GEOMETRY.md`](GEOMETRY.md)). Its declarations as a host states them are `craft_flat::declare`. |
 | [`flat/planes/`](flat/planes/) | `craft_flat_planes` | craft_flat hosted in the reactive graph as a structural family. |
@@ -23,6 +24,10 @@ rules, examples, and conformance commands are in its
 `craft_flat` from `flat/`.
 
 ## Try a UI
+
+To bind a struct's fields directly to controls, start with the
+[structured model guide](ui/SCOPED_VIEWS.md#structured-models-and-two-way-bindings)
+or run `cd ui && cargo run --example model_bindings`.
 
 Use ordinary Rust structs and impls for scoped state. A method can return
 a concrete builder like `Button<'b>` or `Element<'b>`. For a common

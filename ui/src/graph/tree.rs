@@ -197,6 +197,7 @@ impl Graph<'_> {
         if !self.tree.remove(el) {
             return;
         }
+        self.win.rotations.retain(|&r| self.tree.view(r).is_some());
         // The removed subtree's own reading orders went with it.
         if let Some(parent) = parent
             && let Some(list) = self.reading_mut(parent)

@@ -5,6 +5,68 @@ the handles or operations its caller needs, and return an element or view.
 There is no separate object tree or component lifecycle that reruns the
 whole function when a cell changes.
 
+See [async work in a component](ASYNC.md) for keyed resources, cancellation, atomic mutations and streams.
+
+## Structured models and two-way bindings
+
+Run `cargo run --example model_bindings` from `ui` for a [working search form](examples/model_bindings.rs). The prelude exports both the `Model` derive and the `ModelHandle` type. Start with plain owned data and mark nested models with `#[model]`.
+
+```rust
+use craft_ui::{prelude::*, rx::components::{Checkbox, TextInput}};
+
+#[derive(Model, Default)]
+struct Search {
+    query: String,
+    match_case: bool,
+}
+
+#[derive(Model, Default)]
+struct Workspace {
+    #[model]
+    search: Search,
+}
+
+#[view]
+fn form(cx: &mut Ui) {
+    let state = cx.model(Workspace::default());
+    column()
+        .child(TextInput::new(state.search.query))
+        .child(Checkbox::new(state.search.match_case))
+}
+```
+
+Pass a handle such as `state.search.query` to a control. Read or write the value with `cx[state.search.query]`. A rule reading that field ignores edits to `match_case`. A rule reading `cx[state.search]` follows both fields. Replacing `cx[state.search]` resets both controls. An `.on_change(...)` listener hears the control's edits and stays quiet on that programmatic reset.
+
+| What you need | API |
+|---|---|
+| One value owned by this control | `TextInput::new("start")` |
+| One independent shared value | `let query = cx.input(String::new())` |
+| Field handles for a record | `let state = cx.model(Workspace::default())` |
+| Share many handles across closures by reference | `let state = cx.model_ref(Workspace::default())` |
+| Name those handles in a function signature | `&'b ModelHandle<'b, Workspace>` |
+| Name nested handles | `&'b ModelHandle<'b, Search, Workspace>` |
+| Bind a keyed record | `cx.cells_of(records, &id)` or `cx.cells(row.item)` for an entry |
+| Observe a secondary value | `picker.open(state.open.observed(handler))` |
+
+A `Vec<T>` field tracks the vector as a unit. For independently editable records, keep an ordered list of IDs and a keyed collection. Insert before reading and remove the corresponding row when its key disappears. Reading fields of a missing entry panics.
+
+```rust
+let records = cx.keyed::<u64, Search>();
+cx.insert(records, 7, Search::default());
+let search = cx.cells_of(records, &7);
+let input = TextInput::new(search.query);
+```
+
+Models are named-field structs without generic parameters and must own their data or use static references. Keep window-scoped resources such as focus handles outside the model. A scoped `cx.keyed()` can hold these resources for the same IDs. The [IDE workspace](ide/src/main.rs) uses this arrangement for document buffers and split panes.
+
+### Secondary bindings
+
+`CodeEditor::new(page.text).caret(page.caret).replacements(page.edits)` binds a string, a UTF-8 byte offset and an `Option<String>` replacement slot. Set the slot to `Some(next)` to make a formatter's change undoable. The editor consumes it and writes back `None`. Use a separate slot per view when two panes edit the same string.
+
+For rich text, pass a `RichDocument` or a writable document field to `RichEditor::new(cx, article.body)`. Use `article.body.observed(handler)` to include changes to formatting marks. Replacing the bound document from the application starts a fresh history.
+
+Use `.scroll_offset(viewport.offset)` to read the clamped position and request a scroll. Use `At::at_point(viewport.point, placement)` for an overlay that follows a point. Both take pairs of `f32`. Node references, focus handles and layout measurements have their own lifecycle and retain their specific types.
+
 ## Local state, shared state and changes
 
 Pass a value to start fresh on each mount. Pass an input, model field or
@@ -124,7 +186,7 @@ fn main() {
 ```
 
 The same result works as `.child(counter.render())`. A struct with many
-reactive fields can derive `craft_ui::rx::Model` and call `cx.model(self)`
+reactive fields can derive `Model` and call `cx.model(self)`
 inside the closure. The struct holds ordinary data. The generated field
 handles stay local to the mount.
 

@@ -161,7 +161,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             match fam.kind {
                 Kind::Input | Kind::State | Kind::Keyed => c.inputs += live,
                 Kind::Effect => c.effects += live,
-                Kind::Derived | Kind::Member | Kind::Sum | Kind::Project => if live > 0 { c.derived.push((unsafe { (*fam.ops).site() }, live)) },
+                Kind::Derived | Kind::Member | Kind::Sum | Kind::MapFold | Kind::Project => if live > 0 { c.derived.push((unsafe { (*fam.ops).site() }, live)) },
                 _ => {}
             }
         }

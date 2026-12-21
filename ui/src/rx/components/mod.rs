@@ -372,7 +372,7 @@ macro_rules! initial_values {
 
 initial_values!(
     bool, char, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64,
-    String, &'static str, (f32, f32), crate::style::Hsla, crate::style::Rgba,
+    String, &'static str, RichDocument, (f32, f32), crate::style::Hsla, crate::style::Rgba,
     crate::intl::Date, CalendarView, ChartWindow, DateTimeRange, PeriodSelection, crate::markdown::Selection, DockLayout,
 );
 initial_values!(generic Option<T>, Vec<T>, alloc::collections::BTreeSet<T>, Picked<T>);
@@ -402,27 +402,9 @@ impl<'b> Ui<'b> {
     /// or one with `on_change`, is a cell of this scope kept in step with
     /// it. Resolve the binding once when the component mounts.
     pub fn place<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> Bound<'b, T> {
-        match model {
-            Binding::Place(place) => &**self.alloc(place),
-            model => {
-                let cell = self.bound_input(model);
-                self.alloc(cell)
-            }
-        }
-    }
-
-    // Native scrolling needs an Input. Keep the existing fast path for
-    // direct inputs, and adapt a lens or field through the split machinery.
-    fn bound_input<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> super::Input<'b, T> {
-        match model {
+        let cell = match model {
+            Binding::Place(place) => return &**self.alloc(place),
             Binding::Own(start) => self.input(start),
-            Binding::Place(place) => {
-                if let Some(cell) = place.direct_input() { return cell; }
-                let place: Bound<'b, T> = &**self.alloc(place);
-                let get = self.alloc(move |cx: &Ctx<'b>| cx[place].clone());
-                let set = self.alloc(move |cx: &mut Ui<'b>, v: T| cx[place] = v);
-                self.split_place(get, set)
-            }
             Binding::Split(get, set) => {
                 let get: &'b dyn Fn(&Ctx<'b>) -> T = self.alloc(get);
                 let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
@@ -438,7 +420,8 @@ impl<'b> Ui<'b> {
                 });
                 self.split_place(get, set)
             }
-        }
+        };
+        self.alloc(cell)
     }
 
     /// A cell of this scope kept in step with `get`: the getter's changes

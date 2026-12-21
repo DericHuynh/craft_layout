@@ -346,6 +346,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 cx.bind(families.tab_stop, el, f);
             }
             if let Some((to, placement, gap)) = anchor {
+                let anchor_point = anchor_point.map(|point| cx.place(point));
                 cx.rule_effect(move |cx| (to.and_then(|to| cx[to]).map(|r| r.0), anchor_point.map(|p| cx[p])), move |_, (to, point)| {
                     graph::send(Command::Anchor(el, Some(crate::graph::AnchorSpec { to, placement, gap, point })));
                 });
@@ -373,7 +374,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             if let Some((x, y)) = scroll {
                 graph::with(|graph| graph.set_scroll(el, crate::graph::Scroll { x, y, offset: (0.0, 0.0), max: (0.0, 0.0) }));
-                if let Some(cell) = scroll_offset {
+                if let Some(offset) = scroll_offset {
+                    let cell = cx.place(offset);
                     // The frame writes the cell when the content scrolls;
                     // the app's writes scroll it, clamped by the graph, and
                     // the clamped offset comes back to the cell.

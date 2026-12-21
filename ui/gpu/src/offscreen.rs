@@ -56,6 +56,16 @@ impl Gpu {
         self.renderer.stats
     }
 
+    /// Enable or release the coverage cache (see [`Renderer::set_glyph_cache`]).
+    pub fn set_glyph_cache(&mut self, enabled: bool) {
+        self.renderer.set_glyph_cache(enabled);
+    }
+
+    /// Coverage activity in the last submission, including compositor tiles.
+    pub fn glyph_cache_stats(&self) -> crate::GlyphCacheStats {
+        self.renderer.glyph_cache_stats()
+    }
+
     /// Draw external image `id` from `view` (see
     /// `Renderer::set_external_image`).
     pub fn set_external_image(&mut self, id: craft_ui::image::ImageId, view: &wgpu::TextureView) {
@@ -86,20 +96,19 @@ impl Gpu {
 
     /// Draw `frame` (from `app.frame_passes`) into `target`.
     pub fn draw_passes(&mut self, app: &mut WebApp, frame: &craft_ui::render::Frame, background: craft_ui::style::Rgba, target: &Target, scale: f32) {
+        self.draw_then(app, frame, background, target, scale, |_| {});
+    }
+
+    /// Record the host's presentation copy after painting, in the same submission.
+    pub fn draw_then(&mut self, app: &mut WebApp, frame: &craft_ui::render::Frame, background: craft_ui::style::Rgba, target: &Target, scale: f32, then: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        let mut commands = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui frame") });
         let mut glyph = |font, glyph| app.glyph_outline(font, glyph).to_vec();
-        if frame.composited {
-            // One submission: the canvas into the root layer, the tiles,
-            // the composite.
-            self.compositor.draw(&mut self.renderer, &self.device, &self.queue, &target.texture, frame, background, scale, &mut glyph);
-            // The stats stay the canvas's own passes'.
-            if let Some(main) = self.renderer.job_stats.first() {
-                self.renderer.stats = *main;
-            }
-        } else {
-            let passes: Vec<(IRect, &craft_ui::render::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
-            self.renderer.render_frame(&self.device, &self.queue, &target.texture, &frame.moves, &passes, background, scale, &mut glyph);
-            self.compositor.stats = Default::default();
+        self.compositor.record(&mut self.renderer, &self.device, &mut commands, &target.texture, frame, background, scale, &mut glyph);
+        if frame.composited && let Some(main) = self.renderer.job_stats.first() {
+            self.renderer.stats = *main;
         }
+        then(&mut commands);
+        self.renderer.submit(&self.queue, commands);
     }
 
     /// Draw `passes` into `target` (a probe for tests).

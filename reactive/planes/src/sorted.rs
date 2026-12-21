@@ -59,6 +59,15 @@ fn place<K: Ord>(sorted: &[K], key: &K) -> usize {
 
 struct Block<K> { keys: Vec<K>, slots: Vec<u32> }
 
+/// Local to one fixed-index pass. A backward block jump disables
+/// galloping for the rest of the pass, bounding overhead on shuffled keys.
+#[derive(Default)]
+pub(crate) struct Cursor {
+    block: usize,
+    next: usize,
+    unordered: bool,
+}
+
 pub(crate) struct Sorted<K> {
     blocks: Vec<Block<K>>,
     fences: Vec<K>,
@@ -112,6 +121,45 @@ impl<K> Sorted<K> {
 }
 
 impl<K: Ord + Clone> Sorted<K> {
+
+    /// A cursor belongs to one pass with a fixed index. Move through the
+    /// fences by exponential search, then bisect only the skipped interval.
+    /// Misses also advance the cursor. A backward block jump switches to plain lookup.
+    pub(crate) fn seek(&self, cursor: &mut Cursor, key: &K) -> Option<u32> {
+        if self.direct.is_some() || cursor.unordered { return self.get(key); }
+        let (mut b, i) = (cursor.block, cursor.next);
+        if let Some(block) = self.blocks.get(b) {
+            if block.keys.get(i) == Some(key) {
+                cursor.next += 1;
+                return Some(block.slots[i]);
+            }
+        }
+        if b > 0 && key <= &self.fences[b - 1] {
+            cursor.unordered = true;
+            return self.get(key);
+        }
+        if b < self.fences.len() && &self.fences[b] < key {
+            let mut lo = b + 1;
+            let mut width = 1usize;
+            while lo < self.fences.len() {
+                let end = lo.saturating_add(width).min(self.fences.len());
+                if key <= &self.fences[end - 1] {
+                    lo += place(&self.fences[lo..end], key);
+                    break;
+                }
+                lo = end;
+                width = width.saturating_mul(2);
+            }
+            b = lo;
+        }
+        cursor.block = b;
+        cursor.next = 0;
+        let block = self.blocks.get(b)?;
+        let i = place(&block.keys, key);
+        let found = block.keys.get(i) == Some(key);
+        cursor.next = i + usize::from(found);
+        found.then(|| block.slots[i])
+    }
 
     /// `key`'s slot.
     #[inline]

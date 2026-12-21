@@ -1,4 +1,4 @@
-//! Chains over a collection (FAMILIES.md step D): `keyed.iter()`, stages
+//! Chains over a collection (FAMILIES.md step D): `keyed.incremental()`, stages
 //! composed into one call per entry (`map`, `filter`, `filter_map`,
 //! `inspect`: virtual, nothing stored), and a sink folding the stages'
 //! items by differences: `sum`, `count`, `any`, `all`, `min`, `max`, and
@@ -18,14 +18,27 @@ use core::cmp::Ordering;
 use core::ops::Mul;
 use crate::sort_by::SortedBy;
 
-/// `keyed.iter()` and the stages after it: a collection and what each
+/// `keyed.incremental()` and the stages after it: a collection and what each
 /// entry goes through, composed (`M`: the context's mode, inferred).
 /// `from`: the collection's producer (a projection's), or `NONE`.
 pub struct Chain<K, V, S, B: Brand = Dynamic, M = Local> { pub(crate) c: Keyed<K, V, B>, pub(crate) s: S, pub(crate) from: Id, _m: PhantomData<fn() -> M> }
 
 impl<K, V, B: Brand> Keyed<K, V, B> {
-    /// A chain over the collection's entries, in key order.
-    pub fn iter<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
+    /// Start a chain whose result stays up to date as entries change.
+    /// Use [`Cx::iter`] to read the current entries with a Rust iterator.
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let rows = cx.keyed::<u32, i64>();
+    ///     cx.insert(rows, 1, 3);
+    ///     let snapshot: i64 = cx.iter(rows).map(|(_, v)| *v).sum();
+    ///     let total = rows.incremental().sum(cx);
+    ///     cx.insert(rows, 2, 7);
+    ///     assert_eq!(snapshot, 3);
+    ///     assert_eq!(cx[total], 10);
+    /// });
+    /// ```
+    pub fn incremental<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
 }
 
 impl<K, V, B: Brand, M> Chain<K, V, Same, B, M> {
@@ -37,6 +50,9 @@ impl<K, V, B: Brand, M> Chain<K, V, Same, B, M> {
 /// out).
 pub trait Stage<M: Mode, B: Brand, K, V> {
     type Out;
+    /// Whether replacing a stored slot must still visit its previous item
+    /// for callbacks or dependencies. Only an identity stage can skip it.
+    fn visits_previous(&self) -> bool { true }
     fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&Self::Out) -> R) -> Option<R>;
 }
 
@@ -44,6 +60,7 @@ pub trait Stage<M: Mode, B: Brand, K, V> {
 pub struct Same;
 impl<M: Mode, B: Brand, K, V> Stage<M, B, K, V> for Same {
     type Out = V;
+    fn visits_previous(&self) -> bool { false }
     #[inline(always)]
     fn apply<R>(&self, _: &Cx<M, B>, _: &K, v: &V, then: impl FnOnce(&V) -> R) -> Option<R> { Some(then(v)) }
 }
@@ -92,6 +109,12 @@ pub trait Agg<M: Mode, B: Brand, K, T> {
     fn reset(&self, acc: &mut Self::Acc);
     fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T);
     fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T);
+    /// A slot-addressed aggregate can replace its contribution directly.
+    /// The writer accepts the final item, or None for a removed/filtered slot.
+    fn slot_writer(&self) -> Option<fn(&mut Self::Acc, u32, Option<&T>)> { None }
+    /// Complete any deferred work once after the batch, before reading
+    /// the result. Eager accumulators are already current.
+    fn flush(&self, _acc: &mut Self::Acc) {}
     fn out(&self, acc: &Self::Acc) -> Self::Out;
 }
 
@@ -285,27 +308,30 @@ impl<F, T> FoldA<F, T> { pub(crate) fn new(op: F, identity: T) -> Self { FoldA {
 /// `reduce`: as `fold`, `None` for no items.
 pub struct ReduceA<F>(pub(crate) F);
 
-// The segment tree (`src/fold_tree.rs`, verified as shipped).
-use crate::fold_tree::Tree;
+use crate::batch_tree::BatchTree;
 
 impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K, T> for FoldA<F, T> {
-    type Acc = Tree<T>;
+    type Acc = BatchTree<T>;
     fn fresh(&mut self) -> Self::Acc { Default::default() }
     fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
     type Out = T;
-    fn add(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, t: &T) { acc.set(s as usize, Some(t.clone()), &self.op) }
-    fn sub(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, _: &T) { acc.set(s as usize, None, &self.op) }
-    fn out(&self, acc: &Tree<T>) -> T { acc.root().unwrap_or(&self.identity).clone() }
+    fn add(&self, _: &Cx<M, B>, acc: &mut BatchTree<T>, s: u32, _: &K, t: &T) { acc.set(s, Some(t.clone())) }
+    fn sub(&self, _: &Cx<M, B>, acc: &mut BatchTree<T>, s: u32, _: &K, _: &T) { acc.set(s, None) }
+    fn slot_writer(&self) -> Option<fn(&mut Self::Acc, u32, Option<&T>)> { Some(BatchTree::replace) }
+    fn flush(&self, acc: &mut BatchTree<T>) { acc.finish(&self.op) }
+    fn out(&self, acc: &BatchTree<T>) -> T { acc.root().unwrap_or(&self.identity).clone() }
 }
 
 impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K, T> for ReduceA<F> {
-    type Acc = Tree<T>;
+    type Acc = BatchTree<T>;
     fn fresh(&mut self) -> Self::Acc { Default::default() }
     fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
     type Out = Option<T>;
-    fn add(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, t: &T) { acc.set(s as usize, Some(t.clone()), &self.0) }
-    fn sub(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, _: &T) { acc.set(s as usize, None, &self.0) }
-    fn out(&self, acc: &Tree<T>) -> Option<T> { acc.root().cloned() }
+    fn add(&self, _: &Cx<M, B>, acc: &mut BatchTree<T>, s: u32, _: &K, t: &T) { acc.set(s, Some(t.clone())) }
+    fn sub(&self, _: &Cx<M, B>, acc: &mut BatchTree<T>, s: u32, _: &K, _: &T) { acc.set(s, None) }
+    fn slot_writer(&self) -> Option<fn(&mut Self::Acc, u32, Option<&T>)> { Some(BatchTree::replace) }
+    fn flush(&self, acc: &mut BatchTree<T>) { acc.finish(&self.0) }
+    fn out(&self, acc: &BatchTree<T>) -> Option<T> { acc.root().cloned() }
 }
 
 /// A sink's column: the chain's source and stages, its fold, the value it
@@ -329,8 +355,20 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
             // (the cells they read unchanged), and now.
             for (s, before) in deltas.drain(..) {
                 let key = &col.keys[s as usize];
-                if let Some(before) = before { self.stage.apply(cx, key, &before, |t| self.agg.sub(cx, acc, s, key, t)); }
-                if cx.g().fams[self.src as usize].marks.get(PRESENT, s) { self.stage.apply(cx, key, unsafe { col.vals[s as usize].assume_init_ref() }, |t| self.agg.add(cx, acc, s, key, t)); }
+                let writer = self.agg.slot_writer();
+                if let Some(before) = before {
+                    // Stages such as inspect still observe both sides in order.
+                    self.stage.apply(cx, key, &before, |t| {
+                        if writer.is_none() { self.agg.sub(cx, acc, s, key, t); }
+                    });
+                }
+                let present = cx.gr().fams[self.src as usize].marks.get(PRESENT, s);
+                // SAFETY: a present slot has an initialized value.
+                let added = present && self.stage.apply(cx, key, unsafe { col.vals[s as usize].assume_init_ref() }, |t| {
+                    if let Some(write) = writer { write(acc, s, Some(t)); }
+                    else { self.agg.add(cx, acc, s, key, t); }
+                }).is_some();
+                if !added && let Some(write) = writer { write(acc, s, None); }
             }
         } else {
             deltas.clear();
@@ -340,6 +378,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
                 if present.contains(s as u32) { let key = &col.keys[s]; self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, s as u32, key, t)); }
             }
         }
+        self.agg.flush(acc);
         let out = self.agg.out(acc);
         let slot = unsafe { &mut *self.out.at(0) };
         if had {
@@ -359,11 +398,13 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         self.agg.reset(self.acc.get_mut());
     }
     fn note(&self, s: u32, old: Option<*const ()>) {
-        // An entry changed again since the sink ran: its first value before
-        // is the one the fold holds.
+        // Record each slot once. Difference-based aggregates and stage
+        // callbacks need its first value, a plain tree overwrite does not.
         if !unsafe { &mut *self.noted.get() }.insert(s) { return; }
         // SAFETY: `old` points to the entry's value, a `V`, before it changes.
-        let old = old.map(|p| unsafe { (*(p as *const V)).clone() });
+        let old = if !self.stage.visits_previous() && self.agg.slot_writer().is_some() {
+            None
+        } else { old.map(|p| unsafe { (*(p as *const V)).clone() }) };
         unsafe { (*self.deltas.get()).push((s, old)) };
     }
 }
@@ -409,6 +450,17 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
         col.out.push(MaybeUninit::uninit());
         col
+    }
+
+    /// Fold a shared pipeline into one reactive value. Every changed
+    /// contribution goes to all reducers before the result is published.
+    pub fn fold_with<R>(self, cx: &mut Cx<M, B>, reducer: R) -> Derived<R::State, B>
+    where
+        R: reducers::Retract<Item = S::Out> + Holds<M> + Outlives<B>,
+        R::State: Copy + PartialEq + Shares<M> + Outlives<B>,
+        S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B>,
+    {
+        self.sink(cx, reducers::Sink(reducer))
     }
 
     /// The sum of the items, kept by differences.

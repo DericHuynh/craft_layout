@@ -29,7 +29,7 @@ fn main() {
         "fold" => {
             let rows = cx.keyed::<u32, u64>();
             for k in 0..1000 { cx.insert(rows, k, 0); }
-            let total = rows.iter().sum(cx);
+            let total = rows.incremental().sum(cx);
             for i in 0..n { *cx.get_mut(rows, &((i % 1000) as u32)).unwrap() += 1; black_box(cx[total]); }
         }
         "group" => {

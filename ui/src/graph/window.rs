@@ -124,6 +124,7 @@ pub(crate) fn install(width: f32, height: f32) {
         background: Rgba::WHITE,
         scrolled: Vec::new(),
         sticky: Vec::new(),
+        rotations: Vec::new(),
         concentric: Vec::new(),
         after_layout: Vec::new(),
 

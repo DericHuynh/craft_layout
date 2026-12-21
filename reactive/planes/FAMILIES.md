@@ -23,7 +23,7 @@ measured (callgrind instruction counts on `examples/profile.rs`, the
 | `keyed`: keys, values, presence | an input family over a key space |
 | a slot's readers past three: `(family, Set::Big(plane))`, raised a word at a time | the broadcast-subset edge (selectors: many members reading one cell) |
 | `whole`: rules that read a missing key or iterated, and sums; registered once, never removed | a family-level edge, kept by hand (step A: a proxy cell) |
-| `iter().map(f).sum()`: a sink noting entries' old values | a fold over a family (a chain as a family: step D) |
+| `incremental().map(f).sum()`: a sink noting entries' old values | a fold over a family (a chain as a family: step D) |
 
 ## What is missing, as steps
 
@@ -78,7 +78,7 @@ for every source (`MapSource`):
 - a family: a family, member `k` reading the source's member `k`.
 `tests/model.rs` reads each (100,000 seeds).
 
-**D. Chains as families.** `iter().map(f).sum()` becomes a fold over a
+**D. Chains as families.** `incremental().map(f).sum()` becomes a fold over a
 family (C's map, or the collection), its delta the family's changed slots;
 `collect`, sorting and `project` follow as families.
 
@@ -91,7 +91,7 @@ the collection, delta by the noted entries (as the sum before it: 4.7%
 fewer instructions). Collections as outputs too (`src/project.rs`): `project` and
 `collect` by key, a collection whose producer is the next family's cell,
 its reads fetching the producer first (a constant for plain collections).
-Folds over a map (`src/map_fold.rs`): `map.iter()` and the sinks `sum`,
+Folds over a map (`src/map_fold.rs`): `map.incremental()` and the sinks `sum`,
 `count`, `min`, `max`, `fold`, `reduce`, `product` over the members'
 values. The fold reads every member and the collection whole, keeps a copy
 of each member's value as folded, and on a run brings every member up to

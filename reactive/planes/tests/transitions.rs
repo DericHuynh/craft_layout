@@ -373,7 +373,7 @@ fn collections_hold() {
         let rate = cx.resource(move |cx| cx[limit], move |l| s.fetch(l));
         let items = cx.keyed::<u32, u32>();
         for k in 0..4 { cx.insert(items, k, k); }
-        let scaled = items.iter().filter_map(move |cx: &Cx, _, &v: &u32| {
+        let scaled = items.incremental().filter_map(move |cx: &Cx, _, &v: &u32| {
             let r = cx[rate].len() as u32;
             (v * r < cx[limit]).then_some(v * r)
         }).collect(cx);
@@ -431,8 +431,8 @@ fn holds_flow_through_filter_map_and_folds() {
         let rate = cx.resource(move |cx| cx[q], move |v| s.fetch(v));
         let items = cx.keyed::<u32, u32>();
         for k in 0..3 { cx.insert(items, k, k); }
-        let scaled = items.iter().filter_map(move |cx: &Cx, _, &v: &u32| Some(v * cx[rate].len() as u32)).collect(cx);
-        let total = scaled.iter().sum(cx);
+        let scaled = items.incremental().filter_map(move |cx: &Cx, _, &v: &u32| Some(v * cx[rate].len() as u32)).collect(cx);
+        let total = scaled.incremental().sum(cx);
         cx.flush();
         server.answer(cx, 1, "x");
         assert_eq!(cx[total], 3);

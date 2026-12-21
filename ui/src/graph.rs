@@ -200,6 +200,9 @@ pub(crate) struct WindowState {
     /// The elements holding sticky (`Style::sticky`): where they show
     /// follows their scroller's offset and the layout.
     sticky: Vec<El>,
+    /// Styles opening a matrix in the paint stream. Axis-aligned styles
+    /// elsewhere in the window do not prevent integer scroll copies.
+    rotations: Vec<El>,
     /// Elements with concentric corners (`Style::concentric`); stale
     /// entries are dropped as they are found.
     concentric: Vec<El>,

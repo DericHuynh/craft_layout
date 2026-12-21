@@ -1,183 +1,330 @@
-//! A sorted set that knows where each item stands: an order kept per
-//! changed entry (a selection's, a group's) that a windowed list asks
-//! "which key is row `i`" and "which row is key `k`" without a pass over
-//! it.
-//!
-//! Sorted blocks of at most `BLOCK` items, every item of one before every
-//! item of the next, and a Fenwick tree over the blocks' lengths: a
-//! lookup finds its block by halving over the blocks' last items, its
-//! place in the block the same way, and the items before the block from
-//! the Fenwick tree. An item's rank, the item at a rank, an insert and a
-//! removal are each O(log n + BLOCK); a block that splits or empties
-//! counts the blocks again (O(n / BLOCK), once in `BLOCK / 2` inserts at
-//! most).
+//! A ranked set of sorted blocks. AVL rotations touch only the search path.
+//! Subtree counts give both key-to-rank and rank-to-key lookup. Splitting or
+//! removing a block never shifts unrelated blocks or rebuilds a directory.
+use super::rank_step::{Step, step};
+use alloc::{boxed::Box, vec::Vec};
 
-use alloc::vec::Vec;
-
-/// Items a block, at most.
 #[cfg(not(kani))]
 const BLOCK: usize = 128;
 #[cfg(kani)]
 const BLOCK: usize = 4;
 
+type Link<T> = Option<Box<Node<T>>>;
+#[derive(Clone, Debug)]
+struct Node<T> {
+    items: Vec<T>,
+    left: Link<T>,
+    right: Link<T>,
+    count: usize,
+    height: u8,
+}
+
+fn count<T>(n: &Link<T>) -> usize {
+    n.as_ref().map_or(0, |n| n.count)
+}
+fn height<T>(n: &Link<T>) -> u8 {
+    n.as_ref().map_or(0, |n| n.height)
+}
+
+impl<T> Node<T> {
+    fn new(items: Vec<T>, left: Link<T>, right: Link<T>) -> Box<Self> {
+        let mut n = Box::new(Self {
+            items,
+            left,
+            right,
+            count: 0,
+            height: 0,
+        });
+        n.pull();
+        n
+    }
+    fn pull(&mut self) {
+        self.count = count(&self.left) + self.items.len() + count(&self.right);
+        self.height = 1 + height(&self.left).max(height(&self.right));
+    }
+    fn rotate_left(root: &mut Link<T>) {
+        let mut a = root.take().unwrap();
+        let mut b = a.right.take().unwrap();
+        a.right = b.left.take();
+        a.pull();
+        b.left = Some(a);
+        b.pull();
+        *root = Some(b);
+    }
+    fn rotate_right(root: &mut Link<T>) {
+        let mut a = root.take().unwrap();
+        let mut b = a.left.take().unwrap();
+        a.left = b.right.take();
+        a.pull();
+        b.right = Some(a);
+        b.pull();
+        *root = Some(b);
+    }
+    fn balance(root: &mut Link<T>) {
+        let n = root.as_mut().unwrap();
+        if height(&n.left) > height(&n.right) + 1 {
+            let l = n.left.as_ref().unwrap();
+            if height(&l.left) < height(&l.right) {
+                Self::rotate_left(&mut n.left);
+            }
+            Self::rotate_right(root);
+        } else if height(&n.right) > height(&n.left) + 1 {
+            let r = n.right.as_ref().unwrap();
+            if height(&r.right) < height(&r.left) {
+                Self::rotate_right(&mut n.right);
+            }
+            Self::rotate_left(root);
+        } else {
+            n.pull();
+        }
+    }
+    fn prepend(root: &mut Link<T>, items: Vec<T>) {
+        if let Some(n) = root {
+            Self::prepend(&mut n.left, items);
+            Self::balance(root);
+        } else {
+            *root = Some(Self::new(items, None, None));
+        }
+    }
+    fn pop_first(root: &mut Link<T>) -> Vec<T> {
+        let n = root.as_mut().unwrap();
+        if n.left.is_none() {
+            let mut first = root.take().unwrap();
+            *root = first.right.take();
+            return first.items;
+        }
+        let items = Self::pop_first(&mut n.left);
+        Self::balance(root);
+        items
+    }
+    fn build(blocks: &mut impl Iterator<Item = Vec<T>>, len: usize) -> Link<T> {
+        if len == 0 {
+            return None;
+        }
+        let left = Self::build(blocks, len / 2);
+        let items = blocks.next().unwrap();
+        let right = Self::build(blocks, len - len / 2 - 1);
+        Some(Self::new(items, left, right))
+    }
+}
+impl<T: Ord> Node<T> {
+    fn insert(root: &mut Link<T>, item: T) -> bool {
+        let Some(n) = root else {
+            *root = Some(Self::new(alloc::vec![item], None, None));
+            return true;
+        };
+        if n.left.is_some() && item < n.items[0] {
+            let previous = height(&n.left);
+            if !Self::insert(&mut n.left, item) {
+                return false;
+            }
+            if previous == height(&n.left) {
+                n.count += 1;
+                return true;
+            }
+        } else if n.right.is_some() && item > *n.items.last().unwrap() {
+            let previous = height(&n.right);
+            if !Self::insert(&mut n.right, item) {
+                return false;
+            }
+            if previous == height(&n.right) {
+                n.count += 1;
+                return true;
+            }
+        } else {
+            let Err(pos) = n.items.binary_search(&item) else {
+                return false;
+            };
+            n.items.insert(pos, item);
+            if n.items.len() <= BLOCK {
+                n.count += 1;
+                return true;
+            }
+            Self::prepend(&mut n.right, n.items.split_off(BLOCK / 2));
+        }
+        Self::balance(root);
+        true
+    }
+    fn remove(root: &mut Link<T>, item: &T) -> bool {
+        let Some(n) = root else {
+            return false;
+        };
+        if item < &n.items[0] {
+            let previous = height(&n.left);
+            if !Self::remove(&mut n.left, item) {
+                return false;
+            }
+            if previous == height(&n.left) {
+                n.count -= 1;
+                return true;
+            }
+        } else if item > n.items.last().unwrap() {
+            let previous = height(&n.right);
+            if !Self::remove(&mut n.right, item) {
+                return false;
+            }
+            if previous == height(&n.right) {
+                n.count -= 1;
+                return true;
+            }
+        } else {
+            let Ok(pos) = n.items.binary_search(item) else {
+                return false;
+            };
+            n.items.remove(pos);
+            if n.items.len() < BLOCK / 4 && n.right.is_some() {
+                // Combine small neighbors when possible. Otherwise keep
+                // both blocks. The successor is leftmost in the right tree.
+                let mut first = n.right.as_deref().unwrap();
+                while let Some(next) = first.left.as_deref() {
+                    first = next;
+                }
+                if n.items.len() + first.items.len() <= BLOCK {
+                    n.items.extend(Self::pop_first(&mut n.right));
+                }
+            }
+            if n.items.is_empty() {
+                *root = n.left.take();
+                return true;
+            }
+        }
+        Self::balance(root);
+        true
+    }
+}
+
 /// Items in order, each with its rank.
 #[derive(Clone, Debug)]
 pub struct Ranked<T> {
-    blocks: Vec<Vec<T>>,
-    /// Fenwick tree over the blocks' lengths, from 1.
-    counts: Vec<usize>,
-    len: usize,
+    root: Link<T>,
 }
-
 impl<T> Default for Ranked<T> {
-    fn default() -> Self { Ranked { blocks: Vec::new(), counts: alloc::vec![0], len: 0 } }
+    fn default() -> Self {
+        Self { root: None }
+    }
 }
-
 impl<T: Ord> Ranked<T> {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// From items already sorted, with no repeats: O(n).
     pub fn from_sorted(items: impl IntoIterator<Item = T>) -> Self {
         let mut blocks: Vec<Vec<T>> = Vec::new();
-        let fill = BLOCK * 3 / 4;
         let mut block = Vec::with_capacity(BLOCK);
-        let mut len = 0;
         for t in items {
-            debug_assert!(block.last().or_else(|| blocks.last().and_then(|b: &Vec<T>| b.last())).is_none_or(|l| *l < t), "sorted, no repeats");
+            debug_assert!(
+                block
+                    .last()
+                    .or_else(|| blocks.last().and_then(|b| b.last()))
+                    .is_none_or(|l| *l < t),
+                "sorted, no repeats"
+            );
             block.push(t);
-            len += 1;
-            if block.len() == fill { blocks.push(core::mem::replace(&mut block, Vec::with_capacity(BLOCK))); }
+            if block.len() == BLOCK * 3 / 4 {
+                blocks.push(core::mem::replace(&mut block, Vec::with_capacity(BLOCK)));
+            }
         }
-        if !block.is_empty() { blocks.push(block); }
-        let mut r = Ranked { blocks, counts: Vec::new(), len };
-        r.count();
-        r
+        if !block.is_empty() {
+            blocks.push(block);
+        }
+        let n = blocks.len();
+        Self {
+            root: Node::build(&mut blocks.into_iter(), n),
+        }
     }
-
-    pub fn len(&self) -> usize { self.len }
-    pub fn is_empty(&self) -> bool { self.len == 0 }
-
-    /// Whether it holds `t`.
-    pub fn contains(&self, t: &T) -> bool { self.rank_of(t).is_some() }
-
-    /// Puts `t` in; whether it was not there.
+    pub fn len(&self) -> usize {
+        count(&self.root)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+    pub fn contains(&self, t: &T) -> bool {
+        self.rank_of(t).is_some()
+    }
+    /// Insert once. Returns whether the item was absent.
     pub fn insert(&mut self, t: T) -> bool {
-        if self.blocks.is_empty() {
-            self.blocks.push(alloc::vec![t]);
-            self.len = 1;
-            self.count();
-            return true;
-        }
-        let b = self.block_of(&t).min(self.blocks.len() - 1);
-        let Err(p) = self.blocks[b].binary_search(&t) else { return false };
-        self.blocks[b].insert(p, t);
-        self.len += 1;
-        if self.blocks[b].len() > BLOCK {
-            let rest = self.blocks[b].split_off(BLOCK / 2);
-            self.blocks.insert(b + 1, rest);
-            self.count();
-        } else {
-            self.add(b, 1);
-        }
-        true
+        Node::insert(&mut self.root, t)
     }
-
-    /// Takes `t` out; whether it was there.
+    /// Remove an item. Returns whether it was present.
     pub fn remove(&mut self, t: &T) -> bool {
-        let b = self.block_of(t);
-        if b == self.blocks.len() { return false; }
-        let Ok(p) = self.blocks[b].binary_search(t) else { return false };
-        self.blocks[b].remove(p);
-        self.len -= 1;
-        let n = self.blocks[b].len();
-        if n == 0 {
-            self.blocks.remove(b);
-            self.count();
-        } else if n < BLOCK / 4 && b + 1 < self.blocks.len() && n + self.blocks[b + 1].len() <= BLOCK {
-            let next = self.blocks.remove(b + 1);
-            self.blocks[b].extend(next);
-            self.count();
-        } else {
-            self.sub(b, 1);
-        }
-        true
+        Node::remove(&mut self.root, t)
     }
 
-    /// How many items come before `t`, if it is there.
+    fn search(&self, t: &T) -> Result<usize, usize> {
+        let mut node = self.root.as_deref();
+        let mut base = 0;
+        while let Some(n) = node {
+            if t < &n.items[0] {
+                node = n.left.as_deref();
+                continue;
+            }
+            base += count(&n.left);
+            if t <= n.items.last().unwrap() {
+                return match n.items.binary_search(t) {
+                    Ok(i) => Ok(base + i),
+                    Err(i) => Err(base + i),
+                };
+            }
+            base += n.items.len();
+            node = n.right.as_deref();
+        }
+        Err(base)
+    }
     pub fn rank_of(&self, t: &T) -> Option<usize> {
-        let b = self.block_of(t);
-        if b == self.blocks.len() { return None; }
-        self.blocks[b].binary_search(t).ok().map(|p| self.before(b) + p)
+        self.search(t).ok()
     }
-
-    /// How many items come before `t`, whether it is there or not.
     pub fn rank_before(&self, t: &T) -> usize {
-        let b = self.block_of(t);
-        if b == self.blocks.len() { return self.len; }
-        self.before(b) + self.blocks[b].partition_point(|x| x < t)
+        self.search(t).unwrap_or_else(|i| i)
     }
-
-    /// The item of rank `i`.
-    pub fn nth(&self, i: usize) -> Option<&T> {
-        let (b, p) = self.find(i)?;
-        Some(&self.blocks[b][p])
-    }
-
-    /// Every item, in order.
-    pub fn iter(&self) -> impl Iterator<Item = &T> + '_ { self.blocks.iter().flatten() }
-
-    /// The items from rank `i` on, in order.
-    pub fn iter_from(&self, i: usize) -> impl Iterator<Item = &T> + '_ {
-        let (b, p) = self.find(i).unwrap_or((self.blocks.len(), 0));
-        self.blocks.get(b).into_iter().flat_map(move |x| x[p..].iter()).chain(self.blocks.iter().skip(b + 1).flatten())
-    }
-
-    /// The first block whose last item is at or after `t` (the block count
-    /// when none is).
-    fn block_of(&self, t: &T) -> usize { self.blocks.partition_point(|b| b.last().is_some_and(|l| l < t)) }
-
-    /// The items in the blocks before block `b`.
-    fn before(&self, b: usize) -> usize {
-        let (mut i, mut s) = (b, 0);
-        while i > 0 { s += self.counts[i]; i &= i - 1; }
-        s
-    }
-
-    /// The block and the place in it of rank `i`.
-    fn find(&self, i: usize) -> Option<(usize, usize)> {
-        if i >= self.len { return None; }
-        let n = self.blocks.len();
-        let (mut at, mut rest) = (0, i);
-        let mut step = n.next_power_of_two();
-        while step > 0 {
-            let next = at + step;
-            if next <= n && self.counts[next] <= rest { at = next; rest -= self.counts[next]; }
-            step >>= 1;
+    pub fn nth(&self, mut i: usize) -> Option<&T> {
+        let mut node = self.root.as_deref();
+        while let Some(n) = node {
+            match step(i, count(&n.left), n.items.len()) {
+                Step::Left => node = n.left.as_deref(),
+                Step::Item(j) => return Some(&n.items[j]),
+                Step::Right(j) => {
+                    i = j;
+                    node = n.right.as_deref();
+                }
+            }
         }
-        Some((at, rest))
+        None
     }
-
-    fn add(&mut self, b: usize, d: usize) {
-        let mut i = b + 1;
-        while i < self.counts.len() { self.counts[i] += d; i += i & i.wrapping_neg(); }
+    pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
+        self.iter_from(0)
     }
-
-    fn sub(&mut self, b: usize, d: usize) {
-        let mut i = b + 1;
-        while i < self.counts.len() { self.counts[i] -= d; i += i & i.wrapping_neg(); }
-    }
-
-    /// The Fenwick tree over the blocks, built again: O(blocks).
-    fn count(&mut self) {
-        let n = self.blocks.len();
-        self.counts.clear();
-        self.counts.resize(n + 1, 0);
-        for b in 0..n {
-            let i = b + 1;
-            self.counts[i] += self.blocks[b].len();
-            let up = i + (i & i.wrapping_neg());
-            if up <= n { let c = self.counts[i]; self.counts[up] += c; }
+    /// Seek once, then visit successive blocks in order.
+    pub fn iter_from(&self, mut i: usize) -> impl Iterator<Item = &T> + '_ {
+        let mut stack = Vec::new();
+        let mut node = self.root.as_deref();
+        while let Some(n) = node {
+            match step(i, count(&n.left), n.items.len()) {
+                Step::Left => {
+                    stack.push(n);
+                    node = n.left.as_deref();
+                }
+                Step::Item(j) => {
+                    i = j;
+                    stack.push(n);
+                    break;
+                }
+                Step::Right(j) => {
+                    i = j;
+                    node = n.right.as_deref();
+                }
+            }
         }
+        core::iter::from_fn(move || {
+            let n = stack.pop()?;
+            let mut next = n.right.as_deref();
+            while let Some(r) = next {
+                stack.push(r);
+                next = r.left.as_deref();
+            }
+            Some(n.items[core::mem::take(&mut i)..].iter())
+        })
+        .flatten()
     }
 }
 
@@ -195,10 +342,54 @@ mod tests {
     use super::*;
     use alloc::collections::BTreeSet;
 
+    fn validate(n: &Link<u32>) -> (usize, u8) {
+        let Some(n) = n else { return (0, 0) };
+        let (l, hl) = validate(&n.left);
+        let (r, hr) = validate(&n.right);
+        assert!((1..=BLOCK).contains(&n.items.len()));
+        assert!(hl.abs_diff(hr) <= 1);
+        assert_eq!(n.count, l + n.items.len() + r);
+        assert_eq!(n.height, 1 + hl.max(hr));
+        (n.count, n.height)
+    }
+
+    #[test]
+    fn splits_and_merges_preserve_counts_and_prefixes() {
+        let mut set = Ranked::from_sorted((0..16384).map(|i| i * 2));
+        for i in (0..16384).rev() {
+            assert!(set.insert(2 * i + 1));
+        }
+        assert!(set.iter().copied().eq(0..32768));
+        validate(&set.root);
+        for i in 0..16384 {
+            assert!(set.remove(&i));
+            assert!(set.remove(&(32767 - i)));
+            if i % 37 == 0 {
+                let n = 32766 - 2 * i;
+                assert_eq!(validate(&set.root).0, n as usize);
+                assert_eq!(set.rank_before(&(i + 1)), 0);
+                assert_eq!(set.nth(n as usize), None);
+                assert_eq!(set.iter_from(n as usize).count(), 0);
+                assert_eq!(set.iter_from(usize::MAX).count(), 0);
+                assert!(
+                    set.iter_from((n / 2) as usize)
+                        .copied()
+                        .eq((i + 1 + n / 2)..(32767 - i))
+                );
+            }
+        }
+        assert!(set.is_empty());
+    }
+
     #[test]
     fn follows_a_btree_set() {
         let mut seed = 5u64;
-        let mut next = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
         let mut r = Ranked::new();
         let mut model = BTreeSet::new();
         for step in 0..30_000 {
@@ -219,14 +410,22 @@ mod tests {
                 for _ in 0..20 {
                     let k = (next() % 2100) as u32;
                     assert_eq!(r.rank_before(&k), v.partition_point(|x| *x < k));
-                    if !model.contains(&k) { assert_eq!(r.rank_of(&k), None); }
+                    if !model.contains(&k) {
+                        assert_eq!(r.rank_of(&k), None);
+                    }
                 }
                 let i = (next() as usize) % (v.len() + 1);
                 assert_eq!(r.iter_from(i).copied().collect::<Vec<_>>(), v[i..]);
             }
         }
         let built: Ranked<u32> = model.iter().copied().collect();
-        assert_eq!(built.iter().collect::<Vec<_>>(), r.iter().collect::<Vec<_>>());
-        assert_eq!(built.rank_of(model.iter().nth(model.len() / 2).unwrap()), Some(model.len() / 2));
+        assert_eq!(
+            built.iter().collect::<Vec<_>>(),
+            r.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            built.rank_of(model.iter().nth(model.len() / 2).unwrap()),
+            Some(model.len() / 2)
+        );
     }
 }

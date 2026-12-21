@@ -184,7 +184,7 @@ pub fn run(options: Options, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> +
     // which sleeps while the app is idle.
     let _ = PROXY.set(std::sync::Mutex::new(event_loop.create_proxy()));
     craft_ui::rx::set_task_waker(wake_loop);
-    let mut runner = Runner { options, app: Some(Box::new(app)), windows: Vec::new(), shared: None, error: None, requests };
+    let mut runner = Runner { clipboard: None, options, app: Some(Box::new(app)), windows: Vec::new(), shared: None, error: None, requests };
     event_loop.run_app(&mut runner).map_err(|e| e.to_string())?;
     match runner.error {
         Some(error) => Err(error),
@@ -228,6 +228,8 @@ fn serve(address: &str) -> Result<std::sync::mpsc::Receiver<Request>, String> {
 }
 
 struct Runner {
+    // Keep ownership of the system clipboard between key events (X11).
+    clipboard: Option<arboard::Clipboard>,
     options: Options,
     /// The first window's app, until the window is made.
     app: Option<AppFn>,
@@ -257,6 +259,7 @@ struct State {
     blitter: wgpu::util::TextureBlitter,
     app: WebApp,
     started: Instant,
+    trace_frames: bool,
     pointer: (f32, f32),
     modifiers: Modifiers,
     script: std::collections::VecDeque<Step>,
@@ -325,6 +328,7 @@ impl State {
             blitter,
             app,
             started: Instant::now(),
+            trace_frames: std::env::var_os("CRAFT_TRACE_FRAMES").is_some(),
             pointer: (0.0, 0.0),
             modifiers: Modifiers::default(),
             script: script.into(),
@@ -335,7 +339,7 @@ impl State {
             sent: craft_ui::a11y::Retained::new(),
             first_update: true,
         };
-        state.present();
+        state.tick();
         Ok(state)
     }
 
@@ -357,36 +361,68 @@ impl State {
         self.app.resize(self.config.width as f32 / scale, self.config.height as f32 / scale);
         self.app.set_pixel_scale(scale);
         // Draw the new size before the compositor shows the window again.
-        self.present();
+        self.tick();
     }
 
-    /// Draw the frame and show it.
-    fn present(&mut self) {
-        let scale = self.scale();
-        self.gpu.draw(&mut self.app, &self.target, scale);
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.gpu.device, &self.config);
-                return;
-            }
-            _ => return,
-        };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui present") });
-        self.blitter.copy(&self.gpu.device, &mut encoder, &self.target.view, &view);
-        self.gpu.queue.submit([encoder.finish()]);
-        self.window.pre_present_notify();
-        self.gpu.queue.present(frame);
-    }
-
-    /// Advance the app; draw when something changed, and tell assistive
-    /// technology what changed with it.
     fn tick(&mut self) {
+        self.update(false);
+    }
+
+    // The target is retained. An expose only needs a copy, and an input
+    // batch paints its damage directly without encoding a web frame first.
+    fn update(&mut self, expose: bool) {
         let now = self.now();
-        if self.app.frame(now).is_some() {
-            self.present();
-            self.send_accessibility();
+        let damage = self.app.frame_passes(now);
+        if damage.is_some() || expose {
+            let painted = self.trace_frames.then(|| self.now());
+            let surface = match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    self.surface.configure(&self.gpu.device, &self.config);
+                    self.window.request_redraw();
+                    None
+                }
+                _ => None,
+            };
+            let view = surface.as_ref().map(|frame| frame.texture.create_view(&Default::default()));
+            let device = self.gpu.device.clone();
+            let copy = |encoder: &mut wgpu::CommandEncoder| {
+                if let Some(view) = &view {
+                    self.blitter.copy(&device, encoder, &self.target.view, view);
+                }
+            };
+            if let Some((frame, background)) = damage {
+                // Consume damage even if acquisition failed. The next expose
+                // must see an up-to-date target, including any pixel moves.
+                let scale = self.scale();
+                let acquired = self.trace_frames.then(|| self.now());
+                self.gpu.draw_then(&mut self.app, &frame, background, &self.target, scale, copy);
+                if let (Some(painted), Some(acquired)) = (painted, acquired) {
+                    // Deliberately serialize this profiling run so that GPU work
+                    // is measured separately from waiting on the window system.
+                    let submitted = self.now();
+                    let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+                    let completed = self.now();
+                    let stats = self.gpu.stats();
+                    let cache = self.gpu.glyph_cache_stats();
+                    eprintln!("frame,{now:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{}",
+                        painted - now, acquired - painted, submitted - acquired, completed - submitted,
+                        stats.damage_pixels, stats.fragments, stats.draw_calls, cache.hits, cache.misses, cache.bypassed);
+                }
+                self.send_accessibility();
+            } else if view.is_some() {
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui expose") });
+                copy(&mut encoder);
+                self.gpu.queue.submit([encoder.finish()]);
+            }
+            if let Some(frame) = surface {
+                self.window.pre_present_notify();
+                let ready = self.trace_frames.then(|| self.now());
+                self.gpu.queue.present(frame);
+                if let Some(ready) = ready {
+                    eprintln!("present,{ready:.3},{:.3}", self.now() - ready);
+                }
+            }
         }
         self.follow_ime();
         self.window.set_cursor(if self.app.pointer_cursor() { winit::window::CursorIcon::Pointer } else { winit::window::CursorIcon::Default });
@@ -471,10 +507,7 @@ impl State {
                 }
                 Step::Shot(path) => {
                     self.tick();
-                    let pixels = {
-                        self.gpu.draw(&mut self.app, &self.target, self.window.scale_factor() as f32);
-                        self.gpu.read(&self.target)
-                    };
+                    let pixels = self.gpu.read(&self.target);
                     craft_ui_gpu::save_png(&path, self.target.width, self.target.height, &pixels).map_err(|e| format!("{}: {e}", path.display()))?;
                     eprintln!("saved {} ({}x{})", path.display(), self.target.width, self.target.height);
                 }
@@ -525,7 +558,7 @@ impl Runner {
 impl ApplicationHandler<Wake> for Runner {
     fn user_event(&mut self, _: &ActiveEventLoop, wake: Wake) {
         match wake {
-            Wake::Task => for state in &mut self.windows { state.tick(); },
+            Wake::Task => {} // about_to_wait drains the ready tasks.
             Wake::Accessibility(event) => {
                 let Some(state) = self.windows.iter_mut().find(|state| state.window.id() == event.window_id) else { return };
                 state.accessibility_event(event.window_event);
@@ -551,6 +584,12 @@ impl ApplicationHandler<Wake> for Runner {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(index) = self.windows.iter().position(|state| state.window.id() == id) else { return };
         let state = &mut self.windows[index];
+        let trace = state.trace_frames.then(|| match event {
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } => "down",
+            WindowEvent::MouseInput { .. } => "up",
+            WindowEvent::KeyboardInput { .. } => "key",
+            _ => "other",
+        }).map(|kind| (kind, state.now()));
         state.accessibility.process_event(&state.window, &event);
         let scale = state.scale();
         match event {
@@ -582,7 +621,7 @@ impl ApplicationHandler<Wake> for Runner {
                 let size = state.window.inner_size();
                 state.resize(size.width, size.height);
             }
-            WindowEvent::RedrawRequested => state.present(),
+            WindowEvent::RedrawRequested => state.update(true),
             WindowEvent::ModifiersChanged(modifiers) => {
                 let m: ModifiersState = modifiers.state();
                 state.modifiers = Modifiers { shift: m.shift_key(), control: m.control_key(), alt: m.alt_key(), platform: m.super_key() };
@@ -652,12 +691,36 @@ impl ApplicationHandler<Wake> for Runner {
                     _ => None,
                 };
                 if let Some(key) = key {
-                    state.app.key_down(key, state.modifiers);
+                    let m = state.modifiers;
+                    let primary = if cfg!(target_os = "macos") { m.platform } else { m.control };
+                    let clipboard = match key {
+                        Key::Char(c) if primary && !m.alt && !m.shift && matches!(c.to_ascii_lowercase(), 'c' | 'x' | 'v') => Some(c.to_ascii_lowercase()),
+                        _ => None,
+                    };
+                    if let Some(shortcut) = clipboard {
+                        if self.clipboard.is_none() { self.clipboard = arboard::Clipboard::new().ok(); }
+                        if let Some(clipboard) = &mut self.clipboard {
+                            match shortcut {
+                                'v' => if let Ok(text) = clipboard.get_text() { state.app.paste(&text); },
+                                'c' => if let Some(text) = state.app.copy_text() { let _ = clipboard.set_text(text); }
+                                    else { state.app.key_down(key, m); },
+                                'x' => if let Some(text) = state.app.copy_text() && clipboard.set_text(text).is_ok() { state.app.cut_text(); },
+                                _ => unreachable!(),
+                            }
+                        }
+                    } else if event.repeat {
+                        state.app.key_repeat(key, m);
+                    } else {
+                        state.app.key_down(key, m);
+                    }
                 }
             }
             _ => {}
         }
-        state.tick();
+        if let Some((kind, start)) = trace {
+            eprintln!("input,{start:.3},{kind},{:.3}", state.now() - start);
+        }
+        // Input handlers run in order. Commit the batch once in about_to_wait.
         // The app's own title bar: its buttons and dragging.
         for op in WINDOW_OPS.with(|ops| std::mem::take(&mut *ops.borrow_mut())) {
             use craft_ui::platform::WindowOp;

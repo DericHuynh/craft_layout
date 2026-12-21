@@ -1,7 +1,7 @@
 //! craft_planes' folds over a map (`src/map_fold.rs`, `MapFoldCol::run`):
 //! a map's members, each present with a value or absent (a member of an
 //! entry gone has no value: `DerivedCol::absent` drops it), and the fold's
-//! copy of each member's value as it last folded it. A run brings every
+//! copy of each member's value as it last folded it. The reference run brings every
 //! member up to date, grows the copies to the members (new ones absent),
 //! and for each member whose value differs from its copy takes off the
 //! copy and adds the value now.
@@ -127,6 +127,57 @@ pub proof fn lemma_back_is_seen(v: i64)
         member(false, v) != member(true, v),
         member(true, v) != member(false, v),
 {
+}
+
+/// A sparse run after growing copies with None. The work list includes
+/// newly allocated slots and any invalidations, in arbitrary order. The
+/// coverage precondition permits duplicates and false positive marks.
+/// Proved over exact arithmetic. Runtime reducers must additionally obey
+/// their own overflow, equality and cancellation contracts.
+pub fn sparse_run(last: &mut Vec<Option<i64>>, now: &Vec<Option<i64>>,
+                  todo: &Vec<usize>, acc: i128) -> (r: i128)
+    requires
+        old(last).len() == now.len(), now.len() <= 0xffff_ffff,
+        acc == total(old(last)@),
+        forall|j: int| 0 <= j < todo.len() ==> #[trigger] todo@[j] < now.len(),
+        forall|i: int| 0 <= i < now.len() && #[trigger] old(last)@[i] != now@[i]
+            ==> exists|j: int| 0 <= j < todo.len() && todo@[j] == i,
+    ensures
+        final(last)@ == now@, r == total(now@),
+{
+    let mut k = todo.len();
+    let mut sum = acc;
+    while k > 0
+        invariant
+            k <= todo.len(), last.len() == now.len(), now.len() <= 0xffff_ffff,
+            sum == total(last@),
+            forall|j: int| 0 <= j < todo.len() ==> #[trigger] todo@[j] < now.len(),
+            forall|i: int| 0 <= i < now.len() && #[trigger] last@[i] != now@[i]
+                ==> exists|j: int| 0 <= j < k && todo@[j] == i,
+        decreases k
+    {
+        let ghost prev = last@;
+        k -= 1;
+        let s = todo[k];
+        let before = last[s];
+        let after = now[s];
+        proof {
+            lemma_update(last@, s as int, after);
+            lemma_bounds(last@);
+        }
+        let b = match before { Some(v) => v as i128, None => 0 };
+        let a = match after { Some(v) => v as i128, None => 0 };
+        sum = sum - b + a;
+        last.set(s, after);
+        assert forall|i: int| 0 <= i < now.len() && #[trigger] last@[i] != now@[i]
+            implies exists|j: int| 0 <= j < k && todo@[j] == i by {
+            assert(prev[i] != now@[i]);
+            let j = choose|j: int| 0 <= j < k+1 && todo@[j] == i;
+            assert(j != k as int);
+        }
+    }
+    assert(last@ =~= now@);
+    sum
 }
 
 } // verus!

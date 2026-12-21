@@ -198,21 +198,36 @@ impl Compositor {
         &mut self, renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture, frame: &Frame, background: craft_ui::style::Rgba, dpr: f32,
         glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
     ) {
-        let root = self.root(device, target.width(), target.height());
-        let canvas: Vec<(IRect, &Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
-        self.prepare(device, frame);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui frame") });
+        self.record(renderer, device, &mut encoder, target, frame, background, dpr, glyph);
+        renderer.submit(queue, encoder);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record(
+        &mut self, renderer: &mut Renderer, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture, frame: &Frame, background: craft_ui::style::Rgba, dpr: f32,
+        glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
+    ) {
+        let canvas: Vec<(IRect, &Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
+        if !frame.composited {
+            self.stats = Default::default();
+            renderer.move_pixels(device, encoder, target, &frame.moves);
+            let jobs = [crate::renderer::Job { target, origin: (0, 0), passes: canvas, background, clear: true }];
+            renderer.record(device, encoder, &jobs, dpr, glyph);
+            return;
+        }
+        let root = self.root(device, target.width(), target.height());
+        self.prepare(device, frame);
         {
             let mut jobs = vec![crate::renderer::Job { target: &root, origin: (0, 0), passes: canvas, background, clear: true }];
             jobs.extend(self.jobs(frame));
-            renderer.record(device, &mut encoder, &jobs, dpr, glyph);
+            renderer.record(device, encoder, &jobs, dpr, glyph);
         }
         // The canvas's own numbers stay what callers read.
         let (stats, job_stats) = (renderer.stats, renderer.job_stats.clone());
-        self.record_composite(renderer, device, &mut encoder, target, frame, dpr, glyph);
+        self.record_composite(renderer, device, encoder, target, frame, dpr, glyph);
         renderer.stats = stats;
         renderer.job_stats = job_stats;
-        renderer.submit(queue, encoder);
     }
 
     /// Drop retired layers' and evicted tiles, and make new ones.

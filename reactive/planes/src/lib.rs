@@ -18,7 +18,7 @@
 //!   value is written while others are borrowed); inputs in a `Vec`
 //!   (written only through `&mut Cx`, when nothing is borrowed); `state`
 //!   cells packed by rank in blocks of 64, a default costing its bit.
-//! - **Chains.** `iter().map(f).sum()` is one sink: the map is virtual (never
+//! - **Chains.** `incremental().map(f).sum()` is one sink: the map is virtual (never
 //!   stored), the sink applies each changed entry's difference, and folds
 //!   again only when a cell the map read changed.
 //!
@@ -36,10 +36,13 @@ use sorted::Sorted;
 mod scope;
 pub use scope::{Scope, Child, Parent, Dispose, Effect, Handler};
 mod chain;
+pub mod reducers;
 mod chunk_place;
 #[cfg(kani)]
 mod kani_checks;
 mod fold_tree;
+mod fold_address;
+mod batch_tree;
 mod hold_groups;
 mod map_fold;
 pub use map_fold::MapChain;
@@ -66,10 +69,14 @@ mod tasks;
 mod trace;
 #[cfg(feature = "std")]
 pub use trace::panicking;
-pub use tasks::NotReady;
+pub use tasks::{NotReady, RequestPhase};
 #[cfg(feature = "std")]
 pub use tasks::{track, untrack};
 mod actions;
+mod work;
+pub mod unified;
+pub use work::{Cancellation, CancelGuard, Mutation, staged, try_staged};
+pub use futures_core::Stream;
 pub use actions::{Task, Action, Joined, Resource, Optimistic};
 #[cfg(feature = "std")]
 mod level_cuts;
@@ -80,6 +87,7 @@ mod shared;
 mod measured;
 pub mod runs;
 pub use measured::Measured;
+mod rank_step;
 mod ranked;
 pub use ranked::Ranked;
 mod members;
@@ -629,7 +637,7 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project, Aspect, Fan }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, MapFold, Project, Aspect, Fan }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
@@ -664,6 +672,8 @@ trait Ops<M: Mode, B: Brand> {
     /// in the family's record, which every access indexes).
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { TypeId::of::<()>() }
+    /// Test a wake before restarting a dirty slot that might have been reused.
+    fn current_run(&self, _slot: u32, _run: u32) -> bool { false }
     /// An async family: polls slot `s`'s future of run `run` (`None`: no
     /// such future); whether its answer changed.
     fn poll(&self, _cx: &Cx<M, B>, _s: u32, _run: u32) -> Option<bool> { None }
@@ -743,7 +753,7 @@ struct Fam<M: Mode, B: Brand> {
     /// one per key asked, as Solid's `createSelector`).
     transient: bool,
     /// What a change to the family as a whole reaches: sinks folding it
-    /// (`iter().map(f).sum()`, told each entry's value before it changes)
+    /// (`incremental().map(f).sum()`, told each entry's value before it changes)
     /// and its proxy. One list, so a write tests once.
     notify: Vec<Id>,
     /// The family as a whole, a cell (a slot of the graph's `Whole`
@@ -1139,7 +1149,7 @@ fn erase<'a, M: Mode, B: Brand>(ops: Box<dyn Ops<M, B> + 'a>) -> Box<dyn Ops<M, 
 }
 
 /// A rule's return, which picks the cell `derive` makes: a value now (a
-/// derived cell), or a future of one (an async cell, `std` feature). `Mk`
+/// derived cell), or a future of one (an async cell). `Mk`
 /// tells the two impls apart ([`Now`], [`Later`]); a value type needs
 /// `PartialEq` (the cutoff), which no future has, so one applies.
 pub trait Value<Mk>: Sized {
@@ -1570,7 +1580,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if *w == NONE { &[] } else if *w & OVER == 0 { core::slice::from_ref(w) } else { &fam.sources_over[(*w & !OVER) as usize] }
     }
 
-    fn subscribe(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
+    fn subscribe_edge(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
         let fam = &mut fams[fam_of(target) as usize];
         // A retired family's readers went with it.
         let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
@@ -1647,6 +1657,27 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.reconcile_slow(reader, start, w);
     }
 
+    /// A map fold's reads are the membership proxy and the contiguous
+    /// prefix of member ids, in creation order. Only the suffix is new.
+    fn append_members(&self, reader: Id, start: usize) {
+        let g = self.g();
+        if g.reads.len() == start { return; }
+        let (f, s) = (fam_of(reader) as usize, slot_of(reader) as usize);
+        let word = g.fams[f].sources[s];
+        if word == NONE || word & OVER == 0 {
+            if word != NONE { g.reads.insert(start, word); }
+            return self.reconcile(reader, start);
+        }
+        let index = (word & !OVER) as usize;
+        debug_assert!(g.fams[f].sources_over[index].last() < g.reads[start..].first());
+        debug_assert!(g.reads[start..].windows(2).all(|p| p[0] < p[1]));
+        for &member in &g.reads[start..] {
+            Self::subscribe_edge(&mut g.fams, member, reader);
+        }
+        g.fams[f].sources_over[index].extend_from_slice(&g.reads[start..]);
+        g.reads.truncate(start);
+    }
+
     #[inline(never)]
     fn reconcile_slow(&self, reader: Id, start: usize, w: u64) {
         let Graph { fams, reads, scratch, .. } = self.g();
@@ -1659,7 +1690,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if previous.len() == 2 && previous[0] == reads[start] {
                 let (old, new) = (previous[1], reads[start + 1]);
                 Self::unsubscribe(fams, old, reader);
-                Self::subscribe(fams, new, reader);
+                Self::subscribe_edge(fams, new, reader);
                 fams[family].sources_over[index][1] = new;
                 reads.truncate(start);
                 return;
@@ -1677,7 +1708,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if scratch[..] == *new { reads.truncate(start); return; }
         let has = |list: &[Id], x: Id| if list.len() > SMALL { list.binary_search(&x).is_ok() } else { list.contains(&x) };
         for &o in scratch.iter() { if !has(new, o) { Self::unsubscribe(fams, o, reader); } }
-        for &x in new { if !has(scratch, x) { Self::subscribe(fams, x, reader); } }
+        for &x in new { if !has(scratch, x) { Self::subscribe_edge(fams, x, reader); } }
         let fam = &mut fams[fam_of(reader) as usize];
         let over = if w != NONE && w & OVER != 0 { Some((w & !OVER) as usize) } else { None };
         let word = match new.len() {
@@ -1701,6 +1732,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     // ------------------------------------------------------------ marks
+
+    /// A map fold keeps its member edges for the lifetime of the slots.
+    /// Queue checks as well as changes. A member can still be waiting on
+    /// a transitive dependency, and the fold pulls only those queued.
+    #[inline]
+    fn mark_map_fold(fam: &Fam<M, B>, source: Id) {
+        // SAFETY: the family owns the live column. This callback only
+        // updates its pending queue, including during a nested refresh.
+        unsafe { (*fam.ops).cell_changed(source); }
+    }
 
     /// Raises slot `s` of family `f` to dirty (`dirty`) or check; whether it
     /// was clean (its readers still to mark).
@@ -1726,6 +1767,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn changed(&self, x: Id) {
         let w = self.g().fams[fam_of(x) as usize].readers[slot_of(x) as usize];
         if w == NONE { return; }
+        // A map fold that is the only reader is pulling this value
+        // itself. Its pending bit stays set until it consumes the value.
+        let g = self.gr();
+        if w == g.running && w & OVER == 0 && g.fams[fam_of(w) as usize].kind == Kind::MapFold && g.work.is_empty() { return; }
         self.changed_readers(x, w);
     }
 
@@ -1737,6 +1782,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &mut g.fams[rf as usize];
             let kind = fam.kind;
             if kind == Kind::Fan { Self::fan_out(g, rf, rs); if !g.work.is_empty() { self.propagate(); } return; }
+            if kind == Kind::MapFold {
+                Self::mark_map_fold(fam, x);
+            }
             let has_readers = fam.readers[rs as usize] != NONE;
             let (b, bit) = fam.marks.block(rs);
             if kind == Kind::Sum {
@@ -1777,7 +1825,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                         fam.marks.set(GENERAL, reader);
                     }
                 }
-                if Self::raise(g, family, reader, DIRTY) && g.fams[family as usize].readers[reader as usize] != NONE {
+                let fold = g.fams[family as usize].kind == Kind::MapFold;
+                if fold { Self::mark_map_fold(&g.fams[family as usize], source); }
+                if Self::raise(g, family, reader, DIRTY || fold) && g.fams[family as usize].readers[reader as usize] != NONE {
                     g.work.push(id(family, reader));
                 }
             };
@@ -1823,6 +1873,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let at = word as usize;
         let fam = &mut g.fams[family as usize];
         let kind = fam.kind;
+        // Map folds have one reader slot per family, always a small set.
+        debug_assert!(kind != Kind::MapFold);
         if kind == Kind::Sum {
             let mut computing = bits & fam.marks.blocks[at][COMPUTING];
             while computing != 0 {
@@ -1878,7 +1930,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if w == NONE { continue; }
             if w & OVER == 0 {
                 let (family, slot) = (fam_of(w), slot_of(w));
-                if Self::raise(g, family, slot, false) && g.fams[family as usize].readers[slot as usize] != NONE {
+                let fold = g.fams[family as usize].kind == Kind::MapFold;
+                if fold { Self::mark_map_fold(&g.fams[family as usize], x); }
+                if Self::raise(g, family, slot, fold) && g.fams[family as usize].readers[slot as usize] != NONE {
                     g.work.push(w);
                 }
                 continue;
@@ -2098,7 +2152,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let kind = fam.kind;
         let ops: *const dyn Ops<M, B> = fam.ops;
         let start = g.reads.len();
-        let full = if kind == Kind::Sum {
+        let full = if kind == Kind::MapFold {
+            // A suspended pull must rebuild its subscriptions on retry.
+            let retry = b[GENERAL] & bit != 0;
+            b[GENERAL] |= bit;
+            retry
+        } else if kind == Kind::Sum {
             let full = b[GENERAL] & bit != 0;
             b[GENERAL] &= !bit;
             // A sink applying differences reads only the changed entries'
@@ -2135,7 +2194,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[COMPUTING] &= !bit;
         b[DIRTY] &= !bit;
         b[CHECK] &= !bit;
-        self.reconcile(x, start);
+        if kind == Kind::MapFold { b[GENERAL] &= !bit; }
+        if kind == Kind::MapFold && had && !full {
+            self.append_members(x, start);
+        } else {
+            self.reconcile(x, start);
+        }
         if changed {
             if kind == Kind::Effect { self.g().fams[f as usize].marks.set(DELIVER, s); } else { self.changed(x); }
         }
@@ -2247,13 +2311,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let (f, s) = (fam_of(x), slot_of(x));
                 // One disposed by an apply before it, this round, looks fresh
                 // and has nothing to deliver.
+                if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) {
+                    self.effect_waits(x);
+                    continue;
+                }
                 #[cfg(feature = "std")]
                 if self.g.get_mut().has_async {
-                    // Held work under it (a new question in flight, an answer
-                    // not committed, a write that asked): it waits for the
-                    // hold, computed and applied when it commits (its last
-                    // reads join the holds meanwhile).
-                    if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) { self.effect_waits(x); continue; }
                     // Its compute may stop (an async cell with no answer): it
                     // waits, looked at again when an answer lands.
                     if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); continue; }
@@ -2298,8 +2361,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(always)]
     fn after_write(&mut self) {}
 
-    /// Groups writes: effects are delivered once, when the outermost
-    /// transaction ends.
+    /// Group writes and deliver effects once when the outermost transaction ends.
+    /// An ordinary closure reads its writes immediately and returns its own result.
+    /// Use [`staged`] or [`try_staged`] to queue writes across awaits without
+    /// borrowing this context. Only successful work publishes its queue.
+    ///
+    /// ```
+    /// use craft_planes::{root, staged};
+    /// root(|cx| {
+    ///     let count = cx.input(0);
+    ///     cx.transaction(|tx| tx.set(count, 1));
+    ///     cx.transaction(staged(async move |mut tx| {
+    ///         let delta = async { 2 }.await;
+    ///         tx.update(count, move |n| *n += delta);
+    ///     }));
+    ///     assert_eq!(cx[count], 3);
+    /// });
+    /// ```
     pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.before_write();
         self.g.get_mut().depth += 1;
@@ -3699,9 +3777,27 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let ops: *const dyn Ops<M, B> = g.fams[fam_of(x) as usize].ops;
                 unsafe { (*ops).note(s, old) };
             }
-            if Self::raise(g, fam_of(x), slot_of(x), true) && g.fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE { g.work.push(x); }
+            if Self::raise(g, fam_of(x), slot_of(x), true) {
+                let reader = g.fams[fam_of(x) as usize].readers[slot_of(x) as usize];
+                if reader == NONE { continue; }
+                // Forward the common member -> single fold edge directly.
+                // Still enqueue each member when the fold is already dirty.
+                if reader & OVER == 0 {
+                    let target = fam_of(reader);
+                    let fold = &g.fams[target as usize];
+                    if fold.kind == Kind::MapFold {
+                        debug_assert_eq!(slot_of(reader), 0);
+                        Self::mark_map_fold(fold, x);
+                        if Self::raise(g, target, 0, true) && g.fams[target as usize].readers[0] != NONE {
+                            g.work.push(reader);
+                        }
+                        continue;
+                    }
+                }
+                g.work.push(x);
+            }
         }
-        self.propagate();
+        if !g.work.is_empty() { self.propagate(); }
     }
 
     /// Inserts or replaces `key`'s value.
@@ -3814,18 +3910,53 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_ref::<K, V>(f);
+        let mut cursor = sorted::Cursor::default();
         for key in keys {
-            if let Some(s) = col.index.get(&key) { self.changed(id(f, s)); }
+            if let Some(s) = col.index.seek(&mut cursor, &key) { self.changed(id(f, s)); }
         }
         self.after_write();
     }
 
     /// `key`'s value to change in place.
     pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a mut self, c: Keyed<K, V, H>, key: &K) -> Option<&'a mut V> {
+        self.get_mut_by(c, |idx| idx.get(key))
+    }
+
+    /// Edit existing entries in caller order, skipping absent keys and
+    /// visiting duplicates each time. Increasing keys share a search cursor.
+    /// Each visit notifies readers just like [`get_mut`](Self::get_mut).
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let rows = cx.keyed::<u32, i32>();
+    ///     cx.insert(rows, 2, 10);
+    ///     cx.update_keys(rows, &[1, 2, 2], |_, v| *v += 1);
+    ///     assert_eq!(cx.get(rows, &2), Some(&12));
+    /// });
+    /// ```
+    pub fn update_keys<K: Ord + Clone, V, H: Under<B>>(
+        &mut self, c: Keyed<K, V, H>, keys: &[K], mut update: impl FnMut(&K, &mut V)
+    ) {
+        if let [key] = keys {
+            if let Some(value) = self.get_mut(c, key) { update(key, value); }
+            return;
+        }
+        let mut cursor = sorted::Cursor::default();
+        for key in keys {
+            if let Some(value) = self.get_mut_by(c, |idx| idx.seek(&mut cursor, key)) {
+                update(key, value);
+            }
+        }
+    }
+
+    #[inline]
+    fn get_mut_by<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(
+        &'a mut self, c: Keyed<K, V, H>, find: impl FnOnce(&Sorted<K>) -> Option<u32>
+    ) -> Option<&'a mut V> {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
-        let s = col.index.get(key)?;
+        let s = find(&col.index)?;
         if !self.g.get_mut().fams[f as usize].marks.get(PRESENT, s) { return None; }
         let old = col.vals[s as usize].as_ptr() as *const ();
         self.note_whole(f, s, Some(old));
@@ -3884,6 +4015,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
+    /// Iterate over the current entries. For a result maintained across
+    /// edits, start with [`Keyed::incremental`] or [`Projection::incremental`].
     pub fn iter<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = (&'a C::K, &'a C::V)> where C::K: Ord + Clone + 'a, C::V: 'a {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }

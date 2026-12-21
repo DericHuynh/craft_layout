@@ -18,9 +18,11 @@ effects delivered at a transaction's end or `flush`), checked against it.
 - **Maps.** `cx.map(collection, f)`: a value per entry, `f(cx, key,
   value)`, made when read and kept (`map_get`, `map_iter`,
   `depend_on`). Also over a projection (a `ProjectedMap`), a map, or a
-  family (a family). `map.iter()` folds the members (`sum`, `count`,
+  family (a family). `map.incremental()` folds the members (`sum`, `count`,
   `min`, `max`, `fold`, `reduce`, `product`) by differences
-  (`src/map_fold.rs`). A member of an entry gone has no value. Member `k` is slot `k` of the collection: no key lookup of
+  (`src/map_fold.rs`). Each sink keeps its member subscriptions and pulls
+  the new or invalidated slots on demand. A missing member has no value.
+  Member `k` is slot `k` of the collection: no key lookup of
   its own, and no reader edge to its entry: the collection's writes, which
   loop over their sinks already, raise the member of the entry written.
   Against a family whose members `get` their entry: 2.26x fewer
@@ -41,7 +43,11 @@ effects delivered at a transaction's end or `flush`), checked against it.
   others are borrowed); inputs in a `Vec` (written only through
   `&mut Cx`); `state` cells packed by rank in blocks of 64, a cell at its
   default costing its bit.
-- **Chains** (`src/chain.rs`). `keyed.iter()`, then stages (`map`,
+- **[Composable reducers](FANOUT.md)**. Use
+  `rows.incremental().fold_with(cx, sum().fanout(count()))` for one reactive
+  result. Ordinary Rust iterators use `fold_with(reducer)`. Explicit
+  old/new row streams use `reducer.maintain(transform)`.
+- **Chains** (`src/chain.rs`). `keyed.incremental()`, then stages (`map`,
   `filter`, `filter_map`, `inspect`) composed into one call per entry,
   never stored; then a sink, one cell: `sum`, `count`, `any`, `all`,
   `min`, `max`, and in the keys' order or `sort_by_key`'s (stages may
@@ -60,7 +66,13 @@ effects delivered at a transaction's end or `flush`), checked against it.
   `Vec`. `sort_by(compare)` orders by a comparator (its keys compare
   through the sink's own comparator: one `Ordered` type for every sort);
   `fold`, `reduce` and `product` keep a segment tree over the entries'
-  slots, O(log n) a change, no inverse needed.
+  slots. They share changed paths, giving O(log n) for one edit and
+  O(k log(1 + n/k)) for k distinct slots in a fixed tree of capacity n.
+  Use `cx.update_keys(rows, &keys, |key, value| …)` for in-place edits.
+  Sorted keys share a cursor. See [ordered changes](ORDERED_CHANGES.md)
+  for the algorithm, the virtual-list height tree, the AVL rank index,
+  and the scope of the machine-checked equivalence proofs. Growing a fold
+  adds storage pages and new ancestors without rebuilding old subtrees.
 - **Projections** (`src/project.rs`): collections a cell writes.
   `cx.project(|cx, out| …)` edits one through a `Draft` (`insert`,
   `remove`, `reconcile`, `clear`); a chain's `collect` in key order keeps
@@ -133,8 +145,7 @@ In a rule, every read is a dependency: a rule's body is a track block.
 
 ## Async cells
 
-`derive` of a rule returning a future makes an async cell (`src/tasks.rs`,
-`std` feature); a rule returning a value is today's derived cell, chosen
+`derive` of a rule returning a future makes an async cell in `src/tasks.rs` on both std and no_std targets. A rule returning a value makes a synchronous derived cell, chosen
 by the compiler (`Value<Now>` / `Value<Later>`, a marker on the return
 type: the closure's `cx` is still inferred), with no poll or check.
 
@@ -153,7 +164,7 @@ let user = cx.derive(move |cx| {
   that does not wait answers within the run. One that waits is kept, the
   cell loading; its waker queues it, and `cx.poll_ready()` polls the woken
   ones (`cx.on_wake(f)` tells the host).
-- While polled, handles read themselves: `h.get()` (a clone), `h.with(f)` (a
+- With `std`, handles can read themselves during a poll through `h.get()` (a clone), `h.with(f)` (a
   look), tracked. A reference never spans an `await`. A read checks the
   handle's family, kind, value type and slot (a foreign handle panics).
 - Latest wins: a source change drops the future in flight (cancelling it)
@@ -161,12 +172,11 @@ let user = cx.derive(move |cx| {
   future's wake); stale wakers carry an old run number and are ignored.
 - Answers keep the equality cutoff; the last answer stays readable while a
   new one is in flight (`is_pending`, `latest`).
-- A rule reading an async cell with no answer yet stops (unwinding) and
-  stays dirty; an effect whose compute stops waits, and applies once its
-  sources answered. At the top level such a read panics; `latest` and
-  `try_read` do not. `settle` treats a stop as a conflict.
-- Cost to code without async cells: +0.5 to 0.8% instructions (the run
-  catches unwinding only once a context has an async cell).
+- Use `cx.when_ready(move |cx| Some(*cx.latest(answer)?), |_| 0)` for a
+  portable first read. A missing value selects the fallback and keeps
+  dependencies tracked. The legacy direct index into a pending cell
+  requires std and unwinding to suspend a rule. On panic-abort builds
+  and no_std targets, call `latest` before using the value.
 - Tests (`tests/async.rs`): immediate answers, landing and holding,
   cancellation and stale answers, the last answer while revalidating, reads
   after an await, restart at the wake, equal answers, an effect over two
@@ -197,7 +207,24 @@ first try added a branch to the collections' write loop and cost 0.2 to
 
 ### Tasks, resources and actions (`src/actions.rs`)
 
-Built from async cells, with nothing on their paths:
+See [the UI guide](../../ui/ASYNC.md) for end-to-end examples.
+The [owned transaction prototype](UNIFIED_TRANSACTIONS.md) accepts both
+`|tx|` and `async move |tx|` without a mutable binding. It includes a
+comparison of read semantics, allocation counts and timings.
+
+- `cx.transaction(|tx| ...)` reads its own writes and batches effects.
+  For local async work, use `cx.transaction(staged(async move |mut tx| ...))`.
+  Both support `tx.set` and `tx.update`. The async form queues edits until
+  completion and returns a cancellable action handle.
+- `cx.transaction(try_staged(start, done))` publishes queued writes only on
+  `Ok`. The completion callback receives the result in the same batch.
+  Cancellation discards both. The existing `cx.atomic(start, done)` uses
+  the same mechanism. `atomic_with` adds an immediate optimistic start hook.
+- `cx.subscribe(stream, item, closed)` delivers ordered stream items until
+  EOF or cancellation. Duplicate wakes coalesce per slot and generation.
+  `poll_ready_budget(n)` bounds work and reschedules remaining wakes.
+  `poll_ready()` uses a default limit of 1,024 entries.
+
 
 - `cx.task(future, done)`: the future is polled at once, then when woken
   (`poll_ready`, its wake id outside every family); `done(cx, output)`

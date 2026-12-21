@@ -1,4 +1,4 @@
-//! Chains over collections: `iter()`, its stages (`sort_by`, `unordered`, adapters)
+//! Chains over collections: `incremental()`, its stages (`sort_by`, `unordered`, adapters)
 //! and consumers, against what a computation from scratch gives.
 
 use craft_reactive::Chain;
@@ -28,12 +28,12 @@ fn adapters_compose_and_read_cells() {
         for k in 0..10 { cx.insert(items, k, k); }
         let factor = cx.input(2u32);
         let runs = &runs;
-        let chain = items.iter()
+        let chain = items.incremental()
             .map(move |cx, _, &v| { runs.set(runs.get() + 1); v * cx[factor] })
             .filter(|_, &k, _| k % 2 == 0)
             .filter_map(|_, _, &v| (v != 8).then_some(v + 1));
         let out = chain.collect(cx);
-        let total = out.iter().sum(cx);
+        let total = out.incremental().sum(cx);
         // Keys 0, 2, 6, 8 (4 gives 8, left out): 1 + 5 + 13 + 17.
         assert_eq!(cx[total], 36);
         assert_eq!(runs.get(), 10, "each entry's adapters once");
@@ -52,11 +52,11 @@ fn counts_sums_and_extremes() {
     root(|cx| {
         let items = cx.keyed::<u32, i64>();
         for (k, v) in [(1, 5), (2, -3), (3, 5), (4, 0)] { cx.insert(items, k, v); }
-        let count = items.iter().count(cx);
-        let pos = items.iter().filter(|_, _, &v| v > 0).count(cx);
-        let sum = items.iter().sum(cx);
-        let max = items.iter().max(cx);
-        let min = items.iter().map(|_, _, &v| v.abs()).min(cx);
+        let count = items.incremental().count(cx);
+        let pos = items.incremental().filter(|_, _, &v| v > 0).count(cx);
+        let sum = items.incremental().sum(cx);
+        let max = items.incremental().max(cx);
+        let min = items.incremental().map(|_, _, &v| v.abs()).min(cx);
         assert_eq!((cx[count], cx[pos], cx[sum], cx[max], cx[min]), (4, 2, 7, Some((3, 5)), Some((4, 0))));
         cx.remove(items, &1);
         cx.insert(items, 4, 9);
@@ -72,8 +72,8 @@ fn consumers_in_a_scope() {
         for k in 0..20 { cx.insert(items, k, k * 7 % 13); }
         for _ in 0..10 {
             let (child, (sum, first)) = cx.scope(|cx| {
-                let sum = items.iter().sum(cx);
-                let first = items.iter().sort_by_key(|_, _, &v| v).first(cx);
+                let sum = items.incremental().sum(cx);
+                let first = items.incremental().sort_by_key(|_, _, &v| v).first(cx);
                 (cx[sum], cx[first])
             });
             assert_eq!(sum, cx.iter(items).map(|(_, v)| *v).sum::<u32>());
@@ -93,7 +93,7 @@ fn sorted_matches_a_sort_from_scratch() {
         root(|cx| {
             let items = cx.keyed::<u32, u32>();
             let shift = cx.input(0u32);
-            macro_rules! sorted { () => { items.iter().sort_by_key(move |cx, _, &v| (v + cx[shift]) % 7) } }
+            macro_rules! sorted { () => { items.incremental().sort_by_key(move |cx, _, &v| (v + cx[shift]) % 7) } }
             let first = sorted!().first(cx);
             let last = sorted!().last(cx);
             let top = sorted!().take(4).collect(cx);
@@ -101,16 +101,16 @@ fn sorted_matches_a_sort_from_scratch() {
             let third = sorted!().nth(cx, 2);
             let where5 = sorted!().position_of(cx, 5);
             // Sorted after a stage: by the stage's item.
-            let by_double = items.iter().map(|_, _, &v| v * 2).sort_by_key(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
+            let by_double = items.incremental().map(|_, _, &v| v * 2).sort_by_key(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
             // Key order positions.
-            let lowest_key = items.iter().first(cx);
-            let keys3 = items.iter().take(3).collect(cx);
-            let key_last = items.iter().filter(|_, _, &v| v % 2 == 0).last(cx);
+            let lowest_key = items.incremental().first(cx);
+            let keys3 = items.incremental().take(3).collect(cx);
+            let key_last = items.incremental().filter(|_, _, &v| v % 2 == 0).last(cx);
             // Unordered: a bag, and extremes by value.
-            let bag = items.iter().unordered().collect(cx);
-            let odd_bag = items.iter().filter(|_, _, &v| v % 2 == 1).unordered().collect(cx);
-            let any_max = items.iter().unordered().max(cx);
-            let any_min = items.iter().map(|_, _, &v| v / 3).unordered().min(cx);
+            let bag = items.incremental().unordered().collect(cx);
+            let odd_bag = items.incremental().filter(|_, _, &v| v % 2 == 1).unordered().collect(cx);
+            let any_max = items.incremental().unordered().max(cx);
+            let any_min = items.incremental().map(|_, _, &v| v / 3).unordered().min(cx);
             let mut model = BTreeMap::new();
             for _ in 0..if cfg!(miri) { 40 } else { 800 } {
                 let k = rng.below(30) as u32;
@@ -158,7 +158,7 @@ fn a_take_window_changes_only_when_its_items_do() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..100 { cx.insert(items, k, k); }
-        let low3 = items.iter().sort_by_key(|_, _, &v| v).take(3).collect(cx);
+        let low3 = items.incremental().sort_by_key(|_, _, &v| v).take(3).collect(cx);
         let runs = &runs;
         let keys = cx.derive(move |cx| { runs.set(runs.get() + 1); cx[low3].iter().map(|&(k, _)| k).collect::<Vec<_>>() });
         assert_eq!(cx[keys], [0, 1, 2]);
@@ -182,14 +182,14 @@ fn entries_get_readers_only_when_they_read_a_cell() {
         let items = cx.keyed::<u32, u32>();
         for k in 0..1000 { cx.insert(items, k, k); }
         let before = cx.__node_count();
-        let doubled = items.iter().map(|_, _, &v| v * 2).sum(cx);
+        let doubled = items.incremental().map(|_, _, &v| v * 2).sum(cx);
         assert_eq!(cx[doubled], 999 * 1000);
         assert!(cx.__node_count() - before < 10, "no node per entry: {} made", cx.__node_count() - before);
         // Only multiples of 100 read the factor.
         let factor = cx.input(1u32);
         let runs = &runs;
         let (before, readers) = (cx.__node_count(), cx.__slot_readers());
-        let scaled = items.iter().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 100 == 0 { v * cx[factor] } else { v } }).sum(cx);
+        let scaled = items.incremental().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 100 == 0 { v * cx[factor] } else { v } }).sum(cx);
         assert_eq!(cx[scaled], 999 * 500);
         assert!(cx.__node_count() - before < 10, "no node per entry: {} made", cx.__node_count() - before);
         assert_eq!(cx.__slot_readers() - readers, 10, "a reader for each of the 10 entries that read");
@@ -212,7 +212,7 @@ fn a_sum_over_a_projection_costs_what_it_changed() {
         let at = cx.input(0u32);
         let window = cx.project(move |cx, out| { let i = cx[at]; out.insert(i % 1000, i); });
         let runs = &runs;
-        let total = window.iter().map(move |_, _, &v| { runs.set(runs.get() + 1); v as u64 }).sum(cx);
+        let total = window.incremental().map(move |_, _, &v| { runs.set(runs.get() + 1); v as u64 }).sum(cx);
         // The projection runs when read: read each step.
         for i in 0..1000 { cx[at] = i; let _ = cx[total]; }
         assert_eq!(cx[total], (0..1000u64).sum());
@@ -233,7 +233,7 @@ fn lazy_nodes_go_with_their_scope() {
         let mut nodes = None;
         for round in 0..20u32 {
             let (child, total) = cx.scope(|cx| {
-                let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+                let total = items.incremental().map(move |cx, _, &v| v * cx[factor]).sum(cx);
                 cx[total]
             });
             assert_eq!(total, (0..200).sum::<u32>() * (1 + round % 2));
@@ -258,7 +258,7 @@ fn entries_reading_their_scopes_cell_go_with_it() {
         for round in 0..4u32 {
             let (child, total) = cx.scope(|cx| {
                 let factor = cx.input(2 + round);
-                let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+                let total = items.incremental().map(move |cx, _, &v| v * cx[factor]).sum(cx);
                 cx[total]
             });
             assert_eq!(total, (0..5).sum::<u32>() * (2 + round));
@@ -282,7 +282,7 @@ fn a_tally_over_a_collect_follows_insertions() {
         let items = cx.keyed::<u32, (bool, u32)>();
         cx.insert(items, 1, (false, 10));
         cx.insert(items, 2, (false, 20));
-        let ranks = items.iter().filter_map(|_, _, v: &(bool, u32)| (!v.0).then_some(v.1)).collect(cx);
+        let ranks = items.incremental().filter_map(|_, _, v: &(bool, u32)| (!v.0).then_some(v.1)).collect(cx);
         cx.effect(move |cx| {
             let mut st = state.borrow_mut();
             let (changed, now) = cx.changed_since(ranks, st.0);

@@ -15,6 +15,8 @@ fn the_gallery_renders_on_the_gpu() {
     let (width, height, scale) = (1280u32, 820u32, 1.0f32);
     let mut app = WebApp::rx(width as f32, height as f32, craft_ui_gallery::app);
     app.frame(0.0);
+    // The gallery starts dark. Exercise the light palette sampled below.
+    app.harness().click("#Ids::Theme");
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let pixel = |rgba: &[u8], x: u32, y: u32| -> [u8; 4] { let at = ((y * width + x) * 4) as usize; [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]] };
     for (nav, name) in [(Page::Dashboard, "dashboard"), (Page::Tasks, "tasks"), (Page::Overlays, "overlays")] {
@@ -29,7 +31,7 @@ fn the_gallery_renders_on_the_gpu() {
         // Chromium (245, 245, 245).
         assert_eq!(pixel(&rgba, 1270, 810), [245, 245, 245, 255], "{name}: the content's ground");
         // The sidebar is white.
-        assert_eq!(pixel(&rgba, 120, 600), [0xff, 0xff, 0xff, 0xff], "{name}: the sidebar");
+        assert_eq!(pixel(&rgba, 4, 600), [0xff, 0xff, 0xff, 0xff], "{name}: the sidebar");
     }
     eprintln!("frames in {}", dir.display());
 }

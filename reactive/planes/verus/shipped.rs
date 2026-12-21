@@ -16,3 +16,7 @@ pub mod fold_tree;
 pub mod hold_groups;
 #[path = "../src/level_cuts.rs"]
 pub mod level_cuts;
+#[path = "../src/rank_step.rs"]
+mod rank_step;
+#[path = "../src/fold_address.rs"]
+mod fold_address;

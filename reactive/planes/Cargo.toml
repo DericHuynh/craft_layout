@@ -10,6 +10,8 @@ publish = false
 [workspace]
 
 [dependencies]
+futures-core = { version = "0.3", default-features = false }
+spin = { version = "0.10", default-features = false, features = ["spin_mutex"] }
 # `#[derive(Model)]` (its expansion is this crate's `__model_impl!`).
 craft_macros = { path = "../macros" }
 # The Dioxus bridge (`dioxus` feature): components rerun when a cell they
@@ -86,6 +88,12 @@ required-features = ["std"]
 
 [[test]]
 name = "async"
+required-features = ["std"]
+
+# Panic site reporting and quiet unwinding are implemented in src/trace.rs
+# only for std. The child-process tests assert on that stderr output.
+[[test]]
+name = "trace"
 required-features = ["std"]
 
 [[test]]

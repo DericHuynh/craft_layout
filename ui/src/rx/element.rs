@@ -441,7 +441,7 @@ pub(crate) struct Overlay<'b> {
     /// the window's center.
     pub(crate) anchor: Option<(Option<Input<'b, Option<crate::view::ElementRef>>>, crate::graph::Placement, f32)>,
     /// A point the overlay is placed at instead of an element.
-    pub(crate) anchor_point: Option<Input<'b, (f32, f32)>>,
+    pub(crate) anchor_point: Option<super::components::Binding<'b, (f32, f32)>>,
     /// Whether it is a focus scope: focus enters it when it opens and
     /// returns when it goes; `true` keeps Tab inside (a modal).
     pub(crate) modal: Option<crate::graph::FocusScope>,
@@ -459,7 +459,7 @@ pub(crate) struct Overlay<'b> {
 pub(crate) struct Scrolling<'b> {
     /// Whether it scrolls, on each axis, and the cell holding its offset.
     pub(crate) scroll: Option<(bool, bool)>,
-    pub(crate) scroll_offset: Option<Input<'b, (f32, f32)>>,
+    pub(crate) scroll_offset: Option<super::components::Binding<'b, (f32, f32)>>,
     /// The cell told how far it can scroll on each axis.
     pub(crate) scroll_range: Option<Derived<'b, (f32, f32)>>,
 }
@@ -546,6 +546,16 @@ impl<'b, T: 'static> Resource<'b, T> {
     pub fn loaded<'a, 'c>(&self, cx: &'a Ctx<'c>) -> Option<&'a T> where 'b: 'c {
         if cx[self.pending] { None } else { cx[self.value].as_ref() }
     }
+    /// Committed value, including during revalidation.
+    pub fn latest<'a, 'c>(&self, cx: &'a Ctx<'c>) -> Option<&'a T> where 'b: 'c {
+        cx[self.value].as_ref()
+    }
+    /// Waiting for the first answer, or for a cleared value.
+    pub fn is_loading<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.is_fetching(cx) && self.latest(cx).is_none() }
+    /// Any outstanding request, including same-key refresh.
+    pub fn is_fetching<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { cx[self.pending] }
+    /// A replacement key has not yet published its answer.
+    pub fn is_pending<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { cx.is_pending(self.value) }
     /// Whether a fetch is in flight (tracked).
     pub fn loading<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { cx[self.pending] }
 }
@@ -904,7 +914,7 @@ impl<'b> Element<'b> {
     /// Its scroll offset as a cell: the frame writes it as the content scrolls,
     /// and writing it scrolls the content. Scrolls vertically unless told
     /// otherwise.
-    pub fn scroll_offset<'a: 'b>(mut self, cell: Input<'a, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell.within()); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
+    pub fn scroll_offset(mut self, cell: impl super::components::IntoBinding<'b, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell.into_binding()); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
     pub fn modal(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Modal); self }

@@ -8,7 +8,7 @@
 #[allow(unused_imports)]
 use super::*;
 use super::collection::{Pages, Ticket};
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 
 /// A page of items and the cursor of the page after it (`None`: the last).
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +65,13 @@ impl<'b> Ui<'b> {
     /// page loads; the items shown stay until it lands. See [`AsyncItems`].
     pub fn async_items<Q, T, C, F>(&mut self, query: impl Fn(&Ctx<'b>) -> Q + 'b, load: impl Fn(Q, Option<C>) -> F + 'b) -> &'b AsyncItems<'b, T, C>
     where Q: PartialEq + Clone + 'static, T: Clone + 'static, C: Clone + PartialEq + 'static, F: core::future::Future<Output = Page<T, C>> + 'b {
+        self.async_items_cancellable(query, move |q, cursor, _| load(q, cursor))
+    }
+
+    /// The cancellation signal also reaches background or transport work
+    /// that can outlive the dropped future.
+    pub fn async_items_cancellable<Q,T,C,F>(&mut self, query: impl Fn(&Ctx<'b>) -> Q + 'b, load: impl Fn(Q,Option<C>,Cancellation) -> F + 'b) -> &'b AsyncItems<'b,T,C>
+    where Q: PartialEq + Clone + 'static, T: Clone + 'static, C: Clone + PartialEq + 'static, F: core::future::Future<Output=Page<T,C>> + 'b {
         let items = self.input(Vec::<T>::new());
         let loading = self.input(false);
         let more = self.input(false);
@@ -72,26 +79,21 @@ impl<'b> Ui<'b> {
         let reloads = self.input(0u64);
         let pages: &'b RefCell<Pages<C>> = self.alloc(RefCell::new(Pages::new()));
         let asked: &'b RefCell<Option<Q>> = self.alloc(RefCell::new(None));
-        let running: &'b Cell<Option<Child<'b>>> = self.alloc(Cell::new(None));
-        let this = self.this();
-        let load: &'b dyn Fn(Q, Option<C>) -> F = self.alloc(load);
+        let running = work::Latest::new(self);
+        let load = self.alloc(load);
         let run = move |cx: &mut Ui<'b>, ticket: Ticket<C>| {
             let Some(q) = asked.borrow().clone() else { return };
-            if let Some(old) = running.take() { cx.dispose(old); }
+
             cx[loading] = true;
             cx[started] += 1;
-            let future = load(q, ticket.cursor.clone());
-            let (child, ()) = scope_raw(cx, this, move |cx| {
-                let task = cx.task(future, move |cx, page: Page<T, C>| {
+            let cursor = ticket.cursor.clone();
+            running.fetch(cx, move |cancel| load(q, cursor, cancel), move |cx, page: Page<T, C>| {
                     // A stale ticket (a newer query) shows nothing.
                     if !pages.borrow_mut().land(&ticket, page.cursor) { return; }
                     if ticket.is_more() { cx[items].extend(page.items); } else { cx[items] = page.items; }
                     cx[more] = pages.borrow().has_more();
                     cx[loading] = false;
-                });
-                cx.on_cleanup(move |cx| cx.cancel(task));
             });
-            running.set(Some(child));
         };
         let run: &'b dyn Fn(&mut Ui<'b>, Ticket<C>) = self.alloc(run);
         self.effect(move |cx| (query(cx), cx[reloads]), move |cx, (q, _)| {

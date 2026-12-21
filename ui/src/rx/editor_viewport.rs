@@ -199,6 +199,12 @@ impl IndexedDocument {
         previous.filter(|previous| core::ptr::eq(before.as_ptr(), Rc::as_ptr(&previous.0))).map(|_| *edit)
     }
 
+    /// Retain the document and its logical height while layout determines
+    /// the bounds of a fill-sized pane. No row has been requested yet.
+    pub(super) fn unmeasured(&self) -> TextViewport {
+        TextViewport { rows: Vec::new(), source: self.0.source.clone() }
+    }
+
     pub(super) fn layout(&self, band: Range<usize>, asked: &[usize]) -> TextViewport {
         TextViewport { rows: rows_needed(&self.0.source, band, asked), source: self.0.source.clone() }
     }

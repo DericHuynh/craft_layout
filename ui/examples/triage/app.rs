@@ -831,7 +831,7 @@ impl<'b> Tracker<'b> {
         // A value per person, made when first read and kept per key.
         let load = cx.family(move |cx, who: &u32| cx.iter(self.issues).filter(|(_, i)| !i.done && i.assignee.name == PEOPLE[*who as usize]).map(|(_, i)| i.points).sum::<u32>());
         // Per entry, kept per changed entry: the urgent titles, shouted.
-        let shouted = self.issues.iter().filter_map(|_, _, i| (i.prio == Prio::Urgent).then(|| i.title.to_uppercase())).collect(cx);
+        let shouted = self.issues.incremental().filter_map(|_, _, i| (i.prio == Prio::Urgent).then(|| i.title.to_uppercase())).collect(cx);
         // A collection the rule rebuilds whole: words used in titles, counted.
         let words = cx.project(move |cx, out| {
             let mut counts = BTreeMap::new();

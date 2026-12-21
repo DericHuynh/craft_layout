@@ -22,7 +22,7 @@ fn entries_reading_one_cell_share_a_subset() {
         let runs = &runs;
         // Entries whose value is a multiple of 3 read `factor` only when
         // `mode` is 0; every entry reads `mode`.
-        let total = items.iter().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 3 == 0 && cx[mode] == 0 { v * cx[factor] } else { v + cx[mode] } }).sum(cx);
+        let total = items.incremental().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 3 == 0 && cx[mode] == 0 { v * cx[factor] } else { v + cx[mode] } }).sum(cx);
         let scratch = |factor: u64, mode: u64| (0..300u64).map(|v| if v % 3 == 0 && mode == 0 { v * factor } else { v + mode }).sum::<u64>();
         assert_eq!(cx[total], scratch(1, 0));
         assert!(cx.__subsets() >= 2, "factor and mode each have a subset: {}", cx.__subsets());
@@ -64,7 +64,7 @@ fn a_field_write_reruns_the_slots_that_read_it() {
         let cfg = cx.model(Cfg { scale: 2, bias: 1 });
         let runs = &runs;
         // Even entries read the whole value, odd ones a field.
-        let total = items.iter().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 2 == 0 { v * cx[cfg].scale } else { v + cx[cfg.bias] } }).sum(cx);
+        let total = items.incremental().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 2 == 0 { v * cx[cfg].scale } else { v + cx[cfg.bias] } }).sum(cx);
         let scratch = |scale: u64, bias: u64| (0..64u64).map(|v| if v % 2 == 0 { v * scale } else { v + bias }).sum::<u64>();
         assert_eq!(cx[total], scratch(2, 1));
         runs.set(0);
@@ -116,7 +116,7 @@ fn a_scopes_family_takes_its_subset_with_it() {
         let items = cx.keyed::<u32, u64>();
         for k in 0..50 { cx.insert(items, k, k as u64); }
         let factor = cx.input(2u64);
-        let (child, seen) = cx.scope(|s| { let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(s); s.effect(move |cx| cx[total], |_, _| {}); 0 });
+        let (child, seen) = cx.scope(|s| { let total = items.incremental().map(move |cx, _, &v| v * cx[factor]).sum(s); s.effect(move |cx| cx[total], |_, _| {}); 0 });
         let _ = seen;
         cx.flush();
         assert_eq!(cx.__subsets(), 1);
@@ -125,7 +125,7 @@ fn a_scopes_family_takes_its_subset_with_it() {
         assert_eq!(cx.__subsets(), 0, "gone with its readers");
         cx[factor] = 3;
         cx.flush();
-        let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+        let total = items.incremental().map(move |cx, _, &v| v * cx[factor]).sum(cx);
         assert_eq!(cx[total], (0..50u64).map(|v| v * 3).sum::<u64>());
         assert_eq!(cx.__subsets(), 1, "a new family makes its own");
     });

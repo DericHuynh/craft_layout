@@ -33,8 +33,8 @@ fn scan(items: &BTreeMap<u32, u32>, f: impl Fn(u32, u32) -> u32, max: bool) -> O
 fn ties_go_as_std_and_the_next_takes_over() {
     root(|cx| {
         let scores = cx.keyed::<u32, u32>();
-        let top = scores.iter().max(cx);
-        let low = scores.iter().min(cx);
+        let top = scores.incremental().max(cx);
+        let low = scores.incremental().min(cx);
         assert_eq!((cx[top], cx[low]), (None, None));
         for (k, v) in [(5, 3), (9, 7), (2, 1), (7, 7), (4, 7)] { cx.insert(scores, k, v); }
         // As std: `max` keeps the last of equal items, `min` the first.
@@ -65,7 +65,7 @@ fn a_change_away_from_the_winner_costs_one_call() {
         let items = cx.keyed::<u32, u32>();
         for k in 0..1000 { cx.insert(items, k, k % 100); }
         let calls = &calls;
-        let top = items.iter().map(move |_, _, &v| { calls.set(calls.get() + 1); v }).max(cx);
+        let top = items.incremental().map(move |_, _, &v| { calls.set(calls.get() + 1); v }).max(cx);
         let shown = cx.derive(|cx| { runs.set(runs.get() + 1); cx[top] });
         assert_eq!(cx[shown], Some((999, 99)), "the last of equal items, as std");
         let (c, r) = (calls.get(), runs.get());
@@ -83,14 +83,14 @@ fn over_a_projection_and_in_a_scope() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..20 { cx.insert(items, k, k * 3 % 11); }
-        let even = items.iter().filter_map(|_, &k, &v| (k % 2 == 0).then_some(v)).collect(cx);
-        let top = even.iter().max(cx);
+        let even = items.incremental().filter_map(|_, &k, &v| (k % 2 == 0).then_some(v)).collect(cx);
+        let top = even.incremental().max(cx);
         let reference = |items: &BTreeMap<u32, u32>| scan(&items.iter().filter(|(k, _)| *k % 2 == 0).map(|(&k, &v)| (k, v)).collect(), |_, v| v, true);
         let mut model: BTreeMap<u32, u32> = (0..20).map(|k| (k, k * 3 % 11)).collect();
         assert_eq!(cx[top], reference(&model));
         for k in [4, 10, 12] { cx.remove(items, &k); model.remove(&k); assert_eq!(cx[top], reference(&model)); }
         // A scoped one, freed with its scope; the collection forgets it.
-        let (child, first) = cx.scope(|cx| { let low = items.iter().min(cx); cx[low] });
+        let (child, first) = cx.scope(|cx| { let low = items.incremental().min(cx); cx[low] });
         assert_eq!(first, scan(&model, |_, v| v, false));
         cx.dispose_scope(child);
         cx.insert(items, 3, 0);
@@ -107,8 +107,8 @@ fn matches_a_scan_from_scratch() {
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         root(|cx| {
             let items = cx.keyed::<u32, u32>();
-            let top = items.iter().map(|_, &k, &v| v ^ (k & 1)).max(cx);
-            let low = items.iter().map(|_, &k, &v| v ^ (k & 1)).min(cx);
+            let top = items.incremental().map(|_, &k, &v| v ^ (k & 1)).max(cx);
+            let low = items.incremental().map(|_, &k, &v| v ^ (k & 1)).min(cx);
             let mut model = BTreeMap::new();
             for _ in 0..if cfg!(miri) { 60 } else { 2000 } {
                 let k = rng.below(40) as u32;

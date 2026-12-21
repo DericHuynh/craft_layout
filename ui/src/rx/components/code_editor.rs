@@ -92,6 +92,10 @@ pub struct CodeEditor<'b> {
     value: Binding<'b, String>,
     language: Language,
     rows: u32,
+    fill_pane: bool,
+    indent: Option<u8>,
+    replacements: Option<Binding<'b, Option<String>>>,
+    anchor: Option<Binding<'b, usize>>,
     read_only: Option<Box<dyn Fn(&crate::rx::Ctx<'b>) -> bool + 'b>>,
     caret: Option<Binding<'b, usize>>,
     scroll_row: Option<Binding<'b, usize>>,
@@ -108,8 +112,26 @@ impl<'b> CodeEditor<'b> {
     /// An editor of the code `value` holds, as plain text until given a
     /// [`language`](Self::language).
     pub fn new(value: impl IntoBinding<'b, String>) -> Self {
-        CodeEditor { caps: Default::default(), value: value.into_binding(), language: Language::Plain, rows: 12, read_only: None, caret: None, scroll_row: None, name: None, id: None, style: StyleRefinement::default() }
+        CodeEditor { caps: Default::default(), value: value.into_binding(), language: Language::Plain, rows: 12, fill_pane: false, indent: None, replacements: None, anchor: None, read_only: None, caret: None, scroll_row: None, name: None, id: None, style: StyleRefinement::default() }
     }
+    /// Fill a bounded editor pane, using its measured height for viewport
+    /// highlighting. The host supplies the frame and status bar.
+    pub fn fill_pane(mut self) -> Self { self.fill_pane = true; self }
+    /// Continue indentation on Enter and insert spaces up to the next
+    /// tab stop. The width is clamped to 1–16. Off by default.
+    pub fn auto_indent(mut self, width: u8) -> Self {
+        self.indent = Some(width.clamp(1, 16));
+        self
+    }
+    /// Consume each supplied buffer as one undoable edit. Use this for
+    /// formatters and extension commands. Direct writes to the source
+    /// binding still reset the editing session.
+    pub fn replacements(mut self, slot: impl IntoBinding<'b, Option<String>>) -> Self {
+        self.replacements = Some(slot.into_binding());
+        self
+    }
+    /// Bind the other endpoint of the selection, in UTF-8 byte offsets.
+    pub fn anchor(mut self, at: impl IntoBinding<'b, usize>) -> Self { self.anchor = Some(at.into_binding()); self }
     /// Colors its code as `language`.
     pub fn language(mut self, language: Language) -> Self { self.language = language; self }
     /// How many lines tall it is (12 unless set); longer code scrolls.
@@ -145,13 +167,13 @@ capabilities!(CodeEditor, caps => Focusable, Scrollable);
 
 impl<'b> crate::rx::Component<'b> for CodeEditor<'b> {
     fn view(self, cx: &mut crate::rx::Ui<'b>) -> impl crate::rx::IntoView<'b> {
-        let CodeEditor { caps, value, language, rows, read_only, caret, scroll_row, name, id, style } = self;
+        let CodeEditor { caps, value, language, rows, fill_pane, indent, replacements, anchor, read_only, caret, scroll_row, name, id, style } = self;
         let root = {
             let value: Bound<'b, String> = cx.place(value);
             let len = cx[value].len();
             let controlled_caret = caret.is_some();
             let caret: Bound<'b, usize> = cx.bound_or(caret, len);
-            let anchor = cx.input(len);
+            let anchor = cx.bound_or(anchor, cx[caret]);
             let colors = crate::theme::colors();
             // Code is highlighted as `CodeHighlighting` says here (provided
             // above, else the window's, followed as it changes), as
@@ -178,9 +200,17 @@ impl<'b> crate::rx::Component<'b> for CodeEditor<'b> {
                     crate::highlight::styled_viewport(language, document, range, &colors)
                 })
                 .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
+            if let Some(width) = indent { field = field.indent(width); }
+            if let Some(slot) = replacements { field = field.replacements(cx.place(slot)); }
             if let Some(f) = read_only { field = field.read_only_with(f); }
             if let Some(row) = scroll_row { field = field.scroll_row(row); }
             field = caps.forward(field).w_full().rounded_b_none();
+            if fill_pane {
+                let mut pane = div().w_full().h_full().overflow_hidden()
+                    .child(field.fill_code_pane().border_0().rounded_none().h_full());
+                pane.id = id;
+                return super::restyle(pane.into(), style);
+            }
             let language_name = move || match language { Language::Plain => Text::from(KitMessage::PlainText), other => Text::data(String::from(other.name())) };
             let status = crate::rx::row().role(Role::Status).gap_3().px_3().py_1().text_xs().text_color(colors.muted_foreground)
                 .border_1().border_t_0().rounded_b_md().border_color(crate::style::Sides::ALL, colors.input)

@@ -55,9 +55,9 @@ pub(crate) struct Draw {
     pub count: u32,
     /// Replace the pixels (clears) instead of blending over them.
     pub replace: bool,
-    /// The target whose layer a composite samples, or `NONE`.
+    /// Layer index, image id with IMAGE_SOURCE, atlas::SOURCE, or NONE.
     pub source: u32,
-    /// Glyphs, icons and paths: shaded by the path pipeline.
+    /// Glyphs, icons and paths. Atlas preparation can redirect glyphs.
     pub path: bool,
 }
 
@@ -575,7 +575,7 @@ impl Pass<'_, '_> {
                     let Some(entry) = self.outlines.glyph(*font, id, || glyph(*font, id)) else { continue };
                     // Ems with y up to pixels with y down, slanted by `skew`.
                     let place = [s, 0.0, f64::from(*skew) * s, -s, f64::from(glyphs.x[g]), f64::from(glyphs.y[g])];
-                    self.outline_instance(FILL_PATH, entry, place, ink, 0.0);
+                    self.outline_instance(FILL_PATH, entry, place, ink, 0.0, true);
                 }
             }
             exhaustive::PaintOpRef::Path { bounds, view, commands, fill, stroke, opacity } => {
@@ -584,12 +584,12 @@ impl Pass<'_, '_> {
                 let place = [f64::from(sx), 0.0, 0.0, f64::from(sy), f64::from(bounds.x), f64::from(bounds.y)];
                 if let Some(fill) = fill {
                     if let Some(entry) = self.outlines.path(commands, *view, true) {
-                        self.outline_instance(FILL_PATH, entry, place, color(*fill, *opacity), 0.0);
+                        self.outline_instance(FILL_PATH, entry, place, color(*fill, *opacity), 0.0, false);
                     }
                 }
                 if let Some((line, width)) = stroke {
                     if let Some(entry) = self.outlines.path(commands, *view, false) {
-                        self.outline_instance(STROKE_PATH, entry, place, color(*line, *opacity), width / sx / 2.0);
+                        self.outline_instance(STROKE_PATH, entry, place, color(*line, *opacity), width / sx / 2.0, false);
                     }
                 }
             }
@@ -598,7 +598,7 @@ impl Pass<'_, '_> {
                 let place = [scale, 0.0, 0.0, scale, f64::from(bounds.x), f64::from(bounds.y)];
                 if let Some(entry) = self.outlines.icon(data, *fill) {
                     let (kind, radius) = if *fill { (FILL_PATH, 0.0) } else { (STROKE_PATH, stroke_width / 2.0) };
-                    self.outline_instance(kind, entry, place, color(*ink, *opacity), radius);
+                    self.outline_instance(kind, entry, place, color(*ink, *opacity), radius, false);
                 }
             }
             exhaustive::PaintOpRef::Image { bounds, image, opacity } => {
@@ -703,24 +703,39 @@ impl Pass<'_, '_> {
         out
     }
 
-    fn outline_instance(&mut self, kind: u32, entry: crate::outlines::Entry, place: Affine, ink: [f32; 4], radius: f32) {
+    fn outline_instance(&mut self, kind: u32, entry: crate::outlines::Entry, place: Affine, ink: [f32; 4], radius: f32, glyph: bool) {
         let m = self.device(place);
-        let Some(inverse) = invert(m) else { return };
+
         let [x0, y0, x1, y1] = entry.bounds.map(f64::from);
         let g = f64::from(radius);
         let bounds = self.shifted(device_bounds(m, [x0 - g, y0 - g, x1 + g, y1 + g]));
         let (sx, sy) = self.moved();
+        // Normalize before narrowing to f32. Moving by whole pixels keeps
+        // the identical map for direct rasterization and cached coverage.
+        // Store full bounds before scissoring, even for a one-pixel repaint.
+        let mut local = m;
+        let mut shift = [sx as f32, sy as f32];
+        let mut rect = [0.0; 4];
+        if glyph {
+            let x = bounds[0].floor();
+            let y = bounds[1].floor();
+            local[4] -= x - sx;
+            local[5] -= y - sy;
+            shift = [x as f32, y as f32];
+            rect = [shift[0], shift[1], (bounds[2].ceil() - x) as f32, (bounds[3].ceil() - y) as f32];
+        }
+        let Some(inverse) = invert(local) else { return };
         let inst = Inst {
             kind,
             bounds,
             inverse,
             color: ink,
-            rect: [0.0; 4],
+            rect,
             radii: [0.0; 4],
             a: [f32::from_bits(entry.offset), radius, 0.0, 0.0],
             b: [0.0; 4],
             c: [0.0; 4],
-            shift: [sx as f32, sy as f32],
+            shift,
             opaque: [NOWHERE; 3],
             zero: [NOWHERE; 2],
         };

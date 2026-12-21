@@ -18,5 +18,7 @@ mime_guess = "2.0"
 # read each window's accessibility tree through AccessKit.
 accesskit_winit = "0.34"
 
+arboard = { version = "3", default-features = false }
+
 [dev-dependencies]
 craft_ui_gallery = { path = "../gallery" }

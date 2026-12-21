@@ -261,6 +261,14 @@ impl Graph<'_> {
         }
         self.tree.touched.note(el.slot_index() as u32);
         let style = &*shared;
+        let matrix = |s: &Style| s.layout_linear.is_some() || s.transform.is_some_and(|t| t.rotate != 0.0);
+        if self.data(el).is_some_and(|data| matrix(&data.style) != matrix(style)) {
+            if matrix(style) {
+                self.rotations.push(el);
+            } else {
+                self.rotations.retain(|&r| r != el);
+            }
+        }
         // Only its opacity, translation, scale or rotation changed (a fade,
         // a slide, a zoom or a turn): it may composite as an effect layer, and while it does,
         // the compositor applies them and nothing repaints.

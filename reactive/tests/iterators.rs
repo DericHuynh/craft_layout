@@ -17,7 +17,7 @@ fn a_filter_keeps_the_values() {
         cx.insert(tasks, 2, task("ship", true, &["work"]));
         cx.insert(tasks, 3, task("rest", false, &["home"]));
         // A filter's values are the source's: read them straight off it.
-        let open = tasks.iter().filter_map(|_, _, t| (!t.done).then(|| t.clone())).collect(cx);
+        let open = tasks.incremental().filter_map(|_, _, t| (!t.done).then(|| t.clone())).collect(cx);
         let titles = cx.derive(|cx| cx.iter(open).map(|(_, t)| t.title.clone()).collect::<Vec<_>>());
         assert_eq!(cx[titles], ["write", "rest"]);
         cx.get_mut(tasks, &2).unwrap().done = false;
@@ -52,8 +52,8 @@ fn map_to_derived_values_and_sum_them() {
         let lines = cx.keyed::<u32, (u32, i64)>(); // quantity, unit price
         cx.insert(lines, 1, (2, 150));
         cx.insert(lines, 2, (1, 999));
-        let totals = lines.iter().filter_map(|_, _, &(qty, price)| Some(qty as i64 * price)).collect(cx);
-        let grand = totals.iter().sum(cx);
+        let totals = lines.incremental().filter_map(|_, _, &(qty, price)| Some(qty as i64 * price)).collect(cx);
+        let grand = totals.incremental().sum(cx);
         let biggest = cx.derive(|cx| cx.iter(totals).max_by_key(|&(_, t)| *t).map(|(&id, _)| id));
         assert_eq!((cx[grand], cx[biggest]), (1299, Some(2)));
         cx.insert(lines, 1, (10, 150));

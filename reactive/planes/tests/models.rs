@@ -373,7 +373,7 @@ fn an_entrys_fields_are_lent_together() {
         let volume = cx.derive(move |cx| { volume_runs.set(volume_runs.get() + 1); cx[one.volume] });
         let enabled = cx.derive(move |cx| { enabled_runs.set(enabled_runs.get() + 1); cx[one.enabled] });
         let loudest = cx.derive(move |cx| cx.iter(sounds).map(|(_, s)| (s.volume * 10.0) as u32).max());
-        let size = sounds.iter().map(|_: &craft_planes::Cx<craft_planes::Local, _>, _, s: &Sound| s.editor.size).sum(cx);
+        let size = sounds.incremental().map(|_: &craft_planes::Cx<craft_planes::Local, _>, _, s: &Sound| s.editor.size).sum(cx);
         assert_eq!((cx[volume], cx[enabled], cx[loudest], cx[size]), (0.1, false, Some(3), 2));
         {
             let SoundMut { mut volume, editor: EditorMut { mut size, .. }, .. } = cx.fields(one);

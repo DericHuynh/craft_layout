@@ -223,6 +223,9 @@ pub use switch::{Switch, SwitchItem, switch};
 
 pub use virtual_list::{Align, KeyedVirtualList, ListHandle, Tops, top};
 mod async_items;
+mod work;
+pub use work::{Live, ResourcePolicy, Mutation, TaskHandle, ActionHandle, staged, try_staged};
+pub use craft_planes::{Cancellation, Stream};
 pub use async_items::{AsyncItems, Page};
 pub mod drag;
 
@@ -239,6 +242,21 @@ use alloc::rc::Rc;
 use craft_planes::{Cx, Fresh, Local};
 /// `Model` is the trait and its derive: `#[derive(Model)]` on a struct.
 pub use craft_planes::{Lens, Model, lens};
+
+/// The field handles returned by `cx.model(value)` or `cx.cells_of(table, &key)`.
+/// Use this name when passing a model between views. For a nested model,
+/// the optional third argument is the type of the root model.
+pub type ModelHandle<'b, T, Root = T> = <T as Model>::Cells<Root, Brand<'b>>;
+
+impl<'b> Ui<'b> {
+    /// Create a model and keep its handles in the current scope. Capturing
+    /// this reference in many handlers copies one pointer, even for a large
+    /// model. For a small model, use `cx.model(value)` directly.
+    pub fn model_ref<T: Model>(&mut self, value: T) -> &'b ModelHandle<'b, T> {
+        let handles = self.model(value);
+        self.alloc(handles)
+    }
+}
 
 /// The brand of scope `'b`'s handles: they work in `'b` and the scopes
 /// inside it, and cannot outlive it (a compile error, not a stale read).
@@ -400,9 +418,11 @@ impl<'b> Ui<'b> {
     /// [`reader`](Self::reader), for a read that takes arguments.
     #[inline(always)]
     pub fn reader_with<A, T, F: Fn(&Ctx<'b>, A) -> T>(&self, f: F) -> F { f }
-    /// A value computed from cells.
+    /// A computation. With std a future is tracked across polls as well
+    /// as during construction. Use `latest` for an explicit first read.
     #[track_caller]
-    pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Derived<'b, T> { self.0.derive(rule(f)) }
+    pub fn derive<Mk, R: craft_planes::Value<Mk> + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> R + 'b) -> R::Cell<Brand<'b>>
+    where R::Out: 'b { self.0.derive(rule(f)) }
     /// The key `source` chooses, read per key (Solid's `createSelector`):
     /// each row asks `selected.is(cx, &id)`, and a new choice runs the old
     /// and the new row's rules, not every row's.
@@ -460,31 +480,7 @@ impl<'b> Ui<'b> {
     /// stays shown while the next loads (`pending`). Errors are the
     /// app's: fetch a `Result`.
     pub fn resource<K: PartialEq + Clone + 'static, T: 'static, F: core::future::Future<Output = T> + 'b>(&mut self, key: impl Fn(&Ctx<'b>) -> K + 'b, fetch: impl Fn(K) -> F + 'b) -> &'b Resource<'b, T> {
-        let value = self.input(None);
-        let pending = self.input(true);
-        let reloads = self.input(0u64);
-        let this = self.this();
-        let running: &'b core::cell::Cell<Option<Child<'b>>> = self.alloc(core::cell::Cell::new(None));
-        let joined: &'b core::cell::Cell<Option<craft_planes::Joined>> = self.alloc(core::cell::Cell::new(None));
-        self.effect(move |cx| (key(cx), cx[reloads]), move |cx, (k, _)| {
-            cx[pending] = true;
-            if let Some(old) = running.take() { cx.dispose(old); }
-            let future = fetch(k);
-            let (child, ()) = scope_raw(cx, this, move |cx| {
-                let task = cx.task(future, move |cx, v| {
-                    cx[value] = Some(v);
-                    cx[pending] = false;
-                    // An action that reloaded it may end now.
-                    if let Some(j) = joined.take() { cx.leave_action(j); }
-                });
-                // A newer key (or the component going) cancels this fetch.
-                cx.on_cleanup(move |cx| cx.cancel(task));
-            });
-            running.set(Some(child));
-        });
-        // Gone with its fetch in flight: the action that waits on it ends.
-        self.on_cleanup(move |cx| if let Some(j) = joined.take() { cx.leave_action(j); });
-        self.alloc(Resource { value, pending, reloads, joined })
+        self.resource_with_policy(key, ResourcePolicy::Together, move |k, _| fetch(k))
     }
     /// Runs `f` once, after the settle that mounted this component: its
     /// elements are laid out, so it may read their bounds or focus one
@@ -518,10 +514,7 @@ impl<'b> Ui<'b> {
     /// }, move |cx, _| todos.reload(cx)))
     /// ```
     pub fn action<T: 'static, F: core::future::Future<Output = T> + 'b>(&mut self, start: impl FnOnce(&mut Ui<'b>) -> F, done: impl FnOnce(&mut Ui<'b>, T) + 'b) {
-        let this = self.0.this();
-        let contexts = captured();
-        self.0.action(move |cx| start(ui(cx)), move |cx, output| { with_contexts(contexts, || { enter(cx, this, |cx| done(cx, output)); }); });
-        DUE.with(|due| due.set(true));
+        self.start_action(start, done);
     }
     /// A loading boundary over a value (Solid 2.0's `Loading`): `fallback`
     /// while something `content` reads has no first answer yet, then
@@ -533,16 +526,10 @@ impl<'b> Ui<'b> {
     pub fn catch<T: PartialEq + 'b, E: 'b>(&mut self, content: impl Fn(&Ctx<'b>) -> Result<T, E> + 'b, fallback: impl Fn(&Ctx<'b>, &E) -> T + 'b) -> Derived<'b, T> {
         self.0.catch(rule(content), move |cx, e| fallback(cx, e))
     }
-    /// A future this component owns: cancelled when it goes.
+    /// A future owned by this component. Its first poll runs inline.
+    /// Use [`Self::spawn_task`] to also keep a cancellation handle.
     pub fn task<T: 'static>(&mut self, future: impl core::future::Future<Output = T> + 'b, done: impl FnOnce(&mut Ui<'b>, T) + 'b) {
-        let this = self.0.this();
-        let contexts = captured();
-        let task = self.0.task(future, move |cx, value| { with_contexts(contexts, || { enter(cx, this, |cx| done(cx, value)); }); });
-        // Its scope gone, its future is dropped: an answer for something
-        // no longer shown never lands (a finished task is left alone).
-        if this.is_some() { self.0.on_cleanup(move |cx| cx.cancel(task)); }
-        // Polled first on the next settle pass.
-        DUE.with(|due| due.set(true));
+        self.spawn_task(future, done);
     }
     /// A slot for an element ([`Element::node_ref`]): `Some` while it is
     /// mounted. Read it in handlers to focus it, or for its bounds.

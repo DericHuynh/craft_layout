@@ -408,14 +408,16 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
 
     /// Heights the layout measured, by key: the rows not yet measured
     /// are estimated at the measured rows' mean.
-    fn take_heights(&self, cx: &mut Ctx<'b>, heights: impl IntoIterator<Item = (K, f32)>) {
+    fn take_heights(&self, cx: &mut Ctx<'b>, heights: Vec<(K, i64)>) {
         // The tree follows the order first: a key's place is the order's.
         self.take_changes(cx);
         let hold = self.hold(cx, true);
-        for (key, h) in heights {
-            if self.tree.borrow_mut().set_measured(&key, units(h)) { continue; }
+        // Share changed paths before inserting newly measured rows.
+        // Release the tree borrow before looking up their ranks.
+        let new_rows = self.tree.borrow_mut().set_measured_batch(heights);
+        for (key, h) in new_rows {
             let Some(i) = self.place(cx, &key) else { continue };
-            self.tree.borrow_mut().set(i, key, units(h));
+            self.tree.borrow_mut().set(i, key, h);
         }
         {
             let mut t = self.tree.borrow_mut();
@@ -453,7 +455,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
         let next_id: &'b Cell<u64> = cx.alloc(Cell::new(0));
         // The heights in, a batch a round.
         let measure = super::layout::measurer(cx, move |cx, batch: &Vec<(u64, f32)>| {
-            let heights: Vec<(K, f32)> = { let by_id = by_id.borrow(); batch.iter().filter_map(|(id, h)| Some((by_id.get(id)?.clone(), *h))).collect() };
+            let heights = { let by_id = by_id.borrow(); batch.iter().filter_map(|(id, h)| Some((by_id.get(id)?.clone(), units(*h)))).collect() };
             window.take_heights(cx, heights);
         });
         // Rows of keys `gone` taken for keys of `wanted` not mounted, as

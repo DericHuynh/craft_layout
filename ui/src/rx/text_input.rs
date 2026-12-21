@@ -95,6 +95,9 @@ struct Options<'b> {
     /// Several lines (a textarea), this many tall: the text wraps, Enter
     /// starts a line, Up and Down move between lines.
     rows: Option<u32>,
+    fill_code_pane: bool,
+    indent: Option<u8>,
+    replacements: Option<super::components::Bound<'b, Option<String>>>,
     /// The app's styles over the field's own (`.flex_1()`, `.w(..)`).
     style: crate::style::StyleRefinement,
     /// Code: monospaced, lines unwrapped and numbered, the caret's marked.
@@ -254,6 +257,12 @@ impl<'b> TextInput<'b> {
     /// leaves the selection's other end where it was.
     pub fn caret(mut self, at: impl crate::rx::components::IntoBinding<'b, usize>) -> Self { self.options.caret = Some(at.into_binding()); self }
 
+    pub(crate) fn indent(mut self, width: u8) -> Self { self.options.indent = Some(width); self }
+    pub(crate) fn replacements(mut self, slot: super::components::Bound<'b, Option<String>>) -> Self {
+        self.options.replacements = Some(slot);
+        self
+    }
+    pub(crate) fn fill_code_pane(mut self) -> Self { self.options.fill_code_pane = true; self }
     pub(crate) fn preserve_bound_caret(mut self, preserve: bool) -> Self {
         self.options.preserve_bound_caret = preserve;
         self
@@ -309,7 +318,7 @@ impl<'b> TextInput<'b> {
     /// One line: Up and Down do nothing in the field (the caret stays) and
     /// go on to what is around it, as a combobox's field leaves them to
     /// its list.
-    pub(crate) fn leave_up_down(mut self) -> Self { self.options.leave_up_down = true; self }
+    pub fn leave_up_down(mut self) -> Self { self.options.leave_up_down = true; self }
     /// One line: Home and End (without Shift) do nothing in the field
     /// either, and go on to what is around it.
     pub(crate) fn leave_home_end(mut self) -> Self { self.options.leave_home_end = true; self }
@@ -1046,6 +1055,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let off = cx.disabled_flag(options.disabled.take());
     let affixed = options.prefix.is_some() || options.suffix.is_some() || (options.input_kind == crate::editing::InputKind::Search && !options.plain);
     let code = options.code && rows.is_some();
+    let indent = options.indent.map(usize::from);
     let tab_types = rows.is_some() && (options.tab_types || options.code);
     let select_on_tab = options.select_on_tab;
     let leave_up_down = options.leave_up_down;
@@ -1144,6 +1154,24 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         preserve_bound_caret: options.preserve_bound_caret, known, document,
         prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize, reveal_tokens, accept,
     });
+    if let Some(slot) = options.replacements {
+        cx.effect(move |cx| cx[slot].is_some(), move |cx, pending| {
+            if !pending { return; }
+            let Some(next) = cx[slot].take() else { return };
+            if !ed.editable(cx) || next == cx[value] { return; }
+            let edit = ByteEdit::between(&cx[value], &next);
+            let old = edit.old_range();
+            let new = edit.new_range();
+            let adjust = |at: usize| {
+                if at < old.start { at } else if at <= old.end { new.end }
+                else { new.end + (at - old.end) }
+            };
+            let selection = (adjust(cx[anchor]), adjust(cx[caret]));
+            ed.record(cx, Run::None);
+            ed.write(cx, old, &next[new], selection);
+            ed.history.borrow_mut().run = Run::None;
+        });
+    }
     // The app's writes to the value (and its refusals of the field's).
     if let Some(document) = document {
         cx.effect(move |cx| cx[document].clone(), move |cx, now| ed.heard(cx, SnapshotText::Document(now)));
@@ -1367,8 +1395,18 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let scroll = cx.input((0.0f32, 0.0f32));
     let line_count = move |cx: &Ctx<'b>| code_index.map_or_else(|| cx[value].matches('\n').count() + 1, |index| cx[index].lines());
     let gutter_width = move |cx: &Ctx<'b>| 8.0 * (line_count(cx).ilog10() as f32 + 1.0).max(2.0) + 8.0;
+    let fill_pane = options.fill_code_pane;
+    // A bounded pane gets its height from its parent. Wait for that
+    // measurement before highlighting and shaping a band of source rows.
+    let measured = fill_pane.then(|| cx.derive(move |cx| cx[field_bounds].height > 0.0));
+    let awaiting_pane = move |cx: &Ctx<'b>| measured.is_some_and(|ready| !cx[ready]);
+    let visible_rows = move |cx: &Ctx<'b>, fallback: u32| {
+        if fill_pane && cx[field_bounds].height > 0.0 {
+            libm::ceilf(cx[field_bounds].height / LINE) as usize
+        } else { fallback as usize }
+    };
     let viewport = code_index.zip(rows).map(|(index, rows)| cx.derive(move |cx| {
-        EditorViewport::new((cx[scroll].1 / LINE) as usize, rows as usize, cx[index].lines())
+        EditorViewport::new((cx[scroll].1 / LINE) as usize, visible_rows(cx, rows), cx[index].lines())
     }));
     let follow = cx.input(false);
     // The scroll the last layout put the text at: what its bounds say
@@ -1564,12 +1602,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     // Copy and cut are the host's clipboard events; the
                     // field keeps their key from what is around it when it
                     // has something to give them.
-                    else if c.eq_ignore_ascii_case(&'c') { let (from, to) = ed.range(cx); from != to }
-                    else if c.eq_ignore_ascii_case(&'x') { let (from, to) = ed.cut_range(cx); from != to }
+                    else if !m.shift && c.eq_ignore_ascii_case(&'c') { let (from, to) = ed.range(cx); from != to }
+                    else if !m.shift && c.eq_ignore_ascii_case(&'x') { let (from, to) = ed.cut_range(cx); from != to }
                     else { false }
                 }
                 Key::Char(c) if !c.is_control() => { ed.insert(cx, c.encode_utf8(&mut [0; 4])); true }
-                Key::Space => { ed.insert(cx, " "); true }
+                Key::Space if !command => { ed.insert(cx, " "); true }
                 // A grapheme, or as the keymap binds them, a word or the
                 // rest of the line.
                 Key::Backspace if event.runs(KitAction::DeleteWordBackward) => { ed.erase(cx, word_before, false); true }
@@ -1603,12 +1641,31 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     ed.set_caret(cx, to, m.shift);
                     true
                 }
-                Key::Enter if rows.is_some() && !command => { ed.insert(cx, "\n"); true }
+                Key::Enter if rows.is_some() && !command => {
+                    if let Some(width) = indent {
+                        let start = ed.range(cx).0;
+                        let line = &cx[value][line_start(&cx[value], start)..start];
+                        let mut insert = String::from(if cx[value].split_once('\n').is_some_and(|(first, _)| first.ends_with('\r')) { "\r\n" } else { "\n" });
+                        insert.extend(line.chars().take_while(|c| matches!(c, ' ' | '\t')));
+                        if line.trim_end().ends_with(['{', '(', '[', ':']) {
+                            insert.extend(core::iter::repeat_n(' ', width));
+                        }
+                        ed.insert(cx, &insert);
+                    } else { ed.insert(cx, "\n"); }
+                    true
+                }
                 Key::Enter if submit.is_some() => { if let Some(f) = &submit { f(cx) } true }
                 // Several lines: Tab types a tab where the field takes
                 // edits. Shift+Tab and Ctrl+Tab still move focus, so the
                 // keyboard is never kept in.
-                Key::Tab if rows.is_some() && tab_types && !(m.shift || m.control || m.alt || m.platform) && ed.editable(cx) => { ed.insert(cx, "\t"); true }
+                Key::Tab if rows.is_some() && tab_types && !(m.shift || m.control || m.alt || m.platform) && ed.editable(cx) => {
+                    if let Some(width) = indent {
+                        let start = ed.range(cx).0;
+                        let col = cx[value][line_start(&cx[value], start)..start].chars().count();
+                        ed.insert(cx, &" ".repeat(width - col % width));
+                    } else { ed.insert(cx, "\t"); }
+                    true
+                }
                 // One line: Up goes to its start and Down to its end, as on
                 // macOS, and the key goes on to what is around the field (a
                 // combobox's list).
@@ -1746,7 +1803,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // Code scrolls on until its last line is at the top, as code
             // editors do: room for a field's height less a line below it.
             Some(rows) if code => div().text_no_wrap().w_fit().min_w_full()
-                .style_with(move |cx, s| s.min_h(px(LINE * (line_count(cx) + rows as usize - 1) as f32))),
+                .style_with(move |cx, s| s.min_h(px(LINE * (line_count(cx) + visible_rows(cx, rows) - 1) as f32))),
             // Growing, it starts this many lines tall and then follows its text.
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
@@ -1756,6 +1813,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         }.dir(crate::style::Dir::Auto).node_ref(text_ref).bounds(text_bounds).child(text(move |cx| {
             if let (Some(index), Some(color)) = (code_index, viewport_highlight) {
                 let document = &cx[index];
+                if awaiting_pane(cx) {
+                    return Text::styled_document(document.clone(), Vec::new()).in_viewport(document.unmeasured());
+                }
                 return match viewport.and_then(|view| cx[view].as_ref()) {
                     Some(view) => color(cx, document, view.bytes(document)).in_viewport(view.layout(document, &cx[asked])),
                     None => color(cx, document, 0..document.len()),
@@ -1787,6 +1847,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 .child(text(move |cx| {
                     let document = &cx[gutter_document];
                     let gutter_text = Text::styled_document(document.clone(), Vec::new());
+                    if awaiting_pane(cx) { return gutter_text.in_viewport(document.unmeasured()); }
                     match viewport.and_then(|view| cx[view].as_ref()) {
                         Some(view) => gutter_text.in_viewport(view.layout(document, &[])),
                         None => gutter_text,
@@ -1817,7 +1878,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     root = root.scroll_offset(scroll).bounds(field_bounds);
     root.scrolling_part().scroll = Some(if code { (true, true) } else if rows.is_some() { (false, true) } else { (true, false) });
     let pad = if affixed { 0.0 } else { 16.0 };
-    if let Some(rows) = options.max_rows.or(rows) { root = root.max_h(px(20.0 * rows as f32 + pad)); }
+    if !fill_pane && let Some(rows) = options.max_rows.or(rows) { root = root.max_h(px(20.0 * rows as f32 + pad)); }
     root = caps.apply(root);
     root.id = options.id;
     if !affixed {

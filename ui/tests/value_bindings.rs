@@ -157,81 +157,102 @@ fn a_collection_only_reports_selection_edits() {
 #[test]
 fn every_value_builder_accepts_a_seed_a_cell_and_an_observer() {
     Harness::rx(120., 120., |cx| {
-        // Keep type inference at the call site. Both forms must expose the
+        // Keep type inference at the call site. All three forms expose the
         // same callback signature, including for aggregate and optional state.
         macro_rules! check {
-            ($seed:expr, |$v:ident| $builder:expr) => {{
+            ($ty:ty, $seed:expr, |$v:ident| $builder:expr) => {{
                 let $v = $seed;
                 let _ = ($builder).on_change(|_, _| {});
                 let $v = cx.input($seed);
                 let _ = ($builder).on_change(|_, _| {});
+                #[derive(Model)]
+                struct State {
+                    value: $ty,
+                }
+                let $v = cx.model(State { value: $seed }).value;
+                let _ = ($builder).on_change(|_, _| {});
             }};
         }
-        check!(false, |v| Checkbox::new(v));
-        check!(false, |v| Switch::new(v));
-        check!(false, |v| Toggle::new(v));
-        check!(false, |v| Radio::bound(v));
-        check!(Some(1), |v| RadioGroup::new(v));
-        check!(1, |v| NumberInput::new(v));
-        check!(0.5f32, |v| Slider::new(v));
-        check!([0.2, 0.8], |v| RangeSlider::new(v, [title(), title()]));
-        check!(String::new(), |v| TextInput::new(v));
-        check!(String::new(), |v| CodeEditor::new(v));
-        check!(String::new(), |v| Editable::new(
+        check!(bool, false, |v| Checkbox::new(v));
+        check!(bool, false, |v| Switch::new(v));
+        check!(bool, false, |v| Toggle::new(v));
+        check!(bool, false, |v| Radio::bound(v));
+        check!(Option<i32>, Some(1), |v| RadioGroup::new(v));
+        check!(i32, 1, |v| NumberInput::new(v));
+        check!(f32, 0.5f32, |v| Slider::new(v));
+        check!([f32; 2], [0.2, 0.8], |v| RangeSlider::new(
+            v,
+            [title(), title()]
+        ));
+        check!(String, String::new(), |v| TextInput::new(v));
+        check!(String, String::new(), |v| CodeEditor::new(v));
+        check!(String, String::new(), |v| Editable::new(
             v,
             title(),
             title(),
             title()
         ));
-        check!(String::new(), |v| OtpInput::new(v));
-        check!(Vec::<Segment>::new(), |v| TokenField::new(v));
-        check!(Some(1), |v| Select::new(v));
-        check!(vec![1], |v| Combobox::new(v));
-        check!(Some(1), |v| List::new(v));
-        check!(Some(1), |v| Tree::new(v, |_| vec![]));
-        check!(Some(1), |v| TreeSelect::new(title(), v, |_| vec![]));
-        check!(BTreeSet::<i32>::new(), |v| TreeSelect::multiple(
+        check!(String, String::new(), |v| OtpInput::new(v));
+        check!(Vec<Segment>, Vec::<Segment>::new(), |v| TokenField::new(v));
+        check!(Option<i32>, Some(1), |v| Select::new(v));
+        check!(Vec<i32>, vec![1], |v| Combobox::new(v));
+        check!(Option<i32>, Some(1), |v| List::new(v));
+        check!(Option<i32>, Some(1), |v| Tree::new(v, |_| vec![]));
+        check!(Option<i32>, Some(1), |v| TreeSelect::new(
             title(),
             v,
             |_| vec![]
         ));
-        check!(BTreeSet::<i32>::new(), |v| TransferList::new(
-            v,
-            |_| vec![],
-            |_, _| title(),
-            [
-                TransferSide::new(title(), title()),
-                TransferSide::new(title(), title())
-            ],
-            |_, _| title()
-        ));
-        check!(vec![1], |v| TagGroup::new(|_| vec![1])
+        check!(BTreeSet<i32>, BTreeSet::<i32>::new(), |v| {
+            TreeSelect::multiple(title(), v, |_| vec![])
+        });
+        check!(
+            BTreeSet<i32>,
+            BTreeSet::<i32>::new(),
+            |v| TransferList::new(
+                v,
+                |_| vec![],
+                |_, _| title(),
+                [
+                    TransferSide::new(title(), title()),
+                    TransferSide::new(title(), title())
+                ],
+                |_, _| title()
+            )
+        );
+        check!(Vec<i32>, vec![1], |v| TagGroup::new(|_| vec![1])
             .selection(Mode::Multiple, v));
-        check!(vec![1], |v| Listbox::new().items([1]).selection(v));
-        check!(Some(1), |v| GridList::new().items(vec![1]).selection(v));
+        check!(Vec<i32>, vec![1], |v| Listbox::new()
+            .items([1])
+            .selection(v));
+        check!(Option<i32>, Some(1), |v| GridList::new()
+            .items(vec![1])
+            .selection(v));
         let rows = cx.keyed::<i32, String>();
-        check!(Some(1), |v| Table::new(rows).selected(v));
-        check!(vec![1], |v| Table::new(rows).checked(v));
-        check!(Picked::<i32>::none(), |v| Table::new(rows).selection(v));
-        check!(1, |v| ButtonGroup::new().selected(v));
-        check!(vec![1], |v| ButtonGroup::new().selected_all(v));
-        check!(1, |v| TabBar::new(v));
-        check!(vec![1], |v| Accordion::new(v));
-        check!(false, |v| Collapsible::new(v));
-        check!(1usize, |v| Rating::new(v));
-        check!(0usize, |v| Pagination::new(v, 3));
-        check!(0usize, |v| Stepper::new(v));
-        check!(0usize, |v| Carousel::new(v));
-        check!(false, |v| CommandPalette::new(v));
-        check!(false, |v| Dialog::new(v));
-        check!(false, |v| AlertDialog::new(v));
-        check!(false, |v| Sheet::new(v));
-        check!(false, |v| Popover::new().open(v));
-        check!(false, |v| HoverCard::new(div(), |_| div().into()).open(v));
-        check!(false, |v| DropdownMenu::new().open(v));
-        check!(false, |v| ContextMenu::new().open(v));
-        check!(Some(0usize), |v| MenuBar::new().open(v));
-        check!(false, |v| ImagePreview::new(
+        check!(Option<i32>, Some(1), |v| Table::new(rows).selected(v));
+        check!(Vec<i32>, vec![1], |v| Table::new(rows).checked(v));
+        check!(Picked<i32>, Picked::<i32>::none(), |v| Table::new(rows)
+            .selection(v));
+        check!(i32, 1, |v| ButtonGroup::new().selected(v));
+        check!(Vec<i32>, vec![1], |v| ButtonGroup::new().selected_all(v));
+        check!(i32, 1, |v| TabBar::new(v));
+        check!(Vec<i32>, vec![1], |v| Accordion::new(v));
+        check!(bool, false, |v| Collapsible::new(v));
+        check!(usize, 1usize, |v| Rating::new(v));
+        check!(usize, 0usize, |v| Pagination::new(v, 3));
+        check!(usize, 0usize, |v| Stepper::new(v));
+        check!(usize, 0usize, |v| Carousel::new(v));
+        check!(bool, false, |v| CommandPalette::new(v));
+        check!(bool, false, |v| Dialog::new(v));
+        check!(bool, false, |v| AlertDialog::new(v));
+        check!(bool, false, |v| Sheet::new(v));
+        check!(bool, false, |v| Popover::new().open(v));
+        check!(bool, false, |v| HoverCard::new(div(), |_| div().into())
+            .open(v));
+        check!(bool, false, |v| DropdownMenu::new().open(v));
+        check!(bool, false, |v| ContextMenu::new().open(v));
+        check!(Option<usize>, Some(0usize), |v| MenuBar::new().open(v));
+        check!(bool, false, |v| ImagePreview::new(
             v,
             title(),
             title(),
@@ -239,40 +260,63 @@ fn every_value_builder_accepts_a_seed_a_cell_and_an_observer() {
             title()
         )
         .index(0));
-        check!(false, |v| SidebarTrigger::new(v));
-        check!(false, |v| SidebarItem::new(title()).open(v));
-        check!(0usize, |v| Settings::new().selected(v));
-        check!(vec![100f32], |v| Resizable::horizontal().sizes(v));
-        check!((0f32, 1f32), |v| ScrollArea::new(div()).offset(v));
-        check!(DockLayout::new(1), |v| Dock::new(
+        check!(bool, false, |v| SidebarTrigger::new(v));
+        check!(bool, false, |v| SidebarItem::new(title()).open(v));
+        check!(usize, 0usize, |v| Settings::new().selected(v));
+        check!(Vec<f32>, vec![100f32], |v| Resizable::horizontal().sizes(v));
+        check!((f32, f32), (0f32, 1f32), |v| ScrollArea::new(div())
+            .offset(v));
+        check!(DockLayout, DockLayout::new(1), |v| Dock::new(
             v,
             title(),
             title(),
             title()
         ));
-        check!(ChartWindow::all(), |v| Chart::bars(|_| vec![("a", 1.)])
-            .window(v));
-        check!(craft_ui::markdown::Selection::new(), |v| Markdown::new(
-            "Read"
-        )
-        .selection(v));
-        check!(None::<craft_ui::intl::Date>, |v| Calendar::new(v));
-        check!(Period::Month.empty(), |v| Calendar::new(v));
-        check!(None::<craft_ui::intl::Date>, |v| DatePicker::new(v));
-        check!(None::<craft_ui::intl::Date>, |v| DateField::new(v));
-        check!(None::<Time>, |v| TimeField::new(v));
-        check!(None::<Rgba>, |v| ColorPicker::new(v));
-        check!(None::<Rgba>, |v| ColorSwatchPicker::new(v, []));
-        check!(None::<Hsla>, |v| ColorField::new(v));
-        check!(Hsla::default(), |v| ColorWheel::new(v));
-        check!(Hsla::default(), |v| ColorSlider::new(v, ColorChannel::Hue));
-        check!(Hsla::default(), |v| ColorArea::new(
+        check!(ChartWindow, ChartWindow::all(), |v| Chart::bars(|_| vec![
+            ("a", 1.)
+        ])
+        .window(v));
+        check!(
+            craft_ui::markdown::Selection,
+            craft_ui::markdown::Selection::new(),
+            |v| Markdown::new("Read").selection(v)
+        );
+        check!(
+            Option<craft_ui::intl::Date>,
+            None::<craft_ui::intl::Date>,
+            |v| Calendar::new(v)
+        );
+        check!(PeriodSelection, Period::Month.empty(), |v| Calendar::new(v));
+        check!(
+            Option<craft_ui::intl::Date>,
+            None::<craft_ui::intl::Date>,
+            |v| DatePicker::new(v)
+        );
+        check!(
+            Option<craft_ui::intl::Date>,
+            None::<craft_ui::intl::Date>,
+            |v| DateField::new(v)
+        );
+        check!(Option<Time>, None::<Time>, |v| TimeField::new(v));
+        check!(Option<Rgba>, None::<Rgba>, |v| ColorPicker::new(v));
+        check!(Option<Rgba>, None::<Rgba>, |v| ColorSwatchPicker::new(
+            v,
+            []
+        ));
+        check!(Option<Hsla>, None::<Hsla>, |v| ColorField::new(v));
+        check!(Hsla, Hsla::default(), |v| ColorWheel::new(v));
+        check!(Hsla, Hsla::default(), |v| ColorSlider::new(
+            v,
+            ColorChannel::Hue
+        ));
+        check!(Hsla, Hsla::default(), |v| ColorArea::new(
             v,
             ColorChannel::Hue,
             ColorChannel::Saturation
         ));
         #[cfg(feature = "diff")]
-        check!(DiffMode::Unified, |v| DiffView::new("a", "b").mode(v));
+        check!(DiffMode, DiffMode::Unified, |v| DiffView::new("a", "b")
+            .mode(v));
         div().into()
     });
 }

@@ -229,7 +229,7 @@ fn collections_of_one_type_are_apart() {
 fn a_sum_follows_every_write() {
     craft_planes::root(|cx| {
         let c = cx.keyed::<u32, i64>();
-        let s = c.iter().sum(cx);
+        let s = c.incremental().sum(cx);
         assert_eq!(cx[s], 0);
         cx.insert(c, 1, 5);
         cx.insert(c, 2, 7);
@@ -254,7 +254,7 @@ fn a_mapped_sum_reading_a_cell() {
     craft_planes::root(|cx| {
         let c = cx.keyed::<u32, u64>();
         let scale = cx.input(1u64);
-        let s = c.iter().map(move |cx: &craft_planes::Cx, k: &u32, v: &u64| *k as u64 + v * cx[scale]).sum(cx);
+        let s = c.incremental().map(move |cx: &craft_planes::Cx, k: &u32, v: &u64| *k as u64 + v * cx[scale]).sum(cx);
         cx.insert(c, 1, 10);
         cx.insert(c, 2, 20);
         assert_eq!(cx[s], 33);
@@ -274,7 +274,7 @@ fn a_sums_readers_run_on_total_changes() {
     let (runs, r) = counter();
     craft_planes::root(|cx| {
         let c = cx.keyed::<u32, u64>();
-        let s = c.iter().sum(cx);
+        let s = c.incremental().sum(cx);
         let d = cx.derive(move |cx| { r.set(r.get() + 1); cx[s] });
         cx.insert(c, 1, 2);
         cx.insert(c, 2, 3);
@@ -506,7 +506,7 @@ fn a_map_over_a_projection() {
         let c = cx.keyed::<u32, u64>();
         let floor = cx.input(2u64);
         for k in 0..5 { cx.insert(c, k, k as u64); }
-        let big = c.iter().filter(move |cx: &craft_planes::Cx, _: &u32, v: &u64| *v >= cx[floor]).collect(cx);
+        let big = c.incremental().filter(move |cx: &craft_planes::Cx, _: &u32, v: &u64| *v >= cx[floor]).collect(cx);
         let doubled = cx.map(big, |_, _: &u32, v: &u64| v * 2);
         let one = cx.derive(move |cx| cx.map_get(doubled, &3).copied());
         let all = cx.derive(move |cx| cx.map_iter(doubled).map(|(k, v)| (*k, *v)).collect::<Vec<_>>());
@@ -551,9 +551,9 @@ fn a_fold_over_a_map_by_differences() {
         for k in 0..4u32 { cx.insert(c, k, 10); }
         let w = weights.clone();
         let m = cx.map(c, move |cx, k: &u32, v: &u64| { r.set(r.get() + 1); v * cx[w[*k as usize % 4]] });
-        let total = m.iter().sum(cx);
-        let most = m.iter().max(cx);
-        let n = m.iter().count(cx);
+        let total = m.incremental().sum(cx);
+        let most = m.incremental().max(cx);
+        let n = m.incremental().count(cx);
         assert_eq!((cx[total], cx[most], cx[n]), (100, Some((3, 40)), 4));
         assert_eq!(runs.get(), 4);
         cx[weights[1]] = 7;
@@ -570,7 +570,7 @@ fn a_fold_over_a_map_by_differences() {
         assert_eq!((cx[total], cx[most]), (127, Some((0, 50))));
         cx.insert(c, 1, 1);
         assert_eq!(cx[total], 134);
-        let folded = m.iter().fold(cx, 0, |a, b| a + b);
+        let folded = m.incremental().fold(cx, 0, |a, b| a + b);
         assert_eq!(cx[folded], 134);
     });
 }
@@ -582,9 +582,9 @@ fn a_fold_over_a_projected_map() {
         let c = cx.keyed::<u32, u64>();
         let floor = cx.input(2u64);
         for k in 0..5 { cx.insert(c, k, k as u64); }
-        let big = c.iter().filter(move |cx: &craft_planes::Cx, _: &u32, v: &u64| *v >= cx[floor]).collect(cx);
+        let big = c.incremental().filter(move |cx: &craft_planes::Cx, _: &u32, v: &u64| *v >= cx[floor]).collect(cx);
         let doubled = cx.map(big, |_, _: &u32, v: &u64| v * 2);
-        let total = doubled.iter().sum(cx);
+        let total = doubled.incremental().sum(cx);
         assert_eq!(cx[total], 4 + 6 + 8);
         cx[floor] = 4;
         assert_eq!(cx[total], 8);
@@ -863,7 +863,7 @@ fn a_collect_runs_only_the_entries_that_read_a_changed_cell() {
         let floor = cx.input(0u64);
         for k in 0..n { cx.insert(c, k, 1); }
         let w = weights.clone();
-        let p = c.iter().filter_map(move |cx: &craft_planes::Cx, k: &u32, v: &u64| {
+        let p = c.incremental().filter_map(move |cx: &craft_planes::Cx, k: &u32, v: &u64| {
             r.set(r.get() + 1);
             let x = v * cx[w[*k as usize]];
             (x >= cx[floor]).then_some(x)

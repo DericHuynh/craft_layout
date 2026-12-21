@@ -135,6 +135,43 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Poll::Ready(v) => { if let Some(d) = done.take() { d(cx, v) } true }
             Poll::Pending => false,
         });
+        // SAFETY: the future and callback satisfy the bounds of task_in.
+        unsafe { self.schedule(job) }
+    }
+
+    /// Deliver every item, one per turn. Wake again after Ready(Some):
+    /// streams need not wake between buffered items. Cancellation or
+    /// scope disposal drops the producer without invoking completion.
+    pub fn subscribe<S: Stream + Holds<M> + Outlives<B>>(
+        &mut self, source: S,
+        mut item: impl FnMut(&mut Self, S::Item) + Holds<M> + Outlives<B>,
+        closed: impl FnOnce(&mut Self) + Holds<M> + Outlives<B>,
+    ) -> Task<B> {
+        let mut stream = Box::pin(source);
+        let mut closed = Some(closed);
+        let job: Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_> = Box::new(move |cx, ctx| {
+            match stream.as_mut().poll_next(ctx) {
+                Poll::Pending => false,
+                Poll::Ready(Some(value)) => {
+                    item(cx, value);
+                    ctx.waker().wake_by_ref();
+                    false
+                }
+                Poll::Ready(None) => {
+                    if let Some(f) = closed.take() { f(cx); }
+                    true
+                }
+            }
+        });
+        // SAFETY: subscribe checks Holds and Outlives on all three captures.
+        let task = unsafe { self.schedule(job) };
+        let (slot, generation) = (task.index, task.generation);
+        self.cleanup_in_scope(Box::new(move |cx| { cx.drop_job(slot,generation); }));
+        task
+    }
+
+    // SAFETY: callers must check Holds and Outlives on every capture.
+    unsafe fn schedule(&mut self, job: Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_>) -> Task<B> {
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound changes.
         let job: Job<M, B> = unsafe { core::mem::transmute::<Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_>, Job<M, B>>(job) };
         let a = &mut self.g.get_mut().acts;
@@ -193,9 +230,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// question (a different value of `source`) fetches again, the newer
     /// fetch cancelling the older; the last answer stays readable while a
     /// new one is in flight ([`is_pending`](Self::is_pending)).
-    /// [`reload`](Self::reload) asks the same question again. (`std`: an
-    /// async cell.)
-    #[cfg(feature = "std")]
+    /// [`reload`](Self::reload) asks the same question again.
     pub fn resource<S: PartialEq + Clone + Shares<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, source: impl Fn(&Cx<M, B>) -> S + Holds<M> + Outlives<B>, fetch: impl Fn(S) -> Fut + Holds<M> + Outlives<B>) -> Resource<T, B> {
         let question = self.derive_in(source);
         let reload = self.input_in(0u64);
@@ -291,6 +326,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.derive_in(move |cx| match content(cx) { Ok(v) => v, Err(e) => fallback(cx, &e) })
     }
 
+    /// Explicit readiness for all targets, including panic=abort. Compose
+    /// with `latest(cell)?` for each unavailable dependency.
+    pub fn when_ready<T: PartialEq + Shares<M> + Outlives<B>>(
+        &mut self, content: impl Fn(&Self) -> Option<T> + Holds<M> + Outlives<B>,
+        fallback: impl Fn(&Self) -> T + Holds<M> + Outlives<B>,
+    ) -> Derived<T, B> {
+        self.derive_in(move |cx| content(cx).unwrap_or_else(|| fallback(cx)))
+    }
+
     /// A loading boundary: while `content` reads an async value with no
     /// answer yet, the cell shows `fallback` (and is not loading itself, so
     /// effects reading it apply); the answer's arrival shows the content.
@@ -298,7 +342,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// once shown, content stays, pending, unless it reads a cell that never
     /// answered.)
     pub fn loading<T: PartialEq + Shares<M> + Outlives<B>>(&mut self, content: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, fallback: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Derived<T, B> {
-        self.derive_in(move |cx| match cx.attempt(&content) { Some(v) => v, None => fallback(cx) })
+        self.derive_in(move |cx| match cx.attempt(&content) { Some(v) if !cx.reads_initial() => v, _ => fallback(cx) })
     }
 
     // ------------------------------------------------------------ actions

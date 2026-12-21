@@ -13,12 +13,12 @@ fn task(hours: u32, done: bool) -> Task { Task { hours, done } }
 /// A function returning a consumer's cell, for a root or a scope alike,
 /// reading a signal from outside the chain.
 fn open_hours<'h, 's, 'env, C: Build<'h, 's, 'env>>(cx: &mut C, tasks: &'h Keyed<'s, u32, Task>, at_least: &'h Input<'s, u32>, runs: &'h Cell<u32>) -> &'h Derived<'s, u32> where 's: 'h, 'env: 's {
-    tasks.iter().filter(move |cx, _, t| { runs.set(runs.get() + 1); !t.done && t.hours >= cx[at_least] }).map(|_, _, t| t.hours).sum(cx)
+    tasks.incremental().filter(move |cx, _, t| { runs.set(runs.get() + 1); !t.done && t.hours >= cx[at_least] }).map(|_, _, t| t.hours).sum(cx)
 }
 
 /// A function returning a chain, for callers to finish.
 fn open<'h, 's, 'env>(tasks: &'h Keyed<'s, u32, Task>) -> impl Chain<'h, 's, 'env, Key = u32, Value = Task, Item = Task, Order = KeyOrder> + Clone where 's: 'h, 'env: 's {
-    tasks.iter().filter(|_, _, t| !t.done)
+    tasks.incremental().filter(|_, _, t| !t.done)
 }
 
 /// A user's own adapter on any chain of tasks, as itertools extends
@@ -88,7 +88,7 @@ fn a_component_builds_several_consumers_from_one_chain() {
         let tasks = tasks(cx);
         let runs = &runs;
         // Passed by reference; the component clones what it consumes.
-        let rows = tasks.iter().filter(move |_, _, t| { runs.set(runs.get() + 1); !t.done });
+        let rows = tasks.incremental().filter(move |_, _, t| { runs.set(runs.get() + 1); !t.done });
         let (count, total, top) = summary(cx, &rows);
         assert_eq!((cx[count], cx[total]), (4, 22));
         assert_eq!(cx[top], [(5, 13), (3, 5), (1, 3)]);
@@ -98,7 +98,7 @@ fn a_component_builds_several_consumers_from_one_chain() {
         assert_eq!(cx[top], [(1, 20), (5, 13), (3, 5)]);
         assert_eq!(runs.get() - before, 3, "the changed entry, once in each of three consumers");
         // In a scope, the same component; its consumers go with it.
-        let (child, (c, t)) = cx.scope(|cx| { let (c, t, _) = summary(cx, &tasks.iter().filter(|_, _, t| t.done)); (cx[c], cx[t]) });
+        let (child, (c, t)) = cx.scope(|cx| { let (c, t, _) = summary(cx, &tasks.incremental().filter(|_, _, t| t.done)); (cx[c], cx[t]) });
         assert_eq!((c, t), (1, 8));
         cx.dispose_scope(child);
     });

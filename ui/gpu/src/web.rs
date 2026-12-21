@@ -15,7 +15,6 @@
 use crate::composite::Compositor;
 use crate::renderer::{Renderer, frame_texture};
 use craft_ui::render::damage::IRect;
-use craft_ui::render::Scene;
 use craft_ui::web::host;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -263,38 +262,34 @@ impl Gpu {
         }
         let mut outline = |font, glyph| host::app(|app: &mut craft_ui::web::WebApp| app.glyph_outline(font, glyph).to_vec()).unwrap_or_default();
         let t_record = now_ms();
-        if frame.composited {
-            // One submission: the canvas into the root layer, the tiles,
-            // the composite.
-            self.compositor.draw(&mut self.renderer, &self.device, &self.queue, &self.target, frame, background, scale, &mut outline);
-        } else if resized && !frame.full {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui frame") });
+        if !frame.composited && resized && !frame.full {
             self.compositor.stats = Default::default();
-            // A new texture holds nothing yet: draw everything.
             let scene = host::app(|app| app.harness().paint_shifted()).unwrap_or_default();
             let whole = IRect { x0: 0, y0: 0, x1: width as i32, y1: height as i32 };
-            self.renderer.render(&self.device, &self.queue, &self.target, &[(whole, &scene)], background, scale, &mut outline);
+            let jobs = [crate::renderer::Job { target: &self.target, origin: (0, 0), passes: vec![(whole, &scene)], background, clear: true }];
+            self.renderer.record(&self.device, &mut encoder, &jobs, scale, &mut outline);
         } else {
-            self.compositor.stats = Default::default();
-            let passes: Vec<(IRect, &Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
-            self.renderer.render_frame(&self.device, &self.queue, &self.target, &frame.moves, &passes, background, scale, &mut outline);
+            self.compositor.record(&mut self.renderer, &self.device, &mut encoder, &self.target, frame, background, scale, &mut outline);
         }
         let t_acquire = now_ms();
         let surface_texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
+                self.renderer.submit(&self.queue, encoder);
                 return false;
             }
             other => {
                 web_sys::console::warn_1(&format!("craft_ui_gpu: no canvas texture this frame: {other:?}").into());
+                self.renderer.submit(&self.queue, encoder);
                 return false;
             }
         };
         let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let t_present = now_ms();
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui present") });
         self.blitter.copy(&self.device, &mut encoder, &self.view, &view);
-        self.queue.submit([encoder.finish()]);
+        self.renderer.submit(&self.queue, encoder);
         self.queue.present(surface_texture);
         let t_end = now_ms();
         PHASES.with(|p| {

@@ -1,4 +1,4 @@
-//! Incremental iteration over a collection: `items.iter()`, then stages
+//! Incremental iteration over a collection: `items.incremental()`, then stages
 //! (`map`, `filter`, `filter_map`, `sort_by`, `unordered`), then a
 //! consumer that makes a cell kept up to date entry by entry.
 //!
@@ -130,7 +130,7 @@ impl<T: Sum + for<'a> AddAssign<&'a T> + for<'a> SubAssign<&'a T> + Clone + Part
 /// craft_reactive::root(|cx| {
 ///     let prices = cx.keyed::<&str, u32>();
 ///     for (item, p) in [("tea", 3), ("cake", 5), ("pie", 7)] { cx.insert(prices, item, p); }
-///     let dear = prices.iter().dear();
+///     let dear = prices.incremental().dear();
 ///     // One chain, two consumers, each incremental.
 ///     let (count, total) = (dear.clone().count(cx), dear.sum(cx));
 ///     assert_eq!((cx[count], cx[total]), (2, 12));
@@ -413,7 +413,7 @@ impl<'h, 's: 'h, 'env: 's, K: Ord + Clone + 's, W: Clone + PartialEq + 's> Colle
     }
 }
 
-/// A collection's entries in key order ([`Keyed::iter`]): the chain's
+/// A collection's entries in key order ([`Keyed::incremental`]): the chain's
 /// source.
 pub struct Iter<'h, 's, K, V> { source: &'h Keyed<'s, K, V> }
 
@@ -430,21 +430,21 @@ impl<'s, K, V> Keyed<'s, K, V> {
     ///     let prices = cx.keyed::<&str, u32>();
     ///     cx.insert(prices, "tea", 3);
     ///     cx.insert(prices, "cake", 5);
-    ///     let total = prices.iter().sum(cx);
-    ///     let dear = prices.iter().filter(|_, _, &p| p > 4).count(cx);
-    ///     let top = prices.iter().max(cx);
-    ///     let cheapest = prices.iter().sort_by_key(|_, _, &p| p).first(cx);
+    ///     let total = prices.incremental().sum(cx);
+    ///     let dear = prices.incremental().filter(|_, _, &p| p > 4).count(cx);
+    ///     let top = prices.incremental().max(cx);
+    ///     let cheapest = prices.incremental().sort_by_key(|_, _, &p| p).first(cx);
     ///     assert_eq!((cx[total], cx[dear], cx[top], cx[cheapest]), (8, 1, Some(("cake", 5)), Some(("tea", 3))));
     ///     cx.insert(prices, "pie", 2); // each consumer takes in one entry
     ///     assert_eq!((cx[total], cx[dear], cx[top], cx[cheapest]), (10, 1, Some(("cake", 5)), Some(("pie", 2))));
     /// });
     /// ```
-    pub fn iter<'h>(&'h self) -> Iter<'h, 's, K, V> { Iter { source: self } }
+    pub fn incremental<'h>(&'h self) -> Iter<'h, 's, K, V> { Iter { source: self } }
 }
 
 impl<'s, K, V> Projection<'s, K, V> {
-    /// The entries in key order ([`Keyed::iter`]).
-    pub fn iter<'h>(&'h self) -> Iter<'h, 's, K, V> { Iter { source: self.keyed() } }
+    /// The entries in key order ([`Keyed::incremental`]).
+    pub fn incremental<'h>(&'h self) -> Iter<'h, 's, K, V> { Iter { source: self.keyed() } }
 }
 
 impl<'h, 's, 'env, K: Ord + Clone + 's, V: 's> Chain<'h, 's, 'env> for Iter<'h, 's, K, V> {

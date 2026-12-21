@@ -58,3 +58,29 @@ fn moved_pixels_match_a_full_repaint() {
         craft_ui::debug::set_pixel_moves(false);
     }
 }
+
+/// Whole-pixel scrolling can move a plain subtree even if another part of
+/// the window rotates. A rotation inside the scrollport needs fresh paint.
+#[test]
+fn only_rotations_in_the_scrolling_content_prevent_copying() {
+    use craft_ui::prelude::*;
+    for rotate_inside in [false, true] {
+        craft_ui::debug::set_compositing(false);
+        craft_ui::debug::set_pixel_moves(true);
+        let mut app = WebApp::rx(400., 300., move |_| {
+            let bar = || column().w(px(40.)).h(px(20.)).bg(rgb(0x6387cd)).visual_rotate(10.);
+            let content = column().h(px(900.)).flex_shrink_0().bg(rgb(0x334155));
+            let content = if rotate_inside { content.child(bar()) } else { content };
+            row().size_full()
+                .child(column().w(px(200.)).h_full().overflow_y_scroll().bg(rgb(0x192334)).child(content))
+                .child(column().w(px(200.)).h_full().items_center().child(bar()))
+                .into()
+        });
+        app.check_frames();
+        app.frame_passes(0.);
+        app.harness().scroll(craft_ui::app::Target::Point(50., 80.), 30.);
+        let (frame, _) = app.frame_passes(16.).expect("scroll frame");
+        craft_ui::debug::set_pixel_moves(false);
+        assert_eq!(frame.moves.is_empty(), rotate_inside);
+    }
+}
