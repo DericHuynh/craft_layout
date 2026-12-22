@@ -63,7 +63,8 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[items] != v { cx[items] = v; cx[selected] = alloc::vec![]; cx[removed] = alloc::vec![]; }
     });
     let animals = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
-    let selects = move |cx: &rx::Ctx<'b>| cx[mode] > 0;
+    let any = move |cx: &rx::Ctx<'b>| cx[sample] != 3;
+    let selects = move |cx: &rx::Ctx<'b>| any(cx) && cx[mode] > 0;
     let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], cx[error], cx[tooltips]);
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
         .child(Button::new(M::ResetTags).outline().on_click(move |cx| {
@@ -118,9 +119,9 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(sample, Arg::Sample, &[M::SampleAnimals, M::SampleFruits, M::SampleLinks, M::SampleNothing]),
-        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
-        bool_arg(replace, Arg::Replace).when(selects), bool_arg(on_release, Arg::OnRelease).when(selects), bool_arg(removable, Arg::Removable),
-        bool_arg(disabled, Arg::Disabled).when(animals), bool_arg(actions, Arg::Actions), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl), bool_arg(tooltips, Arg::TagTooltips).when(animals),
+        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]).when(any),
+        bool_arg(replace, Arg::Replace).when(selects), bool_arg(on_release, Arg::OnRelease).when(selects), bool_arg(removable, Arg::Removable).when(any),
+        bool_arg(disabled, Arg::Disabled).when(animals), bool_arg(actions, Arg::Actions).when(any), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl), bool_arg(tooltips, Arg::TagTooltips).when(animals),
     ] }
 }
 
@@ -1514,7 +1515,8 @@ fn diff_view<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(layout, Arg::DiffLayout, &[M::DiffUnified, M::DiffSideBySide]),
         choice(sample, Arg::Sample, &[M::SampleRust, M::SampleJson]),
         choice(language, Arg::Language, &[M::LangOfSample, M::LangRust, M::LangJson, M::LangPlain]),
-        bool_arg(structural, Arg::Structural),
+        // Plain text has no structure.
+        bool_arg(structural, Arg::Structural).when(move |cx| cx[language] != 3),
         bool_arg(live_edit, Arg::LiveEdit),
     ] }
 }

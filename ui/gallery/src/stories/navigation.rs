@@ -141,7 +141,7 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ArgControl::new(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step))
             .when(move |cx| cx[example] < 2 && !(progress(cx) && cx[empty])),
         bool_arg(vertical, Arg::Vertical).when(steps), bool_arg(readonly, Arg::ReadOnly).when(simple), bool_arg(navigation, Arg::Actions).when(steps),
-        bool_arg(skip, Arg::Skip).when(move |cx| cx[example] < 2), bool_arg(disabled, Arg::Disabled).when(move |cx| cx[example] < 6 && !progress(cx)), bool_arg(empty, Arg::Empty).when(progress),
+        bool_arg(skip, Arg::Skip).when(steps), bool_arg(disabled, Arg::Disabled).when(move |cx| cx[example] < 6 && !progress(cx)), bool_arg(empty, Arg::Empty).when(progress),
         choice(completion, Arg::Value, &[W::Inferred, W::None, W::Unknown, W::First, W::Second, W::FirstTwo, W::Third]).when(wizard),
         bool_arg(step_labels, Arg::LabelledBy).when(wizard), bool_arg(autofocus, Arg::AutoFocus).when(wizard), bool_arg(random, Arg::AllowsEmpty).when(wizard),
     ] }
@@ -623,6 +623,7 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         code
     });
     let plain = move |cx: &rx::Ctx<'b>| !cx[drag_selection] && cx[demo] == 0;
+    let picks = move |cx: &rx::Ctx<'b>| plain(cx) && cx[many];
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(drag_selection, Arg::TreeDragSelection),
         choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath, M::TreeNamedSections, M::TreeSectionDrops, M::TreeDragIndicators, M::TreeHandleOnly, M::TreeDropNextToDisabled, M::TreeRootDrops, M::TreeTransfers])
@@ -632,13 +633,13 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(many, Arg::PickMany).when(move |cx| plain(cx) || !cx[drag_selection] && cx[demo] >= 20),
         // Which way Left and Right go: while the focus rests on rows.
         bool_arg(rtl, Arg::Rtl).when(move |cx| plain(cx) && !matches!(cx[controls], 3 | 4)),
-        bool_arg(keep, Arg::EscapeKeeps).when(plain),
-        bool_arg(wrap, Arg::FocusWrap).when(plain),
+        bool_arg(keep, Arg::EscapeKeeps).when(picks),
+        bool_arg(wrap, Arg::FocusWrap).when(move |cx| plain(cx) && cx[controls] != 3),
         bool_arg(long, Arg::Long).when(plain),
         bool_arg(off, Arg::Disabled).when(move |cx| !cx[drag_selection] && cx[demo] <= 5),
         bool_arg(described, Arg::Description).when(move |cx| plain(cx) && small(cx)),
         bool_arg(boxes, Arg::Checkboxes).when(plain),
-        bool_arg(replace, Arg::Replace).when(plain),
+        bool_arg(replace, Arg::Replace).when(picks),
         bool_arg(links, Arg::Links).when(move |cx| plain(cx) && small(cx)),
         bool_arg(on_release, Arg::OnRelease).when(plain),
         choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]).when(plain),

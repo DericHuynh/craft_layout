@@ -188,8 +188,9 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![
         choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented]),
         bool_arg(vertical, Arg::Vertical),
-        bool_arg(manual, Arg::Manual),
-        bool_arg(wrap, Arg::FocusWrap),
+        // Which tab the keys reach: with one to reach.
+        bool_arg(manual, Arg::Manual).when(move |cx| cx[availability] != 2),
+        bool_arg(wrap, Arg::FocusWrap).when(move |cx| cx[availability] != 2),
         bool_arg(rtl, Arg::Rtl),
         bool_arg(disabled, Arg::Disabled),
         choice(availability, Arg::TabAvailability, &[M::AllTabsEnabled, M::FirstTabDisabled, M::AllTabsDisabled]),
@@ -864,15 +865,17 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
     let alone = move |cx: &rx::Ctx<'b>| !nests(cx);
+    // What the zone takes the note, and not only files, for.
+    let taken = move |cx: &rx::Ctx<'b>| alone(cx) && !matches!(cx[preferred], 3 | 5);
     Parts { canvas, code, controls: alloc::vec![
         ArgControl::new(Arg::DropVisibility, TabBar::new(visibility).pill().wrap().id(Arg::DropVisibility)
             .tab(0, M::DropShowAll).tab(1, M::DropFirstHidden).tab(2, M::DropHideBackup).tab(3, M::DropHideSource)
             .tab(4, M::DropNestedTargets).tab(5, M::DropContainingTarget).tab(6, DropZoneMsg::BothTargets)
             .tab(7, DropZoneMsg::AddTarget).tab(8, DropZoneMsg::AddOther).tab(9, DropZoneMsg::TouchInstructions)),
         bool_arg(disabled, Arg::Disabled).when(alone), bool_arg(named, Arg::Label).when(move |cx| alone(cx) && cx[visibility] != 1), bool_arg(drag_enabled, Arg::Drag).when(alone),
-        bool_arg(copy_only, Arg::CopyText).when(move |cx| alone(cx) && cx[preferred] != 1), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
+        bool_arg(copy_only, Arg::CopyText).when(move |cx| taken(cx) && cx[preferred] != 1), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
             M::DropRefuseOperation.into(), M::DropCopyOnlyOffer.into(), DropZoneMsg::MovePlainFiles.into()]).when(alone),
-        choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]).when(alone),
+        choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]).when(move |cx| taken(cx) && (cx[preferred] != 4 || cx[copy_only])),
         bool_arg(remove_target, Arg::Removable).when(alone),
     ] }
 }

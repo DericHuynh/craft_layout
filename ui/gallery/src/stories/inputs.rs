@@ -331,7 +331,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).label(\"Text field\").placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
             if multiline { "\n    .multiline(4)" } else { "" }, if tab_types { "\n    .tab_types()" } else { "" }, if labelled { "\n    .labelled_by(Section::Billing)" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes), bool_arg(labelled, Arg::LabelledBy)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes).when(move |cx| cx[multiline]), bool_arg(labelled, Arg::LabelledBy)] }
 }
 
 pub(super) const COMBOBOX: Spec = Spec {
@@ -1300,8 +1300,10 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         s
     });
     Parts { canvas, code, controls: alloc::vec![
-        bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany),
-        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus), bool_arg(required, Arg::Required), bool_arg(isolate, Arg::IsolateAccessibility),
+        // Without rows there is nothing to search, choose or clear.
+        bool_arg(searchable, Arg::Searchable).when(move |cx| !cx[empty]), bool_arg(clearable, Arg::Clearable).when(move |cx| !cx[empty]), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany),
+        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty).when(move |cx| cx[empty] || cx[searchable]),
+        choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]).when(move |cx| !cx[empty]), bool_arg(auto_focus, Arg::AutoFocus), bool_arg(required, Arg::Required), bool_arg(isolate, Arg::IsolateAccessibility),
     ] }
 }
 
@@ -1635,7 +1637,8 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![
         choice(zoned, Arg::Sample, &[ZonedDateCopy::Date, ZonedDateCopy::Month, ZonedDateCopy::Day]),
         bool_arg(required, Arg::Required).when(dated), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
-        bool_arg(controlled, Arg::Invalid).when(dated),
+        // Off by the app, whatever the form finds missing.
+        bool_arg(controlled, Arg::Invalid).when(move |cx| dated(cx) && cx[required]),
         choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateJapanese, M::DateArabic, M::DateThai, M::DateSpanish]).when(dated),
     ] }
 }
@@ -2405,6 +2408,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let options = move |cx: &rx::Ctx<'b>| shown(cx) == Shown::Options;
     let placed = move |cx: &rx::Ctx<'b>| matches!(shown(cx), Shown::Options | Shown::Positioned);
     let chosen = move |cx: &rx::Ctx<'b>| matches!(shown(cx), Shown::Options | Shown::Dialog);
+    let picks = move |cx: &rx::Ctx<'b>| options(cx) && cx[mode] != 0;
     // The options the story lists itself, not a page or a search's answer.
     let listed = move |cx: &rx::Ctx<'b>| options(cx) && !cx[pages] && cx[search] != 5;
     Parts { canvas, code, controls: alloc::vec![
@@ -2416,11 +2420,11 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ArgControl::new(Arg::Action, Switch::new(focus_on_select).label(L::MoveFocusOnSelection).id(Arg::Action)).when(move |cx| !cx[removable] && cx[drag] < 3),
         bool_arg(dialog, Arg::Contain).when(move |cx| !cx[removable] && cx[drag] < 3 && !cx[focus_on_select]),
         choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]).when(chosen),
-        bool_arg(replace, Arg::Replace).when(options),
+        bool_arg(replace, Arg::Replace).when(picks),
         bool_arg(horizontal, Arg::Horizontal).when(placed),
         bool_arg(rtl, Arg::Rtl).when(placed),
         choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]).when(options),
-        bool_arg(keep, Arg::EscapeKeeps).when(chosen),
+        bool_arg(keep, Arg::EscapeKeeps).when(move |cx| chosen(cx) && cx[mode] != 0),
         bool_arg(actions, Arg::Actions).when(options),
         bool_arg(empty, Arg::Empty).when(move |cx| listed(cx) || shown(cx) == Shown::Positioned),
         bool_arg(long, Arg::Long).when(move |cx| placed(cx) && !cx[pages]),
@@ -2433,11 +2437,11 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(named, Arg::Label).when(options),
         bool_arg(auto_focus, Arg::AutoFocus).when(options),
         ArgControl::new(Arg::OnRelease, TabBar::new(timing).pill().wrap().id(Arg::OnRelease)
-            .tab(0, L::DefaultTiming).tab(1, L::PointerDown).tab(2, L::PointerUp)).when(options),
+            .tab(0, L::DefaultTiming).tab(1, L::PointerDown).tab(2, L::PointerUp)).when(move |cx| picks(cx) && cx[drag] == 0),
         bool_arg(all, Arg::Checked).when(options),
         bool_arg(grouped, Arg::Sections).when(listed),
         bool_arg(links, Arg::Links).when(options),
-        bool_arg(separator, Arg::Separator).when(listed),
+        bool_arg(separator, Arg::Separator).when(move |cx| listed(cx) && cx[drag] != 2),
     ] }
 }
 
@@ -2699,6 +2703,7 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let grid = move |cx: &rx::Ctx<'b>| cx[drag] == 0 && !cx[dialog];
     // While it has rows.
     let rows = move |cx: &rx::Ctx<'b>| grid(cx) && cx[empty] == 0;
+    let picks = move |cx: &rx::Ctx<'b>| rows(cx) && cx[mode] != 0;
     let dragged = move |cx: &rx::Ctx<'b>| matches!(cx[drag], 1..=6);
     let placed = move |cx: &rx::Ctx<'b>| cx[drag] == 7;
     Parts { canvas, code, controls: alloc::vec![
@@ -2709,20 +2714,20 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         bool_arg(drag_disabled, Arg::Disabled).when(dragged),
         bool_arg(dialog, Arg::Contain).when(move |cx| cx[drag] == 0),
         choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]).when(rows),
-        bool_arg(replace, Arg::Replace).when(rows),
-        bool_arg(checks, Arg::Checkboxes).when(rows),
+        bool_arg(replace, Arg::Replace).when(picks),
+        bool_arg(checks, Arg::Checkboxes).when(picks),
         bool_arg(tabs, Arg::TabKeys).when(rows),
         choice(focusing, Arg::ChildFocus, &[M::FocusRows, M::FocusControls, M::FocusControlsArrows]).when(rows),
         bool_arg(layout, Arg::GridLayout).when(move |cx| rows(cx) || placed(cx)),
         bool_arg(horizontal, Arg::Horizontal).when(move |cx| rows(cx) || dragged(cx) || placed(cx)),
         bool_arg(rtl, Arg::Rtl).when(move |cx| grid(cx) || placed(cx)),
-        bool_arg(keep, Arg::EscapeKeeps).when(rows),
+        bool_arg(keep, Arg::EscapeKeeps).when(picks),
         bool_arg(actions, Arg::Actions).when(move |cx| rows(cx) || dragged(cx)),
         choice(empty, Arg::Empty, &[M::EmptyOff, M::EmptyText, M::EmptyControls]).when(move |cx| grid(cx) && !cx[pages] || placed(cx)),
         bool_arg(long, Arg::Long).when(move |cx| cx[drag] < 8 && !(cx[drag] == 0 && (cx[dialog] || cx[pages]))),
         bool_arg(sections, Arg::Sections).when(move |cx| rows(cx) && !cx[pages] || dragged(cx)),
         bool_arg(pages, Arg::InPages).when(grid),
-        bool_arg(on_release, Arg::OnRelease).when(rows),
+        bool_arg(on_release, Arg::OnRelease).when(picks),
         bool_arg(all, Arg::Preselected).when(move |cx| rows(cx) || dragged(cx)),
         bool_arg(required, Arg::Required).when(rows),
         bool_arg(links, Arg::Links).when(rows),

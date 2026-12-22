@@ -5856,8 +5856,8 @@ mod grid_list {
     #[test]
     fn autofocus_leaves_a_grid_with_no_selection_empty() {
         play(Story::GridList, vec![
-            s("click:none", "Turn off selection"),
             s("click:#Arg::Replace", "Ask for selection to follow focus"),
+            s("click:none", "Turn off selection"),
             s("click:Focus the first row", "Autofocus still reaches the first row")
                 .check(C::focused("@Cat")).check(C::never_says("Cat", "selection state"))
                 .check(C::text("#Ids::Value", "Selected: 0")),
