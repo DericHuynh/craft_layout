@@ -226,8 +226,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             None => {
                 #[cfg(feature = "std")]
                 if self.gr().running == PAR { par::conflict() }
-                // Its cells hold the slot: never reused.
-                self.g().fams[f as usize].marks.clear(GHOST, s);
+                // Its cells hold the slot: never another key's.
+                let marks = &mut self.g().fams[f as usize].marks;
+                marks.set(PINNED, s);
+                marks.clear(GHOST, s);
                 let b = self.aspect_block::<V>(af);
                 // SAFETY: an `AspectCol`.
                 let col = unsafe { &*(self.gr().fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol) };

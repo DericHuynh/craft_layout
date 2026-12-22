@@ -95,7 +95,8 @@ fn collection_basics() {
         assert_eq!(cx.iter(c).count(), 1);
         cx.insert(c, "c", 3);
         cx.insert(c, "b", 4);
-        assert_eq!(cx.iter(c).collect::<Vec<_>>(), vec![(&"b", &4), (&"a", &11), (&"c", &3)]);
+        assert_eq!(cx.iter(c).collect::<Vec<_>>(), vec![(&"c", &3), (&"a", &11), (&"b", &4)], "c took b's place");
+        assert_eq!(cx.keys_in_order(c), ["a", "b", "c"]);
     });
 }
 

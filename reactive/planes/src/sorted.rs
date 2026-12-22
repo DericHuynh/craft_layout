@@ -9,9 +9,9 @@
 //! with no branch, which the compiler vectorizes for plain keys (numbers,
 //! small tuples of them). An insert moves at most a block's keys; a full
 //! block splits in two, but a key past every other starts a new block
-//! (keys made in rising order fill their blocks). Keys are removed only
-//! when their slots are reused (a collection's slot made by a missing
-//! key's read, which nothing reads any more).
+//! (keys made in rising order fill their blocks). A key is removed only
+//! when its slot goes to another (a removed entry's, or one made by a
+//! missing key's read, once nothing needs it).
 //!
 //! A lookup first tries where the last one found its key, and the places
 //! next to it: a pass over a tree reads its elements' keys mostly in

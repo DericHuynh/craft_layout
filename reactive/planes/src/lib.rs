@@ -222,11 +222,21 @@ const PRESENT: usize = 3;
 const DELIVER: usize = 5;
 /// A sink to fold again whole (a cell its map reads changed).
 const GENERAL: usize = 6;
-/// A collection's slot made by a missing key's read: free to reuse while
-/// not present (an insert leaves the mark, a removal takes it off: a slot
-/// that held an entry is never reused, sinks may still owe it a
-/// difference). A plane sinks and effects use, never a collection.
+/// A collection's slot whose key has no entry: made by a missing key's
+/// read, or left by a removed entry. Another key may take it once nothing
+/// reads it or owes it anything (`Cx::slot_owed`). An insert leaves the
+/// mark (it counts only while not present). A plane sinks and effects use,
+/// never a collection.
 const GHOST: usize = GENERAL;
+/// A collection's slot held for good: its entry's model cells name it
+/// (`cells_of`). A plane effects use, never a collection.
+const PINNED: usize = DELIVER;
+/// A slot on its family's `free` list, so that it is there once (a
+/// collection's, a transient family's). A plane effects use alone.
+const FREED: usize = PENDING;
+/// Slots a collection lets its sinks owe before it has them start over
+/// (`Cx::recover_owed`), at least.
+const OWED: usize = 64;
 /// How many times a sink folds again in one run (`Cx::refold`) before it
 /// is left to fold whole at its next run.
 const REFOLD_LIMIT: usize = 8;
@@ -668,6 +678,13 @@ trait Ops<M: Mode, B: Brand> {
     /// A sink: entry `slot` of its source is about to change (`old`: a
     /// pointer to its value before, if it had one).
     fn note(&self, _slot: u32, _old: Option<*const ()>) {}
+    /// A sink: whether it has yet to take off what it last folded for
+    /// entry `slot` of its source (gone since), which it needs the entry's
+    /// key for.
+    fn owes(&self, _slot: u32) -> bool { false }
+    /// A sink: entry `slot` of its source is gone, and another key takes
+    /// the slot. `col`: the source's `KeyedData`, the old key still there.
+    fn leaves(&self, _slot: u32, _col: *const ()) {}
     /// A sink: cell `x`, which it read, changed. Whether it noted the
     /// entries that read it (then it runs those alone; else it folds
     /// everything again).
@@ -1689,7 +1706,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A missing key's slot, or a transient member, nothing reads now:
         // free, to reuse.
         let s = slot_of(target);
-        if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) { fam.free.push(s); }
+        if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) && fam.marks.set(FREED, s) { fam.free.push(s); }
+    }
+
+    /// Slot `x` reads nothing any more: off its sources' readers, its list
+    /// empty.
+    fn cut(fams: &mut Col<Fam<M, B>>, x: Id) {
+        let mut k = 0;
+        while let Some(&src) = Self::sources_in(fams, x).get(k) { Self::unsubscribe(fams, src, x); k += 1; }
+        let fam = &mut fams[fam_of(x) as usize];
+        let w = &mut fam.sources[slot_of(x) as usize];
+        if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
+        *w = NONE;
     }
 
     /// Whether nothing reads slot `s` (subscribed: a read in a run not
@@ -3581,7 +3609,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.gr().fams[f as usize].marks.blocks.iter().map(|b| b[PRESENT].count_ones() as usize).sum()
     }
 
-    /// The keys of collection `c`, in slot order (a read of its members, as
+    /// The keys of collection `c`, in `iter`'s order (a read of its members, as
     /// `len`: an edit to an entry does not run the rule again).
     pub fn keys<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = &'a C::K> where C::K: Ord + Clone + 'a, C::V: 'a {
         let f = c.fam_in(self);
@@ -3948,18 +3976,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let Some(s) = index.get(key) else { return false };
         if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) || fam.proxy != NO_PROXY { return false; }
         let x = id(f, s);
-        let mut k = 0;
-        while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
+        Self::cut(&mut g.fams, x);
         let fam = &mut g.fams[f as usize];
-        let w = &mut fam.sources[s as usize];
-        if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
-        *w = NONE;
         // SAFETY: a present slot holds its value; its key stays in the slot
         // (dropped when the slot is reused or the family goes).
         if fam.marks.get(PRESENT, s) { unsafe { (*col.vals.at(s)).assume_init_drop() } }
         index.remove(key);
         let (b, bit) = fam.marks.block(s);
         for p in b.iter_mut() { *p &= !bit; }
+        fam.marks.set(FREED, s);
         fam.free.push(s);
         true
     }
@@ -3974,15 +3999,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         loop {
             let s = g.fams[f as usize].free.pop()?;
+            g.fams[f as usize].marks.clear(FREED, s);
             let fam = &g.fams[f as usize];
             if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
             let x = id(f, s);
-            let mut k = 0;
-            while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
+            Self::cut(&mut g.fams, x);
             let fam = &mut g.fams[f as usize];
-            let w = &mut fam.sources[s as usize];
-            if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
-            *w = NONE;
             // SAFETY: a family's column is `MemberCol<K, V>` (`repr(C)`).
             let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const MemberCol<K, V>) };
             unsafe {
@@ -4007,7 +4029,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 /// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
 /// ()>` (`Vec`'s layout does not depend on its element).
 #[repr(C)]
-struct KeyedData<K, V> { index: Sorted<K>, keys: Vec<K>, vals: Vec<MaybeUninit<V>> }
+struct KeyedData<K, V> {
+    index: Sorted<K>,
+    keys: Vec<K>,
+    vals: Vec<MaybeUninit<V>>,
+    /// Slots of keys gone that something still owed when a new key looked
+    /// for one, the oldest first; and how many may gather before the
+    /// sinks start over instead.
+    owed: Vec<u32>,
+    owed_limit: usize,
+}
+impl<K, V> KeyedData<K, V> {
+    fn new(index: Sorted<K>) -> Self { KeyedData { index, keys: Vec::new(), vals: Vec::new(), owed: Vec::new(), owed_limit: OWED } }
+}
 /// What the oracle needs of a collection's keys: `Ord` (every key type
 /// a collection has), nothing in other builds.
 #[cfg(feature = "oracle")]
@@ -4051,6 +4085,7 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         let d = self.0.get_mut();
         d.vals.clear();
         d.keys.clear();
+        d.owed.clear();
         d.index = d.index.emptied();
     }
 }
@@ -4069,7 +4104,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     fn keyed_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self, index: Sorted<K>) -> Keyed<K, V, B> {
-        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index, keys: Vec::new(), vals: Vec::new() })));
+        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData::new(index))));
         let fam = self.new_fam(Kind::Keyed, col);
         Keyed::at(id(fam, WHOLE), self.g.get_mut().root)
     }
@@ -4124,14 +4159,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn insert<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: K, v: V) {
         self.before_write();
         let f = fam_of(c.of(self));
+        let (s, _) = self.keyed_slot::<K, V>(f, key);
         let col = self.keyed_col::<K, V>(f);
-        let next = col.keys.len() as u32;
-        let (s, made) = col.index.get_or_insert(key.clone(), || next);
-        if made {
-            col.keys.push(key);
-            col.vals.push(MaybeUninit::uninit());
-            self.g.get_mut().fams[f as usize].slot();
-        }
         let had = self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
@@ -4163,24 +4192,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A rule read `key`, missing from collection `f`: the key takes a slot
     /// (no value), which the rule reads, so its arrival (an insert, a
     /// projection's write) wakes that rule alone. Once nothing reads it
-    /// the slot is freed, to reuse (as Solid's `createSelector` drops a
-    /// key with its last listener). Outside a rule, nothing.
+    /// the slot is another key's to take (as Solid's `createSelector` drops
+    /// a key with its last listener). Outside a rule, nothing.
     #[cold]
     fn absent_key<K: Ord + Clone, V>(&self, f: u32, key: &K) {
         if outside(self.gr().running) { return; }
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::conflict() }
-        let s = if self.gr().fams[f as usize].free.is_empty() { self.keyed_slot::<K, V>(f, key.clone()).0 } else { self.keyed_reuse::<K, V>(f, key.clone()).0 };
+        let (s, _) = self.keyed_slot::<K, V>(f, key.clone());
         self.g().fams[f as usize].marks.set(GHOST, s);
         self.record(id(f, s));
     }
 
     /// `key`'s slot in collection `f`, made if it has none; whether made.
-    /// (Freed slots are reused by missing keys' reads, `absent_key`: an
-    /// insert tests nothing more.)
     #[inline(always)]
     pub(crate) fn keyed_slot<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
+        if !(self.gr().fams[f as usize].free.is_empty() && col.owed.is_empty()) { return self.keyed_reuse::<K, V>(f, key); }
         let next = col.keys.len() as u32;
         let (s, made) = col.index.get_or_insert(key.clone(), || next);
         if made {
@@ -4191,34 +4219,158 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         (s, made)
     }
 
-    /// The same, with freed slots to reuse (those read again since, or
-    /// taken by an insert, are passed over).
-    #[cold]
+    /// The same, where keys have gone: a new key takes a slot one left.
+    #[inline(never)]
     fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
         if let Some(s) = col.index.get(&key) { return (s, false); }
-        let Graph { fams, reads, .. } = self.g();
-        let fam = &mut fams[f as usize];
-        let s = loop {
-            match fam.free.pop() {
-                Some(s) if fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s) && Self::unread(fam, s) && !reads.contains(&id(f, s)) => {
-                    col.index.remove(&col.keys[s as usize]);
-                    col.keys[s as usize] = key.clone();
-                    fam.marks.clear(GHOST, s);
-                    break s;
-                }
-                Some(_) => {}
-                None => {
-                    let s = col.keys.len() as u32;
-                    col.keys.push(key.clone());
-                    col.vals.push(MaybeUninit::uninit());
-                    fam.slot();
-                    break s;
-                }
+        let s = match self.left_slot(f, col) {
+            Some(s) => {
+                self.vacate(f, s, col as *const KeyedData<K, V> as *const ());
+                col.index.remove(&col.keys[s as usize]);
+                col.keys[s as usize] = key.clone();
+                s
+            }
+            None => {
+                let s = col.keys.len() as u32;
+                col.keys.push(key.clone());
+                col.vals.push(MaybeUninit::uninit());
+                self.g().fams[f as usize].slot();
+                s
             }
         };
         col.index.get_or_insert(key, || s);
         (s, true)
+    }
+
+    /// A slot of collection `f` that a key left and nothing needs, taken
+    /// off its lists. One read again since, or whose key came back, is
+    /// passed over (it is freed anew when that ends); one still owed waits.
+    fn left_slot<K, V>(&self, f: u32, col: &mut KeyedData<K, V>) -> Option<u32> {
+        loop {
+            let g = self.g();
+            let fam = &mut g.fams[f as usize];
+            let Some(s) = fam.free.pop() else {
+                if self.recover_owed(f, col) { continue; }
+                return None;
+            };
+            fam.marks.clear(FREED, s);
+            if !fam.marks.get(GHOST, s) || fam.marks.get(PRESENT, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
+            if self.slot_owed(f, s) { fam.marks.set(FREED, s); col.owed.push(s); continue; }
+            fam.marks.clear(GHOST, s);
+            return Some(s);
+        }
+    }
+
+    /// Whether a sink or a map over collection `f` still holds what it made
+    /// of slot `s`'s entry, gone since: a sink has yet to take it off, by
+    /// its key; a rule read the map's member and has not run since.
+    fn slot_owed(&self, f: u32, s: u32) -> bool {
+        let g = self.gr();
+        let folded = |x: Id| {
+            let (fam, sink) = (&g.fams[fam_of(x) as usize], slot_of(x));
+            // Running: it may be at this entry. Never run, or to fold
+            // everything again: it takes nothing off.
+            // SAFETY: the family owns its live column.
+            fam.marks.get(COMPUTING, sink) || (fam.marks.get(PRESENT, sink) && !fam.marks.get(GENERAL, sink) && unsafe { (*fam.ops).owes(s) })
+        };
+        let over = &g.fams[f as usize].notify;
+        over.iter().any(|&x| {
+            let fam = &g.fams[fam_of(x) as usize];
+            match fam.kind {
+                Kind::Sum => folded(x),
+                Kind::Member if (s as usize) < fam.readers.len() => {
+                    let member = id(fam_of(x), s);
+                    if g.reads.contains(&member) { return true; }
+                    if Self::unread(fam, s) { return false; }
+                    // A fold keeps its edge for good, settled or not; a map
+                    // over this one is looked at in its own turn.
+                    self.readers_list(member).into_iter().any(|r| match g.fams[fam_of(r) as usize].kind {
+                        Kind::MapFold => folded(r),
+                        _ => !over.contains(&id(fam_of(r), WHOLE)),
+                    })
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// No slot is free: those that were owed, looked at again. Whether
+    /// `free` has any now. Sinks settle what they owe as they run; one that
+    /// does not run (nothing reads its value) would have the collection
+    /// grow with every key it ever held, so past a limit it folds
+    /// everything again when it next runs, and owes nothing.
+    #[cold]
+    fn recover_owed<K, V>(&self, f: u32, col: &mut KeyedData<K, V>) -> bool {
+        let Some(&oldest) = col.owed.first() else { return false };
+        let full = col.owed.len() >= col.owed_limit;
+        if !full && self.slot_owed(f, oldest) { return false; }
+        if full { self.start_over(f); }
+        let owed = core::mem::take(&mut col.owed);
+        for s in owed {
+            if self.slot_owed(f, s) { col.owed.push(s); } else { self.g().fams[f as usize].free.push(s); }
+        }
+        if full {
+            // Still owed: rules that have not run since. Twice as many
+            // may gather before the next look at them all.
+            let live: usize = self.gr().fams[f as usize].marks.blocks.iter().map(|b| b[PRESENT].count_ones() as usize).sum();
+            col.owed_limit = OWED.max(live).max(2 * col.owed.len());
+        }
+        !self.gr().fams[f as usize].free.is_empty()
+    }
+
+    /// The sinks over collection `f`, and those over its maps, fold
+    /// everything again when they next run.
+    fn start_over(&self, f: u32) {
+        let mut folds = Vec::new();
+        for &x in &self.gr().fams[f as usize].notify {
+            let fam = &self.gr().fams[fam_of(x) as usize];
+            match fam.kind {
+                Kind::Sum => folds.push(x),
+                // A fold reads every member.
+                Kind::Member if fam.readers.len() > 0 => folds.extend(self.readers_list(id(fam_of(x), 0)).into_iter().filter(|&r| self.gr().fams[fam_of(r) as usize].kind == Kind::MapFold)),
+                _ => {}
+            }
+        }
+        for x in folds {
+            let marks = &mut self.g().fams[fam_of(x) as usize].marks;
+            let s = slot_of(x);
+            // One that is up to date owes nothing.
+            if marks.get(COMPUTING, s) || !(marks.get(DIRTY, s) || marks.get(CHECK, s)) { continue; }
+            marks.dirty(s);
+            marks.set(GENERAL, s);
+        }
+    }
+
+    /// Slot `s` of collection `f` goes to another key: what its sinks and
+    /// maps kept of the one it had goes.
+    fn vacate(&self, f: u32, s: u32, col: *const ()) {
+        for k in 0..self.gr().fams[f as usize].notify.len() {
+            let g = self.g();
+            let m = fam_of(g.fams[f as usize].notify[k]);
+            let fam = &g.fams[m as usize];
+            if fam.kind == Kind::Sum { unsafe { (*fam.ops).leaves(s, col) } }
+            if fam.kind != Kind::Member || s as usize >= fam.readers.len() { continue; }
+            // A map's member starts afresh, its readers (folds) kept: they
+            // hear of the new entry through it. The removal left it dirty,
+            // or a fold has seen since that it is gone and left it clean:
+            // it stays so, for the insert to raise and tell the fold.
+            Self::cut(&mut g.fams, id(m, s));
+            let fam = &mut g.fams[m as usize];
+            // SAFETY: a present member holds its value, read by nothing.
+            if fam.marks.clear(PRESENT, s) { unsafe { (*fam.ops).free(s, true) } }
+            fam.marks.clear(tasks::suspended(Kind::Member), s);
+        }
+    }
+
+    /// Slot `s` of collection `f` has no entry any more: another key's to
+    /// take, unless its entry's model cells hold it.
+    pub(crate) fn entry_gone(&self, f: u32, s: u32) {
+        let fam = &mut self.g().fams[f as usize];
+        fam.marks.clear(PRESENT, s);
+        if fam.marks.get(PINNED, s) { return; }
+        fam.marks.set(GHOST, s);
+        if Self::unread(fam, s) && fam.marks.set(FREED, s) { fam.free.push(s); }
     }
 
     /// Wakes the rules that read each of `keys` in `c`, whatever its value
@@ -4325,7 +4477,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Removes `key`'s entry; its value, if it had one. Sums take off its
     /// value, and rules that read the key run again (and see it missing).
-    /// The key keeps its slot: inserted again, it takes it back.
+    /// Its place is another key's to take, so [`iter`](Self::iter)'s order
+    /// is not the order entries came in once some have gone.
     pub fn remove<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: &K) -> Option<V> {
         self.before_write();
         let f = fam_of(c.of(self));
@@ -4335,9 +4488,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // The sinks see the value it had, then it goes.
         let old = col.vals[s as usize].as_ptr() as *const ();
         self.note_whole(f, s, Some(old));
-        // Gone, and no missing key's slot (it held an entry).
-        self.g.get_mut().fams[f as usize].marks.clear(PRESENT, s);
-        self.g.get_mut().fams[f as usize].marks.clear(GHOST, s);
+        self.entry_gone(f, s);
         // SAFETY: the entry was present (now marked gone): read out once.
         let v = unsafe { col.vals[s as usize].assume_init_read() };
         self.changed(id(f, s));
@@ -4346,7 +4497,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Some(v)
     }
 
-    /// The collection's entries in slot order.
     /// The keys of `c`, in order (`iter` goes by slot): read from its
     /// index, which keeps them sorted, without a sort.
     pub fn keys_in_order<C: Collection<B>>(&self, c: C) -> Vec<C::K> where C::K: Ord + Clone {
@@ -4365,7 +4515,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
-    /// Iterate over the current entries. For a result maintained across
+    /// Iterate over the current entries, in no order to rely on
+    /// ([`keys_in_order`](Self::keys_in_order) goes by key; a new entry
+    /// takes the place of one removed). For a result maintained across
     /// edits, start with [`Keyed::incremental`] or [`Projection::incremental`].
     pub fn iter<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = (&'a C::K, &'a C::V)> where C::K: Ord + Clone + 'a, C::V: 'a {
         let f = c.fam_in(self);

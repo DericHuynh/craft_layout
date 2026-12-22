@@ -451,6 +451,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         *self.noted.get_mut() = Plane::default();
         self.agg.reset(self.acc.get_mut());
     }
+    fn owes(&self, s: u32) -> bool { unsafe { &*self.noted.get() }.contains(s) }
     fn note(&self, s: u32, old: Option<*const ()>) {
         // Record each slot once. Difference-based aggregates and stage
         // callbacks need its first value, a plain tree overwrite does not.

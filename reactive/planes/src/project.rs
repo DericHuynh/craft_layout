@@ -98,8 +98,9 @@ impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> 
 
     /// The keys of `source` changed since this rule's last run read them
     /// (a collection's change as a delta: a rule given it costs what
-    /// changed). `None` on its first run: read `source` whole then. A
-    /// removed key is listed too. Tracks every change of `source`, as
+    /// changed). `None` on its first run, and after a run missed too many
+    /// removals to list: read `source` whole then. A removed key is listed
+    /// too. Tracks every change of `source`, as
     /// [`Cx::changed_since`]. A run that panics sees the same changes again.
     pub fn changed<C: Collection<B>>(&mut self, cx: &Cx<M, B>, source: C) -> Option<Vec<C::K>> where C::K: Ord + Clone {
         let seen = self.seen.expect("`changed` in a projection's rule");
@@ -228,6 +229,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         if !unsafe { &mut *self.noted.get() }.insert(s) { return; }
         unsafe { (*self.deltas.get()).push(s) };
     }
+    fn owes(&self, s: u32) -> bool { unsafe { &*self.noted.get() }.contains(s) }
     fn cell_changed(&self, x: Id) -> bool {
         if self.dead { return false; }
         let reads = unsafe { &*self.reads.get() };
@@ -269,7 +271,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A projection's collection: a family of its own.
     fn new_output<K: Ord + Clone, V>(&mut self, index: Sorted<K>) -> u32 {
         self.before_write();
-        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index, keys: Vec::new(), vals: Vec::new() })));
+        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData::new(index))));
         let f = self.new_fam(Kind::Keyed, col);
         self.g.get_mut().fams[f as usize].produced = true;
         f
@@ -315,8 +317,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let arrives_or_goes = had != v.is_some();
         match v {
             Some(v) => { col.vals[s as usize].write(v); self.g().fams[f as usize].marks.set(PRESENT, s); }
-            // Gone: no missing key's slot (it held an entry).
-            None => { let m = &mut self.g().fams[f as usize].marks; m.clear(PRESENT, s); m.clear(GHOST, s); }
+            None => self.entry_gone(f, s),
         }
         self.changed(id(f, s));
         if arrives_or_goes { self.members_changed(f); }

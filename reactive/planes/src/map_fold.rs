@@ -35,6 +35,12 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
         true
     }
 
+    fn owes(&self, s: u32) -> bool {
+        // SAFETY: asked only while the fold is not running.
+        unsafe { &*self.last.get() }.get(s as usize).is_some_and(|v| v.is_some())
+            || self.pending.borrow().marked.get((s >> 6) as usize).is_some_and(|w| w >> (s & 63) & 1 != 0)
+    }
+
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         let (m, src) = (self.map, self.src);
         let again = full || !had;
