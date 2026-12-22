@@ -27,7 +27,5 @@ fn shown(settle: u8) -> Vec<(u32, u32)> {
 const SHOWN: [(u32, u32); 3] = [(1, 10), (1, 10), (2, 20)];
 #[test] fn flush_keeps_what_is_held() { assert_eq!(shown(0), SHOWN); }
 #[test] fn settle_on_threads_keeps_what_is_held() { assert_eq!(shown(1), SHOWN); }
-/// (`settle_under_a_hold.patch` does not mend this one: `flush_in` computes
-/// before the resource's driver has asked, so before the hold is open.)
 #[test] fn flush_in_keeps_what_is_held() { assert_eq!(shown(2), SHOWN); }
 #[test] fn settle_in_keeps_what_is_held() { assert_eq!(shown(3), SHOWN); }

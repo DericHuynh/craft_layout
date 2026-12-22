@@ -723,7 +723,15 @@ impl<B: Brand> Cx<Shared, B> {
         self.auto_boundary();
         // A cell whose rule panics on a thread is left as it was: an effect
         // reading it panics when it is delivered, as `flush`'s would.
-        self.flush_rounds(|cx| if catch_unwind(AssertUnwindSafe(|| cx.settle_with(pool, least, Settle::Effects))).is_err() { cx.reset_frames(); });
+        // A resource about to ask holds the cells over its question from then
+        // on: a round with one is `flush`'s, so that they keep their values.
+        self.flush_rounds(|cx| if !cx.asks() && catch_unwind(AssertUnwindSafe(|| cx.settle_with(pool, least, Settle::Effects))).is_err() { cx.reset_frames(); });
+    }
+
+    /// Whether a resource may ask in the round to come.
+    fn asks(&mut self) -> bool {
+        let g = self.g.get_mut();
+        g.tasks.drivers.iter().any(|&x| { let m = &g.fams[fam_of(x) as usize].marks; m.get(DIRTY, slot_of(x)) || m.get(CHECK, slot_of(x)) })
     }
 
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, what: Settle<'_>) {
