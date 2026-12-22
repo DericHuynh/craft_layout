@@ -175,3 +175,24 @@ fn a_reader_and_a_writer_of_a_sync_store_at_once() {
         assert_eq!(woken.load(Ordering::Relaxed), 200);
     });
 }
+
+/// A cell first read inside another cell's read, then changed by an edit
+/// another thread sent: the write that takes it in wakes the reader.
+#[test]
+fn a_sent_edit_wakes_the_reader_of_a_cell_read_inside_a_read() {
+    let dom = VirtualDom::new(|| VNode::empty());
+    dom.in_scope(ScopeId::ROOT, || {
+        macro_rules! check { ($store:expr) => {
+            let store = $store;
+            let (a, b, writer) = store.write(|cx| (cx.input(1u64), cx.input(2u64), cx.writer()));
+            let (rc, woken) = context();
+            assert_eq!(rc.run_in(|| store.read(a, |a| *a + store.get(b))), 3);
+            writer.write(b, 5);
+            store.write(|_| ());
+            assert_eq!(store.get(b), 5);
+            assert_eq!(woken.load(Ordering::Relaxed), 1);
+        } }
+        check!(Store::new());
+        check!(SyncStore::new());
+    });
+}

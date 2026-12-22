@@ -73,7 +73,9 @@ impl Watchers {
     }
 
     /// Watches cell `key` from now on, by the effect `watch` makes. Its
-    /// first run (in the flush) reads the cell, so its changes reach it.
+    /// first run reads the cell, so its changes reach it: now, as a flush
+    /// takes the edits other threads sent first. (A rule that panics is
+    /// left for the flush, and for whoever reads it.)
     fn add<M: Mode>(&mut self, cx: &mut Cx<M>, key: u64, subscribers: Subscribers, watch: fn(&mut Cx<M>, Raw, Subscribers) -> Effect) {
         if self.cells.len() >= self.sweep.max(64) {
             self.cells.retain(|&key, cell| {
@@ -88,7 +90,7 @@ impl Watchers {
         }
         let watcher = watch(cx, Raw(key), subscribers.clone());
         if let Some(Watched { watcher: Some(old), .. }) = self.cells.insert(key, Watched { subscribers, watcher: Some(watcher) }) { cx.dispose(old); }
-        cx.flush();
+        let _ = crate::tasks::catch(|| cx.outermost(|| { let _ = cx.try_read(|cx| cx.refresh(watcher.id)); }));
     }
 
     /// The readers of cell `key`, from now on; watched before the next
@@ -150,6 +152,7 @@ impl Backend for LocalBackend {
             let Ok(mut cx) = self.0.cx.try_borrow_mut() else { return watchers.wait(key) };
             let subscribers = Subscribers::new();
             watchers.add(&mut cx, key, subscribers.clone(), watch_local);
+            cx.flush();
             subscribers
         }));
     }
