@@ -71,10 +71,15 @@ jobs:
           - dir: flat
           - dir: space
           - dir: syntax
+          # Its corpus is this repository's history.
           - dir: diff
+            args: --features syntax
+            depth: 1000
           - dir: reactive/check
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.depth || 1 }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.dir }}
@@ -86,7 +91,7 @@ jobs:
           key: corpus-${{ hashFiles('syntax/corpus.txt', 'syntax/corpus.sh') }}
       - if: matrix.dir == 'syntax'
         run: syntax/corpus.sh
-      - run: cargo test --locked --no-fail-fast
+      - run: cargo test --locked --no-fail-fast ${{ matrix.args }}
         working-directory: ${{ matrix.dir }}
 
   ui:
