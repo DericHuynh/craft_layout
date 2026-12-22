@@ -953,6 +953,9 @@ struct Fam<M: Mode, B: Brand> {
     /// An effect family whose slots were reused: their creation order is
     /// no longer theirs.
     reused: bool,
+    /// Its rule has used `untrack`: run again on what it read, it may give
+    /// something else (a chain's sink folds it all again: `FoldCol::run`).
+    untracks: bool,
     /// A family whose members nothing reads are freed, to reuse (`which`'s:
     /// one per key asked, as Solid's `createSelector`).
     transient: bool,
@@ -1031,7 +1034,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
         Fam {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
-            readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false, idle: None,
+            readers_free: Vec::new(), free: Vec::new(), reused: false, untracks: false, transient: false, idle: None,
             notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, produces: false, uses: Vec::new(), users: 0, read_whole: 0, ended: Ended::No,
             // SAFETY: just made.
             column: unsafe { (*ops).column() }, made: Col::new(), generation: 0, generations: Vec::new(), ops, vals,
@@ -3536,6 +3539,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         let frame = g.running;
         let outer = core::mem::replace(&mut g.untracking, frame);
+        if frame < crate::inspect::TRACE { g.fams[fam_of(frame) as usize].untracks = true; }
         struct Back<'c, M: Mode, B: Brand> { cx: &'c Cx<M, B>, outer: Id, frame: Id, len: usize, kept: usize }
         impl<M: Mode, B: Brand> Drop for Back<'_, M, B> {
             fn drop(&mut self) {

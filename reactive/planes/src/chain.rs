@@ -524,6 +524,7 @@ struct FoldCol<K, V, S, A, C, O, const FROM: bool> { src: u32, from: Id, stage: 
 impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>, const FROM: bool> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out, FROM> {
     fn vals(&self) -> *const () { &self.out as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+        let me = fam_of(cx.gr().running) as usize;
         // Over a projection: its producer first (its writes are noted here).
         // (A constant: a plain collection's sinks have no test.)
         if FROM { self.pulling.set(true); produce(cx, self.from); self.pulling.set(false); }
@@ -538,7 +539,9 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         } else {
             for &(s, _) in deltas.iter() { noted.remove(s); }
         }
-        let whole = !had || full;
+        // Stages that read untracked may not give for the value before what
+        // they gave: all is folded again, as a rule runs whole.
+        let whole = !had || full || cx.gr().fams[me].untracks;
         if !whole {
             // Each changed entry's difference: what the stages gave before
             // (the cells they read unchanged), and now.
@@ -560,7 +563,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
                 if !added && let Some(write) = writer { write(acc, s, None); }
             }
         }
-        if whole || self.agg.restart(acc) {
+        if whole || self.agg.restart(acc) || cx.gr().fams[me].untracks {
             deltas.clear();
             self.agg.reset(acc);
             let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
