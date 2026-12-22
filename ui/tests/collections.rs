@@ -58,3 +58,30 @@ fn rows_keep_their_state_and_edits_go_to_the_list() {
     assert!(!app.exists(Ids::Row(2)), "a done task leaves the open list");
     assert!(app.texts().iter().any(|t| t == "Ship 2"), "the row after it kept its state: {:?}", app.texts());
 }
+
+/// A list of a whole collection is in the order its entries were added, also
+/// after one was taken out: the next goes last, not into the gap.
+#[test]
+fn a_new_row_goes_last_after_one_was_removed() {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    enum Do { Remove, Add }
+    impl Names<kind::Id> for Do {}
+    let mut app = Harness::rx(300.0, 400.0, |cx| {
+        let rows = cx.keyed::<u32, Task>();
+        // (Not in the order of their keys.)
+        for id in [5, 2, 9] { cx.insert(rows, id, Task { id, title: "row", done: false }); }
+        let next = cx.input(7u32);
+        column()
+            .child(Button::new(Text::untranslated("Remove")).id(Do::Remove).on_click(move |cx| { cx.remove(rows, &2); }))
+            .child(Button::new(Text::untranslated("Add")).id(Do::Add).on_click(move |cx| { let id = cx[next]; cx[next] = 1; cx.insert(rows, id, Task { id, title: "row", done: false }); }))
+            .child(for_each_in(rows).row(|EntryRow { cx, item, .. }| text(move |cx| Text::data(&format!("row {}", cx[item].id))).into()))
+            .into()
+    });
+    let shown = |app: &Harness| app.texts().iter().filter_map(|t| t.strip_prefix("row ").map(|n| n.parse::<u32>().unwrap())).collect::<Vec<_>>();
+    assert_eq!(shown(&app), [5, 2, 9]);
+    app.click(Do::Remove);
+    assert_eq!(shown(&app), [5, 9]);
+    app.click(Do::Add);
+    app.click(Do::Add);
+    assert_eq!(shown(&app), [5, 9, 7, 1]);
+}
