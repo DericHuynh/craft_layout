@@ -206,6 +206,40 @@ fn shared_computes_deliver_what_own_computes_do() {
     }
 }
 
+/// A shared compute's handle kept past its end is refused, though its place
+/// is another's by then: it named that one.
+#[test]
+fn a_stale_shared_compute_is_refused() {
+    let log: Log = Rc::default();
+    let target = |id| Target { id, log: log.clone() };
+    let said = |f: &mut dyn FnMut()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).err().map(|p| p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap());
+    root(|cx| {
+        let family = cx.bindings(deliver);
+        let old = cx.share(family, |_, t: &Target| 100 + t.id as u64);
+        cx.unshare(old);
+        let new = cx.share(family, |_, t: &Target| 200 + t.id as u64);
+        assert_eq!(said(&mut || { cx.bind_shared(old, target(1)); }).as_deref(), Some("a shared compute bound after it went"));
+        assert!(log.borrow().is_empty());
+        // Unshared again, with bindings and without: not the other.
+        cx.unshare(old);
+        let b = cx.bind_shared(new, target(2));
+        cx.unshare(old);
+        let c = cx.bind_shared(new, target(3));
+        assert_eq!(*log.borrow(), BTreeMap::from([(2, vec![202]), (3, vec![203])]));
+        // One that goes with its last binding is as gone.
+        cx.unshare(new);
+        assert!(said(&mut || { cx.bind_shared(new, target(4)); }).is_some());
+        cx.dispose(b);
+        cx.dispose(c);
+        let third = cx.share(family, |_, t: &Target| 300 + t.id as u64);
+        cx.unshare(new);
+        assert!(said(&mut || { cx.bind_shared(new, target(5)); }).is_some());
+        cx.bind_shared(third, target(6));
+        assert_eq!(log.borrow().len(), 3);
+        assert_eq!(log.borrow()[&6], [306]);
+    });
+}
+
 /// Row tables (`row_table`, `site`, `add_row`, `put_member`, `end_row`): a
 /// row's members, placed at its slot in each site, deliver what bindings
 /// with their own computes do, through writes to the rows' entries (read

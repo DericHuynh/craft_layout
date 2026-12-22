@@ -31,6 +31,10 @@ enum Rule<M: Mode, B: Brand, T> {
 /// last binding.
 const UNSHARED: u32 = 1 << 31;
 
+/// A compute bindings share, its uses, and its creation number: what tells
+/// its handles from those of one in its place before.
+type SharedPlace<M, B, T, D> = (SharedFn<M, B, T, D>, u32, u64);
+
 /// A binding family's column: each slot's compute and target, its value;
 /// the family's delivery and what runs around a compute; the computes its
 /// bindings share.
@@ -42,7 +46,7 @@ struct BindCol<M: Mode, B: Brand, T, D> {
     vals: Chunks<MaybeUninit<T>>,
     /// Shared computes by index (`None`: freed, reused by the next), and
     /// how many bindings use each (`UNSHARED` added once unshared).
-    shared: core::cell::UnsafeCell<Vec<Option<(SharedFn<M, B, T, D>, u32)>>>,
+    shared: core::cell::UnsafeCell<Vec<Option<SharedPlace<M, B, T, D>>>>,
 }
 
 impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
@@ -107,7 +111,7 @@ impl<M: Mode, B: Brand, T, D> BindCol<M, B, T, D> {
     fn unuse(&self, i: u32) {
         // SAFETY: on the graph's thread, outside any run of this column.
         let shared = unsafe { &mut *self.shared.get() };
-        if let Some((_, uses)) = &mut shared[i as usize] {
+        if let Some((_, uses, _)) = &mut shared[i as usize] {
             *uses -= 1;
             if *uses == UNSHARED { shared[i as usize] = None; }
         }
@@ -137,13 +141,13 @@ pub type Binding<B = Dynamic> = Effect<B>;
 
 /// A compute shared by bindings of one family ([`Cx::share`]): the rule of
 /// a template's site, whose members differ only in their targets.
-pub struct SharedCompute<T, D, B: Brand = Dynamic> { fam: u32, index: u32, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
+pub struct SharedCompute<T, D, B: Brand = Dynamic> { fam: u32, index: u32, made: u64, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
 impl<T, D, B: Brand> Clone for SharedCompute<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for SharedCompute<T, D, B> {}
 impl<'r, 's, 'p, T, D> SharedCompute<T, D, Fresh<'r, 's, 'p>> {
     /// This compute as one of a scope within its own.
     #[inline(always)]
-    pub fn within<'t, 'q>(self) -> SharedCompute<T, D, Fresh<'r, 't, 'q>> where 's: 't { SharedCompute { fam: self.fam, index: self.index, stamp: (), _t: PhantomData } }
+    pub fn within<'t, 'q>(self) -> SharedCompute<T, D, Fresh<'r, 't, 'q>> where 's: 't { SharedCompute { fam: self.fam, index: self.index, made: self.made, stamp: (), _t: PhantomData } }
 }
 
 
@@ -223,33 +227,37 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let compute: SharedFn<M, B, T, D> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>, &D) -> T + '_>, SharedFn<M, B, T, D>>(compute) };
+        let made = self.g.get_mut().made;
+        self.g.get_mut().made += 1;
         let col = self.bind_col::<T, D>(family.fam);
         // SAFETY: under `&mut Cx`: no binding runs.
         let shared = unsafe { &mut *col.shared.get() };
         let index = match shared.iter().position(Option::is_none) {
-            Some(i) => { shared[i] = Some((compute, 0)); i }
-            None => { shared.push(Some((compute, 0))); shared.len() - 1 }
+            Some(i) => { shared[i] = Some((compute, 0, made)); i }
+            None => { shared.push(Some((compute, 0, made))); shared.len() - 1 }
         } as u32;
-        SharedCompute { fam: family.fam, index, stamp: family.stamp, _t: PhantomData }
+        SharedCompute { fam: family.fam, index, made, stamp: family.stamp, _t: PhantomData }
     }
 
     /// A binding of `target` to shared compute `shared` (as `bind`), not
     /// owned by the scope being built: its owner ends it (`cx.dispose`),
-    /// as a region does a row's.
+    /// as a region does a row's. A compute that went is refused (a panic),
+    /// though its place is another's.
     #[doc(hidden)]
     pub fn bind_shared<T: PartialEq + 'static, D: 'static>(&mut self, shared: SharedCompute<T, D, B>, target: D) -> Binding<B> {
         self.check_at(shared.stamp, id(shared.fam, WHOLE));
         let col = self.bind_col::<T, D>(shared.fam);
         // SAFETY: under `&mut Cx`: no binding runs.
         let list = unsafe { &mut *col.shared.get() };
-        let (_, uses) = list[shared.index as usize].as_mut().expect("a shared compute bound after it went");
+        let Some((_, uses, _)) = list.get_mut(shared.index as usize).and_then(Option::as_mut).filter(|s| s.2 == shared.made) else { panic!("a shared compute bound after it went") };
         assert!(*uses < UNSHARED, "a shared compute bound after `unshare`");
         *uses += 1;
         self.bind_compute(Bindings::<T, D, B> { fam: shared.fam, stamp: shared.stamp, _t: PhantomData }, target, Rule::Shared(shared.index), false)
     }
 
     /// Ends shared compute `shared`: no binding may be made of it again,
-    /// and it goes with its last binding (now, if it has none).
+    /// and it goes with its last binding (now, if it has none). One that
+    /// went already is let be.
     #[doc(hidden)]
     pub fn unshare<T: PartialEq + 'static, D: 'static>(&mut self, shared: SharedCompute<T, D, B>) {
         // Its family ended already, and took it.
@@ -257,7 +265,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let col = self.bind_col::<T, D>(shared.fam);
         // SAFETY: under `&mut Cx`: no binding runs.
         let list = unsafe { &mut *col.shared.get() };
-        if let Some((_, uses)) = &mut list[shared.index as usize] && *uses < UNSHARED {
+        if let Some(Some((_, uses, made))) = list.get_mut(shared.index as usize) && *made == shared.made && *uses < UNSHARED {
             if *uses == 0 { list[shared.index as usize] = None; } else { *uses += UNSHARED; }
         }
     }
