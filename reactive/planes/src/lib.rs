@@ -4479,6 +4479,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         fam.marks.set(DIRTY, s);
         fam.marks.pend(s);
         effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_id);
+        // On its cell's readers from now, not from its first run: the cell
+        // may be gone by then, and its place another's.
+        let start = g.reads.len();
+        g.reads.push(target);
+        self.reconcile(id(fam_id, s), start);
         self.own(id(fam_id, s));
         let (scope, generation) = self.building();
         Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id(), 0) }
