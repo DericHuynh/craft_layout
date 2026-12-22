@@ -4767,6 +4767,14 @@ impl<M: Mode, B: Brand> Drop for LookAgain<'_, M, B> {
     }
 }
 
+/// Dropped by a panic among a write's sinks (a clone of what the entry was):
+/// what the sinks before it marked is told on.
+struct TellOn<'a, M: Mode, B: Brand>(&'a Cx<M, B>);
+impl<M: Mode, B: Brand> Drop for TellOn<'_, M, B> {
+    #[cold]
+    fn drop(&mut self) { self.0.propagate() }
+}
+
 /// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
 /// ()>` (`Held`'s layout does not depend on its element).
 #[repr(C)]
@@ -4877,6 +4885,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(always)]
     fn note_whole(&self, f: u32, s: u32, old: Option<*const ()>) {
         let g = self.g();
+        let told = TellOn(self);
         for k in 0..g.fams[f as usize].notify.len() {
             let mut x = g.fams[f as usize].notify[k];
             let target = &g.fams[fam_of(x) as usize];
@@ -4896,6 +4905,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             Self::wake_entry(g, x);
         }
+        core::mem::forget(told);
         if !g.work.is_empty() { self.propagate(); }
     }
 
