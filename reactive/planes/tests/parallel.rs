@@ -281,3 +281,43 @@ fn flush_in_keeps_flushs_rules() {
     cx.transaction(|cx| cx[n] = 3);
     assert_eq!(log.lock().unwrap().len(), 200);
 }
+
+/// `flush_in` computes what the effects read, and no more: a cell nobody
+/// reads is left as it is, as `flush` leaves it.
+#[test]
+fn flush_in_computes_only_what_effects_read() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let mut cx = Cx::<Shared>::new();
+    let cx = &mut cx;
+    {
+        let ran = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+        let a = cx.input(1u64);
+        let which = cx.input(0usize);
+        let n = 3000;
+        let make = |cx: &mut Cx<Shared>, side: usize| (0..n).map(|i| {
+            let r = ran.clone();
+            let below = cx.derive(move |cx| { r[side].fetch_add(1, Ordering::Relaxed); cx[a] + i });
+            cx.derive(move |cx| cx[below] * 2)
+        }).collect::<Vec<_>>();
+        let cells = Arc::new([make(cx, 0), make(cx, 1)]);
+        let total = Arc::new(AtomicU32::new(0));
+        let (read, t) = (cells.clone(), total.clone());
+        cx.effect(move |cx| read[cx[which]].iter().map(|&c| cx[c]).sum::<u64>(), move |_, v| t.store(v as u32, Ordering::Relaxed));
+        let sum = |a: u64| ((0..n).map(|i| (a + i) * 2).sum::<u64>()) as u32;
+        let count = || [ran[0].swap(0, Ordering::Relaxed), ran[1].swap(0, Ordering::Relaxed)];
+        let pool = craft_planes::Pool::new(3);
+        cx.flush_in(&pool);
+        assert_eq!((total.load(Ordering::Relaxed), count()), (sum(1), [n as u32, 0]));
+        cx[a] = 2;
+        cx.flush_in(&pool);
+        assert_eq!((total.load(Ordering::Relaxed), count()), (sum(2), [n as u32, 0]));
+        // It reads the others now: theirs are computed, once.
+        cx.transaction(|cx| cx[which] = 1);
+        cx.flush_in(&pool);
+        assert_eq!((total.load(Ordering::Relaxed), count()), (sum(2), [0, n as u32]));
+        // `settle` computes all.
+        cx[a] = 3;
+        cx.settle_in(&pool);
+        assert_eq!(count(), [n as u32, n as u32]);
+    }
+}

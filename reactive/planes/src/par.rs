@@ -554,7 +554,8 @@ impl<B: Brand> Cx<Shared, B> {
     /// Brings every derived cell up to date (those no one has read yet as
     /// well: cells are pure, so only work is wasted), running each level's
     /// rules on the machine's threads. Values are those reads would give.
-    /// Effects are not delivered (`flush`).
+    /// Effects are not delivered (`flush`). For what the effects need, and
+    /// no more, [`flush_in`](Self::flush_in).
     pub fn settle(&mut self) {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         self.settle_on(threads);
@@ -568,8 +569,8 @@ impl<B: Brand> Cx<Shared, B> {
     pub fn settle_in(&mut self, pool: &Pool) { self.settle_with(Some(pool), LEAST, false) }
 
     /// `flush` with the effects' computes on `pool`'s threads: each round
-    /// settles the derived cells and the pending effects there (an effect's
-    /// compute is pure, as a rule), then delivers on this thread, in
+    /// settles the pending effects there, and the derived cells they read (an
+    /// effect's compute is pure, as a rule), then delivers on this thread, in
     /// creation order, as `flush` does. Nothing is written between the
     /// computes and the deliveries: the same deliveries as `flush`.
     pub fn flush_in(&mut self, pool: &Pool) { self.flush_with(Some(pool), LEAST) }
@@ -648,15 +649,16 @@ impl<B: Brand> Cx<Shared, B> {
         false
     }
 
-    /// Gathers every derived slot and member (and with `effects`, effect)
-    /// marked dirty or check, a word at a time: how many, and how many
-    /// blocks there are in all.
+    /// Gathers every derived slot and member marked dirty or check, a word
+    /// at a time (with `effects`, only what effects wait for, and those):
+    /// how many, and how many blocks there are in all.
     fn level(&self, level: &mut Vec<Work>, effects: bool) -> (usize, u32) {
+        if effects { return self.wanted(level); }
         let (mut n, mut at) = (0, 0u32);
         let g = self.gr();
         for f in 0..g.fams.len() as u32 {
             let fam = &g.fams[f as usize];
-            if !(matches!(fam.kind, Kind::Derived | Kind::Member) || effects && fam.kind == Kind::Effect) { continue; }
+            if !matches!(fam.kind, Kind::Derived | Kind::Member) { continue; }
             for (w, b) in fam.marks.blocks.iter().enumerate() {
                 // Dirty or check, not both (dead).
                 let bits = (b[DIRTY] | b[CHECK]) & !(b[DIRTY] & b[CHECK]);
@@ -666,6 +668,51 @@ impl<B: Brand> Cx<Shared, B> {
                 }
             }
             at += fam.marks.blocks.len() as u32;
+        }
+        (n, at)
+    }
+
+    /// The level of a flush: the effects marked dirty or check, and what of
+    /// their sources is, and theirs. A cell no effect reads is left for
+    /// whoever reads it. (What an effect turns out to read besides is the
+    /// next round's: it waits for it.)
+    fn wanted(&self, level: &mut Vec<Work>) -> (usize, u32) {
+        let g = self.gr();
+        let mut base = Vec::with_capacity(g.fams.len());
+        let mut at = 0u32;
+        for fam in g.fams.0.iter() { base.push(at); at += fam.marks.blocks.len() as u32; }
+        let mut seen = alloc::vec![0u64; at as usize];
+        let mut stack: Vec<Id> = Vec::new();
+        for f in 0..g.fams.len() as u32 {
+            let fam = &g.fams[f as usize];
+            if fam.kind != Kind::Effect { continue; }
+            for (w, b) in fam.marks.blocks.iter().enumerate() {
+                let bits = b[DIRTY] ^ b[CHECK];
+                seen[base[f as usize] as usize + w] = bits;
+                visit_bits(w as u32, bits, |s| stack.push(id(f, s)));
+            }
+        }
+        while let Some(x) = stack.pop() {
+            for &src in Self::sources_of(g, x) {
+                let (f, w, bit) = (fam_of(src), slot_of(src) >> 6, 1u64 << (slot_of(src) & 63));
+                let b = &g.fams[f as usize].marks.blocks[w as usize];
+                let word = &mut seen[(base[f as usize] + w) as usize];
+                if (b[DIRTY] ^ b[CHECK]) & bit == 0 || *word & bit != 0 { continue; }
+                *word |= bit;
+                if (slot_of(src) as usize) < g.fams[f as usize].sources.len() { stack.push(src); }
+            }
+        }
+        let mut n = 0;
+        for f in 0..g.fams.len() as u32 {
+            let fam = &g.fams[f as usize];
+            if !matches!(fam.kind, Kind::Derived | Kind::Member | Kind::Effect) { continue; }
+            for w in 0..fam.marks.blocks.len() as u32 {
+                let at = base[f as usize] + w;
+                let bits = seen[at as usize];
+                if bits == 0 { continue; }
+                n += bits.count_ones() as usize;
+                level.push(Work { fam: f, block: w, at, bits });
+            }
         }
         (n, at)
     }
