@@ -59,3 +59,77 @@ fn a_long_loop_is_cut_short() {
         assert!(text.contains("... 485 more ...") && text.contains("for key \"499\""), "{text}");
     });
 }
+
+/// `catch_cycle` gives the loop as a value, and the rule that caught it
+/// follows the cells the loop goes by.
+#[test]
+fn a_cycle_is_caught_and_followed() {
+    root(|cx| {
+        let next = cx.keyed::<u32, u32>();
+        for (k, to) in [(1, 2), (2, 3), (3, 0)] { cx.insert(next, k, to); }
+        let steps = cx.recursive_family(move |cx, steps: Family<u32, u32>, k: &u32| match cx.get(next, k) { Some(to) => 1 + *cx.at(steps, to), None => 0 });
+        let shown = cx.derive(move |cx| cx.catch_cycle(|cx| *cx.at(steps, &1)).map_err(|c| c.to_string()));
+        assert_eq!(cx[shown], Ok(3));
+        for _ in 0..3 {
+            cx.insert(next, 3, 1);
+            let text = cx[shown].clone().unwrap_err();
+            assert!(text.starts_with("cycle: a rule reads its own value") && text.contains("for key 3"), "{text}");
+            cx.insert(next, 3, 0);
+            assert_eq!(cx[shown], Ok(3));
+        }
+    });
+}
+
+/// Outside rules it works too, and with no `catch_cycle` a cycle panics.
+#[test]
+fn a_cycle_is_caught_outside_rules() {
+    root(|cx| {
+        let closed = cx.input(true);
+        let link = cx.input(None::<Derived<u32>>);
+        let a = cx.derive(move |cx| if cx[closed] { cx[cx[link].unwrap()] } else { 1 });
+        let b = cx.derive(move |cx| cx[a] + 1);
+        cx[link] = Some(b);
+        assert!(cx.catch_cycle(|cx| cx[b]).is_err());
+        assert!(panic_of(|| { let _ = cx[b]; }).starts_with("cycle"));
+        cx[closed] = false;
+        assert_eq!(cx.catch_cycle(|cx| cx[b]).ok(), Some(2));
+    });
+}
+
+/// A rule on the loop does not catch it: whichever cell is read first, the
+/// reader outside the loop is told.
+#[test]
+fn a_rule_on_the_loop_does_not_catch_it() {
+    for first in [0, 1] {
+        root(|cx| {
+            let links = cx.input(Vec::<Derived<u32>>::new());
+            let a = cx.derive(move |cx| cx.catch_cycle(|cx| cx[cx[links][1]]).unwrap_or(7));
+            let b = cx.derive(move |cx| cx[a] + 1);
+            cx[links] = vec![a, b];
+            assert!(cx.catch_cycle(|cx| cx[[a, b][first]]).is_err(), "reading {first} first");
+        });
+    }
+}
+
+/// Another panic passes through, and an effect shows the loop, then its end.
+#[test]
+fn an_effect_catches_a_cycle() {
+    root(|cx| {
+        let boom = cx.derive(|_| -> u32 { panic!("boom") });
+        assert_eq!(panic_of(|| { let _ = cx.catch_cycle(|cx| cx[boom]); }), "boom");
+        let closed = cx.input(false);
+        let link = cx.input(None::<Derived<u32>>);
+        let a = cx.derive(move |cx| if cx[closed] { cx[cx[link].unwrap()] } else { 1 });
+        let b = cx.derive(move |cx| cx[a] + 1);
+        cx[link] = Some(b);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = seen.clone();
+        cx.effect(move |cx| cx.catch_cycle(|cx| cx[b]).ok(), move |_, v| log.borrow_mut().push(v));
+        cx.flush();
+        cx[closed] = true;
+        cx.flush();
+        cx[closed] = false;
+        cx.flush();
+        assert_eq!(*seen.borrow(), [Some(2), None, Some(2)]);
+    });
+}

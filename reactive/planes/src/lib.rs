@@ -58,6 +58,8 @@ pub use diagnostics::{CellId, Checkpoint, Dependency, DependencyReport, Dependen
 mod inspect;
 pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
+#[cfg(feature = "std")]
+pub use cycle::Cycle;
 pub use bindings::{Bindings, Binding, Fenced, SharedCompute};
 mod rows;
 pub use rows::{RowTable, Site};
@@ -928,6 +930,12 @@ struct Graph<M: Mode, B: Brand> {
     checks: Vec<(Id, u32)>,
     /// The innermost rule running: what a cycle's panic starts from.
     frame: *const cycle::Frame,
+    /// [`Cx::catch_cycle`]s running.
+    #[cfg(feature = "std")]
+    catching_cycles: u32,
+    /// The rules that have called it.
+    #[cfg(feature = "std")]
+    catchers: alloc::collections::BTreeSet<Id>,
     work: Vec<Id>,
     pending: Vec<u32>,
     depth: u32,
@@ -1404,7 +1412,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx
@@ -2341,10 +2349,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// After a panic in a rule, caught outside every rule: no frame runs.
-    /// Each slot left computing is dirty and holds no value (it runs again,
-    /// afresh; a value it had is leaked, not dropped: it may be half
-    /// moved). The async path (`unwound`) has brought its frames down
-    /// already: nothing is left computing then.
+    /// (Each run took its own down as it unwound, `cycle::Running` or
+    /// `unwound`: nothing is left computing.)
     #[cold]
     #[inline(never)]
     fn reset_frames(&self) {
@@ -2355,16 +2361,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.checks.clear();
         g.untracking = NONE;
         g.kept.clear();
-        for fam in g.fams.0.iter_mut() {
-            for b in fam.marks.blocks.iter_mut() {
-                let c = b[COMPUTING];
-                if c == 0 { continue; }
-                b[COMPUTING] = 0;
-                b[PRESENT] &= !c;
-                b[CHECK] &= !c;
-                b[DIRTY] |= c;
-            }
-        }
+        g.frame = core::ptr::null();
+        debug_assert!(g.fams.0.iter().all(|fam| fam.marks.blocks.iter().all(|b| b[COMPUTING] == 0)));
     }
 
     #[inline(always)]
@@ -2376,7 +2374,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let top = g.checks.len() - 1;
             let (n, i) = g.checks[top];
             let (f, s) = (fam_of(n), slot_of(n));
-            if g.fams[f as usize].marks.get(DIRTY, s) {
+            if g.fams[f as usize].marks.get(DIRTY, s) || Self::catches(g, n) {
                 g.checks.pop();
                 self.run(n);
                 continue;
@@ -2436,8 +2434,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let start = g.reads.len();
         let frame = cycle::Frame { x, checked: g.checks.len() as u32, outer: g.frame };
         g.frame = &frame;
-        // Taken off however the run ends, before `frame` goes.
-        let frame = cycle::Running(self, frame.outer);
         let full = if kind == Kind::MapFold {
             // A suspended pull must rebuild its subscriptions on retry.
             let retry = b[GENERAL] & bit != 0;
@@ -2454,6 +2450,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             full
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
+        // Takes the run down if it unwinds.
+        let run = cycle::Running { cx: self, frame: &frame, outer, start, had };
         // SAFETY: a family's column lives as long as the graph.
         let through = trace::Through::new(unsafe { &*ops }, if kind == Kind::Effect { "effect" } else { "rule" });
         #[cfg(feature = "std")]
@@ -2469,7 +2467,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if first { self.g().tasks.first_runs -= 1; }
             match r {
                 Ok(changed) => changed,
-                Err(p) => { trace::caught(); self.unwound(x, outer, start, had, p) }
+                Err(p) if tasks::stopped(&p) => { trace::caught(); core::mem::forget(run); self.unwound(x, outer, start, had, frame.outer, p) }
+                Err(p) => trace::rethrow(p),
             }
         } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
         #[cfg(not(feature = "std"))]
@@ -2478,8 +2477,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             self.refold(x, start, ops, changed)
         } else { (changed, false) };
         drop(through);
-        drop(frame);
+        core::mem::forget(run);
         let g = self.g();
+        g.frame = frame.outer;
         (g.running, g.running_from) = outer;
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
@@ -2630,7 +2630,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 // The only source is fresh or definitely dirty. Pull it
                 // directly, then test the promotion, just as check_in does.
                 // A checked or disposed source needs the general walk.
-                if !m.get(CHECK, slot_of(source)) {
+                if !m.get(CHECK, slot_of(source)) && !Self::catches(self.gr(), x) {
                     if m.get(DIRTY, slot_of(source)) { self.run(source); }
                     let marks = &mut self.g().fams[f as usize].marks;
                     if marks.get(DIRTY, s) { self.run_rule::<true>(x); }

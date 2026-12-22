@@ -36,13 +36,152 @@ pub(crate) fn show<K>(key: &K) -> Option<String> {
 /// checked when it started, and the rule it runs in.
 pub(crate) struct Frame { pub(crate) x: Id, pub(crate) checked: u32, pub(crate) outer: *const Frame }
 
-/// Takes a frame off the graph's list when its run ends or unwinds.
-pub(crate) struct Running<'a, M: Mode, B: Brand>(pub(crate) &'a Cx<M, B>, pub(crate) *const Frame);
+/// A run, taken down if a panic unwinds it (forgotten when it returns): it
+/// is to run again, afresh, and is off the graph's list.
+pub(crate) struct Running<'a, M: Mode, B: Brand> { pub(crate) cx: &'a Cx<M, B>, pub(crate) frame: &'a Frame, pub(crate) outer: (Id, usize), pub(crate) start: usize, pub(crate) had: bool }
 
 impl<M: Mode, B: Brand> Drop for Running<'_, M, B> {
-    #[inline(always)]
-    fn drop(&mut self) { self.0.g().frame = self.1; }
+    #[cold]
+    fn drop(&mut self) {
+        let g = self.cx.g();
+        g.frame = self.frame.outer;
+        (g.running, g.running_from) = self.outer;
+        let x = self.frame.x;
+        // Its value is as it was, unless a sink's: a fold may be half done,
+        // and starts over (the value it showed is leaked).
+        let fam = &mut g.fams[fam_of(x) as usize];
+        let whole = !matches!(fam.kind, Kind::Derived | Kind::Member);
+        let had = !whole && self.had;
+        let (b, bit) = fam.marks.block(slot_of(x));
+        b[COMPUTING] &= !bit;
+        b[CHECK] &= !bit;
+        b[DIRTY] |= bit;
+        if !had { b[PRESENT] &= !bit; }
+        // A rule that catches this has seen that `x` cannot be made: it
+        // depends on what `x` read on the way (`x` itself, dirty still,
+        // tells its readers nothing).
+        let reads = g.reads.split_off(self.start);
+        self.cx.abandon(self.frame.checked as usize);
+        for x in reads { self.cx.record_ended(x); }
+    }
 }
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Whether rule `x` catches cycles: it runs where another would have its
+    /// sources looked at first, so that a loop among them is found in its
+    /// `catch_cycle`, not on the way to it.
+    #[inline(always)]
+    pub(crate) fn catches(g: &Graph<M, B>, x: Id) -> bool {
+        #[cfg(feature = "std")]
+        { !g.catchers.is_empty() && g.catchers.contains(&x) }
+        #[cfg(not(feature = "std"))]
+        { let _ = (g, x); false }
+    }
+
+    /// The slots being checked past the first `to` are not, by a panic: a
+    /// rule that catches it depends on the sources they had looked at.
+    fn abandon(&self, to: usize) {
+        while self.gr().checks.len() > to {
+            let (n, seen) = self.g().checks.pop().unwrap();
+            let sources = Self::sources_of(self.gr(), n);
+            for x in sources[..(seen as usize).min(sources.len())].to_vec() { self.record_ended(x); }
+        }
+    }
+
+    /// The running rule depends on `x`, read for it by a rule that panicked,
+    /// if `x` is up to date (one that is not is what panicked, or was to
+    /// run after).
+    fn record_ended(&self, x: Id) {
+        let g = self.gr();
+        if outside(g.running) { return; }
+        let marks = &g.fams[fam_of(x) as usize].marks;
+        let s = slot_of(x);
+        if marks.get(DIRTY, s) || marks.get(CHECK, s) || marks.get(COMPUTING, s) { return; }
+        if !g.reads[g.running_from..].contains(&x) { self.g().reads.push(x); }
+    }
+
+    /// Runs `f`, a cycle in what it reads caught: the rules on the loop have
+    /// no value, and `f`'s caller can say so, where reading one of them
+    /// panics.
+    ///
+    /// Only a loop `f` goes into from outside is caught here. In a rule that
+    /// is on the loop itself, the cycle goes on to whoever reads that rule,
+    /// so what is caught, and where, does not depend on which cell of the
+    /// loop is read first. A rule that catches a cycle runs again when a
+    /// cell the loop goes by changes. (It also runs whenever something
+    /// under it was written, its sources not looked at first.)
+    ///
+    /// ```
+    /// use craft_planes::root;
+    /// root(|cx| {
+    ///     let next = cx.keyed::<u32, u32>();
+    ///     for (k, to) in [(1, 2), (2, 3), (3, 0)] { cx.insert(next, k, to); }
+    ///     // How many steps to 0, each key's from the next's.
+    ///     let steps = cx.recursive_family(move |cx, steps, k: &u32| match cx.get(next, k) {
+    ///         Some(to) => 1 + *cx.at(steps, to),
+    ///         None => 0u32,
+    ///     });
+    ///     let shown = cx.derive(move |cx| match cx.catch_cycle(|cx| *cx.at(steps, &1)) {
+    ///         Ok(n) => n.to_string(),
+    ///         Err(_) => "goes round".to_string(),
+    ///     });
+    ///     assert_eq!(cx[shown], "3");
+    ///     cx.insert(next, 3, 1);
+    ///     assert_eq!(cx[shown], "goes round");
+    ///     cx.insert(next, 3, 0);
+    ///     assert_eq!(cx[shown], "3");
+    /// });
+    /// ```
+    #[cfg(feature = "std")]
+    pub fn catch_cycle<R>(&self, f: impl FnOnce(&Self) -> R) -> Result<R, Cycle> {
+        // On a thread of `settle`: left to this one, after.
+        if self.gr().running == PAR { crate::par::conflict() }
+        let checks = self.gr().checks.len();
+        let g = self.g();
+        if !outside(g.running) { g.catchers.insert(g.running); }
+        g.catching_cycles += 1;
+        let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| f(self)));
+        self.g().catching_cycles -= 1;
+        let p = match r { Ok(v) => return Ok(v), Err(p) => p };
+        crate::trace::caught();
+        self.abandon(checks);
+        let Thrown { x, cycle } = match p.downcast::<Thrown>() { Ok(t) => *t, Err(p) => crate::trace::rethrow(p) };
+        // Does this rule, or one it runs in, take part?
+        let mut at = self.gr().frame;
+        // SAFETY: a frame is on the list only while its run is on the stack.
+        while let Some(frame) = unsafe { at.as_ref() } {
+            if frame.x == x { self.throw(x, cycle) }
+            at = frame.outer;
+        }
+        Err(cycle)
+    }
+
+    /// Unwinds with a cycle through cell `x`: to a `catch_cycle`, else a
+    /// panic.
+    #[cfg(feature = "std")]
+    fn throw(&self, x: Id, cycle: Cycle) -> ! {
+        if self.gr().catching_cycles == 0 { panic!("{cycle}") }
+        crate::trace::stop(Box::new(Thrown { x, cycle }))
+    }
+}
+
+/// A cycle on its way to a [`Cx::catch_cycle`]: through cell `x`.
+#[cfg(feature = "std")]
+pub(crate) struct Thrown { x: Id, cycle: Cycle }
+
+/// Rules that read each other in a loop ([`Cx::catch_cycle`]). Shown, it
+/// names each rule on the way, its key, and its cell's family and slot, as
+/// the panic does.
+#[cfg(feature = "std")]
+#[derive(Clone, PartialEq, Eq)]
+pub struct Cycle { text: String }
+
+#[cfg(feature = "std")]
+impl core::fmt::Display for Cycle { fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { f.write_str(&self.text) } }
+#[cfg(feature = "std")]
+impl core::fmt::Debug for Cycle { fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { f.write_str(&self.text) } }
+#[cfg(feature = "std")]
+impl core::error::Error for Cycle {}
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Cell `x` was read while it runs.
@@ -76,6 +215,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             text += if i == 0 { "\n  " } else { "\n  reads " };
             text += &self.name_cell(cell);
         }
+        #[cfg(feature = "std")]
+        self.throw(x, Cycle { text });
+        #[cfg(not(feature = "std"))]
         panic!("{text}")
     }
 

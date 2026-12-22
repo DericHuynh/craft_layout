@@ -810,6 +810,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &mut g.fams[fam_of(x) as usize];
             // SAFETY: the column lives with the graph; the slot is dead.
             unsafe { (*fam.ops).free(slot_of(x), present) };
+            #[cfg(feature = "std")]
+            if !g.catchers.is_empty() { g.catchers.remove(&x); }
             // A site family's slots are its row table's to place.
             if reusable && !fam.placed { fam.vacate_slot(slot_of(x)); }
         }
@@ -817,6 +819,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.sc.graveyard.clear();
         // A value's destructor cannot reach the graph: nothing more ends.
         let mut fams = core::mem::take(&mut g.sc.graveyard_fams);
+        #[cfg(feature = "std")]
+        if !g.catchers.is_empty() && !fams.is_empty() { g.catchers.retain(|&x| !fams.iter().any(|b| b.f == fam_of(x))); }
         for Buried { f, kind, mut present, dead } in fams.drain(..) {
             let fam = &mut self.g.get_mut().fams[f as usize];
             let now = fam.marks.plane(PRESENT);

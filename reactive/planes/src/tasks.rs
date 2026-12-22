@@ -84,7 +84,7 @@ fn rethrow(p: Caught) -> ! {
 }
 
 /// Whether what was caught is a stop ([`NotReady`]).
-fn stopped(p: &Caught) -> bool {
+pub(crate) fn stopped(p: &Caught) -> bool {
     #[cfg(feature = "std")]
     { p.is::<NotReady>() }
     #[cfg(not(feature = "std"))]
@@ -629,21 +629,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// At the top level, a stop becomes a panic with a message.
     #[cfg(feature = "std")]
     #[cold]
-    pub(crate) fn unwound(&self, x: Id, outer: (Id, usize), start: usize, had: bool, p: Box<dyn core::any::Any + Send>) -> ! {
+    pub(crate) fn unwound(&self, x: Id, outer: (Id, usize), start: usize, had: bool, frame: *const crate::cycle::Frame, p: Caught) -> ! {
         let g = self.g();
         (g.running, g.running_from) = outer;
+        g.frame = frame;
         let fam = &mut g.fams[fam_of(x) as usize];
         let marks = &mut fam.marks;
-        if p.is::<NotReady>() { marks.set(suspended(fam.kind), slot_of(x)); }
+        marks.set(suspended(fam.kind), slot_of(x));
         marks.clear(COMPUTING, slot_of(x));
         if !had { marks.clear(PRESENT, slot_of(x)); }
         self.reconcile(x, start);
         // A stop: the frame that pulled `x` (if a rule) depends on it, so a
         // boundary that catches the stop (`loading`) runs again when `x`
         // can answer.
-        if p.is::<NotReady>() && self.gr().running <= crate::inspect::TRACE { self.record(x) }
+        if self.gr().running <= crate::inspect::TRACE { self.record(x) }
         let g = self.gr();
-        if p.is::<NotReady>() && outside(g.running) && g.tasks.catching == 0 && g.sc.flushing == 0 {
+        if outside(g.running) && g.tasks.catching == 0 && g.sc.flushing == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
         crate::trace::rethrow(p)

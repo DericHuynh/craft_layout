@@ -44,7 +44,7 @@ fn an_unobserved_fold_can_gain_dependencies_and_then_observers() {
 }
 
 #[test]
-fn a_single_high_pending_word_requeues_after_panic() {
+fn a_single_high_pending_word_goes_on_after_a_panic() {
     root(|cx| {
         let slow = cx.input(0);
         let fast = cx.input(0);
@@ -72,7 +72,8 @@ fn a_single_high_pending_word_requeues_after_panic() {
         assert!(result.is_err());
         cx.dispose(effects[66]);
         cx.flush();
-        assert_eq!(*log.borrow(), [(64, 1), (65, 1), (67, 1)]);
+        // Each once, in the flush that panicked; the next has nothing to do.
+        assert_eq!(*log.borrow(), [(64, 1), (65, 1), (66, 1), (67, 1)]);
     });
 }
 
