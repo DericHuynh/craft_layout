@@ -993,7 +993,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) {
         dialog.open = super::Binding::Place(alloc::boxed::Box::new(open));
         // Why OK last stayed open, until the question is answered or left.
         let refusal = cx.input(None::<crate::rx::Text>);
-        let this: Rc<core::cell::Cell<Option<Option<crate::rx::Scope<'b>>>>> = Rc::new(core::cell::Cell::new(None));
+        let this: Rc<core::cell::Cell<Option<crate::rx::Owner<'b>>>> = Rc::new(core::cell::Cell::new(None));
         let scope = this.clone();
         // Escape cancels, as the Cancel button does.
         let escape_cancels = on_cancel.clone();

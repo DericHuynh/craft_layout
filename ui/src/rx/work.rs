@@ -46,7 +46,7 @@ pub enum ResourcePolicy {
 }
 
 pub(super) struct Latest<'b> {
-    parent: Option<Scope<'b>>,
+    parent: Owner<'b>,
     child: Cell<Option<Child<'b>>>,
 }
 
@@ -322,7 +322,7 @@ impl<'b> Ui<'b> {
                 enter(cx, this, |cx| done(cx, v));
             })
         });
-        if this.is_some() {
+        if this.0.is_some() {
             self.0.on_cleanup(move |cx| cx.cancel(task));
         }
         DUE.with(|due| due.set(true));

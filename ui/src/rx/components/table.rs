@@ -56,7 +56,7 @@ pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
 /// per row, so a change runs the cells of the rows whose answer flips.
 pub struct RowState<'b, K: 'static> {
     key: K,
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     advance: &'b dyn Fn(&mut Ui<'b>, bool),
     selection: craft_planes::Members<K, Picked<K>, crate::rx::Brand<'b>>,
     cursor: crate::rx::Which<'b, Option<K>>,
@@ -817,7 +817,7 @@ struct Shared<'b, K: 'static, V: 'static> {
     press: &'b dyn Fn(&mut Ui<'b>, GridKey<K>, &PointerEvent, bool),
     on_down: bool,
     toggle: &'b dyn Fn(&mut Ui<'b>, K, bool),
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
     child_modes: &'b [bool],
     steer: &'b core::cell::Cell<Option<bool>>,

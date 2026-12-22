@@ -84,14 +84,23 @@ pub(super) fn with_captured<R>(contexts: &Contexts, f: impl FnOnce() -> R) -> R 
     }
 }
 
+/// The context a rule was made in, that it runs under.
+pub(super) struct Made { localized: bool, contexts: Contexts }
+
+impl Made {
+    pub(super) fn here() -> Made { Made { localized: crate::strings::has_locale_scope(), contexts: captured() } }
+    /// `f`, a run of the rule, or its part for one entry.
+    #[inline]
+    pub(super) fn run<R>(&self, cx: &Ctx<'_>, f: impl FnOnce() -> R) -> R {
+        let _rule = RuleRunning::enter();
+        with_captured(&self.contexts, || if self.localized { crate::strings::track_locale_reads(cx, f) } else { f() })
+    }
+}
+
 /// `f`, run under the context it was made in.
 pub(super) fn rule<'f, 'b: 'f, T>(f: impl Fn(&Ctx<'b>) -> T + 'f) -> impl Fn(&Ctx<'b>) -> T + 'f {
-    let localized = crate::strings::has_locale_scope();
-    let contexts = captured();
-    move |cx| {
-        let _rule = RuleRunning::enter();
-        with_captured(&contexts, || if localized { crate::strings::track_locale_reads(cx, || f(cx)) } else { f(cx) })
-    }
+    let made = Made::here();
+    move |cx| made.run(cx, || f(cx))
 }
 
 crate::local::ui_local! {

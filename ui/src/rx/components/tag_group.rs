@@ -142,7 +142,7 @@ struct Parts<'b, K: 'static> {
     label: Option<Text>,
     described: Option<Text>,
     id: Option<crate::name::NameId>,
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     look: &'b Look,
     chosen_look: &'b Look,
 }

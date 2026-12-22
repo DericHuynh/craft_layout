@@ -1427,7 +1427,7 @@ struct Rows<'b, K: 'static> {
     long_press: Option<&'b dyn Fn(&Ctx<'b>, &K) -> bool>,
     hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)>,
     steer: &'b Cell<bool>,
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     mode: Mode,
     checks: bool,
     virtual_focus: bool,

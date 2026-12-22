@@ -432,7 +432,7 @@ struct Rows<'b, K: 'static> {
     press: &'b dyn Fn(&mut Ui<'b>, K, Modifiers, bool),
     on_down: bool,
     toggle: &'b dyn Fn(&mut Ui<'b>, K),
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     look: &'b crate::recipe::Look,
     zone: Option<&'b crate::rx::drag::Zone<'b, K>>,
     drag_handles: Option<&'b dyn Fn(&K) -> Text>,

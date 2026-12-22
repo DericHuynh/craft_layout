@@ -293,6 +293,11 @@ pub type Optimistic<'b, T> = craft_planes::Optimistic<T, Brand<'b>, ()>;
 pub type Which<'b, K> = craft_planes::Which<K, Brand<'b>, ()>;
 /// A scope (`this`): to re-enter it from its handlers and effects.
 pub type Scope<'b> = craft_planes::Scope<Brand<'b>>;
+/// Where a component is, for [`enter`]: its scope, or the root. Only the
+/// component gives it ([`Ui::this`]), so what is made in it holds nothing
+/// that ends before it does.
+#[derive(Clone, Copy)]
+pub struct Owner<'b>(Option<Scope<'b>>);
 /// A child scope (`show`'s branch, a list's row): to end it.
 pub type Child<'b> = craft_planes::Child<Brand<'b>>;
 /// A handler's id: kept by the element graph and called from the root
@@ -430,6 +435,48 @@ impl<'b> Ui<'b> {
     #[track_caller]
     pub fn derive<Mk, R: craft_planes::Value<Mk> + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> R + 'b) -> R::Cell<Brand<'b>>
     where R::Out: 'b { self.0.derive(rule(f)) }
+    /// This component's place, for [`enter`]: to make things in it again
+    /// from a handler or an effect.
+    pub fn this(&self) -> Owner<'b> { Owner(self.0.this()) }
+    /// [`Ctx::derive_in_place`], for a rule that follows what is provided
+    /// where it was made (its theme, strings and [`env`](crate::env)), as
+    /// the rule of every cell a component makes does.
+    #[track_caller]
+    pub fn derive_in_place<T: Clone + 'b>(&mut self, init: T, f: impl Fn(&Ctx<'b>, &mut T) -> bool + 'b) -> Derived<'b, T> {
+        let made = Made::here();
+        self.0.derive_in_place(init, move |cx, out: &mut T| made.run(cx, || f(cx, out)))
+    }
+    /// A derived cell that can also be written: the write stands until what
+    /// `f` read changes ([`Ctx::writable`]).
+    #[track_caller]
+    pub fn writable<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Writable<'b, T> { self.0.writable(rule(f)) }
+    /// A derived cell per key, made when it is first read
+    /// ([`Ctx::family`]).
+    #[track_caller]
+    pub fn family<K: Ord + Clone + 'b, V: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>, &K) -> V + 'b) -> Family<'b, K, V> {
+        let made = Made::here();
+        self.0.family(move |cx, k: &K| made.run(cx, || f(cx, k)))
+    }
+    /// A family whose rule reads its other keys
+    /// ([`Ctx::recursive_family`]).
+    #[track_caller]
+    pub fn recursive_family<K: Ord + Clone + 'b, V: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>, Family<'b, K, V>, &K) -> V + 'b) -> Family<'b, K, V> {
+        let made = Made::here();
+        self.0.recursive_family(move |cx, family, k: &K| made.run(cx, || f(cx, family, k)))
+    }
+    /// A keyed collection a rule writes, each key read by itself
+    /// ([`Ctx::project`]).
+    #[track_caller]
+    pub fn project<K: Ord + Clone + 'b, V: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>, &mut craft_planes::Draft<'_, K, V, Local, Brand<'b>>) + 'b) -> Projection<'b, K, V> {
+        let made = Made::here();
+        self.0.project(move |cx, out| made.run(cx, || f(cx, out)))
+    }
+    /// Runs `f` after `cell` changed, in this scope ([`Ctx::on_change`]).
+    #[track_caller]
+    pub fn on_change<H: craft_planes::Handle<Brand<'b>>>(&mut self, cell: H, mut f: impl FnMut(&mut Ui<'b>) + 'b) -> craft_planes::Effect<Brand<'b>> {
+        let contexts = captured();
+        self.0.on_change(cell, move |cx| with_contexts(contexts.clone(), || f(ui(cx))))
+    }
     /// The key `source` chooses, read per key (Solid's `createSelector`):
     /// each row asks `selected.is(cx, &id)`, and a new choice runs the old
     /// and the new row's rules, not every row's.
@@ -451,7 +498,7 @@ impl<'b> Ui<'b> {
     fn effect_value<T: PartialEq + Clone + 'static>(&mut self, compute: impl Fn(&Ctx<'b>) -> T + 'b, mut apply: impl FnMut(&mut Ui<'b>, T) + 'b) {
         let this = self.0.this();
         let contexts = captured();
-        self.0.effect(rule(compute), move |cx, value| { with_contexts(contexts.clone(), || { enter(cx, this, |cx| apply(cx, value)); }); });
+        self.0.effect(rule(compute), move |cx, value| { with_contexts(contexts.clone(), || { enter(cx, Owner(this), |cx| apply(cx, value)); }); });
     }
     /// An effect of the view layer's own (an element's text, style or
     /// state): its compute runs, and its apply sends, under the context it
@@ -619,22 +666,50 @@ impl<'b> Ui<'b> {
 /// once every rule and list it reaches has followed.
 pub(crate) fn after_settle(id: HandlerId<()>) { SETTLED.with(|s| s.borrow_mut().push(id)); }
 
-/// Runs `f` in `scope` again, from one of its handlers or effects, so what
-/// it starts is the scope's (`None`: the root's). Nothing if the scope has
-/// gone.
-pub fn enter<'b, 'c, R>(cx: &mut Ctx<'c>, scope: Option<Scope<'b>>, f: impl FnOnce(&mut Ui<'b>) -> R) -> Option<R> where 'b: 'c {
-    match scope {
+/// Runs `f` in the component `owner` is ([`Ui::this`]) again, from one of
+/// its handlers or effects, so what it starts is the component's. `None`,
+/// without running `f`, if the component has gone.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// # use craft_ui::rx::enter;
+/// #[view]
+/// fn saved(cx: &mut Ui, on: Input<u32>) {
+///     let this = cx.this();
+///     let times = cx.input(0u32);
+///     Button::new("Watch").on_click(move |cx| {
+///         enter(cx, this, |cx| cx.effect(move |cx| cx[on], move |cx, _| cx[times] += 1));
+///     })
+/// }
+/// ```
+///
+/// What it makes borrows from nothing that ends sooner:
+///
+/// ```compile_fail
+/// use craft_ui::prelude::*;
+/// let _ = Harness::rx(9.0, 9.0, |cx| {
+///     let (outer, on) = (cx.this(), cx.input(true));
+///     column().child(show(move |cx| cx[on]).then(move |craft_ui::rx::Row { cx, .. }| {
+///         let part: &String = cx.alloc(String::from("the shown part's"));
+///         craft_ui::rx::enter(cx, outer, |cx| cx.effect(move |cx| cx[on], move |_, _| drop(part.clone())));
+///         text(|_| Text::data("shown")).into()
+///     })).into()
+/// });
+/// ```
+pub fn enter<'b, 'c, R>(cx: &mut Ctx<'c>, owner: Owner<'b>, f: impl FnOnce(&mut Ui<'b>) -> R) -> Option<R> where 'b: 'c {
+    match owner.0 {
         Some(s) => cx.enter_outer(s, |cx| f(ui(cx))),
         // The root's: what `f` makes lives as long as the window.
-        // SAFETY: the root outlives every scope: its cells hold in `'b`.
+        // SAFETY: an owner with no scope comes only from a component at the
+        // root (`Ui::this`), so `'b` is the root's own.
         None => Some(cx.at_root(|root| f(ui(unsafe { &mut *(root as *mut Cx<Local, Fresh<'static, 'static, 'static>> as *mut Ctx<'b>) })))),
     }
 }
 
-/// A child scope under `parent` (`None`: under the root), its build given
+/// A child scope under `parent`, its build given
 /// the engine's context (`Sub`'s).
-fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Option<Scope<'b>>, build: impl for<'c> FnOnce(&mut Cx<Local, Fresh<'static, 'c, 'b>>) -> R) -> (Child<'b>, R) {
-    match parent {
+fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Owner<'b>, build: impl for<'c> FnOnce(&mut Cx<Local, Fresh<'static, 'c, 'b>>) -> R) -> (Child<'b>, R) {
+    match parent.0 {
         Some(p) => cx.scope_in(p, build),
         None => cx.scope(build),
     }

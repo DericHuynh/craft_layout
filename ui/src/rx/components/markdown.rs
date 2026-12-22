@@ -545,7 +545,7 @@ fn list_item<'c>(cx: &mut Ui<'c>, item: &Item, marker: crate::rx::Element<'c>, e
 
 /// What a click on a link does in a row of scope `'c`: runs the app's
 /// handler in its own scope, else opens the address.
-fn opener<'b: 'c, 'c>(cx: &mut Ui<'c>, on_link: Option<&'b dyn Fn(&mut Ui<'b>, &str)>, this: Option<crate::rx::Scope<'b>>) -> Open<'c> {
+fn opener<'b: 'c, 'c>(cx: &mut Ui<'c>, on_link: Option<&'b dyn Fn(&mut Ui<'b>, &str)>, this: crate::rx::Owner<'b>) -> Open<'c> {
     cx.alloc(move |cx: &mut Ctx<'c>, url: &str| match on_link {
         Some(f) => { let url = String::from(url); crate::rx::enter(cx, this, move |cx| f(cx, &url)); }
         None => if let Ok(url) = crate::url::Url::parse(url) { crate::platform::platform().open_url(&url) },

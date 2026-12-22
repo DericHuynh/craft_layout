@@ -418,7 +418,7 @@ impl<'b> crate::rx::Component<'b> for DropdownMenu<'b> {
 fn menu_panel<'c, 'b: 'c, 'o: 'c>(
     cx: &mut crate::rx::Sub<'c, '_>,
     menu: &'b PopupMenu<'b>,
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     anchor: MenuAnchor<'c>,
     open: super::Bound<'o, bool>,
     dismissed_by: Input<'c, Option<u64>>,
@@ -811,7 +811,7 @@ fn menu_panel<'c, 'b: 'c, 'o: 'c>(
 
 #[derive(Clone, Copy)]
 struct ItemContext<'c, 'b, 'o> {
-    this: Option<crate::rx::Scope<'b>>,
+    this: crate::rx::Owner<'b>,
     close: &'c dyn for<'x> Fn(&mut Sub<'x, 'o>),
     look: &'c crate::recipe::Look,
     submenus: &'c core::cell::RefCell<Vec<Input<'c, bool>>>,

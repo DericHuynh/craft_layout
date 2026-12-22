@@ -19,7 +19,7 @@ use crate::alloc_prelude::*;
 use crate::a11y::{Orientation, Role, State};
 use crate::events::{Key, KeyEvent, Modifiers, MouseButton, PointerEvent};
 use crate::rx::collection::dnd::{self, DropKey, DropLabel, DropOperation, DropPosition, DropTarget, Flow, Operations};
-use crate::rx::{Ctx, Element, HandlerId, Input, Scope, Text, Ui, Which, div};
+use crate::rx::{Ctx, Element, HandlerId, Input, Owner, Text, Ui, Which, div};
 use crate::strings::KitMessage;
 use crate::style::Styled;
 use crate::view::ElementRef;
@@ -902,7 +902,7 @@ pub(crate) struct Zone<'b, K: 'static> {
     live_node: Input<'b, Option<ElementRef>>,
     drop_instructions: Input<'b, Option<ElementRef>>,
     rows: RefCell<BTreeMap<K, ElementRef>>,
-    this: Option<Scope<'b>>,
+    this: Owner<'b>,
     press: RefCell<Option<Press<K>>>,
     /// The folder a drag rests on, and the count of rests, for opening it.
     hover: RefCell<(Option<K>, u64)>,

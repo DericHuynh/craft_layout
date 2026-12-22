@@ -294,7 +294,7 @@ impl<'b> rx::Component<'b> for Editable<'b> {
 struct EditActions<'b> {
     named: bool,
     owns_tab: bool,
-    this: Option<rx::Scope<'b>>,
+    this: rx::Owner<'b>,
     complete: &'b dyn Fn(&mut Ui<'b>, Option<String>, Option<bool>),
     check: Option<&'b dyn Fn(&str) -> Result<(), Text>>,
     persist: Option<&'b Save<'b>>,
