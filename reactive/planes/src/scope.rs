@@ -605,7 +605,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g.get_mut();
         for &x in &cells { if (slot_of(x) as usize) < g.fams[fam_of(x) as usize].sources.len() { Self::cut(&mut g.fams, x); } }
         for &f in &fams { Self::cut_family(g, f); }
-        for &x in &cells { self.retire_slot(x, !pinned); }
+        let mut left = Vec::new();
+        for &x in &cells { self.retire_slot(x, !pinned, &mut left); }
+        self.drop_dead(&mut left);
         // The latest first: a sum before the collection it is over. (A
         // collection's log and hook, made by its use, end with it and
         // join the list.)
@@ -626,9 +628,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Cuts cell `x` from the graph and marks it dead; its value and rule
     /// go at the next `bury`.
-    fn retire(&mut self, x: Id) { self.retire_slot(x, true); }
+    fn retire(&mut self, x: Id) {
+        let mut left = Vec::new();
+        self.retire_slot(x, true, &mut left);
+        self.drop_dead(&mut left);
+    }
 
-    fn retire_slot(&mut self, x: Id, reusable: bool) {
+    /// `readers` read cells retired just now.
+    fn drop_dead(&self, readers: &mut Vec<Id>) {
+        self.drop_sources(readers, |g, x| {
+            let fam = &g.fams[fam_of(x) as usize];
+            (slot_of(x) as usize) < fam.readers.len() && fam.marks.get(DEAD, slot_of(x))
+        });
+    }
+
+    /// `retire`, but for the source lists of `x`'s readers, which join
+    /// `left` (`drop_dead`).
+    fn retire_slot(&mut self, x: Id, reusable: bool, left: &mut Vec<Id>) {
         let g = self.g.get_mut();
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
         g.code_sites.remove(x);
@@ -646,7 +662,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if (s as usize) < g.fams[f as usize].sources.len() { Self::cut(&mut g.fams, x); }
         // Its readers drop it: the slot's next cell has the same id, and
         // one that still listed it would not subscribe to that.
-        self.leave_readers(x);
+        self.leave_readers(x, left);
         let fam = &mut self.g.get_mut().fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         let present = b[PRESENT] & bit != 0;
@@ -665,32 +681,44 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.g.get_mut().sc.graveyard.push((x, present, reusable));
     }
 
-    /// Nothing reads slot `x` any more: off its readers' source lists. One
-    /// being checked runs again rather than trust what is left of them; a
-    /// sink folds everything again when it next runs.
-    fn leave_readers(&self, x: Id) {
-        if self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] == NONE { return; }
-        let readers = self.readers_list(x);
-        let g = self.g();
-        for r in readers {
-            let fam = &mut g.fams[fam_of(r) as usize];
-            let s = slot_of(r);
-            let Some(w) = fam.sources.0.get_mut(s as usize) else { continue };
-            if *w != NONE && *w & OVER != 0 { fam.sources_over[(*w & !OVER) as usize].retain(|&y| y != x); }
-            else if *w == x { *w = NONE; }
+    /// Nothing reads slot `x` any more. Its readers join `left`, to take it
+    /// off their source lists (`drop_sources`): once for all that ended
+    /// together, as one reader may have read them all.
+    fn leave_readers(&self, x: Id, left: &mut Vec<Id>) {
+        let fam = &mut self.g().fams[fam_of(x) as usize];
+        let w = core::mem::replace(&mut fam.readers[slot_of(x) as usize], NONE);
+        if w == NONE { return; }
+        if w & OVER == 0 { return left.push(w); }
+        let i = (w & !OVER) as usize;
+        fam.readers_over[i].for_each(|r| left.push(r));
+        fam.readers_over[i].clear();
+        fam.readers_free.push(i as u32);
+    }
+
+    /// The cells `gone` tells of ended: off the source lists of `readers`,
+    /// theirs until now. One being checked runs again rather than trust
+    /// what is left of them; a sink folds everything again when it next
+    /// runs.
+    fn drop_sources(&self, readers: &mut Vec<Id>, gone: impl Fn(&Graph<M, B>, Id) -> bool) {
+        readers.sort_unstable();
+        readers.dedup();
+        for r in readers.drain(..) {
+            let (f, s) = (fam_of(r) as usize, slot_of(r));
+            let Some(&w) = self.gr().fams[f].sources.0.get(s as usize) else { continue };
+            if w != NONE && w & OVER != 0 {
+                let i = (w & !OVER) as usize;
+                let mut list = core::mem::take(&mut self.g().fams[f].sources_over[i]);
+                list.retain(|&y| !gone(self.gr(), y));
+                self.g().fams[f].sources_over[i] = list;
+            }
+            else if w != NONE && gone(self.gr(), w) { self.g().fams[f].sources[s as usize] = NONE; }
+            let fam = &mut self.g().fams[f];
             if fam.marks.get(CHECK, s) && !fam.marks.get(DIRTY, s) { fam.marks.dirty(s); }
             if matches!(fam.kind, Kind::Sum | Kind::MapFold) { fam.marks.set(GENERAL, s); }
             // SAFETY: the column lives with the graph.
-            if fam.kind == Kind::Effect && unsafe { (*fam.ops).watched(s) } == x { unsafe { (*fam.ops).unwatch(s) } }
+            let watched = if fam.kind == Kind::Effect { unsafe { (*fam.ops).watched(s) } } else { NONE };
+            if watched != NONE && gone(self.gr(), watched) { unsafe { (*self.gr().fams[f].ops).unwatch(s) } }
         }
-        let fam = &mut g.fams[fam_of(x) as usize];
-        let w = &mut fam.readers[slot_of(x) as usize];
-        if *w != NONE && *w & OVER != 0 {
-            let i = (*w & !OVER) as usize;
-            fam.readers_over[i].clear();
-            fam.readers_free.push(i as u32);
-        }
-        *w = NONE;
     }
 
     /// Family `f`'s slots read nothing any more.
@@ -774,13 +802,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Forgets family `f`'s slots, its column's emptied: nothing names them
     /// after.
     fn strip(&self, f: u32) {
-        for s in 0..self.gr().fams[f as usize].readers.len() as u32 { self.leave_readers(id(f, s)); }
-        Self::cut_family(self.g(), f);
+        let mut left = Vec::new();
+        for s in 0..self.gr().fams[f as usize].readers.len() as u32 { self.leave_readers(id(f, s), &mut left); }
         let fam = &mut self.g().fams[f as usize];
-        let whole = [core::mem::replace(&mut fam.proxy, NO_PROXY), core::mem::replace(&mut fam.members, NO_PROXY)];
-        for p in whole.into_iter().filter(|&p| p != NO_PROXY) {
-            let p = id(self.gr().whole, p);
-            self.leave_readers(p);
+        let whole = [core::mem::replace(&mut fam.proxy, NO_PROXY), core::mem::replace(&mut fam.members, NO_PROXY)]
+            .map(|p| if p == NO_PROXY { NONE } else { id(self.gr().whole, p) });
+        for &p in &whole { if p != NONE { self.leave_readers(p, &mut left); } }
+        self.drop_sources(&mut left, |_, x| fam_of(x) == f || whole.contains(&x));
+        Self::cut_family(self.g(), f);
+        for p in whole.into_iter().filter(|&p| p != NONE) {
             let g = self.g();
             Self::cut(&mut g.fams, p);
             g.fams[f as usize].notify.retain(|&x| x != p);
