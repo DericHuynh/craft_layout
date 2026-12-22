@@ -515,40 +515,58 @@ rule took 14.0 ns per cell on 16 threads before, 5.8 now.
 
 ## Against Dioxus' signals
 
-These tables record historical measurements. Current examples compare
-Dioxus with `craft_planes`. The retired engine column is archival.
+`examples/dioxus_compare.rs`, `examples/dioxus_memory.rs` and
+`examples/dioxus_churn.rs` (`--features dioxus`): dioxus-signals 0.7.10 in a
+`VirtualDom`'s app scope, run as an app runs them: a write, then the
+scheduler's queued tasks (`process_events`: memos recompute, effects run),
+then the reads. Effects are made as `use_effect` makes them (a reactive
+context and a task).
 
-`examples/dioxus_compare.rs` and `examples/dioxus_memory.rs` (`--features
-dioxus`): dioxus-signals 0.7.10 in a `VirtualDom`'s app scope, run as an
-app runs them: a write, then the scheduler's queued tasks
-(`process_events`: memos recompute, effects run), then the reads. Effects
-are made as `use_effect` makes them (a reactive context and a task).
+Measured in December 2026 with version 0.2.0, on a shared 4-core Xeon at
+2.1 GHz; each figure is the best of five, and runs differ by some 5 to 10%.
 
-| ns per op | dioxus | retired engine | craft_planes | |
-|---|---:|---:|---:|---:|
-| scalar write + read through one memo | 415.4 | 21.7 | 20.3 | 20x |
-| the same, scheduler run once per 1,000 writes | 319.8 | 22.0 | 20.3 | 16x |
-| 1,000 memos over one signal: write, read all (/memo) | 661.9 | 20.2 | 15.1 | 44x |
-| 10,000 memos over one signal (/memo) | 2602.0 | 21.4 | 15.9 | 164x |
-| deep chain of 1,000: write + read end (/node) | 492.4 | 23.9 | 25.5 | 19x |
-| 10,000 effects over one signal: write + run (/effect) | 2530.0 | 55.6 | 18.0 | 141x |
-| diamond through an effect (/transaction) | 1562.6 | 136.7 | 149.0 | 10x |
-| same value written + read through one memo | 383.0 | 21.4 | 18.2 | 21x |
-| making a signal and a memo over it (/pair) | 1231.5 | 69.5 | 24.5 | 50x |
+| ns per op | dioxus | craft_planes | |
+|---|---:|---:|---:|
+| scalar write + read through one memo | 610 | 30 | 20x |
+| the same, scheduler run once per 1,000 writes | 444 | 30 | 15x |
+| 1,000 memos over one signal: write, read all (/memo) | 797 | 26 | 31x |
+| the same, the memos of 64 different closures (/memo) | 1,133 | 37 | 30x |
+| 10,000 memos over one signal (/memo) | 3,145 | 26 | 122x |
+| the same, the memos of 64 different closures (/memo) | 3,520 | 36 | 97x |
+| 1,000 rows of three memos and an effect: write one row | 3,300 | 231 | 14x |
+| deep chain of 1,000: write + read end (/node) | 775 | 44 | 17x |
+| 10,000 effects over one signal: write + run (/effect) | 3,203 | 24 | 136x |
+| diamond through an effect (/transaction) | 2,411 | 203 | 12x |
+| same value written + read through one memo | 567 | 28 | 20x |
+| making a signal and a memo over it (/pair) | 1,732 | 35 | 49x |
 
-| live heap per thing | dioxus | retired engine | craft_planes | |
-|---|---:|---:|---:|---:|
-| signal / input u64 | 144.0 B, 2 allocations | 54.1 B, 0 | 34.0 B, 0 | 4.2x |
-| memo over one signal (with it, read) | 1217.9 B, 20 | 179.5 B, 0 | 115.9 B, 0 | 10.5x |
-| effect over one signal (with it, run) | 793.9 B, 11 | 544.0 B, 3 | 131.9 B, 0 | 6.0x |
-| memos over one shared signal (/memo) | 879.8 B, 13 | 135.2 B, 0 | 98.2 B, 0 | 9.0x |
+| live heap per thing | dioxus | craft_planes | |
+|---|---:|---:|---:|
+| signal / input u64 | 120.0 B, 2 allocations | 34.0 B, 0 | 3.5x |
+| memo over one signal (with it, read) | 1217.9 B, 20 | 115.9 B, 0 | 10.5x |
+| effect over one signal (with it, run) | 793.9 B, 11 | 132.5 B, 0 | 6.0x |
+| memos over one shared signal (/memo) | 879.8 B, 13 | 98.3 B, 0 | 8.9x |
 
-Churn (`examples/dioxus_churn.rs`), ns per row, best of five:
+| ns per row | dioxus | craft_planes | |
+|---|---:|---:|---:|
+| mount + run + unmount: a signal, a memo, an effect | 6,890 | 307 | 22x |
+| dependency switch (memo + effect): write, run, read | 2,340 | 102 | 23x |
 
-| | dioxus | retired engine | craft_planes | |
-|---|---:|---:|---:|---:|
-| mount + run + unmount: a signal, a memo, an effect | 3,610 to 3,920 | 886 to 896 | 153 to 157 | 23 to 25x |
-| dependency switch (memo + effect): write, run, read | 1,850 to 1,880 | 500 to 547 | 99 to 112 | 17 to 19x |
+What these do not show:
+
+- **The rows over 30x are the engine's best case.** Thousands of cells made
+  by one closure, all reading one cell, sit side by side in one table and are
+  marked 64 at a time. The rows of 64 different closures are nearer to an
+  app, and still kind to it: 1,000 memos of 64 closures are 16 of each. An
+  app's cells look most like the rows of 10 to 20x.
+- **The rules do next to nothing** (an addition or an exclusive or). What is
+  measured is the engines' own work, not an app's: where a rule formats a
+  string or a screen is drawn, that decides the time, not this.
+- **Dioxus' scheduler is part of its figures**, as an app pays it. An app that
+  writes a lot between two frames pays it once (the second row).
+- **Memory is of `u64` values**, with room a table has spare counted for
+  thousands of cells. A table with a single cell still has room for 16, so
+  a program of many closures used once each saves less.
 
 Mount and unmount: a round mounts 1,000 rows, runs them, unmounts them.
 Dioxus' rows are child components (its memos are freed with their
@@ -571,7 +589,7 @@ How they differ:
   state, a reactive context with a set of subscriptions, a task and a
   channel: 13 to 20 allocations. Every recompute clears its subscriptions
   and subscribes again (a `HashSet` behind a `Mutex` on each signal). Cost
-  per memo grows with their number (662 ns per memo at 1,000, 2,602 at
+  per memo grows with their number (797 ns per memo at 1,000, 3,145 at
   10,000), likely cache: the objects are scattered.
 - **Ours:** a slot in its type's family, marks a bit per slot, edges a
   word, reads deduplicated in place; nothing allocated per cell.

@@ -133,7 +133,7 @@ Diagnostics:
 - `cx.__census` counted ended cells, a trace counted a cell twice, and some
   kinds of cell lacked the line that made them.
 
-The checks behind these fixes cost most operations 4 to 12% more
+The checks behind these fixes cost most operations 5 to 13% more
 instructions than 0.1.0.
 
 ## 0.1.0
