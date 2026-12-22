@@ -250,9 +250,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 #[cfg(feature = "std")]
                 if self.gr().running == PAR { par::conflict() }
                 of_the_living(self);
-                // Its cells hold the slot: never another key's.
+                // Its cells hold the slot while it has an entry, or a reader.
                 let marks = &mut self.g().fams[f as usize].marks;
                 marks.set(PINNED, s);
+                let there = marks.get(PRESENT, s);
                 marks.clear(GHOST, s);
                 let b = self.aspect_block::<V>(af);
                 // SAFETY: an `AspectCol`.
@@ -272,6 +273,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     g.reads.push(id(hf, s));
                     self.reconcile(id(af, a), start);
                 }
+                // No entry there: the slot is another key's to take, as one
+                // a removed entry left (its cells are refused then).
+                if !there { self.entry_gone(f, s); }
                 b
             }
         };
