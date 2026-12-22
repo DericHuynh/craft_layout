@@ -601,8 +601,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.g.get_mut().sc.ending += 1;
         let ran = self.end_subtree(i, &mut thrown);
         self.g.get_mut().sc.ending -= 1;
-        // Actions that waited on a resource that ended leave.
-        if self.g.get_mut().sc.ending == 0 && !self.g.get_mut().acts.landed.is_empty() { self.landed(); }
         // Every cleanup has run and the scope is gone: the first panic of
         // one goes on.
         if let Some(p) = thrown {
@@ -712,7 +710,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // commits into the slot's next cell).
         let loading = g.fams[f as usize].kind == Kind::Async && g.fams[f as usize].marks.get(crate::tasks::LOADING, s);
         g.tasks.forget(x, loading);
+        // A resource's: its counter is no more to be reloaded, and an
+        // action does not wait for its answer.
         g.acts.forget(x);
+        if g.fams[f as usize].kind == Kind::Async && g.acts.waits_on_answers() { g.acts.gone(x); g.tasks.released = true; }
         // Its sources no longer reach it (inputs and state have none).
         if (s as usize) < g.fams[f as usize].sources.len() { Self::cut(&mut g.fams, x); }
         // Its readers drop it: the slot's next cell has the same id, and

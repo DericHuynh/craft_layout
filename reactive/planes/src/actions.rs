@@ -71,6 +71,11 @@ pub(crate) struct Acts<M: Mode, B: Brand> {
     reload_waits: Vec<(Id, u32, u32)>,
     /// Async cells that answered while some action waited on one.
     pub(crate) landed: Vec<Id>,
+    /// Actions whose reloaded cell went (disposed, or its fetch panicked):
+    /// they wait for it no more.
+    leaving: Vec<(u32, u32)>,
+    /// How many cells live actions declared (`affects`).
+    declared: usize,
 }
 
 impl<M: Mode, B: Brand> Acts<M, B> {
@@ -82,17 +87,27 @@ impl<M: Mode, B: Brand> Acts<M, B> {
     }
 
     /// Whether a live action declared what it changes.
-    pub(crate) fn acts_declared(&self) -> bool { self.acts.iter().any(|r| r.live && !r.affects.is_empty()) }
+    pub(crate) fn acts_declared(&self) -> bool { self.declared != 0 }
     /// Whether an action waits on an answer.
     pub(crate) fn waits_on_answers(&self) -> bool { !self.reload_waits.is_empty() }
-    /// Cell `x` is disposed (its slot will be another's): no resource's
-    /// counter, and no action waits on its answer (`landed`), which never
-    /// comes.
-    pub(crate) fn forget(&mut self, x: Id) {
-        if !self.reloads.is_empty() { self.reloads.remove(&x); }
-        if self.reload_waits.iter().any(|w| w.0 == x) { self.landed.push(x); }
+    pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new(), leaving: Vec::new(), declared: 0 } }
+    /// Cell `x` will not answer (disposed, or its fetch panicked): the
+    /// actions waiting on it leave at the next flush.
+    pub(crate) fn gone(&mut self, x: Id) {
+        let leaving = &mut self.leaving;
+        self.reload_waits.retain(|&(c, i, g)| { if c == x { leaving.push((i, g)); } c != x });
     }
-    pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
+    /// Cell `x` is disposed: its slot may be another cell next, not the
+    /// one an action declared (`affects`), nor a resource's counter.
+    pub(crate) fn forget(&mut self, x: Id) {
+        self.reloads.remove(&x);
+        if self.declared == 0 { return; }
+        for r in self.acts.iter_mut().filter(|r| r.live) {
+            let n = r.affects.len();
+            r.affects.retain(|&y| y != x);
+            self.declared -= n - r.affects.len();
+        }
+    }
 }
 
 // Forgotten on successful return. During unwinding restore the enclosing
@@ -361,7 +376,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let question = self.derive_in(source);
         let reload = self.input_in(0u64);
         let (q, r) = (question.id, reload.id);
-        let cell = self.derive_later_in(move |cx| { cx.read_counter(r); cx.fetch(q); fetch(cx.derived_value::<S>(q).clone()) });
+        let asked = core::cell::RefCell::new(None::<S>);
+        let cell = self.derive_later_in(move |cx| {
+            cx.read_counter(r);
+            cx.fetch(q);
+            let question = cx.derived_value::<S>(q);
+            // A new question is held, though a reload of the last one was
+            // still in flight.
+            let last = asked.replace(Some(question.clone()));
+            if last.is_some_and(|last| last != *question) {
+                let g = cx.g();
+                g.tasks.quiet.remove(&g.running);
+                g.tasks.silent.remove(&g.running);
+            }
+            fetch(question.clone())
+        });
         self.g.get_mut().acts.reloads.insert(reload.id, cell.id);
         // It asks at the end of each tick its question changed in: an
         // effect of its own starts the fetch (never held itself).
@@ -387,17 +416,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         match self.join_action() {
             Some(j) => {
                 self.g.get_mut().acts.reload_waits.push((r.cell.id, j.index, j.generation));
-                self.g.get_mut().tasks.silent.insert(r.cell.id);
+                if !self.asked_anew(r.cell.id) { self.g.get_mut().tasks.silent.insert(r.cell.id); }
             }
-            None => { self.g.get_mut().tasks.quiet.insert(r.cell.id); }
+            None => if !self.asked_anew(r.cell.id) { self.g.get_mut().tasks.quiet.insert(r.cell.id); }
         }
         let _ = self.try_read(|cx| cx.refresh(r.cell.id));
-        // Answered at once: the action lets go now.
-        if !self.g.get_mut().acts.landed.is_empty() { self.landed() }
     }
 
-    /// Async cells answered: the actions that waited on them leave.
-    #[cold]
+    /// Async cells answered (or went): the actions that waited on them leave.
     pub(crate) fn landed(&mut self) {
         let landed = core::mem::take(&mut self.g.get_mut().acts.landed);
         for x in landed {
@@ -406,6 +432,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             a.reload_waits.retain(|&(c, i, g)| if c == x { done.push((i, g)); false } else { true });
             for (i, g) in done { self.leave(i, g) }
         }
+        for (i, g) in core::mem::take(&mut self.g.get_mut().acts.leaving) { self.leave(i, g) }
     }
 
     /// Reloads every resource cell `h` read, directly or through other
@@ -426,7 +453,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // Quiet: outside actions not held (an error boundary's retry);
         // inside one held, not pending (as `reload`).
         let inside = self.g.get_mut().acts.current().is_some();
-        for &(_, c) in &found { let t = &mut self.g.get_mut().tasks; if inside { t.silent.insert(c); } else { t.quiet.insert(c); } }
+        for &(_, c) in &found { if self.asked_anew(c) { continue; } let t = &mut self.g.get_mut().tasks; if inside { t.silent.insert(c); } else { t.quiet.insert(c); } }
         self.transaction(|cx| for &(x, _) in &found { cx.bump(x) });
         // The fetches start now.
         for (_, c) in found { let _ = self.try_read(|cx| cx.refresh(c)); }
@@ -607,12 +634,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let a = &mut self.g.get_mut().acts;
         let rec = &mut a.acts[index as usize];
         rec.live = false;
+        let generation = rec.generation;
         rec.generation = rec.generation.wrapping_add(1);
         rec.task = None;
         let undos = core::mem::take(&mut rec.undos);
         let declared = !rec.affects.is_empty();
+        a.declared -= rec.affects.len();
         rec.affects.clear();
         a.acts_free.push(index);
+        // Cancelled, it waits on no answer.
+        a.reload_waits.retain(|&(_, i, g)| (i, g) != (index, generation));
         // Its writes undone, and what it declared no longer pending, in one
         // transaction.
         let undo = |cx: &mut Self| {
@@ -636,6 +667,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let a = &mut self.g.get_mut().acts;
         let Some(i) = a.current() else { panic!("`affects` outside an action: nothing would end it") };
         a.acts[i as usize].affects.push(x);
+        a.declared += 1;
         self.transaction(|cx| cx.wake_probes());
     }
 }

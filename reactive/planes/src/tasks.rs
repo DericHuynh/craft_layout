@@ -181,6 +181,9 @@ pub enum RequestPhase {
     Ready,
 }
 
+/// What a held effect waits for (`Tasks::waiting_effects`): no cell.
+const HELD: Id = NONE;
+
 pub(crate) struct Tasks {
     requests: BTreeMap<Id, RequestPhase>,
     replacing: BTreeMap<Id,Id>,
@@ -189,16 +192,27 @@ pub(crate) struct Tasks {
     /// Reuse the wake batch between turns. Taken while polling so that
     /// nested poll_ready calls cannot invalidate the outer batch.
     wake_batch: Vec<(Id, u32)>,
-    /// Effects whose compute stopped on a cell with no answer: looked at
-    /// again when an answer lands.
-    waiting_effects: Vec<Id>,
+    /// Effects whose compute stopped on a cell with no answer, each with
+    /// that cell: looked at again when it answers. With `HELD`: those a
+    /// hold keeps, looked at again when one ends.
+    waiting_effects: Vec<(Id, Id)>,
     /// Async cells whose future stopped likewise (it read a cell with no
-    /// answer): run again when an answer lands.
-    waiting_cells: Vec<Id>,
+    /// answer): run again when that lands.
+    waiting_cells: Vec<(Id, Id)>,
+    /// Those an answer reached since: `poll_ready` runs them again.
+    retry_cells: Vec<Id>,
+    /// A fetch ended, or a cell of a hold went: the next flush commits the
+    /// holds with nothing left in flight (`let_go`).
+    pub(crate) released: bool,
+    /// The held set, for the effects a round finds held one after another
+    /// (`waits_held`): nothing runs in between.
+    pub(crate) held_now: Option<alloc::collections::BTreeSet<Id>>,
     /// Rules that caught a stop and showed something else (`loading`):
     /// raised when an answer lands (what they wait on stays dirty, so its
     /// answer does not reach them through their sources).
-    waiting_rules: Vec<Id>,
+    waiting_rules: Vec<(Id, Id)>,
+    /// The async cell with no answer the last stop was for.
+    stopped_on: Id,
     /// Places that catch a stop (`try_read`, a flush's effects, polls):
     /// while any, a run passes a stop on; at the top level it panics.
     pub(crate) catching: u32,
@@ -241,28 +255,36 @@ impl Tasks {
     /// never committed (its slot may hold another cell by then).
     pub(crate) fn forget(&mut self, x: Id, was_loading: bool) {
         self.requests.remove(&x);
-        self.replacing.remove(&x);
+        if self.replacing.remove(&x).is_some() { self.released = true; }
         if was_loading { self.loading -= 1; }
+        let (stashed, replacing) = (self.stashed.len(), self.replacing.len());
         self.stashed.retain(|&y| y != x);
+        self.replacing.retain(|_, k| *k != x);
+        // What it held waits for nothing more.
+        if was_loading || (self.stashed.len(), self.replacing.len()) != (stashed, replacing) { self.released = true; }
         self.quiet.remove(&x);
         self.silent.remove(&x);
         self.drivers.remove(&x);
         self.lent.remove(&x);
-        self.waiting_effects.retain(|&y| y != x);
-        self.waiting_cells.retain(|&y| y != x);
-        self.waiting_rules.retain(|&y| y != x);
+        for list in [&mut self.waiting_effects, &mut self.waiting_cells, &mut self.waiting_rules] {
+            list.retain(|w| w.0 != x);
+            // Its slot may hold another cell next: what waited for it looks
+            // again when a hold ends, or an answer lands.
+            for w in list.iter_mut() { if w.1 == x { w.1 = HELD; self.released = true; } }
+        }
+        self.retry_cells.retain(|&y| y != x);
         self.probes.retain(|p| p.0 != x && p.1 != x);
     }
     /// Family `f` ends: none of its slots waits or probes (a wake would
     /// look for marks it no longer has).
     pub(crate) fn forget_family(&mut self, f: u32) {
-        self.waiting_effects.retain(|&y| fam_of(y) != f);
-        self.waiting_rules.retain(|&y| fam_of(y) != f);
+        self.waiting_effects.retain(|w| fam_of(w.0) != f);
+        self.waiting_rules.retain(|w| fam_of(w.0) != f);
         self.drivers.retain(|&y| fam_of(y) != f);
         self.lent.retain(|&y, _| fam_of(y) != f);
         self.probes.retain(|p| fam_of(p.0) != f && fam_of(p.1) != f);
     }
-    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, lent: BTreeMap::new(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
+    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), retry_cells: Vec::new(), released: false, held_now: None, waiting_rules: Vec::new(), stopped_on: NONE, catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, lent: BTreeMap::new(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 
 // Async cells are portable. Only thread-local reads during polls need std.
@@ -456,13 +478,21 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
             Err(p) => {
                 *slot = None;
                 cx.set_loading(x, false);
+                // It never answers what it was asked: nothing waits on it.
+                if !stopped(&p) { cx.failed(x); }
                 rethrow(p)
             }
             Ok(Poll::Pending) => {
                 cx.set_loading(x, true);
                 // No answer yet: no value (the run marked it present).
-                if !had { cx.g().fams[self.fam.get() as usize].marks.clear(PRESENT, s); }
-                false
+                if had { return false; }
+                cx.g().fams[self.fam.get() as usize].marks.clear(PRESENT, s);
+                // An answer that landed in the first load, to a question
+                // asked no more: never shown (with no answer committed,
+                // nothing would hold it).
+                let stale = unsafe { &mut *self.stash.at_in(at) }.take().is_some();
+                if stale { cx.g().tasks.stashed.retain(|&y| y != x); }
+                stale
             }
             Ok(Poll::Ready(v)) => {
                 *slot = None;
@@ -477,9 +507,11 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
                 }
                 cx.g().tasks.quiet.remove(&x);
                 cx.g().tasks.silent.remove(&x);
-                unsafe { *self.stash.at_in(at) = None };
+                // Rules read the landed answer this replaces: they run
+                // again even if the committed one was equal.
+                let stale = unsafe { &mut *self.stash.at_in(at) }.take().is_some();
                 cx.answered(x);
-                keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
+                keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had) || stale
             }
         }
     }
@@ -589,7 +621,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let marks = &mut g.fams[fam_of(x) as usize].marks;
         let was = marks.get(LOADING, slot_of(x));
         if on { marks.set(LOADING, slot_of(x)); } else { marks.clear(LOADING, slot_of(x)); }
-        if on && !was { g.tasks.loading += 1; } else if !on && was { g.tasks.loading -= 1; }
+        if on && !was { g.tasks.loading += 1; } else if !on && was { g.tasks.loading -= 1; g.tasks.released = true; }
         // Its verdict changed: rules that probe it run again.
         if on != was && !g.tasks.probes.is_empty() {
             let rs: Vec<Id> = g.tasks.probes.iter().filter(|p| p.1 == x).map(|p| p.0).collect();
@@ -601,23 +633,49 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
+    /// Async cell `x`'s future panicked: no answer comes, so its next one
+    /// is asked afresh, and an action does not wait for it.
+    #[cold]
+    fn failed(&self, x: Id) {
+        let g = self.g();
+        g.tasks.quiet.remove(&x);
+        g.tasks.silent.remove(&x);
+        g.acts.gone(x);
+        g.tasks.released = true;
+    }
+
+    /// Whether async cell `x`'s answer to a new question is under way (in
+    /// flight, or landed in an open hold): asking again leaves it held.
+    pub(crate) fn asked_anew(&self, x: Id) -> bool {
+        let g = self.gr();
+        let marks = &g.fams[fam_of(x) as usize].marks;
+        marks.get(PRESENT, slot_of(x)) && (marks.get(LOADING, slot_of(x)) && !g.tasks.quiet.contains(&x) || g.tasks.stashed.contains(&x))
+    }
+
+    /// Once the effects are delivered: what waited on a fetch that ended
+    /// goes on. Holds with nothing in flight commit, the actions waiting on
+    /// their answers end (together: what shows an answer never shows it
+    /// under the write it replaces), and held effects look again. Whether
+    /// there may be more to deliver.
+    pub(crate) fn let_go(&mut self) -> bool {
+        let g = self.g.get_mut();
+        if !g.tasks.released { return false; }
+        g.tasks.released = false;
+        if !g.tasks.stashed.is_empty() { self.commit_ready(); }
+        self.landed();
+        self.wake_waiting(HELD);
+        true
+    }
+
     /// Async cell `x` answered: it holds a value; what waited looks again.
     fn answered(&self, x: Id) {
         let g = self.g();
         g.fams[fam_of(x) as usize].marks.set(PRESENT, slot_of(x));
         // An action waits on it (a reload in it): let go after the poll.
-        if g.acts.waits_on_answers() { g.acts.landed.push(x); }
+        if g.acts.waits_on_answers() { g.acts.landed.push(x); g.tasks.released = true; }
         // Effects that waited are looked at in the flush; cells that waited
         // run again in `poll_ready`.
-        let waiting = core::mem::take(&mut g.tasks.waiting_effects);
-        for e in waiting {
-            let fam = &mut g.fams[fam_of(e) as usize];
-            if fam.marks.get(DEAD, slot_of(e)) { continue; }
-            fam.marks.pend(slot_of(e));
-            effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_of(e));
-        }
-        // Boundaries that showed a fallback run again.
-        self.wake_rules();
+        self.wake_waiting(x);
     }
 
     /// Reads async cell `x` (tracked): brought up to date (a run makes and
@@ -625,7 +683,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn read_async(&self, x: Id) {
         self.refresh(x);
         self.record(x);
-        if !self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)) && self.latest_ptr(x, true).is_null() { self.not_ready() }
+        if !self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)) && self.latest_ptr(x, true).is_null() { self.not_ready(x) }
     }
 
     /// Async cell `x`'s landed answer not committed yet, if any (`rules`:
@@ -648,11 +706,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A read of a cell with no answer: in a rule (or under a catch), a stop;
     /// at the top level, a panic.
     #[cold]
-    pub(crate) fn not_ready(&self) -> ! {
+    #[cfg_attr(not(feature = "std"), allow(unused_variables))]
+    pub(crate) fn not_ready(&self, x: Id) -> ! {
         let g = self.gr();
         if outside(g.running) && g.tasks.catching == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
+        #[cfg(feature = "std")]
+        if g.running != PAR { self.g().tasks.stopped_on = x; }
         #[cfg(feature = "std")]
         crate::trace::stop(Box::new(NotReady));
         #[cfg(not(feature = "std"))]
@@ -737,7 +798,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Ok(v) => Some(v),
             Err(p) if stopped(&p) => {
                 Self::stop_checks(g, checks);
-                if g.running < crate::inspect::TRACE && !g.tasks.waiting_rules.contains(&g.running) { let r = g.running; g.tasks.waiting_rules.push(r); }
+                let wait = (g.running, g.tasks.stopped_on);
+                if g.running < crate::inspect::TRACE && !g.tasks.waiting_rules.contains(&wait) { g.tasks.waiting_rules.push(wait); }
                 None
             }
             Err(p) => rethrow(p),
@@ -774,7 +836,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if phase == RequestPhase::Ready { t.requests.remove(&x); }
         else { t.requests.insert(x, phase); }
         if old == RequestPhase::Replacing { t.replacing.remove(&x); }
-        if old == RequestPhase::Replacing { self.wake_rules(); }
+        if old == RequestPhase::Replacing { self.g.get_mut().tasks.released = true; }
         self.wake_probes();
     }
 
@@ -869,7 +931,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 for &src in Self::sources_of(g, y) { if !g.tasks.probes.contains(&(y, src)) { stack.push(src); } }
             }
         }
-        self.under(x, true)
+        self.under(x, true, false)
     }
 
     /// Raises every rule that probes (`is_pending`): what is pending
@@ -904,7 +966,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Whether any hold is open: a non-quiet fetch in flight, or an answer
     /// landed and not committed.
     #[inline]
-    pub(crate) fn holds_open(&self) -> bool { let t = &self.gr().tasks; !t.replacing.is_empty() || t.loading as usize > t.quiet.len() || !t.stashed.is_empty() }
+    pub(crate) fn holds_open(&self) -> bool {
+        let g = self.gr();
+        let t = &g.tasks;
+        if !t.replacing.is_empty() || !t.stashed.is_empty() { return true; }
+        // A quiet cell need not be loading (its rule may have stopped).
+        let loading = t.loading as usize;
+        loading > t.quiet.len() || loading > 0 && loading > t.quiet.iter().filter(|&&x| g.fams[fam_of(x) as usize].marks.get(LOADING, slot_of(x))).count()
+    }
 
     /// The cells a hold covers: async cells in flight (not quiet) or with a
     /// landed answer, and the inputs those read (their writes are held).
@@ -949,7 +1018,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Whether cell `x` waits on a hold: what it read (at any depth) is in
     /// flight, landed and not committed, or an input whose write asked a
     /// question still in flight.
-    pub(crate) fn held(&self, x: Id) -> bool { self.under(x, false) }
+    #[cfg_attr(not(feature = "std"), allow(dead_code))]
+    pub(crate) fn held(&self, x: Id) -> bool { self.under(x, false, false) }
+
+    /// Whether cell `x` read an input whose write asked a question still
+    /// open: with the answer it has, it would show a mix.
+    pub(crate) fn mixed(&self, x: Id) -> bool { self.under(x, false, true) }
 
     /// Whether `x`, about to run, stays as it is (`Tasks::lent`).
     #[cfg(feature = "std")]
@@ -969,17 +1043,30 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Whether cell `x` is held (`pending`: pending): what it read, at any
-    /// depth, is in [`held_set`](Self::held_set).
-    fn under(&self, x: Id, pending: bool) -> bool {
+    /// depth, is in [`held_set`](Self::held_set) (`written`: an input there).
+    fn under(&self, x: Id, pending: bool, written: bool) -> bool {
         if !self.holds_open() && !(pending && (self.gr().acts.acts_declared() || !self.gr().tasks.requests.is_empty())) { return false; }
-        let held = self.held_set(pending);
+        self.reaches(x, &self.held_set(pending), written)
+    }
+
+    /// Whether effect `x`, about to deliver, is held. A round looks at all
+    /// that wait: they share one held set, until one runs.
+    pub(crate) fn waits_held(&self, x: Id) -> bool {
+        if !self.holds_open() { return false; }
+        if self.gr().tasks.held_now.is_none() { let held = self.held_set(false); self.g().tasks.held_now = Some(held); }
+        self.gr().tasks.held_now.as_ref().is_some_and(|held| self.reaches(x, held, false))
+    }
+
+    /// Whether what cell `x` read, at any depth, is in `held` (`written`:
+    /// as an input there).
+    fn reaches(&self, x: Id, held: &alloc::collections::BTreeSet<Id>, written: bool) -> bool {
         let g = self.gr();
         let mut seen = alloc::collections::BTreeSet::new();
         let mut stack = alloc::vec![x];
         while let Some(y) = stack.pop() {
             if !seen.insert(y) { continue; }
-            if held.contains(&y) { return true; }
             let fam = &g.fams[fam_of(y) as usize];
+            if held.contains(&y) && (!written || matches!(fam.kind, Kind::Input | Kind::State | Kind::Keyed)) { return true; }
             if (slot_of(y) as usize) < fam.sources.len() {
                 for &src in Self::sources_of(g, y) { if !g.tasks.probes.contains(&(y, src)) { stack.push(src); } }
             }
@@ -994,24 +1081,40 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn stashed_now(&self, x: Id) {
         let st = &mut self.g().tasks.stashed;
         if !st.contains(&x) { st.push(x); }
+        self.g().tasks.released = true;
         // Rules that stopped for want of an answer look again (a question
         // that depends on it asks now, joining its hold).
-        self.wake_rules();
+        self.wake_waiting(x);
     }
 
-    /// Raises the rules that caught a stop (boundaries, resource drivers),
-    /// and pends again the effects that stopped.
-    fn wake_rules(&self) {
+    /// What waits for async cell `x`'s answer looks again: the rules that
+    /// caught a stop (boundaries, resource drivers), the effects and the
+    /// futures that stopped. (`HELD`: the effects a hold keeps.)
+    fn wake_waiting(&self, x: Id) {
+        fn take(list: &mut Vec<(Id, Id)>, x: Id) -> Vec<Id> {
+            let mut out = Vec::new();
+            list.retain(|&(y, on)| { if on == x { out.push(y); } on != x });
+            out
+        }
         let g = self.g();
-        let waiting = core::mem::take(&mut g.tasks.waiting_effects);
-        for e in waiting {
+        for e in take(&mut g.tasks.waiting_effects, x) {
             let fam = &mut g.fams[fam_of(e) as usize];
             if fam.marks.get(DEAD, slot_of(e)) { continue; }
             fam.marks.pend(slot_of(e));
             effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_of(e));
         }
-        if g.tasks.waiting_rules.is_empty() { return; }
-        let rules = core::mem::take(&mut g.tasks.waiting_rules);
+        // Futures run again at the next `poll_ready`.
+        let mut cells = take(&mut g.tasks.waiting_cells, x);
+        if !cells.is_empty() {
+            g.tasks.retry_cells.append(&mut cells);
+            // Outside a poll the host is to be told.
+            if g.tasks.deferring == 0 {
+                let notify = g.tasks.wakes.0.lock().notify.clone();
+                if let Some(f) = notify { f(); }
+            }
+        }
+        let rules = take(&mut self.g().tasks.waiting_rules, x);
+        if rules.is_empty() { return; }
         for r in rules {
             let g = self.g();
             if g.fams[fam_of(r) as usize].marks.get(DEAD, slot_of(r)) { continue; }
@@ -1026,6 +1129,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let mut stack = alloc::vec![x];
         while let Some(y) = stack.pop() { if set.insert(y) { stack.extend(self.readers_list(y)); } }
         set
+    }
+
+    /// For each open cell, the next one of its group: those joined by a
+    /// chain of meeting downstreams (`usize::MAX`: the last).
+    fn groups(open: &[(Id, bool, alloc::collections::BTreeSet<Id>)]) -> Vec<usize> {
+        fn root(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i]; } i }
+        let mut up: Vec<usize> = (0..open.len()).collect();
+        let mut reached = BTreeMap::new();
+        for (i, o) in open.iter().enumerate() {
+            for &x in &o.2 {
+                if let Some(j) = reached.insert(x, i) { let (a, b) = (root(&mut up, i), root(&mut up, j)); up[a] = b; }
+            }
+        }
+        let (mut next, mut last) = (alloc::vec![usize::MAX; open.len()], alloc::vec![usize::MAX; open.len()]);
+        for i in 0..open.len() {
+            let r = root(&mut up, i);
+            if last[r] != usize::MAX { next[last[r]] = i; }
+            last[r] = i;
+        }
+        next
     }
 
     /// Commits the landed answers whose holds have nothing in flight: holds
@@ -1050,7 +1173,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // Groups: cells whose downstreams meet; a group with a fetch in
             // flight waits (`src/hold_groups.rs`, verified as shipped).
             let n = open.len();
-            let pairs = crate::hold_groups::meetings(n, |i, j| !open[i].2.is_disjoint(&open[j].2));
+            // Only the next of each cell's group is paired with it: the same
+            // groups as every meeting pair gives, for a table of fetches too.
+            let next = Self::groups(&open);
+            let pairs = crate::hold_groups::meetings(n, |i, j| next[i] == j);
             let flight: Vec<bool> = open.iter().map(|o| o.1).collect();
             let commits = crate::hold_groups::commits(n, &pairs, &flight);
             let mut done = false;
@@ -1092,7 +1218,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Whether a bounded drain left work for the next frame.
     pub fn has_ready_tasks(&self) -> bool {
         let t = &self.gr().tasks;
-        !t.waiting_cells.is_empty() || !t.wakes.0.lock().ready.is_empty()
+        !t.retry_cells.is_empty() || !t.wakes.0.lock().ready.is_empty()
     }
 
     /// Polls the futures woken since, then delivers the effects (one
@@ -1112,8 +1238,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let t = &mut self.g.get_mut().tasks;
             t.wakes.take(&mut woken, budget);
             budget -= woken.len();
-            let n = t.waiting_cells.len().min(budget);
-            let waiting = t.waiting_cells.drain(..n).collect::<Vec<_>>();
+            let n = t.retry_cells.len().min(budget);
+            let waiting = t.retry_cells.drain(..n).collect::<Vec<_>>();
             budget -= n;
             if woken.is_empty() && waiting.is_empty() { break; }
             let woken = &woken;
@@ -1141,7 +1267,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                             }
                         }
                         if !self.waiting.is_empty() {
-                            t.waiting_cells.splice(..0, self.waiting.iter().copied());
+                            t.retry_cells.splice(..0, self.waiting.iter().copied());
                         }
                     }
                 }
@@ -1156,13 +1282,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 while let Some(&x) = frame.waiting.split_off_first() {
                     if frame.cx.poll_one(x, None) { polled += 1; }
                 }
-                drop(frame);
-                if !cx.g.get_mut().acts.landed.is_empty() { cx.landed() }
             });
-            // Holds with nothing in flight commit (and what waited on them
-            // delivers).
-            if !self.g.get_mut().tasks.stashed.is_empty() { self.transaction(|cx| cx.commit_ready()); }
-            if !self.g.get_mut().acts.landed.is_empty() { self.transaction(|cx| cx.landed()); }
+            // The flush at its end committed the holds with nothing in
+            // flight (`let_go`), and delivered what waited on them.
             // A woken future that answered may have woken others (or made
             // cells that waited run): round again until none.
             if !self.has_ready_tasks() { break; }
@@ -1188,6 +1310,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let (b, bit) = (&fam.marks.blocks[(s >> 6) as usize], 1u64 << (s & 63));
         if b[DEAD] & bit != 0 { return false; }
         let stale = b[DIRTY] & bit != 0 || b[CHECK] & bit != 0;
+        // It waited, and a read ran it since: its new future is not to be
+        // asked again.
+        if run.is_none() && !stale { return false; }
         if run.is_none() || stale {
             // A stale wake must not restart the current request, even when
             // a later edit has already marked that request dirty.
@@ -1199,7 +1324,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // future (the one in flight dropped).
             g.fams[f as usize].marks.dirty(s);
             let r = self.try_read(|cx| cx.refresh(x));
-            if r.is_none() { self.g.get_mut().tasks.waiting_cells.push(x); }
+            if r.is_none() { self.cell_waits(x); }
             return true;
         }
         // A poll is a frame of the cell's: what it reads joins its sources.
@@ -1226,19 +1351,27 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Err(p) if stopped(&p) => {
                 // Its future read a cell with no answer: dropped; the cell
                 // runs again when an answer lands.
-                let g = self.g.get_mut();
-                g.fams[f as usize].marks.dirty(s);
-                g.tasks.waiting_cells.push(x);
+                self.g.get_mut().fams[f as usize].marks.dirty(s);
+                self.cell_waits(x);
                 true
             }
             Err(p) => rethrow(p),
         }
     }
 
-    /// The flush met effect `x` whose compute stopped: it waits.
-    pub(crate) fn effect_waits(&self, x: Id) {
-        let w = &mut self.g().tasks.waiting_effects;
-        if !w.contains(&x) { w.push(x); }
+    /// Async cell `x`'s future stopped on a cell with no answer: it waits.
+    fn cell_waits(&mut self, x: Id) {
+        let t = &mut self.g.get_mut().tasks;
+        let wait = (x, t.stopped_on);
+        if !t.waiting_cells.contains(&wait) && !t.retry_cells.contains(&x) { t.waiting_cells.push(wait); }
+    }
+
+    /// The flush met effect `x`, held (`held`) or whose compute stopped: it
+    /// waits.
+    pub(crate) fn effect_waits(&self, x: Id, held: bool) {
+        let t = &mut self.g().tasks;
+        let wait = (x, if held { HELD } else { t.stopped_on });
+        if !t.waiting_effects.contains(&wait) { t.waiting_effects.push(wait); }
     }
 }
 

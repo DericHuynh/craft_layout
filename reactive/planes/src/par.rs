@@ -665,7 +665,7 @@ impl<B: Brand> Cx<Shared, B> {
     fn settle_one(&mut self, x: Id) -> bool {
         if !self.g.get_mut().has_async { self.refresh(x); return true; }
         if self.try_read(|cx| cx.refresh(x)).is_some() { return true; }
-        if self.gr().fams[fam_of(x) as usize].kind == Kind::Effect { self.effect_waits(x); }
+        if self.gr().fams[fam_of(x) as usize].kind == Kind::Effect { self.effect_waits(x, false); }
         false
     }
 

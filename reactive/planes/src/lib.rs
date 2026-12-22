@@ -2779,7 +2779,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g.get_mut();
         #[cfg(feature = "std")]
         if g.inbox.is_some() { return self.flush_rounds(|_| ()); }
-        if g.pending.is_empty() && g.whiches.is_empty() && g.round_hook.is_none() && !g.sc.needs_burial() {
+        if g.pending.is_empty() && !g.tasks.released && g.whiches.is_empty() && g.round_hook.is_none() && !g.sc.needs_burial() {
             g.round_now = 0;
             return;
         }
@@ -2823,7 +2823,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             self.g.get_mut().round_now = rounds;
             before(self);
-            if !self.deliver_round() { break; }
+            if !self.deliver_round() && !self.deliver_released() { break; }
         }
         self.g.get_mut().round_now = 0;
         core::mem::forget(guard);
@@ -2880,6 +2880,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             self.check(x);
         }
+    }
+
+    /// No effect is pending: the holds with nothing left in flight let go,
+    /// and what waited on them is delivered; whether anything was.
+    #[inline]
+    pub(crate) fn deliver_released(&mut self) -> bool {
+        while self.let_go() { if self.deliver_round() { return true; } }
+        false
     }
 
     /// Delivers the effects pending now, in creation order; whether there
@@ -2970,6 +2978,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Round-limit cleanup invokes user rules too. If one unwinds, restore
     /// the whole snapshot, including the unvisited tail.
     fn visit_snapshot(&mut self, delivery: Delivery<'_>, mut visit: impl FnMut(&mut Self, Id)) {
+        self.g.get_mut().tasks.held_now = None;
         let guard = Repend(self, delivery);
         delivery.visit(|x| visit(guard.0, x));
         core::mem::forget(guard);
@@ -2981,18 +2990,25 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if B::SCOPED && self.gr().fams[f as usize].kind == Kind::Retired { return; }
         // One disposed by an apply before it, this round, looks fresh
         // and has nothing to deliver.
-        if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) {
-            self.effect_waits(x);
+        if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.waits_held(x) {
+            self.effect_waits(x, true);
             return;
         }
+        if self.gr().tasks.held_now.is_some() { self.g.get_mut().tasks.held_now = None; }
         #[cfg(feature = "std")]
         if self.g.get_mut().has_async {
             // Its compute may stop (an async cell with no answer): it
             // waits, looked at again when an answer lands.
-            if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); return; }
+            if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x, false); return; }
         } else { self.refresh_effect(x); }
         #[cfg(not(feature = "std"))]
         self.refresh_effect(x);
+        // Its run may have opened a hold, or be its first in one (nothing
+        // told before what it reads): it waits like the others.
+        if self.gr().fams[f as usize].marks.get(DELIVER, s) && self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.mixed(x) {
+            self.effect_waits(x, true);
+            return;
+        }
         if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
             let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[f as usize].ops;
             let _through = trace::Through::new(unsafe { &*ops }, "effect");
