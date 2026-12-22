@@ -324,7 +324,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if let (true, Some(v)) = (had, &v) { if unsafe { col.vals[s as usize].assume_init_ref() } == v { return (Some(s), false); } }
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
-        if had { unsafe { col.vals[s as usize].assume_init_drop() } }
+        if had || (v.is_some() && self.unbury_entry(f, s)) { unsafe { col.vals[s as usize].assume_init_drop() } }
         let arrives_or_goes = had != v.is_some();
         match v {
             Some(v) => { col.vals[s as usize].write(v); self.g().fams[f as usize].marks.set(PRESENT, s); }

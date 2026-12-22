@@ -4447,7 +4447,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let had = self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
-        if had { unsafe { col.vals[s as usize].assume_init_drop() } }
+        if had || self.unbury_entry(f, s) { unsafe { col.vals[s as usize].assume_init_drop() } }
         col.vals[s as usize].write(v);
         self.g.get_mut().fams[f as usize].marks.set(PRESENT, s);
         self.changed(id(f, s));

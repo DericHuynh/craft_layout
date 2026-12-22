@@ -818,6 +818,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if present.words.iter().any(|&w| w != 0) { self.members_changed(f); }
     }
 
+    /// Whether slot `s` of collection `f` holds a value `bury` is still to
+    /// drop (the collection ended in the flush running): now the caller's,
+    /// who writes another there.
+    #[inline]
+    pub(crate) fn unbury_entry(&self, f: u32, s: u32) -> bool {
+        self.gr().fams[f as usize].ended == Ended::Retired
+            && self.g().sc.graveyard_fams.iter_mut().find(|b| b.f == f).is_some_and(|b| b.present.remove(s))
+    }
+
     /// Forgets family `f`'s slots, its column's emptied: nothing names them
     /// after.
     fn strip(&self, f: u32) {
@@ -940,7 +949,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 // it ended too; an effect's values, unmarked then; else
                 // what it holds now.
                 match kind {
-                    Kind::Keyed => for (w, now) in present.words.iter_mut().zip(&now.words) { *w |= now; },
+                    Kind::Keyed => {
+                        if present.words.len() < now.words.len() { present.words.resize(now.words.len(), 0); }
+                        for (w, now) in present.words.iter_mut().zip(&now.words) { *w |= now; }
+                    }
                     Kind::Effect => {}
                     _ => present = now,
                 }
