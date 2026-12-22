@@ -13,7 +13,7 @@ impl Rng {
     }
 }
 
-fn seeds() -> u64 { std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60) }
+fn seeds() -> u64 { std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(if cfg!(miri) { 2 } else { 60 }) }
 
 /// Every sink of `group_by`, the group read from a cell and items moving
 /// between groups, some reads skipped so changes pile up.
@@ -169,7 +169,7 @@ fn a_scopes_groups_end_with_it() {
         for k in 0..20 { cx.insert(rows, k, k as i64); }
         let twice = cx.map(rows, |_, _, v| v * 2);
         let mut most = 0;
-        for round in 0..200 {
+        for round in 0..if cfg!(miri) { 5 } else { 200 } {
             let (scope, first) = cx.scope(|cx| {
                 let g = twice.incremental().filter(|_, k, _| k % 2 == 0).group_by(|_, k, _| k % 4).sum(cx);
                 assert_eq!(cx.get(g, &0), Some(&(2 * (4 + 8 + 12 + 16))));

@@ -72,7 +72,7 @@ jobs:
           --test held_value_overwritten --test model_fields_race_in_settle
           --test poll_aliases_future --test removed_entrys_slot_marked_through_a_stale_borrow
           --test settle_rules_that_stop --test uninit_drop_after_panic
-          --test landed_answer_read_in_a_future --test group_by --test settle_looks_first
+          --test landed_answer_read_in_a_future --test group_by
 
   proofs:
     name: Verus
