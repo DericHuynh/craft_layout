@@ -280,6 +280,9 @@ pub(crate) trait AnyCx {
     fn read(&self, x: Id, kind: Kind, value: TypeId) -> *const ();
     /// `Cx::depend_on` of cell `x` (checked as `read`).
     fn depend(&self, x: Id, kind: Kind, value: TypeId);
+    /// Async cell `x`'s landed answer, if that is what a rule reads (null:
+    /// the committed one, in the column).
+    fn landed(&self, x: Id) -> *const ();
     /// `Cx::untrack` / `Cx::track` around `f`, for the free functions.
     fn untrack_in(&self, f: &mut dyn FnMut());
     fn track_in(&self, f: &mut dyn FnMut());
@@ -333,6 +336,7 @@ fn current() -> &'static dyn AnyCx {
 impl<M: Mode, B: Brand> AnyCx for Cx<M, B> {
     fn root(&self) -> u64 { self.root_id() }
     fn generation(&self, x: Id) -> u32 { if (fam_of(x) as usize) < self.gr().fams.len() { self.gr().generation(x) } else { u32::MAX } }
+    fn landed(&self, x: Id) -> *const () { self.landed_ptr(x) }
     fn untrack_in(&self, f: &mut dyn FnMut()) { self.untrack(|_| f()) }
     fn depend(&self, x: Id, kind: Kind, value: TypeId) {
         let (f, s) = (fam_of(x), slot_of(x));
@@ -365,7 +369,7 @@ impl<M: Mode, B: Brand> AnyCx for Cx<M, B> {
 }
 
 macro_rules! reads {
-    ($name:ident, $kind:expr, |$col:ident, $s:ident| $at:expr) => {
+    ($name:ident, $kind:expr, |$cx:ident, $x:ident, $col:ident, $s:ident| $at:expr) => {
         impl<T, B: Brand> $name<T, B> {
             /// A clone of the cell's value, read by a future while its
             /// context polls it (tracked). Elsewhere it panics.
@@ -381,11 +385,11 @@ macro_rules! reads {
             /// `f` of the cell's value, read by a future while its context
             /// polls it (tracked): a look, no clone, nothing kept.
             pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
-                let cx = current();
-                B::check(self.stamp, cx.root());
-                if let Some(n) = B::generation(self.stamp) && cx.generation(self.id) != n { disposed(); }
-                let $col = cx.read(self.id, $kind, type_key::<T>());
-                let $s = slot_of(self.id);
+                let ($cx, $x) = (current(), self.id);
+                B::check(self.stamp, $cx.root());
+                if let Some(n) = B::generation(self.stamp) && $cx.generation($x) != n { disposed(); }
+                let $col = $cx.read($x, $kind, type_key::<T>());
+                let $s = slot_of($x);
                 // SAFETY: `read` checked the family's kind, value type (`T`'s)
                 // and slot; the value lives while `f` runs (no write can).
                 f(unsafe { $at })
@@ -393,10 +397,15 @@ macro_rules! reads {
         }
     };
 }
-reads!(Input, Kind::Input, |col, s| (&*(*(col as *const UnsafeCell<Vec<MaybeUninit<T>>>)).get()).get_unchecked(s as usize).assume_init_ref());
-reads!(State, Kind::State, |col, s| (*(*(col as *const UnsafeCell<Packed<T>>)).get()).get(s));
-reads!(Derived, Kind::Derived, |col, s| (*(*(col as *const Chunks<MaybeUninit<T>>)).at(s)).assume_init_ref());
-reads!(Async, Kind::Async, |col, s| (*(*(col as *const Chunks<MaybeUninit<T>>)).at(s)).assume_init_ref());
+reads!(Input, Kind::Input, |_cx, _x, col, s| (&*(*(col as *const UnsafeCell<Vec<MaybeUninit<T>>>)).get()).get_unchecked(s as usize).assume_init_ref());
+reads!(State, Kind::State, |_cx, _x, col, s| (*(*(col as *const UnsafeCell<Packed<T>>)).get()).get(s));
+reads!(Derived, Kind::Derived, |_cx, _x, col, s| (*(*(col as *const Chunks<MaybeUninit<T>>)).at(s)).assume_init_ref());
+// Its latest answer, as a rule reads it: one landed and not committed (the
+// cell's own slot may hold none yet), else the committed.
+reads!(Async, Kind::Async, |cx, x, col, s| match cx.landed(x) {
+    p if !p.is_null() => &*(p as *const T),
+    _ => (*(*(col as *const Chunks<MaybeUninit<T>>)).at(s)).assume_init_ref(),
+});
 
 }
 #[cfg(feature = "std")]
@@ -610,6 +619,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if g.tasks.stashed.is_empty() || (rules && g.running >= OUTA) { return core::ptr::null(); }
         // SAFETY: the column lives with the graph.
         unsafe { (*g.fams[fam_of(x) as usize].ops).stashed(slot_of(x)) }
+    }
+
+    /// The landed answer a rule reading async cell `x` sees, if any: none in
+    /// a first run under a hold, where there is a committed one.
+    pub(crate) fn landed_ptr(&self, x: Id) -> *const () {
+        let p = self.latest_ptr(x, true);
+        if !p.is_null() && self.gr().tasks.first_runs > 0 && self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)) { return core::ptr::null(); }
+        p
     }
 
     /// A read of a cell with no answer: in a rule (or under a catch), a stop;
@@ -1201,9 +1218,9 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Async<T, H>> for Cx<M, B> {
         self.read_async(x);
         // In a rule: the latest answer (landed, not yet committed), but in
         // a first run under a hold, the committed one if there is one.
-        let p = self.latest_ptr(x, true);
+        let p = self.landed_ptr(x);
         // SAFETY: a stashed answer is a `T` (the cell's).
-        if !p.is_null() && !(self.gr().tasks.first_runs > 0 && self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x))) { return unsafe { &*(p as *const T) } }
+        if !p.is_null() { return unsafe { &*(p as *const T) } }
         self.derived_value(x)
     }
 }
