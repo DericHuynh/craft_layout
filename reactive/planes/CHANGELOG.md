@@ -69,6 +69,9 @@ Memory:
 - A collection kept a place for every key it ever had, and iterated over them.
 - A `Writer` that outlived its context kept every edit sent to it.
 - Cancelled actions left a record each while a reload was in flight.
+- A thread that called `settle` and ended left the lists it had computed with.
+- Each panic in a sink, a fold over a map, an effect or an async cell lost the
+  memory of the value it had.
 - Each finished task and action left its cleanup in the scope that started it.
 - A chain stayed subscribed to every cell its entries ever named, and kept
   their families' members.
@@ -125,9 +128,6 @@ Speed:
   thread there.
 - Quadratic: ending many effects, children or cells one by one. Cubic: many
   resources landing one by one.
-- A thread that called `settle` and ended left the lists it had computed with.
-- Each panic in a sink, a fold over a map, an effect or an async cell lost the
-  memory of the value it had.
 - Quadratic: a panic through a deep chain of rules, and many effects failing
   in one flush.
 - `settle` and `flush_in` waited for ever on a loop in the data, and a stale
