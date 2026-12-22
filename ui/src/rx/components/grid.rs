@@ -350,8 +350,10 @@ impl<'a> GridEdit<'a> {
 }
 
 // The existing table owns vertical windowing. A single horizontal scroll
-// port around it moves the header and all rows together. Only frozen cells
-// subscribe to the translation that keeps them at their logical edge.
+// port moves the header and all rows together: one around the table where
+// cells are frozen, else the table itself, so nothing is added to one whose
+// columns fit. Only frozen cells subscribe to the translation that keeps
+// them at their logical edge.
 use crate::{
     rx::{Derived, Element, Input, Ui},
     style::{Dir, Styled, px},
@@ -360,9 +362,13 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(super) struct Horizontal<'b> {
     rtl: bool,
+    /// Whether cells are frozen: the table has a layout.
+    frozen: bool,
     offset: Input<'b, (f32, f32)>,
     widths: Input<'b, Vec<f32>>,
     size: Derived<'b, crate::paint::Bounds>,
+    /// How far it scrolls, as laid out: what a border takes counts too.
+    range: Derived<'b, (f32, f32)>,
     frame: Derived<'b, Frame>,
 }
 
@@ -376,9 +382,6 @@ struct Frame {
 }
 
 impl Frame {
-    fn range(self) -> f32 {
-        (self.total - self.port).max(0.0)
-    }
     fn pinned(self) -> bool {
         self.port >= self.start + self.end + 40.0
     }
@@ -390,16 +393,18 @@ impl<'b> Horizontal<'b> {
         rtl: bool,
         widths: Input<'b, Vec<f32>>,
         pins: &'b [ColumnPin],
+        frozen: bool,
         lead_width: impl Fn(&Ctx<'b>) -> f32 + 'b,
     ) -> Self {
         let size = cx.bounds_cell();
+        let range = cx.scroll_range_cell();
         let offset = cx.input((0.0, 0.0));
         let frame = cx.derive(move |cx| {
             let lead = lead_width(cx);
             let mut f = Frame {
                 lead,
                 total: lead,
-                start: lead,
+                start: if frozen { lead } else { 0.0 },
                 end: 0.0,
                 port: cx[size].width,
             };
@@ -418,10 +423,7 @@ impl<'b> Horizontal<'b> {
         if rtl {
             let previous = core::cell::Cell::new(0.0);
             cx.effect(
-                move |cx| {
-                    let f = cx[frame];
-                    if f.port > 0.0 { f.range() } else { 0.0 }
-                },
+                move |cx| cx[range].0,
                 move |cx, range| {
                     let from_start = previous.replace(range) - cx[offset].0;
                     cx[offset].0 = (range - from_start).clamp(0.0, range);
@@ -430,32 +432,75 @@ impl<'b> Horizontal<'b> {
         }
         Self {
             rtl,
+            frozen,
             offset,
             widths,
             size,
+            range,
             frame,
         }
     }
 
-    pub(super) fn wrap(self, root: Element<'b>) -> Element<'b> {
-        let content = root
-            .dir(if self.rtl { Dir::Rtl } else { Dir::Ltr })
-            .flex_shrink_0()
-            .style_with(move |cx, s| s.min_w(px(cx[self.frame].total)));
-        crate::rx::div()
-            .size_full()
-            .dir(Dir::Ltr)
-            .scroll_x()
-            .scroll_offset(self.offset)
-            .bounds(self.size)
-            .child(content)
+    /// The table, scrolling: in a port of its own, all of it, or itself,
+    /// the parts of it that [`span`](Self::span) the columns.
+    pub(super) fn port(self, root: Element<'b>) -> Element<'b> {
+        let scrolls = move |port: Element<'b>| {
+            port.scroll_x()
+                .scroll_offset(self.offset)
+                .scroll_range(self.range)
+                .bounds(self.size)
+        };
+        if self.frozen {
+            let content = root
+                .dir(if self.rtl { Dir::Rtl } else { Dir::Ltr })
+                .flex_shrink_0()
+                .style_with(move |cx, s| s.min_w(px(cx[self.frame].total)));
+            return scrolls(crate::rx::div().size_full().dir(Dir::Ltr)).child(content);
+        }
+        let root = scrolls(root);
+        if !self.rtl {
+            return root;
+        }
+        // What runs past an edge is scrolled to at the right one alone.
+        root.style_with(move |cx, s| {
+            let f = cx[self.frame];
+            if f.port > 0.0 && f.total > f.port { s.dir(Dir::Ltr) } else { s }
+        })
+    }
+
+    /// A part of the table that is as wide as the columns, at least.
+    pub(super) fn span(self, part: Element<'b>) -> Element<'b> {
+        if self.frozen {
+            return part;
+        }
+        self.directed(part)
+            .style_with(move |cx, s| s.min_w(px(cx[self.frame].total)))
+    }
+
+    /// A part of the table that keeps its place as the columns scroll.
+    pub(super) fn stay<'c>(self, part: Element<'c>) -> Element<'c>
+    where
+        'b: 'c,
+    {
+        if self.frozen {
+            return part;
+        }
+        self.directed(part)
+            .style_with(move |cx, s| match cx[self.offset].0 {
+                0.0 => s,
+                x => s.translate_x(x),
+            })
+    }
+
+    fn directed<'c>(self, part: Element<'c>) -> Element<'c> {
+        if self.rtl { part.dir(Dir::Rtl) } else { part }
     }
 
     pub(super) fn freeze<'c>(self, cell: Element<'c>, pin: ColumnPin) -> Element<'c>
     where
         'b: 'c,
     {
-        if pin == ColumnPin::Free {
+        if !self.frozen || pin == ColumnPin::Free {
             return cell;
         }
         let left = (pin == ColumnPin::Start) != self.rtl;
@@ -467,37 +512,40 @@ impl<'b> Horizontal<'b> {
                     return s;
                 }
                 let x = cx[self.offset].0;
-                s.translate_x(if left { x } else { x - frame.range() })
+                s.translate_x(if left { x } else { x - cx[self.range].0 })
             })
     }
 
     pub(super) fn reveal(self, cx: &mut Ctx<'b>, index: usize, pin: ColumnPin) {
-        let f = cx[self.frame];
-        if f.port <= 0.0 || f.range() <= 0.0 || f.pinned() && pin != ColumnPin::Free {
+        let (f, range) = (cx[self.frame], cx[self.range].0);
+        if range <= 0.0 || f.pinned() && pin != ColumnPin::Free {
             return;
         }
+        let port = f.total - range;
         let (start, end) = if f.pinned() {
             (f.start, f.end)
         } else {
             (0.0, 0.0)
         };
         let x = if self.rtl {
-            f.range() - cx[self.offset].0
+            range - cx[self.offset].0
         } else {
             cx[self.offset].0
         };
         let widths = &cx[self.widths];
-        let from = f.lead + widths[..index].iter().sum::<f32>();
-        let to = from + widths[index];
-        let next = if from < x + start || to - from > f.port - start - end {
+        let to = f.lead + widths[..=index].iter().sum::<f32>();
+        // The checkboxes come with the first column where they are not
+        // frozen.
+        let from = if index == 0 { start } else { to - widths[index] };
+        let next = if from < x + start || to - from > port - start - end {
             from - start
-        } else if to > x + f.port - end {
-            to - f.port + end
+        } else if to > x + port - end {
+            to - port + end
         } else {
             return;
         }
-        .clamp(0.0, f.range());
-        cx[self.offset].0 = if self.rtl { f.range() - next } else { next };
+        .clamp(0.0, range);
+        cx[self.offset].0 = if self.rtl { range - next } else { next };
     }
 }
 

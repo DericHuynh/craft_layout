@@ -635,7 +635,7 @@ mod table {
         let capped = 200.0;
         let app = table(Options { rows: 40, checked: None, sortable: true, height: capped }, Log::default());
         let head = nodes(&app, Role::Row)[0].bounds;
-        let body = app.accessibility().into_iter().find(|n| n.scroll.is_some() && n.bounds.y >= head.y).expect("a scrolling body").bounds;
+        let body = app.accessibility().into_iter().find(|n| n.scroll.is_some() && n.role != Role::Table && n.bounds.y >= head.y).expect("a scrolling body").bounds;
         assert!(head.y + head.height <= body.y, "the header overlaps the body it is supposed to sit above");
         assert!(body.height <= capped, "the body is {} tall", body.height);
         assert!(40.0 * 40.0 > capped, "the rows do not fit, so this is a scrolled body");

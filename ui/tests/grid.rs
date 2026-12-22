@@ -201,6 +201,35 @@ fn pinned_edges_follow_reading_direction_and_keyboard_scroll() {
     }
 }
 
+/// The border takes room beside the columns: pinned at the end is inside
+/// it, and so is where the columns start.
+#[test]
+fn pinned_columns_lie_inside_the_tables_border() {
+    for rtl in [false, true] {
+        let mut app = Harness::rx(300.0, 200.0, move |cx| {
+            let rows = cx.keyed::<u8, u8>();
+            cx.insert(rows, 1, 1);
+            let mut layout = ColumnLayout::new(["one", "two", "three"]);
+            layout.pin("three", ColumnPin::End);
+            ["one", "two", "three"]
+                .into_iter()
+                .fold(Table::new(rows).column_layout(layout).rtl(rtl).border_2(), |table, id| {
+                    table.column(|c| c.text(t(id), move |_, _| Text::data(id)).key(id).width(px(150.0)))
+                })
+                .into()
+        });
+        let (start, end) = (app.bounds(Role::ColumnHeader.labeled("one")), app.bounds(Role::ColumnHeader.labeled("three")));
+        let edges = if rtl { (300.0 - start.right(), end.x) } else { (start.x, 300.0 - end.right()) };
+        assert_eq!(edges, (2.0, 2.0), "rtl {rtl}");
+        // The same once a column is dragged wider.
+        app.drag_by(Role::Separator.named(craft_ui::strings::KitMessage::ResizeHandle), (if rtl { -30.0 } else { 30.0 }, 0.0));
+        let (start, end) = (app.bounds(Role::ColumnHeader.labeled("one")), app.bounds(Role::ColumnHeader.labeled("three")));
+        assert_eq!(start.width, 180.0, "rtl {rtl}");
+        let edges = if rtl { (300.0 - start.right(), end.x) } else { (start.x, 300.0 - end.right()) };
+        assert_eq!(edges, (2.0, 2.0), "rtl {rtl}, resized");
+    }
+}
+
 fn editable() -> Harness {
     Harness::rx(480.0, 440.0, |cx| {
         let rows = cx.keyed::<u8, String>();

@@ -341,7 +341,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
 /// it, columns that sort (a press on a sortable heading, or Enter on it,
 /// sorts up, then down, then back), widths a drag on a heading's edge
 /// changes within the column's bounds. A cell keeps to one line unless
-/// its column wraps ([`Column::wrap`]).
+/// its column wraps ([`Column::wrap`]). Columns that are together wider
+/// than the table scroll sideways, the heading and footer with the rows.
 ///
 /// Focus is the table's, and moves as React Aria's grid moves it: Up and
 /// Down between rows, Right and Left into a row's cells and along them
@@ -439,7 +440,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
             empty: None, name: None, id: None, dnd: None, loading: None, load_more: None, tab_keys: false, press_up: false, touch_selection: false, style: StyleRefinement::default(),
         }
     }
-    /// Apply persisted column preferences and enable horizontal scrolling.
+    /// Apply persisted column preferences. Those it pins stay at their edge
+    /// as the other columns scroll.
     /// Sort indices refer to the original declaration order. IDs not in
     /// this table are ignored. Use [`crate::rx::dynamic`] to change the
     /// layout while mounted. Narrow viewports unpin if no room remains.
@@ -796,7 +798,7 @@ struct Shared<'b, K: 'static, V: 'static> {
     row_href: Option<&'b RowHref<'b, K>>,
     views: &'b [Option<CellView<'b, K, V>>],
     widths: crate::rx::Input<'b, Vec<f32>>,
-    horizontal: Option<Horizontal<'b>>,
+    horizontal: Horizontal<'b>,
     pins: &'b [ColumnPin],
     is_grid: bool,
     aligns: &'b [Align],
@@ -981,7 +983,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     });
     let columns_n = texts.len();
     let lead = move |cx: &Ctx<'b>| usize::from(checks || touch_mode(cx));
-    let horizontal = layout.is_some().then(|| Horizontal::new(cx, rtl, widths, pins, move |cx| lead(cx) as f32 * CHECK));
+    let horizontal = Horizontal::new(cx, rtl, widths, pins, layout.is_some(), move |cx| lead(cx) as f32 * CHECK);
     let headings = sorters.iter().any(Option::is_some) || bounds.iter().any(|(_, max)| max.is_finite());
     let keys: &'b dyn Fn(&Ctx<'b>) -> Vec<K> = &**cx.alloc(keys);
     let search_text = search_text.map(|f| &*cx.alloc(f)).or_else(|| texts.iter().find_map(Option::as_ref));
@@ -1125,7 +1127,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     };
     let set_focus = move |cx: &mut Ui<'b>, to: GridKey<K>| {
         let (k, c, h) = match to { GridKey::Row(k) => (Some(k), None, None), GridKey::Cell(k, c) => (Some(k), Some(c), None), GridKey::Column(c) => (None, None, Some(c)) };
-        if let Some(horizontal) = horizontal && let Some(i) = c.or(h) && let Some(&pin) = pins.get(i) {
+        // What is pressed stays under the pointer.
+        if crate::events::current_press().is_none() && let Some(i) = c.or(h) && let Some(&pin) = pins.get(i) {
             horizontal.reveal(cx, i, pin);
         }
         if cx[header] != h { cx[header] = h; }
@@ -1312,8 +1315,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             header = header.child(all_box);
         }
         if let Some(visible) = touch_checks { header = header.style_with(move |cx, s| if cx[visible] { s } else { s.hidden() }); }
-        if let Some(h) = horizontal { header = h.freeze(header, ColumnPin::Start); }
-        header_row = header_row.child(header);
+        header_row = header_row.child(horizontal.freeze(header, ColumnPin::Start));
     }
     for (i, heading) in names.into_iter().enumerate() {
         let can_sort = sorters[i].is_some();
@@ -1346,7 +1348,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         } else {
             cell = cell.aria_structure(Structure { col_index: Some(usize::from(checks) + i + 1), ..Structure::default() });
         }
-        if let Some(h) = horizontal { cell = h.freeze(cell, pins[i]); }
+        cell = horizontal.freeze(cell, pins[i]);
         // The width grip, over the heading's end.
         let from = cx.input(None::<f32>);
         let mut grip = div().w(crate::style::px(6.0)).h_full().cursor(crate::style::Cursor::ColResize)
@@ -1649,13 +1651,13 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             }
             if outcome.handled { event.stop_propagation(); }
         })
-        .child(if groups.is_some() { crate::rx::column().role(Role::RowGroup).child(header_row) } else { header_row })
-        .child(div().w_full().min_h_0().child(body).flex_1()
+        .child(horizontal.span(if groups.is_some() { crate::rx::column().role(Role::RowGroup).child(header_row) } else { header_row }))
+        .child(horizontal.span(div().w_full().min_h_0().child(body).flex_1())
             .style_with(move |cx, s| if empty_now(cx) { s.hidden() } else { s }))
-        .child(div().w_full().p_6().flex_row().justify_center().text_sm().text_color(colors.muted_foreground)
+        .child(horizontal.stay(div().w_full().p_6().flex_row().justify_center().text_sm().text_color(colors.muted_foreground)
             .role(Role::Text)
             .style_with(move |cx, s| if empty_now(cx) { s } else { s.hidden() })
-            .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
+            .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element())));
     if let Some(loading) = loading {
         root = root.aria_busy(loading).child(crate::rx::show(move |cx| loading(cx)).then(move |_| {
             let message = crate::strings::KitMessage::LoadingMore;
@@ -1664,7 +1666,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 .text_sm().text_color(crate::theme::colors().muted_foreground)
                 .child(super::spinner().role(Role::ProgressBar).aria_label(crate::strings::KitMessage::Loading))
                 .child(crate::rx::label(message.clone()));
-            crate::rx::row().role(Role::Row).aria_label(message).child(cell).into()
+            horizontal.stay(crate::rx::row().role(Role::Row).aria_label(message).child(cell)).into()
         }));
     }
     if let Some(name) = name { root = root.aria_label(name); }
@@ -1672,7 +1674,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     if let Some(z) = zone { root = z.wrap(root); }
     if (tree.is_some() || is_grid) && mode == Mode::Multiple { root = root.aria_multiselectable(); }
     root.id = id;
-    if let Some(h) = horizontal { root = h.wrap(root); }
+    root = horizontal.port(root);
     root.take_app_style(&style);
     root
 }
@@ -1783,8 +1785,7 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             column = column.on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(mine);
         }
         if let Some(visible) = touch_checks { column = column.style_with(move |cx, s| if cx[visible] { s } else { s.hidden() }); }
-        if let Some(h) = horizontal { column = h.freeze(column, ColumnPin::Start); }
-        line = line.child(column);
+        line = line.child(horizontal.freeze(column, ColumnPin::Start));
     }
     for columns in cell_ranges(spans, &k) {
         let i = columns.start;
@@ -1902,9 +1903,9 @@ fn table_row<'c, 'b: 'c, K: Ord + Clone + 'static, V: 'static>(cx: &mut crate::r
             let state = &*cx.alloc(state.clone());
             cell = cell.child(f(cx, entry, state));
         }
-        if let Some(h) = horizontal && pins[i] != ColumnPin::Free {
+        if pins[i] != ColumnPin::Free {
             let sel = is_selected.clone();
-            cell = h.freeze(cell, pins[i]).style_with(move |cx, style| {
+            cell = horizontal.freeze(cell, pins[i]).style_with(move |cx, style| {
                 if sel(cx) { style.bg(colors.accent) } else { style }
             });
         }
