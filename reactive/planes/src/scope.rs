@@ -506,6 +506,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if self.g.get_mut().sc.flushing == 0 { self.bury(); }
     }
 
+    /// Whether effect `e` is a watcher (`on_change`) still on cell `x`.
+    #[cfg(feature = "dioxus")]
+    pub(crate) fn watches(&self, e: Effect<B>, x: Id) -> bool {
+        let fam = &self.gr().fams[fam_of(e.id) as usize];
+        let s = slot_of(e.id);
+        // SAFETY: the column lives with the graph.
+        fam.made.0.get(s as usize) == Some(&e.made) && !fam.marks.get(DEAD, s) && unsafe { (*fam.ops).watched(s) } == x
+    }
+
     /// Runs `f` when the scope being built ends (at the root: never, the
     /// context's end drops it).
     pub(crate) fn cleanup_in_scope(&mut self, f: Cleanup<M, B>) {
@@ -638,6 +647,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             else if *w == x { *w = NONE; }
             if fam.marks.get(CHECK, s) && !fam.marks.get(DIRTY, s) { fam.marks.dirty(s); }
             if matches!(fam.kind, Kind::Sum | Kind::MapFold) { fam.marks.set(GENERAL, s); }
+            // SAFETY: the column lives with the graph.
+            if fam.kind == Kind::Effect && unsafe { (*fam.ops).watched(s) } == x { unsafe { (*fam.ops).unwatch(s) } }
         }
         let fam = &mut g.fams[fam_of(x) as usize];
         let w = &mut fam.readers[slot_of(x) as usize];

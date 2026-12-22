@@ -700,6 +700,10 @@ trait Ops<M: Mode, B: Brand> {
     /// in the family's record, which every access indexes).
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { TypeId::of::<()>() }
+    /// A watcher: the cell it watches (`NONE`: gone, or not a watcher).
+    fn watched(&self, _slot: u32) -> Id { NONE }
+    /// A watcher: its cell is gone. The place may be another cell's next.
+    fn unwatch(&self, _slot: u32) {}
     /// Test a wake before restarting a dirty slot that might have been reused.
     fn current_run(&self, _slot: u32, _run: u32) -> bool { false }
     /// An async family: polls slot `s`'s future of run `run` (`None`: no
@@ -4064,7 +4068,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 /// Calls each slot's `f` when its cell's value changes: an effect without
 /// a value of its own (the cell's equality cutoff decides).
-struct WatchCol<F> { rules: Chunks<(Id, F)> }
+struct WatchCol<F> { rules: Chunks<(core::cell::Cell<Id>, F)> }
 
 impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
     fn vals(&self) -> *const () { core::ptr::null() }
@@ -4072,7 +4076,10 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         // Read (and so brought up to date) the cell: its changes reach the
         // watcher only while it is fresh. The first run delivers nothing.
-        let target = unsafe { (*self.rules.at_in(at)).0 };
+        let target = unsafe { (*self.rules.at_in(at)).0.get() };
+        // Its cell is gone, before or since the write that woke it: there
+        // is no value to tell of.
+        if target == NONE || cx.gr().fams[fam_of(target) as usize].marks.get(DEAD, slot_of(target)) { return false; }
         cx.refresh(target);
         cx.record(target);
         had
@@ -4081,6 +4088,8 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
         // SAFETY: only the flush calls a slot's apply.
         hot::call(|| unsafe { ((*self.rules.at(s)).1)(cx) })
     }
+    fn watched(&self, s: u32) -> Id { unsafe { (*self.rules.at(s)).0.get() } }
+    fn unwatch(&self, s: u32) { unsafe { (*self.rules.at(s)).0.set(NONE) } }
     fn release(&mut self, _: &Plane, dead: &Plane) {
         for s in 0..self.rules.len.get() { if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } } }
     }
@@ -4109,8 +4118,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &mut g.fams[fam_id as usize];
         let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const WatchCol<F>) };
         let s = match fam.free.pop() {
-            Some(s) => { col.rules.put(s, (target, f)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
-            None => { let s = col.rules.push((target, f)); fam.slot(); fam.made.push(g.made); s }
+            Some(s) => { col.rules.put(s, (core::cell::Cell::new(target), f)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
+            None => { let s = col.rules.push((core::cell::Cell::new(target), f)); fam.slot(); fam.made.push(g.made); s }
         };
         let made = g.made;
         g.made += 1;

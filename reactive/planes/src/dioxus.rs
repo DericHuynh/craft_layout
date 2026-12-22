@@ -11,9 +11,10 @@
 //! Dioxus' subscriber list; a write flushes, and a changed cell's watcher
 //! marks its subscribers dirty. Cells no component reads pay nothing.
 
-use crate::{Cx, Dynamic, Handle, Local, Mode, Shared, SharedCx};
+use crate::{Cx, Dynamic, Effect, Handle, Local, Mode, Shared, SharedCx};
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::ops::Index;
 use dioxus_core::{ReactiveContext, Subscribers};
@@ -24,16 +25,60 @@ trait Backend: Clone + 'static {
     type M: Mode;
     fn write<R>(&self, f: impl FnOnce(&mut Cx<Self::M>) -> R) -> R;
     fn read<R>(&self, f: impl FnOnce(&Cx<Self::M>) -> R) -> R;
-    fn watched(&self, key: u64) -> Option<Subscribers>;
-    fn watch(&self, key: u64, subscribers: Subscribers);
-    /// A watcher of cell `h` marking `notify`'s contexts dirty when it
-    /// changes. Its first run (in the flush) reads the cell, so its changes
-    /// reach it from then on.
-    fn add_watcher<H: Handle<Dynamic>>(&self, h: H, notify: Subscribers);
+    /// Subscribes `rc` to the cell whose handle is `key`.
+    fn subscribe(&self, key: u64, rc: ReactiveContext);
 }
 
 /// Marks every context in `notify` dirty.
 fn wake(notify: &Subscribers) { notify.visit(|rc| { rc.mark_dirty(); }); }
+
+/// A cell by its handle's number.
+#[derive(Clone, Copy)]
+struct Raw(u64);
+impl Handle<Dynamic> for Raw {
+    fn raw(self) -> u64 { self.0 }
+}
+
+/// A cell components read: those subscribed, and its watcher (`None`: it
+/// could not be made yet, `LocalBackend::waiting`).
+struct Watched { subscribers: Subscribers, watcher: Option<Effect> }
+
+/// The cells components read. A cell's place may be another's once it is
+/// disposed: an entry counts while its watcher is on the cell.
+#[derive(Default)]
+struct Watchers {
+    cells: BTreeMap<u64, Watched>,
+    /// The entries at which those of cells gone, or read by none now, are
+    /// looked for (twice as many as were left: a constant time each).
+    sweep: usize,
+}
+
+impl Watchers {
+    /// The readers of cell `key`, if it is watched.
+    fn get<M: Mode>(&self, cx: &Cx<M>, key: u64) -> Option<Subscribers> {
+        let cell = self.cells.get(&key)?;
+        cell.watcher.is_none_or(|w| cx.watches(w, key)).then(|| cell.subscribers.clone())
+    }
+
+    /// Watches cell `key` from now on, by the effect `watch` makes. Its
+    /// first run (in the flush) reads the cell, so its changes reach it.
+    fn add<M: Mode>(&mut self, cx: &mut Cx<M>, key: u64, subscribers: Subscribers, watch: fn(&mut Cx<M>, Raw, Subscribers) -> Effect) {
+        if self.cells.len() >= self.sweep.max(64) {
+            self.cells.retain(|&key, cell| {
+                let Some(w) = cell.watcher else { return true };
+                let mut read = false;
+                cell.subscribers.visit(|_| read = true);
+                let keep = read && cx.watches(w, key);
+                if !keep { cx.dispose(w); }
+                keep
+            });
+            self.sweep = 2 * self.cells.len();
+        }
+        let watcher = watch(cx, Raw(key), subscribers.clone());
+        if let Some(Watched { watcher: Some(old), .. }) = self.cells.insert(key, Watched { subscribers, watcher: Some(watcher) }) { cx.dispose(old); }
+        cx.flush();
+    }
+}
 
 /// A store's way of reading and writing its context, and watching cells.
 #[allow(private_bounds)]
@@ -45,39 +90,81 @@ pub type Store = StoreOf<LocalBackend>;
 /// A store any thread may write (`Send + Sync`).
 pub type SyncStore = StoreOf<SyncBackend>;
 
-#[doc(hidden)]
-#[derive(Clone)]
-pub struct LocalBackend(Rc<(RefCell<Cx<Local>>, RefCell<BTreeMap<u64, Subscribers>>)>);
-
-impl Backend for LocalBackend {
-    type M = Local;
-    fn write<R>(&self, f: impl FnOnce(&mut Cx<Local>) -> R) -> R {
-        let mut cx = self.0.0.borrow_mut();
-        let r = f(&mut cx);
-        cx.flush();
-        r
-    }
-    fn read<R>(&self, f: impl FnOnce(&Cx<Local>) -> R) -> R { f(&self.0.0.borrow()) }
-    fn watched(&self, key: u64) -> Option<Subscribers> { self.0.1.borrow().get(&key).cloned() }
-    fn watch(&self, key: u64, subscribers: Subscribers) { self.0.1.borrow_mut().insert(key, subscribers); }
-    fn add_watcher<H: Handle<Dynamic>>(&self, h: H, notify: Subscribers) { self.write(|cx| cx.on_change(h, move |_| wake(&notify))); }
+struct LocalStore {
+    cx: RefCell<Cx<Local>>,
+    watchers: RefCell<Watchers>,
+    /// Cells first read inside another cell's [`StoreOf::read`], which
+    /// borrows the context: watched before the next write. With each, the
+    /// watcher of the cell last in its place.
+    waiting: RefCell<Vec<(u64, Option<Effect>)>>,
 }
 
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct SyncBackend(SharedCx, Arc<Mutex<BTreeMap<u64, Subscribers>>>);
+pub struct LocalBackend(Rc<LocalStore>);
+
+fn watch_local(cx: &mut Cx<Local>, h: Raw, notify: Subscribers) -> Effect { cx.on_change(h, move |_| wake(&notify)) }
+
+impl Backend for LocalBackend {
+    type M = Local;
+    fn write<R>(&self, f: impl FnOnce(&mut Cx<Local>) -> R) -> R {
+        let mut cx = self.0.cx.borrow_mut();
+        loop {
+            // Not borrowed as `add` runs the effects pending.
+            let Some((key, old)) = self.0.waiting.borrow_mut().pop() else { break };
+            if let Some(old) = old { cx.dispose(old); }
+            let mut watchers = self.0.watchers.borrow_mut();
+            let subscribers = watchers.cells[&key].subscribers.clone();
+            watchers.add(&mut cx, key, subscribers, watch_local);
+        }
+        let r = f(&mut cx);
+        cx.flush();
+        r
+    }
+    fn read<R>(&self, f: impl FnOnce(&Cx<Local>) -> R) -> R { f(&self.0.cx.borrow()) }
+    fn subscribe(&self, key: u64, rc: ReactiveContext) {
+        let mut watchers = self.0.watchers.borrow_mut();
+        let known = watchers.get(&self.0.cx.borrow(), key);
+        rc.subscribe(known.unwrap_or_else(|| {
+            let subscribers = Subscribers::new();
+            if let Ok(mut cx) = self.0.cx.try_borrow_mut() {
+                watchers.add(&mut cx, key, subscribers.clone(), watch_local);
+            } else {
+                let old = watchers.cells.insert(key, Watched { subscribers: subscribers.clone(), watcher: None });
+                self.0.waiting.borrow_mut().push((key, old.and_then(|cell| cell.watcher)));
+            }
+            subscribers
+        }));
+    }
+}
+
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct SyncBackend(SharedCx, Arc<Mutex<Watchers>>);
+
+fn watch_shared(cx: &mut Cx<Shared>, h: Raw, notify: Subscribers) -> Effect { cx.on_change(h, move |_| wake(&notify)) }
 
 impl Backend for SyncBackend {
     type M = Shared;
     fn write<R>(&self, f: impl FnOnce(&mut Cx<Shared>) -> R) -> R { self.0.write(f) }
     fn read<R>(&self, f: impl FnOnce(&Cx<Shared>) -> R) -> R { self.0.read(f) }
-    fn watched(&self, key: u64) -> Option<Subscribers> { self.1.lock().unwrap().get(&key).cloned() }
-    fn watch(&self, key: u64, subscribers: Subscribers) { self.1.lock().unwrap().insert(key, subscribers); }
-    fn add_watcher<H: Handle<Dynamic>>(&self, h: H, notify: Subscribers) { self.write(|cx| cx.on_change(h, move |_| wake(&notify))); }
+    fn subscribe(&self, key: u64, rc: ReactiveContext) {
+        // The watchers' lock, then the context's, until `rc` is on the list
+        // (a sweep takes a list no context is on). Nothing takes them the
+        // other way round: a use of the store inside its `write` or `read`
+        // would wait for itself.
+        let mut watchers = self.1.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = self.0.read(|cx| watchers.get(cx, key));
+        rc.subscribe(known.unwrap_or_else(|| {
+            let subscribers = Subscribers::new();
+            self.0.write(|cx| watchers.add(cx, key, subscribers.clone(), watch_shared));
+            subscribers
+        }));
+    }
 }
 
 impl Store {
-    pub fn new() -> Self { StoreOf(LocalBackend(Rc::new((RefCell::new(Cx::new()), RefCell::new(BTreeMap::new()))))) }
+    pub fn new() -> Self { StoreOf(LocalBackend(Rc::new(LocalStore { cx: RefCell::new(Cx::new()), watchers: RefCell::default(), waiting: RefCell::default() }))) }
 }
 
 impl Default for Store {
@@ -85,7 +172,7 @@ impl Default for Store {
 }
 
 impl SyncStore {
-    pub fn new() -> Self { StoreOf(SyncBackend(SharedCx::new(), Arc::new(Mutex::new(BTreeMap::new())))) }
+    pub fn new() -> Self { StoreOf(SyncBackend(SharedCx::new(), Arc::new(Mutex::new(Watchers::default())))) }
 }
 
 impl Default for SyncStore {
@@ -101,17 +188,8 @@ impl<B: Backend> StoreOf<B> {
     /// Subscribes the running component or memo, if any, to cell `h`.
     fn subscribe<H: Handle<Dynamic>>(&self, h: H) {
         let Some(rc) = ReactiveContext::current() else { return };
-        let key = h.raw();
-        let subscribers = match self.0.watched(key) {
-            Some(subscribers) => subscribers,
-            None => {
-                let subscribers = Subscribers::new();
-                self.0.add_watcher(h, subscribers.clone());
-                self.0.watch(key, subscribers.clone());
-                subscribers
-            }
-        };
-        rc.subscribe(subscribers);
+        self.0.read(|cx| h.__check_root(cx.root_id()));
+        self.0.subscribe(h.raw(), rc);
     }
 
     /// Reads cell `h` with `f`, subscribing the running component.
