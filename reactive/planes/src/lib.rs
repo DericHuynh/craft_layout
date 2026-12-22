@@ -1226,7 +1226,7 @@ unsafe impl<B: Brand> Send for Cx<Shared, B> {}
 /// context in the whole process (made twice, the second panics).
 pub trait Brand {
     #[doc(hidden)]
-    type Stamp: Copy + 'static;
+    type Stamp: Copy + PartialEq + 'static;
     #[doc(hidden)]
     fn stamp(root: u64, generation: u32) -> Self::Stamp;
     #[doc(hidden)]
@@ -1772,7 +1772,10 @@ macro_rules! handle {
         // decides what it may hold).
         unsafe impl<$($t,)* B: Brand> Send for $name<$($t,)* B> {}
         unsafe impl<$($t,)* B: Brand> Sync for $name<$($t,)* B> {}
-        impl<$($t,)* B: Brand> PartialEq for $name<$($t,)* B> { fn eq(&self, other: &Self) -> bool { self.id == other.id } }
+        impl<$($t,)* B: Brand> PartialEq for $name<$($t,)* B> {
+            // A place's earlier owner is another cell.
+            fn eq(&self, other: &Self) -> bool { self.id == other.id && self.stamp == other.stamp }
+        }
         impl<$($t,)* B: Brand> Eq for $name<$($t,)* B> {}
         impl<$($t,)* B: Brand> core::fmt::Debug for $name<$($t,)* B> {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "{}({}:{})", stringify!($name), fam_of(self.id), slot_of(self.id)) }
