@@ -1873,7 +1873,7 @@ mod calendar {
             s("click:@Tuesday, February 4, 2020", "Finish it in February")
                 .check(C::text("#Ids::Subject", "Picked: Jan 31, 2020 – Feb 4, 2020")),
             s("click:@Reset dates", "Clear the visible range")
-                .check(C::text("#Ids::Subject", "Picked: nothing")).check(C::no_aria("gridcell "31" [selected]")),
+                .check(C::text("#Ids::Subject", "Picked: nothing")).check(C::no_aria("gridcell \"31\" [selected]")),
             s("click:One month", "The previous month keeps its own start")
                 .check(C::text("#Ids::Subject", "Picked: Sep 7, 2026 –")),
         ]);
@@ -1887,7 +1887,7 @@ mod calendar {
                 .check(C::text("#Ids::Subject", "Picked: Jun 30, 2026")),
             s("click:#Arg::Disabled", "Disable the calendar"),
             s("click:Retail calendar", "Open the retail sample without the previous selection")
-                .check(C::aria("grid "February 2022"")).check(C::text("#Ids::Subject", "Picked: nothing"))
+                .check(C::aria("grid \"February 2022\"")).check(C::text("#Ids::Subject", "Picked: nothing"))
                 .check(C::says("Sunday, January 30, 2022", "disabled")),
             s("click:#Arg::Disabled", "Enable the retail calendar"),
             s("click:@Sunday, January 30, 2022", "Select its first fiscal day")
@@ -3506,11 +3506,11 @@ mod date_picker {
         play(Story::DatePicker, vec![
             s("click:#Arg::Disabled", "Disable the single-date trigger"),
             s("click:#Ids::Subject", "The disabled trigger cannot open the popup")
-                .check(C::no_aria("grid "September 2026"")),
+                .check(C::no_aria("grid \"September 2026\"")),
             s("click:#Arg::Range", "Switch to a range while disabled"),
             s("click:#Arg::Required", "Require both dates").check(C::marked("Trip dates", "required")),
             s("click:#Ids::Subject", "The range trigger remains disabled")
-                .check(C::no_aria("grid "September 2026"")),
+                .check(C::no_aria("grid \"September 2026\"")),
             s("click:#Arg::Disabled", "Enable the range trigger"),
             s("click:@Submit", "An empty range cannot be submitted")
                 .check(C::marked("Trip dates", "invalid")).check(C::text("#Ids::Count", "Submissions: 0")),
