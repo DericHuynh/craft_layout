@@ -1,9 +1,8 @@
-use super::{Binding, Changes, Control, Disable, Field, IntoBinding, Labeled, Prop, TextInput, Ui, div, hex_code};
+use super::{Binding, Changes, Control, Disable, Field, IntoBinding, Labeled, Prop, TextInput, Ui, hex_code};
 use crate::events::Key;
 use crate::rx::{Ctx, Text};
 use crate::strings::KitMessage;
 use crate::style::{Hsla, Rgba, StyleRefinement, Styled};
-use crate::style::tailwind::Tailwind;
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -283,9 +282,7 @@ impl<'b> crate::rx::Component<'b> for ColorField<'b> {
                 event.stop_propagation();
             }).child(field);
         if let Some(error) = error {
-            root = root.child(crate::rx::show(invalid_color).then(move |_| div().role(crate::a11y::Role::Text)
-                .node_ref(error).live().text_sm().text_color(crate::theme::colors().danger)
-                .child(crate::rx::label(KitMessage::ColorRequired)).into()));
+            root = root.child(super::error_row(cx, move |cx| invalid_color(cx).then(|| KitMessage::ColorRequired.into()), Some(error)));
         }
         root.take_app_style(&style);
         root

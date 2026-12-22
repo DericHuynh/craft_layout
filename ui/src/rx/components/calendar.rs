@@ -830,6 +830,16 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) {
                             else { cx[cursor] = day; }
                         }
                     })
+                    // A press on a neighboring month's day that never became a
+                    // click leaves focus there. The grid's keys start from the
+                    // focused day, so bring the grid to it first.
+                    .on(crate::rx::KeyDown, move |cx, event| {
+                        use crate::events::Key;
+                        if !matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End | Key::Enter | Key::Space) { return; }
+                        if !blocked(cx) && let Some(day) = at(cx) && day != cx[active_day] {
+                            crate::rx::enter(cx, this, move |cx| move_day(cx, day));
+                        }
+                    })
                     .aria_label_with(move |cx| {
                         let date = at(cx).map(|x| system.format_date(x, crate::intl::DateStyle::Full)).unwrap_or_default();
                         if at(cx) == Some(cx[today]) { crate::strings::KitMessage::TodayDate(date) } else { crate::strings::KitMessage::Formatted(date) }
@@ -1217,8 +1227,10 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
         let controlled = invalid.map(|rule| cx.val(rule));
         let error = &*cx.alloc(error);
         let needs_date = move |cx: &Ctx<'b>| required && !cx[value].ready_to_submit() && !disabled.holds(cx);
-        cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused]), move |cx, (attempted, missing, editing)| {
-            let invalid = (attempted && missing) || (editing && cx[was_invalid]);
+        let (saves, saved) = (super::forms::saves_in(form), cx.alloc(core::cell::Cell::new(0)));
+        cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused], saves(cx)), move |cx, (attempted, missing, editing, saves)| {
+            let kept = saved.replace(saves) == saves && editing && cx[was_invalid];
+            let invalid = (attempted && missing) || kept;
             if cx[was_invalid] != invalid { cx[was_invalid] = invalid; }
         });
         let error_text = move |cx: &Ctx<'b>| {
@@ -1243,11 +1255,7 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
         if native {
             root = root.blocks_submit().state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
         }
-        root.child(group.child(picker)).child(crate::rx::show(wrong).then(move |_| {
-            div().role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
-                .node_ref(error_ref.within())
-                .child(crate::rx::text(move |cx| error_text(crate::rx::outer(cx)).unwrap_or_default())).into()
-        })).into()
+        root.child(group.child(picker)).child(super::error_row(cx, error_text, Some(error_ref))).into()
     }
 }
 

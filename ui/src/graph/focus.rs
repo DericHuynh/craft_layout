@@ -3,7 +3,37 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// A field of a form as a submit finds it.
+pub(crate) struct SubmittedValue {
+    pub(crate) field: El,
+    pub(crate) invalid: bool,
+    /// What its controls hold, for comparing with later.
+    pub(crate) value: String,
+}
+
 impl Graph<'_> {
+    /// The fields in `root` that can hold its submit back, with what each
+    /// holds.
+    pub(crate) fn submitted_values(&mut self, root: El) -> Vec<SubmittedValue> {
+        let nodes = self.accessibility();
+        let paths: Vec<Vec<El>> = nodes.iter().map(|n| self.path(n.element)).collect();
+        let mut out = Vec::new();
+        for field in self.all() {
+            let Some(semantics) = self.data(field).and_then(|d| d.extra()).and_then(|e| e.semantics.as_deref()) else { continue };
+            if !semantics.declared.blocks_submit { continue; }
+            let invalid = semantics.invalid;
+            if !self.path(field).contains(&root) { continue; }
+            let mut value = String::new();
+            for (node, path) in nodes.iter().zip(&paths) {
+                if path.contains(&field) {
+                    value.push_str(&alloc::format!("{:?}{:?}{:?}{}{:?};", node.value_text, node.checked, node.selected, node.mixed, node.value));
+                }
+            }
+            out.push(SubmittedValue { field, invalid, value });
+        }
+        out
+    }
+
     /// Whether it takes focus: focusable and not disabled (a disabled
     /// control takes no focus, as in HTML).
     pub(crate) fn takes_focus(data: &Node) -> bool {

@@ -245,8 +245,10 @@ fn date_field<'b, V: DateFieldValue>(cx: &mut Ui<'b>, field: DateField<'b, V>) -
     let was_invalid = cx.input(false);
     let error_ref = cx.node_ref();
     let needs_date = move |cx: &Ctx<'b>| required && cx[value].is_none() && !disabled.holds(cx) && !read_only.holds(cx);
-    cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused]), move |cx, (attempted, missing, focused)| {
-        let next = (attempted && missing) || (focused && cx[was_invalid]);
+    let (saves, saved) = (super::forms::saves_in(form), cx.alloc(core::cell::Cell::new(0)));
+    cx.effect(move |cx| (shows(cx), needs_date(cx), cx[focused], saves(cx)), move |cx, (attempted, missing, focused, saves)| {
+        let kept = saved.replace(saves) == saves && focused && cx[was_invalid];
+        let next = (attempted && missing) || kept;
         if cx[was_invalid] != next { cx[was_invalid] = next; }
     });
     let error_text = move |cx: &Ctx<'b>| {
@@ -271,11 +273,7 @@ fn date_field<'b, V: DateFieldValue>(cx: &mut Ui<'b>, field: DateField<'b, V>) -
         root = root.blocks_submit()
             .state(State::Invalid, move |cx| shows(cx) && (needs_date(cx) || wrong(cx)));
     }
-    root.child(group).child(crate::rx::show(wrong).then(move |_| {
-        div().role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
-            .node_ref(crate::rx::In::within(error_ref))
-            .child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()
-    }))
+    root.child(group).child(super::error_row(cx, move |cx| wrong(cx).then(|| description(cx)), Some(error_ref)))
 }
 
 pub(super) struct DateSegments<'b> {

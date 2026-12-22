@@ -574,6 +574,8 @@ crate::local::window_local! {
 
 crate::local::window_local! {
     static PRESS: Cell<u64> = Cell::new(0);
+    // The last press that did its work as it went down.
+    static PRESS_WORKED: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 crate::local::window_local! {
@@ -611,6 +613,13 @@ pub(crate) fn press_dragged() { DRAGGED.with(|d| d.set(true)); }
 pub fn current_press() -> Option<u64> {
     (HELD.with(Cell::get) && !graph::peek(|g| g.pointer.press_cancelled).unwrap_or(false)).then(|| PRESS.with(Cell::get))
 }
+
+/// The press held now did its work as it went down, as a list's row selects:
+/// where it is let go no longer matters.
+pub(crate) fn press_worked() { PRESS_WORKED.with(|worked| worked.set(current_press())); }
+
+/// Whether the press held now did its work as it went down.
+pub(crate) fn has_press_worked() -> bool { current_press().is_some_and(|id| PRESS_WORKED.with(Cell::get) == Some(id)) }
 
 /// The overlay above a backdrop handled this press.
 pub(crate) fn overlay_handled_press() -> bool {
@@ -660,6 +669,14 @@ pub fn pointer_move_held(x: f32, y: f32, held: bool, modifiers: Modifiers) {
         }
     }
     pointer_move(x, y, modifiers);
+}
+
+/// What a click at `(x, y)` is for: the nearest element under it with a
+/// click handler. One that only takes focus has it from the press already,
+/// so where the release lands loses it nothing.
+pub(crate) fn click_target(x: f32, y: f32) -> Option<El> {
+    let path = graph::with(|graph| graph.hit(x, y).map(|hit| graph.path(hit))).flatten()?;
+    path.into_iter().find(|&el| handlers_unplaced(el).is_some_and(|handlers| !handlers.click.is_empty()))
 }
 
 /// Whether `el` is a focus group (`Element::focus_group`).

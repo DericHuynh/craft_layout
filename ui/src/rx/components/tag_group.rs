@@ -249,7 +249,10 @@ fn tag_group<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, g: TagGroup<'b, K>) 
         if off(cx, &k) { return; }
         let p = press_of(cx, &k);
         *pressed.borrow_mut() = Some((k.clone(), p));
-        if !on_release { select(cx, &k, p, m); }
+        if !on_release {
+            select(cx, &k, p, m);
+            if !p.primary { crate::events::press_worked(); }
+        }
     });
     let click: &'b dyn Fn(&mut Ui<'b>, K, Modifiers) = cx.alloc(move |cx: &mut Ui<'b>, k: K, m: Modifiers| {
         if off(cx, &k) { return; }

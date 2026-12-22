@@ -323,7 +323,7 @@ impl<'b> crate::rx::Component<'b> for TimeField<'b> {
             root = root.child(div().live().visually_hidden().child(crate::rx::text(move |cx| cx[announcement].clone())));
             root = caps.apply(root);
             root.id = id;
-            div().gap_1().child(root).child(crate::rx::show(own_invalid).then(move |_| div().text_sm().text_color(crate::theme::colors().danger).child(crate::rx::text(move |cx| description(crate::rx::outer(cx)))).into()))
+            div().gap_1().child(root).child(super::error_row(cx, move |cx| own_invalid(cx).then(|| description(cx)), None))
         };
         super::restyle(root.into(), style)
     }

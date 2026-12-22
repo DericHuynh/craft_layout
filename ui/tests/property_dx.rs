@@ -2,7 +2,7 @@
 use craft_ui::{
     a11y::{Role, State},
     prelude::*,
-    rx::components::{Button, Select, Toggle},
+    rx::components::{Button, Combobox, Select, Toggle},
 };
 
 #[derive(Clone, PartialEq, Model, Default)]
@@ -100,4 +100,100 @@ fn fallback_tracks_host_until_edited_and_clear_restores_tracking() {
     assert!(app.exists("Choose a language") && app.exists("automatic"));
     app.click("Host ES");
     assert!(app.exists("Spanish"));
+}
+
+#[test]
+fn choosing_the_displayed_fallback_makes_it_explicit() {
+    let mount = || {
+        Harness::rx(480., 520., |cx| {
+            let language = cx.input(None::<&'static str>);
+            let host = cx.input("de");
+            column()
+                .child(
+                    Select::new(language)
+                        .items(["en", "de", "es"])
+                        .label_by(|name| {
+                            word(match *name {
+                                "en" => "English",
+                                "de" => "German",
+                                _ => "Spanish",
+                            })
+                        })
+                        .accessibility_label(word("Language"))
+                        .fallback_with(host.read()),
+                )
+                .child(Button::new(word("Host ES")).on_click(move |cx| cx[host] = "es"))
+                .child(text(move |cx| {
+                    Text::data(cx[language].unwrap_or("automatic"))
+                }))
+                .into()
+        })
+    };
+    let trigger = || Role::Combobox.labeled("Language");
+    let mut app = mount();
+    app.click(trigger());
+    app.click(Role::Option.labeled("German"));
+    assert!(app.exists("de"), "the pressed fallback is stored");
+    assert!(!app.exists(Role::Option.labeled("German")));
+    app.click("Host ES");
+    assert!(app.exists("German") && !app.exists("Spanish"));
+
+    let mut app = mount();
+    app.focus(trigger()).press(Key::Char('g'));
+    assert!(app.exists("de"), "the typed fallback is stored");
+
+    let mut app = mount();
+    app.click(trigger());
+    app.click(Role::Option.labeled("English"));
+    assert!(app.exists("en"), "another option is stored as itself");
+}
+
+#[test]
+fn disabling_an_open_multi_select_closes_its_list_and_keeps_the_choice() {
+    let mut app = Harness::rx(480., 520., |cx| {
+        let picked = cx.input(Vec::<&'static str>::new());
+        let locked = cx.input(false);
+        column()
+            .child(
+                Select::new(picked)
+                    .items(["Go", "Rust"])
+                    .label_by(|name| word(*name))
+                    .accessibility_label(word("Language"))
+                    .disabled_by(locked)
+                    .on_change(move |cx, _| cx[locked] = true),
+            )
+            .child(text(move |cx| {
+                Text::data(format!("Saved: {}", cx[picked].join(", ")))
+            }))
+            .into()
+    });
+    app.click(Role::Combobox.labeled("Language"));
+    app.click(Role::Option.labeled("Go"));
+    assert!(app.exists("Saved: Go"));
+    assert!(!app.exists(Role::Option.labeled("Go")), "a disabled select keeps no open list");
+}
+
+#[test]
+fn disabling_an_open_multi_combobox_closes_its_list_and_keeps_the_choice() {
+    let mut app = Harness::rx(480., 520., |cx| {
+        let picked = cx.input(Vec::<&'static str>::new());
+        let locked = cx.input(false);
+        column()
+            .child(
+                Combobox::new(picked)
+                    .items(["Go", "Rust"])
+                    .label_by(|name| word(*name))
+                    .accessibility_label(word("Language"))
+                    .disabled_by(locked)
+                    .on_change(move |cx, _| cx[locked] = true),
+            )
+            .child(text(move |cx| {
+                Text::data(format!("Saved: {}", cx[picked].join(", ")))
+            }))
+            .into()
+    });
+    app.focus(Role::Combobox.labeled("Language")).press(Key::Down);
+    app.click(Role::Option.labeled("Go"));
+    assert!(app.exists("Saved: Go"));
+    assert!(!app.exists(Role::Option.labeled("Go")), "a disabled combobox keeps no open list");
 }

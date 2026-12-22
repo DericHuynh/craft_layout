@@ -306,14 +306,19 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
     });
     // The list shows while open with something to show: options, or a
     // load under way, or (allowed) its empty state.
-    let showing = cx.derive(move |cx| cx[open] && !read_only && (allows_empty || !cx[shown].is_empty() || loading.is_some_and(|f| f(cx))));
+    let showing = cx.derive(move |cx| cx[open] && !disabled.holds(cx) && !read_only && (allows_empty || !cx[shown].is_empty() || loading.is_some_and(|f| f(cx))));
     let close = move |cx: &mut Ui<'b>| { if cx[open] { cx[open] = false; } cx[active] = None; };
+    // Disabled with its list open, it closes: the list would still edit the value.
+    cx.effect(move |cx| disabled.holds(cx), move |cx, off| if off { close(cx); });
     let form = super::forms::form_here();
     let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
     let shows_error = super::forms::shows_now(form, native);
     let invalid = move |cx: &Ctx<'b>| required && !disabled.holds(cx) && !read_only && shows_error(cx) && cx[chosen].is_empty();
     let retain_error = (required && native).then(|| cx.input(false));
-    let press_layout = retain_error.map(|_| super::PressFlag::new(cx));
+    if let Some(retain_error) = retain_error {
+        // Saved without focus leaving it, it has nothing left to correct.
+        cx.effect(super::forms::saves_in(form), move |cx, _| if cx[retain_error] { cx[retain_error] = false; });
+    }
     let show_text = move |cx: &mut Ui<'b>, name: String| {
         let end = name.len();
         cx[text] = name;
@@ -459,12 +464,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         .on(crate::rx::FocusWithin, move |cx, &on| if !on {
             close(cx);
             settle(cx);
-            if let Some(retain_error) = retain_error {
-                if cx[retain_error] && !invalid(cx) && let Some(layout) = press_layout {
-                    layout.begin(cx);
-                }
-                cx[retain_error] = false;
-            }
+            if let Some(retain_error) = retain_error { cx[retain_error] = false; }
         })
         .child(input)
         .child(div().place(crate::rx::At::overlay(|at| at.right(crate::style::px(4.0)).top(crate::style::relative(0.5)).translate_center_y())).look(&kit::<crate::looks::Select>(&SelectPart::Chevron)).role(Role::Button).cursor_pointer()
@@ -514,17 +514,8 @@ fn combobox<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui
         crate::rx::portal(list)
     }));
     if let Some(error_ref) = error_ref {
-        // A press leaving the field clears its error immediately, but its
-        // target must keep its position until that press finishes.
-        let reported = cx.derive(move |cx| invalid(cx) || retain_error.is_some_and(|slot| cx[slot]));
-        shell = shell.child(crate::rx::show(move |cx| cx[reported] || press_layout.is_some_and(|layout| cx[layout.active]))
-            .then_element(move |_| {
-                let reported = reported.within();
-                div().role(Role::Text).live().text_sm().node_ref(error_ref.within())
-                    .text_color(crate::theme::colors().danger)
-                    .inert(move |cx| !cx[reported]).style_with(move |cx, s| if cx[reported] { s } else { s.invisible() })
-                    .child(crate::rx::Text::from(crate::strings::KitMessage::ChooseAnOption).element())
-            }));
+        let reported = move |cx: &Ctx<'b>| (invalid(cx) || retain_error.is_some_and(|slot| cx[slot])).then(|| crate::strings::KitMessage::ChooseAnOption.into());
+        shell = shell.child(super::error_row(cx, reported, Some(error_ref)));
     }
     shell
 }

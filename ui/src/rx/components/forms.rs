@@ -156,12 +156,7 @@ impl<'b> crate::rx::Component<'b> for Field<'b> {
                 body = body.child(hint);
             }
             if let Some(error) = error {
-                body = body.child(crate::rx::show(move |cx| cx[error].is_some()).then_element(move |_| {
-                    let mut message = div().role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
-                        .child(crate::rx::text(move |cx| cx[error].clone().unwrap_or_default()));
-                    if let Some(slot) = error_ref { message = message.node_ref(slot); }
-                    message
-                }));
+                body = body.child(super::error_row(cx, move |cx| cx[error].clone(), error_ref));
             }
             let mut root = if beside {
                 crate::rx::row().items_start().gap_3().child(caption.w(crate::style::px(128.0)).flex_none().pt_2()).child(body.flex_1().min_w(crate::style::px(0.0)))
@@ -233,7 +228,11 @@ impl<'b> crate::rx::Component<'b> for Fieldset<'b> {
             let behavior = validation.unwrap_or_else(crate::env::validation_here);
             let native = form.is_some() && behavior == crate::env::ValidationBehavior::Native;
             let shows = shows_now(form, native);
-            let error = error.map(|rule| cx.derive(move |cx| if shows(cx) { rule(cx) } else { None }));
+            let server = form.and_then(|f| f.server).zip(id);
+            let error = (error.is_some() || server.is_some()).then(|| cx.derive(move |cx| {
+                let said = server.and_then(|(errors, id)| cx[errors.within()].iter().find(|(key, _)| *key == id).map(|(_, text)| text.clone()));
+                said.or_else(|| if shows(cx) { error.as_ref().and_then(|rule| rule(cx)) } else { None })
+            }));
             let c = crate::theme::colors();
             // The legend names the group: read once, through it.
             let mut head = div().gap_1().role(Role::Presentation)
@@ -256,9 +255,7 @@ impl<'b> crate::rx::Component<'b> for Fieldset<'b> {
                 root = root.child(child);
             }
             if let Some(error) = error {
-                root = root.child(crate::rx::show(move |cx| cx[error].is_some()).then(move |_| div()
-                    .role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
-                    .child(crate::rx::text(move |cx| cx[error].clone().unwrap_or_else(|| crate::rx::Text::data(String::new())))).into()));
+                root = root.child(super::error_row(cx, move |cx| cx[error].clone(), None));
             }
             root.take_app_style(&style);
             root = caps.apply(root);
@@ -1248,6 +1245,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let value = cx.place(value);
     let items = cx.derive(items);
     let disabled = cx.disabled_flag(disabled);
+    let has_fallback = fallback.is_some();
     let chosen = if let Some(default) = fallback {
         cx.derive(move |cx| {
             let mut choice = cx[value].clone();
@@ -1290,6 +1288,9 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     // reaches the value before its scope goes.
     let close_later = cx.handler(move |cx, _: &()| if cx[open] { cx[open] = false });
     let typeahead: &'b core::cell::RefCell<crate::rx::collection::Typeahead<usize>> = cx.alloc(core::cell::RefCell::new(crate::rx::collection::Typeahead::new()));
+    // A select disabled with its list open closes it: the open list would
+    // still edit the value.
+    cx.effect(move |cx| disabled.holds(cx), move |cx, off| if off && cx[open] { cx[open] = false; });
     // A choice no longer among the items is cleared.
     cx.effect(move |cx| cx[chosen].chosen().iter().any(|v| !cx[items].contains(v)), move |cx, gone| if gone {
         let all = cx[items].clone();
@@ -1382,7 +1383,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 let text = |i: usize| name(cx, &all[i]).words();
                 let delegate = crate::rx::collection::LinearDelegate::new(&usable_now).text(&text);
                 let (found, handled) = typeahead.borrow_mut().type_char(c, now, from.as_ref(), &delegate);
-                if let Some(at) = found && from != Some(at) {
+                if let Some(at) = found && !cx[value].has(&all[at]) {
                     let item = all[at].clone();
                     cx[value].pick(item);
                 }
@@ -1420,7 +1421,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     trigger = caps.apply(trigger);
     trigger.id = id;
     trigger.take_app_style(&style);
-    let select = crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+    let select = crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open] && !disabled.holds(cx)).then(move |crate::rx::Row { cx, .. }| {
         use crate::rx::collection::{Escape, Mode, Picked};
         let option_look = restyle(SelectPart::Option, kit::<crate::looks::List>(&ListPart::Option));
         // The items as the list opened, by their place; the query narrows
@@ -1463,8 +1464,17 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         listbox.preview = preview.map(super::PressFlag::within);
         listbox.option_look = Some(option_look);
         listbox.inset = true;
-        // One item chosen closes the list (the one chosen already too).
-        if closes { listbox.pressed = Some(Box::new(move |_, _| crate::rx::after_settle(close_later))); }
+        // One item chosen closes the list (the one chosen already too). The
+        // fallback already shows as chosen, so pressing it changes nothing in
+        // the listbox: it is made the app's explicit choice here.
+        if closes || has_fallback {
+            listbox.pressed = Some(Box::new(move |cx, &i| {
+                if has_fallback && usable(&all[i]) {
+                    crate::rx::enter(cx, this, move |cx| if cx[value].chosen().is_empty() && cx[chosen].has(&all[i]) { cx[value].pick(all[i].clone()); });
+                }
+                if closes { crate::rx::after_settle(close_later); }
+            }));
+        }
         if allows_empty { listbox = listbox.empty(crate::strings::KitMessage::NoOptions); }
         listbox.name = Some(match accessible {
             super::Prop::Const(text) => text.clone(),
@@ -1835,6 +1845,9 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
             let form = form_here();
             let native = form.is_some() && crate::env::validation_here() == crate::env::ValidationBehavior::Native;
             let shows_validation = shows_now(form, native);
+            // A saved form starts over: leaving the field before that submit
+            // is no reason to call its next value wrong.
+            cx.effect(saves_in(form), move |cx, _| if cx[touched] { cx[touched] = false; });
             let validate = validate_step && stepper.is_some();
             let checks_value = required || validate;
             let range_error = move |cx: &Ctx<'b>| checks_value && !off.holds(cx) && !read_only.holds(cx)
@@ -1869,6 +1882,11 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                 if !on { show_draft(cx, display(v)); }
                 else if staged_baseline.is_some_and(|baseline| cx[draft] == cx[baseline]) {
                     show_draft(cx, editing_form(v));
+                }
+                // Emptied from outside while editing (its form was saved by
+                // Enter): the number typed is no longer its value.
+                else if staged_baseline.is_none() && v.is_none() && parse(&cx[draft]).is_some() {
+                    show_draft(cx, String::new());
                 }
             });
             // Editing: what is typed sets the value when it reads as one.
@@ -2052,9 +2070,8 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                         .child(crate::rx::text(move |cx| crate::rx::Text::data(cx[spoken].clone()))));
             } else { root = root.child(input); }
             if let Some(error_ref) = error_ref {
-                root = root.child(crate::rx::show(range_error).then(move |_| div().role(Role::Text).live().text_sm()
-                    .node_ref(error_ref).text_color(crate::theme::colors().danger)
-                    .child(crate::rx::label(crate::strings::KitMessage::NumberRangeError)).into()));
+                let error = move |cx: &Ctx<'b>| range_error(cx).then(|| crate::strings::KitMessage::NumberRangeError.into());
+                root = root.child(super::error_row(cx, error, Some(error_ref)));
             }
             root.id = id;
             root
@@ -2111,6 +2128,13 @@ impl<'b> Form<'b> {
     /// A field (or anything) in it.
     pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
     /// What a submit runs, while no field holds it back.
+    ///
+    /// Once it has run the form starts over: nothing shows as wrong until
+    /// the next submit, so it may clear the fields. If instead it finds
+    /// something wrong with what a field still holds, and that field's
+    /// `error` says so, the submit was refused and the error shows. What is
+    /// found wrong later, as by a server's answer, goes through
+    /// [`errors`](Self::errors).
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_submit = Some(Box::new(f)); self }
     /// How its fields show what is wrong (React Aria's `validationBehavior`).
     pub fn validation(mut self, behavior: crate::env::ValidationBehavior) -> Self { self.validation = behavior; self }
@@ -2129,8 +2153,21 @@ impl<'b> Form<'b> {
 pub(crate) struct FormHere {
     root: crate::rx::Input<'static, Option<crate::view::ElementRef>>,
     submitted: crate::rx::Input<'static, bool>,
+    /// How many submits went through.
+    saves: crate::rx::Input<'static, u32>,
     pub(crate) server: Option<Derived<'static, Vec<(crate::name::NameId, crate::rx::Text)>>>,
 }
+
+#[cfg(feature = "std")]
+crate::local::window_local! {
+    // The submits every form of the window let through: what a test of a
+    // form checks (`testing::Contract::Submittable`).
+    static SAVES: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
+/// How many submits the window's forms have let through.
+#[cfg(feature = "std")]
+pub(crate) fn saves() -> u32 { SAVES.with(core::cell::Cell::get) }
 
 impl FormHere {
     /// Submit the form, after the event that asked (a submit button's
@@ -2149,8 +2186,15 @@ fn submitted_in<'b>(form: Option<FormHere>) -> impl Fn(&Ctx<'b>) -> bool + Copy 
     move |cx| form.is_some_and(|f| { let s: crate::rx::Input<'b, bool> = crate::rx::In::within(f.submitted); cx[s] })
 }
 
+/// How many submits `form` let through (none, outside one). A field that
+/// keeps an error for a while, until it is left say, drops it as this
+/// changes: what was saved is done with.
+pub(crate) fn saves_in<'b>(form: Option<FormHere>) -> impl Fn(&Ctx<'b>) -> u32 + Copy + 'b {
+    move |cx| form.map_or(0, |f| { let saves: crate::rx::Input<'b, u32> = crate::rx::In::within(f.saves); cx[saves] })
+}
+
 /// Whether what is wrong shows: at once, unless `native` (in `form`),
-/// then once the form was submitted.
+/// then from a submit it held back until one goes through.
 pub(crate) fn shows_now<'b>(form: Option<FormHere>, native: bool) -> impl Fn(&Ctx<'b>) -> bool + Copy + 'b {
     let submitted = submitted_in(form);
     move |cx| !native || submitted(cx)
@@ -2164,11 +2208,11 @@ impl<'b> crate::rx::Component<'b> for Form<'b> {
     fn into_component_view(self) -> View<'b> {
         let Form { metadata, children, on_submit, validation, errors, style } = self;
         crate::env::provide(crate::env::Validation, validation, move |cx| {
-            let (root, submitted) = (cx.node_ref(), cx.input(false));
+            let (root, submitted, saves) = (cx.node_ref(), cx.input(false), cx.input(0u32));
             let server = errors.map(|rule| cx.derive(rule));
             // SAFETY: read only by what is built below the form, which its
             // scope outlives.
-            let here = unsafe { FormHere { root: crate::rx::erase(root), submitted: crate::rx::erase(submitted), server: server.map(|s| crate::rx::erase(s)) } };
+            let here = unsafe { FormHere { root: crate::rx::erase(root), submitted: crate::rx::erase(submitted), saves: crate::rx::erase(saves), server: server.map(|s| crate::rx::erase(s)) } };
             let on_submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
             let this = cx.this();
             // The first field that holds the submit back, as focus goes to it.
@@ -2180,11 +2224,25 @@ impl<'b> crate::rx::Component<'b> for Form<'b> {
                     cx[submitted] = true;
                     cx.on_settled(move |cx| match blocking(cx) {
                         Some(field) => crate::events::focus_with(Some(field), true),
-                        None => if let Some(f) = on_submit {
-                            f(cx);
-                            // What the server said holds it back next time.
-                            cx.on_settled(move |cx| if let Some(field) = blocking(cx) { crate::events::focus_with(Some(field), true) });
-                        },
+                        None => {
+                            let held = move |cx: &Ctx<'b>| cx[root].and_then(|r| crate::graph::with(|graph| graph.submitted_values(r.0))).unwrap_or_default();
+                            let sent = held(cx);
+                            if let Some(f) = on_submit { f(cx); }
+                            cx.on_settled(move |cx| {
+                                // Wrong while it holds what was sent: the
+                                // handler refused it. A field it emptied is
+                                // not wrong yet, but ready for the next entry.
+                                let refused = held(cx).iter().any(|now| now.invalid && sent.iter().any(|was| was.field == now.field && was.value == now.value));
+                                if !refused {
+                                    cx[submitted] = false;
+                                    cx[saves] += 1;
+                                    #[cfg(feature = "std")]
+                                    SAVES.with(|n| n.set(n.get() + 1));
+                                }
+                                // What the server said holds it back next time.
+                                cx.on_settled(move |cx| if let Some(field) = blocking(cx) { crate::events::focus_with(Some(field), true) });
+                            });
+                        }
                     });
                 }); });
             for child in children { el = el.child(child); }

@@ -594,6 +594,40 @@ impl<'b> PressFlag<'b> {
     }
 }
 
+/// The row under a control that says what is wrong with it, or nothing.
+///
+/// A press that leaves a field can clear or raise its error, and a row
+/// coming or going then would move the button being pressed out from under
+/// the pointer: the release would land beside it and click nothing. So
+/// while a pointer press is held the row keeps the room it had as the press
+/// began: an error that cleared leaves it blank, one that came is shown once
+/// the press ends.
+pub(crate) fn error_row<'b>(
+    cx: &mut Ui<'b>, error: impl Fn(&Ctx<'b>) -> Option<super::Text> + 'b,
+    slot: Option<super::Input<'b, Option<crate::view::ElementRef>>>,
+) -> View<'b> {
+    let error = cx.derive(error);
+    let press = PressFlag::new(cx);
+    // The error whose room is kept (none: no row) during that press.
+    let before = cx.input(None::<super::Text>);
+    let last = cx.alloc(core::cell::RefCell::new(None::<Option<super::Text>>));
+    cx.effect(move |cx| cx[error].clone(), move |cx, now| {
+        let was = last.replace(Some(now.clone()));
+        let Some(was) = was else { return };
+        if was.is_some() == now.is_some() || cx[press.active] { return; }
+        press.begin(cx);
+        if cx[press.active] { cx[before] = was; }
+    });
+    crate::rx::show(move |cx| if cx[press.active] { cx[before].is_some() } else { cx[error].is_some() }).then_element(move |_| {
+        let mut row = crate::rx::div().role(crate::a11y::Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
+            .inert(move |cx| cx[error].is_none())
+            .style_with(move |cx, s| if cx[error].is_some() { s } else { s.invisible() })
+            .child(crate::rx::text(move |cx| cx[error].clone().or_else(|| cx[before].clone()).unwrap_or_default()));
+        if let Some(slot) = slot { row = row.node_ref(slot.within()); }
+        row
+    }).into()
+}
+
 /// A mouse press that selected an item as the button went down (React
 /// Aria selects on press down; a finger, as it lifts): the click that
 /// ends that press selects no more.
@@ -605,7 +639,10 @@ impl<K: PartialEq + Clone> DownPress<K> {
     /// finger's), when the collection does not select on the way up.
     pub(crate) fn selects_down() -> bool { !crate::events::pressed_by_touch() }
     /// The press held now selected `key`.
-    pub(crate) fn mark(&self, key: &K) { if let Some(id) = crate::events::current_press() { *self.0.borrow_mut() = Some((key.clone(), id)); } }
+    pub(crate) fn mark(&self, key: &K) {
+        if let Some(id) = crate::events::current_press() { *self.0.borrow_mut() = Some((key.clone(), id)); }
+        crate::events::press_worked();
+    }
     /// Whether the press ending now already selected `key`.
     pub(crate) fn took(&self, key: &K) -> bool {
         let id = crate::events::current_press();
@@ -792,7 +829,7 @@ pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
 pub use sidebar::{Sidebar, SidebarEdge, SidebarGroup, SidebarItem, SidebarItems, SidebarPart, SidebarStyle, SidebarTrigger};
 pub use tag_group::TagGroup;
-pub use table::{Column, Columns, RowState, SortOrder, Table, TableRows, TableTree};
+pub use table::{Column, Columns, RowState, SortOrder, Table, TableCell, TableRows, TableTree};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
 pub use virtual_layout::*;
