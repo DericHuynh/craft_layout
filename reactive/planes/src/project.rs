@@ -179,7 +179,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         // Entry `s`'s stages, what they read kept as its.
         let apply = |s: u32, key: &K, v: &V, reads: &mut Reads| {
             let mut into = core::mem::take(&mut reads.scratch);
-            let t = cx.reads_apart(old, &mut reads.new, &mut into, || self.stage.apply(cx, key, v, |t| t.clone()));
+            let t = cx.reads_apart(old, &mut reads.new, &mut into, || self.stage.apply(cx, key, v, |t| t.clone()).ok());
             reads.set(s, &into);
             reads.scratch = into;
             t

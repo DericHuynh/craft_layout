@@ -59,9 +59,12 @@ pub trait Stage<M: Mode, B: Brand, K, V> {
     /// for callbacks or dependencies. Only an identity stage can skip it.
     fn visits_previous(&self) -> bool { true }
     #[doc(hidden)]
-    /// Runs it on entry `k`: `then`'s result, or `None` if it leaves the entry
-    /// out.
-    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&Self::Out) -> R) -> Option<R>;
+    /// How many filters it has (each knows its number: those before it).
+    const FILTERS: u32 = 0;
+    #[doc(hidden)]
+    /// Runs it on entry `k`: `then`'s result, or the number of the filter
+    /// that leaves the entry out.
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&Self::Out) -> R) -> Result<R, u32>;
 }
 
 /// The entry as it is.
@@ -70,39 +73,43 @@ impl<M: Mode, B: Brand, K, V> Stage<M, B, K, V> for Same {
     type Out = V;
     fn visits_previous(&self) -> bool { false }
     #[inline(always)]
-    fn apply<R>(&self, _: &Cx<M, B>, _: &K, v: &V, then: impl FnOnce(&V) -> R) -> Option<R> { Some(then(v)) }
+    fn apply<R>(&self, _: &Cx<M, B>, _: &K, v: &V, then: impl FnOnce(&V) -> R) -> Result<R, u32> { Ok(then(v)) }
 }
 
 /// `map(f)`.
 pub struct MapS<S, F, W>(S, F, PhantomData<fn() -> W>);
 impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> W, W> Stage<M, B, K, V> for MapS<S, F, W> {
     type Out = W;
+    const FILTERS: u32 = S::FILTERS;
     #[inline(always)]
-    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&W) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| then(&(self.1)(cx, k, o))) }
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&W) -> R) -> Result<R, u32> { self.0.apply(cx, k, v, |o| then(&(self.1)(cx, k, o))) }
 }
 
 /// `filter(keep)`.
 pub struct FilterS<S, F>(S, F);
 impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> bool> Stage<M, B, K, V> for FilterS<S, F> {
     type Out = S::Out;
+    const FILTERS: u32 = S::FILTERS + 1;
     #[inline(always)]
-    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&S::Out) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| (self.1)(cx, k, o).then(|| then(o))).flatten() }
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&S::Out) -> R) -> Result<R, u32> { self.0.apply(cx, k, v, |o| if (self.1)(cx, k, o) { Ok(then(o)) } else { Err(S::FILTERS) }).flatten() }
 }
 
 /// `filter_map(f)`.
 pub struct FilterMapS<S, F, W>(S, F, PhantomData<fn() -> W>);
 impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>, W> Stage<M, B, K, V> for FilterMapS<S, F, W> {
     type Out = W;
+    const FILTERS: u32 = S::FILTERS + 1;
     #[inline(always)]
-    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&W) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| (self.1)(cx, k, o).map(|w| then(&w))).flatten() }
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&W) -> R) -> Result<R, u32> { self.0.apply(cx, k, v, |o| (self.1)(cx, k, o).map(|w| then(&w)).ok_or(S::FILTERS)).flatten() }
 }
 
 /// `inspect(f)`.
 pub struct InspectS<S, F>(S, F);
 impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out)> Stage<M, B, K, V> for InspectS<S, F> {
     type Out = S::Out;
+    const FILTERS: u32 = S::FILTERS;
     #[inline(always)]
-    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&S::Out) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| { (self.1)(cx, k, o); then(o) }) }
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&S::Out) -> R) -> Result<R, u32> { self.0.apply(cx, k, v, |o| { (self.1)(cx, k, o); then(o) }) }
 }
 
 /// What a sink keeps of the items, by differences: `add` an item, `sub`
@@ -300,18 +307,44 @@ impl<M: Mode, B: Brand, K: Ord + Clone, I: Clone, C: Fn(&I, &I) -> Ordering> Sor
 /// The items in an order: sorted by `f` (ties by key), then through the
 /// stages after the sort, `t`; then a pick of them.
 pub struct OrderA<F, T, P> { f: F, t: T, pick: P }
+/// What it keeps: the items, in order. Where a filter follows `skip` or
+/// `take`, which count the items it leaves out too, those stay in the order,
+/// each with the number of the filter it failed (`WithFailed`: from the
+/// first such filter's number on).
+pub enum Kept<A, C> { Items(A), WithFailed(u32, C) }
 impl<M: Mode, B: Brand, K: Ord + Clone, I, F: SortKey<M, B, K, I>, T: Stage<M, B, K, I>, P: Pick<K, T::Out>> Agg<M, B, K, I> for OrderA<F, T, P> where T::Out: Clone {
-    type Acc = F::Map<T::Out>;
+    // (The sinks' bounds speak of the first map alone: the second holds the
+    // same and a number, so it may be sent wherever that one may.)
+    type Acc = Kept<F::Map<T::Out>, F::Map<Result<T::Out, u32>>>;
     type Out = P::Out;
-    fn fresh(&mut self) -> Self::Acc { self.f.map() }
-    fn reset(&self, acc: &mut Self::Acc) { F::clear(acc) }
+    fn fresh(&mut self) -> Self::Acc {
+        if T::FILTERS > 0 && let Some((_, n)) = self.pick.window().first_cut() { return Kept::WithFailed(n, self.f.map()); }
+        Kept::Items(self.f.map())
+    }
+    fn reset(&self, acc: &mut Self::Acc) { match acc { Kept::Items(map) => F::clear(map), Kept::WithFailed(_, map) => if T::FILTERS > 0 { F::clear(map) } } }
     fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, i: &I) {
-        self.t.apply(cx, k, i, |t| self.f.insert(cx, acc, k, i, t.clone()));
+        match acc {
+            Kept::Items(map) => { let _ = self.t.apply(cx, k, i, |t| self.f.insert(cx, map, k, i, t.clone())); }
+            Kept::WithFailed(from, map) => if T::FILTERS > 0 {
+                let t = self.t.apply(cx, k, i, |t| t.clone());
+                if !matches!(t, Err(n) if n < *from) { self.f.insert(cx, map, k, i, t); }
+            }
+        }
     }
     fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, i: &I) {
-        self.t.apply(cx, k, i, |_| self.f.remove(cx, acc, k, i));
+        match acc {
+            Kept::Items(map) => { let _ = self.t.apply(cx, k, i, |_| self.f.remove(cx, map, k, i)); }
+            Kept::WithFailed(from, map) => if T::FILTERS > 0 {
+                if !matches!(self.t.apply(cx, k, i, |_| ()), Err(n) if n < *from) { self.f.remove(cx, map, k, i); }
+            }
+        }
     }
-    fn out(&self, acc: &Self::Acc) -> P::Out { self.pick.pick(acc) }
+    fn out(&self, acc: &Self::Acc) -> P::Out {
+        match acc {
+            Kept::Items(map) => self.pick.pick(map),
+            Kept::WithFailed(_, map) => if T::FILTERS > 0 { self.pick.of(self.pick.window().filtered(map)) } else { unreachable!() }
+        }
+    }
 }
 
 /// The items of an order, front to back: what a pick reads.
@@ -332,25 +365,34 @@ impl<I, K: Ord, C: Fn(&I, &I) -> Ordering, T> Seq<K, T> for SortedBy<I, K, C, T>
 pub trait Pick<K, T> {
     /// What it shows.
     type Out: PartialEq;
+    fn window(&self) -> &Window;
+    /// Reads it off the window's items.
+    fn of<'a>(&self, items: impl Iterator<Item = (&'a K, &'a T)>) -> Self::Out where K: 'a, T: 'a;
     /// Reads it off the ordered items.
-    fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out;
+    fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out { self.of(self.window().items(acc)) }
 }
 
 /// A window of an order: the steps (`skip`, `take`, `rev`) in turn, each
-/// of what the ones before it leave, as `Iterator`'s.
-#[derive(Clone)]
-pub struct Window(Vec<Step>);
+/// of what the ones before it leave, as `Iterator`'s. A filter after one
+/// that leaves items out is a step too (`Cut`): of the entries, those that
+/// failed filter `n` are out from there on.
+#[derive(Clone, Default)]
+pub struct Window(Box<[Step]>);
 #[derive(Clone, Copy)]
-enum Step { Skip(usize), Take(usize), Rev }
+enum Step { Skip(usize), Take(usize), Rev, Cut(u32) }
 
 impl Window {
-    const ALL: Window = Window(Vec::new());
-    /// Panics if the window leaves items out: a stage that does too would
-    /// come before it.
-    #[track_caller]
-    fn is_open(&self, stage: &str) {
-        assert!(self.0.iter().all(|s| matches!(s, Step::Rev)), "`{stage}` after `take` or `skip` would choose among all the items: put it before them, or filter what `collect` gives in a rule");
+    fn edit(&mut self, f: impl FnOnce(&mut Vec<Step>)) { let mut steps = core::mem::take(&mut self.0).into_vec(); f(&mut steps); self.0 = steps.into(); }
+    /// Filter `n` comes next.
+    fn filter(&mut self, n: u32) { if self.0.iter().any(|s| !matches!(s, Step::Rev)) { self.edit(|w| w.push(Step::Cut(n))); } }
+    /// Turned around. Before the filters at its end, which say the same of
+    /// any order: it can then be read from its other end, not gathered.
+    fn rev(&mut self) {
+        let at = self.0.iter().rposition(|s| !matches!(s, Step::Cut(_))).map_or(0, |i| i + 1);
+        self.edit(|w| if matches!(w[..at].last(), Some(Step::Rev)) { w.remove(at - 1); } else { w.insert(at, Step::Rev) });
     }
+    /// The first `Cut`: where, and the number of its filter.
+    fn first_cut(&self) -> Option<(usize, u32)> { self.0.iter().enumerate().find_map(|(i, s)| if let Step::Cut(n) = *s { Some((i, n)) } else { None }) }
     /// What the window is of an order of `len` items: how many are before
     /// it, how many in it, and whether it is read from its end.
     fn place(&self, len: usize) -> (usize, usize, bool) {
@@ -360,6 +402,8 @@ impl Window {
                 Step::Skip(k) => { let k = k.min(n); n -= k; if !rev { a += k } }
                 Step::Take(k) => { let k = k.min(n); if rev { a += n - k } n = k; }
                 Step::Rev => rev = !rev,
+                // The steps before the first one: see `filtered`.
+                Step::Cut(_) => break,
             }
         }
         (a, n, rev)
@@ -372,19 +416,44 @@ impl Window {
         let after = acc.len() - 1 - at;
         if at <= after { acc.items().nth(at) } else { acc.items().rev().nth(after) }
     }
-    /// The window's items, in its order: walked from the end nearer to it.
+    /// The way to the window's items: from the front or not, how many to
+    /// pass, how many to take; and whether the window is read from its end.
+    /// (Those met the other way are to be turned around: only where the way
+    /// itself is so much shorter.)
+    #[inline(always)]
+    fn way(&self, len: usize) -> (bool, usize, usize, bool) {
+        let (a, n, rev) = self.place(len);
+        let after = len - a - n;
+        let front = if rev { after > a + n } else { a <= after + n };
+        (front, if front { a } else { after }, n, rev)
+    }
+    /// The window's items, in its order.
     fn items<'a, K: 'a, T: 'a>(&self, acc: &'a impl Seq<K, T>) -> impl Iterator<Item = (&'a K, &'a T)> + 'a {
-        let (a, n, rev) = self.place(acc.len());
-        let after = acc.len() - a - n;
-        let front = a < after || (a == after && !rev);
-        // Walked the other way, it is turned around first.
+        let (front, pass, n, rev) = self.way(acc.len());
         let turned = (front == rev).then(|| {
-            let v: Vec<_> = if front { acc.items().skip(a).take(n).collect() } else { acc.items().rev().skip(after).take(n).collect() };
+            let v: Vec<_> = if front { acc.items().skip(pass).take(n).collect() } else { acc.items().rev().skip(pass).take(n).collect() };
             v.into_iter().rev()
         });
-        let fwd = (front && !rev).then(|| acc.items().skip(a).take(n));
-        let back = (!front && rev).then(|| acc.items().rev().skip(after).take(n));
+        let fwd = (front && !rev).then(|| acc.items().skip(pass).take(n));
+        let back = (!front && rev).then(|| acc.items().rev().skip(pass).take(n));
         turned.into_iter().flatten().chain(fwd.into_iter().flatten()).chain(back.into_iter().flatten())
+    }
+    /// The same of a window with filters in it: the steps in turn, only as
+    /// far as they are asked for (a `rev` in the middle gathers what comes to
+    /// it first).
+    fn filtered<'a, K: 'a, T: 'a>(&self, acc: &'a impl Seq<K, Result<T, u32>>) -> impl Iterator<Item = (&'a K, &'a T)> {
+        let (front, pass, n, rev) = self.way(acc.len());
+        let mut items: Box<dyn Iterator<Item = (&'a K, &'a Result<T, u32>)> + 'a> = if front { Box::new(acc.items().skip(pass).take(n)) } else { Box::new(acc.items().rev().skip(pass).take(n)) };
+        let cut = self.first_cut().map_or(self.0.len(), |c| c.0);
+        for step in (front == rev).then_some(&Step::Rev).into_iter().chain(&self.0[cut..]) {
+            items = match *step {
+                Step::Skip(k) => Box::new(items.skip(k)),
+                Step::Take(k) => Box::new(items.take(k)),
+                Step::Rev => Box::new(items.collect::<Vec<_>>().into_iter().rev()),
+                Step::Cut(n) => Box::new(items.filter(move |(_, t)| !matches!(t, Err(failed) if *failed == n))),
+            };
+        }
+        items.filter_map(|(k, t)| t.as_ref().ok().map(|t| (k, t)))
     }
 }
 
@@ -392,6 +461,8 @@ impl Window {
 pub struct Nth(Window, usize);
 impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for Nth {
     type Out = Option<(K, T)>;
+    fn window(&self) -> &Window { &self.0 }
+    fn of<'a>(&self, mut items: impl Iterator<Item = (&'a K, &'a T)>) -> Self::Out where K: 'a, T: 'a { items.nth(self.1).map(|(k, t)| (k.clone(), t.clone())) }
     fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out { self.0.nth(acc, self.1).map(|(k, t)| (k.clone(), t.clone())) }
 }
 
@@ -399,14 +470,16 @@ impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for Nth {
 pub struct All(Window);
 impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for All {
     type Out = Vec<(K, T)>;
-    fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out { self.0.items(acc).map(|(k, t)| (k.clone(), t.clone())).collect() }
+    fn window(&self) -> &Window { &self.0 }
+    fn of<'a>(&self, items: impl Iterator<Item = (&'a K, &'a T)>) -> Self::Out where K: 'a, T: 'a { items.map(|(k, t)| (k.clone(), t.clone())).collect() }
 }
 
 /// `position_of(key)`: where the key's item is in the window.
 pub struct Position<K>(Window, K);
 impl<K: PartialEq, T> Pick<K, T> for Position<K> {
     type Out = Option<usize>;
-    fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out { self.0.items(acc).position(|(k, _)| *k == self.1) }
+    fn window(&self) -> &Window { &self.0 }
+    fn of<'a>(&self, mut items: impl Iterator<Item = (&'a K, &'a T)>) -> Self::Out where K: 'a, T: 'a { items.position(|(k, _)| *k == self.1) }
 }
 
 /// `fold`, `reduce`, `product`: the items combined by `op`, kept as a
@@ -474,7 +547,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
                 let writer = self.agg.slot_writer();
                 if let Some(before) = before {
                     // Stages such as inspect still observe both sides in order.
-                    self.stage.apply(cx, key, &before, |t| {
+                    let _ = self.stage.apply(cx, key, &before, |t| {
                         if writer.is_none() { self.agg.sub(cx, acc, s, key, t); }
                     });
                 }
@@ -483,7 +556,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
                 let added = present && self.stage.apply(cx, key, unsafe { col.vals[s as usize].assume_init_ref() }, |t| {
                     if let Some(write) = writer { write(acc, s, Some(t)); }
                     else { self.agg.add(cx, acc, s, key, t); }
-                }).is_some();
+                }).is_ok();
                 if !added && let Some(write) = writer { write(acc, s, None); }
             }
         }
@@ -493,7 +566,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
             let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
             loop {
                 for (s, v) in col.vals.iter().enumerate() {
-                    if present.contains(s as u32) { let key = &col.keys[s]; self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, s as u32, key, t)); }
+                    if present.contains(s as u32) { let key = &col.keys[s]; let _ = self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, s as u32, key, t)); }
                 }
                 if !self.agg.restart(acc) { break; }
                 self.agg.reset(acc);
@@ -695,13 +768,13 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.sink(cx, ExtremeA::<false>) }
 
     /// The items ordered by `f(cx, key, item)`, ties by key.
-    pub fn sort_by_key<X: Ord, F: Fn(&Cx<M, B>, &K, &S::Out) -> X>(self, f: F) -> Ordered<K, V, S, KeyFn<F, X>, Same, B, M> { Ordered { chain: self, f: KeyFn(f, PhantomData), t: Same, w: Window::ALL } }
+    pub fn sort_by_key<X: Ord, F: Fn(&Cx<M, B>, &K, &S::Out) -> X>(self, f: F) -> Ordered<K, V, S, KeyFn<F, X>, Same, B, M> { Ordered { chain: self, f: KeyFn(f, PhantomData), t: Same, w: Window::default() } }
 
     /// The items ordered by `compare`, ties by key.
-    pub fn sort_by<C: Fn(&S::Out, &S::Out) -> Ordering>(self, compare: C) -> Ordered<K, V, S, CmpFn<C>, Same, B, M> where S::Out: Clone { Ordered { chain: self, f: CmpFn(Some(compare)), t: Same, w: Window::ALL } }
+    pub fn sort_by<C: Fn(&S::Out, &S::Out) -> Ordering>(self, compare: C) -> Ordered<K, V, S, CmpFn<C>, Same, B, M> where S::Out: Clone { Ordered { chain: self, f: CmpFn(Some(compare)), t: Same, w: Window::default() } }
 
     /// In the keys' order (see [`Ordered`]).
-    fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: KeyOrder, t: Same, w: Window::ALL } }
+    fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: KeyOrder, t: Same, w: Window::default() } }
     /// The item of the lowest key.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().nth_in(cx, 0) }
@@ -727,28 +800,45 @@ pub type ByKey<K, V, S, B, M> = Ordered<K, V, S, KeyOrder, Same, B, M>;
 
 /// A chain in an order (by `f`'s key, the stages `t` after it), and a
 /// window of it.
+///
+/// `skip`, `take`, `rev`, `filter` and the others mean what they do of an
+/// `Iterator`, each of what the ones before it leave: `take(3).filter(p)` is
+/// those of the first three that `p` holds for, `filter(p).take(3)` the
+/// first three that it holds for. One thing differs: a closure is called for
+/// the entries outside the window as well, when they change, and not when the
+/// window moves. What it gives is kept for when they come into it.
 pub struct Ordered<K, V, S, F, T, B: Brand = Dynamic, M: Mode = Local> { chain: Chain<K, V, S, B, M>, f: F, t: T, w: Window }
 
 impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T, B, M> where S: Stage<M, B, K, V>, F: SortKey<M, B, K, S::Out>, T: Stage<M, B, K, S::Out> {
-    /// The items after the first `n`.
-    pub fn skip(mut self, n: usize) -> Self { self.w.0.push(Step::Skip(n)); self }
-    /// At most the first `n` items.
-    pub fn take(mut self, n: usize) -> Self { self.w.0.push(Step::Take(n)); self }
+    /// The items after the first `n` of those left by what is before it.
+    pub fn skip(mut self, n: usize) -> Self { self.w.edit(|w| w.push(Step::Skip(n))); self }
+    /// At most the first `n` items of those left by what is before it.
+    pub fn take(mut self, n: usize) -> Self { self.w.edit(|w| w.push(Step::Take(n))); self }
     /// The order turned around.
-    pub fn rev(mut self) -> Self { self.w.0.push(Step::Rev); self }
+    pub fn rev(mut self) -> Self { self.w.rev(); self }
 
     /// Each item mapped by `g(cx, key, item)`, in the same order.
     pub fn map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> W>(self, g: G) -> Ordered<K, V, S, F, MapS<T, G, W>, B, M> { Ordered { chain: self.chain, f: self.f, t: MapS(self.t, g, PhantomData), w: self.w } }
-    /// The items `keep` holds for, in the same order. Before `take` and
-    /// `skip`: it panics after them, where it would choose among all the
-    /// items, not among the window's. (To filter those, read what `collect`
-    /// gives in a rule.)
-    #[track_caller]
-    pub fn filter<G: Fn(&Cx<M, B>, &K, &T::Out) -> bool>(self, keep: G) -> Ordered<K, V, S, F, FilterS<T, G>, B, M> { self.w.is_open("filter"); Ordered { chain: self.chain, f: self.f, t: FilterS(self.t, keep), w: self.w } }
-    /// Each item mapped by `g`, those it gives `None` left out. Before `take`
-    /// and `skip`, as [`filter`](Self::filter).
-    #[track_caller]
-    pub fn filter_map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> Option<W>>(self, g: G) -> Ordered<K, V, S, F, FilterMapS<T, G, W>, B, M> { self.w.is_open("filter_map"); Ordered { chain: self.chain, f: self.f, t: FilterMapS(self.t, g, PhantomData), w: self.w } }
+    /// The items `keep` holds for, in the same order; after `skip` or
+    /// `take`, those of the window's (`keep` is asked of the others too, see
+    /// [`Ordered`]). Put it first where either will do: what it leaves out
+    /// is then not kept.
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let rows = cx.keyed::<u32, u32>();
+    ///     for (k, v) in [(1, 8), (2, 5), (3, 6), (4, 7)] { cx.insert(rows, k, v); }
+    ///     let sorted = || rows.incremental().sort_by_key(|_, _, v| *v);
+    ///     let even_of_two = sorted().take(2).filter(|_, _, v| v % 2 == 0).collect(cx);
+    ///     let two_even = sorted().filter(|_, _, v| v % 2 == 0).take(2).collect(cx);
+    ///     assert_eq!(cx[even_of_two], [(3, 6)]);
+    ///     assert_eq!(cx[two_even], [(3, 6), (1, 8)]);
+    /// });
+    /// ```
+    pub fn filter<G: Fn(&Cx<M, B>, &K, &T::Out) -> bool>(mut self, keep: G) -> Ordered<K, V, S, F, FilterS<T, G>, B, M> { self.w.filter(T::FILTERS); Ordered { chain: self.chain, f: self.f, t: FilterS(self.t, keep), w: self.w } }
+    /// Each item mapped by `g`, those it gives `None` left out: as
+    /// [`filter`](Self::filter).
+    pub fn filter_map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> Option<W>>(mut self, g: G) -> Ordered<K, V, S, F, FilterMapS<T, G, W>, B, M> { self.w.filter(T::FILTERS); Ordered { chain: self.chain, f: self.f, t: FilterMapS(self.t, g, PhantomData), w: self.w } }
     /// `g` called on each item as it passes.
     pub fn inspect<G: Fn(&Cx<M, B>, &K, &T::Out)>(self, g: G) -> Ordered<K, V, S, F, InspectS<T, G>, B, M> { Ordered { chain: self.chain, f: self.f, t: InspectS(self.t, g), w: self.w } }
 
@@ -777,7 +867,11 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
     #[cfg_attr(feature = "diagnostics", track_caller)]
     fn nth_in(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w.clone(); self.pick(cx, Nth(w, i)) }
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn last_in(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w.clone(); self.pick(cx, LastOf(w)) }
+    fn last_in(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq {
+        // Walked to where it is filtered: from its end.
+        if self.w.first_cut().is_some() { return self.rev().nth_in(cx, 0); }
+        let w = self.w.clone(); self.pick(cx, LastOf(w))
+    }
     #[cfg_attr(feature = "diagnostics", track_caller)]
     fn collect_in(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w.clone(); self.pick(cx, All(w)) }
     #[cfg_attr(feature = "diagnostics", track_caller)]
@@ -788,6 +882,8 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
 pub struct LastOf(Window);
 impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for LastOf {
     type Out = Option<(K, T)>;
+    fn window(&self) -> &Window { &self.0 }
+    fn of<'a>(&self, items: impl Iterator<Item = (&'a K, &'a T)>) -> Self::Out where K: 'a, T: 'a { items.last().map(|(k, t)| (k.clone(), t.clone())) }
     fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out {
         let (_, n, _) = self.0.place(acc.len());
         let e = n.checked_sub(1).and_then(|last| self.0.nth(acc, last));

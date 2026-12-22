@@ -219,6 +219,11 @@ The stages are `map`, `filter`, `filter_map` and `inspect`; ordering is
 `fold`, `reduce`, `product` and `collect`. After `group_by`, `sum`, `count`,
 `min`, `max`, `fold`, `reduce` and `collect` give one for each group.
 
+Stages apply in the order they are written, as an `Iterator`'s do:
+`filter(p).take(3)` is the first three that `p` holds for, `take(3).filter(p)`
+those of the first three that it holds for. But a stage after `take` or `skip`
+is run for the other entries too.
+
 A stage may read other cells. When one of those changes, the chain looks at
 every entry again.
 
