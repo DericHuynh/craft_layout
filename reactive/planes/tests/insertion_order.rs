@@ -181,6 +181,34 @@ fn projections() {
     });
 }
 
+/// Entries let in by one run come as they did to the source, whichever was
+/// written first and wherever its slot is: a chain's, a map's.
+#[test]
+fn let_in_together() {
+    root(|cx| {
+        for reused in [false, true] {
+            let c = cx.keyed::<u32, u32>();
+            for k in [9, 4, 7, 2, 5] { cx.insert(c, k, 0); }
+            if reused { cx.remove(c, &4); cx.insert(c, 1, 0); cx.insert(c, 4, 0); }
+            let mut order = keys(cx, c);
+            let shown = c.incremental().filter(|_, _, v| *v > 0).collect(cx);
+            let mapped = cx.map(c, |_, _, v| *v).incremental().filter(|_, _, v| *v > 0).collect(cx);
+            assert_eq!((cx.len(shown), cx.len(mapped)), (0, 0));
+            cx.transaction(|cx| { for k in [2, 5, 9, 4] { *cx.get_mut(c, &k).unwrap() = 1; } });
+            let first: Vec<u32> = order.iter().filter(|k| [2, 5, 9, 4].contains(k)).copied().collect();
+            for p in [shown, mapped] { assert_eq!(keys(cx, p), first, "reused: {reused}"); }
+            // With new ones, a key gone and back among them.
+            cx.transaction(|cx| { cx.remove(c, &7); cx.insert(c, 30, 1); cx.insert(c, 7, 1); cx.insert(c, 20, 1); });
+            order = first.iter().copied().chain([30, 7, 20]).collect();
+            assert_eq!(keys(cx, shown), order, "reused: {reused}");
+            // (The map's items, which the filter is over, had 7 all along.)
+            order = first.into_iter().chain([7, 30, 20]).collect();
+            assert_eq!(keys(cx, mapped), order, "reused: {reused}");
+        }
+        oracle(cx);
+    });
+}
+
 /// Groups come as they first have an item, those of one run in their keys'
 /// order; a map's items as the entries did.
 #[test]
@@ -368,7 +396,7 @@ fn run(seed: u64) {
         let above = |t: &[(u32, u32)], low: u32| t.iter().filter(|e| e.1 > low).map(|e| e.0).collect::<Vec<_>>();
         let mut outs: Vec<Out> = vec![];
         let mut out = |name, p, want, any| outs.push(Out { ran: false, name, p, had: vec![], want, any });
-        if on(r) { out("collect", c.incremental().filter(move |cx, _, v: &V| { tick(); v.n > cx[low] }).collect(cx), Box::new(above), true); }
+        if on(r) { out("collect", c.incremental().filter(move |cx, _, v: &V| { tick(); v.n > cx[low] }).collect(cx), Box::new(above), false); }
         if on(r) { out("reconcile", cx.project(move |cx, out| { tick(); out.reconcile(cx.iter(c).filter(|e| e.1.n > cx[low]).map(|(k, v)| (k.clone(), v.clone()))) }), Box::new(above), false); }
         if on(r) { out("changed", cx.project(move |cx, out: &mut Draft<'_, K, V, _, _>| match out.changed(cx, c) {
             Some(l) => for k in l { match cx.get(c, &k) { Some(v) => out.insert(k, v.clone()), None => out.remove(&k) } },

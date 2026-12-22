@@ -206,11 +206,11 @@ impl<M: Mode, B: Brand, K: Ord + Clone, T: Clone + PartialEq> Agg<M, B, K, T> fo
         for (k, (from, t)) in core::mem::take(&mut acc.next) {
             match cx.entry_slot(self.out, &k) {
                 Some(s) => wrote(cx.out_write_slot::<K, T>(self.out, s, t).0),
-                None => new.extend(t.map(|t| (from, (k, t)))),
+                None => new.extend(t.map(|t| (from, k, t))),
             }
         }
-        cx.keyed_ref::<K, ()>(self.src).came.sort(&mut new);
-        for (_, (k, t)) in new { wrote(cx.out_write(self.out, &k, Some(t))) }
+        cx.keyed_ref::<K, ()>(self.src).came.sort(&mut new, |e| e.0);
+        for (_, k, t) in new { wrote(cx.out_write(self.out, &k, Some(t))) }
         if acc.whole { cx.out_keep::<K, T>(self.out, &keep); acc.whole = false; }
     }
 }

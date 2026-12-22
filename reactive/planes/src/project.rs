@@ -186,6 +186,8 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         };
         for &s in deltas.iter() { noted.remove(s); }
         if had && !full {
+            // Those let in at once come as they came to the source.
+            col.came.sort(deltas, |s| *s);
             for s in deltas.drain(..) {
                 let key = &col.keys[s as usize];
                 let now = if cx.g().fams[self.src as usize].marks.get(PRESENT, s) { apply(s, key, unsafe { col.vals[s as usize].assume_init_ref() }, reads) } else { reads.set(s, &[]); None };
@@ -365,7 +367,8 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// stages leave out, absent), kept entry by entry: a write to an entry
     /// runs its stages alone, and a reader of a key runs again only when
     /// that key's item changes. [`Cx::iter`] goes over them in the order they
-    /// came here: at first the source's, then an entry the stages let in last.
+    /// came here, those of one run as they came to the source: an entry the
+    /// stages let in later comes last.
     /// Composes: a projection's own chains.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect(mut self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {

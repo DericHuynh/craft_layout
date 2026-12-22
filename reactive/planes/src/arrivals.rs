@@ -21,10 +21,14 @@ struct Link { before: u32, after: u32 }
 
 /// The links, a ring: the ends' first, then slot `s`'s at `s + 1`. None while
 /// the slots' order is the entries'.
-pub(crate) struct Arrivals(Col<Link>);
+///
+/// The numbers, a slot's where its link is: higher than those of all entries
+/// before it, so which of two came first is known without a walk from one to
+/// the other. The ends' is the last given.
+pub(crate) struct Arrivals(Col<Link>, Col<u32>);
 
 impl Arrivals {
-    pub(crate) const fn new() -> Self { Arrivals(Col::new()) }
+    pub(crate) const fn new() -> Self { Arrivals(Col::new(), Col::new()) }
 
     /// Whether the slots' order is the entries'.
     #[inline(always)]
@@ -44,6 +48,7 @@ impl Arrivals {
         let unlinked = self.by_slot();
         if unlinked && s as usize + 1 == slots { return false; }
         self.0.0.resize(slots + 1, Link::default());
+        self.1.0.resize(slots + 1, 0);
         if unlinked { for (w, b) in marks.blocks.iter().enumerate() { visit_bits(w as u32, b[PRESENT], |s| self.last(s)); } }
         true
     }
@@ -51,10 +56,25 @@ impl Arrivals {
     /// Slot `s` comes after all others.
     #[inline(always)]
     fn last(&mut self, s: u32) {
-        let before = self.0[0].before;
+        if self.1[0] == u32::MAX { self.renumber(); }
+        let (before, number) = (self.0[0].before, self.1[0] + 1);
         self.0[s as usize + 1] = Link { before, after: 0 };
         self.0[before as usize].after = s + 1;
         self.0[0].before = s + 1;
+        self.1[s as usize + 1] = number;
+        self.1[0] = number;
+    }
+
+    /// The numbers have run out: the entries' again from 1.
+    #[cold]
+    fn renumber(&mut self) {
+        let (mut at, mut n) = (self.0[0].after as usize, 0);
+        while at != 0 {
+            n += 1;
+            self.1[at] = n;
+            at = self.0[at].after as usize;
+        }
+        self.1[0] = n;
     }
 
     /// Slot `s`'s entry goes.
@@ -70,20 +90,13 @@ impl Arrivals {
     #[inline(always)]
     pub(crate) fn linked(&self) -> Option<Linked<'_>> { (!self.by_slot()).then(|| Linked { links: &self.0, next: self.0[0].after }) }
 
-    /// Puts `new`, entries by their slots, in order. A walk back from the last
-    /// to come: it costs what came since the first of them.
-    pub(crate) fn sort<T>(&self, new: &mut [(u32, T)]) {
-        if new.len() < 2 { return; }
-        if self.by_slot() { return new.sort_unstable_by_key(|e| e.0); }
-        let mut wanted = Plane::default();
-        for e in &*new { wanted.insert(e.0); }
-        let mut places = BTreeMap::new();
-        let (mut at, mut back) = (self.0[0].before, 0u32);
-        while at != 0 && places.len() < new.len() {
-            if wanted.contains(at - 1) { places.insert(at - 1, back); }
-            (at, back) = (self.0[at as usize].before, back + 1);
-        }
-        new.sort_by_key(|e| core::cmp::Reverse(places.get(&e.0).copied()));
+    /// Puts `l` in the order its entries came in, each named by its `slot`
+    /// (one without an entry: anywhere).
+    pub(crate) fn sort<T>(&self, l: &mut [T], slot: impl Fn(&T) -> u32) {
+        if l.len() < 2 { return; }
+        if self.by_slot() { return l.sort_unstable_by_key(slot); }
+        // (A slot made since the links were last added to has none.)
+        l.sort_unstable_by_key(|e| self.1.0.get(slot(e) as usize + 1).copied());
     }
 
     /// What is wrong with the links for the entries at `present`.
@@ -97,6 +110,7 @@ impl Arrivals {
             let after = self.0[at as usize].after;
             if self.0[after as usize].before != at { return Err(alloc::format!("order: the links of {at} and {after} disagree")); }
             if after == 0 { break; }
+            if at != 0 && self.1[after as usize] <= self.1[at as usize] { return Err(alloc::format!("order: the numbers of {at} and {after}")); }
             if seen.len() == slots.len() { return Err(alloc::format!("order: more than the {} entries", slots.len())); }
             seen.push(after - 1);
             at = after;
@@ -129,4 +143,26 @@ impl<S: Iterator, L: Iterator<Item = S::Item>> Iterator for InOrder<S, L> {
     /// Which it is, asked once for the whole pass.
     #[inline(always)]
     fn fold<A, G: FnMut(A, S::Item) -> A>(self, init: A, g: G) -> A { match self { InOrder::Slots(i) => i.fold(init, g), InOrder::Linked(i) => i.fold(init, g) } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_run_out() {
+        let mut marks = Marks::default();
+        marks.ensure(4);
+        let mut came = Arrivals::new();
+        for s in [3, 1, 4] { came.add(s, 5, &marks); marks.set(PRESENT, s); }
+        came.1[0] = u32::MAX - 1;
+        for s in [0, 2] { came.add(s, 5, &marks); marks.set(PRESENT, s); }
+        came.remove(1);
+        came.last(1);
+        assert_eq!(came.linked().unwrap().collect::<Vec<_>>(), [3, 4, 0, 2, 1]);
+        let mut l = [0, 1, 2, 3, 4];
+        came.sort(&mut l, |s| *s);
+        assert_eq!(l, [3, 4, 0, 2, 1]);
+        assert_eq!(came.1[0], 6);
+    }
 }
