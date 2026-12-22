@@ -33,7 +33,7 @@ macro_rules! ts_highlights {
 (override_modifier) @keyword
 [
   "abstract" "declare" "enum" "implements" "interface" "keyof" "namespace" "module" "private" "protected"
-  "public" "readonly" "type" "infer" "is" "asserts" "satisfies" "global" "unique" "override" "accessor"
+  "public" "readonly" "type" "infer" "is" "asserts" "satisfies" "global" "unique" "override" "accessor" "out"
 ] @keyword
 ["?" "!"] @operator
 (optional_chain) @operator

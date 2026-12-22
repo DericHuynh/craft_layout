@@ -92,21 +92,21 @@ pub fn build(d: Dialect) -> Grammar {
     expressions(&mut g, d, false);
     expressions(&mut g, d, true);
     primaries(&mut g, d);
-    if d.jsx { jsx(&mut g); }
-    if d.types { types(&mut g); }
+    if d.jsx { jsx(&mut g, d.types); }
+    if d.types { types(&mut g, d.jsx); }
     let mut contextual = alloc::vec!["async", "get", "set", "static", "of", "let", "using", "from", "await", "yield", "target", "meta"];
     if d.types {
         contextual.extend([
             "type", "interface", "declare", "namespace", "module", "abstract", "readonly", "keyof", "infer",
             "public", "private", "protected", "override", "global", "accessor", "satisfies", "is", "asserts",
-            "unique", "enum", "implements", "as",
+            "unique", "enum", "implements", "as", "out",
         ]);
     }
     g.tokens(SCANNERS)
         .on_demand(&["regex", "jsx_text", "jsx_string", "jsx_name_part", "_template_middle", "_template_tail"])
         .word("identifier", &contextual)
         .automatic_semicolon("_asi", &["}"])
-        .same_line(if d.types { &["_same_line", "_type_same_line"] } else { &["_same_line"] })
+        .same_line(if d.types { &["_same_line", "_type_same_line", "_extends_same_line"] } else { &["_same_line"] })
         .extras(&["comment", "_byte_order_mark"])
         .whitespace(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
         .skeleton(&["{", "(", "["], &["}", ")", "]"], 0, &["}", ";"]);
@@ -149,7 +149,7 @@ fn statements(g: &mut Grammar, d: Dialect) {
         decls.extend([
             s("interface_declaration"), s("type_alias_declaration"), s("enum_declaration"),
             s("abstract_class_declaration"), s("module"), s("internal_module"), s("ambient_declaration"),
-            s("function_signature"),
+            s("function_signature"), s("import_alias"),
         ]);
     }
     g.rule("_declaration", Rule::Choice(decls))
@@ -230,11 +230,15 @@ fn statements(g: &mut Grammar, d: Dialect) {
         .rule("_formal_parameter", seq![
             repeat(s("decorator")),
             if t { opt(s("_parameter_modifiers")) } else { Rule::Blank },
-            choice![
-                seq![s("_pattern"), if t { opt("?") } else { Rule::Blank }, if t { opt(field("type", annotation())) } else { Rule::Blank }],
-                s("assignment_pattern_param"),
-                s("rest_pattern")
-            ]
+            Rule::Choice({
+                let mut forms = alloc::vec![
+                    seq![s("_pattern"), if t { opt("?") } else { Rule::Blank }, if t { opt(field("type", annotation())) } else { Rule::Blank }],
+                    s("assignment_pattern_param"),
+                    s("rest_pattern"),
+                ];
+                if t { forms.push(seq![s("this"), opt(field("type", annotation()))]); }
+                forms
+            })
         ])
         .rule_as("assignment_pattern_param", "assignment_pattern", seq![
             field("left", s("_pattern")), if t { opt("?") } else { Rule::Blank }, if t { opt(field("type", annotation())) } else { Rule::Blank },
@@ -384,7 +388,9 @@ fn expressions(g: &mut Grammar, d: Dialect, lead: bool) {
         forms.extend([s("object"), s("function_expression"), s("class")]);
     }
     if d.jsx { forms.extend([s("jsx_element"), s("jsx_self_closing_element")]); }
-    if t { forms.extend([s(&n("as_expression")), s(&n("satisfies_expression")), s(&n("non_null_expression"))]); }
+    if t { forms.extend([s(&n("as_expression")), s(&n("satisfies_expression")), s(&n("non_null_expression")), s(&n("instantiation_expression"))]); }
+    // In TSX, `<T>x` would open an element.
+    if t && !d.jsx { forms.push(s("type_assertion")); }
     g.rule(&n("_expression"), Rule::Choice(forms));
     rule(g, "sequence_expression", prec_left(COMMA, seq![field("left", first()), ",", field("right", choice![s("sequence_expression"), e()])]));
     let binary = |op: &str, p: i32, right: bool| {
@@ -407,12 +413,17 @@ fn expressions(g: &mut Grammar, d: Dialect, lead: bool) {
     let lhs = || {
         let mut forms = alloc::vec![s(&n("member_expression")), s(&n("subscript_expression")), s("identifier"), s("array"), s("parenthesized_expression")];
         if !lead { forms.push(s("object")); }
+        if t { forms.push(s(&n("non_null_expression"))); }
         Rule::Choice(forms)
     };
     if !lead { g.rule("_lhs_expression", lhs()); }
     rule(g, "assignment_expression", prec_right(ASSIGN, seq![field("left", lhs()), "=", field("right", e())]));
     rule(g, "augmented_assignment_expression", prec_right(ASSIGN, seq![
-        field("left", choice![s(&n("member_expression")), s(&n("subscript_expression")), s("identifier"), s("parenthesized_expression")]),
+        field("left", if t {
+            choice![s(&n("member_expression")), s(&n("subscript_expression")), s("identifier"), s("parenthesized_expression"), s(&n("non_null_expression"))]
+        } else {
+            choice![s(&n("member_expression")), s(&n("subscript_expression")), s("identifier"), s("parenthesized_expression")]
+        }),
         field("operator", choice!["+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", ">>=", ">>>=", "<<=", "**=", "&&=", "||=", "??="]),
         field("right", e())
     ]));
@@ -420,11 +431,14 @@ fn expressions(g: &mut Grammar, d: Dialect, lead: bool) {
         field("condition", first()), "?", field("consequence", e()), ":", field("alternative", e())
     ]));
     let targs = || if t { opt(field("type_arguments", s("type_arguments"))) } else { Rule::Blank };
-    rule(g, "call_expression", choice![
+    let mut calls = alloc::vec![
         prec(CALL, seq![field("function", first()), targs(), field("arguments", s("arguments"))]),
-        prec(MEMBER, seq![field("function", first()), targs(), field("arguments", s("template_string"))]),
-        prec(MEMBER, seq![field("function", first()), field("optional_chain", s("optional_chain")), targs(), field("arguments", s("arguments"))])
-    ]);
+        prec(MEMBER, seq![field("function", first()), field("arguments", s("template_string"))]),
+        prec(MEMBER, seq![field("function", first()), field("optional_chain", s("optional_chain")), targs(), field("arguments", s("arguments"))]),
+    ];
+    // A tag with types, not `a < b > `c``.
+    if t { calls.push(prec_dynamic(1, prec(MEMBER, seq![field("function", first()), field("type_arguments", s("type_arguments")), field("arguments", s("template_string"))]))); }
+    rule(g, "call_expression", Rule::Choice(calls));
     rule(g, "member_expression", prec(MEMBER, seq![
         field("object", first()), choice![".", field("optional_chain", s("optional_chain"))],
         field("property", choice![prop_id(), s("private_property_identifier")])
@@ -445,6 +459,9 @@ fn expressions(g: &mut Grammar, d: Dialect, lead: bool) {
     if t {
         rule(g, "as_expression", prec_left(RELATION, seq![first(), "as", choice![s("_type"), "const"]]));
         rule(g, "satisfies_expression", prec_left(RELATION, seq![first(), "satisfies", s("_type")]));
+        // `f<T>` with no call: below all that may take the arguments, and
+        // weighing less than comparisons (`a < b > -c`).
+        rule(g, "instantiation_expression", prec_dynamic(-1, prec(-1, seq![field("function", first()), field("type_arguments", s("type_arguments"))])));
         rule(g, "non_null_expression", prec_left(MEMBER, seq![first(), s("_same_line"), "!"]));
     }
 }
@@ -512,14 +529,16 @@ fn primaries(g: &mut Grammar, d: Dialect) {
     .rule("template_substitution", s("_expressions"));
 }
 
-fn jsx(g: &mut Grammar) {
+fn jsx(g: &mut Grammar, types: bool) {
+    // `<List<Item> of={xs} />`.
+    let targs = || if types { opt(field("type_arguments", s("type_arguments"))) } else { Rule::Blank };
     g.rule("jsx_element", seq![
         field("open_tag", s("jsx_opening_element")), repeat(s("_jsx_child")), field("close_tag", s("jsx_closing_element"))
     ])
-    .rule("jsx_opening_element", seq!["<", opt(seq![field("name", s("_jsx_element_name")), repeat(field("attribute", s("_jsx_attribute")))]), ">"])
+    .rule("jsx_opening_element", seq!["<", opt(seq![field("name", s("_jsx_element_name")), targs(), repeat(field("attribute", s("_jsx_attribute")))]), ">"])
     // `</>` lexes as `<` and `/>`.
     .rule("jsx_closing_element", choice![seq!["<", "/", opt(field("name", s("_jsx_element_name"))), ">"], seq!["<", "/>"]])
-    .rule("jsx_self_closing_element", seq!["<", field("name", s("_jsx_element_name")), repeat(field("attribute", s("_jsx_attribute"))), "/>"])
+    .rule("jsx_self_closing_element", seq!["<", field("name", s("_jsx_element_name")), targs(), repeat(field("attribute", s("_jsx_attribute"))), "/>"])
     .rule("_jsx_child", choice![s("jsx_text"), s("jsx_element"), s("jsx_self_closing_element"), s("jsx_expression")])
     .rule("jsx_expression", seq!["{", opt(choice![s("_expressions"), s("spread_element")]), "}"])
     .rule("_jsx_element_name", choice![
@@ -538,8 +557,11 @@ fn jsx(g: &mut Grammar) {
     ]);
 }
 
-fn types(g: &mut Grammar) {
+fn types(g: &mut Grammar, jsx: bool) {
     let ty = || s("_type");
+    if !jsx {
+        g.rule("type_assertion", prec_right(UNARY, seq![choice![s("type_arguments"), seq!["<", "const", ">"]], s("_expression")]));
+    }
     g.rule("type_annotation", seq![":", ty()])
         .rule("_return_annotation", choice![
             s("type_annotation"),
@@ -555,7 +577,7 @@ fn types(g: &mut Grammar) {
         .rule("override_modifier", "override")
         .rule("type_parameters", seq!["<", list(s("type_parameter")), ">"])
         .rule("type_parameter", seq![
-            opt("const"), field("name", type_id()),
+            repeat(choice!["const", "in", "out"]), field("name", type_id()),
             opt(field("constraint", s("constraint"))), opt(field("value", s("default_type")))
         ])
         .rule("constraint", seq!["extends", ty()])
@@ -568,6 +590,8 @@ fn types(g: &mut Grammar) {
             opt(s("extends_type_clause")), field("body", alias(s("object_type"), "interface_body"))
         ])
         .rule("extends_type_clause", seq!["extends", sep1(field("type", ty()), ",")])
+        // `import A = B.C`, `import a = require('a')`.
+        .rule("import_alias", semi(seq!["import", opt("type"), field("name", s("identifier")), "=", field("value", s("_expression"))]))
         .rule("type_alias_declaration", semi(seq![
             "type", field("name", type_id()), opt(field("type_parameters", s("type_parameters"))), "=", field("value", ty())
         ]))
@@ -610,13 +634,16 @@ fn types(g: &mut Grammar) {
             s("union_type"), s("intersection_type"), s("infer_type")
         ])
         .rule("_primary_type", choice![
-            s("parenthesized_type"), type_id(), s("nested_type_identifier"), s("generic_type"),
+            // `void` leads an expression too (`f<void>()`, `f < void 0`).
+            s("parenthesized_type"), type_id(), alias("void", "type_identifier"), s("nested_type_identifier"), s("generic_type"),
             s("object_type"), s("array_type"), s("tuple_type"), s("lookup_type"), s("literal_type"),
             s("type_query"), s("index_type_query"), s("readonly_type"), s("this_type"),
             s("template_literal_type"), s("unique_symbol"), s("import_type"),
             alias(s("import_type_member"), "nested_type_identifier")
         ])
-        .rule("import_type_member", seq![field("module", s("import_type")), ".", field("name", type_id())])
+        .rule("import_type_member", seq![
+            field("module", choice![s("import_type"), alias(s("import_type_member"), "nested_type_identifier")]), ".", field("name", type_id())
+        ])
         .rule("parenthesized_type", seq!["(", ty(), ")"])
         // No precedence: a `.` here must not outweigh an expression's
         // reduction where `a < b.c` may still be a comparison.
@@ -625,7 +652,7 @@ fn types(g: &mut Grammar) {
         ])
         .rule("nested_type_module", seq![choice![s("identifier"), alias(s("nested_type_module"), "nested_identifier")], ".", s("identifier")])
         .rule("generic_type", prec(1, seq![
-            field("name", choice![type_id(), s("nested_type_identifier")]), field("type_arguments", s("type_arguments"))
+            field("name", choice![type_id(), s("nested_type_identifier"), alias(s("import_type_member"), "nested_type_identifier")]), field("type_arguments", s("type_arguments"))
         ]))
         // Members end with `,`, `;` or nothing (a newline).
         .rule("object_type", seq!["{", opt(choice![",", ";"]), repeat(seq![s("_object_type_member"), opt(choice![",", ";"])]), "}"])
@@ -635,8 +662,10 @@ fn types(g: &mut Grammar) {
         ])
         .rule("call_signature", s("_call_signature"))
         .rule("construct_signature", seq!["new", s("_call_signature")])
-        // On the next line, a `[` starts a member (`[key]: T`).
+        // On the next line, a `[` starts a member (`[key]: T`), and so may
+        // `extends` (`extends?: T`).
         .rule("_type_same_line", prec(TYPE_POSTFIX, Rule::Blank))
+        .rule("_extends_same_line", Rule::Blank)
         .rule("array_type", prec(TYPE_POSTFIX, seq![s("_primary_type"), s("_type_same_line"), "[", "]"]))
         .rule("lookup_type", prec(TYPE_POSTFIX, seq![s("_primary_type"), s("_type_same_line"), "[", ty(), "]"]))
         .rule("tuple_type", seq!["[", list(choice![
@@ -653,7 +682,7 @@ fn types(g: &mut Grammar) {
         .rule("negative_number", seq!["-", s("number")])
         .rule("type_query", prec_right(TYPE_PREFIX, seq!["typeof", choice![
             s("identifier"), alias(s("type_query_member"), "member_expression"), s("import_type")
-        ]]))
+        ], opt(field("type_arguments", s("type_arguments")))]))
         // Same precedence as `typeof`, right-associative, so `.` shifts.
         .rule("type_query_member", prec(TYPE_PREFIX, seq![
             choice![s("identifier"), alias(s("type_query_member"), "member_expression")], ".", prop_id()
@@ -668,7 +697,7 @@ fn types(g: &mut Grammar) {
         .rule("union_type", prec_left(TYPE_UNION, seq![opt(ty()), "|", ty()]))
         .rule("intersection_type", prec_left(TYPE_INTERSECTION, seq![opt(ty()), "&", ty()]))
         .rule("conditional_type", prec_right(0, seq![
-            field("left", ty()), "extends", field("right", ty()), "?", field("consequence", ty()), ":", field("alternative", ty())
+            field("left", ty()), s("_extends_same_line"), "extends", field("right", ty()), "?", field("consequence", ty()), ":", field("alternative", ty())
         ]))
         .rule("function_type", prec_right(0, seq![
             opt(field("type_parameters", s("type_parameters"))), field("parameters", s("formal_parameters")),

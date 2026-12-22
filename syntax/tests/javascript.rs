@@ -181,8 +181,47 @@ fn tokens_read_as_the_language_reads_them() {
     ]);
 }
 
-/// Vendored bundles whose syntax the subset does not cover.
-const JS_EXCEPTIONS: &[&str] = &[];
+#[test]
+fn typescript_forms_read_as_themselves() {
+    let forms: &[(&str, &str)] = &[
+        // `this` among the parameters.
+        ("let f: (this: A, b: B) => C;", "(function_type parameters: (formal_parameters (this) type: (type_annotation"),
+        ("f({ g(this, a) {} })", "(formal_parameters (this) (identifier))"),
+        // A type parameter's variance, and `out` as any other name.
+        ("interface A<in out T, out U = B> {}", "(type_parameter name: (type_identifier)) (type_parameter name: (type_identifier) value:"),
+        ("let out = 1; out(out); type A<out> = out;", "(call_expression function: (identifier) arguments: (arguments (identifier)))"),
+        // Another name for a module's member, or for a module.
+        ("import A = B.C; let d", "(import_alias name: (identifier) value: (member_expression"),
+        ("export import a = require('b');", "(export_statement declaration: (import_alias"),
+        ("import type from 'x';", "(import_statement (import_clause (identifier))"),
+        // `void`, which leads an expression too.
+        ("f<void>(); class A extends B<void> { c(d: E): void {} }", "(call_expression function: (identifier) type_arguments: (type_arguments (type_identifier))"),
+        ("a = b < void 0", "(binary_expression left: (identifier) right: (unary_expression"),
+        // A module's type's members, and types given to a `typeof`.
+        ("let a: import('b').C.D<E>[]", "(array_type (generic_type name: (nested_type_identifier module: (nested_type_identifier module: (import_type"),
+        ("let a: typeof b.c<D>", "(type_query (member_expression (identifier) (property_identifier)) type_arguments:"),
+        // A function given its types and not called; a tag given its types.
+        ("g(f<A>, b)", "(arguments (instantiation_expression function: (identifier) type_arguments: (type_arguments (type_identifier))) (identifier))"),
+        ("a < b > -c", "(binary_expression left: (binary_expression"),
+        ("f<A>`b`", "(call_expression function: (identifier) type_arguments: (type_arguments (type_identifier)) arguments: (template_string))"),
+        // Assigning to what is said not to be null.
+        ("a! += 1", "(augmented_assignment_expression left: (non_null_expression"),
+        ("a.b! = 1", "(assignment_expression left: (non_null_expression"),
+        // On the next line, `extends` is a member's name.
+        ("interface A { b: C[]\n extends?: D }", "(property_signature name: (property_identifier) type: (type_annotation (array_type (type_identifier)))) (property_signature"),
+    ];
+    check_forms(&typescript::language(), forms);
+    check_forms(&tsx::language(), forms);
+    check_forms(&typescript::language(), &[
+        ("a = <any>b.c", "right: (type_assertion (type_arguments (type_identifier)) (member_expression"),
+        ("(<A<B>>c).d(<const>['e'])", "(member_expression object: (parenthesized_expression (type_assertion"),
+        ("a = <T>(b: T) => b", "right: (arrow_function type_parameters:"),
+    ]);
+    check_forms(&tsx::language(), &[
+        ("a = <B<C> d={e} />", "(jsx_self_closing_element name: (identifier) type_arguments:"),
+        ("a = <B.C<D>>e</B.C>", "(jsx_opening_element name: (member_expression object: (identifier) property: (property_identifier)) type_arguments:"),
+    ]);
+}
 
 #[test]
 fn corpus_parses_without_errors() {
@@ -191,12 +230,8 @@ fn corpus_parses_without_errors() {
     let t = std::time::Instant::now();
     let (n, bytes, failed) = parse_corpus(&javascript::language(), &files);
     println!("{n} files, {bytes} bytes in {:?}", t.elapsed());
-    assert_failures(&failed, JS_EXCEPTIONS);
+    assert_failures(&failed, &[]);
 }
-
-/// TypeScript files that fail, with the reason. The old `<T>x` cast is
-/// left out of the grammar: it is ambiguous with JSX and deprecated.
-const TS_EXCEPTIONS: &[&str] = &["BitChartLegacy.ts"];
 
 #[test]
 fn typescript_corpus_parses_without_errors() {
@@ -204,7 +239,7 @@ fn typescript_corpus_parses_without_errors() {
     assert!(files.len() > 100, "the corpus is missing ({} files)", files.len());
     let (n, bytes, failed) = parse_corpus(&typescript::language(), &files);
     println!("ts: {n} files, {bytes} bytes");
-    assert_failures(&failed, TS_EXCEPTIONS);
+    assert_failures(&failed, &[]);
     let files = corpus_files(&["tsx"], &[]);
     let (n, bytes, failed) = parse_corpus(&tsx::language(), &files);
     println!("tsx: {n} files, {bytes} bytes");
@@ -219,7 +254,7 @@ fn reparses_equal_fresh_parses() {
     }
     let lang = typescript::language();
     for seed in 0..seeds(2) {
-        check_random_edits(&lang, TS, &["<", ">", ":", "type", "|", "?", "\n", ";", "{", "}", "x", "!", "[", "]", "break ", "A.B<C.D<E>>(", ">>"], seed, 60);
+        check_random_edits(&lang, TS, &["<", ">", ":", "type", "|", "?", "\n", ";", "{", "}", "x", "!", "[", "]", "break ", "A.B<C.D<E>>(", ">>", "<A>", "this", "import a = ", "void", "extends "], seed, 60);
     }
 }
 
