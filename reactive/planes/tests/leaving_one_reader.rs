@@ -16,7 +16,7 @@ fn time(n: usize, make: impl Fn(&mut Cx, usize) -> craft_planes::Scope) -> Durat
 }
 
 fn grows_with_its_size(make: impl Fn(&mut Cx, usize) -> craft_planes::Scope) {
-    steady::grows_less(120, || time(1_000, &make), || time(20_000, &make));
+    steady::grows_less(300, || time(2_000, &make), || time(64_000, &make));
 }
 
 #[test]

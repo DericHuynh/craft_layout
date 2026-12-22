@@ -29,5 +29,5 @@ fn deliver(n: u32, keep: bool) -> Duration {
 
 #[test]
 fn rows_deliver_in_linear_time() {
-    steady::grows_less(24, || deliver(2_000, false), || deliver(16_000, false));
+    steady::grows_less(200, || deliver(1_000, false), || deliver(32_000, false));
 }

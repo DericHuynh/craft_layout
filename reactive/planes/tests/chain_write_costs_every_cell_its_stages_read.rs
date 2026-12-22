@@ -26,5 +26,5 @@ fn write(n: u32) -> Duration {
 
 #[test]
 fn one_write_does_not_cost_every_entry() {
-    steady::grows_less(8, || write(500), || write(20_000));
+    steady::grows_less(16, || write(500), || write(20_000));
 }

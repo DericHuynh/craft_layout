@@ -1099,13 +1099,13 @@ pub trait Brand {
     /// Which of its place's owners a handle names, if it says.
     #[doc(hidden)]
     fn generation(stamp: Self::Stamp) -> Option<u32>;
-    /// A disposed input's value goes with its scope: no handle reads it
-    /// after (a named brand's may, until its place is another's).
-    #[doc(hidden)]
     /// Whether a handle tells what it was made for from what took its place
     /// since (a [`Dynamic`] one: [`generation`](Self::generation)).
     #[doc(hidden)]
     const CHECKED: bool = false;
+    /// A disposed input's value goes with its scope: no handle reads it
+    /// after (a named brand's may, until its place is another's).
+    #[doc(hidden)]
     const DROPS: bool;
     #[doc(hidden)]
     fn claim();
@@ -1150,7 +1150,7 @@ fn wrong_context() -> ! { panic!("a handle used with a context other than its ow
 
 #[cold]
 #[inline(never)]
-fn disposed() -> ! { panic!("a handle used after its scope was disposed") }
+fn disposed() -> ! { panic!("a handle used after its scope was disposed (or an entry's cells, after it was removed)") }
 
 /// A fresh brand: the context [`fresh`] makes, told apart by a lifetime of
 /// its own (`'b`, which no other context has: each call gives a new one).
