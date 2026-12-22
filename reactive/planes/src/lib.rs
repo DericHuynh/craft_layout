@@ -3916,10 +3916,20 @@ impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> fo
         // value; its value is initialized when `had`.
         let (f, init) = unsafe { &*self.task.at_in(at) };
         let slot = unsafe { &mut *self.vals.at_in(at) };
+        if had { return hot::call(|| f(cx, unsafe { slot.assume_init_mut() })); }
         // The first run (or one after a panic left it without a value)
-        // starts from the first value.
-        if !had { slot.write(init.clone()); }
-        hot::call(|| f(cx, unsafe { slot.assume_init_mut() })) || !had
+        // starts from the first value. One that does not return (a panic,
+        // an async cell with no answer) leaves no value: it goes.
+        struct First<'a, V>(&'a mut MaybeUninit<V>);
+        impl<V> Drop for First<'_, V> {
+            // SAFETY: written just before it is made.
+            fn drop(&mut self) { unsafe { self.0.assume_init_drop() } }
+        }
+        slot.write(init.clone());
+        let first = First(slot);
+        hot::call(|| f(cx, unsafe { first.0.assume_init_mut() }));
+        core::mem::forget(first);
+        true
     }
     fn release(&mut self, present: &Plane, dead: &Plane) {
         for s in 0..self.vals.len.get() {
