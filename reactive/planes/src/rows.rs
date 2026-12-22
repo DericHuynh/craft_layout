@@ -33,9 +33,26 @@ struct SiteCol<M: Mode, B: Brand, T, D> {
     targets: Chunks<MaybeUninit<D>>,
     keep: bool,
     vals: Chunks<MaybeUninit<T>>,
-    stash: core::cell::UnsafeCell<Vec<(u32, T)>>,
+    stash: core::cell::UnsafeCell<Stash<T>>,
     /// The slots holding a target.
     held: core::cell::UnsafeCell<Plane>,
+}
+
+/// Values computed, waiting for their deliveries, by slot. Mostly one at a
+/// time (a member's delivery follows its run); a whole round's where
+/// effects it left pending go first.
+struct Stash<T> { one: Option<(u32, T)>, more: alloc::collections::BTreeMap<u32, T> }
+
+impl<T> Stash<T> {
+    fn new() -> Self { Stash { one: None, more: Default::default() } }
+    /// Slot `s`'s latest value (one before it, not delivered, is stale).
+    fn put(&mut self, s: u32, v: T) {
+        let _stale = if self.one.as_ref().is_none_or(|e| e.0 == s) && !self.more.contains_key(&s) { self.one.replace((s, v)).map(|e| e.1) } else { self.more.insert(s, v) };
+    }
+    fn take(&mut self, s: u32) -> Option<T> {
+        if self.one.as_ref().is_some_and(|e| e.0 == s) { return self.one.take().map(|e| e.1); }
+        self.more.remove(&s)
+    }
 }
 
 impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
@@ -60,7 +77,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
         }
         if self.keep { return keep(unsafe { &mut *self.vals.at_in(at) }, v, had); }
         // SAFETY: on the graph's thread, no delivery under way.
-        unsafe { (*self.stash.get()).push((s, v)) };
+        unsafe { (*self.stash.get()).put(s, v) };
         true
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
@@ -71,15 +88,8 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
             let v = unsafe { (*self.vals.at(s)).assume_init_ref() };
             return (self.deliver)(cx, target, v);
         }
-        // The latest run's value (one before it, delivered late, is stale).
-        let v = {
-            // SAFETY: taken out before the delivery, which may run others.
-            let stash = unsafe { &mut *self.stash.get() };
-            let Some(i) = stash.iter().rposition(|e| e.0 == s) else { return };
-            let (_, v) = stash.swap_remove(i);
-            stash.retain(|e| e.0 != s);
-            v
-        };
+        // SAFETY: taken out before the delivery, which may run others.
+        let Some(v) = (unsafe { (*self.stash.get()).take(s) }) else { return };
         (self.deliver)(cx, target, &v);
     }
     fn release(&mut self, present: &Plane, _: &Plane) { self.drop_all(present) }
@@ -94,7 +104,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
             if !(*self.held.get()).remove(s) { return; }
             (*self.targets.at(s)).assume_init_drop();
             if self.keep && present { (*self.vals.at(s)).assume_init_drop() }
-            (*self.stash.get()).retain(|e| e.0 != s);
+            drop((*self.stash.get()).take(s));
         }
     }
 }
@@ -114,7 +124,7 @@ impl<M: Mode, B: Brand, T, D> SiteCol<M, B, T, D> {
                 }
             }
         }
-        self.stash.get_mut().clear();
+        *self.stash.get_mut() = Stash::new();
     }
 }
 
@@ -172,7 +182,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let deliver = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_>, Box<dyn Fn(&mut Cx<M, B>, &mut D, &T)>>(deliver) };
         let col: Box<dyn Ops<M, B> + '_> = Box::new(SiteCol::<M, B, T, D> {
             fam: core::cell::Cell::new(0), table: table.fam, compute, deliver, targets: Chunks::new(), keep, vals: Chunks::new(),
-            stash: core::cell::UnsafeCell::new(Vec::new()), held: core::cell::UnsafeCell::new(Plane::default()),
+            stash: core::cell::UnsafeCell::new(Stash::new()), held: core::cell::UnsafeCell::new(Plane::default()),
         });
         let fam = self.new_fam(Kind::Effect, col);
         let g = self.g.get_mut();
