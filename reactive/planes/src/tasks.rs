@@ -936,7 +936,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A cell never computed: computed now, for its sources (one with a
         // value keeps it: its last sources tell, and a hold is not broken).
         let fam = &self.gr().fams[fam_of(x) as usize];
-        if matches!(fam.kind, Kind::Derived | Kind::Member) && (slot_of(x) as usize) < fam.readers.len() && !fam.marks.get(PRESENT, slot_of(x)) { let _ = self.attempt(|cx| cx.refresh(x)); }
+        if matches!(fam.kind, Kind::Derived | Kind::Member | Kind::Async) && (slot_of(x) as usize) < fam.readers.len() && !fam.marks.get(PRESENT, slot_of(x)) { let _ = self.attempt(|cx| cx.refresh(x)); }
         // An async cell with no answer at all (not even landed) is loading,
         // which counts as waiting here.
         // Waiting on a first load (an async cell with no answer, at any depth).
