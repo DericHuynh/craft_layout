@@ -123,7 +123,8 @@ Speed:
   thread there.
 - Quadratic: ending many effects, children or cells one by one. Cubic: many
   resources landing one by one.
-- Quadratic: a panic through a deep chain of rules.
+- Quadratic: a panic through a deep chain of rules, and many effects failing
+  in one flush.
 - `settle` and `flush_in` waited for ever on a loop in the data, and a stale
   chain of many thousands of cells overflowed a thread's stack.
 - A write to a collection cost every cell its chain's stages read.

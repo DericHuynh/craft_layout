@@ -3099,29 +3099,34 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cfg(feature = "std")]
     fn deliver_snapshot(&mut self, delivery: Delivery<'_>) {
         self.g.get_mut().tasks.held_now = None;
-        let mut done = 0u32;
+        // One catch for the round, entered again past an effect that
+        // panicked, `now`: the round's rest is then in a list.
+        let now = core::cell::Cell::new(NONE);
+        let mut rest: Option<alloc::vec::IntoIter<Id>> = None;
         loop {
-            let (from, mut at) = (done, 0u32);
-            // One catch for a round, entered again past an effect that
-            // panicked: `done` counts it.
-            let ran = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| delivery.visit(|x| {
-                at += 1;
-                if at <= from { return; }
-                done = at;
-                self.deliver_one(x);
-            })));
+            let ran = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| match &mut rest {
+                None => delivery.visit(|x| { now.set(x); self.deliver_one(x); }),
+                Some(rest) => for x in rest { now.set(x); self.deliver_one(x); },
+            }));
             let Err(payload) = ran else { return };
+            let x = now.get();
+            if rest.is_none() {
+                let mut after = Vec::new();
+                let mut met = false;
+                delivery.visit(|y| if met { after.push(y) } else { met = y == x });
+                rest = Some(after.into_iter());
+            }
             self.reset_frames();
-            let (mut n, mut x) = (0, NONE);
-            delivery.visit(|y| { n += 1; if n == done { x = y; } });
             let g = self.g.get_mut();
             let failed = g.failed.get_or_insert_with(|| Box::new(Failed { payload, pending: Vec::new() }));
             // Its compute panicked: still to run (its apply: it has been
             // delivered this value; the clone of it: it has not).
+            // Listed again if it fails in a later round: pending twice is
+            // pending.
             let marks = &mut g.fams[fam_of(x) as usize].marks;
             let undelivered = core::mem::take(&mut g.undelivered);
             if undelivered { marks.set(DELIVER, slot_of(x)); }
-            if (slot_of(x) >> 6) < marks.blocks.len() as u32 && (undelivered || marks.get(DIRTY, slot_of(x)) || marks.get(CHECK, slot_of(x))) && !failed.pending.contains(&x) { failed.pending.push(x); }
+            if (slot_of(x) >> 6) < marks.blocks.len() as u32 && (undelivered || marks.get(DIRTY, slot_of(x)) || marks.get(CHECK, slot_of(x))) { failed.pending.push(x); }
         }
     }
 
