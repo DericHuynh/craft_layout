@@ -1350,7 +1350,7 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
             if matches!(sf.kind, Kind::Input | Kind::State | Kind::Keyed) { continue; }
             let mb = &sf.marks.blocks[(slot_of(src) >> 6) as usize];
             if (mb[DIRTY] | mb[CHECK]) >> (slot_of(src) & 63) & 1 == 0 { continue; }
-            if !(past(src) || pull(cx, src)) { known = false; break; }
+            if !(past(src) || crate::stack::deep(|| pull(cx, src))) { known = false; break; }
             let Some(sat) = rd.place(src) else { known = false; break };
             let sbit = 1u64 << (slot_of(src) & 63);
             if rd.chgd[sat].load(Ordering::Acquire) & sbit != 0 || here(sat, sbit, true) { dirty = true; break; }
