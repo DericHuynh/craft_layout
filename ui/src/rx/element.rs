@@ -1094,6 +1094,10 @@ impl<'b> Element<'b> {
     /// While invalid, it holds back the submit of the form it is in, which
     /// focuses it instead (a native form's validation).
     pub(crate) fn blocks_submit(mut self) -> Self { self.semantics_part().declared.blocks_submit = true; self }
+    /// Its click submits the form it is in.
+    pub(crate) fn submits(mut self) -> Self { self.semantics_part().declared.submits = true; self }
+    /// What it clips comes into view a page at a time, by its own controls.
+    pub(crate) fn pages(mut self) -> Self { self.semantics_part().declared.pages = true; self }
     /// With no name of its own, it is named by the words of the element it
     /// is anchored to (a popover by its trigger).
     pub fn named_by_anchor(mut self) -> Self { self.semantics_part().declared.named_by_anchor = true; self }

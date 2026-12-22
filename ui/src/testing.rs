@@ -156,12 +156,30 @@ impl TestApp {
     #[track_caller]
     pub fn expect_message<M: Message>(&mut self, expected: M) {
         let visible = self.harness().message_inks::<M>();
-        assert!(
-            visible.iter().any(|(message, _)| message == &expected),
-            "expected visible message {}, found {:?}",
-            expected.encode(),
+        if visible.iter().any(|(message, _)| message == &expected) {
+            return;
+        }
+        let wanted = expected.encode();
+        let unseen = graph::with(|g| g.find_message(&expected).map(|el| g.unseen(el))).flatten();
+        if let Some(why) = unseen {
+            panic!("message {wanted} is in the window but can't be seen, {why}. If a person would scroll to it, call scroll_to_message first");
+        }
+        panic!(
+            "expected visible message {wanted}, which is nowhere in the window. Visible: {:?}",
             visible.iter().map(|(m, _)| m.encode()).collect::<Vec<_>>()
         );
+    }
+
+    /// Scroll every area around this message until it is in view.
+    #[track_caller]
+    pub fn scroll_to_message<M: Message>(&mut self, message: M) {
+        self.harness().enter_window();
+        crate::app::settle();
+        let Some(el) = graph::with(|g| g.find_message(&message)).flatten() else {
+            panic!("message {} is nowhere in the window", message.encode());
+        };
+        crate::view::ElementRef(el).scroll_into_view();
+        self.expect_valid_frames();
     }
 
     /// Check that no visible text carries this exact message and its arguments.
@@ -176,40 +194,43 @@ impl TestApp {
     /// Look up a control through its accessible role and typed message.
     /// The role belongs to the rendered control. If a query misses, the
     /// diagnostic suggests matching roles for the same message.
-    pub fn control(&mut self, role: Role, name: impl Message) -> Control<'_, 'static> {
-        self.get(role.named(name))
+    /// A `&str` names a control by data, such as a person's name on a
+    /// button, and matches the accessible name exactly.
+    pub fn control<'a>(&mut self, role: Role, name: impl ControlName<'a>) -> Control<'_, 'a> {
+        self.get(name.with_role(role))
     }
 
-    /// Look up a button by typed message, independent of its translation.
+    /// Look up a button by typed message, independent of its translation,
+    /// or by the data it shows: `app.button("Dee")`.
     /// For an option in a single-choice button group, use [radio](Self::radio).
-    pub fn button(&mut self, name: impl Message) -> Control<'_, 'static> {
+    pub fn button<'a>(&mut self, name: impl ControlName<'a>) -> Control<'_, 'a> {
         self.control(Role::Button, name)
     }
 
     /// Find a radio button, including an option in `ButtonGroup::selected`.
-    pub fn radio(&mut self, name: impl Message) -> Control<'_, 'static> {
+    pub fn radio<'a>(&mut self, name: impl ControlName<'a>) -> Control<'_, 'a> {
         self.control(Role::Radio, name)
     }
 
     /// Find a checkbox by its accessible name.
-    pub fn checkbox(&mut self, name: impl Message) -> Control<'_, 'static> {
+    pub fn checkbox<'a>(&mut self, name: impl ControlName<'a>) -> Control<'_, 'a> {
         self.control(Role::Checkbox, name)
     }
 
     /// Find an ordinary text field. A `TextInput` configured with `.search()`
     /// is a [searchbox](Self::searchbox).
-    pub fn text_input(&mut self, name: impl Message) -> Control<'_, 'static> {
+    pub fn text_input<'a>(&mut self, name: impl ControlName<'a>) -> Control<'_, 'a> {
         self.control(Role::TextInput, name)
     }
 
     /// Find a search field, such as `TextInput::new(query).search()`.
-    pub fn searchbox(&mut self, name: impl Message) -> Control<'_, 'static> {
+    pub fn searchbox<'a>(&mut self, name: impl ControlName<'a>) -> Control<'_, 'a> {
         self.control(Role::Searchbox, name)
     }
 
     /// Find a combobox or a `Select` trigger. Open it with `.click()`, then
     /// choose a row with `app.control(Role::Option, message).click()`.
-    pub fn combobox(&mut self, name: impl Message) -> Control<'_, 'static> {
+    pub fn combobox<'a>(&mut self, name: impl ControlName<'a>) -> Control<'_, 'a> {
         self.control(Role::Combobox, name)
     }
 
@@ -244,6 +265,25 @@ impl TestApp {
             .expect("missing named navigation landmark")
             .0;
         SidebarProbe { app: self, panel }
+    }
+
+    /// Fail when text or a control runs past the side edge of an area that
+    /// scrolls or clips it, such as a table's last column on a phone.
+    /// [`expect_no_overflow`](Self::expect_no_overflow) allows it, since the
+    /// area itself fits, but a person sees no sign of what is past the edge.
+    /// Scrolling up and down is fine, and so is a text field's long line.
+    #[track_caller]
+    pub fn expect_no_sideways_overflow(&mut self) {
+        self.harness().enter_window();
+        crate::app::settle();
+        let found = graph::with(|g| {
+            let (el, more, past) = g.sideways()?;
+            Some((g.describe(el), g.bounds(el)?, more, past))
+        })
+        .flatten();
+        if let Some((what, bounds, more, past)) = found {
+            panic!("{what} at {bounds:?} cuts off content that goes {more:.0} px past its side: {}", past.join(", "));
+        }
     }
 
     /// Fail on any finding in Craft's accessibility tree or contrast audit.
@@ -317,6 +357,31 @@ impl TestApp {
         if let Some((what, b, screen)) = problem {
             panic!("{what} at {b:?} overflows {screen:?}");
         }
+    }
+}
+
+/// What a control is called: a typed message, whatever the language, or a
+/// `&str` for a name that is data.
+pub trait ControlName<'a> {
+    /// The control with this name and `role`.
+    fn with_role(self, role: Role) -> Target<'a>;
+}
+
+impl<'a, M: Message> ControlName<'a> for M {
+    fn with_role(self, role: Role) -> Target<'a> {
+        Target::Role(role.named(self))
+    }
+}
+
+impl<'a> ControlName<'a> for &'a str {
+    fn with_role(self, role: Role) -> Target<'a> {
+        Target::Role(role.labeled(self))
+    }
+}
+
+impl<'a> ControlName<'a> for &'a String {
+    fn with_role(self, role: Role) -> Target<'a> {
+        Target::Role(role.labeled(self))
     }
 }
 

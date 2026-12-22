@@ -164,7 +164,7 @@ fn visible_messages_match_translated_arguments_and_ignore_hidden_or_literal_text
 
 #[ui_test]
 #[should_panic(
-    expected = "expected visible message Summary::Prints(3), found [\"Summary::Prints(2)\"]"
+    expected = "expected visible message Summary::Prints(3), which is nowhere in the window. Visible: [\"Summary::Prints(2)\"]"
 )]
 fn missing_message_names_expected_and_visible_arguments(app: &mut TestApp) {
     app.mount(|_| label(Summary::Prints(2)).into());

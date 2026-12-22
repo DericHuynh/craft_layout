@@ -448,6 +448,10 @@ pub struct Declared {
     /// While it is invalid, it holds back the submit of the form it is in
     /// (native validation), which then focuses it.
     pub blocks_submit: bool,
+    /// Its click submits the form it is in.
+    pub submits: bool,
+    /// What it clips comes into view a page at a time (a carousel's slides).
+    pub pages: bool,
     /// With no name of its own, named by the words of the element it is
     /// anchored to (a popover or a hover card by its trigger).
     pub named_by_anchor: bool,

@@ -109,7 +109,7 @@ impl<'b> crate::rx::Component<'b> for Carousel<'b> {
                 track = track.child(item.flex_shrink_0());
             }
             let gesture_target = cx.node_ref();
-            let viewport = div().size_full().overflow_hidden().bounds(frame).node_ref(gesture_target)
+            let viewport = div().size_full().overflow_hidden().pages().bounds(frame).node_ref(gesture_target)
                 .touch_drag_axis(if vertical { crate::a11y::Orientation::Vertical } else { crate::a11y::Orientation::Horizontal })
                 .on(crate::rx::Drag, move |cx, event| {
                     use crate::events::DragPhase;

@@ -403,6 +403,36 @@ impl Harness {
         }).flatten().or(Some(bounds))
     }
 
+    /// What a click at `at` is for, and where it is drawn.
+    fn aimed(at: (f32, f32)) -> Option<(graph::El, Bounds)> {
+        let el = events::click_target(at.0, at.1)?;
+        Some((el, graph::with(|graph| graph.bounds(el)).flatten()?))
+    }
+
+    /// Why a release at `at` will not click the element that was pressed
+    /// there: the press itself moved it (it took focus from a field, whose
+    /// error went away above it). None if it is still there, or is gone, as
+    /// a menu's row is once the press has acted, or if the press did its work
+    /// as it went down.
+    fn slipped((el, before): (graph::El, Bounds), at: (f32, f32)) -> Option<String> {
+        settle();
+        if events::has_press_worked() { return None; }
+        graph::with(|graph| {
+            let now = graph.bounds(el)?;
+            if now.contains(at.0, at.1) || !before.contains(at.0, at.1) { return None; }
+            let hit = graph.hit(at.0, at.1);
+            if hit.is_some_and(|hit| graph.path(hit).contains(&el)) { return None; }
+            let by = |now: f32, before: f32, more: &str, less: &str| {
+                let by = now - before;
+                (by.abs() > 0.05).then(|| alloc::format!("{:.0} px {}", by.abs(), if by > 0.0 { more } else { less }))
+            };
+            let moved: Vec<String> = [by(now.y, before.y, "down", "up"), by(now.x, before.x, "right", "left")].into_iter().flatten().collect();
+            let moved = if moved.is_empty() { String::from("changed size") } else { alloc::format!("moved {}", moved.join(" and ")) };
+            let on = hit.map_or_else(|| String::from("nothing"), |hit| graph.describe(hit));
+            Some(alloc::format!("it {moved} between the press and the release, which landed on {on}. A person's click is lost the same way: keep what is pressed in place until the press ends"))
+        }).flatten()
+    }
+
     /// Why nothing matches `target`: what is there instead, so a test
     /// that misses says what it would have found.
     pub(crate) fn miss(target: &Target<'_>) -> String {
@@ -664,8 +694,12 @@ impl Harness {
         self.window.enter();
         let (x, y) = self.point(target);
         self.sent(Input::PointerMove { x, y, modifiers });
+        let aimed = Self::aimed((x, y));
         self.sent(Input::PointerDown { x, y, button: MouseButton::Left, modifiers });
-        self.sent(Input::PointerUp { x, y, button: MouseButton::Left, modifiers })
+        let slipped = aimed.and_then(|aimed| Self::slipped(aimed, (x, y)));
+        self.sent(Input::PointerUp { x, y, button: MouseButton::Left, modifiers });
+        if let Some(why) = slipped { Self::failed(alloc::format!("clicking {x},{y} missed: {why}"), ()); }
+        self
     }
 
     /// Right-click `target`.
@@ -1165,8 +1199,11 @@ impl crate::input::Host for Harness {
                 let held = if matches!(input, Input::ShiftClick(_)) { Modifiers { shift: true, ..none } } else { none };
                 let (x, y) = at(self, &target)?;
                 events::pointer_move(x, y, held);
+                let aimed = if button == MouseButton::Left { Self::aimed((x, y)) } else { None };
                 events::pointer_down(x, y, button, held);
+                let slipped = aimed.and_then(|aimed| Self::slipped(aimed, (x, y)));
                 events::pointer_up(x, y, button, held);
+                if let Some(why) = slipped { return Err(alloc::format!("clicking {} missed: {why}", target.diagnostic())); }
             }
             Input::Hover(target) => { let (x, y) = at(self, &target)?; events::pointer_move(x, y, none); }
             Input::HoverWithModifiers(target, keys) => { let (x, y) = at(self, &target)?; events::pointer_move(x, y, keys); }

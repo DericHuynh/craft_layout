@@ -341,6 +341,7 @@ impl<'b> crate::rx::Component<'b> for Button<'b> {
         // A submit button submits its form after its click, as Enter
         // in a field does.
         let form = submit.then(super::form_here).flatten();
+        if form.is_some() { root = root.submits(); }
         let press = caps.take_press();
         if on_click.is_some() || press.is_some() || form.is_some() {
             root = root.on(crate::rx::Click, move |cx, event| if !off(cx) {

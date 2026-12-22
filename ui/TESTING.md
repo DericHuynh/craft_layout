@@ -22,17 +22,22 @@ fn close_button(app: &mut TestApp) {
 }
 ```
 
-The host supplies the initial palette, language, number formatting and direction. Applications can override the palette, and must provide their own message translations. Use a typed message like `KitMessage::Close` to keep queries independent of translated spelling. Use `app.get(Role::Button.labeled("Close"))` to assert an exact displayed name.
+The host supplies the initial palette, language, number formatting and direction. Applications can override the palette, and must provide their own message translations. Use a typed message like `KitMessage::Close` to keep queries independent of translated spelling. A `&str` finds a control by its exact name, for names that are data: `app.button("Dee")`.
 
 Check visible text with `app.expect_message(Msg::Total(22))` and use
 `app.expect_no_message(Msg::Total(12))` to check that an old total disappeared.
 These assertions match the message and all its arguments across translations.
 They use `Harness::message_inks`, which excludes fully clipped text. Literal
 text with the same spelling and accessible names alone do not count.
+When a message is laid out but scrolled away, clipped or hidden, the failure
+says which. Call `app.scroll_to_message(Msg::Total(22))` to scroll to it as a
+person would.
 Use `app.get(Ids::Total).expect_text("Total $22")` to check the actual
 wording. The [print quote example](examples/first_use_app.rs) checks both.
 
-`expect_accessible` runs the existing tree and text contrast audit. `expect_no_text_overlap` compares visible text inks. `expect_no_overflow` checks visible boxes against the window and allows private contents inside scroll and clip boundaries. When checking custom layout inside a scroll container, also assert that the relevant controls fit the intended viewport.
+`expect_accessible` runs the existing tree and text contrast audit. `expect_no_text_overlap` compares visible text inks. `expect_no_overflow` checks visible boxes against the window and allows private contents inside scroll and clip boundaries. `expect_no_sideways_overflow` finds what that allows: text or a control cut off at the side edge of an area that scrolls or clips it, such as a table's last column on a phone. Leave it out where scrolling sideways is meant.
+
+A click presses and releases at one point. If the press itself moves the target away, for example because it closed something above, the release would land elsewhere. The click then fails with how far the target moved and what was under the pointer instead. What acts on the press alone, such as an element that only takes focus, can move freely.
 
 Use `app.advance(300.)` for timers and animation. Call `app.harness()` or `app.web()` for lower-level operations. The generated test flushes its final frame. Call `app.expect_valid_frames()` after intermediate harness actions when the distinction between successive frames matters.
 
@@ -64,9 +69,18 @@ fn navigation<'b>(cx: &mut Ui<'b>) -> impl IntoView<'b> {
 | `Scrollable` | A scroll viewport exists, clamps at the end and returns to the beginning |
 | `Selectable` | Enter selects a focusable, previously unselected item |
 | `Resizable` | A named, oriented splitter exposes a valid range and responds to Home and End |
+| `Submittable` | A form holds back an empty submit, saves on one click once corrected, and leaves no errors |
 | `Accessible` | Craft's tree and contrast audits have no findings |
 
 These checks exercise a representative control in each isolated fixture. Use explicit tests for multi-selection, pointer gestures, disabled-state behavior or item-specific outcomes. Combine the matrix options with `#[component_test]` to check the same contracts in multiple locales.
+
+`Submittable` fills required fields that accept any value. When a field needs a particular one, name the button and correct the form yourself. Leave focus in the last field, as a person does:
+
+```rust
+app.expect_submits(Msg::Save, |app| {
+    app.text_input(Msg::Email).type_text("ana@example.com");
+});
+```
 
 ## Trace an update
 

@@ -620,10 +620,89 @@ impl Graph<'_> {
         out
     }
 
+    /// The first text saying `wanted`: one that is displayed if any is,
+    /// drawn or not, else a hidden one.
+    #[cfg(feature = "std")]
+    pub(crate) fn find_message<M: crate::name::Message>(&self, wanted: &M) -> Option<El> {
+        let mut every = Vec::new();
+        let mut stack = alloc::vec![self.body];
+        while let Some(el) = stack.pop() {
+            every.push(el);
+            let mut children = self.children(el);
+            children.reverse();
+            stack.extend(children);
+        }
+        let says = |&el: &El| {
+            let Some(data) = self.data(el).filter(|d| d.kind == NodeKind::Text) else { return false };
+            data.extra().and_then(|e| e.semantics.as_deref()).filter(|s| s.label.is_none()).and_then(|s| s.label_message)
+                .is_some_and(|id| crate::name::message_as::<M>(id).is_ok_and(|message| message == *wanted))
+        };
+        self.all().into_iter().find(says).or_else(|| every.into_iter().find(says))
+    }
+
+    /// Why `el`, which is in the window, is not drawn.
+    #[cfg(feature = "std")]
+    pub(crate) fn unseen(&self, el: El) -> String {
+        if let Some(hidden) = self.path(el).into_iter().find(|&at| self.data(at).is_some_and(|d| !Self::visible(d))) {
+            return alloc::format!("hidden: {} is not displayed", self.describe(hidden));
+        }
+        if !self.shown(el) { return String::from("made invisible by its style"); }
+        let Some(bounds) = self.bounds(el) else { return String::from("not laid out yet") };
+        let mut at = self.parent(el);
+        while let Some(p) = at {
+            if let (Some(data), Some(port)) = (self.data(p), self.bounds(p))
+                && frame::clips(data)
+                && (bounds.right() <= port.x || bounds.x >= port.right() || bounds.bottom() <= port.y || bounds.y >= port.bottom())
+            {
+                let how = if data.scroll().is_some() { "scrolled out of view" } else { "clipped away" };
+                return alloc::format!("{how}: it is at {bounds:?}, and {} shows {port:?}", self.describe(p));
+            }
+            at = self.parent(p);
+        }
+        alloc::format!("not drawn at {bounds:?}")
+    }
+
+    /// The first area that cuts its content off at a side edge, by scrolling
+    /// or by clipping, with how far the content goes past it and the text
+    /// and controls it cuts. A text field scrolls its own line and is left
+    /// out, and so are a carousel's slides and an area too narrow to be seen
+    /// (text for screen readers alone).
+    #[cfg(feature = "std")]
+    pub(crate) fn sideways(&mut self) -> Option<(El, f32, Vec<String>)> {
+        let nodes = self.accessibility();
+        let fields: Vec<El> = nodes.iter().filter(|n| matches!(n.role, crate::a11y::Role::TextInput | crate::a11y::Role::Searchbox | crate::a11y::Role::SpinButton | crate::a11y::Role::Combobox)).map(|n| n.element).collect();
+        let mut found: Option<(El, f32, Vec<String>)> = None;
+        for n in nodes.iter().filter(|n| !n.name.is_empty()) {
+            let mut inner = Some(n.element);
+            while let Some(at) = inner {
+                // A field scrolls the text in it, but can itself be cut off.
+                if at != n.element && fields.contains(&at) { break; }
+                inner = self.parent(at);
+                let Some(area) = inner else { break };
+                let Some(port) = self.data(area).filter(|d| frame::clips(d)).and_then(|_| self.bounds(area)) else { continue };
+                let pages = self.data(area).and_then(|d| d.extra()).and_then(|e| e.semantics.as_deref()).is_some_and(|s| s.declared.pages);
+                if port.width <= 1.0 || pages { break; }
+                let past = (port.x - n.bounds.x).max(n.bounds.right() - port.right());
+                if past <= 0.5 { continue; }
+                let what = alloc::format!("{:?} {:?}", n.role, n.name);
+                match &mut found {
+                    None => found = Some((area, past, alloc::vec![what])),
+                    Some((first, most, cut)) if *first == area => {
+                        *most = most.max(past);
+                        if !cut.contains(&what) { cut.push(what); }
+                    }
+                    Some(_) => {}
+                }
+                break;
+            }
+        }
+        found
+    }
+
     fn visit_text_inks(&self, mut visit: impl FnMut(El, Bounds)) {
         for el in self.all() {
             let Some(data) = self.data(el) else { continue };
-            if data.kind != NodeKind::Text || data.public_text().trim().is_empty() {
+            if data.kind != NodeKind::Text || data.public_text().trim().is_empty() || !self.shown(el) {
                 continue;
             }
             let (Some(block), Some(bounds)) = (data.block(), self.bounds(el)) else { continue };
