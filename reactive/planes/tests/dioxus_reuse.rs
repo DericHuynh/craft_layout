@@ -146,3 +146,32 @@ fn a_sync_store_used_inside_its_write_says_so() {
         assert_eq!((store.get(a), store.get(b)), (4, 2));
     });
 }
+
+/// A component reading, over and over, cells another thread writes: the one
+/// has its context and wants the cell's list of readers, the other the list
+/// and wants the context.
+#[test]
+fn a_reader_and_a_writer_of_a_sync_store_at_once() {
+    ends(|| {
+        let store = SyncStore::new();
+        let cells = store.write(|cx| (0..200u64).map(|i| cx.input(i)).collect::<Vec<_>>());
+        let list = store.write(|cx| cx.input(cells.clone()));
+        let (rc, _) = context();
+        std::thread::scope(|s| {
+            for t in 0..2 {
+                let (store, cells) = (&store, &cells);
+                s.spawn(move || for i in 0..20_000usize { store.write(|cx| cx[cells[(i * 7 + t) % 200]] += 1); });
+            }
+            for i in 0..2000usize {
+                rc.reset_and_run_in(|| {
+                    store.get(cells[i % 200]);
+                    store.read(list, |l| l[..1 + i % 9].iter().map(|&c| store.get(c)).sum::<u64>());
+                });
+            }
+        });
+        let (rc, woken) = context();
+        rc.run_in(|| for &c in &cells { store.get(c); });
+        for &c in &cells { store.write(|cx| cx[c] += 1); }
+        assert_eq!(woken.load(Ordering::Relaxed), 200);
+    });
+}

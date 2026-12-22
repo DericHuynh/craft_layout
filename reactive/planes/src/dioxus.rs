@@ -31,8 +31,14 @@ trait Backend: Clone + 'static {
     fn subscribe(&self, key: u64, rc: ReactiveContext);
 }
 
-/// Marks every context in `notify` dirty.
-fn wake(notify: &Subscribers) { notify.visit(|rc| { rc.mark_dirty(); }); }
+/// Marks every context in `notify` dirty. (Not in the visit, which locks
+/// the list: a context on another thread locks itself, then its lists, as
+/// it ends a run.)
+fn wake(notify: &Subscribers) {
+    let mut readers = Vec::new();
+    notify.visit(|rc| readers.push(*rc));
+    for rc in readers { rc.mark_dirty(); }
+}
 
 /// A cell by its handle's number.
 #[derive(Clone, Copy)]
