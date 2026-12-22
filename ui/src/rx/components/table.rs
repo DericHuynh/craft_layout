@@ -1129,7 +1129,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
         let (k, c, h) = match to { GridKey::Row(k) => (Some(k), None, None), GridKey::Cell(k, c) => (Some(k), Some(c), None), GridKey::Column(c) => (None, None, Some(c)) };
         // What is pressed stays under the pointer.
         if crate::events::current_press().is_none() && let Some(i) = c.or(h) && let Some(&pin) = pins.get(i) {
-            horizontal.reveal(cx, i, pin);
+            let columns = match (&k, cell_range) { (Some(k), Some(range)) => range(k, i), _ => i..i + 1 };
+            horizontal.reveal(cx, columns, pin);
         }
         if cx[header] != h { cx[header] = h; }
         if let Some(k) = k {
@@ -1256,6 +1257,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             mac,
             focus_root: true,
             role: Role::Row,
+            moved: Some(cx.alloc(move |cx: &Ctx<'b>| horizontal.moved(cx))),
         };
         crate::rx::drag::zone_at_node(cx, cfg, w, root_ref)
     });
@@ -1651,7 +1653,7 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
             }
             if outcome.handled { event.stop_propagation(); }
         })
-        .child(horizontal.span(if groups.is_some() { crate::rx::column().role(Role::RowGroup).child(header_row) } else { header_row }))
+        .child(horizontal.heading(if groups.is_some() { crate::rx::column().role(Role::RowGroup).child(header_row) } else { header_row }))
         .child(horizontal.span(div().w_full().min_h_0().child(body).flex_1())
             .style_with(move |cx, s| if empty_now(cx) { s.hidden() } else { s }))
         .child(horizontal.stay(div().w_full().p_6().flex_row().justify_center().text_sm().text_color(colors.muted_foreground)

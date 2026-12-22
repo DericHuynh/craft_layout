@@ -691,6 +691,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
             mac,
             focus_root: true,
             role: if grid { Role::Row } else { Role::TreeItem },
+            moved: None,
         };
         crate::rx::drag::zone_at_node(cx, cfg, w, root_ref)
     });

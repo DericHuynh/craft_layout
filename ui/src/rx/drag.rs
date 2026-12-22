@@ -450,6 +450,9 @@ pub(crate) struct Wiring<'b, K: 'static> {
     /// The role each drop indicator has (an option in a listbox, a row in
     /// a grid or tree).
     pub role: Role,
+    /// How far its content has moved sideways in it, where the collection's
+    /// own element scrolls it: the ring around the collection stays.
+    pub moved: Option<&'b dyn Fn(&Ctx<'b>) -> f32>,
 }
 
 fn assistive_drop_hint(cx: &Ctx<'_>) -> Text {
@@ -1892,6 +1895,9 @@ impl<'b, K: Ord + Clone + 'static> Zone<'b, K> {
         let at = match t.position() {
             None | Some(DropPosition::On) => {
                 d = d.rounded_md().ring(2.0, crate::theme::colors().ring);
+                if matches!(t, DropTarget::Root) && let Some(moved) = self.w.moved {
+                    d = d.style_with(move |cx, s| match moved(crate::rx::outer(cx)) { 0.0 => s, x => s.translate_x(x) });
+                }
                 OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0))
             }
             Some(p) => {

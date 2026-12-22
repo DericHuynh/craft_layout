@@ -1109,6 +1109,7 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             mac,
             focus_root: virtual_focus && !outside_field && query.is_none(),
             role: if grid.is_some() { Role::Row } else { Role::Option },
+            moved: None,
         };
         crate::rx::drag::zone_at_node(cx, cfg, w, list_ref)
     });

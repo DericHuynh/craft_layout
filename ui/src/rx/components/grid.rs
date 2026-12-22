@@ -354,9 +354,11 @@ impl<'a> GridEdit<'a> {
 // cells are frozen, else the table itself, so nothing is added to one whose
 // columns fit. Only frozen cells subscribe to the translation that keeps
 // them at their logical edge.
+use core::ops::Range;
+
 use crate::{
     rx::{Derived, Element, Input, Ui},
-    style::{Dir, Styled, px},
+    style::{Align, Aligns, Dir, Styled, px},
 };
 
 #[derive(Clone, Copy)]
@@ -366,6 +368,7 @@ pub(super) struct Horizontal<'b> {
     frozen: bool,
     offset: Input<'b, (f32, f32)>,
     widths: Input<'b, Vec<f32>>,
+    /// The port's, or without a layout the heading's.
     size: Derived<'b, crate::paint::Bounds>,
     /// How far it scrolls, as laid out: what a border takes counts too.
     range: Derived<'b, (f32, f32)>,
@@ -421,12 +424,22 @@ impl<'b> Horizontal<'b> {
         // Scroll offsets are physical. Preserve distance from the logical
         // start when an RTL viewport is initialized or resized.
         if rtl {
-            let previous = core::cell::Cell::new(0.0);
+            // The range, and the distance while it lasted: a smaller range
+            // has cut the offset by the time it is read.
+            let previous = core::cell::Cell::new((0.0, 0.0));
             cx.effect(
-                move |cx| cx[range].0,
-                move |cx, range| {
-                    let from_start = previous.replace(range) - cx[offset].0;
-                    cx[offset].0 = (range - from_start).clamp(0.0, range);
+                move |cx| (cx[range].0, cx[offset].0),
+                move |cx, (range, x)| {
+                    let (was, from_start) = previous.get();
+                    if range == was {
+                        previous.set((range, range - x));
+                        return;
+                    }
+                    let next = (range - from_start).clamp(0.0, range);
+                    previous.set((range, range - next));
+                    if x != next {
+                        cx[offset].0 = next;
+                    }
                 },
             );
         }
@@ -444,28 +457,31 @@ impl<'b> Horizontal<'b> {
     /// The table, scrolling: in a port of its own, all of it, or itself,
     /// the parts of it that [`span`](Self::span) the columns.
     pub(super) fn port(self, root: Element<'b>) -> Element<'b> {
+        let dir = if self.rtl { Dir::Rtl } else { Dir::Ltr };
         let scrolls = move |port: Element<'b>| {
             port.scroll_x()
                 .scroll_offset(self.offset)
                 .scroll_range(self.range)
-                .bounds(self.size)
         };
         if self.frozen {
             let content = root
-                .dir(if self.rtl { Dir::Rtl } else { Dir::Ltr })
+                .dir(dir)
                 .flex_shrink_0()
                 .style_with(move |cx, s| s.min_w(px(cx[self.frame].total)));
-            return scrolls(crate::rx::div().size_full().dir(Dir::Ltr)).child(content);
+            return scrolls(crate::rx::div().size_full().dir(Dir::Ltr))
+                .bounds(self.size)
+                .child(content);
         }
         let root = scrolls(root);
-        if !self.rtl {
-            return root;
+        if self.rtl == super::rtl_here() { root } else { root.dir(dir) }
+    }
+
+    /// The heading, as wide as the columns, at least.
+    pub(super) fn heading(self, part: Element<'b>) -> Element<'b> {
+        if self.frozen {
+            return part;
         }
-        // What runs past an edge is scrolled to at the right one alone.
-        root.style_with(move |cx, s| {
-            let f = cx[self.frame];
-            if f.port > 0.0 && f.total > f.port { s.dir(Dir::Ltr) } else { s }
-        })
+        self.span(part).bounds(self.size)
     }
 
     /// A part of the table that is as wide as the columns, at least.
@@ -473,8 +489,18 @@ impl<'b> Horizontal<'b> {
         if self.frozen {
             return part;
         }
-        self.directed(part)
-            .style_with(move |cx, s| s.min_w(px(cx[self.frame].total)))
+        part.style_with(move |cx, s| {
+            let f = cx[self.frame];
+            // Only as wide as the table until they do not fit: a table that
+            // fits its content is measured by its cells.
+            let cut = f.port > 0.0 && f.port + 0.5 < f.total || cx[self.range].0 > 0.0;
+            if !cut {
+                return s;
+            }
+            let s = s.min_w(px(f.total));
+            // Past the right edge, the one that is scrolled to.
+            if self.rtl { s.align(Align::End) } else { s }
+        })
     }
 
     /// A part of the table that keeps its place as the columns scroll.
@@ -482,18 +508,15 @@ impl<'b> Horizontal<'b> {
     where
         'b: 'c,
     {
-        if self.frozen {
-            return part;
-        }
-        self.directed(part)
-            .style_with(move |cx, s| match cx[self.offset].0 {
-                0.0 => s,
-                x => s.translate_x(x),
-            })
+        part.style_with(move |cx, s| match self.moved(cx) {
+            0.0 => s,
+            x => s.translate_x(x),
+        })
     }
 
-    fn directed<'c>(self, part: Element<'c>) -> Element<'c> {
-        if self.rtl { part.dir(Dir::Rtl) } else { part }
+    /// How far what lies in the table itself has moved with its columns.
+    pub(super) fn moved(self, cx: &Ctx<'b>) -> f32 {
+        if self.frozen { 0.0 } else { cx[self.offset].0 }
     }
 
     pub(super) fn freeze<'c>(self, cell: Element<'c>, pin: ColumnPin) -> Element<'c>
@@ -516,7 +539,8 @@ impl<'b> Horizontal<'b> {
             })
     }
 
-    pub(super) fn reveal(self, cx: &mut Ctx<'b>, index: usize, pin: ColumnPin) {
+    /// Scrolls the cell over `columns` into view.
+    pub(super) fn reveal(self, cx: &mut Ctx<'b>, columns: Range<usize>, pin: ColumnPin) {
         let (f, range) = (cx[self.frame], cx[self.range].0);
         if range <= 0.0 || f.pinned() && pin != ColumnPin::Free {
             return;
@@ -533,10 +557,12 @@ impl<'b> Horizontal<'b> {
             cx[self.offset].0
         };
         let widths = &cx[self.widths];
-        let to = f.lead + widths[..=index].iter().sum::<f32>();
-        // The checkboxes come with the first column where they are not
-        // frozen.
-        let from = if index == 0 { start } else { to - widths[index] };
+        let mut from = f.lead + widths[..columns.start].iter().sum::<f32>();
+        let to = from + widths[columns.clone()].iter().sum::<f32>();
+        // The checkboxes come with the first column if there is room.
+        if columns.start == 0 && to <= port - end {
+            from = start;
+        }
         let next = if from < x + start || to - from > port - start - end {
             from - start
         } else if to > x + port - end {

@@ -2,10 +2,13 @@
 //! of them, its heading, rows and footer as one; one whose columns fit has
 //! nothing to scroll.
 use craft_ui::a11y::{A11yNode, Role};
+use craft_ui::app::Harness;
 use craft_ui::events::{Key, MouseButton};
 use craft_ui::prelude::*;
+use craft_ui::rx::View;
 use craft_ui::rx::collection::FocusMode;
-use craft_ui::rx::components::{Button, Table, TableRows};
+use craft_ui::rx::components::{Button, ColumnLayout, Table, TableRows};
+use craft_ui::rx::drag::DragAndDrop;
 use craft_ui::web::WebApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -42,6 +45,27 @@ fn table(look: Look) -> WebApp {
     app.check_frames();
     app.frame(0.0);
     app
+}
+
+fn shown(view: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> WebApp {
+    let mut app = WebApp::rx(300.0, 300.0, view);
+    app.check_frames();
+    app.frame(0.0);
+    app
+}
+
+/// A plain table of one row.
+fn stock<'b>(cx: &mut Ui<'b>, width: f32) -> Table<'b, u32, u32> {
+    let rows = cx.keyed::<u32, u32>();
+    cx.insert(rows, 0, 0);
+    NAMES.into_iter().fold(Table::new(rows).h(px(200.0)), |table, name| {
+        table.column(move |c| c.text(Text::untranslated(name), move |_, row| Text::data(format!("{name} {row}"))).key(name).width(px(width)))
+    })
+}
+
+/// `view` in a scope laid out in `dir`.
+fn laid_out<'b>(dir: Dir, view: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    craft_ui::env::provide(craft_ui::env::Layout, LayoutDefaults { dir, dir_auto: false, ..layout_defaults() }, view)
 }
 
 fn wheel(app: &mut WebApp, dx: f32, dy: f32) {
@@ -92,24 +116,9 @@ fn row_groups_and_the_footer_scroll_too() {
 
 #[test]
 fn right_to_left_starts_at_the_right_and_scrolls_left() {
-    fn stock<'b>(cx: &mut Ui<'b>) -> Table<'b, u32, u32> {
-        let rows = cx.keyed::<u32, u32>();
-        cx.insert(rows, 0, 0);
-        NAMES.into_iter().fold(Table::new(rows).h(px(200.0)), |table, name| {
-            table.column(move |c| c.text(Text::untranslated(name), move |_, row| Text::data(format!("{name} {row}"))).width(px(150.0)))
-        })
-    }
     // From the scope's layout, and as a parent's style says.
     let page = |env: bool| {
-        let mut app = WebApp::rx(300.0, 300.0, move |cx| if env {
-            let layout = LayoutDefaults { dir: Dir::Rtl, dir_auto: false, ..layout_defaults() };
-            craft_ui::env::provide(craft_ui::env::Layout, layout, |cx| stock(cx))
-        } else {
-            div().dir(Dir::Rtl).child(stock(cx).rtl(true)).into()
-        });
-        app.check_frames();
-        app.frame(0.0);
-        app
+        shown(move |cx| if env { laid_out(Dir::Rtl, |cx| stock(cx, 150.0).into()) } else { div().dir(Dir::Rtl).child(stock(cx, 150.0).rtl(true)).into() })
     };
     for env in [true, false] {
         let mut app = page(env);
@@ -232,4 +241,109 @@ fn a_press_on_a_cut_cell_scrolls_nothing() {
         assert_eq!(app.harness().bounds(Role::Cell.labeled("one 0")).x, cell.x - 30.0, "pressed at {x}");
         assert!(active(&mut app).role == Role::Cell);
     }
+}
+
+/// The start is where it was scrolled to: a table made wider, its range
+/// smaller, stays there.
+#[test]
+fn right_to_left_keeps_its_place_as_the_table_is_resized() {
+    for layout in [false, true] {
+        let mut app = shown(move |_| laid_out(Dir::Rtl, move |cx| {
+            let table = stock(cx, 200.0);
+            if layout { table.column_layout(ColumnLayout::new(NAMES)).into() } else { table.into() }
+        }));
+        for width in [400.0, 350.0, 900.0, 799.0, 300.0] {
+            app.resize(width, 300.0);
+            app.frame(16.0);
+            assert_eq!(edges(&mut app, "one", 0).1, width, "layout {layout}");
+        }
+        wheel(&mut app, -120.0, 0.0);
+        for width in [400.0, 350.0] {
+            app.resize(width, 300.0);
+            app.frame(32.0);
+            assert_eq!(edges(&mut app, "one", 0).1, width + 120.0, "layout {layout}");
+        }
+    }
+}
+
+/// What padding and a border take counts: columns that would fit without
+/// them are scrolled to.
+#[test]
+fn columns_cut_by_the_padding_alone_are_scrolled_to() {
+    for rtl in [false, true] {
+        let mut app = shown(move |_| laid_out(if rtl { Dir::Rtl } else { Dir::Ltr }, |cx| stock(cx, 72.0).p_4().border_1().into()));
+        let sides = |(left, right): (f32, f32)| if rtl { (300.0 - right, 300.0 - left) } else { (left, right) };
+        assert_eq!(sides(edges(&mut app, "one", 0)), (17.0, 89.0), "rtl {rtl}");
+        assert_eq!(sides(edges(&mut app, "four", 0)), (233.0, 305.0), "rtl {rtl}");
+        wheel(&mut app, if rtl { -1000.0 } else { 1000.0 }, 0.0);
+        assert_eq!(sides(edges(&mut app, "four", 0)), (211.0, 283.0), "rtl {rtl}");
+    }
+}
+
+/// Sized by its content, a table is as wide as its words, not as its
+/// columns' least widths, as one that does not scroll.
+#[test]
+fn a_table_sized_by_its_content_keeps_its_width() {
+    let app = Harness::rx(600.0, 300.0, |cx| {
+        let rows = cx.keyed::<u32, u32>();
+        cx.insert(rows, 0, 0);
+        let table = Table::new(rows).label(Text::untranslated("Stock"))
+            .column(|c| c.text(Text::untranslated("A heading of many words"), |_, _| Text::data("")).width(px(40.0)).flex(1.0));
+        row().items_start().child(div().child(table)).into()
+    });
+    let words = app.text_inks().into_iter().find(|(text, _)| text.starts_with("A heading")).expect("the heading shows").1;
+    assert!(words.width > 100.0, "{words:?}");
+    assert_eq!(app.bounds(Role::Table.labeled("Stock")).width, app.bounds(Role::ColumnHeader.labeled("A heading of many words")).width);
+}
+
+#[test]
+fn a_cell_that_fits_is_brought_into_view_whole() {
+    // Over two columns.
+    let mut app = shown(|cx| {
+        let rows = cx.keyed::<u32, u32>();
+        cx.insert(rows, 0, 0);
+        NAMES.into_iter().fold(Table::new(rows).focus_mode(FocusMode::Cell), |table, name| {
+            table.column(move |c| c.text(Text::untranslated(name), move |_, _| Text::data(name)).width(px(130.0))
+                .span_columns(move |_| if name == "two" { 2 } else { 1 }))
+        }).into()
+    });
+    app.harness().press(Key::Tab);
+    for (key, name, at) in [(Key::Right, "two", (40.0, 300.0)), (Key::Right, "four", (170.0, 300.0)), (Key::Left, "two", (0.0, 260.0))] {
+        app.harness().press(key);
+        app.frame(16.0);
+        let cell = active(&mut app);
+        assert_eq!((cell.name.as_str(), (cell.bounds.x, cell.bounds.right())), (name, at), "{key:?}");
+    }
+    // The first, with no room for its checkbox beside it.
+    let mut app = table(Look { rows: 1, width: 280.0, checks: true, ..Look::default() });
+    app.harness().press(Key::Tab).press(Key::Right).press(Key::Left);
+    app.frame(16.0);
+    let cell = active(&mut app).bounds;
+    assert_eq!((cell.x, cell.right()), (0.0, 280.0));
+}
+
+#[test]
+fn the_ring_of_a_drop_stays_around_the_table() {
+    let mut app = shown(|cx| {
+        let (from, to) = (cx.keyed::<u32, u32>(), cx.keyed::<u32, u32>());
+        cx.insert(from, 0, 0);
+        let source = Table::new(from).h(px(90.0)).drag_and_drop(DragAndDrop::new().draggable(|_, _| true))
+            .column(|c| c.text(Text::untranslated("Name"), |_, _| Text::data("Cat")));
+        let target = NAMES.into_iter().fold(Table::new(to).h(px(200.0)).on_root_drop(|_, _| {}).id(Ids::Table), |table, name| {
+            table.column(move |c| c.text(Text::untranslated(name), |_, _| Text::data("")).width(px(150.0)))
+        });
+        column().child(source).child(target).into()
+    });
+    app.wheel(150.0, 110.0, 120.0, 0.0, Modifiers::default());
+    app.frame(16.0);
+    assert_eq!(app.harness().bounds(Role::ColumnHeader.labeled("one")).x, -120.0);
+    let (x, y) = app.harness().bounds("Cat").center();
+    app.pointer_down(x, y, MouseButton::Left, Modifiers::default());
+    for (at, y) in [(32.0, y + 20.0), (48.0, 200.0), (64.0, 201.0)] {
+        app.pointer_move_held(150.0, y, true, Modifiers::default());
+        app.frame(at);
+    }
+    let around = app.harness().bounds(Ids::Table);
+    let name = String::from(craft_ui::strings::KitMessage::DropOnCollection.english());
+    assert_eq!(app.harness().bounds(Role::Button.labeled(&name)), around);
 }

@@ -82,6 +82,7 @@ impl<'b> crate::rx::Component<'b> for DropZone<'b> {
             mac: crate::platform::platform().primary_is_command(),
             focus_root: false,
             role: Role::Button,
+            moved: None,
         });
         let button = div().role(Role::Button).focusable().node_ref(control).peer(Peer::DropControl)
             .visually_hidden().pointer_events_none().place(At::overlay(|at| at.left_0().top_0()))
