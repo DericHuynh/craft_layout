@@ -1,0 +1,93 @@
+# The long runs of the reactive engine: every night, and by hand.
+name: Nightly
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: How long the soak runs
+        default: "1800"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: reactive/planes
+
+jobs:
+  soak:
+    name: Memory over a long run
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: reactive/planes
+      # A new seed each night, printed to run it again.
+      - run: |
+          echo "SOAK_SEED=$SOAK_SEED SOAK_SECS=$SOAK_SECS"
+          cargo test --release --locked --features std --test soak -- --nocapture
+        env:
+          SOAK_SECS: ${{ inputs.soak_seconds || '1800' }}
+          SOAK_SEED: ${{ github.run_number }}
+
+  random:
+    name: Random programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: reactive/planes
+      - run: cargo test --release --locked --no-fail-fast --features oracle,diagnostics --test model --test differential --test async --test parallel --test random_holds --test random_flush_in --test random_models --test random_panics --test random_rows --test random_shapes --test random_writable --test group_by
+        env:
+          SEEDS: 20000
+
+  miri:
+    name: Miri
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      TOOLCHAIN: nightly-2026-12-21
+      # Tree Borrows, as crossbeam-epoch (under rayon) breaks Stacked Borrows.
+      # Leaks ignored, as the thread pools are never joined.
+      MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component miri,rust-src
+      - run: >
+          cargo "+$TOOLCHAIN" miri test --locked --no-fail-fast --features oracle
+          --test aliasing_under_miri --test miri_shapes --test miri_settle
+          --test chain_reads_its_own_source --test fields_lent_alias_the_entry
+          --test held_value_overwritten --test model_fields_race_in_settle
+          --test poll_aliases_future --test removed_entrys_slot_marked_through_a_stale_borrow
+          --test settle_rules_that_stop --test uninit_drop_after_panic
+          --test landed_answer_read_in_a_future --test group_by --test settle_looks_first
+
+  proofs:
+    name: Verus
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VERSION: 0.2026.12.20.7c69201
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verus
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o verus.zip "https://github.com/verus-lang/verus/releases/download/release%2F$VERSION/verus-$VERSION-x86-linux.zip"
+          unzip -q verus.zip
+          echo "VERUS=$PWD/verus-x86-linux" >> "$GITHUB_ENV"
+      - run: sh verus/check.sh
+      - run: sh verus/check.sh --release
+      - run: python3 verus/mutations.py
