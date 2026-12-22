@@ -44,3 +44,37 @@ fn a_rule_that_follows_the_collection_shown() {
         assert!(grew < 8192, "{grew} bytes for 500 scopes");
     }
 }
+
+#[derive(Clone, PartialEq, craft_planes::Model)]
+struct Note { title: u64 }
+craft_planes::brand!(Notes);
+
+fn asks(ask: fn(&Cx<Local, Notes>, Keyed<u64, Note, Notes>) -> Option<u64>, cx: &mut Cx<Local, Notes>) -> isize {
+    let shown = cx.input(None::<Keyed<u64, Note, Notes>>);
+    let n = cx.input(0);
+    let seen = cx.derive(move |cx| { let _ = cx[n]; cx[shown].map(|c| ask(cx, c)) });
+    let mut step = |i: u64| {
+        let (s, c) = cx.scope(|cx| { let c = cx.keyed::<u64, Note>(); cx.insert(c, 1, Note { title: i }); c });
+        cx[shown] = Some(c);
+        assert_eq!(cx[seen], Some(Some(i)));
+        cx.dispose(s);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { cx[n] += 1; cx[seen] }));
+    };
+    for i in 0..500 { step(i); }
+    let before = LIVE.get();
+    for i in 500..1000 { step(i); }
+    LIVE.get() - before
+}
+
+/// The same rule, asking for an entry of what was shown, or its cells.
+#[test]
+fn a_rule_that_asks_for_an_ended_entry() {
+    std::panic::set_hook(Box::new(|_| ()));
+    let cx = &mut Cx::<Local, Notes>::new();
+    let grew = asks(|cx, c| cx.get(c, &1).map(|n| n.title), cx);
+    assert!(grew < 8192, "{grew} bytes for 500 scopes");
+    let grew = asks(|cx, c| { let _ = cx.cells_of(c, &1); cx.get(c, &1).map(|n| n.title) }, cx);
+    // (It is refused, and the harness keeps the lines the panics print. The
+    // cells it was given were 2,400 bytes each time.)
+    assert!(grew < 200_000, "{grew} bytes for 500 scopes, asking for its cells");
+}

@@ -220,15 +220,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// it alone; `cx[note.title] = ..` marks it alone (and the collection's
     /// iteration, sums and maps, as a write to the entry). Made once per
     /// entry (asked for again, a lookup), from a rule too. Reading it with
-    /// the key absent panics.
+    /// the key absent panics, and so does asking for it of a collection
+    /// whose scope has ended.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn cells_of<K: Ord + Clone, V: Model, H: Under<B>>(&self, c: Keyed<K, V, H>, key: &K) -> V::Cells<V, B> {
         let f = fam_of(c.of(self));
+        // New cells of a collection that ended would never be freed. (A named
+        // context's handles are not checked.)
+        let of_the_living = |cx: &Self| if cx.gr().fams[f as usize].ended != Ended::No { disposed() };
         let s = match self.keyed_ref::<K, V>(f).index.get(key) {
             Some(s) => s,
             None => {
                 #[cfg(feature = "std")]
                 if self.gr().running == PAR { par::conflict() }
+                of_the_living(self);
                 self.keyed_slot::<K, V>(f, key.clone()).0
             }
         };
@@ -242,6 +247,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             None => {
                 #[cfg(feature = "std")]
                 if self.gr().running == PAR { par::conflict() }
+                of_the_living(self);
                 // Its cells hold the slot: never another key's.
                 let marks = &mut self.g().fams[f as usize].marks;
                 marks.set(PINNED, s);
