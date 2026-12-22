@@ -640,6 +640,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         marks.set(suspended(fam.kind), slot_of(x));
         marks.clear(COMPUTING, slot_of(x));
         if !had { marks.clear(PRESENT, slot_of(x)); }
+        // A sink folding by differences: those it had taken are gone, some
+        // folded. It folds everything again.
+        if fam.kind == Kind::Sum { marks.set(GENERAL, slot_of(x)); }
         self.reconcile(x, start);
         // A stop: the frame that pulled `x` (if a rule) depends on it, so a
         // boundary that catches the stop (`loading`) runs again when `x`
