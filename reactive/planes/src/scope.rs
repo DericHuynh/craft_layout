@@ -968,7 +968,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             let fam = &mut self.g.get_mut().fams[f as usize];
             fam.ended = Ended::Emptied;
-            fam.generation += 1;
+            // Past its slots' counts too: the next family's start from it.
+            fam.generation = fam.generations.iter().copied().max().unwrap_or(0).max(fam.generation).saturating_add(1).min(LAST_GENERATION);
             self.g.get_mut().first = u64::MAX;
             // A fresh context's goes once its scope's frames have.
             if !B::SCOPED { self.leave_place(f); }

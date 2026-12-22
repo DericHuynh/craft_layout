@@ -310,6 +310,55 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Some(hf)
     }
 
+    /// The model cells of entry `s` of collection `f` (made for it: the slot
+    /// is `PINNED`): their aspect family, their first slot, how many.
+    fn entry_block(&self, f: u32, s: u32) -> Option<(u32, u32, u32)> {
+        let g = self.gr();
+        let hf = g.fams[f as usize].notify.iter().map(|&x| fam_of(x)).find(|&h| g.fams[h as usize].kind == Kind::Aspect)?;
+        // SAFETY: a hook on a `notify` list has a `HookCol`, its `af` an
+        // `AspectCol`; only the graph's thread touches them.
+        unsafe {
+            let &HookCol { af, nodes } = &*(g.fams[hf as usize].ops as *const dyn Ops<M, B> as *const HookCol);
+            let col = &*(g.fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol);
+            (*col.entries.get()).get(&(f, s)).map(|&base| (af, base, nodes))
+        }
+    }
+
+    /// Whether a rule reads a model cell of the entry that was at slot `s`
+    /// of collection `f`.
+    pub(crate) fn entry_read(&self, f: u32, s: u32) -> bool {
+        let Some((af, base, n)) = self.entry_block(f, s) else { return false };
+        let g = self.gr();
+        let fam = &g.fams[af as usize];
+        (base..base + n).any(|a| !Self::unread(fam, a) || fam.marks.get(COMPUTING, a) || g.reads.contains(&id(af, a)))
+    }
+
+    /// The entry that was at slot `s` of collection `f` is gone, and nothing
+    /// reads its model cells: they end (their block another model's), and
+    /// their handles are refused. Whether the slot may be another key's.
+    #[cold]
+    pub(crate) fn end_entry(&self, f: u32, s: u32) -> bool {
+        if let Some((af, base, n)) = self.entry_block(f, s) {
+            for a in base..base + n {
+                let g = self.g();
+                #[cfg(feature = "diagnostics")]
+                g.diagnostics.forget(id(af, a));
+                Self::cut(&mut g.fams, id(af, a));
+            }
+            // SAFETY: an `AspectCol`.
+            let col = unsafe { &*(self.gr().fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol) };
+            unsafe {
+                (*col.entries.get()).remove(&(f, s));
+                (*col.free.get()).push(base);
+            }
+        }
+        let g = self.g();
+        g.first = u64::MAX;
+        let fam = &mut g.fams[f as usize];
+        fam.marks.clear(PINNED, s);
+        fam.next_generation(s)
+    }
+
     /// A model's scope ended: its slots are cut and their block reused.
     fn end_model(&mut self, af: u32, base: u32, n: u32) {
         for s in base..base + n { self.retire_cell(id(af, s)); }

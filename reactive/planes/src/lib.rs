@@ -906,13 +906,16 @@ impl<M: Mode, B: Brand> Fam<M, B> {
     /// Slot `s`'s cell is gone: the slot is another's to take.
     fn vacate_slot(&mut self, s: u32) {
         // An effect's handle tells by its creation number.
-        if B::DROPS && !B::SCOPED && self.kind != Kind::Effect {
-            let at = s as usize;
-            if self.generations.len() <= at { self.generations.resize(at + 1, self.generation); }
-            self.generations[at] += 1;
-            if self.generations[at] == LAST_GENERATION { return; }
-        }
+        if B::CHECKED && self.kind != Kind::Effect && !self.next_generation(s) { return; }
         self.free.push(s);
+    }
+    /// What was at slot `s` is gone, and its handles are refused; whether
+    /// the slot may be used again (its count has not run out).
+    fn next_generation(&mut self, s: u32) -> bool {
+        let at = s as usize;
+        if self.generations.len() <= at { self.generations.resize(at + 1, self.generation); }
+        self.generations[at] += 1;
+        self.generations[at] != LAST_GENERATION
     }
 }
 
@@ -1099,6 +1102,10 @@ pub trait Brand {
     /// A disposed input's value goes with its scope: no handle reads it
     /// after (a named brand's may, until its place is another's).
     #[doc(hidden)]
+    /// Whether a handle tells what it was made for from what took its place
+    /// since (a [`Dynamic`] one: [`generation`](Self::generation)).
+    #[doc(hidden)]
+    const CHECKED: bool = false;
     const DROPS: bool;
     #[doc(hidden)]
     fn claim();
@@ -1132,6 +1139,7 @@ impl Brand for Dynamic {
     fn first(stamp: u64, first: u64) -> bool { stamp == first }
     #[inline(always)]
     fn generation(stamp: u64) -> Option<u32> { Some((stamp >> ROOT_BITS) as u32) }
+    const CHECKED: bool = true;
     const DROPS: bool = true;
     fn claim() {}
 }
@@ -4656,6 +4664,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if !fam.marks.get(GHOST, s) || fam.marks.get(PRESENT, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
             // (It reads the graph: `fam` is borrowed anew after.)
             if self.slot_owed(f, s) { self.g().fams[f as usize].marks.set(FREED, s); col.owed.push(s); continue; }
+            if self.gr().fams[f as usize].marks.get(PINNED, s) && !self.end_entry(f, s) { continue; }
             self.g().fams[f as usize].marks.clear(GHOST, s);
             return Some(s);
         }
@@ -4666,6 +4675,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// its key; a rule read the map's member and has not run since.
     fn slot_owed(&self, f: u32, s: u32) -> bool {
         let g = self.gr();
+        if g.fams[f as usize].marks.get(PINNED, s) && self.entry_read(f, s) { return true; }
         let folded = |x: Id| {
             let (fam, sink) = (&g.fams[fam_of(x) as usize], slot_of(x));
             // SAFETY: the family owns its live column.
@@ -4765,11 +4775,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Slot `s` of collection `f` has no entry any more: another key's to
-    /// take, unless its entry's model cells hold it.
+    /// take, once nothing reads its entry's model cells.
     pub(crate) fn entry_gone(&self, f: u32, s: u32) {
         let fam = &mut self.g().fams[f as usize];
         fam.marks.clear(PRESENT, s);
-        if fam.marks.get(PINNED, s) { return; }
+        // (Where handles are checked, one of the entry's cells is refused
+        // from then on: `end_entry`.)
+        if fam.marks.get(PINNED, s) && !B::CHECKED { return; }
         fam.marks.set(GHOST, s);
         if Self::unread(fam, s) && fam.marks.set(FREED, s) { fam.free.push(s); }
     }
