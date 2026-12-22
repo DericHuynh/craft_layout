@@ -106,6 +106,8 @@ Wrong values:
 - Actions: an optimistic write stayed for ever if its reloaded resource was
   disposed or its fetch panicked. `cx.reset` could bump an unrelated input.
 - A panic in a `clone` or a comparison lost that change for good.
+- A rule that ran again because of a cell it read, and panicked, could throw
+  an index out of bounds in place of its own payload.
 - An `on_change` whose cell went before the next flush watched the cell that
   took its place.
 - Under a hold, `settle_in` and `flush_in` showed the new question with the
