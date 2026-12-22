@@ -997,6 +997,9 @@ struct Fam<M: Mode, B: Brand> {
     /// and how many are over it.
     uses: Vec<u32>,
     users: u32,
+    /// A sink's: how many cells it read when it last folded everything. (Its
+    /// runs by differences add to them, and take none off.)
+    read_whole: u32,
     /// Its owner ended (`scope.rs`).
     ended: Ended,
     /// Its column's type: a family that ended leaves its place to one of
@@ -1027,7 +1030,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false, idle: None,
-            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, produces: false, uses: Vec::new(), users: 0, ended: Ended::No,
+            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, produces: false, uses: Vec::new(), users: 0, read_whole: 0, ended: Ended::No,
             // SAFETY: just made.
             column: unsafe { (*ops).column() }, made: Col::new(), generation: 0, generations: Vec::new(), ops, vals,
         }
@@ -2790,9 +2793,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if fold && had && !full && !whole {
             // A sink applying differences reads only the changed entries'
             // cells: what it read before stays read.
-            if kind == Kind::MapFold { self.append_members(x, start) } else if self.gr().reads.len() != start { self.add_sources(x, start) }
+            if kind == Kind::MapFold { self.append_members(x, start) } else if self.gr().reads.len() != start {
+                self.add_sources(x, start);
+                self.trim_sources(x);
+            }
         } else {
             self.reconcile(x, start);
+            if fold { let g = self.g(); g.fams[f as usize].read_whole = Self::sources_of(g, x).len() as u32; }
         }
         if changed {
             if kind == Kind::Effect {
@@ -2801,6 +2808,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 self.g().fams[f as usize].marks.set(DELIVER, s);
             } else { self.changed(x); }
         }
+    }
+
+    /// Sink `x` reads more cells than when it last folded everything: some
+    /// may be of entries gone since, which it would keep (and what it reads
+    /// of them) for good. Past twice as many, and one for each entry, its
+    /// next run folds everything and reads what it needs.
+    fn trim_sources(&self, x: Id) {
+        let g = self.g();
+        let fam = &g.fams[fam_of(x) as usize];
+        let entries = fam.uses.first().map_or(0, |&u| g.fams[u as usize].readers.len());
+        if Self::sources_of(g, x).len() > 2 * fam.read_whole as usize + entries + 64 { g.fams[fam_of(x) as usize].marks.set(GENERAL, slot_of(x)); }
     }
 
     /// Sink `x` is about to run. Raised by its entries, it may read cells
