@@ -4,6 +4,7 @@
 mod common;
 use common::*;
 use craft_syntax::langs::{json, rust};
+use craft_syntax::Document;
 
 const JSON_START: &str = r#"{"name": "craft", "list": [1, 2.5, -3e4, true, false, null],
  "nested": {"a": {"b": [{"c": "d\n"}, []]}, "e": {}}, "s": "x\u00e9y"}"#;
@@ -63,4 +64,16 @@ fn rust_incremental_equals_fresh() {
     }
     eprintln!("rust: {} reparses, {} subtrees reused", total.0, total.1);
     assert!(total.1 > 0);
+}
+
+/// What is reduced after a recovery is not reused, though a comment came
+/// between the two: here `a`'s statement, ended for `b`'s sake.
+#[test]
+fn a_comment_after_skipped_tokens_ends_no_recovery() {
+    let text = "a]\\// c\nb;\nc;\nd = 1";
+    let lang = craft_syntax::langs::javascript::language();
+    let mut doc = Document::parse(lang.clone(), text);
+    doc.edit(text.len()..text.len(), "2");
+    doc.reparse();
+    assert_eq!(doc.tree().to_sexp(), Document::parse(lang, doc.text().to_string()).tree().to_sexp());
 }

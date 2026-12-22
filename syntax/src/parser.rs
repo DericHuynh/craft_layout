@@ -438,6 +438,7 @@ impl<'l> Parser<'l> {
                 None
             };
             let leaf = match old { Some(l) => l, None => self.make_leaf(arena, &la, leaf_state, split) };
+            let shifted = ready.iter().chain(&alt_ready).any(|(_, a)| matches!(a, Action::Shift(_)));
             let mut next = Vec::with_capacity(ready.len());
             for (v, a) in ready {
                 let (state, extra) = match a {
@@ -464,7 +465,9 @@ impl<'l> Parser<'l> {
             }
             self.versions = next;
             self.merge();
-            self.recovering = false;
+            // A comment does not end a recovery: what comes before the skipped
+            // tokens may still be waiting for its reduction.
+            if shifted { self.recovering = false; }
             at = la.end;
             la = match pending.take() { Some(p) => p, None => { split = false; src.token(at) } };
         }
