@@ -3620,11 +3620,13 @@ impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> fo
         // SAFETY: only settle touches `last`, never reentrantly.
         let last = unsafe { &mut *self.last.get() };
         if *now == *last { return; }
-        let old = core::mem::replace(last, now.clone());
         // SAFETY: the index is not borrowed across these lookups.
         let index = unsafe { &*space.index.get() };
-        for key in [&old, now] {
-            let Some(s) = index.get(key) else { continue };
+        // The user's code (comparisons, a clone) before the choice is noted:
+        // it may panic, and the next settle looks again.
+        let moved = [index.get(last), index.get(now)];
+        let _old = core::mem::replace(last, now.clone());
+        for s in moved.into_iter().flatten() {
             let fam = &mut cx.g().fams[f as usize];
             if fam.marks.get(DEAD, s) { continue; }
             // Dirty, its readers checked through it (as a source that may

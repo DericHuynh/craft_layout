@@ -465,12 +465,14 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
     fn note(&self, s: u32, old: Option<*const ()>) {
         // Record each slot once. Difference-based aggregates and stage
         // callbacks need its first value, a plain tree overwrite does not.
-        if !unsafe { &mut *self.noted.get() }.insert(s) { return; }
+        if unsafe { &*self.noted.get() }.contains(s) { return; }
+        // Cloned before the entry is noted: a clone that panics leaves it
+        // to be noted by its next write.
         // SAFETY: `old` points to the entry's value, a `V`, before it changes.
         let old = if !self.stage.visits_previous() && self.agg.slot_writer().is_some() {
             None
         } else { old.map(|p| unsafe { (*(p as *const V)).clone() }) };
-        unsafe { (*self.deltas.get()).push((s, old)) };
+        unsafe { (*self.noted.get()).insert(s); (*self.deltas.get()).push((s, old)) };
     }
 }
 

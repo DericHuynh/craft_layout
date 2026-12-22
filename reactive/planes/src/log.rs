@@ -58,9 +58,12 @@ impl<M: Mode, B: Brand, K: Clone> Ops<M, B> for LogCol<K> {
     fn leaves(&self, s: u32, col: *const ()) {
         // SAFETY: as `note`; the collection's keys are `K`s (`log_of`).
         let (at, gone, keys) = unsafe { (&mut *self.at.get(), &mut *self.gone.get(), &(*(col as *const KeyedData<K, ()>)).keys) };
-        let Some(n) = at.get_mut(s as usize).map(core::mem::take).filter(|&n| n != 0) else { return };
+        let Some(n) = at.get_mut(s as usize).filter(|n| **n != 0) else { return };
+        // Cloned first: a clone that panics leaves the slot's change listed.
+        let key = keys[s as usize].clone();
+        let n = core::mem::take(n);
         self.live.set(self.live.get() - 1);
-        gone.insert(n, keys[s as usize].clone());
+        gone.insert(n, key);
         if gone.len() > GONE.max(2 * self.live.get()) {
             let later = gone.split_off(&gone.keys().nth(gone.len() / 2).copied().expect("half of them"));
             self.from.set(self.from.get().max(*gone.last_key_value().expect("the other half").0));

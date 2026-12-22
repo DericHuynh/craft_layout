@@ -131,7 +131,17 @@ impl<M: Mode, B: Brand, K: Ord + Clone, S: MemberSet<K>> Work<M, B, Keys<K>, boo
         // have joined by now; this orders it without relying on that).
         // A load, not a swap, in the common case: nothing ran.
         if !self.ran.load(Ordering::Acquire) { return; }
+        self.compare(cx, f, space);
+        // Not before: a comparison or a clone of the user's may panic, and
+        // the next settle looks again.
         self.ran.store(false, Ordering::Relaxed);
+    }
+}
+
+impl<K: Ord + Clone, S: MemberSet<K>> MembersTask<K, S> {
+    /// The set, against the one last settled to: the members whose answer
+    /// moved marked, and the set kept.
+    fn compare<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) {
         let now = cx.derived_value::<S>(self.source);
         // SAFETY: only settle touches `last`, never reentrantly.
         let last = unsafe { &mut *self.last.get() };
