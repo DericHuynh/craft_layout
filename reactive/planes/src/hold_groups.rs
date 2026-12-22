@@ -20,8 +20,10 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-/// Enumerate the overlap relation exactly once per unordered pair. The
-/// callback in commit_ready tests downstream set intersection. Its contract
+/// Enumerate the overlap relation exactly once per unordered pair.
+/// `commit_ready` finds the groups of meeting downstreams first and gives
+/// as overlapping each cell and the next of its group: a chain a group,
+/// joining the cells every meeting pair would. Its contract
 /// has to hold only at valid distinct indices, in increasing index order.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(pairs =>
