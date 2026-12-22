@@ -382,8 +382,8 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let mut tabs = TabBar::new(sample).pill().wrap().id(Arg::Sample);
     for (index, label) in examples.into_iter().enumerate() { tabs = tabs.tab(index as u8, label); }
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(dynamic(move |cx| (cx[placeholder_text].words(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only], cx[sample]), move |cx, (_, mode, off, remote, empty, read_only, sample)| {
-            if sample > 0 { return combobox_sample(cx, sample); }
+        .child(dynamic(move |cx| (cx[placeholder_text].words(), cx[mode], cx[remote], cx[empty], cx[read_only], cx[sample]), move |cx, (_, mode, remote, empty, read_only, sample)| {
+            if sample > 0 { return combobox_sample(cx, sample, disabled.within(), read_only); }
             let c = Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone())).items_with(move |cx| cx[languages].clone())
                 .placeholder(cx.untracked(placeholder_text).clone()).accessibility_label(M::Language).id(Ids::Subject).w_full();
             // Loaded as you type: the field's text is the query, each answer
@@ -399,7 +399,7 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let c = if empty { c.allows_empty() } else { c };
             let c = if read_only { c.read_only() } else { c };
             let c = match mode { 1 => c.keep_unmatched_text(), 2 => c.on_create(move |cx, name| { cx[languages].push(name.clone()); cx[chosen] = Some(name); }), _ => c };
-            if off { c.disabled(|_| true).into() } else { c.into() }
+            c.disabled(move |cx| cx[disabled]).into()
         }))
         .child(rx::show(move |cx| cx[sample] == 0).then(move |_| {
             rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
@@ -407,40 +407,51 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
-        let example = match cx[sample] {
-            1 => "Combobox::new(choice).sections(|_| produce_sections())",
-            2 => "Dialog::new(open).content(|_| Combobox::new(language).items(LANGUAGES).into())",
-            3 => "Form::new().child(Combobox::new(language).items(LANGUAGES).required())",
-            4 => "column().scroll_y().child(Combobox::new(language).items(LANGUAGES))",
-            5 => "Combobox::new(choice).items(items).virtualized(px(116.0), px(30.0))",
-            6 | 7 => "Combobox::new(language).text(query).items_with(move |cx| cx[results].clone())",
-            8 => "Combobox::new(animal).on_item_action(is_create, run_create)",
-            9 | 10 => "Combobox::new(animals).items(ANIMALS).keep_unmatched_text()",
-            11 => "Combobox::new(Binding::split(read_animals, request_animals)).items(ANIMALS)",
-            12 => "Form::new().child(Combobox::new(animals).items(ANIMALS).required())",
-            13 => "Combobox::new(language).items(LANGUAGES).caption(\"Language\")",
-            _ => "",
-        };
-        if !example.is_empty() { return String::from(example); }
+        let label = "\n    .accessibility_label(\"Language\")";
+        let states = format!("{}{}", if cx[disabled] { "\n    .disabled(|_| true)" } else { "" }, if cx[read_only] { "\n    .read_only()" } else { "" });
+        let inside = |code: String| code.replace('\n', "\n    ");
+        let form = |field: String, count: &str| format!("Form::new().on_submit(move |cx| cx[{count}] += 1)\n    .child({})\n    .child(Button::new(\"Submit\").submit())", inside(field));
+        match cx[sample] {
+            1 => return format!("Combobox::new(choice){label}\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [\"Apple\", \"Banana\"]),\n        ListSection::titled(\"Vegetables\", [\"Cabbage\", \"Broccoli\"]),\n    ]){states}"),
+            2 => return format!("Dialog::new(open).title(\"Choose a language\").content(|_| {}.into())", inside(format!("Combobox::new(language).items(LANGUAGES){label}{states}"))),
+            3 => return form(format!("Combobox::new(language).items(LANGUAGES){label}\n    .required(){states}"), "submitted"),
+            4 => return format!("column().scroll_y().child({})", inside(format!("Combobox::new(language).items(LANGUAGES){label}{states}"))),
+            5 => return format!("Combobox::labeled(choice, |_, item| Sample::Item(*item))\n    .items(0..50).disabled_items(|item| *item < 20)\n    .virtualized(px(116.0), px(30.0)){label}{states}"),
+            6 | 7 => return format!("let results = cx.input({});\nCombobox::new(language).text(query)\n    .items_with(move |cx| cx[results].clone()){label}{states}", if cx[sample] == 6 { "vec![]" } else { "vec![\"Rust\"]" }),
+            8 => return format!("Combobox::new(animal).text(query)\n    .items_with(move |cx| animals_and_create(&cx[query]))\n    .on_item_action(|item| item.starts_with(\"Create \"), run_create){label}{states}"),
+            9 | 10 => return format!("let animals = cx.input({});\nCombobox::labeled(animals, |_, item| animal(*item))\n    .items(0..3).text(query).keep_unmatched_text(){label}{states}", if cx[sample] == 9 { "vec![]" } else { "vec![0, 1]" }),
+            11 => return format!("let animals = Binding::split(\n    move |cx| cx[chosen].clone(),\n    move |cx, asked| cx[requested] = asked,\n);\nCombobox::labeled(animals, |_, item| animal(*item))\n    .items(0..3).text(query).keep_unmatched_text(){label}{states}"),
+            12 => return form(format!("Combobox::labeled(animals, |_, item| animal(*item))\n    .items(0..3).text(query).keep_unmatched_text(){label}\n    .required(){states}"), "submitted"),
+            13 => return format!("Combobox::new(language).items(LANGUAGES).caption(\"Language\"){states}"),
+            _ => {}
+        }
         let rule = match cx[mode] { 1 => "\n    .keep_unmatched_text()", 2 => "\n    .on_create(|cx, name| add(cx, name))", _ => "" };
         let items = if cx[remote] { "\n    .text(text)\n    .load(cx.async_items(|cx| cx[text].clone(), |query, _| search(query)))" } else { ".items(LANGUAGES)" };
-        let more = format!("{}{}", if cx[empty] { "\n    .allows_empty()" } else { "" }, if cx[read_only] { "\n    .read_only()" } else { "" });
-        format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){rule}{}{more}", quoted(&cx[placeholder]), if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
+        let empty = if cx[empty] { "\n    .allows_empty()" } else { "" };
+        format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){label}{rule}{empty}{states}", quoted(&cx[placeholder]))
     });
     Parts { canvas, code, controls: alloc::vec![(Arg::Sample, tabs.into()), text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async), bool_arg(empty, Arg::AllowsEmpty), bool_arg(read_only, Arg::ReadOnly)] }
 }
 
-fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
+/// Disabled while `off`, and read only when `read_only`, as the story says.
+fn combobox_states<'b, T: Clone + PartialEq + 'static, V: rx::components::Choice<Item = T>>(
+    combo: Combobox<'b, T, V>, off: rx::Input<'b, bool>, read_only: bool,
+) -> Combobox<'b, T, V> {
+    let combo = combo.disabled(move |cx| cx[off]);
+    if read_only { combo.read_only() } else { combo }
+}
+
+fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8, off: rx::Input<'b, bool>, read_only: bool) -> rx::View<'b> {
     use ComboboxSample as S;
     if sample == 13 {
         let language = cx.input(None::<&'static str>);
-        return Combobox::labeled(language, |_, language| Text::data(*language))
+        return combobox_states(Combobox::labeled(language, |_, language| Text::data(*language)), off, read_only)
             .items(LANGUAGES).caption(M::Language).w_full().into();
     }
-    if sample >= 9 { return combobox_multiple(cx, sample); }
+    if sample >= 9 { return combobox_multiple(cx, sample, off, read_only); }
     if sample == 5 {
         let choice = cx.input(None::<usize>);
-        return Combobox::labeled(choice, |_, item: &usize| S::Item(*item))
+        return combobox_states(Combobox::labeled(choice, |_, item: &usize| S::Item(*item)), off, read_only)
             .items(0..50).disabled_items(|item| *item < 20).virtualized(px(116.0), px(30.0))
             .accessibility_label(M::Language).id(Ids::Subject).w_full().into();
     }
@@ -450,13 +461,13 @@ fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
             .child(Button::new(S::ChooseLanguage).on_click(move |cx| cx[open] = true))
             .child(Dialog::new(open).title(S::ChooseLanguage).content(move |cx| {
                 let language = cx.input(None::<&'static str>);
-                let combo = Combobox::labeled(language, |_, language| Text::data(*language))
+                let combo = combobox_states(Combobox::labeled(language, |_, language| Text::data(*language)), off.within(), read_only)
                     .items(LANGUAGES).accessibility_label(M::Language).id(Ids::Subject).w_full();
                 super::in_form(cx, combo).into()
             })).into();
     }
     let language = cx.input(None::<String>);
-    let combo = Combobox::labeled(language, |_, language: &String| Text::data(language.clone()))
+    let combo = combobox_states(Combobox::labeled(language, |_, language: &String| Text::data(language.clone())), off, read_only)
         .accessibility_label(M::Language).id(Ids::Subject).w_full();
     match sample {
         1 => combo.sections(|_| alloc::vec![
@@ -517,7 +528,7 @@ fn combobox_sample<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     }
 }
 
-fn combobox_multiple<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
+fn combobox_multiple<'b>(cx: &mut rx::Ui<'b>, sample: u8, off: rx::Input<'b, bool>, read_only: bool) -> rx::View<'b> {
     use ComboboxSample as S;
     let choices = cx.input(if sample == 10 || sample == 11 { alloc::vec![0u16, 1] } else { alloc::vec![] });
     let requested = cx.input(alloc::vec![]);
@@ -529,7 +540,7 @@ fn combobox_multiple<'b>(cx: &mut rx::Ui<'b>, sample: u8) -> rx::View<'b> {
     } else {
         choices.into_binding().on_change(move |cx, _| cx[changes] += 1)
     };
-    let combo = Combobox::labeled(binding, |_, item: &u16| animal(*item))
+    let combo = combobox_states(Combobox::labeled(binding, |_, item: &u16| animal(*item)), off, read_only)
         .items(0..3).text(query).keep_unmatched_text()
         .accessibility_label(M::Language).id(Ids::Subject).w_full();
     let field: rx::View<'b> = if sample == 12 {
