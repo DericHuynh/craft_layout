@@ -24,6 +24,8 @@ at 0.x a new minor version may break code. `craft_planes::host` and
   likewise: its scope ends first.
 - **A scope whose build panics ends**, cleanups and all. Its effects went on
   before, with no handle to end them by.
+- **An effect that failed is not told the same value again** once it works:
+  it hears of changes alone, as ever. It was told once more.
 - **A rule whose source panics runs**, and meets the panic where it reads the
   source. One with a `catch_unwind` round the read now catches it every time,
   not in its first run only.
@@ -123,6 +125,8 @@ Speed:
   thread there.
 - Quadratic: ending many effects, children or cells one by one. Cubic: many
   resources landing one by one.
+- Each panic in a sink, a fold over a map, an effect or an async cell lost the
+  memory of the value it had.
 - Quadratic: a panic through a deep chain of rules, and many effects failing
   in one flush.
 - `settle` and `flush_in` waited for ever on a loop in the data, and a stale

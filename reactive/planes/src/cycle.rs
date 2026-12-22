@@ -47,16 +47,15 @@ impl<M: Mode, B: Brand> Drop for Running<'_, M, B> {
         g.frame = self.frame.outer;
         (g.running, g.running_from) = self.outer;
         let x = self.frame.x;
-        // Its value is as it was, unless a sink's: a fold may be half done,
-        // and starts over (the value it showed is leaked).
+        // Its value is as it was. A fold may be half done: it folds
+        // everything again.
         let fam = &mut g.fams[fam_of(x) as usize];
-        let whole = !matches!(fam.kind, Kind::Derived | Kind::Member);
-        let had = !whole && self.had;
+        if matches!(fam.kind, Kind::Sum | Kind::MapFold) { fam.marks.set(GENERAL, slot_of(x)); }
         let (b, bit) = fam.marks.block(slot_of(x));
         b[COMPUTING] &= !bit;
         b[CHECK] &= !bit;
         b[DIRTY] |= bit;
-        if !had { b[PRESENT] &= !bit; }
+        if !self.had { b[PRESENT] &= !bit; }
         // A rule that catches this has seen that `x` cannot be made: it
         // depends on what `x` read on the way (`x` itself, dirty still,
         // tells its readers nothing).
