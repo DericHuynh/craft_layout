@@ -76,8 +76,9 @@ impl<K: Ord + Clone> TreeOutline<K> {
     /// Its items to be `nodes`, each key with the key of the folder it is
     /// in (`None` at the top), depth first: a folder's children in the
     /// order given. The open folders stay open. A reader of its splices
-    /// reads the rows whole.
-    pub fn rebuild(&mut self, nodes: impl IntoIterator<Item = (K, Option<K>)>) {
+    /// reads the rows whole. Whether anything changed: not if these are the
+    /// items it had.
+    pub fn rebuild(&mut self, nodes: impl IntoIterator<Item = (K, Option<K>)>) -> bool {
         let mut built: BTreeMap<K, Node<K>> = BTreeMap::new();
         let mut roots = Vec::new();
         for (key, parent) in nodes {
@@ -91,6 +92,8 @@ impl<K: Ord + Clone> TreeOutline<K> {
             path.push(at);
             built.insert(key, Node { parent, children: Vec::new(), path });
         }
+        // The same tree: nothing changed, and its readers keep their rows.
+        if roots == self.roots && built == self.nodes { return false; }
         self.nodes = built;
         self.roots = roots;
         let mut shown = Vec::new();
@@ -104,6 +107,7 @@ impl<K: Ord + Clone> TreeOutline<K> {
         self.stamp += 1;
         self.log.clear();
         self.floor = self.stamp;
+        true
     }
 
     /// Opens `key`: when it shows, the items it shows come in under it.

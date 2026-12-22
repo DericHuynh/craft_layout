@@ -539,10 +539,11 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, tree: Tree<'b, K>) -> cr
     });
     // Build the order when items change and splice it when a folder opens.
     let outline: &'b RefCell<TreeOutline<K>> = cx.alloc(RefCell::new(TreeOutline::new()));
+    // (Its stamp counts the folders opened since, too.)
+    let builds = cx.alloc(Cell::new(0u64));
     let built = cx.derive(move |cx| {
-        let mut t = outline.borrow_mut();
-        t.rebuild(cx[placement].iter().cloned());
-        t.stamp()
+        if outline.borrow_mut().rebuild(cx[placement].iter().cloned()) { builds.set(builds.get() + 1); }
+        builds.get()
     });
     let current_rows = current.map(|route| cx.which(move |cx| cx[route].clone()));
     let current_ancestors = if controls.is_some() {

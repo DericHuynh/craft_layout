@@ -1019,6 +1019,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
     let tree: Option<&'b TableHierarchy<'b, K>> = tree.map(|TableTree { column, hierarchy, expanded }| {
         let expanded = cx.place(expanded);
         let outline: &'b RefCell<collection::TreeOutline<K>> = cx.alloc(RefCell::new(collection::TreeOutline::new()));
+        // (Its stamp counts the rows opened since, too.)
+        let builds = cx.alloc(core::cell::Cell::new(0u64));
         let built = cx.derive(move |cx| {
             let available: BTreeSet<_> = keys(cx).into_iter().filter(|key| {
                 !footer_keys.is_some_and(|footer_keys| cx[footer_keys].contains(key))
@@ -1042,8 +1044,8 @@ fn build<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, table: Table
                 let parents = nodes.iter().filter_map(|(_, parent)| parent.clone()).collect();
                 tree.set_expanded(&parents);
             }
-            tree.rebuild(nodes);
-            tree.stamp()
+            if tree.rebuild(nodes) { builds.set(builds.get() + 1); }
+            builds.get()
         });
         let shown = cx.derive(move |cx| {
             let _ = cx[built];
