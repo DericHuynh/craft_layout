@@ -1,0 +1,1 @@
+../../../../macros/src/auto_suffix.rs

@@ -1,9 +1,11 @@
 [package]
 name = "craft_macros"
 description = "Derives and attributes for craft_planes and craft_ui: #[view], #[derive(Model)], #[open_enum], #[messages], #[name(..)]"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
+repository = "https://github.com/DericHuynh/craft_layout"
 publish = false
 
 [lib]

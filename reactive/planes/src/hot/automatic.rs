@@ -8,7 +8,9 @@ mod compatibility;
 mod epoch;
 mod formula;
 mod routing;
-#[path = "../../../macros/src/automatic.rs"]
+// Links to craft_macros' sources: one parser for the compiler and the watcher,
+// and a packaged crate that holds it.
+#[path = "shared/automatic.rs"]
 mod syntax;
 mod watch;
 

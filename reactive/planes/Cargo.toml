@@ -1,10 +1,22 @@
 [package]
 name = "craft_planes"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
-description = "Reactive graph with typed columns, bit planes and incremental collection folds"
+description = "A reactive graph: inputs, derived cells and effects, and collections whose totals, orders and groups are kept up to date by what changed"
+repository = "https://github.com/DericHuynh/craft_layout"
+readme = "README.md"
+keywords = ["reactive", "signals", "incremental", "state", "no_std"]
+categories = ["data-structures", "gui", "no-std"]
+# Not published yet: take this line out, and craft_macros', to do it
+# (craft_macros first).
 publish = false
+# The proofs, benchmarks and their notes stay in the repository.
+exclude = ["/verus", "/wasm-bench", "/tests", "/examples", "/ORDERED_*.md", "/FANOUT.md", "/UNIFIED_TRANSACTIONS.md"]
+
+[package.metadata.docs.rs]
+features = ["std", "diagnostics", "dioxus"]
 
 [workspace]
 
@@ -12,7 +24,7 @@ publish = false
 futures-core = { version = "0.3", default-features = false }
 spin = { version = "0.10", default-features = false, features = ["spin_mutex"] }
 # `#[derive(Model)]` (its expansion is this crate's `__model_impl!`).
-craft_macros = { path = "../macros" }
+craft_macros = { version = "0.2.0", path = "../macros" }
 # The Dioxus bridge (`dioxus` feature): components rerun when a cell they
 # read changes.
 dioxus-core = { version = "0.7.10", optional = true }
