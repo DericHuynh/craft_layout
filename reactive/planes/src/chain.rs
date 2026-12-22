@@ -316,17 +316,49 @@ pub trait Pick<K, T> {
     fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out;
 }
 
-/// A window of an order: `skip` from its start, `rev` turned around, at
-/// most `take`.
+/// A window of an order: the steps (`skip`, `take`, `rev`) in turn, each
+/// of what the ones before it leave, as `Iterator`'s.
+#[derive(Clone)]
+pub struct Window(Vec<Step>);
 #[derive(Clone, Copy)]
-pub struct Window { skip: usize, rev: bool, take: usize }
+enum Step { Skip(usize), Take(usize), Rev }
 
 impl Window {
+    const ALL: Window = Window(Vec::new());
+    /// What the window is of an order of `len` items: how many are before
+    /// it, how many in it, and whether it is read from its end.
+    fn place(&self, len: usize) -> (usize, usize, bool) {
+        let (mut a, mut n, mut rev) = (0, len, false);
+        for step in &self.0 {
+            match *step {
+                Step::Skip(k) => { let k = k.min(n); n -= k; if !rev { a += k } }
+                Step::Take(k) => { let k = k.min(n); if rev { a += n - k } n = k; }
+                Step::Rev => rev = !rev,
+            }
+        }
+        (a, n, rev)
+    }
+    /// The window's `i`th item, stepped to from the nearer end.
+    fn nth<'a, K, T>(&self, acc: &'a impl Seq<K, T>, i: usize) -> Option<(&'a K, &'a T)> {
+        let (a, n, rev) = self.place(acc.len());
+        if i >= n { return None; }
+        let at = if rev { a + n - 1 - i } else { a + i };
+        let after = acc.len() - 1 - at;
+        if at <= after { acc.items().nth(at) } else { acc.items().rev().nth(after) }
+    }
+    /// The window's items, in its order: walked from the end nearer to it.
     fn items<'a, K: 'a, T: 'a>(&self, acc: &'a impl Seq<K, T>) -> impl Iterator<Item = (&'a K, &'a T)> + 'a {
-        let (skip, rev, take) = (self.skip, self.rev, self.take);
-        let fwd = (!rev).then(|| acc.items()).into_iter().flatten();
-        let back = rev.then(|| acc.items().rev()).into_iter().flatten();
-        fwd.chain(back).skip(skip).take(take)
+        let (a, n, rev) = self.place(acc.len());
+        let after = acc.len() - a - n;
+        let front = a < after || (a == after && !rev);
+        // Walked the other way, it is turned around first.
+        let turned = (front == rev).then(|| {
+            let v: Vec<_> = if front { acc.items().skip(a).take(n).collect() } else { acc.items().rev().skip(after).take(n).collect() };
+            v.into_iter().rev()
+        });
+        let fwd = (front && !rev).then(|| acc.items().skip(a).take(n));
+        let back = (!front && rev).then(|| acc.items().rev().skip(after).take(n));
+        turned.into_iter().flatten().chain(fwd.into_iter().flatten()).chain(back.into_iter().flatten())
     }
 }
 
@@ -334,7 +366,7 @@ impl Window {
 pub struct Nth(Window, usize);
 impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for Nth {
     type Out = Option<(K, T)>;
-    fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out { self.0.items(acc).nth(self.1).map(|(k, t)| (k.clone(), t.clone())) }
+    fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out { self.0.nth(acc, self.1).map(|(k, t)| (k.clone(), t.clone())) }
 }
 
 /// `collect`: the window's items.
@@ -588,13 +620,13 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.sink(cx, ExtremeA::<false>) }
 
     /// The items ordered by `f(cx, key, item)`, ties by key.
-    pub fn sort_by_key<X: Ord, F: Fn(&Cx<M, B>, &K, &S::Out) -> X>(self, f: F) -> Ordered<K, V, S, KeyFn<F, X>, Same, B, M> { Ordered { chain: self, f: KeyFn(f, PhantomData), t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
+    pub fn sort_by_key<X: Ord, F: Fn(&Cx<M, B>, &K, &S::Out) -> X>(self, f: F) -> Ordered<K, V, S, KeyFn<F, X>, Same, B, M> { Ordered { chain: self, f: KeyFn(f, PhantomData), t: Same, w: Window::ALL } }
 
     /// The items ordered by `compare`, ties by key.
-    pub fn sort_by<C: Fn(&S::Out, &S::Out) -> Ordering>(self, compare: C) -> Ordered<K, V, S, CmpFn<C>, Same, B, M> where S::Out: Clone { Ordered { chain: self, f: CmpFn(Some(compare)), t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
+    pub fn sort_by<C: Fn(&S::Out, &S::Out) -> Ordering>(self, compare: C) -> Ordered<K, V, S, CmpFn<C>, Same, B, M> where S::Out: Clone { Ordered { chain: self, f: CmpFn(Some(compare)), t: Same, w: Window::ALL } }
 
     /// In the keys' order (see [`Ordered`]).
-    fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: KeyOrder, t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
+    fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: KeyOrder, t: Same, w: Window::ALL } }
     /// The item of the lowest key.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().nth_in(cx, 0) }
@@ -624,11 +656,11 @@ pub struct Ordered<K, V, S, F, T, B: Brand = Dynamic, M = Local> { chain: Chain<
 
 impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T, B, M> where S: Stage<M, B, K, V>, F: SortKey<M, B, K, S::Out>, T: Stage<M, B, K, S::Out> {
     /// The items after the first `n`.
-    pub fn skip(mut self, n: usize) -> Self { self.w.skip = self.w.skip.saturating_add(n); self.w.take = self.w.take.saturating_sub(n); self }
+    pub fn skip(mut self, n: usize) -> Self { self.w.0.push(Step::Skip(n)); self }
     /// At most the first `n` items.
-    pub fn take(mut self, n: usize) -> Self { self.w.take = self.w.take.min(n); self }
+    pub fn take(mut self, n: usize) -> Self { self.w.0.push(Step::Take(n)); self }
     /// The order turned around.
-    pub fn rev(mut self) -> Self { self.w.rev = !self.w.rev; self }
+    pub fn rev(mut self) -> Self { self.w.0.push(Step::Rev); self }
 
     /// Each item mapped by `g(cx, key, item)`, in the same order.
     pub fn map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> W>(self, g: G) -> Ordered<K, V, S, F, MapS<T, G, W>, B, M> { Ordered { chain: self.chain, f: self.f, t: MapS(self.t, g, PhantomData), w: self.w } }
@@ -662,13 +694,13 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
 
     // The same, bounds checked by the caller.
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn nth_in(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, Nth(w, i)) }
+    fn nth_in(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w.clone(); self.pick(cx, Nth(w, i)) }
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn last_in(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, LastOf(w)) }
+    fn last_in(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w.clone(); self.pick(cx, LastOf(w)) }
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn collect_in(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, All(w)) }
+    fn collect_in(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w.clone(); self.pick(cx, All(w)) }
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn position_in(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone { let w = self.w; self.pick(cx, Position(w, key)) }
+    fn position_in(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone { let w = self.w.clone(); self.pick(cx, Position(w, key)) }
 }
 
 /// `last` of a window: its last item.
@@ -676,11 +708,8 @@ pub struct LastOf(Window);
 impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for LastOf {
     type Out = Option<(K, T)>;
     fn pick(&self, acc: &impl Seq<K, T>) -> Self::Out {
-        // An uncut window ends where the order does (one step from it).
-        let w = self.0;
-        let e = if w.take == usize::MAX {
-            if acc.len() <= w.skip { None } else if w.rev { acc.items().next() } else { acc.items().next_back() }
-        } else { w.items(acc).last() };
+        let (_, n, _) = self.0.place(acc.len());
+        let e = n.checked_sub(1).and_then(|last| self.0.nth(acc, last));
         e.map(|(k, t)| (k.clone(), t.clone()))
     }
 }
