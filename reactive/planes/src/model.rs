@@ -36,7 +36,7 @@ pub trait Model: Sized + 'static {
     #[doc(hidden)]
     fn __names(names: &mut Vec<&'static str>) { names.resize(names.len() + Self::NODES as usize, "?"); }
     #[doc(hidden)]
-    fn __split<'a>(value: &'a mut Self, whole: Lend<'a>) -> Self::Mut<'a>;
+    fn __split<'a>(whole: Lend<'a>) -> Self::Mut<'a>;
 }
 
 /// A model's handles: its whole.
@@ -365,7 +365,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // the same).
             Kind::Keyed => {
                 if slot_of(v) as usize >= fam.readers.len() || !fam.marks.get(PRESENT, slot_of(v)) { panic!("an entry's model read with its key absent") }
-                self.keyed_col::<(), R>(fam_of(v)).vals[slot_of(v) as usize].as_mut_ptr()
+                // SAFETY: present, so in place. (Not through a `&mut` to the
+                // value: fields of it read before may still be borrowed.)
+                unsafe { self.keyed_col::<(), R>(fam_of(v)).vals.as_mut_ptr().add(slot_of(v) as usize).cast::<R>() }
             }
             // A writable cell's value (brought up to date by `fields`).
             _ => self.derived_value::<R>(v) as *const R as *mut R,
@@ -378,9 +380,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// covers when first written (destructure it: `let AppMut { mut title,
     /// count, .. } = cx.fields(app)`). Fields only read mark nothing.
     pub fn fields<C: Lendable<B>>(&mut self, cells: C) -> <C::Model as Model>::Mut<'_> {
-        let (p, lend) = cells.__lend(self);
-        // SAFETY: `p` is the model's value, borrowed for as long as `self`.
-        C::Model::__split(unsafe { &mut *p }, lend)
+        C::Model::__split(cells.__lend(self))
     }
 }
 
@@ -389,24 +389,24 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 pub trait Lendable<B: Brand>: Copy {
     type Model: Model;
     #[doc(hidden)]
-    fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> (*mut Self::Model, Lend<'_>);
+    fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> Lend<'_>;
 }
 
 /// A model's cells lent (the derive's `Lendable` impl).
 #[doc(hidden)]
-pub fn __lend_cells<M: Mode, B: Brand, H: Under<B>, R, T>(whole: Field<R, T, H>, cx: &mut Cx<M, B>) -> (*mut T, Lend<'_>) {
+pub fn __lend_cells<M: Mode, B: Brand, H: Under<B>, R, T>(whole: Field<R, T, H>, cx: &mut Cx<M, B>) -> Lend<'_> {
     let p = cx.field_ptr(whole);
-    (p, Lend { cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: whole.value, af: whole.af, node: whole.node, first: whole.first, end: whole.end, _b: PhantomData })
+    Lend { at: p as *mut (), cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: whole.value, af: whole.af, node: whole.node, first: whole.first, end: whole.end, _b: PhantomData }
 }
 
 impl<B: Brand, H: Under<B>, T: Model> Lendable<B> for Writable<T, H> {
     type Model = T;
-    fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> (*mut T, Lend<'_>) {
+    fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> Lend<'_> {
         let x = self.of(cx);
         // Up to date first: a write holds over what changed before it.
         cx.outermost(|| cx.refresh(x));
-        let p = cx.derived_value::<T>(x) as *const T as *mut T;
-        (p, Lend { cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: x, af: NO_AF, node: WHOLE_NODE, first: 0, end: 0, _b: PhantomData })
+        let p = cx.derived_place::<T>(x);
+        Lend { at: p as *mut (), cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: x, af: NO_AF, node: WHOLE_NODE, first: 0, end: 0, _b: PhantomData }
     }
 }
 
@@ -416,31 +416,35 @@ unsafe fn mark_erased<M: Mode, B: Brand>(cx: *const (), value: Id, af: u32, node
     unsafe { (*(cx as *const Cx<M, B>)).mark_field(value, af, node, first, end) }
 }
 
-/// What a lent field marks when first written ([`Cx::fields`]).
+/// A lent field: its place, and what it marks when first written
+/// ([`Cx::fields`]). A pointer, not a `&mut`: marking a field reads the
+/// entry it is in (what a sum had of it), the others lent meanwhile.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
-pub struct Lend<'a> { cx: *const (), mark: unsafe fn(*const (), Id, u32, u32, u32, u32), value: Id, af: u32, node: u32, first: u32, end: u32, _b: PhantomData<&'a ()> }
+pub struct Lend<'a> { at: *mut (), cx: *const (), mark: unsafe fn(*const (), Id, u32, u32, u32, u32), value: Id, af: u32, node: u32, first: u32, end: u32, _b: PhantomData<&'a ()> }
 
 impl<'a> Lend<'a> {
     /// The lend of this model's field at slot `node`, those below
-    /// `first..end`.
+    /// `first..end`, at `offset` in this one.
     #[doc(hidden)]
-    pub fn __child(self, node: u32, first: u32, end: u32) -> Lend<'a> { Lend { node, first, end, ..self } }
+    pub fn __child(self, node: u32, first: u32, end: u32, offset: usize) -> Lend<'a> { Lend { at: self.at.wrapping_byte_add(offset), node, first, end, ..self } }
     #[doc(hidden)]
     pub fn __first(self) -> u32 { self.first }
 }
 
 /// A field lent by [`Cx::fields`]: reads freely; the first write marks it.
-pub struct Mut<'a, T> { value: &'a mut T, lend: Lend<'a>, marked: bool }
+pub struct Mut<'a, T> { lend: Lend<'a>, marked: bool, _t: PhantomData<&'a mut T> }
 
 impl<'a, T> Mut<'a, T> {
+    /// The field at `lend`, a `T` no other `Mut` covers.
     #[doc(hidden)]
-    pub fn __new(value: &'a mut T, lend: Lend<'a>) -> Self { Mut { value, lend, marked: false } }
+    pub fn __new(lend: Lend<'a>) -> Self { Mut { lend, marked: false, _t: PhantomData } }
 }
 
 impl<T> core::ops::Deref for Mut<'_, T> {
     type Target = T;
-    fn deref(&self) -> &T { self.value }
+    // SAFETY: a `T` in place, lent to this field alone for `'a`.
+    fn deref(&self) -> &T { unsafe { &*(self.lend.at as *const T) } }
 }
 
 impl<T> core::ops::DerefMut for Mut<'_, T> {
@@ -452,7 +456,8 @@ impl<T> core::ops::DerefMut for Mut<'_, T> {
             // touches the graph, nothing a field covers.
             unsafe { (l.mark)(l.cx, l.value, l.af, l.node, l.first, l.end) }
         }
-        self.value
+        // SAFETY: as `deref`.
+        unsafe { &mut *(self.lend.at as *mut T) }
     }
 }
 
@@ -546,17 +551,16 @@ macro_rules! __model_impl {
                     $crate::__model_ups!([$($kind)?] $ty, me, next, ups);
                 })*
             }
-            fn __split<'a>(value: &'a mut Self, whole: $crate::Lend<'a>) -> $muts<'a> {
+            fn __split<'a>(whole: $crate::Lend<'a>) -> $muts<'a> {
                 let mut next = whole.__first();
                 let _ = &mut next;
-                let $name { $($field),* } = value;
-                $muts { $($field: $crate::__model_mut!([$($kind)?] $field, whole, next, $ty),)* }
+                $muts { $($field: $crate::__model_mut!([$($kind)?] $field, whole, next, $name, $ty),)* }
             }
         }
 
         impl<R: 'static, B: $crate::Brand> $crate::Lendable<B> for $cells<R, B> where B: $crate::Under<B> {
             type Model = $name;
-            fn __lend<M: $crate::Mode>(self, cx: &mut $crate::Cx<M, B>) -> (*mut $name, $crate::Lend<'_>) { $crate::__lend_cells(self.__whole, cx) }
+            fn __lend<M: $crate::Mode>(self, cx: &mut $crate::Cx<M, B>) -> $crate::Lend<'_> { $crate::__lend_cells(self.__whole, cx) }
         }
 
         impl<R: 'static, B: $crate::Brand> $crate::ModelCells<B> for $cells<R, B> {
@@ -647,14 +651,14 @@ macro_rules! __model_ups {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_mut {
-    ([] $field:ident, $whole:ident, $next:ident, $ty:ty) => {{
+    ([] $field:ident, $whole:ident, $next:ident, $name:ident, $ty:ty) => {{
         let n = $next;
         $next += 1;
-        $crate::Mut::__new($field, $whole.__child(n, n + 1, n + 1))
+        $crate::Mut::__new($whole.__child(n, n + 1, n + 1, ::core::mem::offset_of!($name, $field)))
     }};
-    ([model] $field:ident, $whole:ident, $next:ident, $ty:ty) => {{
+    ([model] $field:ident, $whole:ident, $next:ident, $name:ident, $ty:ty) => {{
         let n = $next;
         $next += 1 + <$ty as $crate::Model>::NODES;
-        <$ty as $crate::Model>::__split($field, $whole.__child(n, n + 1, n + 1 + <$ty as $crate::Model>::NODES))
+        <$ty as $crate::Model>::__split($whole.__child(n, n + 1, n + 1 + <$ty as $crate::Model>::NODES, ::core::mem::offset_of!($name, $field)))
     }};
 }

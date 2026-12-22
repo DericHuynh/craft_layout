@@ -3838,8 +3838,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[inline(always)]
     fn derived_value<T>(&self, x: Id) -> &T {
+        // SAFETY: `x` has a value, a `T`.
+        unsafe { &*self.derived_place::<T>(x) }
+    }
+
+    /// Where computed cell `x`'s value is.
+    #[inline(always)]
+    fn derived_place<T>(&self, x: Id) -> *mut T {
         let fam = &self.gr().fams[fam_of(x) as usize];
-        unsafe { (*(*(fam.vals as *const Chunks<MaybeUninit<T>>)).at(slot_of(x))).assume_init_ref() }
+        unsafe { (*(fam.vals as *const Chunks<MaybeUninit<T>>)).at(slot_of(x)) as *mut T }
     }
 }
 
@@ -4453,8 +4460,10 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         for (s, v) in self.0.get_mut().vals.iter_mut().enumerate() { if present.contains(s as u32) { unsafe { v.assume_init_drop() } } }
     }
     fn entry(&self, s: u32) -> *const () {
-        // SAFETY: on the graph's thread, no rule running over the entry.
-        unsafe { (&(*self.0.get()).vals)[s as usize].as_ptr() as *const () }
+        // SAFETY: on the graph's thread, no rule running over the entry; `s`
+        // is one of its slots. (No reference to the value: its fields may be
+        // lent, `Cx::fields`.)
+        unsafe { let vals = &(*self.0.get()).vals; debug_assert!((s as usize) < vals.len()); vals.as_ptr().add(s as usize) as *const () }
     }
     fn free(&self, s: u32, present: bool) {
         // SAFETY: a value taken out of the graph (`bury`), read by nothing.
