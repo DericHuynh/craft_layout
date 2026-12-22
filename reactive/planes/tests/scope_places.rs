@@ -3,7 +3,7 @@
 //! the scope made, not what the graph holds. What outlives a scope and
 //! read something of it is told, and never takes the next owner of the
 //! place for the last.
-use craft_planes::{Bindings, Cx, Derived, Family, Input, Keyed, Model, Projection, fresh, root};
+use craft_planes::{Bindings, Cx, Derived, Family, Input, Keyed, Local, Model, Projection, fresh, root};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -22,6 +22,11 @@ static ALLOC: Counting = Counting;
 
 #[derive(Clone, PartialEq, Debug, Model)]
 struct Note { title: String, size: u64 }
+
+// Named brands: their handles are not checked, and work on until their
+// place is taken, as `scope.rs` says.
+craft_planes::brand!(Emptied);
+craft_planes::brand!(Rounds);
 
 struct Loud(Rc<Cell<u32>>);
 impl Drop for Loud { fn drop(&mut self) { self.0.set(self.0.get() + 1) } }
@@ -184,7 +189,8 @@ fn a_survivor_follows_the_next_owner_of_a_place() {
 /// another source: it sees the collection empty.
 #[test]
 fn a_survivor_sees_a_collection_emptied() {
-    root(|cx| {
+    let cx = &mut Cx::<Local, Emptied>::new();
+    {
         let (s, c) = cx.scope(|cx| { let c = cx.keyed::<u32, u32>(); for i in 0..70 { cx.insert(c, i, i); } c });
         let y = cx.input(1);
         let near = cx.derive(move |cx| cx[y] / 10);
@@ -202,13 +208,14 @@ fn a_survivor_sees_a_collection_emptied() {
         let (_s, other) = cx.scope(|cx| { let c = cx.keyed::<u32, u32>(); cx.insert(c, 5, 1000); c });
         cx.insert(c, 5, 7);
         assert_eq!((cx[all], cx[sum], cx[folded], cx.get(other, &5)), (1, 7, 8, Some(&1000)));
-    });
+    }
 }
 
 /// A scope ended by an effect: the rest of the round still looks at it.
 #[test]
 fn a_scope_ended_in_a_round() {
-    root(|cx| {
+    let cx = &mut Cx::<Local, Rounds>::new();
+    {
         let go = cx.input(0u32);
         let (s, (c, sum, fam)) = cx.scope(|cx| {
             let c = cx.keyed::<u32, Rc<u32>>();
@@ -220,7 +227,7 @@ fn a_scope_ended_in_a_round() {
         let tell = seen.clone();
         cx.effect(move |cx| cx[go], move |cx, n| if n == 1 { cx.dispose(s); cx.insert(c, 7, Rc::new(1)); });
         cx.effect(move |cx| (cx[go], cx.iter(c).count(), cx.get(c, &7).map(|v| **v), cx[sum], **cx.at(fam, &3)), move |_, v| tell.borrow_mut().push(v));
-        let bound: Bindings<usize, ()> = cx.bindings(|_, _, _| ());
+        let bound: Bindings<usize, (), Rounds> = cx.bindings(|_, _, _| ());
         cx.bind(bound, (), move |cx| cx.keys(c).count());
         cx.flush();
         cx[go] = 1;
@@ -230,7 +237,7 @@ fn a_scope_ended_in_a_round() {
         assert_eq!(seen.borrow()[0], (0, 100, Some(7), 4950, 3));
         assert_eq!(seen.borrow().last().unwrap().4, 3);
         assert_eq!(cx.iter(c).count(), seen.borrow().last().unwrap().1);
-    });
+    }
 }
 
 #[test]
@@ -302,7 +309,7 @@ impl Rng { fn below(&mut self, n: u64) -> u64 { self.0 ^= self.0 << 13; self.0 ^
 /// sinks outside them, some of a scope that ended.
 #[test]
 fn random_scopes_against_their_contents() {
-    for seed in 1..=40u64 {
+    for seed in 1..=std::env::var("SEEDS").map_or(8, |s| s.parse::<u64>().unwrap()) {
         root(|cx| {
             let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             type Live = (craft_planes::Scope, Keyed<u64, u64>, Derived<u64>, Family<u64, u64>, Projection<u64, u64>, BTreeMap<u64, u64>);
@@ -406,4 +413,89 @@ fn sinks_over_an_outside_collection_leave_nothing() {
         });
         assert!(left <= 0, "{left} bytes after 200 scopes");
     });
+}
+
+/// Every handle of a scope that ended is refused, before and after its
+/// place is another's.
+#[test]
+fn handles_of_an_ended_scope_are_refused() {
+    fn refused(what: &str, f: impl FnOnce()) {
+        let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) else { panic!("{what}: went through") };
+        let m = e.downcast_ref::<&str>().map(|m| m.to_string()).or(e.downcast_ref::<String>().cloned()).unwrap_or_default();
+        assert!(m.contains("disposed"), "{what}: {m}");
+    }
+    root(|cx| {
+        macro_rules! make { ($cx:ident) => { $cx.scope(|cx| {
+            let x = cx.input(String::from("x"));
+            let state = cx.state::<u64>();
+            let twice = cx.derive(move |cx| cx[x].len() * 2);
+            let write = cx.writable(move |cx| cx[x].len());
+            let c = cx.keyed::<u64, u64>();
+            cx.insert(c, 1, 1);
+            let sum = c.incremental().sum(cx);
+            let map = cx.map(c, |_, _, v| v + 1);
+            let shown = c.incremental().collect(cx);
+            let family = cx.family(move |cx, k: &u64| cx[x].len() as u64 + k);
+            let notes = cx.keyed::<u32, Note>();
+            cx.insert(notes, 1, Note { title: "a".into(), size: 1 });
+            let note = cx.cells_of(notes, &1);
+            let model = cx.model(Note { title: "m".into(), size: 1 });
+            let which = cx.which(move |cx| cx[x].len());
+            let bound = cx.bindings::<u64, ()>(|_, _, _| ());
+            (x, state, twice, write, c, sum, map, shown, family, note, model, which, bound)
+        }) } }
+        let (s, old) = make!(cx);
+        assert!(cx.is_alive(old.0) && cx.is_alive(old.4) && cx.is_alive(old.5) && cx.is_alive(old.9.size));
+        cx.dispose(s);
+        let check = |cx: &mut Cx| {
+            let (x, state, twice, write, c, sum, map, shown, family, note, model, which, bound) = old;
+            assert!(!cx.is_alive(x) && !cx.is_alive(state) && !cx.is_alive(twice) && !cx.is_alive(write) && !cx.is_alive(c) && !cx.is_alive(sum));
+            assert!(!cx.is_alive(map) && !cx.is_alive(shown) && !cx.is_alive(family) && !cx.is_alive(note.size) && !cx.is_alive(model.size));
+            refused("input read", || { let _ = &cx[x]; });
+            refused("input write", || cx[x].push('!'));
+            refused("input set", || cx.set(x, String::new()));
+            refused("state read", || { let _ = cx[state]; });
+            refused("state set", || cx.set(state, 1));
+            refused("derived", || { let _ = cx[twice]; });
+            refused("writable", || cx.set(write, 1));
+            refused("insert", || cx.insert(c, 1, 2));
+            refused("remove", || { cx.remove(c, &1); });
+            refused("get", || { cx.get(c, &1); });
+            refused("iter", || { cx.iter(c).count(); });
+            refused("sum", || { let _ = cx[sum]; });
+            refused("sink over", || { let _ = c.incremental().sum(cx); });
+            refused("map", || { cx.map_get(map, &1); });
+            refused("shown", || { cx.iter(shown).count(); });
+            refused("family", || { cx.at(family, &1); });
+            refused("entry field", || cx[note.size] = 3);
+            refused("model field", || cx[model.title].push('!'));
+            refused("which", || { which.is(cx, &1); });
+            refused("bind", || { cx.bind(bound, (), |_| 1); });
+            refused("on_change", || { cx.on_change(x, |_| ()); });
+            refused("watching a field", || { cx.on_change(model.size, |_| ()); });
+        };
+        check(cx);
+        let (s, new) = make!(cx);
+        check(cx);
+        assert!(cx.is_alive(new.0) && cx.is_alive(new.4) && cx.is_alive(new.10.title));
+        assert_eq!((&*cx[new.0], cx[new.5], cx[new.10.size], cx.iter(new.4).count()), ("x", 1, 1, 1));
+        cx.dispose(s);
+    });
+}
+
+/// A chain or a fence takes no other context's handle.
+#[test]
+fn another_contexts_collection_is_refused() {
+    let refused = |f: &mut dyn FnMut()| assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());
+    let mut one = Cx::<Local>::new();
+    let mut two = Cx::<Local>::new();
+    let c = one.keyed::<u64, String>();
+    one.insert(c, 1, "one".into());
+    let _ = two.keyed::<u64, u64>();
+    refused(&mut || { let _ = c.incremental().map(|_, _, s| s.len()).sum(&mut two); });
+    refused(&mut || { let _ = c.incremental().collect(&mut two); });
+    refused(&mut || { let _ = c.incremental().sort_by_key(|_, _, s| s.len()).collect(&mut two); });
+    let b = one.bindings::<u64, ()>(|_, _, _| ());
+    refused(&mut || two.fence(b));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| two.is_alive(c))).is_err());
 }

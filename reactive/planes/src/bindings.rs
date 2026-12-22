@@ -117,9 +117,9 @@ pub struct Bindings<T, D, B: Brand = Dynamic> { fam: u32, stamp: B::Stamp, _t: P
 /// A family a host can fence ([`Cx::fence`]): bindings and row sites.
 pub trait Fenced<B: Brand> {
     #[doc(hidden)]
-    fn fam(&self) -> u32;
+    fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32;
 }
-impl<T, D, B: Brand> Fenced<B> for Bindings<T, D, B> { fn fam(&self) -> u32 { self.fam } }
+impl<T, D, B: Brand> Fenced<B> for Bindings<T, D, B> { fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32 { cx.check_at(self.stamp, id(self.fam, WHOLE)); self.fam } }
 impl<T, D, B: Brand> Clone for Bindings<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Bindings<T, D, B> {}
 impl<'r, 's, 'p, T, D> Bindings<T, D, Fresh<'r, 's, 'p>> {
@@ -160,7 +160,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = self.new_fam(Kind::Effect, col);
         // SAFETY: just made, a `BindCol<M, B, T, D>`.
         unsafe { (*(self.g.get_mut().fams[fam as usize].ops as *const BindCol<M, B, T, D>)).fam.set(fam) };
-        Bindings { fam, stamp: B::stamp(self.root_id()), _t: PhantomData }
+        Bindings { fam, stamp: self.stamp_at(id(fam, WHOLE)), _t: PhantomData }
     }
 
     /// Fences `family`: the first values its new members deliver change
@@ -168,7 +168,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// elements just made, which its layout reads).
     /// [`fresh_fenced`](Self::fresh_fenced) says whether any wait.
     pub fn fence(&mut self, family: impl Fenced<B>) {
-        let fam = family.fam();
+        let fam = family.fam(self);
         self.g.get_mut().fams[fam as usize].fenced = true;
     }
 
@@ -207,7 +207,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// (`bind_shared`): one closure for many members. It lives until
     /// `unshare` and its last binding are both gone.
     pub fn share<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, compute: impl Fn(&Cx<M, B>, &D) -> T + Holds<M> + Outlives<B>) -> SharedCompute<T, D, B> {
-        B::check(family.stamp, self.root_id());
+        self.check_at(family.stamp, id(family.fam, WHOLE));
         let compute: Box<dyn Fn(&Cx<M, B>, &D) -> T + '_> = Box::new(move |cx, target| hot::call(|| compute(cx, target)));
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
@@ -219,14 +219,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Some(i) => { shared[i] = Some((compute, 0)); i }
             None => { shared.push(Some((compute, 0))); shared.len() - 1 }
         } as u32;
-        SharedCompute { fam: family.fam, index, stamp: B::stamp(self.root_id()), _t: PhantomData }
+        SharedCompute { fam: family.fam, index, stamp: family.stamp, _t: PhantomData }
     }
 
     /// A binding of `target` to shared compute `shared` (as `bind`), not
     /// owned by the scope being built: its owner ends it (`cx.dispose`),
     /// as a region does a row's.
     pub fn bind_shared<T: PartialEq + 'static, D: 'static>(&mut self, shared: SharedCompute<T, D, B>, target: D) -> Binding<B> {
-        B::check(shared.stamp, self.root_id());
+        self.check_at(shared.stamp, id(shared.fam, WHOLE));
         let col = self.bind_col::<T, D>(shared.fam);
         // SAFETY: under `&mut Cx`: no binding runs.
         let list = unsafe { &mut *col.shared.get() };
@@ -239,7 +239,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Ends shared compute `shared`: no binding may be made of it again,
     /// and it goes with its last binding (now, if it has none).
     pub fn unshare<T: PartialEq + 'static, D: 'static>(&mut self, shared: SharedCompute<T, D, B>) {
-        B::check(shared.stamp, self.root_id());
+        // Its family ended already, and took it.
+        if !self.alive_at(shared.stamp, id(shared.fam, WHOLE)) { return; }
         let col = self.bind_col::<T, D>(shared.fam);
         // SAFETY: under `&mut Cx`: no binding runs.
         let list = unsafe { &mut *col.shared.get() };
@@ -265,7 +266,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     fn bind_compute<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: Rule<M, B, T>, owned: bool) -> Binding<B> {
-        B::check(family.stamp, self.root_id());
+        self.check_at(family.stamp, id(family.fam, WHOLE));
         self.transaction(|cx| {
             let f = family.fam;
             let g = cx.g.get_mut();
@@ -284,7 +285,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fam.fresh |= fam.fenced;
             if owned { cx.own(id(f, s)); }
             let (scope, generation) = if owned { cx.building() } else { (scope::ROOT, 0) };
-            Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(cx.root_id()) }
+            Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(cx.root_id(), 0) }
         })
     }
 }

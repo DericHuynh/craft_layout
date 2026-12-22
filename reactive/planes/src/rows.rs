@@ -129,7 +129,7 @@ impl<B: Brand> Copy for RowTable<B> {}
 pub struct Site<T, D, B: Brand = Dynamic> { fam: u32, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
 impl<T, D, B: Brand> Clone for Site<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Site<T, D, B> {}
-impl<T, D, B: Brand> crate::Fenced<B> for Site<T, D, B> { fn fam(&self) -> u32 { self.fam } }
+impl<T, D, B: Brand> crate::Fenced<B> for Site<T, D, B> { fn fam<M: Mode>(&self, cx: &Cx<M, B>) -> u32 { cx.check_at(self.stamp, id(self.fam, WHOLE)); self.fam } }
 
 impl<'r, 's, 'p> RowTable<Fresh<'r, 's, 'p>> {
     /// This table as one of a scope within its own.
@@ -148,7 +148,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let col: Box<dyn Ops<M, B> + '_> = Box::new(FanCol);
         let fam = self.new_fam(Kind::Fan, col);
-        RowTable { fam, stamp: B::stamp(self.root_id()) }
+        RowTable { fam, stamp: self.stamp_at(id(fam, WHOLE)) }
     }
 
     /// A site of `table`: members computing `compute(cx, row, target)`,
@@ -162,7 +162,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         compute: impl Fn(&Cx<M, B>, u32, &D) -> T + Holds<M> + Outlives<B>,
         deliver: impl Fn(&mut Cx<M, B>, &mut D, &T) + Holds<M> + Outlives<B>,
     ) -> Site<T, D, B> {
-        B::check(table.stamp, self.root_id());
+        self.check_at(table.stamp, id(table.fam, WHOLE));
         self.before_write();
         let compute: Box<dyn Fn(&Cx<M, B>, u32, &D) -> T + '_> = Box::new(move |cx, row, target| hot::call(|| compute(cx, row, target)));
         let deliver: Box<dyn Fn(&mut Cx<M, B>, &mut D, &T) + '_> = Box::new(move |cx, target, value| hot::call(|| deliver(cx, target, value)));
@@ -181,13 +181,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.fams[fam as usize].placed = true;
         g.fams[table.fam as usize].fan_to.push(fam);
         self.fam_over(fam, &[table.fam]);
-        Site { fam, stamp: B::stamp(self.root_id()), _t: PhantomData }
+        Site { fam, stamp: self.stamp_at(id(fam, WHOLE)), _t: PhantomData }
     }
 
     /// A new row of `table`: its slot, its edge what `reads` reads (the
     /// row's own values: its entry).
     pub fn add_row(&mut self, table: RowTable<B>, reads: impl FnOnce(&Self)) -> u32 {
-        B::check(table.stamp, self.root_id());
+        self.check_at(table.stamp, id(table.fam, WHOLE));
         let g = self.g.get_mut();
         let fam = &mut g.fams[table.fam as usize];
         let s = match fam.free.pop() {
@@ -209,7 +209,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// delivered when this transaction ends (now, outside one), later ones
     /// when it changes. It ends with its row.
     pub fn put_member<T: PartialEq + 'static, D: 'static>(&mut self, site: Site<T, D, B>, row: u32, target: D) {
-        B::check(site.stamp, self.root_id());
+        self.check_at(site.stamp, id(site.fam, WHOLE));
         self.transaction(|cx| {
             let f = site.fam;
             let g = cx.g.get_mut();
@@ -248,7 +248,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// every member of the row runs again, as when its entry changes; its
     /// targets stay.
     pub fn rekey_row(&mut self, table: RowTable<B>, row: u32, reads: impl FnOnce(&Self)) {
-        B::check(table.stamp, self.root_id());
+        self.check_at(table.stamp, id(table.fam, WHOLE));
         self.transaction(|cx| {
             let x = id(table.fam, row);
             let g = cx.g();
@@ -264,10 +264,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Ends row `row` of `table`: its members in every site, and its edge.
     pub fn end_row(&mut self, table: RowTable<B>, row: u32) {
-        B::check(table.stamp, self.root_id());
+        // A table ended already (its scope's end) took its rows with it.
+        if !self.alive_at(table.stamp, id(table.fam, WHOLE)) { return; }
         let g = self.g.get_mut();
         let fam = &g.fams[table.fam as usize];
-        // A table ended already (its scope's end) took its rows with it.
         if row as usize >= fam.readers.len() || fam.marks.get(DEAD, row) { return; }
         for k in 0..fam.fan_to.len() {
             let g = self.g.get_mut();

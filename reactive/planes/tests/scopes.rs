@@ -93,7 +93,7 @@ fn an_effect_disposes_its_own_scope() {
 }
 
 #[test]
-#[should_panic(expected = "a cell read after its scope was disposed")]
+#[should_panic(expected = "a handle used after its scope was disposed")]
 fn reading_a_disposed_cell_panics() {
     craft_planes::root(|cx| {
         let x = cx.input(1u64);

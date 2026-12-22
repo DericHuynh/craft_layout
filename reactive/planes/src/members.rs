@@ -239,7 +239,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let mark = ran.clone();
         // `Holds<M>` whenever `source` is (an `Arc<AtomicBool>` is `Send`).
         let source = self.derive_in(move |cx: &Cx<M, B>| { mark.store(true, Ordering::Release); source(cx) });
-        let root = self.g.get_mut().root;
         // As `which`'s: unbounded, a handle is `Send`, `Sync`, and as
         // long-lived as the brand.
         self.before_write();
@@ -253,6 +252,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // Settled with the `which` families (the list is of families with
         // a settle).
         self.g.get_mut().whiches.push(fam);
-        Members { source, is: Family::at(id(fam, WHOLE), root) }
+        Members { source, is: Family::at(id(fam, WHOLE), self) }
     }
 }

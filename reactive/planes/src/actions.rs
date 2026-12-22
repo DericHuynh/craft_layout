@@ -145,9 +145,14 @@ impl<T, B: Brand, C: Brand> DiagnosticTarget<C> for Resource<T, B> where B: Unde
     fn diagnostic_id<M: Mode>(self, cx: &Cx<M, C>) -> u64 { self.cell.of(cx) }
 }
 
+impl<T, B: Brand, C: Brand> Lives<C> for Resource<T, B> where B: Under<C> {
+    fn __place(self) -> (C::Stamp, u64) { self.cell.__place() }
+}
+
 impl<T, B: Brand, C: Brand> Handle<C> for Resource<T, B> where B: Under<C> {
     fn raw(self) -> u64 { self.cell.id }
     fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.cell.stamp), root); }
+    fn __owner(self) -> Option<(u64, u32)> { B::generation(self.cell.stamp).map(|n| (self.cell.id, n)) }
 }
 
 crate::__lens_place!(write [T, H: Brand] Resource<T, H>);
@@ -179,9 +184,14 @@ impl<T, B: Brand, C: Brand> DiagnosticTarget<C> for Optimistic<T, B> where B: Un
     fn diagnostic_id<M: Mode>(self, cx: &Cx<M, C>) -> u64 { self.cell.of(cx) }
 }
 
+impl<T, B: Brand, C: Brand> Lives<C> for Optimistic<T, B> where B: Under<C> {
+    fn __place(self) -> (C::Stamp, u64) { self.cell.__place() }
+}
+
 impl<T, B: Brand, C: Brand> Handle<C> for Optimistic<T, B> where B: Under<C> {
     fn raw(self) -> u64 { self.cell.id }
     fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.cell.stamp), root); }
+    fn __owner(self) -> Option<(u64, u32)> { B::generation(self.cell.stamp).map(|n| (self.cell.id, n)) }
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
@@ -264,7 +274,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
         };
         let generation = a.jobs[index as usize].generation;
-        let t = Task { index, generation, stamp: B::stamp(self.root_id()) };
+        let t = Task { index, generation, stamp: B::stamp(self.root_id(), 0) };
         // The first poll can flush an effect that disposes this scope.
         // Register before polling. Actions own their own rollback cleanup.
         if let Some((i, _)) = action {
@@ -520,7 +530,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             None => { a.acts.push(ActRec { generation: 0, live: true, open: 1, undos: Vec::new(), task: None, affects: Vec::new() }); a.acts.len() as u32 - 1 }
         };
         let generation = a.acts[index as usize].generation;
-        let action = Action { index, generation, stamp: B::stamp(self.root_id()) };
+        let action = Action { index, generation, stamp: B::stamp(self.root_id(), 0) };
         // A start callback or its flush may dispose the scope before the
         // producer is scheduled. Install rollback before either can run.
         if self.g.get_mut().sc.building != crate::scope::ROOT {

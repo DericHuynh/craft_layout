@@ -106,7 +106,7 @@ fn disposal_during_delivery_keeps_inputs_and_allocations_alive_until_burial() {
 craft_planes::brand!(PersistentInputs);
 
 #[test]
-fn persistent_inputs_keep_their_values_until_reuse_or_context_drop() {
+fn a_named_brands_inputs_keep_their_values_until_reuse_or_context_drop() {
     macro_rules! check {
         ($brand:ty) => {{
             let log = Log::default();
@@ -125,7 +125,6 @@ fn persistent_inputs_keep_their_values_until_reuse_or_context_drop() {
             assert_eq!(*log.borrow(), ["allocation", "allocation"]);
         }};
     }
-    check!(craft_planes::Dynamic);
     check!(PersistentInputs);
 }
 

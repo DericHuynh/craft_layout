@@ -88,15 +88,19 @@ impl<R, F, B: Brand> Field<R, F, B> {
     #[doc(hidden)]
     pub fn __first(self) -> u32 { self.first }
     fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
-        C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id());
-        if C::SCOPED && cx.gr().fams[fam_of(self.value) as usize].kind == Kind::Retired { disposed(); }
+        cx.check_at(<B as Under<C>>::restamp(self.stamp), self.value);
         self.value
     }
+}
+
+impl<R, F, B: Brand, C: Brand> Lives<C> for Field<R, F, B> where B: Under<C> {
+    fn __place(self) -> (C::Stamp, u64) { (<B as Under<C>>::restamp(self.stamp), self.value) }
 }
 
 impl<R, F, B: Brand, C: Brand> Handle<C> for Field<R, F, B> where B: Under<C> {
     fn raw(self) -> u64 { if self.node == WHOLE_NODE { self.value } else { id(self.af, self.node) } }
     fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.stamp), root); }
+    fn __owner(self) -> Option<(u64, u32)> { B::generation(self.stamp).map(|n| (self.value, n)) }
 }
 
 #[cfg(feature = "diagnostics")]
@@ -150,7 +154,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // SAFETY: numbers only; only the bound changes.
             self.cleanup_in_scope(unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + '_>, crate::scope::Cleanup<M, B>>(end) });
         }
-        let whole = Field { value: v.id, af, node: WHOLE_NODE, first: base, end: base + n, offset: 0, stamp: B::stamp(self.root_id()), _t: PhantomData };
+        let whole = Field { value: v.id, af, node: WHOLE_NODE, first: base, end: base + n, offset: 0, stamp: self.stamp_at(v.id), _t: PhantomData };
         T::__cells(whole)
     }
 
@@ -253,7 +257,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 b
             }
         };
-        let whole = Field { value: id(f, s), af, node: WHOLE_NODE, first: base, end: base + V::NODES, offset: 0, stamp: B::stamp(self.root_id()), _t: PhantomData };
+        let whole = Field { value: id(f, s), af, node: WHOLE_NODE, first: base, end: base + V::NODES, offset: 0, stamp: self.stamp_at(id(f, s)), _t: PhantomData };
         V::__cells(whole)
     }
 

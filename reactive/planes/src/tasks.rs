@@ -271,6 +271,7 @@ use super::*;
 /// What handles read through while a future is polled.
 pub(crate) trait AnyCx {
     fn root(&self) -> u64;
+    fn generation(&self, x: Id) -> u32;
     /// Cell `x`, checked to be of `kind` and value type `value`, brought up
     /// to date and read (tracked): its family's column (`Fam::vals`), for
     /// the handle (which knows the type) to find the value in.
@@ -329,6 +330,7 @@ fn current() -> &'static dyn AnyCx {
 
 impl<M: Mode, B: Brand> AnyCx for Cx<M, B> {
     fn root(&self) -> u64 { self.root_id() }
+    fn generation(&self, x: Id) -> u32 { if (fam_of(x) as usize) < self.gr().fams.len() { self.gr().generation(x) } else { u32::MAX } }
     fn untrack_in(&self, f: &mut dyn FnMut()) { self.untrack(|_| f()) }
     fn depend(&self, x: Id, kind: Kind, value: TypeId) {
         let (f, s) = (fam_of(x), slot_of(x));
@@ -371,6 +373,7 @@ macro_rules! reads {
             pub fn depend_on(self) {
                 let cx = current();
                 B::check(self.stamp, cx.root());
+                if let Some(n) = B::generation(self.stamp) && cx.generation(self.id) != n { disposed(); }
                 cx.depend(self.id, $kind, type_key::<T>())
             }
             /// `f` of the cell's value, read by a future while its context
@@ -378,6 +381,7 @@ macro_rules! reads {
             pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
                 let cx = current();
                 B::check(self.stamp, cx.root());
+                if let Some(n) = B::generation(self.stamp) && cx.generation(self.id) != n { disposed(); }
                 let $col = cx.read(self.id, $kind, type_key::<T>());
                 let $s = slot_of(self.id);
                 // SAFETY: `read` checked the family's kind, value type (`T`'s)
@@ -543,7 +547,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         };
         fam.marks.set(DIRTY, s);
         self.own(id(fam_id, s));
-        Async::at(id(fam_id, s), self.g.get_mut().root)
+        Async::at(id(fam_id, s), self)
     }
 }
 

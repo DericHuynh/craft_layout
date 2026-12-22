@@ -167,9 +167,8 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
         unsafe { (*(g.fams[f as usize].vals as *const Chunks<MaybeUninit<A::Out>>)).push(MaybeUninit::uninit()) };
         g.fams[f as usize].slot();
         g.fams[f as usize].marks.set(DIRTY, 0);
-        let root = g.root;
         cx.fam_over(f, &[m, src]);
-        Derived::at(id(f, 0), root)
+        Derived::at(id(f, 0), cx)
     }
 
     /// Fold the cached contributions of this map into one reactive value.

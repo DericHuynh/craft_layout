@@ -59,13 +59,7 @@ impl<B: Brand, H: Under<B>, K, V> Depend<B> for Projection<K, V, H> {
 impl<K, V, B: Brand> Projection<K, V, B> {
     /// Maintain a result over this projection, refreshing the producer
     /// before each evaluation. Use [`Cx::iter`] to read the current entries.
-    pub fn incremental<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed::at(self.id, 0).restamp(self.stamp), producer(fam_of(self.id))) }
-}
-
-impl<K, V, B: Brand> Keyed<K, V, B> {
-    /// The same handle with `stamp` (a projection's collection, read as a
-    /// collection by its chains).
-    pub(crate) fn restamp(mut self, stamp: B::Stamp) -> Self { self.stamp = stamp; self }
+    pub fn incremental<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed { id: self.id, stamp: self.stamp, _t: PhantomData }, producer(fam_of(self.id))) }
 }
 
 /// The edits a projection's rule makes to its collection. A write of a
@@ -296,7 +290,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if kind == Kind::Sum { self.g.get_mut().diagnostics.created(id(o + 1, 0), None); }
         self.own_fam(o);
         self.own_fam(o + 1);
-        Projection::at(id(o, WHOLE), self.g.get_mut().root)
+        Projection::at(id(o, WHOLE), self)
     }
 
     /// Writes `key`'s entry of output collection `f` to `v` (`None`:
@@ -353,6 +347,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// runs its stages alone, and a reader of a key runs again only when
     /// that key's item changes. Composes: a projection's own chains.
     pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
+        cx.check_at(self.c.stamp, self.c.id);
         let src = fam_of(self.c.id);
         // A sink of its source: noted on its writes; a sum for the marks
         // (a cell its stages read folds everything again).

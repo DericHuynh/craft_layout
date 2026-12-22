@@ -10,8 +10,7 @@
 //!   slot goes to its family's free list, to be reused by the next cell of
 //!   the family (one type, one closure type: the same types);
 //! - a family, a collection or a sum is emptied (its values and keys
-//!   dropped); it works on, empty, for a handle that outlives it, until
-//!   its place too is taken by a later one of the same type.
+//!   dropped), and its place too goes to a later one of the same type.
 //!
 //! What outlives the scope and read any of it (a cell given a handle)
 //! reads it no more: it runs again if the collection it read is emptied,
@@ -20,12 +19,17 @@
 //! Nothing is dropped while a flush runs: an effect's apply may dispose its
 //! own scope and go on running; its closures go when the flush ends.
 //!
-//! A handle outlives its cell (handles are plain ids): reading a disposed
-//! derived cell panics; once the slot is reused, the handle reads the new
-//! cell, of the same type (a stale handle is a bug in the program, never
-//! undefined behaviour), and so with a family's. An input of a persistent context keeps its value
-//! until its slot is reused. Fresh scopes may own borrowed data and retire
-//! their allocations only after all borrowers, including callbacks, exit.
+//! A handle outlives what it names (handles are plain ids). With the
+//! default brand it carries which of its place's owners it is of, so using
+//! it once the scope's memory has gone (at once, outside a flush) panics,
+//! whoever has the place since; [`Cx::is_alive`] asks. A named brand's
+//! handles carry nothing: one used after its scope panics (a derived
+//! cell's), reads the last value (an input's) or finds nothing (a
+//! collection's) until its place goes to another of the same type, and
+//! then reads that: a bug in the program, never undefined behaviour. A
+//! fresh context's cannot leave their scope. Fresh scopes may own borrowed
+//! data and retire their allocations only after all borrowers, including
+//! callbacks, exit.
 
 use super::*;
 
@@ -228,7 +232,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// handler type: its index, generation and stamp.
     fn add_handler(&mut self, f: HandlerFn<M, B>) -> (u32, u32, B::Stamp) {
         self.assert_building_live();
-        let stamp = B::stamp(self.root_id());
+        let stamp = B::stamp(self.root_id(), 0);
         let sc = &mut self.g.get_mut().sc;
         let scope = sc.building;
         let index = match sc.handlers_free.pop() {
@@ -421,7 +425,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// it later; `None` at the root.
     pub fn this(&self) -> Option<Scope<B>> {
         let sc = &self.gr().sc;
-        (sc.building != ROOT).then(|| Scope { index: sc.building, generation: sc.recs[sc.building as usize].generation, stamp: B::stamp(self.root_id()) })
+        (sc.building != ROOT).then(|| Scope { index: sc.building, generation: sc.recs[sc.building as usize].generation, stamp: B::stamp(self.root_id(), 0) })
     }
 
     /// Whether `scope` has not ended.
@@ -455,7 +459,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
         };
         if parent != ROOT { sc.recs[parent as usize].children.push(index); }
-        let scope = Scope { index, generation: sc.recs[index as usize].generation, stamp: B::stamp(self.root_id()) };
+        let scope = Scope { index, generation: sc.recs[index as usize].generation, stamp: B::stamp(self.root_id(), 0) };
         (scope, self.in_owner(index, build))
     }
 
@@ -758,7 +762,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g.get_mut();
         let fam = &g.fams[f as usize];
         let (first, last) = if fam.produced { (f, f + 1) } else if fam.produces { (f - 1, f) } else { (f, f) };
-        if (first..=last).any(|f| { let fam = &g.fams[f as usize]; fam.ended != Ended::Emptied || fam.users != 0 }) { return; }
+        if (first..=last).any(|f| { let fam = &g.fams[f as usize]; fam.ended != Ended::Emptied || fam.users != 0 || fam.generation == LAST_GENERATION }) { return; }
         for f in first..=last { g.fams[f as usize].ended = Ended::Free; }
         g.sc.places.entry(g.fams[last as usize].column).or_default().push(first);
     }
@@ -790,6 +794,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &mut self.g().fams[f as usize];
         // Still queued: it is on the graph's list.
         new.queued = fam.queued;
+        new.generation = fam.generation;
         let old = core::mem::replace(fam, new);
         // SAFETY: the graph owned the column.
         unsafe { (*old.ops).release(&present, &dead); drop(Box::from_raw(old.ops)); }
@@ -805,7 +810,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // SAFETY: the column lives with the graph; the slot is dead.
             unsafe { (*fam.ops).free(slot_of(x), present) };
             // A site family's slots are its row table's to place.
-            if reusable && !fam.placed { fam.free.push(slot_of(x)); }
+            if reusable && !fam.placed { fam.vacate_slot(slot_of(x)); }
         }
         g.sc.graveyard = cells;
         g.sc.graveyard.clear();
@@ -844,7 +849,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let fam = &mut self.g.get_mut().fams[f as usize];
                 if matches!(kind, Kind::Sum | Kind::MapFold | Kind::Project) { fam.slot(); fam.marks.set(DIRTY, 0); }
             }
-            self.g.get_mut().fams[f as usize].ended = Ended::Emptied;
+            let fam = &mut self.g.get_mut().fams[f as usize];
+            fam.ended = Ended::Emptied;
+            fam.generation += 1;
             // A fresh context's goes once its scope's frames have.
             if !B::SCOPED { self.leave_place(f); }
         }
@@ -877,7 +884,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let mut left = Fam::new(Kind::Retired, Box::new(Retired));
                 let old = &mut g.fams[f as usize];
                 (left.column, left.produced, left.produces) = (old.column, old.produced, old.produces);
-                (left.users, left.ended, left.queued) = (old.users, old.ended, old.queued);
+                (left.users, left.ended, left.queued, left.generation) = (old.users, old.ended, old.queued, 0);
                 let old = core::mem::replace(old, left);
                 // SAFETY: the unique family has been cleared and no frame
                 // can still be using it. The graph now owns the empty column.

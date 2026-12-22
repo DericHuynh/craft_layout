@@ -846,6 +846,11 @@ struct Fam<M: Mode, B: Brand> {
     /// An effect family's slots' creation numbers: the flush delivers in
     /// creation order across families.
     made: Col<u64>,
+    /// How many families have ended at this place, and how many cells at
+    /// each slot (up to the last that let one go): what a [`Dynamic`]
+    /// handle names besides its place.
+    generation: u32,
+    generations: Vec<u32>,
     /// Its typed column, owned (`Box::into_raw`; freed with the graph): a
     /// raw pointer, so pointers into it stay valid as the tables move.
     ops: *mut dyn Ops<M, B>,
@@ -864,13 +869,24 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
             notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, produces: false, uses: Vec::new(), users: 0, ended: Ended::No,
             // SAFETY: just made.
-            column: unsafe { (*ops).column() }, made: Col::new(), ops, vals,
+            column: unsafe { (*ops).column() }, made: Col::new(), generation: 0, generations: Vec::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
         self.marks.ensure(self.readers.len() as u32);
         self.readers.push(NONE);
         if !matches!(self.kind, Kind::Input | Kind::State | Kind::Keyed) { self.sources.push(NONE); }
+    }
+    /// Slot `s`'s cell is gone: the slot is another's to take.
+    fn vacate_slot(&mut self, s: u32) {
+        // An effect's handle tells by its creation number.
+        if B::DROPS && !B::SCOPED && self.kind != Kind::Effect {
+            let at = s as usize;
+            if self.generations.len() <= at { self.generations.resize(at + 1, self.generation); }
+            self.generations[at] += 1;
+            if self.generations[at] == LAST_GENERATION { return; }
+        }
+        self.free.push(s);
     }
 }
 
@@ -1030,9 +1046,16 @@ pub trait Brand {
     #[doc(hidden)]
     type Stamp: Copy + 'static;
     #[doc(hidden)]
-    fn stamp(root: u64) -> Self::Stamp;
+    fn stamp(root: u64, generation: u32) -> Self::Stamp;
     #[doc(hidden)]
     fn check(stamp: Self::Stamp, root: u64);
+    /// Which of its place's owners a handle names, if it says.
+    #[doc(hidden)]
+    fn generation(stamp: Self::Stamp) -> Option<u32>;
+    /// A disposed input's value goes with its scope: no handle reads it
+    /// after (a named brand's may, until its place is another's).
+    #[doc(hidden)]
+    const DROPS: bool;
     #[doc(hidden)]
     fn claim();
     /// Its scopes have lifetimes of their own ([`Fresh`]): what a flush's
@@ -1041,17 +1064,29 @@ pub trait Brand {
     const SCOPED: bool = false;
 }
 
-/// The default brand: handles carry their context's number, checked.
+/// The default brand: handles carry their context's number and which of
+/// their place's owners they name, both checked: a handle used after what
+/// it named was disposed panics, whatever has the place since.
 pub enum Dynamic {}
+
+/// The bits of a [`Dynamic`] handle's stamp that are its context's number;
+/// the rest are its place's generation.
+const ROOT_BITS: u32 = 40;
+/// A place's last generation: it is not reused past it, so no handle ever
+/// names another's cell.
+const LAST_GENERATION: u32 = (1 << (64 - ROOT_BITS)) - 1;
 
 impl Brand for Dynamic {
     type Stamp = u64;
     #[inline(always)]
-    fn stamp(root: u64) -> u64 { root }
+    fn stamp(root: u64, generation: u32) -> u64 { root | (generation as u64) << ROOT_BITS }
     #[inline(always)]
     fn check(stamp: u64, root: u64) {
-        if stamp != root { wrong_context() }
+        if (stamp ^ root) << (64 - ROOT_BITS) != 0 { wrong_context() }
     }
+    #[inline(always)]
+    fn generation(stamp: u64) -> Option<u32> { Some((stamp >> ROOT_BITS) as u32) }
+    const DROPS: bool = true;
     fn claim() {}
 }
 
@@ -1061,7 +1096,7 @@ fn wrong_context() -> ! { panic!("a handle used with a context other than its ow
 
 #[cold]
 #[inline(never)]
-fn disposed() -> ! { panic!("a cell read after its scope was disposed") }
+fn disposed() -> ! { panic!("a handle used after its scope was disposed") }
 
 /// A fresh brand: the context [`fresh`] makes, told apart by a lifetime of
 /// its own (`'b`, which no other context has: each call gives a new one).
@@ -1124,9 +1159,12 @@ pub struct Fresh<'r, 's, 'p>(PhantomData<(fn(&'r ()) -> &'r (), &'s &'p ())>);
 impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
     type Stamp = ();
     #[inline(always)]
-    fn stamp(_: u64) {}
+    fn stamp(_: u64, _: u32) {}
     #[inline(always)]
     fn check(_: (), _: u64) {}
+    #[inline(always)]
+    fn generation(_: ()) -> Option<u32> { None }
+    const DROPS: bool = true;
     fn claim() { panic!("a fresh brand's context is made by `fresh` alone") }
     const SCOPED: bool = true;
 }
@@ -1264,9 +1302,12 @@ pub trait Named: 'static {}
 impl<N: Named> Brand for N {
     type Stamp = ();
     #[inline(always)]
-    fn stamp(_: u64) {}
+    fn stamp(_: u64, _: u32) {}
     #[inline(always)]
     fn check(_: (), _: u64) {}
+    #[inline(always)]
+    fn generation(_: ()) -> Option<u32> { None }
+    const DROPS: bool = false;
     fn claim() { claim_brand(TypeId::of::<N>(), core::any::type_name::<N>()) }
 }
 
@@ -1341,6 +1382,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        assert!(root < 1 << ROOT_BITS, "too many contexts made");
         let mut cx = Cx { g: UnsafeCell::new(Graph {
             #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
             code_version: hot::version(),
@@ -1356,6 +1398,56 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[inline(always)]
     fn root_id(&self) -> u64 { self.gr().root }
+
+    /// The stamp of a handle to what is at `x` now.
+    #[inline(always)]
+    fn stamp_at(&self, x: Id) -> B::Stamp {
+        let g = self.gr();
+        B::stamp(g.root, g.generation(x))
+    }
+
+    /// Checks that a handle stamped `stamp` is this context's, and that `x`
+    /// is still what it was made for.
+    #[inline(always)]
+    fn check_at(&self, stamp: B::Stamp, x: Id) {
+        B::check(stamp, self.root_id());
+        self.check_owner(B::generation(stamp), x);
+        // A self-disposing callback can still have a fresh context's handle.
+        // Do not let it repopulate a detached family, even while its
+        // closure is pinned by the active owner.
+        if B::SCOPED && self.gr().fams[fam_of(x) as usize].kind == Kind::Retired { disposed(); }
+    }
+
+    /// Whether what handle `h` names is still there: not disposed, by its
+    /// scope or by itself. (A named brand's handle, which is not checked,
+    /// says so only until its place is another's.)
+    pub fn is_alive(&self, h: impl Lives<B>) -> bool {
+        let (stamp, x) = h.__place();
+        self.alive_at(stamp, x)
+    }
+
+    fn alive_at(&self, stamp: B::Stamp, x: Id) -> bool {
+        B::check(stamp, self.root_id());
+        let g = self.gr();
+        let fam = &g.fams[fam_of(x) as usize];
+        if B::generation(stamp).is_some_and(|n| g.generation(x) != n) || fam.ended != Ended::No { return false; }
+        slot_of(x) == WHOLE || !fam.marks.get(DEAD, slot_of(x))
+    }
+
+    #[inline(always)]
+    fn check_owner(&self, generation: Option<u32>, x: Id) {
+        if let Some(n) = generation && self.gr().generation(x) != n { disposed() }
+    }
+}
+
+impl<M: Mode, B: Brand> Graph<M, B> {
+    /// How many times `x`'s place has changed hands: its slot's, or its
+    /// family's (a family's or collection's handle, a sum's).
+    #[inline(always)]
+    fn generation(&self, x: Id) -> u32 {
+        let fam = &self.fams[fam_of(x) as usize];
+        match fam.generations.get(slot_of(x) as usize) { Some(&n) => n, None => fam.generation }
+    }
 }
 
 impl<M: Mode, B: Brand> Default for Cx<M, B> {
@@ -1404,6 +1496,15 @@ pub trait Handle<B: Brand>: Copy {
     fn raw(self) -> u64;
     #[doc(hidden)]
     fn __check_root(self, _root: u64) {}
+    #[doc(hidden)]
+    fn __owner(self) -> Option<(u64, u32)> { None }
+}
+
+/// What [`Cx::is_alive`] asks after: every handle (a cell's, a family's, a
+/// collection's, a model's field's).
+pub trait Lives<B: Brand>: Copy {
+    #[doc(hidden)]
+    fn __place(self) -> (B::Stamp, u64);
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
@@ -1416,6 +1517,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = self.gr().fams.0.get(fam_of(x) as usize).expect("invalid cell family");
         let s = slot_of(x);
         assert!((s as usize) < fam.readers.len() && !fam.marks.get(DEAD, s), "invalid or disposed cell");
+        if let Some((x, n)) = h.__owner() { self.check_owner(Some(n), x); }
         x
     }
 }
@@ -1469,21 +1571,25 @@ macro_rules! handle {
             #[inline(always)]
             // `Async::at` makes async cells only, which need `std`.
             #[cfg_attr(not(feature = "std"), allow(dead_code))]
-            fn at(id: Id, root: u64) -> Self { $name { id, stamp: B::stamp(root), _t: PhantomData } }
+            fn at<M: Mode>(id: Id, cx: &Cx<M, B>) -> Self { $name { id, stamp: cx.stamp_at(id), _t: PhantomData } }
             /// The handle's slot, checked to be `cx`'s: by its number
             /// ([`Dynamic`]), or by its type alone (a named brand).
             #[inline(always)]
             fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
-                C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id());
-                // A self-disposing callback can still have this handle.
-                // Do not let it repopulate a detached family, even while
-                // its closure is pinned by the active owner.
-                if C::SCOPED && cx.gr().fams[fam_of(self.id) as usize].kind == Kind::Retired { disposed(); }
+                cx.check_at(<B as Under<C>>::restamp(self.stamp), self.id);
                 self.id
             }
         }
     };
 }
+macro_rules! lives {
+    ($($name:ident <$($t:ident),*>),*) => {$(
+        impl<$($t,)* B: Brand, C: Brand> Lives<C> for $name<$($t,)* B> where B: Under<C> {
+            fn __place(self) -> (C::Stamp, u64) { (<B as Under<C>>::restamp(self.stamp), self.id) }
+        }
+    )*};
+}
+lives!(Input<T>, State<T>, Derived<T>, Async<T>, Writable<T>, Family<K, V>, Keyed<K, V>, Projection<K, V>, Map<K, W>, ProjectedMap<K, W>);
 /// The cells' handles are [`Handle`]s.
 macro_rules! cell_handle {
     ($name:ident) => {
@@ -1492,6 +1598,8 @@ macro_rules! cell_handle {
             fn raw(self) -> u64 { self.id }
             #[inline(always)]
             fn __check_root(self, root: u64) { C::check(<B as Under<C>>::restamp(self.stamp), root); }
+            #[inline(always)]
+            fn __owner(self) -> Option<(u64, u32)> { B::generation(self.stamp).map(|n| (self.id, n)) }
         }
     };
 }
@@ -2752,7 +2860,7 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
     fn value(&self) -> TypeId { type_key::<T>() }
 
     fn free(&self, s: u32, present: bool) {
-        if B::SCOPED && present {
+        if B::DROPS && present {
             // SAFETY: retirement took PRESENT. Burial runs once, before
             // the slot can be reused and while its borrowed data is live.
             unsafe { (&mut *self.vals.get())[s as usize].assume_init_drop(); }
@@ -2762,7 +2870,7 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
     fn release(&mut self, present: &Plane, _: &Plane) {
         if !core::mem::needs_drop::<T>() { return; }
         let vals = self.vals.get_mut();
-        if B::SCOPED {
+        if B::DROPS {
             for (s, value) in vals.iter_mut().enumerate() {
                 if present.contains(s as u32) {
                     // SAFETY: only initialized slots retain PRESENT.
@@ -2797,7 +2905,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let s = match fam.free.pop() {
             Some(s) => {
                 let slot = &mut vals[s as usize];
-                if B::SCOPED { slot.write(v); }
+                if B::DROPS { slot.write(v); }
                 // SAFETY: persistent slots still hold the previous value.
                 else { unsafe { *slot.assume_init_mut() = v; } }
                 fam.marks.revive(s);
@@ -2805,9 +2913,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             None => { vals.push(MaybeUninit::new(v)); fam.slot(); vals.len() as u32 - 1 }
         };
-        if B::SCOPED { fam.marks.set(PRESENT, s); }
+        if B::DROPS { fam.marks.set(PRESENT, s); }
         self.own(id(f, s));
-        Input::at(id(f, s), self.g.get_mut().root)
+        Input::at(id(f, s), self)
     }
 
     #[inline(always)]
@@ -3148,7 +3256,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             None => { let s = packed.push(); fam.slot(); s }
         };
         self.own(id(f, s));
-        State::at(id(f, s), self.g.get_mut().root)
+        State::at(id(f, s), self)
     }
 
 }
@@ -3503,7 +3611,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Some(s) => { rules.put(s, f); s }
             None => { let s = rules.push(f); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); s }
         };
-        Derived::at(self.derived_made(fam_id, s), self.g.get_mut().root)
+        Derived::at(self.derived_made(fam_id, s), self)
     }
 
     #[inline(always)]
@@ -3599,10 +3707,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         fam.marks.set(DIRTY, s);
         let x = id(fam_id, s);
         self.own(x);
-        let g = self.g.get_mut();
         #[cfg(all(feature = "hot-reload", debug_assertions, not(target_family = "wasm")))]
-        g.code_sites.insert(core::panic::Location::caller(), x);
-        Derived::at(x, g.root)
+        self.g.get_mut().code_sites.insert(core::panic::Location::caller(), x);
+        Derived::at(x, self)
     }
 
     /// A derived cell that may also be written (`cx[w] = v`, `cx.set`): the
@@ -3611,7 +3718,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn writable<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Writable<T, B> {
         let d = self.derive_in(f);
-        Writable::at(d.id, self.g.get_mut().root)
+        Writable::at(d.id, self)
     }
 
     /// The key `source` chooses, asked per key ([`Which::is`]): a list's
@@ -3619,7 +3726,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// two rows, not all.
     pub fn which<K: Ord + Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> K + Holds<M> + Outlives<B>>(&mut self, source: F) -> Which<K, B> {
         let source = self.derive_now(source);
-        let root = self.g.get_mut().root;
         // The same as `family`, unbounded: a handle is `Send`, `Sync`, and
         // as long-lived as the brand.
         self.before_write();
@@ -3631,7 +3737,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = self.new_fam(Kind::Member, col);
         self.g.get_mut().fams[fam as usize].transient = true;
         self.g.get_mut().whiches.push(fam);
-        Which { source, is: Family::at(id(fam, WHOLE), root) }
+        Which { source, is: Family::at(id(fam, WHOLE), self) }
     }
 
     /// Writes `v` to input `h` and returns the value it had.
@@ -3843,7 +3949,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, f);
         self.own(id(f, s));
         let (scope, generation) = self.building();
-        Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
+        Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(self.root_id(), 0) }
     }
 
     /// Derived slot `s` of family `f`, its rule in place: dirty, owned by
@@ -3917,7 +4023,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         effect_bits::enqueue_family(&mut fam.queued, &mut g.pending, fam_id);
         self.own(id(fam_id, s));
         let (scope, generation) = self.building();
-        Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
+        Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id(), 0) }
     }
 }
 
@@ -3932,7 +4038,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f) });
         let fam = self.new_fam(Kind::Member, col);
-        Family::at(id(fam, WHOLE), self.g.get_mut().root)
+        Family::at(id(fam, WHOLE), self)
     }
 
     /// A family whose rule may read other keys of the same family (it is
@@ -3948,8 +4054,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         type Col<K, V, F, B> = DerivedCol<Keys<K>, V, PerKeyOf<F, Family<K, V, B>>>;
         let col = Box::new(Col::<K, V, F, B> { space: Keys::new(), vals: Chunks::new(), task: PerKeyOf { rule, this: core::cell::Cell::new(None) } });
         let fam = self.new_fam(Kind::Member, col);
+        let this = Family::<K, V, B>::at(id(fam, WHOLE), self);
         let g = self.g.get_mut();
-        let this = Family::<K, V, B>::at(id(fam, WHOLE), g.root);
         // SAFETY: just made, a `Col<K, V, F, B>`.
         unsafe { (*(g.fams[fam as usize].ops as *const Col<K, V, F, B>)).task.this.set(Some(this)) };
         this
@@ -4163,7 +4269,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn keyed_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self, index: Sorted<K>) -> Keyed<K, V, B> {
         let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData::new(index))));
         let fam = self.new_fam(Kind::Keyed, col);
-        Keyed::at(id(fam, WHOLE), self.g.get_mut().root)
+        Keyed::at(id(fam, WHOLE), self)
     }
 
     /// Family `f`'s collection: boxed, so it stays put while the graph's
@@ -4699,7 +4805,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
     fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
         let src = fam_of(self.of(cx));
         let m = cx.map_over::<K, V, W, PerEntry<F>, false>(src, PerEntry(f));
-        Map::at(m, cx.g.get_mut().root)
+        Map::at(m, cx)
     }
 }
 
@@ -4710,7 +4816,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
     fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
         let src = <Self as project::Collection<B>>::fam_in(self, cx);
         let m = cx.map_over::<K, V, W, PerEntry<F>, true>(src, PerEntry(f));
-        ProjectedMap::at(m, cx.g.get_mut().root)
+        ProjectedMap::at(m, cx)
     }
 }
 
@@ -4723,7 +4829,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W
         let src = cx.map_src(from);
         let m = cx.map_over::<K, (), W, _, false>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
         cx.fam_over(fam_of(m), &[from]);
-        Map::at(m, cx.g.get_mut().root)
+        Map::at(m, cx)
     }
 }
 
@@ -4736,7 +4842,7 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W
         let src = cx.map_src(from);
         let m = cx.map_over::<K, (), W, _, true>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
         cx.fam_over(fam_of(m), &[from]);
-        ProjectedMap::at(m, cx.g.get_mut().root)
+        ProjectedMap::at(m, cx)
     }
 }
 

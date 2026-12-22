@@ -491,6 +491,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// items, the closures. The column holds only those.)
     fn sink<A: Agg<M, B, K, S::Out>>(self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> {
         cx.before_write();
+        cx.check_at(self.c.stamp, self.c.id);
         let src = fam_of(self.c.id);
         let col = if self.from == NONE { Self::fold_col::<A, false>(src, self.from, self.s, agg) } else { Self::fold_col::<A, true>(src, self.from, self.s, agg) };
         let f = cx.new_fam(Kind::Sum, col);
@@ -499,7 +500,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         g.fams[f as usize].marks.set(DIRTY, 0);
         g.fams[src as usize].notify.push(id(f, 0));
         cx.fam_over(f, &[src]);
-        Derived::at(id(f, 0), cx.g.get_mut().root)
+        Derived::at(id(f, 0), cx)
     }
 
     fn fold_col<'a, A: Agg<M, B, K, S::Out> + 'a, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> Box<dyn Ops<M, B> + 'a> where S: 'a, K: 'a, V: 'a, A::Acc: 'a, A::Out: 'a {
