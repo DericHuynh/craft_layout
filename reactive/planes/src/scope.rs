@@ -516,7 +516,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let generation = sc.recs[index as usize].generation;
         if parent != ROOT { sc.recs[parent as usize].children.push((index, generation)); }
         let scope = Scope { index, generation, stamp: B::stamp(self.root_id(), 0) };
-        (scope, self.in_owner(index, build))
+        // A build that panics leaves no one the scope to end: it ends now.
+        match crate::tasks::catch(|| self.in_owner(index, build)) {
+            Ok(out) => (scope, out),
+            Err(p) => {
+                // (The first panic goes on, whatever its cleanups do.)
+                let _ = crate::tasks::catch(|| self.dispose_scope_in(scope));
+                crate::tasks::rethrow(p)
+            }
+        }
     }
 
     /// Runs `cleanup` when the scope being built ends (at the root: when
