@@ -120,9 +120,16 @@ struct AspectCol { ups: UnsafeCell<Vec<u32>>, free: UnsafeCell<Vec<u32>>, entrie
 const NO_AF: u32 = u32::MAX;
 impl<M: Mode, B: Brand> Ops<M, B> for AspectCol {
     fn vals(&self) -> *const () { core::ptr::null() }
-    /// A slot of an entry's model reads its hook: run, it passes the
-    /// change on.
-    fn run(&self, _: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool { true }
+    /// A slot of an entry's model reads its hook: run, it reads it again
+    /// (the entry's next write reaches it so) and passes the change on.
+    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool {
+        if let &[hook] = Cx::<M, B>::sources_of(cx.g(), cx.gr().running) {
+            // Up to date too: one left dirty would not be raised again.
+            cx.refresh(hook);
+            cx.record(hook);
+        }
+        true
+    }
 }
 
 /// A collection's hook for its entries' models: a map's place on its
@@ -248,6 +255,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let hf = self.entry_hook_fam(col, f, af, V::NODES);
                 let hfam = &mut self.g().fams[hf as usize];
                 while hfam.readers.len() <= s as usize { let n = hfam.slot(); let _ = n; }
+                // Raised by writes before anything read it: fresh now, or
+                // the entry's next write would not raise it.
+                hfam.marks.clear(DIRTY, s);
                 for a in b..b + V::NODES {
                     let g = self.g();
                     let start = g.reads.len();
