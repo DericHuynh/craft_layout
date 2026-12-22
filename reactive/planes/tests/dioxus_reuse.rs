@@ -102,7 +102,7 @@ fn a_cell_first_read_inside_another_cells_read_wakes_its_reader() {
 fn ends(f: impl Fn() + Send + 'static) {
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let t = std::thread::spawn(move || { let _done = tx; VirtualDom::new(|| VNode::empty()).in_scope(ScopeId::ROOT, f) });
-    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(std::time::Duration::from_secs(30)) { panic!("it waits for itself") }
+    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(std::time::Duration::from_secs(if cfg!(miri) { 1200 } else { 30 })) { panic!("it waits for itself") }
     if let Err(p) = t.join() { std::panic::resume_unwind(p) }
 }
 
@@ -160,9 +160,9 @@ fn a_reader_and_a_writer_of_a_sync_store_at_once() {
         std::thread::scope(|s| {
             for t in 0..2 {
                 let (store, cells) = (&store, &cells);
-                s.spawn(move || for i in 0..20_000usize { store.write(|cx| cx[cells[(i * 7 + t) % 200]] += 1); });
+                s.spawn(move || for i in 0..if cfg!(miri) { 200 } else { 20_000usize } { store.write(|cx| cx[cells[(i * 7 + t) % 200]] += 1); });
             }
-            for i in 0..2000usize {
+            for i in 0..if cfg!(miri) { 40 } else { 2000usize } {
                 rc.reset_and_run_in(|| {
                     store.get(cells[i % 200]);
                     store.read(list, |l| l[..1 + i % 9].iter().map(|&c| store.get(c)).sum::<u64>());
