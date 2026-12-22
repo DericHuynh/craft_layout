@@ -455,6 +455,17 @@ fn a_message_its_field_shows_is_not_shown_twice() {
     }
 }
 
+#[test]
+fn nor_when_the_fieldset_around_its_field_says_it() {
+    let mut app = Harness::rx(340.0, 300.0, |cx| {
+        let value = cx.input(Some(3.0));
+        let field = Field::labelled(Text::untranslated("Amount")).control(NumberInput::new(value).error(move |cx| odd(cx[value])));
+        Fieldset::new(Text::untranslated("Around")).error(move |cx| odd(cx[value])).child(field.error(|_| Some(Text::untranslated("Not this one")))).into()
+    });
+    assert_eq!(said(&mut app, WRONG).0, 1);
+    assert_eq!(said(&mut app, "Not this one").0, 1);
+}
+
 /// In a native form it waits, as the field's own errors do: for the submit
 /// it holds back, or for the field to be left.
 #[test]

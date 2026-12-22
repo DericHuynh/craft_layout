@@ -95,19 +95,19 @@ impl<'b> Field<'b> {
 accessible!(Field, metadata);
 
 /// The error a [`Field`] or [`Fieldset`] shows under what it holds: a
-/// control in it with that error too leaves it to be said there.
-#[derive(Clone, Copy)]
-struct ErrorAbove(Derived<'static, Option<crate::rx::Text>>);
+/// control in it with that error too leaves it to be said there. With the
+/// one above it, for a field in a fieldset.
+struct ErrorAbove(Derived<'static, Option<crate::rx::Text>>, Option<alloc::rc::Rc<ErrorAbove>>);
 
 impl ErrorAbove {
     fn new<'b>(error: Derived<'b, Option<crate::rx::Text>>) -> Self {
         // SAFETY: read only by what is built below the field, which its
         // scope outlives.
-        ErrorAbove(unsafe { crate::rx::erase(error) })
+        ErrorAbove(unsafe { crate::rx::erase(error) }, crate::rx::context())
     }
-    fn says<'b>(self, cx: &Ctx<'b>, message: &crate::rx::Text) -> bool {
+    fn says<'b>(&self, cx: &Ctx<'b>, message: &crate::rx::Text) -> bool {
         let error: Derived<'b, Option<crate::rx::Text>> = crate::rx::In::within(self.0);
-        cx[error].as_ref() == Some(message)
+        cx[error].as_ref() == Some(message) || self.1.as_ref().is_some_and(|above| above.says(cx, message))
     }
 }
 
@@ -1887,9 +1887,9 @@ impl<'b> crate::rx::Component<'b> for NumberInput<'b> {
                 };
             let own_error = move |cx: &Ctx<'b>| error.as_ref().filter(|_| cx[touched] || shows_validation(cx)).and_then(|f| f(cx));
             let wrong = move |cx: &Ctx<'b>| range_error(cx) || own_error(cx).is_some();
-            let above = crate::rx::context::<ErrorAbove>().map(|above| *above);
+            let above = &*cx.alloc(crate::rx::context::<ErrorAbove>());
             let error_text = move |cx: &Ctx<'b>| own_error(cx).or_else(|| range_error(cx).then(|| crate::strings::KitMessage::NumberRangeError.into()))
-                .filter(|message| !above.is_some_and(|above| above.says(cx, message)));
+                .filter(|message| !above.as_ref().is_some_and(|above| above.says(cx, message)));
             let error_ref = checks_value.then(|| cx.node_ref());
             let commit_draft = move |cx: &mut Ui<'b>, by: f64| {
                 if off.holds(cx) || read_only.holds(cx) { return; }
