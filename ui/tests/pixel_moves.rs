@@ -242,3 +242,24 @@ fn moved_rows_are_copied(scale: f32) {
         }
     }
 }
+
+/// A window whose last device row is a partial one, which hosts may leave
+/// out of their canvas (`canvas.height` is rounded): nothing moves from it.
+#[test]
+fn nothing_moves_from_a_partial_last_row() {
+    craft_ui::debug::set_compositing(false);
+    craft_ui::debug::set_pixel_moves(true);
+    let mut app = WebApp::rx(100., 100.3, |_| {
+        let rows = (0..50u32).fold(column().w_full().flex_shrink_0(), |rows, i| rows.child(column().h(px(20.)).flex_shrink_0().bg(rgb(i * 0x050505))));
+        column().size_full().overflow_y_scroll().bg(rgb(0xffffff)).child(rows).into()
+    });
+    app.set_pixel_scale(2.0);
+    app.check_frames();
+    app.frame_passes(0.0);
+    app.harness().scroll(craft_ui::app::Target::Point(50., 50.), 20.);
+    let (frame, _) = app.frame_passes(16.0).expect("scroll frame");
+    craft_ui::debug::set_pixel_moves(false);
+    assert!(!frame.moves.is_empty(), "scrolling moves pixels");
+    let (last, damaged) = (frame.moves.iter().map(|m| m.src.y1).max(), frame.damage.iter().map(|r| r.y1).max());
+    assert_eq!((last, damaged), (Some(200), Some(201)));
+}

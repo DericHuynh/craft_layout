@@ -554,7 +554,10 @@ impl Graph<'_> {
     /// acts on the damage as on the pixels).
     pub(super) fn move_pixels(&mut self, parent: El, inner: &Place, was: IRect, by: (i32, i32), others: &[IRect]) -> Option<Vec<IRect>> {
         let canvas = self.viewport_px();
-        let interior = damage::intersection(&inner.interior, &canvas);
+        // Whole pixels of the window: a host may round its last, partial row
+        // or column away, and there is nothing to move from there.
+        let whole = inner_px(0., 0., self.viewport.x, self.viewport.y, self.scale);
+        let interior = damage::intersection(&inner.interior, &whole);
         let back = shifted(interior, (-by.0, -by.1));
         let src = damage::intersection(&damage::intersection(&was, &interior), &back);
         if by == (0, 0) || damage::is_empty(&src) || inner.matrix.is_some() {
