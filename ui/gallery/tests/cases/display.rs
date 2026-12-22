@@ -393,7 +393,7 @@ mod progress {
                 s("key:End", "Finish it").check(C::shows("100%")),
                 s("key:Home", "Start over").check(C::shows("0%")),
             ],
-            code_says(&["cx[done]).label(M::Progress) // 0"]),
+            code_says(&["let done = cx.input(0.0);", "cx[done]).label(\"Progress\")"]),
         ].concat());
     }
 

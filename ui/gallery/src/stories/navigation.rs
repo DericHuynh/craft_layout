@@ -8,7 +8,7 @@ use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
 use alloc::{string::String, vec::Vec};
-use super::{Spec, Group, Parts, Ids, Arg, M, choice, bool_arg, text_arg};
+use super::{Spec, Group, Parts, ArgControl, Ids, Arg, M, choice, bool_arg, text_arg};
 
 
 pub(super) const STEPPER: Spec = Spec {
@@ -98,27 +98,52 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     })).into();
     let step = Binding::split(move |cx| cx[current] as f32, move |cx, step| cx[current] = round(step) as usize);
     let code = cx.derive(move |cx| {
-        if cx[example] >= 6 {
-            return if cx[example] == 6 {
-                String::from("ProgressList::new(current)\n    .steps(steps)\n    .step_content(0, ProgressListItemContent::new(\"Step A\"))")
-            } else {
-                String::from("ProgressListItemContent::new(\"Step A\")")
-            };
+        let off = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
+        let layout = String::from(if cx[vertical] { "\n    .vertical()" } else { "" }) + if cx[navigation] { "\n    .navigation_buttons()" } else { "" };
+        let skip = if cx[skip] { ".disabled()" } else { "" };
+        match cx[example] {
+            0 => {}
+            1 => {
+                let mut code = format!("let current = cx.input({});\nStepper::new(current).label(\"Setup\")\n    .step(Step::new(\"Domain\"))\n    .step(Step::new(\"DNS\"){skip})\n    .step(Step::new(\"Advanced\"))\n    .step(Step::new(\"Review\"))\n    .panels({}){layout}{off}", cx[current],
+                    match (cx[autofocus], cx[step_labels]) {
+                        (false, _) => "|_, at| panel(at)",
+                        (_, false) => "move |_, at| match at {\n        0 => TextInput::new(domain).label(\"Domain name\").auto_focus().into(),\n        _ => panel(at),\n    }",
+                        _ => "move |_, at| match at {\n        0 => Field::new(\"Domain name\", TextInput::new(domain).auto_focus()).into(),\n        _ => panel(at),\n    }",
+                    });
+                code += ["", "\n    .completed(|_| vec![])", "\n    .completed(|_| vec![99])", "\n    .completed(|_| vec![0])", "\n    .completed(|_| vec![1])", "\n    .completed(|_| vec![0, 1])", "\n    .completed(|_| vec![2])"][cx[completion] as usize];
+                if cx[random] { code += "\n    .allows_selecting_incomplete_steps()"; }
+                if cx[step_labels] { code += "\n    .step_labelled_by_ref(0, domain_caption) // and the others by theirs"; }
+                return code;
+            }
+            6 => return String::from("ProgressList::new(|_| Some(0))\n    .steps([Step::new(\"Step A\")])\n    .step_content(0, ProgressListItemContent::new(\"Step A\"))\n// Named otherwise: .label(\"Custom\"), .labelled_by_refs(external, detail)"),
+            7 => return String::from("ProgressListItemContent::new(\"Step A\")\n// Named otherwise: .label(\"Custom step\"), .labelled_by_ref(external)"),
+            forms => {
+                let (name, steps) = if forms == 2 { ("Setup", "[\"Domain\", \"DNS\", \"Advanced\"]") } else { ("Project setup", "[\"Project details\", \"Members\", \"Review\"]") };
+                let build = if forms <= 3 {
+                    "\n    .completed(|cx| (0..cx[current]).collect())\n    .panels(|cx, at| Form::new()\n        .child(step_field(cx, at))\n        .child(Button::new(\"Next\").submit())\n        .on_submit(move |cx| cx[current] = at + 1).into())"
+                } else { "\n    .completed(|cx| filled_steps(cx))\n    .navigation_buttons()\n    .panels(|cx, at| step_field(cx, at))" };
+                return format!("let current = cx.input(0);\nStepper::new(current).label({name:?})\n    .steps({steps}.map(Step::new)){off}{build}{}", if forms == 5 { "\n    .allows_selecting_incomplete_steps()" } else { "" });
+            }
         }
-        if cx[example] != 0 {
-            let completed = if cx[completion] != 0 || cx[example] > 1 { "\n    .completed(completed_steps)" } else { "" };
-            let free = if cx[random] || cx[example] == 5 { "\n    .allows_selecting_incomplete_steps()" } else { "" };
-            return format!("Stepper::new(current)\n    .steps(steps){completed}{free}\n    .panels(|cx, step| step_panel(cx, step))");
+        let steps = format!("\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"){skip},\n            Step::new(\"Payment\"), Step::new(\"Done\")])");
+        if cx[readonly] {
+            return if cx[empty] { format!("ProgressList::new(|_| None){steps}") } else { format!("let current = cx.input({});\nProgressList::new(|cx| Some(cx[current])){steps}", cx[current]) };
         }
-        format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" })
+        format!("let current = cx.input({});\nStepper::new(current){steps}{layout}{off}", cx[current])
     });
+    let simple = move |cx: &rx::Ctx<'b>| cx[example] == 0;
+    let wizard = move |cx: &rx::Ctx<'b>| cx[example] == 1;
+    let progress = move |cx: &rx::Ctx<'b>| simple(cx) && cx[readonly];
+    let steps = move |cx: &rx::Ctx<'b>| cx[example] < 2 && !progress(cx);
     Parts { canvas, code, controls: alloc::vec![
-        // The forms own their step: moving it from here would skip validation.
-        (Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).disabled(move |cx| cx[example] > 1).label(Arg::Step.label()).id(Arg::Step).into()),
-        bool_arg(vertical, Arg::Vertical), bool_arg(readonly, Arg::ReadOnly), bool_arg(navigation, Arg::Actions), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled), bool_arg(empty, Arg::Empty),
         choice(example, Arg::Variant, &[W::Stepper, W::Wizard, W::DomainForm, W::ProjectForm, W::ProjectOrdered, W::ProjectRandom, W::ProgressMarkers, W::StandaloneMarker]),
-        choice(completion, Arg::Value, &[W::Inferred, W::None, W::Unknown, W::First, W::Second, W::FirstTwo, W::Third]),
-        bool_arg(step_labels, Arg::LabelledBy), bool_arg(autofocus, Arg::AutoFocus), bool_arg(random, Arg::AllowsEmpty),
+        // The forms own their step: moving it from here would skip validation.
+        ArgControl::new(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step))
+            .when(move |cx| cx[example] < 2 && !(progress(cx) && cx[empty])),
+        bool_arg(vertical, Arg::Vertical).when(steps), bool_arg(readonly, Arg::ReadOnly).when(simple), bool_arg(navigation, Arg::Actions).when(steps),
+        bool_arg(skip, Arg::Skip).when(move |cx| cx[example] < 2), bool_arg(disabled, Arg::Disabled).when(move |cx| cx[example] < 6 && !progress(cx)), bool_arg(empty, Arg::Empty).when(progress),
+        choice(completion, Arg::Value, &[W::Inferred, W::None, W::Unknown, W::First, W::Second, W::FirstTwo, W::Third]).when(wizard),
+        bool_arg(step_labels, Arg::LabelledBy).when(wizard), bool_arg(autofocus, Arg::AutoFocus).when(wizard), bool_arg(random, Arg::AllowsEmpty).when(wizard),
     ] }
 }
 
@@ -296,8 +321,10 @@ fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         })))
         .into();
     let code = cx.derive(move |cx| format!(
-        "Breadcrumb::new(){}\n    .step(\"Home\", go_home)\n    .step(\"Library\", go_library)\n    .current(\"Data\")",
+        "Breadcrumb::new(){}{}\n    .step(\"Home\", go_home)\n    {}\n    .current(\"Data\")",
         match cx[separator] { 0 => String::new(), v => format!(".separator(BreadcrumbSeparator::{})", SEPARATORS[v as usize].1) },
+        if cx[custom] { ".label(\"Library\")" } else { "" },
+        if cx[disabled] { ".disabled_step(\"Library\")" } else { ".step(\"Library\", go_library)" },
     ));
     Parts { canvas, code, controls: alloc::vec![choice(separator, Arg::Separator, &[M::Chevron, M::Slash, M::Arrow, M::DotSep]), bool_arg(disabled, Arg::Disabled), bool_arg(custom, Arg::Label)] }
 }
@@ -347,8 +374,9 @@ fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         (if right { frame.child(content).child(nav) } else { frame.child(nav).child(content) }).into()
     })).into();
     let code = cx.derive(move |cx| format!(
-        "Sidebar::new(){}\n    .selection(page)\n    .rail(collapsed)\n    .resizable(256.0)\n    .overlay_below(640.0)\n    .style_item(|s| s.transition(Motion::Fast))\n    .group(SidebarGroup::new(\"Mailboxes\").children(items))\n// Beside it:\nSidebarTrigger::new(collapsed){}",
+        "Sidebar::new(){}\n    .selection(page).label(\"Mailboxes\")\n    .rail(collapsed)\n    .resizable(width)\n    .overlay_below(640.0)\n    .style_item(|s| s.transition(Motion::Fast))\n    .group(SidebarGroup::new(\"Mailboxes\")\n        .child(SidebarItem::new(\"Inbox\").value(\"Inbox\").icon(IconName::Inbox).trailing(unread(12)))\n        .child(SidebarItem::new(\"Sent\").value(\"Sent\").icon(IconName::Send))\n        .child(SidebarItem::new(\"Drafts\").value(\"Drafts\").icon(IconName::File))\n        .child(SidebarItem::new(\"Folders\").icon(IconName::Folder).children([travel, receipts])))\n// Beside it:\nSidebarTrigger::new(collapsed){}{}",
         if cx[right] { ".right()" } else { "" },
+        if cx[right] { ".edge(SidebarEdge::Right)" } else { ".edge(SidebarEdge::Left)" },
         if cx[locked] { "\n    .disabled(move |cx| cx[locked])" } else { "" },
     ));
     Parts { canvas, code, controls: alloc::vec![bool_arg(right, Arg::Edge), bool_arg(locked, Arg::Disabled)] }
@@ -428,7 +456,9 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (off, described, boxes, links) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let on_release = cx.input(false);
     let replace = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], cx[moves], cx[lazy], cx[controls]), (cx[described], cx[boxes], cx[links], cx[on_release], cx[demo], cx[replace], cx[drag_selection]));
+    // The few files as they are: not the long list, nor the ones that change.
+    let small = move |cx: &rx::Ctx<'b>| !cx[long] && !cx[moves] && !cx[lazy];
+    let args = move |cx: &rx::Ctx<'b>| ((cx[many], cx[long], cx[keep], cx[wrap], !cx[long] && cx[moves], !cx[long] && cx[lazy], cx[controls]), (cx[described], cx[boxes], small(cx) && cx[links], cx[on_release], cx[demo], cx[replace], cx[drag_selection]));
     let canvas = rx::column().gap_3().w_full().style_with(move |cx, s| s.max_w(px(if cx[controls] > 0 { 460.0 } else { 300.0 })))
         .child(dynamic(args, move |cx, ((many, long, keep, wrap, moves, lazy, controls), (described, boxes, links, on_release, demo, replace, drag_selection))| {
             if drag_selection { return tree_drag_selection_demo(cx); }
@@ -538,66 +568,80 @@ fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         if cx[drag_selection] {
-            return String::from("let drag = DragAndDrop::new()\n    .disabled_when(move |cx| cx[drag_disabled])\n    .drag_items(file_payloads);\nTree::new(focused, |_| files())\n    .selection(selected).checkboxes()\n    .drag_handles(name_drag_handle)\n    .drag_and_drop(drag)");
+            return String::from("let drag = DragAndDrop::new()\n    .disabled_when(|cx| cx[drag_disabled])\n    .drag_items(|_, keys| keys.iter()\n        .map(|key| DragItem::text(\"text/plain\", *key)).collect());\nTree::new(focused, |_| files()).label(\"Files\")\n    .selection(selected).checkboxes()\n    .drag_handles(|key| Msg::Drag(*key).into())\n    .drag_and_drop(drag)");
         }
+        let off = if cx[off] { "\n    .disabled()" } else { "" };
+        let handles = "\n    .mode(Mode::None)\n    .drag_handles(|key| Msg::Drag(*key).into())";
         match cx[demo] {
-            1 | 3 => return String::from("Tree::new(selected, |cx| cx[files].clone())\n    .empty(\"No files\")"),
-            2 => return String::from("Tree::new(selected, |_| Vec::new())\n    .empty_view(|_| column().child(docs_link).child(examples_link).into())"),
-            4 => return String::from("Tree::new(selected, |cx| folders(cx))\n    .on_expand(|cx, folder| add_children(cx, folder))"),
-            5 => return String::from("Tree::new(focused, |_| files())\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection)"),
-            6 | 7 => return String::from("Tree::new(focused, |_| files())\n    .loading_rows(|cx, parent| page_loading_label(cx, parent))\n    .empty(\"No files\")"),
-            8..=12 => return String::from("Tree::new(focused, |_| files())\n    .row_href(|file| destination(file))"),
-            13 => return String::from("Tree::new(focused, |_| folders())\n    .mode(Mode::None)\n    .on_action(|cx, key| open_folder(cx, key))"),
-            14 => return String::from("Tree::new(focused, |_| folders())\n    .navigation(|cx| cx[page])\n    .row_controls_with_navigation(|cx, state| current_path_label(cx, state))"),
-            15 => return String::from("Tree::sectioned(focused, |_| vec![\n    TreeSection::named(\"Media\", photos()),\n    TreeSection::titled(\"Work files\", projects()),\n])"),
-            16 => return String::from("Tree::sectioned(focused, |_| sections())\n    .on_reorder(|cx, drop| reorder(cx, drop))\n    .on_move(|cx, drop| move_item(cx, drop))"),
-            17..=19 => return String::from("Tree::new(focused, |_| files())\n    .drag_handles(|key| name_drag_handle(key))\n    .drag_and_drop(config)"),
-            20 => return String::from("Tree::new(focused, |_| files())\n    .on_root_drop(|cx, drop| receive_files(cx, drop))"),
-            21 => return String::from("Tree::new(focused, |cx| cx[files].clone())\n    .drag_and_drop(config.on_root_drop(receive_files).on_insert(insert_files).on_item_drop(receive_into_folder))"),
+            1 | 3 => return format!("Tree::new(focused, |cx| cx[files].clone()).label(\"Files\")\n    .checkboxes()\n    .empty(\"No files\"){off}{}", if cx[demo] == 3 { "\nButton::new(\"Before files\").outline()\n    .on_click(|cx| cx.task(sleep(2000.0), |cx, _| cx[files] = loaded()))" } else { "" }),
+            2 => return format!("Tree::new(focused, |_| Vec::new()).label(\"Files\")\n    .checkboxes()\n    .empty_view(|_| column().child(docs_link).child(examples_link).into()){off}"),
+            4 => return format!("Tree::new(focused, |cx| folders(cx)).label(\"Files\")\n    .row_controls(|_, _| View::empty())\n    .on_expand(|cx, folder| add_children(cx, folder)){off}\n// A folder not loaded yet: TreeItem::new(\"Library\", \"Library\").lazy()"),
+            5 => return format!("Tree::new(focused, |_| files()).label(\"Files\")\n    .checkboxes()\n    .selection(selected)\n    .disabled_behavior(DisabledBehavior::Selection){off}"),
+            kind @ 6..=7 => return format!("Tree::new(focused, |_| {}).label(\"Files\")\n    .loading_rows(|cx, parent| match parent {{\n        _ if !cx[loading] => None,\n        None => Some(\"Loading more files\".into()),\n        Some(&\"Examples\") => Some(\"Loading more examples\".into()),\n        _ => None,\n    }})\n    .empty(\"No files\")", if kind == 7 { "vec![]" } else { "files()" }),
+            kind @ 8..=12 => return format!("{}Tree::new(focused, |_| files()).label(\"Files\")\n    .row_href(|file| destination(file)){}",
+                match kind { 8 => "", 9 | 11 => "let selected = cx.input(None::<&str>);\n", _ => "let selected = cx.input(Vec::<&str>::new());\n" },
+                match kind { 8 => "\n    .mode(Mode::None)", 9 | 10 => "\n    .selection(selected).checkboxes()", _ => "\n    .selection(selected).behavior(Behavior::Replace)" }),
+            13 => return String::from("Tree::new(focused, |_| folders()).label(\"Files\")\n    .mode(Mode::None)\n    .row_controls(|_, _| View::empty())\n    .on_action(|cx, key| cx[opened] = Some(*key))"),
+            14 => return String::from("Tree::new(focused, |_| pages()).label(\"Files\") // each a TreeItem::link()\n    .navigation(|cx| cx[page])\n    .on_confirm(|cx, key| cx[page] = Some(*key))\n    .row_controls_with_navigation(|_, state|\n        show(move |cx| state.is_current_ancestor(cx)).then(contains_the_page).into())"),
+            15 => return String::from("Tree::sectioned(focused, |_| vec![\n    TreeSection::named(\"Media\", photos()),\n    TreeSection::titled(\"Work files\", projects()),\n]).label(\"Files\").mode(Mode::None)"),
+            16 => return String::from("Tree::sectioned(focused, |_| vec![\n    TreeSection::named(\"Media\", photos()),\n    TreeSection::titled(\"Work files\", projects()),\n]).label(\"Files\").mode(Mode::None)\n    .on_reorder(|cx, drop| reorder(cx, drop))\n    .on_move(|cx, drop| move_item(cx, drop))"),
+            17 => return format!("Tree::new(focused, |cx| in_order(&cx[order])).label(\"Files\"){handles}\n    .drag_and_drop(DragAndDrop::new()\n        .on_reorder(|cx, drop| cx[order] = drop.apply(&cx[order]))\n        .render_drop_indicator(|_, _| label(\"Tree insertion marker\").into()))"),
+            kind @ 18..=19 => return format!("Tree::new(focused, |cx| in_order(&cx[order])).label(\"Files\"){handles}\n    .drag_and_drop(DragAndDrop::new()\n        .on_reorder(|cx, drop| cx[order] = drop.apply(&cx[order]))\n        .pointer_from_handle()){}", if kind == 19 { "\n// The second: TreeItem::new(\"Dog\", \"Dog\").disabled(true)" } else { "" }),
+            kind @ 20.. => {
+                let picks = if cx[many] { ".selection(selected)" } else { ".mode(Mode::None)" };
+                let drops = if kind == 20 { ".on_root_drop(|cx, _| cx[drops] += 1)" } else { "\n        .on_root_drop(receive_files)\n        .on_insert(insert_files)\n        .on_item_drop(receive_into_folder)" };
+                return format!("Tree::new(source_focus, |_| files()).label(\"Source files\"){handles}\n    .drag_and_drop(DragAndDrop::new().draggable(|_, _| true)\n        .allowed_operations(Operations::COPY))\nTree::new(focused, |cx| cx[files].clone()).label(\"Destination files\")\n    .empty(\"No files\").checkboxes(){picks}\n    .drag_and_drop(DragAndDrop::new(){drops})");
+            }
             _ => {}
         }
-        let mut code = String::from(if cx[long] {
-            "Tree::new(selected, |_| (1..=40).map(|f| folder(f)\n    .children((1..=50).map(|i| file(f, i)))).collect())"
+        let link = if small(cx) && cx[links] { ".link()" } else { "" };
+        let (named, detailed) = if small(cx) && cx[described] { (".name(\"Source code\").detail(\"2 items\")", ".detail(\"Read me first\")") } else { ("", "") };
+        let mut code = if cx[long] {
+            String::from("Tree::new(selected, |_| (1..=40).map(|f| folder(f)\n    .children((1..=50).map(|i| file(f, i)))).collect())")
+        } else if !small(cx) {
+            format!("Tree::new(selected, |cx| vec![\n    TreeItem::new(\"src\", \"src\").children(files_in(cx, \"src\"))\n        .child(TreeItem::new(\"ui\", \"ui\").children(files_in(cx, \"ui\"))),{}\n    readme, license,\n])", if cx[lazy] { "\n    TreeItem::new(\"remote\", \"remote\").lazy(), // its files once they came" } else { "" })
         } else {
-            "Tree::new(selected, |_| vec![\n    TreeItem::new(\"src\", \"src\")\n        .child(TreeItem::new(\"main.rs\", \"main.rs\"))\n        .child(TreeItem::new(\"ui\", \"ui\").child(…)),\n    TreeItem::new(\"target\", \"target\").disabled(true),\n    TreeItem::new(\"README.md\", \"README.md\"),\n])"
-        });
-        code += "\n.on_confirm(|cx, file| open(file))";
+            format!("Tree::new(selected, |_| vec![\n    TreeItem::new(\"src\", \"src\"){link}{named}\n        .child(TreeItem::new(\"main.rs\", \"main.rs\"){link})\n        .child(TreeItem::new(\"ui\", \"ui\")\n            .child(TreeItem::new(\"view.rs\", \"view.rs\"){link})\n            .child(TreeItem::new(\"theme.rs\", \"theme.rs\"){link})),\n    TreeItem::new(\"target\", \"target\").disabled(true),\n    TreeItem::new(\"README.md\", \"README.md\"){link}{detailed},\n])")
+        };
+        code += "\n.label(\"Files\")\n.on_confirm(|cx, file| cx[opened] = Some(file.clone()))";
         if cx[many] { code += "\n.selection(picked)"; }
         if cx[rtl] { code += "\n.rtl(true)"; }
         if cx[keep] { code += "\n.escape(Escape::Keep)"; }
         if cx[wrap] { code += "\n.wrap()"; }
         if cx[long] { code += "\n.virtualized(28.0)"; }
-        if cx[off] { code += "\n.disabled()"; }
-        if cx[described] { code += "\n// TreeItem::new(\"src\", \"src\").name(\"Source code\").detail(\"2 items\")"; }
+        if !off.is_empty() { code += "\n.disabled()"; }
         if cx[boxes] { code += "\n.checkboxes()"; }
         if cx[replace] { code += "\n.behavior(Behavior::Replace)"; }
         if cx[on_release] { code += "\n.select_on_press_up()"; }
-        if cx[links] { code += "\n.navigation(|cx| cx[opened].clone()) // files are TreeItem::link()"; }
+        if !link.is_empty() { code += "\n.navigation(|cx| cx[opened].clone())"; }
         if cx[controls] > 0 {
             code += "\n.row_controls(|cx, file| edit_and_details(cx, file))";
             code += ["", "", "\n.tab_keys()", "\n.tab_keys().focus_children()", "\n.tab_keys().focus_children().arrows_from_controls()", "\n.focus_children()"][cx[controls] as usize];
         }
-        if cx[moves] { code += "\n.on_move(|cx, e| move_files(cx, &e.keys, &e.target))"; }
-        if cx[lazy] { code += "\n.loading(|cx, k| cx[fetching].contains(k))\n.on_expand(|cx, k| fetch_children(cx, k))"; }
+        if !cx[long] && cx[moves] { code += "\n.drag_and_drop(DragAndDrop::new()\n    .draggable(|_, key| !is_folder(key))\n    .on_move(|cx, e| move_files(cx, &e.keys, &e.target)))"; }
+        if !cx[long] && cx[lazy] { code += "\n.loading(|cx, key| key == \"remote\" && cx[fetching])\n.on_expand(|cx, key| fetch_children(cx, key))"; }
         code
     });
+    let plain = move |cx: &rx::Ctx<'b>| !cx[drag_selection] && cx[demo] == 0;
     Parts { canvas, code, controls: alloc::vec![
         bool_arg(drag_selection, Arg::TreeDragSelection),
-        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath, M::TreeNamedSections, M::TreeSectionDrops, M::TreeDragIndicators, M::TreeHandleOnly, M::TreeDropNextToDisabled, M::TreeRootDrops, M::TreeTransfers]),
-        bool_arg(moves, Arg::MoveInto),
-        bool_arg(lazy, Arg::Lazy),
-        bool_arg(many, Arg::PickMany),
-        bool_arg(rtl, Arg::Rtl),
-        bool_arg(keep, Arg::EscapeKeeps),
-        bool_arg(wrap, Arg::FocusWrap),
-        bool_arg(long, Arg::Long),
-        bool_arg(off, Arg::Disabled),
-        bool_arg(described, Arg::Description),
-        bool_arg(boxes, Arg::Checkboxes),
-        bool_arg(replace, Arg::Replace),
-        bool_arg(links, Arg::Links),
-        bool_arg(on_release, Arg::OnRelease),
-        choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]),
+        choice(demo, Arg::Sample, &[M::TreeDefault, M::TreeEmpty, M::TreeEmptyLinks, M::TreeDeferred, M::TreeExpandLoads, M::TreeSelectionDisabled, M::TreeLoadingMore, M::TreeLoadingEmpty, M::TreeLinksOnly, M::TreeToggleOneLink, M::TreeToggleManyLinks, M::TreeReplaceOneLink, M::TreeReplaceManyLinks, M::TreeFolderActions, M::TreeCurrentRoutePath, M::TreeNamedSections, M::TreeSectionDrops, M::TreeDragIndicators, M::TreeHandleOnly, M::TreeDropNextToDisabled, M::TreeRootDrops, M::TreeTransfers])
+            .when(move |cx| !cx[drag_selection]),
+        bool_arg(moves, Arg::MoveInto).when(move |cx| plain(cx) && !cx[long]),
+        bool_arg(lazy, Arg::Lazy).when(move |cx| plain(cx) && !cx[long]),
+        bool_arg(many, Arg::PickMany).when(move |cx| plain(cx) || !cx[drag_selection] && cx[demo] >= 20),
+        // Which way Left and Right go: while the focus rests on rows.
+        bool_arg(rtl, Arg::Rtl).when(move |cx| plain(cx) && !matches!(cx[controls], 3 | 4)),
+        bool_arg(keep, Arg::EscapeKeeps).when(plain),
+        bool_arg(wrap, Arg::FocusWrap).when(plain),
+        bool_arg(long, Arg::Long).when(plain),
+        bool_arg(off, Arg::Disabled).when(move |cx| !cx[drag_selection] && cx[demo] <= 5),
+        bool_arg(described, Arg::Description).when(move |cx| plain(cx) && small(cx)),
+        bool_arg(boxes, Arg::Checkboxes).when(plain),
+        bool_arg(replace, Arg::Replace).when(plain),
+        bool_arg(links, Arg::Links).when(move |cx| plain(cx) && small(cx)),
+        bool_arg(on_release, Arg::OnRelease).when(plain),
+        choice(controls, Arg::RowControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows, M::ControlsChild]).when(plain),
     ] }
 }
 
@@ -934,7 +978,7 @@ fn settings<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             ]))))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::OnPage(cx[page] + 1))))
         .into();
-    let code = cx.derive(|_| String::from("Settings::new().selected(page)\n    .page(SettingsPage::new(\"General\").group(SettingsGroup::new()\n        .item(SettingsItem::new(\"Notifications\", Switch::new(notify)))))\n    .page(SettingsPage::new(\"Appearance\").groups([\n        SettingsGroup::new().title(\"Theme\")\n            .item(SettingsItem::new(\"Dark mode\", Switch::new(dark)).keywords([\"night\"])),\n    ]))"));
+    let code = cx.derive(|_| String::from("Settings::new().selected(page).label(\"Preferences\")\n    .page(SettingsPage::new(\"General\").icon(IconName::Settings).group(SettingsGroup::new()\n        .item(SettingsItem::new(\"Notifications\", Switch::new(notify).accessibility_label(\"Notifications\"))\n            .description(\"Show a banner when a message arrives.\"))\n        .item(SettingsItem::new(\"Sounds\", Switch::new(sounds).accessibility_label(\"Sounds\")))))\n    .page(SettingsPage::new(\"Appearance\").icon(IconName::Palette).groups([\n        SettingsGroup::new().title(\"Theme\")\n            .item(SettingsItem::new(\"Dark mode\", Switch::new(dark).accessibility_label(\"Dark mode\")).keywords([\"night\"])),\n        SettingsGroup::new().title(\"Density\")\n            .item(SettingsItem::new(\"Tight spacing\", Switch::new(compact).accessibility_label(\"Tight spacing\"))),\n    ]))"));
     Parts { canvas, code, controls: alloc::vec![] }
 }
 
@@ -1002,18 +1046,19 @@ fn landmarks<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .content_element(move |_| rx::div().role(Role::Region).aria_label(M::DialogChoices).child(Button::new(M::DoneStep).on_click(move |cx| cx[open] = false))))
         .into();
     let code = cx.derive(move |cx| {
-        let nav = if cx[only] { String::from("// only the main landmark") } else { format!("div().role(Role::Navigation).aria_label({:?})\n    .child(links)", cx[name]) };
-        let nav = if cx[search] { format!("div().role(Role::Search).aria_label(\"Find\").child(\n    {nav})") } else { nav };
+        let nav = format!("div().role(Role::Navigation).aria_label({:?})\n    .child(links)", cx[name]);
+        let nav = if cx[only] { String::from("// only the main landmark") } else if cx[search] { format!("div().role(Role::Search).aria_label(\"Find\")\n    .child({})", nav.replace('\n', "\n    ")) } else { nav };
         let main = if cx[main] { "Role::Main" } else { "Role::Region" };
-        let aside = if cx[aside] { "\n    .child(div().role(Role::Complementary).aria_label(\"Related\")\n        .child(read_more))" } else { "" };
+        let details = if cx[only] { "div()" } else { "div().role(Role::Region).aria_label(\"Details\")" };
+        let aside = if cx[aside] { "\n    .child(div().role(Role::Complementary).aria_label(\"Related\")\n        .child(Button::new(\"Read more\").ghost()))" } else { "" };
         let footer = match cx[second] { 0 => String::new(), 1 => String::from("\ndiv().role(Role::Navigation).aria_label(\"Footer\")\n    .child(terms)"), 2 => String::from("\ndiv().role(Role::Navigation)\n    .child(terms)"), _ => format!("\ndiv().role(Role::Navigation).aria_label({:?})\n    .child(terms)", cx[name]) };
-        format!("Button::new(\"Skip to content\").visually_hidden_until_focus()\n    .on_click(|_| focus::main_landmark())\n{nav}\ndiv().role({main}).aria_label(\"Content\")\n    .child(TextInput::new(first).label(\"First name\"))\n    .child(RadioGroup::new(plan)..)\n    .child(div().role(Role::Region).aria_label(\"Details\")\n        .child(Checkbox::new(subscribe).label(\"Subscribe\"))){aside}{footer}\n// F6 and Shift+F6 move between them, Alt+F6 to the main one\n// (craft_ui::focus::landmark, focus::main_landmark)")
+        format!("let scope = cx.node_ref(); // the element they are in\nButton::new(\"Skip to content\").outline().visually_hidden_until_focus()\n    .on_click(|cx| if let Some(scope) = cx[scope] {{ focus::main_landmark_within(scope); }})\n{nav}\ndiv().role({main}).aria_label(\"Content\")\n    .child(TextInput::new(first).label(\"First name\"))\n    .child(RadioGroup::new(plan)\n        .option(0, \"Free\").option(1, \"Team\").option(2, \"Enterprise\"))\n    .child({details}\n        .child(Checkbox::new(subscribe).label(\"Subscribe\"))){aside}{footer}\n// F6 and Shift+F6 move between them, Alt+F6 to the main one\n// (craft_ui::focus::landmark_within, focus::main_landmark_within)")
     });
     Parts { canvas, code, controls: alloc::vec![
-        text_arg(name, Arg::Label),
         bool_arg(main, Arg::Main),
+        text_arg(name, Arg::Label).when(move |cx| !cx[only] || cx[second] == 3),
         bool_arg(aside, Arg::Aside),
-        bool_arg(search, Arg::Search),
+        bool_arg(search, Arg::Search).when(move |cx| !cx[only]),
         bool_arg(only, Arg::OnlyMain),
         choice(second, Arg::SecondNav, &[M::NoneOf, M::NamedOne, M::UnnamedOne, M::SameName]),
     ] }

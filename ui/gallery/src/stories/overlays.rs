@@ -155,28 +155,59 @@ fn dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         match cx[sample] {
-            1 => "Popover::new().dialog().labelled_by_ref(heading)".into(),
-            2 => "Popover::new().dialog().open(open)".into(),
-            3 => "Select::new(value).open(open)".into(),
-            4 => "Dialog::new(open).restore_focus_with(restore)".into(),
-            5 if cx[fallback] == 1 => "DropdownMenu::new().menu(|menu| menu.restore_focus_to(rows))".into(),
-            5 => "DropdownMenu::new().menu(|menu| menu.item(delete, remove_row))".into(),
-            6 if cx[fallback] == 1 => "Dialog::new(open).restore_focus_to(rows)".into(),
-            6 => "Dialog::new(open).content(confirm_deletion)".into(),
-            _ => format!("Dialog::new(open).title(\"Profile\"){}\n    .content(|_| TextInput::new(name).label(\"Display name\").into())\n    .footer(|_| row()\n        .child(Button::new(\"Cancel\").ghost())\n        .child(Button::new(\"Save\").primary()).into())", if cx[centered] { ".centered()" } else { "" }),
+            0 => {}
+            1 => return "Popover::new().dialog().labelled_by_ref(heading)\n    .trigger(Button::new(\"Get help\"))\n    .content_element(|_| column()\n        .child(div().role(Role::Heading(2)).node_ref(heading).child(label(\"Account help\")))\n        .child(help_detail()))".into(),
+            2 => return "let open = cx.input(true);\nPopover::new().open(open).dialog().label(\"Mounted overlay\")\n    .trigger(Button::new(\"Overlay trigger\"))\n    .content_element(|_| div().child(close_button(open)))".into(),
+            3 => return "let open = cx.input(true);\nSelect::new(selected).items([Cat]).open(open)\n    .accessibility_label(\"Overlay trigger\")".into(),
+            4 => return "let open = cx.input(true);\nDialog::new(open).title(\"Mounted overlay\")\n    .content_element(|_| div().child(close_button(open)))\n    .restore_focus_with(move |context| context.default_target\n        .or_else(|| trigger.peek()).map_or(Restore::Default, Restore::Target))".into(),
+            5 => return format!("DropdownMenu::new().trigger(Button::new(\"Alpha actions\"))\n    .menu(|menu| menu.item(\"Delete row\", |cx| cx[removed] = true){})", if cx[fallback] == 1 { "\n        .restore_focus_to(rows)" } else { "" }),
+            _ => return format!("Dialog::new(open).title(\"Confirm deletion\")\n    .content_element(|_| div().child(Button::new(\"Delete row\").auto_focus()\n        .on_click(|cx| cx[removed] = true))){}", if cx[fallback] == 1 { "\n    .restore_focus_to(rows)" } else { "" }),
         }
+        if cx[scroll_demo] {
+            return "Dialog::new(lower).title(\"Lower dialog\").centered()\n    .content_element(|_| column().child(Button::new(\"Open upper dialog\")\n        .on_click(|cx| cx[upper] = true)))\nDialog::new(upper).title(\"Upper dialog\").centered()\n    .content_element(|_| column().child(Button::new(\"Close lower dialog\")\n        .on_click(|cx| cx[lower] = false)))".into();
+        }
+        let mut body = String::from("column().gap_2()\n        .child(TextInput::new(name).label(\"Display name\"))");
+        if cx[actions] {
+            body += "\n        .child(Button::new(\"Focus outside\").on_click(focus_opener))\n        .child(show(|cx| !cx[removed]).then(|_| Button::new(\"Remove focused button\").on_click(|cx| cx[removed] = true).into()))";
+            if cx[restore] { body += "\n        .child(Button::new(\"Remove restoration target\").on_click(|cx| cx[missing] = true))"; }
+            body += "\n        .child(Button::new(\"Remove opener\").on_click(|cx| cx[opener_removed] = true))";
+        }
+        if cx[tab_keys] || cx[auto_focus] {
+            body += "\n        .child(Button::new(\"Disabled control\").disabled(|_| true))\n        .child(button().tab_stop(|_| false).child(label(\"Programmatic focus only\")))\n        .child(button().hidden().child(label(\"Hidden control\")))\n        .child(TextInput::new(note).label(\"Profile note\").select_all_on_tab()";
+            body += if cx[auto_focus] { ".auto_focus())" } else { ")" };
+        }
+        if cx[additions] { body += "\n        .child(Button::new(\"Add dialog content\").outline().on_click(add_beside_and_inside))"; }
+        if cx[date_range] { body += "\n        .child(DatePicker::new(dates).editable().month(april))"; }
+        if cx[backdrop_filter] { body += "\n        .child(Button::new(\"Allow backdrop dismissal\").outline().on_click(|cx| cx[allow_backdrop] = true))"; }
+        body += match cx[radio] {
+            1 => "\n        .child(Form::new().child(column().child(plans).child(channels)))",
+            2 => "\n        .child(column().child(plans).child(channels))",
+            3 => "\n        .child(RadioGroup::new(plan)\n            .option(0, \"Free\").option(1, \"Team\").option(2, \"Enterprise\"))",
+            _ => "",
+        };
+        if cx[nested] { body += "\n        .child(Button::new(\"Preferences\").outline().on_click(|cx| cx[preferences] = true))\n        .child(Dialog::new(preferences).title(\"Preferences\").centered().not_closable().keyboard(true)\n            .content_element(preferences_form))"; }
+        let mut code = format!("Dialog::new(open).title(\"Profile\")\n    .content(|_| {body}\n        .into())\n    .footer_element(|_| row().gap_2().justify_end()\n        .child(Button::new(\"Cancel\").ghost().on_click(|cx| cx[open] = false))\n        .child(Button::new(\"Save\").primary().on_click(|cx| save(cx))))");
+        if cx[centered] { code += "\n    .centered()"; }
+        if cx[restore] { code += if cx[missing] { "\n    .restore_focus_to(next_person) // which is gone" } else { "\n    .restore_focus_to(next_person)" }; }
+        if cx[focus_title] { code += "\n    .focus_title()"; }
+        if cx[backdrop_filter] { code += "\n    .should_close_on_outside_press(|cx, target| target.is_some() && cx[allow_backdrop])"; }
+        if cx[restore_with] { code += "\n    .restore_focus_with(move |_| next.map_or(Restore::Default, Restore::Target))"; }
+        if cx[auto_focus] { code += "\nDropdownMenu::new().trigger(Button::new(\"Profile actions\").outline())\n    .menu(|menu| menu.item(\"Change display name\", |cx| cx[open] = true))"; }
+        code
     });
+    let own = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
+    let profile = move |cx: &rx::Ctx<'b>| own(cx) && !cx[scroll_demo];
     Parts { canvas, code, controls: alloc::vec![
         choice(sample, Arg::Sample, &[
             DialogCopy::Profile, DialogCopy::HeadingPopover, DialogCopy::OpenPopover, DialogCopy::OpenSelect,
             DialogCopy::OpenModal, DialogCopy::MenuDelete, DialogCopy::ModalDelete,
         ]),
-        choice(fallback, Arg::RestoringScope, &[DialogCopy::DefaultReturn, DialogCopy::ReturnToRecords]),
-        bool_arg(centered, Arg::Centered), bool_arg(restore, Arg::ChildFocus), bool_arg(missing, Arg::Empty), bool_arg(actions, Arg::Actions),
-        bool_arg(tab_keys, Arg::TabKeys), bool_arg(nested, Arg::Nested),
-        bool_arg(auto_focus, Arg::AutoFocus), bool_arg(focus_title, Arg::FocusTitle), bool_arg(additions, Arg::Removable), bool_arg(restore_with, Arg::Action),
-        bool_arg(scroll_demo, Arg::Scrollbar), bool_arg(date_range, Arg::Range), bool_arg(backdrop_filter, Arg::BackdropFilter),
-        choice(radio, Arg::Choose, &[M::ModeNone, M::DialogRadioForm, M::DialogRadioStandalone, M::DialogRadioUnselected]),
+        choice(fallback, Arg::RestoringScope, &[DialogCopy::DefaultReturn, DialogCopy::ReturnToRecords]).when(move |cx| cx[sample] >= 5),
+        bool_arg(centered, Arg::Centered).when(profile), bool_arg(restore, Arg::ChildFocus).when(profile), bool_arg(missing, Arg::Empty).when(move |cx| profile(cx) && cx[restore]), bool_arg(actions, Arg::Actions).when(profile),
+        bool_arg(tab_keys, Arg::TabKeys).when(move |cx| profile(cx) && !cx[auto_focus]), bool_arg(nested, Arg::Nested).when(profile),
+        bool_arg(auto_focus, Arg::AutoFocus).when(profile), bool_arg(focus_title, Arg::FocusTitle).when(profile), bool_arg(additions, Arg::Removable).when(profile), bool_arg(restore_with, Arg::Action).when(move |cx| profile(cx) && cx[restore]),
+        bool_arg(scroll_demo, Arg::Scrollbar).when(own), bool_arg(date_range, Arg::Range).when(profile), bool_arg(backdrop_filter, Arg::BackdropFilter).when(profile),
+        choice(radio, Arg::Choose, &[M::ModeNone, M::DialogRadioForm, M::DialogRadioStandalone, M::DialogRadioUnselected]).when(profile),
     ] }
 }
 
@@ -324,9 +355,9 @@ fn alert_dialog<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .child(said(move |cx| match cx[answer] { Some(true) => M::Deleted, Some(false) => M::NotDeleted, None => M::NothingChosen }))
         .into();
-    let code = cx.derive(move |cx| format!("AlertDialog::new(open).title(\"Delete this project?\")\n    .ok_text(\"Delete\"){}\n    .on_ok(|cx| delete(cx)){}", if cx[danger] { ".danger()" } else { "" }, match cx[detail] {
+    let code = cx.derive(move |cx| format!("AlertDialog::new(open).title(\"Delete this project?\")\n    .ok_text(\"Delete\"){}\n    .cancel_text(\"Cancel\")\n    .on_ok(|cx| delete(cx))\n    .on_cancel(|cx| cx[answer] = Some(false)){}", if cx[danger] { ".danger()" } else { "" }, match cx[detail] {
         1 => "\n    .description(\"The project will move to the trash.\")",
-        2 => "\n    .description(\"The project will move to the trash.\")\n    .described_by(description)\n    .content_element(|_| text.node_ref(description))",
+        2 => "\n    .description(\"The project will move to the trash.\")\n    .described_by(description)\n    .content_element(|_| div().role(Role::Text).node_ref(description)\n        .child(label(\"The project and its shared links will be removed.\")))",
         _ => "",
     }));
     Parts { canvas, code, controls: alloc::vec![bool_arg(danger, Arg::Danger), choice(detail, Arg::Description, &[M::AlertNoDetail, M::AlertStandardDetail, M::AlertAlternateDetail])] }
@@ -336,6 +367,18 @@ pub(super) const POPOVER: Spec = Spec {
     group: Group::Overlays, title: M::PopoverStory, name: "Popover", key: "popover popup panel", icon: GalleryIcon::Popover, about: M::PopoverAbout,
     parts: popover,
 };
+
+/// Where the focus goes back to, by the order of the story's choice.
+fn restored(kind: u8, details: craft_ui::focus::RestoreContext, before: Option<craft_ui::view::ElementRef>) -> craft_ui::focus::Restore {
+    use craft_ui::focus::Restore;
+    match kind {
+        1 => before.map_or(Restore::Default, Restore::Target),
+        2 => details.default_target.map_or(Restore::Default, Restore::Target),
+        3 => Restore::Default,
+        4 => Restore::Skip,
+        _ => details.default_target.or(before).map_or(Restore::Default, Restore::Target),
+    }
+}
 
 fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let unread = cx.input(false);
@@ -369,9 +412,9 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                             !cx[beside].zip(target).is_some_and(|(outside, pressed)| outside.contains(pressed))
                         });
                     }
-                    if restore_with == 1 {
+                    if restore_with != 0 {
                         let destination = cx[popover_destination];
-                        p = p.restore_focus_with(move |_| destination.map_or(craft_ui::focus::Restore::Default, craft_ui::focus::Restore::Target));
+                        p = p.restore_focus_with(move |details| restored(restore_with, details, destination));
                     }
                     p = match dismiss { 1 => p.dismiss_label(M::CloseFilters), 2 => p.dismiss_labelled_by(Ids::Heading), _ => p };
                     p.into()
@@ -388,7 +431,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             root = if matches!(focus, 0 | 4) { root.focus_scope() } else { root.restoring_focus_scope() };
             if explicit { root = root.restore_focus_to(before); }
             if restore_with != 0 {
-                use craft_ui::focus::{Modality, Restore, RestoreContext};
+                use craft_ui::focus::{Modality, RestoreContext};
                 let (before, opener) = (cx[before], cx[scope_opener]);
                 let report = report.clone();
                 root = root.restore_focus_with(move |details: RestoreContext| {
@@ -401,13 +444,7 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                     };
                     let calls = report.peek().map_or(0, |(n, _, _)| n) + 1;
                     report.set(Some((calls, modality, target)));
-                    match restore_with {
-                        1 => before.map_or(Restore::Default, Restore::Target),
-                        2 => details.default_target.map_or(Restore::Default, Restore::Target),
-                        3 => Restore::Default,
-                        4 => Restore::Skip,
-                        _ => details.default_target.or(before).map_or(Restore::Default, Restore::Target),
-                    }
+                    restored(restore_with, details, before)
                 });
             }
             for (index, label) in [M::ScopeFirst, M::ScopeMiddle, M::ScopeLast].into_iter().enumerate() {
@@ -472,40 +509,53 @@ fn popover<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         match cx[example] {
-            1..=3 => return "column().containing_focus_scope()\n    .child(parent)\n    .child(portal(child_scope))".into(),
-            4..=5 => return "column().containing_focus_scope()\n    .child(parent)\n    .child(child_scope)".into(),
-            6 => return "column().child(before)\n    .child(in_scope)\n    .child(after)".into(),
-            7..=9 => return "column().child(popover_trigger)\n    .child(panel)\n    .child(portal(restoring_scope))".into(),
-            10 => return "// Mount the dialog as a sibling while closing the menu.".into(),
-            _ => {}
+            0 => {}
+            kind @ 1..=3 => return format!("column().containing_focus_scope()\n    .child(parent{})\n    .child(portal({}\n        .child(child_one).child(child_two)))", if kind == 1 { "" } else { ".auto_focus()" }, if kind == 2 { "column()" } else { "column().containing_focus_scope()" }),
+            kind @ 4..=5 => return format!("column().containing_focus_scope()\n    .child(parent.auto_focus())\n    .child({}\n        .child(child_one).child(child_two).child(child_three))", if kind == 4 { "column()" } else { "column().restoring_focus_scope()" }),
+            6 => return "column().child(before)\n    .child(show(|cx| cx[mounted]).then(|_|\n        div().restoring_focus_scope().child(Button::new(\"Inside the scope\")).into()))\n    .child(after)".into(),
+            kind @ 7..=9 => return format!("column().child(popover_trigger)\n    .child(show(|cx| cx[panel_open]).then(|_|\n        div(){}.child(panel_action).into()))\n    .child(show(|cx| cx[popover_open]).then(|_|\n        portal(column().restoring_focus_scope().child(popover_action))))", match kind { 7 => "", 8 => ".restoring_focus_scope()", _ => ".restoring_focus_scope()\n            .restore_focus_with(|_| Restore::Skip)" }),
+            _ => return "// The menu closes and the dialog, a sibling, opens in one press.\nshow(|cx| cx[menu]).then(|_| portal(column().modal().role(Role::Menu)\n    .child(Button::new(\"Open replacement dialog\")\n        .on_click(|cx| { cx[menu] = false; cx[dialog] = true; }))))\nshow(|cx| cx[dialog]).then(|_| portal(column().modal().role(Role::Dialog)\n    .child(Button::new(\"Close replacement dialog\")\n        .on_click(|cx| cx[dialog] = false))))".into(),
         }
+        if cx[scope] && cx[siblings] {
+            return "column().containing_focus_scope()\n    .child(first).child(middle).child(hidden).child(last)\ncolumn().containing_focus_scope()\n    .child(second_first).child(second_middle).child(second_last)".into();
+        }
+        let with = ["", "\n    .restore_focus_with(move |_| before.map_or(Restore::Default, Restore::Target))",
+            "\n    .restore_focus_with(|details| details.default_target.map_or(Restore::Default, Restore::Target))",
+            "\n    .restore_focus_with(|_| Restore::Default)", "\n    .restore_focus_with(|_| Restore::Skip)",
+            "\n    .restore_focus_with(move |details| details.default_target.or(before)\n        .map_or(Restore::Default, Restore::Target))"][cx[restore_with] as usize];
         if cx[scope] {
-            return match cx[scope_focus] {
-                0 => "column().focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
-                1 => "column().restoring_focus_scope()\n    .child(first.auto_focus())\n    .child(middle)\n    .child(last)",
-                2 => "column().restoring_focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last.auto_focus())",
-                4 => "column().focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last.auto_focus())",
-                _ => "column().restoring_focus_scope()\n    .child(first)\n    .child(middle)\n    .child(last)",
-            }.into();
+            let focus = cx[scope_focus];
+            let kind = if matches!(focus, 0 | 4) { "focus_scope" } else { "restoring_focus_scope" };
+            let own = if cx[explicit] { "\n    .restore_focus_to(before)" } else { "" };
+            let scope = format!("column().{kind}(){own}{with}\n    .child(first{})\n    .child(middle)\n    .child(last{})", if focus == 1 { ".auto_focus()" } else { "" }, if matches!(focus, 2 | 4) { ".auto_focus()" } else { "" });
+            let inner = scope.replace('\n', "\n    ");
+            let outer = if cx[parent_scope] { ".restoring_focus_scope()" } else { "" };
+            return if cx[between] { format!("column(){outer}\n    .child(before).child(trigger)\n    .child({inner})\n    .child(after)") } else { format!("column(){outer}\n    .child(before).child(trigger).child(after)\n    .child({inner})") };
         }
-        format!("Popover::new().dialog(){}{}\n    .trigger(Button::new(\"Filters\").outline())\n    .content(|_| Checkbox::new(unread).label(\"Only unread\").into())",
+        format!("Popover::new().dialog(){}{}{}{}{}\n    .trigger(Button::new(\"Filters\").outline().icon(IconName::Filter))\n    .content_element(|_| column()\n        .child(div().id(Ids::Heading).child(label(\"Filter by\")))\n        .child(Checkbox::new(unread).label(\"Only unread\"))\n        .child(column().scroll_y().child(labels())))",
             if cx[named] { "\n    .label(\"Filter options\")" } else { "" },
+            if cx[isolate] { "\n    .isolate_accessibility()" } else { "" },
+            if cx[protect_beside] { "\n    .should_close_on_outside_press(|cx, target|\n        !cx[beside].zip(target).is_some_and(|(list, pressed)| list.contains(pressed)))" } else { "" },
+            with,
             match cx[dismiss] { 1 => "\n    .dismiss_label(\"Close filters\")", 2 => "\n    .dismiss_labelled_by(Ids::Heading)", _ => "" })
     });
+    let own = move |cx: &rx::Ctx<'b>| cx[example] == 0;
+    let filter = move |cx: &rx::Ctx<'b>| own(cx) && !cx[scope];
+    let one_scope = move |cx: &rx::Ctx<'b>| own(cx) && cx[scope] && !cx[siblings];
     Parts { canvas, code, controls: alloc::vec![
         choice(example, Arg::Sample, &[
             FocusCopy::Filters, FocusCopy::LaterPortal, FocusCopy::NonContainingPortal, FocusCopy::ContainingPortal,
             FocusCopy::InlineScope, FocusCopy::RestoringInline, FocusCopy::NoOpener,
             FocusCopy::IndependentPanel, FocusCopy::RestoringPanel, FocusCopy::CallbackPanel, FocusCopy::Replacement,
         ]),
-        bool_arg(named, Arg::Label), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading]),
-        bool_arg(protect_beside, Arg::OutsideFilter), bool_arg(isolate, Arg::IsolateAccessibility),
-        bool_arg(scope, Arg::RestoringScope), choice(scope_focus, Arg::AutoFocus, &[M::ScopeDefaultFocus, M::ScopeFocusFirst, M::ScopeFocusLast, M::ScopeFocusOutside, M::ScopeEnterWithFocusedChild]),
-        bool_arg(between, Arg::ScopeBetween), bool_arg(explicit, Arg::ChildFocus),
-        bool_arg(parent_scope, Arg::Contain), bool_arg(siblings, Arg::Multiple), choice(restore_with, Arg::Action, &[
+        bool_arg(named, Arg::Label).when(filter), choice(dismiss, Arg::DismissName, &[M::KitDismiss, M::CloseFilters, M::DismissByHeading]).when(filter),
+        bool_arg(protect_beside, Arg::OutsideFilter).when(filter), bool_arg(isolate, Arg::IsolateAccessibility).when(filter),
+        bool_arg(scope, Arg::RestoringScope).when(own), choice(scope_focus, Arg::AutoFocus, &[M::ScopeDefaultFocus, M::ScopeFocusFirst, M::ScopeFocusLast, M::ScopeFocusOutside, M::ScopeEnterWithFocusedChild]).when(one_scope),
+        bool_arg(between, Arg::ScopeBetween).when(one_scope), bool_arg(explicit, Arg::ChildFocus).when(one_scope),
+        bool_arg(parent_scope, Arg::Contain).when(one_scope), bool_arg(siblings, Arg::Multiple).when(move |cx| own(cx) && cx[scope]), choice(restore_with, Arg::Action, &[
             M::ScopeRestoreNormal, M::ScopeRestoreFirst, M::ScopeRestoreDefault, M::ScopeRestoreAutomatic,
             M::ScopeRestoreSkip, M::ScopeRestoreFallback,
-        ]),
+        ]).when(move |cx| own(cx) && !(cx[scope] && cx[siblings])),
     ] }
 }
 
@@ -703,7 +753,7 @@ fn hover_card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .child(Button::new(M::NextPerson).ghost())
         .into();
-    let code = cx.derive(move |cx| format!("HoverCard::new(div().role(Role::Link).focusable().child(\"Ada Lovelace\"), |_| column()\n    .child(\"Countess of Lovelace\")\n    .child(\"Wrote the first program, in 1843.\")\n    .child(Button::new(\"Follow\")).into()){}\n    .disabled(|_| {})",
+    let code = cx.derive(move |cx| format!("HoverCard::new(div().role(Role::Link).focusable().child(label(\"Ada Lovelace\")), |_| column()\n    .child(div().id(Ids::Heading).child(label(\"Countess of Lovelace\")))\n    .child(label(\"Wrote the first program, in 1843.\"))\n    .child(Button::new(\"Follow\").outline()).into()){}\n    .disabled(|_| {})",
         ["", "\n    .label(\"Profile preview\")", "\n    .labelled_by(Ids::Heading)"][cx[named_by] as usize], cx[disabled]));
     Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled), choice(named_by, Arg::NamedBy, &[M::ByTrigger, M::ByLabel, M::ByHeading])] }
 }
@@ -769,12 +819,14 @@ fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let backdrop = if cx[dismissible] { "" } else { "\n    .on_close_request(|_, reason| reason != CloseReason::Backdrop)" };
         let binding = match cx[mode] {
-            0 => "open.into_binding().on_change(report)",
-            2 => "Binding::own(true).on_change(report)",
-            _ => "Binding::split(|cx| cx[open], report_request)",
+            0 => "open.into_binding().on_change(count_closing)",
+            2 => "Binding::own(true).on_change(count_closing)",
+            _ => "Binding::split(|cx| cx[open], count_closing)",
         };
-        let restore = if cx[restore_with] { "\n    .restore_focus_with(restore)" } else { "" };
-        format!("Sheet::new({binding}).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\"){backdrop}{restore}\n    .content(|_| items())", ["Left", "Right", "Bottom", "Top"][cx[edge] as usize])
+        let trigger = if matches!(cx[mode], 0 | 3) { "\nButton::new(\"Show cart\").outline().on_click(|cx| cx[open] = true)" } else { "" };
+        let apply = if matches!(cx[mode], 1 | 3) { "\n        .child(Button::new(\"Apply requested close\").on_click(|cx| cx[open] = false))" } else { "" };
+        let restore = if cx[restore_with] { "\n    .restore_focus_with(move |_| before.map_or(Restore::Default, Restore::Target))" } else { "" };
+        format!("Sheet::new({binding}).edge(Edge::{}).size(px(280.0))\n    .title(\"Your cart\"){backdrop}{restore}\n    .content_element(|_| div().text_sm().child(label(\"Two items, ready to order.\")){apply}){trigger}", ["Left", "Right", "Bottom", "Top"][cx[edge] as usize])
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(edge, Arg::SheetEdge, &[Text::from(M::LeftEdge), Text::from(M::RightEdge), Text::from(M::BottomEdge), Text::from(SheetExample::Top)]),
@@ -799,7 +851,7 @@ fn context_menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .menu(move |menu| menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy)).separator().entry(item(M::DeleteIt, IconName::Trash).destructive())))
         .child(said(move |cx| match &cx[chosen] { Some(m) => M::Chosen(craft_ui::strings::text(m)), None => M::NothingChosen }))
         .into();
-    let code = cx.derive(|_| String::from("ContextMenu::new()\n    .child(card)\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\"))\n        .entry(MenuItem::new(\"Duplicate\"))\n        .separator()\n        .entry(MenuItem::new(\"Delete\").destructive()))"));
+    let code = cx.derive(|_| String::from("ContextMenu::new()\n    .child(card)\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\").icon(IconName::Pencil))\n        .entry(MenuItem::new(\"Duplicate\").icon(IconName::Copy))\n        .separator()\n        .entry(MenuItem::new(\"Delete\").icon(IconName::Trash).destructive()))"));
     Parts { canvas, code, controls: alloc::vec![bool_arg(mac, Arg::Mac)] }
 }
 
@@ -818,7 +870,7 @@ fn command<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .commands([run(M::NewFile, IconName::File), run(M::OpenRecent, IconName::FolderOpen), run(M::ToggleTheme, IconName::Moon)]))
         .child(said(move |cx| match &cx[ran] { Some(m) => M::Ran(craft_ui::strings::text(m)), None => M::RanNothing }))
         .into();
-    let code = cx.derive(|_| String::from("CommandPalette::new(open).commands([\n    Command::new(\"New file\", |cx| new_file(cx)),\n    Command::new(\"Open recent\", |cx| recent(cx)),\n    Command::new(\"Toggle theme\", |cx| theme(cx)),\n])"));
+    let code = cx.derive(|_| String::from("CommandPalette::new(open).placeholder(\"Search commands\").commands([\n    Command::new(\"New file\", |cx| new_file(cx)).icon(IconName::File),\n    Command::new(\"Open recent\", |cx| recent(cx)).icon(IconName::FolderOpen),\n    Command::new(\"Toggle theme\", |cx| theme(cx)).icon(IconName::Moon),\n])"));
     Parts { canvas, code, controls: alloc::vec![] }
 }
 

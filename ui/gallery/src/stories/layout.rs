@@ -7,7 +7,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, ArgControl, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const CARD: Spec = Spec {
@@ -95,7 +95,7 @@ fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     }))
         .child(rx::div().text_xs().id(Ids::Count).text_color(craft_ui::theme::colors().muted_foreground).child(rx::text(move |cx| M::CopiedTimes(cx[copied]))))
         .into();
-    let code = cx.derive(move |cx| format!("let open = cx.input({});\nCollapsible::new(open)\n    .trigger_label(\"Order details\"){}\n    .disabled(|_| {})\n    .beside(Button::icon_only(IconName::Copy, \"Copy order number\"))\n    .content(|_| column()\n        .child(details())\n        .child(Collapsible::new(boxes).trigger_label(\"Boxes\")))", cx[open], if cx[indicator] { "" } else { "\n    .show_indicator(false)" }, cx[disabled]));
+    let code = cx.derive(move |cx| format!("let open = cx.input({});\nCollapsible::new(open)\n    .trigger_label(\"Order details\"){}\n    .disabled(|_| {})\n    .beside(Button::icon_only(IconName::Copy, \"Copy order number\").ghost())\n    .content(|_| column()\n        .child(details())\n        .child(Collapsible::new(boxes).trigger_label(\"Boxes\")\n            .content(|_| boxes_list()))\n        .into())", cx[open], if cx[indicator] { "" } else { "\n    .show_indicator(false)" }, cx[disabled]));
     Parts { canvas, code, controls: alloc::vec![bool_arg(open, Arg::Checked), bool_arg(indicator, Arg::Indicator), bool_arg(disabled, Arg::Disabled)] }
 }
 
@@ -142,7 +142,7 @@ fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(rx::div().w(px(140.0)).child(Slider::new(level).accessibility_label(M::ArgValue)))))
     })).into();
     let code = cx.derive(move |cx| format!(
-        "{}env::provide(env::ControlSize, Some(Size::{:?}), |_| row()\n    .child(Button::new(\"Upgrade\"))\n    .child(Checkbox::new(agree))\n    .child(TextInput::new(name))\n    // .with_size(..) on one control wins\n)",
+        "{}env::provide(env::ControlSize, Some(Size::{:?}), |_| row()\n    .child(Button::new(\"Upgrade\").primary())\n    .child(Tag::new(\"Pro plan\").primary())\n    .child(Checkbox::new(agree).label(\"I agree to the terms\"))\n    .child(Switch::new(wifi).label(\"Wi-Fi\"))\n    .child(TextInput::new(name).placeholder(\"Say what to call you\"))\n    // .with_size(..) on one control wins\n)",
         if cx[scale] == 1 { "// Every size taller and wider, through the theme:\n// theme.with_controls(roomy_scale)\n" } else { "" },
         SIZES[cx[size] as usize]));
     Parts { canvas, code, controls: alloc::vec![choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium, M::Large]), choice(scale, Arg::Scale, &[M::KitScale, M::RoomyScale])] }
@@ -168,7 +168,7 @@ fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .into())
         .disabled_section(2, M::WarrantyQ)
         .into())).into();
-    let code = cx.derive(move |cx| format!("Accordion::new(open){}{}{}\n    .section(0, \"Shipping\", |_| shipping())\n    .section(1, \"Returns\", |_| returns_with(Accordion::new(ways)))\n    .disabled_section(2, \"Warranty\")",
+    let code = cx.derive(move |cx| format!("Accordion::new(open){}{}{}\n    .section(0, \"Shipping\", |_| shipping())\n    .section(1, \"Returns\", |_| column()\n        .child(label(\"Send it back within thirty days.\"))\n        .child(Accordion::new(ways).bordered(false)\n            .section(0, \"By mail\", |_| by_mail())\n            .section(1, \"In a store\", |_| in_store())).into())\n    .disabled_section(2, \"Warranty\")",
         if cx[multiple] { ".multiple(true)" } else { "" }, if cx[bordered] { "" } else { ".bordered(false)" }, if cx[disabled] { ".disabled(|_| true)" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![bool_arg(multiple, Arg::Multiple), bool_arg(bordered, Arg::Bordered), bool_arg(disabled, Arg::Disabled)] }
 }
@@ -185,7 +185,7 @@ fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::div().w_full().max_w(px(360.0)).child(dynamic(move |cx| cx[variant], move |_, variant| GroupBox::new()
         .with_variant([GroupBoxVariant::Normal, GroupBoxVariant::Fill, GroupBoxVariant::Outline][variant as usize]).title(M::Connectivity)
         .child(Switch::new(wifi).label(M::Wifi)).child(Checkbox::new(agree).label(M::Agree)).into())).into();
-    let code = cx.derive(move |cx| format!("GroupBox::new().with_variant(GroupBoxVariant::{}).title(\"Connectivity\")\n    .child(Switch::new(wifi).label(\"Wi-Fi\"))", ["Normal", "Fill", "Outline"][cx[variant] as usize]));
+    let code = cx.derive(move |cx| format!("GroupBox::new().with_variant(GroupBoxVariant::{}).title(\"Connectivity\")\n    .child(Switch::new(wifi).label(\"Wi-Fi\"))\n    .child(Checkbox::new(agree).label(\"I agree to the terms\"))", ["Normal", "Fill", "Outline"][cx[variant] as usize]));
     Parts { canvas, code, controls: alloc::vec![choice(variant, Arg::GroupVariant, &[M::Normal, M::Fill, M::Outline])] }
 }
 
@@ -247,16 +247,23 @@ fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let (vertical, rtl, disabled, example) = args(cx);
         if example > 0 {
             let ends = if example >= 3 { ".no_wrap()" } else { "" };
-            return format!("Toolbar::new().roving_tab_stop(){ends}\n    .child(first)\n    .child(second)");
+            let tools = match example {
+                1 => ".child(Button::new(\"First tool\").node_ref(first).on_click(focus_first))\n    .child(Button::new(\"Second tool\"))",
+                2 => ".child(button().node_ref(first).on(Click, |cx, _| focus_first(cx)).child(label(\"First tool\")))\n    .child(button().child(label(\"Second tool\")))",
+                3 => ".child(Button::new(\"First tool\").w(px(100.0)).flex_none())\n    .child(div().w(px(220.0)).flex_none())\n    .child(Button::new(\"Last tool\").w(px(100.0)).flex_none())",
+                _ => ".child(Toggle::new(bold).label(\"B\").icon(IconName::Bold))\n    .child(Toggle::new(underline).label(\"U\").icon(IconName::Underline))\n    .child(Toggle::new(italic).label(\"I\").icon(IconName::Italic))\n    .child(Checkbox::new(night).label(\"Night mode\"))\n    .child(Link::new(\"Help\").href(Url::from_static(\"https://example.com/toolbar-help\")))",
+            };
+            return format!("Toolbar::new().label(\"Tools\").roving_tab_stop(){ends}\n    {tools}");
         }
-        super::directed_code(rtl, format!("Toolbar::new(){}\n    .child(ToolbarGroup::new(\"Text style\")\n        .child(Toggle::new(bold).icon(IconName::Bold))\n        .child(Toggle::new(italic).icon(IconName::Italic)))\n    .child(Separator::{}())\n    .child(Button::new(\"Undo\").icon(IconName::Undo)){}",
+        super::directed_code(rtl, format!("Toolbar::new(){}\n    .child(ToolbarGroup::new(\"Text style\")\n        .child(Toggle::new(bold).icon(IconName::Bold).label(\"Bold\"))\n        .child(Toggle::new(italic).icon(IconName::Italic).label(\"Italic\")))\n    .child(Separator::{}())\n    .child(Button::new(\"Undo\").icon(IconName::Undo).ghost()){}",
             if vertical { ".vertical()" } else { "" }, if vertical { "horizontal" } else { "vertical" },
-            if disabled { "\n    .child(Button::new(\"Redo\").icon(IconName::Redo).disabled(|_| true))" } else { "" }))
+            if disabled { "\n    .child(Button::new(\"Redo\").icon(IconName::Redo).ghost().disabled(|_| true))" } else { "" }))
     });
     use ToolbarExample as E;
     let variants = TabBar::new(example).pill().wrap().id(Arg::Variant)
         .tab(0, E::Formatting).tab(1, E::KeyboardKit).tab(2, E::KeyboardNative).tab(3, E::Scroll).tab(4, E::Mixed);
-    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), (Arg::Variant, variants.into())] }
+    let formats = move |cx: &rx::Ctx<'b>| cx[example] == 0;
+    Parts { canvas, code, controls: alloc::vec![ArgControl::new(Arg::Variant, variants), bool_arg(vertical, Arg::Vertical).when(formats), bool_arg(rtl, Arg::Rtl).when(formats), bool_arg(disabled, Arg::Disabled).when(formats)] }
 }
 
 fn toolbar_keyboard<'b>(cx: &mut rx::Ui<'b>, native: bool) -> rx::View<'b> {
@@ -342,7 +349,7 @@ fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if !cx[label].is_empty() { s += &format!("\n    .label({})", quoted(&cx[label])); }
         s += &format!("\n    .with_size(Size::{:?})", RESIZABLE_SIZES[cx[size] as usize]);
         let axis = if cx[vertical] { "height" } else { "width" };
-        s + &format!("\n    .panel(navigator.{axis}(112.0).constrain(80.0..=240.0))\n    .panel(editor)\n    .on_resize(|cx, sizes| …)")
+        s + &format!("\n    .panel(navigator.{axis}(112.0).constrain(80.0..=240.0))\n    .panel(editor)\n    .on_resize(|cx, sizes| cx[navigator] = sizes[0])")
     });
     Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), text_arg(label, Arg::Label), choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium])] }
 }
@@ -370,7 +377,7 @@ fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::ScrolledBy((cx[offset].1 + 0.5) as u32))))
             .into()
     })).into();
-    let code = cx.derive(move |cx| format!("ScrollArea::new(lines).offset(offset){}", if cx[always] == 1 { ".show(ScrollbarShow::Always)" } else { "" }));
+    let code = cx.derive(move |cx| format!("ScrollArea::new(lines).offset(offset){}", if cx[always] == 1 { ".show(ScrollbarShow::Always)" } else { ".show(ScrollbarShow::Scrolling)" }));
     Parts { canvas, code, controls: alloc::vec![choice(always, Arg::Scrollbar, &[M::WhileScrolling, M::Always])] }
 }
 
@@ -405,7 +412,7 @@ fn status_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 .on_click(move |cx| cx[wide] = !cx[wide]))
             .right(rx::div().text_xs().child(rx::text(move |cx| if cx[wide] { M::Utf16 } else { M::Utf8 }))))
         .into();
-    let code = cx.derive(|_| String::from("StatusBar::new()\n    .left(row().child(icon(IconName::CircleCheck)).child(\"Ready\"))\n    .right(label(\"Ln 4, Col 12\"))\n    .right(Button::new(\"Encoding\").ghost())"));
+    let code = cx.derive(|_| String::from("StatusBar::new()\n    .left(row().child(icon(IconName::CircleCheck)).child(label(\"Ready\")))\n    .right(label(\"Ln 4, Col 12\"))\n    .right(Button::new(\"Encoding\").ghost().with_size(Size::XSmall).on_click(|cx| cx[wide] = !cx[wide]))\n    .right(text(|cx| if cx[wide] { \"UTF-16\" } else { \"UTF-8\" }))"));
     Parts { canvas, code, controls: alloc::vec![] }
 }
 

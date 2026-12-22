@@ -4,6 +4,7 @@
 //! starter compiled and mounted by the gallery tests. A story uses `dynamic`
 //! to rebuild when its structural arguments change.
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1209,20 +1210,35 @@ impl Arg {
     }
 }
 
-/// A story's parts: the component, its controls (each with its argument),
-/// and the code that builds it now.
+/// A story's parts: the component, its controls, and the code that builds
+/// it now.
 struct Parts<'b> {
     canvas: rx::View<'b>,
-    controls: Vec<(Arg, rx::View<'b>)>,
+    controls: Vec<ArgControl<'b>>,
     code: rx::Derived<'b, String>,
+}
+
+/// A control of the panel and the argument it sets.
+struct ArgControl<'b> {
+    arg: Arg,
+    view: rx::View<'b>,
+    offered: Option<Box<dyn Fn(&rx::Ctx<'b>) -> bool + 'b>>,
+}
+
+impl<'b> ArgControl<'b> {
+    fn new(arg: Arg, view: impl Into<rx::View<'b>>) -> Self { ArgControl { arg, view: view.into(), offered: None } }
+
+    /// Offered only while `offered`: the sample shown now has a use for it
+    /// (`tests/controls.rs` finds a control which does nothing).
+    fn when(mut self, offered: impl Fn(&rx::Ctx<'b>) -> bool + 'b) -> Self { self.offered = Some(Box::new(offered)); self }
 }
 
 /// A choice among `options`, as pills, going on to more lines on a
 /// narrow screen.
-fn choice<'b, T: Clone + Into<Text>>(value: rx::Input<'b, u8>, arg: Arg, options: &[T]) -> (Arg, rx::View<'b>) {
+fn choice<'b, T: Clone + Into<Text>>(value: rx::Input<'b, u8>, arg: Arg, options: &[T]) -> ArgControl<'b> {
     let mut tabs = rx::components::TabBar::new(value).pill().wrap().id(arg);
     for (i, option) in options.iter().enumerate() { tabs = tabs.tab(i as u8, option.clone()); }
-    (arg, tabs.into())
+    ArgControl::new(arg, tabs)
 }
 
 /// `view` in a form whose submit counts: Enter that nothing inside used
@@ -1248,12 +1264,12 @@ pub(super) fn mac_keys<'b>(cx: &mut rx::Ui<'b>) -> rx::Input<'b, bool> {
     mac
 }
 
-fn text_arg<'b>(value: rx::Input<'b, String>, arg: Arg) -> (Arg, rx::View<'b>) {
-    (arg, rx::components::TextInput::new(value).label(arg.label()).id(arg).into())
+fn text_arg<'b>(value: rx::Input<'b, String>, arg: Arg) -> ArgControl<'b> {
+    ArgControl::new(arg, rx::components::TextInput::new(value).label(arg.label()).id(arg))
 }
 
-fn bool_arg<'b>(value: rx::Input<'b, bool>, arg: Arg) -> (Arg, rx::View<'b>) {
-    (arg, rx::components::Switch::new(value).accessibility_label(arg.label()).id(arg).into())
+fn bool_arg<'b>(value: rx::Input<'b, bool>, arg: Arg) -> ArgControl<'b> {
+    ArgControl::new(arg, rx::components::Switch::new(value).accessibility_label(arg.label()).id(arg))
 }
 
 fn quoted(s: &str) -> String { format!("{s:?}") }
@@ -1288,23 +1304,24 @@ fn section<'b>(icon: IconName, title: StoryMsg) -> rx::Element<'b> {
         .child(rx::components::Typography::h2(title).text_sm().font_semibold())
 }
 
-fn arguments<'b>(story: Story, controls: Vec<(Arg, rx::View<'b>)>) -> rx::Element<'b> {
+fn arguments<'b>(story: Story, controls: Vec<ArgControl<'b>>) -> rx::Element<'b> {
     let mut rows = rx::div().id(Ids::Arguments).min_w_0();
     if controls.is_empty() {
         return rows.child(rx::components::Empty::new().description(M::NoAdjustableProperties).p_5());
     }
-    for (i, (arg, control)) in controls.into_iter().enumerate() {
+    for (i, ArgControl { arg, view, offered }) in controls.into_iter().enumerate() {
         let label = if story == Story::Clipboard && arg == Arg::Cut { M::ArgCutText } else { arg.label() };
         // Align with the first line of a wrapped choice group. Switches
         // and labels share the same baseline as a single row of pills.
         let mut row = rx::row().items_start().flex_wrap().gap_x_4().gap_y_1p5()
             .py_2().px_5().mobile(|s| s.p_3());
         if i > 0 { row = row.border_t_1().border_color(Sides::ALL, colors().border); }
+        if let Some(offered) = offered { row = row.style_with(move |cx, s| if offered(cx) { s } else { s.hidden() }); }
         rows = rows.child(row
             .child(rx::div().w(px(176.0)).min_h_8().justify_center().flex_shrink_0()
                 .tablet(|s| s.w(px(144.0))).mobile(|s| s.w_full().min_h_0())
                 .text_sm().font_medium().text_color(colors().muted_foreground).child(rx::label(label)))
-            .child(rx::div().min_w_0().min_h_8().justify_center().grow(1.0).flex_basis(px(180.0)).child(control)));
+            .child(rx::div().min_w_0().min_h_8().justify_center().grow(1.0).flex_basis(px(180.0)).child(view)));
     }
     rows
 }

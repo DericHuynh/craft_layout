@@ -8,7 +8,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, ArgControl, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const BUTTON: Spec = Spec {
@@ -183,7 +183,7 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if manual { ".activation(Activation::Manual)" } else { "" },
             if wrap { "" } else { ".no_wrap()" },
             if availability == 2 { ".disabled(|_| true)" } else { "" },
-            if panels { "\n    .panel(0, overview)\n    .named_panel(1, \"Activity log\", activity)\n    .panel(2, settings)" } else { "" }))
+            if panels { "\n    .tab_tooltip(\"Settings for this workspace\")\n    .panel(0, TabBar::new(nested).tab(0, \"Summary\").tab(1, \"Details\"))\n    .named_panel(1, \"Activity log\", activity)\n    .panel(2, settings)" } else { "" }))
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented]),
@@ -249,7 +249,7 @@ fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         let (choose, vertical) = args(cx);
-        format!("ButtonGroup::new().outline().label(\"Text style\"){}{}{}\n    .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(\"Bold\"))\n    .option(Format::Italic, ..)\n    .option(Format::Underline, ..)",
+        format!("ButtonGroup::new().outline().label(\"Text style\"){}{}{}\n    .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(\"Bold\"))\n    .option(Format::Italic, Button::blank().icon(IconName::Italic).tooltip(\"Italic\"))\n    .option(Format::Underline, Button::blank().icon(IconName::Underline).tooltip(\"Underline\"))",
             if choose == 0 { "\n    .selected_all(formats)" } else { "\n    .selected(format)" }, if vertical { "\n    .vertical()" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
     Parts { canvas, code, controls: alloc::vec![
@@ -536,13 +536,13 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 })
                 .into())
         }))
-        .child(rx::show(move |cx| cx[second]).then(|_| {
+        .child(rx::show(move |cx| cx[second] && cx[searched] == 0).then(|_| {
             DropdownMenu::new().id(Ids::Beside).trigger(Button::new(M::FilterBy).outline()).menu(|menu| menu.item(M::OnlyUnread, |_| {})).into()
         }));
     // Leave room below the trigger for the standard five-row File menu.
     // Opening a submenu should not cover the tabs below the preview.
     let canvas = rx::column().gap_3().items_center().min_h(px(216.0))
-        .child(rx::show(move |cx| cx[second]).then(|_| Button::new(M::BeforeMenu).outline().into()))
+        .child(rx::show(move |cx| cx[second] && cx[searched] == 0).then(|_| Button::new(M::BeforeMenu).outline().into()))
         .child(menus)
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match &cx[chosen] {
             Some(m) => M::Chosen(craft_ui::strings::text(m)),
@@ -554,73 +554,99 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         ))))
         .into();
     let code = cx.derive(move |cx| {
-        if cx[searched] >= 12 {
-            return String::from("DropdownMenu::new()\n    .trigger(Button::new(\"Actions\"))\n    .menu(|menu| menu.virtualized(32.0, px(100.0)).item(\"Object 1\", |cx| …))");
+        let found = "PopupMenu::new().searchable(\"Search actions\")\n    .item(\"Foo\", |_| {})";
+        let dialog = |inside: &str| format!("Dialog::new(open).title(\"Search menu dialog\").not_closable()\n    .content_element(|_| column(){inside})");
+        let buttons = "\n        .child(row().child(Button::new(\"First action\")).child(Button::new(\"Second action\")))";
+        let focused = "\n        .child(PopupMenu::new().searchable(\"Search actions\").auto_focus_search()\n            .item(\"Foo\", |_| {}).disabled_item(\"Bar\").item(\"Baz\", |_| {}))";
+        match cx[searched] {
+            0 => {}
+            1 => return format!("{found}\n    .disabled_item(\"Bar\")\n    .item(\"Baz\", |_| {{}})"),
+            2 => return format!("{found}\n    .submenu(\"Bar\", |menu| menu.item(\"First entry\", |_| {{}})\n        .submenu(\"More entries\", |menu| menu.item(\"Last entry\", |_| {{}})))\n    .item(\"Baz\", |_| {{}})"),
+            3 => return format!("{found}\n    .subdialog(\"Bar\", \"Search branch\", |menu| menu.item(\"First entry\", |_| {{}})\n        .subdialog(\"More entries\", \"Search deeper\", |menu| menu.item(\"Last entry\", |_| {{}})))\n    .item(\"Baz\", |_| {{}})"),
+            4 => return format!("{found}\n    .subdialog(\"Bar\", \"Search branch\", |menu| menu.item(\"First entry\", |_| {{}})\n        .submenu(\"More entries\", |menu| menu.item(\"Last entry\", |_| {{}})\n            .subdialog(\"Deep details\", \"Search deeper\", |menu| menu.item(\"Foo\", |_| {{}}))))\n    .item(\"Baz\", |_| {{}})"),
+            5 => return dialog(&format!("{buttons}{focused}")),
+            6 => return dialog(&format!("{focused}{buttons}")),
+            kind @ 7..=9 => {
+                let menu = "DropdownMenu::new()\n    .trigger(Button::new(\"Menu button\").outline())\n    .menu(|menu| menu";
+                let count = "|cx| cx[actions] += 1";
+                if kind == 9 { return format!("{menu}\n        .dialog_item(\"Delete…\", \"Delete permissions\", |_| permission_message())\n        .item(\"Open\", {count}))"); }
+                let share = if kind == 7 { "\"Sign up\", |cx| sign_up_form(cx)" } else { "\"Share options\", |_| column()\n            .child(PopupMenu::new()\n                .dialog_item(\"Nested subdialog\", \"Contact\", |cx| contact_form(cx))\n                .item(\"B\", |_| {}).item(\"C\", |_| {}))\n            .child(Button::new(\"Test\")).into()" };
+                return format!("{menu}\n        .item(\"Open\", {count})\n        .item(\"Rename…\", {count})\n        .item(\"Duplicate\", {count})\n        .dialog_item(\"Share…\", {share})\n        .item(\"Delete…\", {count}))");
+            }
+            kind @ 10..=11 => return format!("DropdownMenu::new(){}\n    .trigger(Button::new(\"File operations\").outline())\n    .menu(|menu| menu.accessibility_label(\"Additional actions\")\n        .section(\"First entry\", |group| group.item(\"Foo\", |_| {{}}).item(\"Bar\", |_| {{}}).item(\"Baz\", |_| {{}})))", if kind == 11 { ".tray()" } else { ".isolate_accessibility()" }),
+            kind => {
+                let items = match kind {
+                    13 => ".virtualized(32.0, px(100.0)), 1..=3)",
+                    14 => ".virtualized(32.0, px(240.0))\n        .section(\"First section\", |group| add_items(group, 1..=2))\n        .named_section(\"Second section\", |group| add_items(group, 3..=4))",
+                    15 => ".virtualized(32.0, px(100.0))\n        .section(\"First section\", |group| add_items(group, 1..=25))\n        .named_section(\"Second section\", |group| add_items(group, 26..=50))",
+                    _ => ".virtualized(32.0, px(100.0)), 1..=50)",
+                };
+                let menu = if matches!(kind, 12 | 13) { "add_items(menu" } else { "menu" };
+                return format!("DropdownMenu::new()\n    .trigger(Button::new(\"Actions\").outline())\n    .menu(|menu| {menu}{items})");
+            }
         }
-        if cx[searched] >= 10 {
-            let presentation = if cx[searched] == 11 { ".tray()" } else { ".isolate_accessibility()" };
-            return format!("DropdownMenu::new(){presentation}\n    .trigger(Button::new(\"File operations\"))\n    .menu(|menu| menu.accessibility_label(\"Additional actions\").item(\"Foo\", |_| {{}}))");
-        }
-        if cx[searched] >= 7 {
-            let (item, title) = match cx[searched] {
-                7 => ("Share…", "Sign up"),
-                8 => ("Share…", "Share options"),
-                _ => ("Delete…", "Delete permissions"),
-            };
-            return format!("DropdownMenu::new()\n    .trigger(Button::new(\"Menu button\"))\n    .menu(|menu| menu.dialog_item({item:?}, {title:?}, |cx| …))");
-        }
-        if cx[searched] != 0 { return String::from("PopupMenu::new().searchable(\"Search actions\")\n    .item(\"Foo\", |cx| …)"); }
+        let beside = if cx[second] { "\nDropdownMenu::new()\n    .trigger(Button::new(\"Filter by\").outline())\n    .menu(|menu| menu.item(\"Only unread\", |_| {}))" } else { "" };
+        let shown = |menu: String| super::directed_code(cx[rtl], menu) + beside;
         let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
         let loading = if cx[loading] { "\n        .loading(|_| true)" } else { "" };
         let contain = if cx[contain] { "\n        .contain_focus()" } else { "" };
         let trigger = format!("DropdownMenu::new(){disabled}\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu{loading}{contain}");
+        let icon = |name: &str| if cx[icons] { format!(".icon(IconName::{name})") } else { String::new() };
+        let danger = if cx[destructive] { ".destructive()" } else { "" };
         if cx[empty] {
-            return super::directed_code(cx[rtl], format!("{trigger}\n        .empty(\"No actions available\"))"));
+            return shown(format!("{trigger}\n        .empty(\"No actions available\"))"));
         }
         if cx[links] {
             let mode = match cx[selection] { 1 => "Single", 2 => "Multiple", _ => "None" };
-            return super::directed_code(cx[rtl], format!("{trigger}\n        .selection_mode(Mode::{mode})\n        .entry(MenuItem::new(\"Read the docs\").href(Url::from_static(\"https://example.com/docs\")))\n        .entry(MenuItem::new(\"Examples\").href(Url::from_static(\"https://example.com/examples\"))))"));
+            return shown(format!("{trigger}\n        .selection_mode(Mode::{mode})\n        .entry(MenuItem::new(\"Read the docs\"){0}\n            .href(Url::from_static(\"https://example.com/docs\")))\n        .entry(MenuItem::new(\"Examples\"){0}\n            .href(Url::from_static(\"https://example.com/examples\"))))", icon("File")));
         }
         if cx[sections] {
-            let submenu = if cx[submenu] { "\n            .submenu(\"Sort by\", |menu| menu.section(\"Directions\", |group| group.item(\"Ascending\", |_| {})))" } else { "" };
-            return super::directed_code(cx[rtl], format!("{trigger}\n        .section(\"Preferences\", |group| group.selection_mode(Mode::Multiple)\n            .check_item(\"Word wrap\", |cx| cx[wrap], |cx| ..))\n        .section(\"Order\", |group| group.selection_mode(Mode::Single)\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| ..){submenu})\n        .named_section(\"File actions\", |group| group.close_on_select(false)\n            .item(\"Rename\", |cx| ..)))"));
+            let submenu = if cx[submenu] { "\n            .submenu(\"Sort by\", |menu| menu.section(\"Directions\", |group| group\n                .item(\"Ascending\", |_| {}).item(\"Descending\", |_| {})))" } else { "" };
+            return shown(format!("{trigger}\n        .section(\"Preferences\", |group| group.selection_mode(Mode::Multiple)\n            .check_item(\"Word wrap\", |cx| cx[wrap], |cx| cx[wrap] = !cx[wrap])\n            .check_item(\"Only unread\", |cx| cx[unread], |cx| cx[unread] = !cx[unread]))\n        .section(\"Order\", |group| group.selection_mode(Mode::Single)\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| cx[by_date] = false)\n            .radio_item(\"Date\", |cx| cx[by_date], |cx| cx[by_date] = true){submenu})\n        .named_section(\"File actions\", |group| group.close_on_select(false)\n            .entry(MenuItem::new(\"Rename\"){}).entry(MenuItem::new(\"Duplicate\"){}))\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))", icon("Pencil"), icon("Copy"), icon("Trash"), danger));
         }
         if cx[selection] != 0 {
             let (mode, method) = if cx[selection] == 1 { ("Single", "radio_item") } else { ("Multiple", "check_item") };
-            return super::directed_code(cx[rtl], format!(
-                "{trigger}\n        .selection_mode(Mode::{mode})\n        .{method}(\"Name\", |cx| .., |cx| ..)\n        .{method}(\"Date\", |cx| .., |cx| ..)\n        .{method}(\"Size\", |cx| .., |cx| ..))",
+            let option = |i: usize| if cx[selection] == 1 { format!("|cx| cx[order] == Some({i}), |cx| cx[order] = Some({i})") } else { format!("|cx| cx[shown][{i}], |cx| cx[shown][{i}] = !cx[shown][{i}]") };
+            return shown(format!(
+                "{trigger}\n        .selection_mode(Mode::{mode})\n        .{method}(\"Name\", {})\n        .{method}(\"Date\", {})\n        .{method}(\"Size\", {}))", option(0), option(1), option(2),
             ));
         }
-        let icon = |name: &str| if cx[icons] { format!(".icon(IconName::{name})") } else { String::new() };
         let more = if cx[submenu] {
             let method = if cx[skip] { "disabled_submenu" } else { "submenu" };
-            let nested = if cx[nested] { "\n            .submenu(\"Order\", |order| order.item(\"Ascending\", |cx| ..).item(\"Descending\", |cx| ..))" } else { "" };
-            format!("\n        .separator()\n        .check_item(\"Word wrap\", |cx| cx[wrap], |cx| ..)\n        .{method}(\"Sort by\", |sort| sort\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| ..)\n            .radio_item(\"Date\", |cx| cx[by_date], |cx| ..){nested})")
+            let nested = if cx[nested] { "\n            .submenu(\"Order\", |order| order\n                .item(\"Ascending\", |_| {}).item(\"Descending\", |_| {}))" } else { "" };
+            format!("\n        .separator()\n        .check_item(\"Word wrap\", |cx| cx[wrap], |cx| cx[wrap] = !cx[wrap])\n        .{method}(\"Sort by\", |sort| sort\n            .radio_item(\"Name\", |cx| !cx[by_date], |cx| cx[by_date] = false)\n            .radio_item(\"Date\", |cx| cx[by_date], |cx| cx[by_date] = true){nested})")
         } else { String::new() };
         let keep_menu = if cx[closing] == 1 { "\n        .close_on_select(false)" } else { "" };
         let keep_rename = if cx[closing] == 2 { ".close_on_select(false)" } else { "" };
-        super::directed_code(cx[rtl], format!(
+        shown(format!(
             "{trigger}{keep_menu}\n        .entry(MenuItem::new(\"Rename\"){}{keep_rename})\n        .entry(MenuItem::new(\"Duplicate\"){}){more}\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))",
-            icon("Pencil"), icon("Copy"), icon("Trash"), if cx[destructive] { ".destructive()" } else { "" },
+            icon("Pencil"), icon("Copy"), icon("Trash"), danger,
         ))
     });
+    let file = move |cx: &rx::Ctx<'b>| cx[searched] == 0;
+    // Its items: links, sections or choices, or the plain actions.
+    let filled = move |cx: &rx::Ctx<'b>| file(cx) && !cx[empty];
+    let grouped = move |cx: &rx::Ctx<'b>| filled(cx) && !cx[links];
+    let chooses = move |cx: &rx::Ctx<'b>| filled(cx) && (cx[links] || !cx[sections]);
+    let acts = move |cx: &rx::Ctx<'b>| grouped(cx) && !cx[sections] && cx[selection] == 0;
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Searchable, TabBar::new(searched).pill().wrap().id(Arg::Searchable)
+        ArgControl::new(Arg::Searchable, TabBar::new(searched).pill().wrap().id(Arg::Searchable)
             .tab(0, SearchMenuMsg::Standard).tab(1, SearchMenuMsg::Autocomplete).tab(2, SearchMenuMsg::Submenus)
             .tab(3, SearchMenuMsg::Subdialogs).tab(4, SearchMenuMsg::Mixed)
             .tab(5, SearchMenuMsg::AfterButtons).tab(6, SearchMenuMsg::BeforeButtons)
             .tab(7, MenuDialogMsg::Form).tab(8, MenuDialogMsg::Nested).tab(9, MenuDialogMsg::Information)
             .tab(10, SearchMenuMsg::IsolatedMenu).tab(11, SearchMenuMsg::BottomTray)
             .tab(12, VirtualMenuMsg::Long).tab(13, VirtualMenuMsg::Short).tab(14, VirtualMenuMsg::Sections)
-            .tab(15, VirtualMenuMsg::LongSections).into()),
-        bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon),
-        bool_arg(submenu, Arg::Submenu), bool_arg(rtl, Arg::Rtl),
-        bool_arg(nested, Arg::Nested), bool_arg(skip, Arg::Skip), bool_arg(disabled, Arg::Disabled),
-        bool_arg(sections, Arg::Sections),
-        bool_arg(links, Arg::Links), bool_arg(contain, Arg::Contain),
-        bool_arg(second, Arg::SecondMenu), bool_arg(empty, Arg::Empty), bool_arg(loading, Arg::Loading),
-        choice(selection, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
-        choice(closing, Arg::Closing, &[M::MenuClose, M::MenuKeepOpen, M::MenuKeepRenameOpen]),
+            .tab(15, VirtualMenuMsg::LongSections)),
+        bool_arg(destructive, Arg::Destructive).when(move |cx| grouped(cx) && (cx[sections] || cx[selection] == 0)),
+        bool_arg(icons, Arg::Icon).when(move |cx| filled(cx) && (cx[links] || cx[sections] || cx[selection] == 0)),
+        bool_arg(submenu, Arg::Submenu).when(move |cx| grouped(cx) && (cx[sections] || cx[selection] == 0)), bool_arg(rtl, Arg::Rtl).when(file),
+        bool_arg(nested, Arg::Nested).when(move |cx| acts(cx) && cx[submenu]), bool_arg(skip, Arg::Skip).when(move |cx| acts(cx) && cx[submenu]), bool_arg(disabled, Arg::Disabled).when(file),
+        bool_arg(sections, Arg::Sections).when(grouped),
+        bool_arg(links, Arg::Links).when(filled), bool_arg(contain, Arg::Contain).when(file),
+        bool_arg(second, Arg::SecondMenu).when(file), bool_arg(empty, Arg::Empty).when(file), bool_arg(loading, Arg::Loading).when(file),
+        choice(selection, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]).when(chooses),
+        choice(closing, Arg::Closing, &[M::MenuClose, M::MenuKeepOpen, M::MenuKeepRenameOpen]).when(acts),
     ] }
 }
 
@@ -664,7 +690,7 @@ fn clipboard<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let paste = if cx[paste] { "\n    .on_paste(|cx, text| cx[value] = text.into())" } else { "" };
         format!("button().clipboard(Clipboard::new(){copy}{cut}{paste})")
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), (Arg::Cut, Switch::new(cut).accessibility_label(M::ArgCutText).id(Arg::Cut).into()), bool_arg(paste, Arg::PasteText)] }
+    Parts { canvas, code, controls: alloc::vec![bool_arg(copy, Arg::CopyText), ArgControl::new(Arg::Cut, Switch::new(cut).accessibility_label(M::ArgCutText).id(Arg::Cut)), bool_arg(paste, Arg::PasteText)] }
 }
 
 pub(super) const DROP_ZONE: Spec = Spec {
@@ -692,6 +718,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let remove_target = cx.input(false);
     let removed = cx.input(false);
     let visibility = cx.input(0u8);
+    let nests = move |cx: &rx::Ctx<'b>| matches!(cx[visibility], 4 | 5);
     let hidden = cx.input(false);
     cx.effect(move |cx| cx[visibility], move |cx, _| cx[hidden] = false);
     let received = cx.input(Text::from(M::DropNothing));
@@ -711,7 +738,7 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     });
     let canvas = rx::column().items_start().gap_3()
         .child(nested)
-        .child(rx::show(move |cx| !matches!(cx[visibility], 4 | 5)).then(move |_| rx::column().items_start().gap_3()
+        .child(rx::show(move |cx| !nests(cx)).then(move |_| rx::column().items_start().gap_3()
         .child(rx::div().inert(move |cx| cx[visibility] == 3 && cx[hidden])
             .child(dynamic(move |cx| (cx[copy_only], cx[formats]), move |_, (copy, format)| {
             let mut drag = rx::drag::DragAndDrop::new().draggable(move |cx, _| cx[drag_enabled])
@@ -803,23 +830,50 @@ fn drop_zone<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let canvas = rx::View::from(canvas).provide_rule(craft_ui::env::Pref(craft_ui::condition::Pref::CoarsePointer),
         move |cx| cx[visibility] == 9 || craft_ui::env::get(cx, craft_ui::env::Pref(craft_ui::condition::Pref::CoarsePointer)));
     let code = cx.derive(move |cx| {
-        let named = if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" };
-        let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
-        let policy = if cx[preferred] == 5 {
-            "\n    .drop_operation(|_, offer| if offer.has_files && offer.file_types.iter().map(String::as_str).eq([\"text/plain\"]) { DropOperation::Move } else { DropOperation::Cancel })"
-        } else { "" };
-        format!("DropZone::new(\"Drop notes here\"){named}{disabled}{policy}\n    .on_drop(|cx, event| cx[received] = Text::data(event.items.texts.join(\", \")))")
+        let source = "Listbox::labeled(|_, _: &u8| \"Drag this note\").label(\"Notes\").items([0])\n    .mode(Mode::None)";
+        if nests(cx) {
+            let (parent, child) = ("DropZone::new(\"Parent destination\").on_drop(on_parent)", "DropZone::new(\"Child destination\").on_drop(on_child)");
+            let source = format!("{source}\n    .drag_and_drop(DragAndDrop::new().draggable(|_, _| true))");
+            return if cx[visibility] == 4 { format!("{parent}\n    .child({child})\n{source}") } else { format!("{parent}\n    .child({})\n{child}", source.replace('\n', "\n    ")) };
+        }
+        let items = ["", "\n        .drag_items(|_, _| vec![DragItem::text(\"test\", \"only custom\")])",
+            "\n        .drag_items(|_, _| vec![\n            DragItem::text(\"test\", \"first custom\"),\n            DragItem::text(\"test\", \"second custom\"),\n        ])",
+            "\n        .drag_items(|_, _| vec![\n            DragItem::text(\"test\", \"only custom\").with_text(\"text/plain\", \"only text\"),\n        ])",
+            "\n        .drag_items(|_, _| vec![\n            DragItem::text(\"test\", \"first custom\").with_text(\"text/plain\", \"first text\"),\n            DragItem::text(\"test\", \"second custom\").with_text(\"text/plain\", \"second text\"),\n        ])"][cx[formats] as usize];
+        let policy = match cx[preferred] {
+            1 => "\n    .drop_operation(|_, _| DropOperation::Copy)",
+            2 => "\n    .drop_operation(|_, _| DropOperation::Move)",
+            3 => "\n    .drop_operation(|_, _| DropOperation::Cancel)",
+            4 => "\n    .drop_operation(|_, offer| if offer.has_text && offer.operations == Operations::COPY {\n        DropOperation::Copy\n    } else { DropOperation::Cancel })",
+            5 => "\n    .drop_operation(|_, offer| if offer.has_files && offer.file_types.iter().map(String::as_str).eq([\"text/plain\"]) {\n        DropOperation::Move\n    } else { DropOperation::Cancel })",
+            _ => "\n    .drop_operation(|_, offer| offer.operations.first())",
+        };
+        let while_dragged = if cx[remove_target] { "\n// Goes while the note is dragged." } else { "" };
+        let backup = if cx[remove_target] || !matches!(cx[visibility], 0 | 7) { "\nDropZone::new(\"Backup target\")\n    .on_drop(|cx, drop| cx[received] = drop.items.texts.join(\", \"))" } else { "" };
+        let shown = match cx[visibility] {
+            1 => "\n// The first zone is inert: div().inert(|_| true)",
+            2 => "\n// The second zone turns inert during the drag:\n// div().inert(|cx| cx[hidden])",
+            3 => "\n// The source turns inert as its drag starts:\n// div().inert(|cx| cx[hidden])",
+            7 => "\n// During the drag, one more zone:\nDropZone::new(\"Backup target\")\n    .on_drop(|cx, drop| cx[received] = drop.items.texts.join(\", \"))",
+            8 => "\n// During the drag, one more control:\nButton::new(\"New unrelated control\")",
+            9 => "\n// On a touch device: env::Pref(Pref::CoarsePointer)",
+            _ => "",
+        };
+        format!("{source}\n    .drag_and_drop(DragAndDrop::new()\n        .draggable(|_, _| {})\n        .allowed_operations(Operations::{}){items}\n        .on_drag_end(|cx, e| cx[ended] = Some(e.operation))){while_dragged}\nDropZone::new(\"Drop notes here\"){}{}{policy}\n    .on_drop(|cx, drop| cx[received] = drop.items.texts.join(\", \")){backup}{shown}",
+            cx[drag_enabled], if cx[copy_only] { "COPY" } else { "ALL" },
+            if cx[named] { "\n    .accessibility_label(\"Import notes\")" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
+    let alone = move |cx: &rx::Ctx<'b>| !nests(cx);
     Parts { canvas, code, controls: alloc::vec![
-        bool_arg(disabled, Arg::Disabled), bool_arg(named, Arg::Label), bool_arg(drag_enabled, Arg::Drag),
-        bool_arg(copy_only, Arg::CopyText), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
-            M::DropRefuseOperation.into(), M::DropCopyOnlyOffer.into(), DropZoneMsg::MovePlainFiles.into()]),
-        choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]),
-        bool_arg(remove_target, Arg::Removable),
-        (Arg::DropVisibility, TabBar::new(visibility).pill().wrap().id(Arg::DropVisibility)
+        ArgControl::new(Arg::DropVisibility, TabBar::new(visibility).pill().wrap().id(Arg::DropVisibility)
             .tab(0, M::DropShowAll).tab(1, M::DropFirstHidden).tab(2, M::DropHideBackup).tab(3, M::DropHideSource)
             .tab(4, M::DropNestedTargets).tab(5, M::DropContainingTarget).tab(6, DropZoneMsg::BothTargets)
-            .tab(7, DropZoneMsg::AddTarget).tab(8, DropZoneMsg::AddOther).tab(9, DropZoneMsg::TouchInstructions).into()),
+            .tab(7, DropZoneMsg::AddTarget).tab(8, DropZoneMsg::AddOther).tab(9, DropZoneMsg::TouchInstructions)),
+        bool_arg(disabled, Arg::Disabled).when(alone), bool_arg(named, Arg::Label).when(move |cx| alone(cx) && cx[visibility] != 1), bool_arg(drag_enabled, Arg::Drag).when(alone),
+        bool_arg(copy_only, Arg::CopyText).when(move |cx| alone(cx) && cx[preferred] != 1), choice(preferred, Arg::Kind, &[Text::from(M::DropDefaultOperation), M::DropCopyOperation.into(), M::DropMoveOperation.into(),
+            M::DropRefuseOperation.into(), M::DropCopyOnlyOffer.into(), DropZoneMsg::MovePlainFiles.into()]).when(alone),
+        choice(formats, Arg::Sample, &[M::DropPlainNote, M::DropOneCustomItem, M::DropTwoCustomItems, M::DropOneMultiFormatItem, M::DropTwoMultiFormatItems]).when(alone),
+        bool_arg(remove_target, Arg::Removable).when(alone),
     ] }
 }
 

@@ -1302,7 +1302,7 @@ mod radio_group {
         play(Story::RadioGroup, [
             vec![
                 s("click:#Arg::Disabled", "Let Team be chosen"),
-                s("click:#Arg::Vertical", "Lay the options across"),
+                s("click:#Arg::Horizontal", "Lay the options across"),
                 s("click:Free", "Take Free"),
                 s("key:Right", "Right chooses the next").check(C::checked("Team", true)),
                 s("key:Left", "Left the one before").check(C::checked("Free", true)),
@@ -2978,9 +2978,9 @@ mod number_input {
     #[test]
     fn focus_and_blur_preserve_the_region_digits_and_increment() {
         for (locale, display) in [
-            ("click:Sindhi", "١٬٢٣٤.٥"),
-            ("click:Urdu with Arabic digits", "١٬٢٣٤٫٥"),
-            ("click:Punjabi with Arabic digits", "١٬٢٣٤٫٥"),
+            ("click:Sindhi", "١٬٢٣٤.٥٠"),
+            ("click:Urdu with Arabic digits", "١٬٢٣٤٫٥٠"),
+            ("click:Punjabi with Arabic digits", "١٬٢٣٤٫٥٠"),
         ] {
             play(Story::NumberInput, vec![
                 s("click:Localized digits", "Use the regional number formatter and step controls"),

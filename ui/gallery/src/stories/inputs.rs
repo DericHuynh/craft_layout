@@ -8,7 +8,7 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
-use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, ArgControl, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const SWITCH: Spec = Spec {
@@ -35,7 +35,7 @@ struct States<'b> { read_only: rx::Input<'b, bool>, required: rx::Input<'b, bool
 impl<'b> States<'b> {
     fn new(cx: &mut rx::Ui<'b>) -> Self { States { read_only: cx.input(false), required: cx.input(false), invalid: cx.input(false), described: cx.input(false) } }
     fn get(self, cx: &rx::Ctx<'b>) -> (bool, bool, bool) { (cx[self.read_only], cx[self.required], cx[self.described]) }
-    fn controls(self) -> alloc::vec::Vec<(Arg, rx::View<'b>)> {
+    fn controls(self) -> alloc::vec::Vec<ArgControl<'b>> {
         alloc::vec![bool_arg(self.read_only, Arg::ReadOnly), bool_arg(self.required, Arg::Required), bool_arg(self.invalid, Arg::Invalid), bool_arg(self.described, Arg::Description)]
     }
     fn code(self, cx: &rx::Ctx<'b>, hint: &str) -> String {
@@ -251,31 +251,33 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         match cx[sample] {
             1 => return String::from("RangeSlider::new(value, [\"Minimum\"])\n    .range(10.0, 200.0).step(2.0).label(\"Volume\")\n    .label_thumbs_by_group().visible_thumb_labels()"),
             2 => return String::from("RangeSlider::new(values, [\"Minimum\", \"Maximum\"])\n    .range(10.0, 200.0).step(2.0).label(\"Volume\")\n    .label_thumbs_by_group()"),
-            3 => return String::from("Slider::new(price).range(10.0, 200.0).step(10.0).label(\"Price\")\n    .format_value(|value| Text::data(format!(\"${value:.2}\")))\n    .show_value()"),
-            4 => return String::from("column().child(Slider::new(volume).labelled_by_ref(label).value_input()\n    .disabled(move |cx| cx[disable_slider]).thumb_disabled(move |cx| cx[disable_thumb]))\n    .child(NumberInput::new(example).label(\"Example\"))"),
-            5 => return String::from("Form::new().child(Slider::new(volume).accessibility_label(\"Volume\").value_input())\n    .child(submit).child(reset).on_submit(read_volume)"),
+            3 => return String::from("Slider::new(price).range(10.0, 200.0).step(10.0).label(\"Price\")\n    .format_value(|value| Text::data(format!(\"${value:.2}\")))\n    .show_value()\nButton::new(\"Set price to 100\").outline().on_click(move |cx| cx[price] = 100.0)"),
+            4 => return String::from("Slider::new(volume).labelled_by_ref(label).value_input()\n    .disabled(move |cx| cx[disable_slider]).thumb_disabled(move |cx| cx[disable_thumb])\nNumberInput::new(example).label(\"Example\").fraction_digits(0)"),
+            5 => return String::from("Form::new()\n    .child(Slider::new(volume).accessibility_label(\"Volume\").value_input()\n        .disabled(move |cx| cx[disable_slider]))\n    .child(Button::new(\"Submit\").submit())\n    .child(Button::new(\"Reset volume\").outline().on_click(move |cx| cx[volume] = 25.0))\n    .on_submit(move |cx| cx[submitted] = Some(cx[volume]))"),
             6 => return String::from("Slider::new(opacity).range(0.0, 1.0).step(0.01)\n    .visible_label(\"Opacity\").percentage_value_input().on_change_end(changed)"),
-            7 => return String::from("RangeSlider::new(price, [\"Minimum\", \"Maximum\"])\n    .label(\"Price\").value_inputs()"),
+            7 => return String::from("RangeSlider::new(price, [\"Minimum\", \"Maximum\"])\n    .label(\"Price\").value_inputs()\n    .disabled(move |cx| cx[disable_slider])"),
             _ => {}
         }
         let step = [1, 10, 25][cx[step] as usize];
         let orientation = if cx[vertical] { ".orientation(Orientation::Vertical)" } else { "" };
         let output = if cx[shown] { ".show_value()" } else { "" };
-        let label = if cx[labelled] { ".visible_label(\"Volume\")" } else { "" };
+        let label = if cx[labelled] { ".visible_label(\"Volume\")" } else { ".label(\"Volume\")" };
         match cx[thumbs] {
-            1 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Maximum volume\"])\n    .step({step}.0){orientation}{output}"),
-            2 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Middle volume\", \"Maximum volume\"])\n    .step({step}.0){orientation}{output}"),
+            1 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Maximum volume\"])\n    .step({step}.0).label(\"Volume\"){orientation}{output}"),
+            2 => format!("RangeSlider::new(values, [\"Minimum volume\", \"Middle volume\", \"Maximum volume\"])\n    .step({step}.0).label(\"Volume\"){orientation}{output}"),
             _ => format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({step}.0){output}{orientation}{label}", cx[value]),
         }
     });
+    let plain = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
+    let single = move |cx: &rx::Ctx<'b>| cx[sample] == 0 && cx[thumbs] == 0;
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
-        choice(step, Arg::Step, &[M::Percent(1), M::Percent(10), M::Percent(25)]),
-        bool_arg(shown, Arg::ShowValue),
-        bool_arg(vertical, Arg::Vertical),
-        bool_arg(labelled, Arg::Label),
-        choice(thumbs, Arg::Range, &[M::OneThumb, M::TwoThumbs, M::ThreeThumbs]),
         choice(sample, Arg::Sample, &[SliderSample::Default, SliderSample::Visible, SliderSample::Explicit, SliderSample::Currency, SliderSample::Editable, SliderSample::Form, SliderSample::Percentage, SliderSample::EditableRange]),
+        ArgControl::new(Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value)).when(single),
+        choice(step, Arg::Step, &[M::Percent(1), M::Percent(10), M::Percent(25)]).when(plain),
+        bool_arg(shown, Arg::ShowValue).when(plain),
+        bool_arg(vertical, Arg::Vertical).when(plain),
+        bool_arg(labelled, Arg::Label).when(single),
+        choice(thumbs, Arg::Range, &[M::OneThumb, M::TwoThumbs, M::ThreeThumbs]).when(plain),
     ] }
 }
 
@@ -291,7 +293,7 @@ fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)).label(M::YourRating).id(Ids::Subject))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max)))));
     let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))\n    .label(\"Your rating\")", cx[value], round(cx[stars]) as u32));
-    Parts { canvas, code, controls: alloc::vec![(Arg::Stars, Slider::new(stars).range(3.0, 10.0).step(1.0).label(Arg::Stars.label()).id(Arg::Stars).into())] }
+    Parts { canvas, code, controls: alloc::vec![ArgControl::new(Arg::Stars, Slider::new(stars).range(3.0, 10.0).step(1.0).label(Arg::Stars.label()).id(Arg::Stars))] }
 }
 
 pub(super) const TEXT_FIELD: Spec = Spec {
@@ -326,7 +328,7 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     })).into();
     let code = cx.derive(move |cx| {
         let (p, affixes, multiline, tab_types, labelled) = args(cx);
-        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
+        format!("let email = cx.input(String::new());\nlet locked = cx.input({});\nTextInput::new(email).label(\"Text field\").placeholder({})\n    .read_only_with(move |cx| cx[locked]){}{}{}{}", cx[read_only], quoted(&p), if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
             if multiline { "\n    .multiline(4)" } else { "" }, if tab_types { "\n    .tab_types()" } else { "" }, if labelled { "\n    .labelled_by(Section::Billing)" } else { "" })
     });
     Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline), bool_arg(tab_types, Arg::TabTypes), bool_arg(labelled, Arg::LabelledBy)] }
@@ -430,7 +432,8 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let empty = if cx[empty] { "\n    .allows_empty()" } else { "" };
         format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){label}{rule}{empty}{states}", quoted(&cx[placeholder]))
     });
-    Parts { canvas, code, controls: alloc::vec![(Arg::Sample, tabs.into()), text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async), bool_arg(empty, Arg::AllowsEmpty), bool_arg(read_only, Arg::ReadOnly)] }
+    let plain = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
+    Parts { canvas, code, controls: alloc::vec![ArgControl::new(Arg::Sample, tabs), text_arg(placeholder, Arg::Placeholder).when(plain), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]).when(plain), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async).when(plain), bool_arg(empty, Arg::AllowsEmpty).when(plain), bool_arg(read_only, Arg::ReadOnly)] }
 }
 
 /// Disabled while `off`, and read only when `read_only`, as the story says.
@@ -579,8 +582,8 @@ fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .into()
     });
     let code = cx.derive(move |cx| format!(
-        "let field = cx.node_ref();\nLabel::new({}){}{}\n    .for_control(field);\nTextInput::new(email).node_ref(field)",
-        quoted(&cx[text]), if cx[required] { ".required()" } else { "" }, if cx[disabled] { ".disabled(|_| true)" } else { "" },
+        "let field = cx.node_ref();\nLabel::new({}){}{}\n    .for_control(field);\nTextInput::new(email).node_ref(field).label(\"Email\"){}",
+        quoted(&cx[text]), if cx[required] { ".required()" } else { "" }, if cx[disabled] { ".disabled(|_| true)" } else { "" }, if cx[disabled] { ".disabled(|_| true)" } else { "" },
     ));
     Parts { canvas, code, controls: alloc::vec![text_arg(text, Arg::Text), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
 }
@@ -634,8 +637,8 @@ fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         })));
     let canvas = super::in_form(cx, canvas);
     let code = cx.derive(move |cx| super::directed_code(cx[rtl], format!("RadioGroup::new(plan)\n    .option(Plan::Free, \"Free\")\n    .option(Plan::Team, \"Team\")\n    .option(Plan::Enterprise, \"Enterprise\"){}{}",
-        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" })) + &states.code(cx, "You can change plans later."));
-    Parts { canvas, code, controls: { let mut c = alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical), bool_arg(rtl, Arg::Rtl)]; c.extend(states.controls()); c } }
+        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" }) + &states.code(cx, "You can change plans later.")));
+    Parts { canvas, code, controls: { let mut c = alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Horizontal), bool_arg(rtl, Arg::Rtl)]; c.extend(states.controls()); c } }
 }
 
 pub(super) const FIELDSET: Spec = Spec {
@@ -702,7 +705,7 @@ fn form<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let name = |m: u8| ["", "Native", "Aria"][m as usize];
         let (mode, group_mode, box_mode) = args(cx);
-        format!("Form::new()\n    .validation(ValidationBehavior::{})\n    .errors(move |cx| server_errors(cx))\n    .on_submit(save)\n    .child(Field::new(\"Username\", TextInput::new(name))\n        .required()\n        .error(move |cx| cx[name].is_empty().then_some(\"Enter a username.\")))\n    .child(Checkbox::new(terms).label(\"I accept the terms\").required())\n    .child(Field::control(\"Plan\", RadioGroup::new(plan).required()))\n    .child(Fieldset::new(\"Contact\").required(){}\n        .child(Checkbox::new(email).label(\"Email\"){})\n        .child(Checkbox::new(phone).label(\"Text message\")))\n    .child(Button::new(\"Submit\").primary().submit())",
+        format!("Form::new()\n    .validation(ValidationBehavior::{})\n    .errors(move |cx| server_errors(cx))\n    .on_submit(save)\n    .child(Field::new(\"Username\", TextInput::new(name)).id(UsernameField)\n        .required().description(\"Shown on your profile.\")\n        .error(move |cx| cx[name].trim().is_empty().then_some(\"Enter a username.\")))\n    .child(Checkbox::new(terms).label(\"I accept the terms\").required())\n    .child(Field::control(\"Plan\", RadioGroup::new(plan)\n        .option(0, \"Free\").option(1, \"Team\").option(2, \"Enterprise\")\n        .required().disabled_options(|&p| p == 2)))\n    .child(Fieldset::new(\"Contact\").required(){}\n        .error(move |cx| (!cx[email] && !cx[phone])\n            .then_some(\"Choose at least one way to reach you.\"))\n        .child(Checkbox::new(email).label(\"Email\"){})\n        .child(Checkbox::new(phone).label(\"Text message\")\n            .description(\"Only when something is urgent.\")))\n    .child(Button::new(\"Submit\").primary().submit())",
             if mode == 0 { "Native" } else { "Aria" },
             if group_mode == 0 { String::new() } else { format!("\n        .validation(ValidationBehavior::{})", name(group_mode)) },
             if box_mode == 0 { String::new() } else { format!(".validation(ValidationBehavior::{})", name(box_mode)) })
@@ -881,12 +884,18 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     };
     let many = cx.input(false);
     let (duration, example) = (cx.input(0u8), cx.input(0u8));
-    let layout = cx.input(0u8);
+    // How many months, and where the selected one opens: the first
+    // example's alone, the others say so themselves.
+    let arranged = cx.input(0u8);
+    let layout = move |cx: &rx::Ctx<'b>| if cx[example] == 0 { cx[arranged] } else { 0 };
     // The month shown, kept here: the calendar turns it, and so does the
     // app's Today button.
     let shown = cx.input(today);
     let june = cx.input(Date::new(2019, 6, 5).expect("June 5, 2019"));
     let april = cx.input(Date::new(2026, 4, 1).expect("April 1, 2026"));
+    // The limited range is a range whatever the others are.
+    let ranged = move |cx: &rx::Ctx<'b>| cx[range] || cx[example] == 3;
+    let several = move |cx: &rx::Ctx<'b>| cx[many] && cx[example] != 3;
     let showing = move |cx: &rx::Ctx<'b>| [shown, june, april, shown].get(usize::from(cx[example])).copied().unwrap_or(shown);
     let durations = [CalendarDuration::Month, CalendarDuration::Days(2), CalendarDuration::Days(3), CalendarDuration::Weeks(1), CalendarDuration::Weeks(2)];
     let turns = cx.input(0usize);
@@ -897,7 +906,7 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             // setting they use may rebuild them. They follow Invalid inside.
             example @ 13.. => (0, example != 15 && cx[range], false, example, false, 0),
             8 => (0, false, false, 8, false, 0),
-            example => (cx[sunday], cx[range], cx[invalid], example, cx[many], cx[layout]),
+            example => (cx[sunday], ranged(cx), cx[invalid], example, several(cx), layout(cx)),
         }, move |cx, (sunday, range, invalid, example, many, layout)| {
             let first = if sunday == 1 { Weekday::Sunday } else { Weekday::Monday };
             if example >= 13 { return zoned_calendar(cx, example, range, disabled.within(), marks_invalid.within()); }
@@ -995,55 +1004,88 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .style_with(move |cx, s| if cx[example] >= 13 { s.hidden() } else { s })
             .child(rx::text(move |cx| {
             use craft_ui::rx::components::DateValue;
-            let picked = if cx[example] < 4 && cx[layout] == 0 && cx[many] { cx[separate].written() }
-                else if cx[example] < 4 && cx[range] { cx[range_value(cx[layout])].written() }
-                else { cx[single_value(cx[example], cx[layout])].written() };
+            let picked = if cx[example] < 4 && layout(cx) == 0 && several(cx) { cx[separate].written() }
+                else if cx[example] < 4 && ranged(cx) { cx[range_value(layout(cx))].written() }
+                else { cx[single_value(cx[example], layout(cx))].written() };
             picked.map_or(M::NothingPicked, M::Picked)
         })))
         .child(rx::row().w_full().flex_wrap().gap_2().items_center()
             .style_with(move |cx, s| if cx[example] >= 4 { s.hidden() } else { s })
-            .child(rx::show(move |cx| cx[layout] == 0).then(move |_| Button::new(M::TodayButton).outline()
+            .child(rx::show(move |cx| layout(cx) == 0).then(move |_| Button::new(M::TodayButton).outline()
                 .with_size(craft_ui::components::Size::Small).on_click(move |cx| {
                     let shown = [shown.within(), june.within(), april.within(), shown.within()]
                         .get(usize::from(cx[example.within()])).copied().unwrap_or(shown.within());
                     cx[shown] = today;
                 }).into()))
-            .child(rx::show(move |cx| cx[range] && (cx[layout] != 0 || !cx[many])).then(move |_| Button::new(M::ResetDates).outline()
+            .child(rx::show(move |cx| ranged(cx) && (layout(cx) != 0 || !several(cx))).then(move |_| Button::new(M::ResetDates).outline()
                 .with_size(craft_ui::components::Size::Small).on_click(move |cx| {
-                    let selected = range_value(cx[layout]);
+                    let turned = cx[example.within()] == 0 && cx[arranged.within()] > 1;
+                    let selected = if turned { initial_range.within() } else { days.within() };
                     cx[selected] = None;
                 }).into()))
             .child(rx::div().id(Ids::Value).min_w_0().flex_1().text_sm().text_color(colors().muted_foreground)
-                .style_with(move |cx, s| if cx[layout] == 0 { s } else { s.hidden() })
+                .style_with(move |cx, s| if layout(cx) == 0 { s } else { s.hidden() })
                 .child(rx::text(move |cx| M::MonthShown(craft_ui::intl::date_part(cx[showing(cx)], DatePart::MonthYear), cx[turns])))))
         .into();
     let code = cx.derive(move |cx| {
-        match cx[example] {
-            4 => return String::from("Calendar::new(day).max_date(Date::new(2026, 6, 30)?)"),
-            5 => return String::from("Calendar::new(day).min_date(Date::new(2020, 6, 30)?)"),
-            6 => return String::from("Calendar::new(day).min_date(first).max_date(last)"),
-            7 => return String::from("Calendar::new(day).min_date(Date::new(2024, 8, 3)?)\n    .max_date(Date::new(2025, 2, 3)?)"),
-            8 => return String::from("Calendar::new(day).label(\"Appointment date\")\n    .labelled_by_ref(heading).described_by_ref(help).details_ref(guidelines)"),
-            9 | 10 | 12 => return String::from("Calendar::new(day).calendar_system(RetailCalendar)"),
-            11 => return String::from("Calendar::new(day).calendar_system(RetailCalendar).visible_months(3)"),
-            13..=16 => return String::from("Calendar::new(day).time_zone_with(move |cx| cx[zone].clone())"),
+        let (example, layout) = (cx[example], layout(cx));
+        let states = format!("{}{}", if cx[disabled] { "\n    .disabled(|_| true)" } else { "" }, if cx[invalid] { "\n    .error(\"Enter a valid value.\")" } else { "" });
+        let first = if cx[sunday] == 1 { "Sunday" } else { "Monday" };
+        let bounded = |month: &str, bounds: &str| format!("Calendar::new(day).today(today)\n    .month(Date::new({month})?)\n    .first_day_of_week(Weekday::{first}){bounds}{states}");
+        let retail = |month: &str, count: &str| format!("Calendar::new(day).calendar_system(RetailCalendar).today(today)\n    .month(Date::new({month})?)\n    .first_day_of_week(Weekday::Sunday){count}{states}");
+        let picks_range = ranged(cx) && !(4..13).contains(&example) && example != 15;
+        let empty = if picks_range { "let days = cx.input(None::<DateRange>);" } else { "let day = cx.input(None::<Date>);" };
+        match example {
+            4 => return bounded("2026, 6, 30", "\n    .max_date(Date::new(2026, 6, 30)?)"),
+            5 => return bounded("2020, 6, 30", "\n    .min_date(Date::new(2020, 6, 30)?)"),
+            6 => return bounded("2026, 6, 30", "\n    .min_date(Date::new(2020, 6, 30)?)\n    .max_date(Date::new(2026, 6, 30)?)"),
+            7 => return bounded("2025, 2, 1", "\n    .min_date(Date::new(2024, 8, 3)?)\n    .max_date(Date::new(2025, 2, 3)?)"),
+            8 => return format!("Calendar::new(day).today(today).label(\"Appointment date\")\n    .description(\"Use the calendar to pick an appointment.\")\n    .labelled_by_ref(heading).described_by_ref(help).details_ref(guidelines){states}"),
+            9 => return retail("2022, 1, 30", ""),
+            10 => return retail("2023, 2, 11", ""),
+            11 => return retail("2023, 8, 12", ".visible_months(3)"),
+            12 => return retail("2022, 2, 3", ""),
+            13.. => {
+                let value = match example {
+                    15 => "let day = cx.input(ZonedDateTime::at(Date::new(2026, 12, 25)?, 9, 0, 0, &new_york));",
+                    16 if !picks_range => "let day = cx.input(Some(Date::new(2026, 12, 25)?));",
+                    _ => empty,
+                };
+                let zone = match example { 13 => "Some(TimeZone::parse(\"Europe/Berlin\")?)", 14 => "Some(TimeZone::parse(\"America/New_York\")?)", _ => "None::<TimeZone>" };
+                return format!("{value}\nlet zone = cx.input({zone});\nCalendar::new({})\n    .now_with(move |_| now.clone())\n    .time_zone_with(move |cx| cx[zone].clone()){states}", if picks_range { "days" } else { "day" });
+            }
             _ => {}
         }
+        let picked = if picks_range { "days" } else { "day" };
+        if layout == 1 {
+            return format!("{empty}\nCalendar::new({picked}).today(today)\n    .month(Date::new(2026, 4, 1)?).visible_months(2)\n    .label(\"{}\"){states}", if picks_range { "Trip dates" } else { "Appointment date" });
+        }
+        if layout > 1 {
+            let value = if picks_range { "let start = Date::new(2020, 2, 3)?;\nlet days = cx.input(Some(DateRange { start, end: Some(start.add_days(7)) }));" } else { "let day = cx.input(Some(Date::new(2020, 2, 3)?));" };
+            return format!("{value}\nCalendar::new({picked}).today(today)\n    .visible_months(3)\n    .selection_alignment(CalendarSelectionAlignment::{}){states}", ["Start", "Center", "End"][usize::from(layout - 2)]);
+        }
+        let (value, picked) = if several(cx) { ("let days = cx.input(Vec::<Date>::new());", "days") } else { (empty, picked) };
+        let rule = if several(cx) || picks_range && example != 3 { "" } else if picks_range { "\n    .unavailable_range_end(|start, end| end.days_since(start).abs() > 7)" } else { "\n    .disabled_dates(|day| day.day() == 15)" };
         format!(
-        "let day = cx.input(None::<Date>);\nlet month = cx.input(today);\nCalendar::new(day)\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{})\n    .visible_month(month)\n    .visible_duration(CalendarDuration::{:?})\n    .on_month_change(|cx, first| …)",
-        if cx[sunday] == 1 { "Sunday" } else { "Monday" },
-        durations[usize::from(cx[duration])],
-    ) });
-    Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday]),
-        choice(duration, Arg::Kind, &[M::CalendarMonth, M::CalendarTwoDays, M::CalendarThreeDays, M::CalendarOneWeek, M::CalendarTwoWeeks]),
+            "{value}\nlet month = cx.input({});\nCalendar::new({picked})\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{first})\n    .visible_month(month)\n    .visible_duration(CalendarDuration::{:?}){rule}\n    .on_month_change(|cx, first| …){states}",
+            match example { 1 => "Date::new(2019, 6, 5)?", 2 => "Date::new(2026, 4, 1)?", _ => "today" },
+            durations[usize::from(cx[duration])],
+        )
+    });
+    // Several calendars have the month, the weeks or the value of their own.
+    let turned = move |cx: &rx::Ctx<'b>| cx[example] < 4 && layout(cx) == 0;
+    Parts { canvas, code, controls: alloc::vec![
         choice(example, Arg::Sample, &[M::CalendarSeptember.into(), M::CalendarJune.into(), M::CalendarApril.into(),
             M::CalendarLimitedRange.into(), CalendarSample::Maximum.into(), CalendarSample::Minimum.into(),
             CalendarSample::Both.into(), CalendarSample::CrossYear.into(), CalendarSample::References.into(),
             CalendarSample::Retail.into(), CalendarSample::RetailYear.into(), CalendarSample::RetailQuarter.into(),
             CalendarSample::RetailAppointment.into(), CalendarSample::Berlin.into(), CalendarSample::NewYork.into(),
             CalendarSample::ZonedAppointment.into(), CalendarSample::DateOnlyAppointment.into()] as &[Text]),
-        choice(layout, Arg::GridLayout, &[M::CalendarSingleMonth, M::CalendarNamedMonths, M::CalendarSelectedFirst, M::CalendarSelectedCenter, M::CalendarSelectedLast]),
-        bool_arg(range, Arg::Range), bool_arg(many, Arg::PickMany), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
+        choice(arranged, Arg::GridLayout, &[M::CalendarSingleMonth, M::CalendarNamedMonths, M::CalendarSelectedFirst, M::CalendarSelectedCenter, M::CalendarSelectedLast]).when(move |cx| cx[example] == 0),
+        choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday]).when(move |cx| cx[example] < 8 && layout(cx) == 0),
+        choice(duration, Arg::Kind, &[M::CalendarMonth, M::CalendarTwoDays, M::CalendarThreeDays, M::CalendarOneWeek, M::CalendarTwoWeeks]).when(turned),
+        bool_arg(range, Arg::Range).when(move |cx| match cx[example] { 0..=2 => layout(cx) != 0 || !cx[many], example => matches!(example, 13 | 14 | 16) }),
+        bool_arg(many, Arg::PickMany).when(move |cx| turned(cx) && cx[example] != 3), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid)] }
 }
 
 pub(super) const TOKEN_FIELD: Spec = Spec {
@@ -1124,19 +1166,22 @@ fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(TextInput::new(other).label(M::OtherField).id(Ids::Count).on_change(move |cx, t| cx[value] = alloc::vec![Segment::text(t.clone())]))
         .into();
     let code = cx.derive(move |cx| {
+        let states = format!("{}{}{}", if cx[read_only] { "\n    .read_only_with(|_| true)" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" },
+            ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize]);
         if cx[sample] == 4 {
-            return String::from("div().w(px(125.0)).h(px(60.0)).scroll_y().child(\n    TokenField::new(tags).label(\"Tags\").tokenize(comma_tags)\n        .with_input(|input| input.grows_to(12)),\n)");
+            return format!("let tags = cx.input(Vec::<Segment>::new());\ndiv().w(px(125.0)).h(px(60.0)).scroll_y().child({})", format!("TokenField::new(tags).label(\"Tags\").tokenize(comma_tags)\n    .with_input(|input| input.grows_to(12)){states}").replace('\n', "\n    "));
         }
-        let mut s = String::from("let message = cx.input(vec![Segment::text(\"Ask \"), Segment::token(\"@ada\")]);\nTokenField::new(message).label(\"Message\")\n    .tokenize(mentions)");
+        let sample = token_sample(cx[sample]).iter().map(|s| match s {
+            Segment::Text(t) => format!("Segment::text({t:?})"),
+            Segment::Token(t) => format!("Segment::token({t:?})"),
+        }).collect::<alloc::vec::Vec<_>>().join(", ");
+        let mut s = format!("let message = cx.input(vec![{sample}]);\nTokenField::new(message).label(\"Message\")\n    .description(\"Type @ and a name, then a space.\")\n    .placeholder(\"Write a message; @ mentions someone\")\n    .tokenize(mentions)");
         if cx[multiline] { s += "\n    .multiline(3)"; }
-        if cx[read_only] { s += "\n    .read_only_with(|_| true)"; }
-        if cx[disabled] { s += "\n    .disabled(|_| true)"; }
-        s += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
-        s
+        s + &states
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(sample, Arg::Sample, &[M::SampleMention, M::SampleAdjacent, M::SampleHebrew, M::SampleEmpty, M::SampleWrappingTags]),
-        bool_arg(multiline, Arg::Multiline), bool_arg(read_only, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
+        bool_arg(multiline, Arg::Multiline).when(move |cx| cx[sample] != 4), bool_arg(read_only, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
         choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]),
     ] }
 }
@@ -1173,11 +1218,11 @@ fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::SearchedFor(cx[searched].clone()))))
         .into();
     let code = cx.derive(move |cx| {
-        let input = format!("TextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| …){}", if cx[read_only] { "\n    .read_only()" } else { "" });
+        let input = format!("TextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| cx[cleared] += 1){}", if cx[read_only] { "\n    .read_only()" } else { "" });
         let input = if cx[required] {
-            format!("Form::new().child({input}.required())\n    .child(Button::new(\"Submit\").submit())")
+            format!("Form::new()\n    .child({}\n        .required())\n    .child(Button::new(\"Submit\").submit())\n    .on_submit(|cx| save(cx))", input.replace('\n', "\n    "))
         } else {
-            format!("{input}\n    .on_submit(|cx| search(cx))")
+            format!("{input}\n    .placeholder(\"Name or email\")\n    .on_submit(|cx| search(cx))")
         };
         format!("let query = cx.input(String::new());\n{input}")
     });
@@ -1239,7 +1284,7 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let mut s = String::from(if cx[many] { "let languages = cx.input(Vec::<String>::new());\nSelect::new(languages)" } else { "let language = cx.input(None::<String>);\nSelect::new(language)" });
         s += if cx[empty] { ".items(Vec::<String>::new())" } else { ".items(LANGUAGES)" };
-        s += "\n    .placeholder(\"Pick a language\")";
+        s += "\n    .placeholder(\"Pick a language\").accessibility_label(\"Language\")";
         if cx[searchable] { s += "\n    .searchable(true)"; }
         if cx[clearable] { s += "\n    .clearable()"; }
         if cx[allows_empty] { s += "\n    .allows_empty()"; }
@@ -1248,6 +1293,10 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[disabled] { s += "\n    .disabled(|_| true)"; }
         if cx[required] { s += "\n    .required()"; }
         if cx[isolate] { s += "\n    .isolate_accessibility()"; }
+        if cx[required] {
+            let (made, select) = s.split_once('\n').expect("the value's line");
+            s = format!("{made}\nForm::new()\n    .child({})\n    .child(Button::new(\"Submit\").submit())\n    .on_submit(|cx| save(cx))", select.replace('\n', "\n    "));
+        }
         s
     });
     Parts { canvas, code, controls: alloc::vec![
@@ -1262,6 +1311,11 @@ fn initial_locale(regions: &[&str]) -> u8 {
     let region = craft_ui::intl::region().tag();
     let primary = region.split('-').next();
     regions.iter().position(|r| r.split('-').next() == primary).unwrap_or(0) as u8
+}
+
+/// `code` in the region the story's language control says.
+fn regional_code(region: &str, code: &str) -> String {
+    format!("env::provide(env::Region, language!({region:?}), |_|\n    {}\n)", code.replace('\n', "\n    "))
 }
 
 pub(super) const NUMBER_INPUT: Spec = Spec {
@@ -1302,7 +1356,10 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let units = cx.input(Some(-2.0f64));
     let submissions = cx.input(0u64);
     let regions = ["en-US", "de-DE", "sd", "ur-u-nu-arab", "pa-u-nu-arab", "fr-FR", "fa-IR", "es-ES", "ar-EG"];
-    let (sample, region, digits) = (cx.input(0u8), cx.input(initial_locale(&regions)), cx.input(1u8));
+    let own = initial_locale(&regions);
+    let (sample, region, digits) = (cx.input(0u8), cx.input(own), cx.input(1u8));
+    // The others' amounts are too small to have a thousand.
+    let grouped = move |cx: &rx::Ctx<'b>| matches!(cx[sample], 0 | 2 | 5);
     let (stepping, readonly, grouping, invalid, disabled) = (cx.input(false), cx.input(false), cx.input(true), cx.input(false), cx.input(false));
     let values = [amount, empty, regional, percent_unit, percent, regional, days, width, units];
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
@@ -1313,12 +1370,13 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let unit_region = region.clone();
             craft_ui::env::provide(craft_ui::env::Region, region, move |_| -> rx::View<'_> {
                 let value = values[sample as usize];
-                if sample == 1 { return NumberInput::new(value).label(M::Amount).id(Ids::Subject).into(); }
-                let number = NumberInput::new(value).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject)
-                    .grouping(grouping).placeholder(M::Amount).read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
+                let number = NumberInput::new(value).label(M::Amount).id(Ids::Subject)
+                    .read_only_with(move |cx| cx[readonly]).disabled(move |cx| cx[disabled])
                     .error(move |cx| cx[invalid].then(|| M::InvalidValue.into()));
+                if sample == 1 { return number.into(); }
+                let number = number.fraction_digits([0, 2][digits as usize]).grouping(grouping).placeholder(M::Amount);
                 match sample {
-                    2 => number.stepper(0.0, 10_000_000_000_000.0, 0.1).fraction_digits(digits).into(),
+                    2 => number.stepper(0.0, 10_000_000_000_000.0, 0.1).into(),
                     3 => number.stepper(1.0, 99.0, 1.0).fraction_digits(0).number_affixes("", "%").into(),
                     4 => number.fraction_digits(0).percentage().into(),
                     5 => number.stepper(0.0, 10_000_000_000_000.0, 0.01).fraction_digits(2).number_affixes("$", "").into(),
@@ -1352,28 +1410,37 @@ fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .on_click(move |cx| cx[units] = Some(2.0)).into()))
         .into();
     let code = cx.derive(move |cx| {
+        let digits = [0, 2][cx[digits] as usize];
         let configuration = match cx[sample] {
-            1 => return String::from(r#"NumberInput::new(cx.input(None::<f64>)).label("Amount")"#),
-            2 => "\n    .stepper(0.0, max, 0.1)",
-            3 => "\n    .stepper(1.0, 99.0, 1.0).fraction_digits(0).number_affixes(\"\", \"%\")",
-            4 => "\n    .fraction_digits(0).percentage()",
-            5 => "\n    .fraction_digits(2).number_affixes(\"$\", \"\")",
-            6 => "\n    .format_value(format_arabic_days)",
-            7 => "\n    .stepper(10.0, 50.0, 10.0).required().validate_step()",
-            8 => "\n    .format_value_text(|value| format!(\"{value} items\"))",
-            _ if cx[stepping] => "\n    .stepper(0.0, 100.0, 0.5)",
-            _ if cx[digits] == 1 => "\n    .fraction_digits(2)",
-            _ => "",
+            1 => String::new(),
+            2 => format!("\n    .stepper(0.0, 10_000_000_000_000.0, 0.1).fraction_digits({digits})"),
+            3 => String::from("\n    .stepper(1.0, 99.0, 1.0).fraction_digits(0)\n    .number_affixes(\"\", \"%\")"),
+            4 => String::from("\n    .fraction_digits(0).percentage()"),
+            5 => String::from("\n    .stepper(0.0, 10_000_000_000_000.0, 0.01).fraction_digits(2)\n    .number_affixes(\"$\", \"\")"),
+            6 => String::from("\n    .stepper(0.0, 90.0, 1.0).fraction_digits(0)\n    .format_value(|value, digits| arabic_days(value, digits))"),
+            7 => String::from("\n    .stepper(10.0, 50.0, 10.0).fraction_digits(0)\n    .required().validate_step()"),
+            8 => String::from("\n    .stepper(-10.0, 10.0, 1.0).fraction_digits(0)\n    .format_value_text(|value| format!(\"{value} items\"))"),
+            _ if cx[stepping] => format!("\n    .stepper(0.0, 100.0, 0.5).fraction_digits({digits})"),
+            _ => format!("\n    .fraction_digits({digits})"),
         };
-        format!(r#"NumberInput::new(amount).label("Amount"){configuration}"#)
+        let mut number = format!("NumberInput::new({}).label(\"Amount\"){configuration}", if cx[sample] == 1 { "cx.input(None::<f64>)" } else { "amount" });
+        if cx[sample] != 1 { number += "\n    .placeholder(\"Amount\")"; }
+        if !cx[grouping] && grouped(cx) { number += "\n    .grouping(false)"; }
+        if cx[readonly] { number += "\n    .read_only_with(|_| true)"; }
+        if cx[disabled] { number += "\n    .disabled(|_| true)"; }
+        if cx[invalid] { number += "\n    .error(|_| Some(\"Enter a valid value.\".into()))"; }
+        if cx[sample] == 7 { number = format!("Form::new()\n    .child({})\n    .child(Button::new(\"Submit\").submit())\n    .on_submit(|cx| save(cx))", number.replace('\n', "\n    ")); }
+        if cx[sample] == 6 { regional_code("ar-AE", &number) }
+        else if cx[region] != own { regional_code(regions[cx[region] as usize], &number) }
+        else { number }
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(sample, Arg::Sample, &[NumberSample::Decimal, NumberSample::Empty, NumberSample::Localized, NumberSample::PercentUnit,
             NumberSample::Percentage, NumberSample::Currency, NumberSample::ArabicDays, NumberSample::Validate, NumberSample::Spoken]),
         choice(region, Arg::Language, &[M::DateEnglish.into(), M::DateGerman.into(), NumberSample::Sindhi.into(),
-            NumberSample::Urdu.into(), NumberSample::Punjabi.into(), M::DateFrench.into(), NumberSample::Persian.into(), M::DateSpanish.into(), M::DateArabic.into()] as &[Text]),
-        choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]), bool_arg(stepping, Arg::Step),
-        bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled),
+            NumberSample::Urdu.into(), NumberSample::Punjabi.into(), M::DateFrench.into(), NumberSample::Persian.into(), M::DateSpanish.into(), M::DateArabic.into()] as &[Text]).when(move |cx| cx[sample] != 6),
+        choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals]).when(move |cx| matches!(cx[sample], 0 | 2)), bool_arg(stepping, Arg::Step).when(move |cx| cx[sample] == 0),
+        bool_arg(readonly, Arg::ReadOnly), bool_arg(grouping, Arg::Multiple).when(grouped), bool_arg(invalid, Arg::Invalid), bool_arg(disabled, Arg::Disabled),
     ] }
 }
 
@@ -1392,7 +1459,7 @@ fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Chosen(cx[code].clone()))))
         .into();
-    let code = cx.derive(move |cx| format!("OtpInput::new(code).length({}){}\n    .on_complete(|cx, code| verify(cx, code))", [4, 6][cx[length] as usize], if cx[masked] { ".masked()" } else { "" }));
+    let code = cx.derive(move |cx| format!("OtpInput::new(code).length({}).label(\"Verification code\"){}", [4, 6][cx[length] as usize], if cx[masked] { ".masked()" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![choice(length, Arg::Length, &[M::Four, M::Six]), bool_arg(masked, Arg::Masked)] }
 }
 
@@ -1452,7 +1519,8 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
     let (readonly, disabled, invalid, required) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let languages = ["en-US", "fr-FR", "de-DE", "ar-EG", "zh-TW", "ja-JP", "ko-KR", "es-ES"];
-    let locale = cx.input(initial_locale(&languages));
+    let own = initial_locale(&languages);
+    let locale = cx.input(own);
     let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
         .child(dynamic(move |cx| (cx[precision], cx[cycle], cx[required], cx[locale]), move |cx, (precision, cycle, required, locale)| {
             if usize::from(locale) == languages.len() { return locale_preview(cx); }
@@ -1471,9 +1539,24 @@ fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         })))
         .child(Button::new(M::SetMidnight).outline().on_click(move |cx| cx[time] = Time::new(0, 0)))
         .into();
-    let code = cx.derive(move |cx| format!("TimeField::new(start)\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]));
-    Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled), bool_arg(invalid, Arg::Invalid), bool_arg(required, Arg::Required),
-        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean, M::DateSpanish, M::TimeLocalePreview])] }
+    let previews = move |cx: &rx::Ctx<'b>| usize::from(cx[locale]) == languages.len();
+    let code = cx.derive(move |cx| {
+        if previews(cx) {
+            return String::from("Button::new(\"Use Hebrew as the system language\").outline()\n    .on_click(|_| env::set_system_language(language!(\"he-IL\")))\nTimeField::new(start).label(\"Start time\")\nenv::provide(env::Region, language!(\"fr-FR\"), |_|\n    TimeField::new(local).label(\"Local time\")\n)");
+        }
+        let mut field = format!("TimeField::new(start).label(\"Start time\")\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]);
+        if cx[readonly] { field += "\n    .read_only_with(|_| true)"; }
+        if cx[disabled] { field += "\n    .disabled(|_| true)"; }
+        if cx[invalid] { field += "\n    .error(|_| Some(\"Enter a valid value.\".into()))"; }
+        if cx[required] { field += "\n    .required()"; }
+        if cx[locale] == own { field } else { regional_code(languages[usize::from(cx[locale])], &field) }
+    });
+    let shown = move |cx: &rx::Ctx<'b>| !previews(cx);
+    Parts { canvas, code, controls: alloc::vec![
+        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateArabic, M::TimeChinese, M::DateJapanese, M::TimeKorean, M::DateSpanish, M::TimeLocalePreview]),
+        choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]).when(shown), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24]).when(shown),
+        bool_arg(readonly, Arg::ReadOnly).when(shown), bool_arg(disabled, Arg::Disabled).when(shown), bool_arg(invalid, Arg::Invalid).when(shown), bool_arg(required, Arg::Required).when(shown),
+    ] }
 }
 
 pub(super) const DATE_FIELD: Spec = Spec {
@@ -1496,7 +1579,8 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let zoned = cx.input(0u8);
     let (required, readonly, disabled, controlled) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
     let languages = ["en-US", "fr-FR", "de-DE", "ja-JP", "ar-EG", "th-TH", "es-ES"];
-    let (locale, submissions) = (cx.input(initial_locale(&languages)), cx.input(0usize));
+    let own = initial_locale(&languages);
+    let (locale, submissions) = (cx.input(own), cx.input(0usize));
     let sample = Date::new(2024, 12, 31);
     // Mount exactly one sample. Both expose the same field and value IDs.
     let canvas = dynamic(move |cx| cx[zoned], move |cx, variant| {
@@ -1507,7 +1591,8 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             let reference = craft_ui::intl::ZonedDateTime::at(date, 9, minute, 0, &zone).unwrap();
             let picked = cx.input(Some(reference.clone()));
             return rx::column().gap_3().items_start()
-                .child(DateField::zoned(picked, reference).label(ZonedDateCopy::Departure).id(Ids::Subject))
+                .child(DateField::zoned(picked, reference).label(ZonedDateCopy::Departure).id(Ids::Subject)
+                    .disabled(move |cx| cx[disabled]).read_only_with(move |cx| cx[readonly]))
                 .child(rx::div().id(Ids::Value).child(rx::text(move |cx| {
                     Text::data(cx[picked].as_ref().map_or_else(String::new, |value| format!("{value}")))
                 })))
@@ -1534,18 +1619,24 @@ fn date_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .into()
     }).into();
     let code = cx.derive(move |cx| {
-        if cx[zoned] != 0 { return String::from("DateField::zoned(departure, reference)\n    .label(\"Departure\")"); }
-        format!("DateField::new(date)\n    .label(\"Birth date\"){}{}{}",
-        if cx[required] { "\n    .required()" } else { "" },
-        if cx[readonly] { "\n    .read_only_with(|_| true)" } else { "" },
-        if cx[disabled] { "\n    .disabled(|_| true)" } else { "" },
-        )
+        let states = format!("{}{}", if cx[readonly] { "\n    .read_only_with(|_| true)" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" });
+        if cx[zoned] != 0 {
+            let (day, minute) = if cx[zoned] == 1 { (14, 44) } else { (24, 33) };
+            return format!("let day = Date::new(2026, 10, {day})?;\nlet reference = ZonedDateTime::at(day, 9, {minute}, 0, &lisbon)?;\nlet departure = cx.input(Some(reference.clone()));\nDateField::zoned(departure, reference).label(\"Departure\"){states}");
+        }
+        let field = format!("DateField::new(date).label(\"Birth date\"){}{}{states}",
+            if cx[required] { "\n    .required()" } else { "" },
+            if cx[controlled] { "\n    .invalid(|_| false)" } else { "" },
+        );
+        let form = format!("Form::new()\n    .child({})\n    .child(Button::new(\"Submit\").submit())\n    .on_submit(|cx| save(cx))", field.replace('\n', "\n    "));
+        if cx[locale] == own { form } else { regional_code(languages[usize::from(cx[locale])], &form) }
     });
+    let dated = move |cx: &rx::Ctx<'b>| cx[zoned] == 0;
     Parts { canvas, code, controls: alloc::vec![
         choice(zoned, Arg::Sample, &[ZonedDateCopy::Date, ZonedDateCopy::Month, ZonedDateCopy::Day]),
-        bool_arg(required, Arg::Required), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
-        bool_arg(controlled, Arg::Invalid),
-        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateJapanese, M::DateArabic, M::DateThai, M::DateSpanish]),
+        bool_arg(required, Arg::Required).when(dated), bool_arg(readonly, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
+        bool_arg(controlled, Arg::Invalid).when(dated),
+        choice(locale, Arg::Language, &[M::DateEnglish, M::DateFrench, M::DateGerman, M::DateJapanese, M::DateArabic, M::DateThai, M::DateSpanish]).when(dated),
     ] }
 }
 
@@ -1608,14 +1699,18 @@ fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
-        let close = if cx[close] { "" } else { "\n    .close_on_select(false)" };
+        let rest = format!("{}{}{}", if cx[close] { "" } else { "\n    .close_on_select(false)" }, if cx[required] { "\n    .required()" } else { "" }, if cx[disabled] { "\n    .disabled(|_| true)" } else { "" });
         if cx[with_time] {
-            return format!("let stay = cx.input(DateTimeRange::default());\nDatePicker::new(stay).editable()\n    .time_precision(TimePrecision::Second){close}");
+            return format!("let stay = cx.input(DateTimeRange::default());\nDatePicker::new(stay).label(\"Trip dates\").editable()\n    .month(Date::new(2023, 1, 10)?)\n    .time_precision(TimePrecision::Second){rest}");
         }
-        format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0}){close}", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" })
+        let (name, of, label) = if cx[range] { ("stay", "DateRange", "Trip dates") } else { ("day", "Date", "Birth date") };
+        let picker = format!("DatePicker::new({name}).label({label:?})\n    .month(Date::new(2026, 9, 1)?){}{rest}", if cx[editable] { "\n    .editable()" } else { "" });
+        let picker = if cx[editable] || cx[required] { format!("Form::new()\n    .child({})\n    .child(Button::new(\"Submit\").submit())\n    .on_submit(|cx| save(cx))", picker.replace('\n', "\n    ")) } else { picker };
+        format!("let {name} = cx.input(None::<{of}>);\n{picker}")
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range), bool_arg(with_time, Arg::DateAndTime), bool_arg(close, Arg::CloseOnSelect),
-        bool_arg(editable, Arg::LiveEdit), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
+    let dated = move |cx: &rx::Ctx<'b>| !cx[with_time];
+    Parts { canvas, code, controls: alloc::vec![bool_arg(with_time, Arg::DateAndTime), bool_arg(range, Arg::Range).when(dated), bool_arg(close, Arg::CloseOnSelect),
+        bool_arg(editable, Arg::LiveEdit).when(dated), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
 }
 
 pub(super) const COLOR_PICKER: Spec = Spec {
@@ -1728,31 +1823,38 @@ fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::Chosen(hex_code(cx[hue].into())))))
             .child(rx::div().id(Ids::Count).text_sm().child(rx::text(move |cx| M::ColorChangeCount(cx[changes])))).into()
     });
-    let code = cx.derive(move |cx| match cx[kind] {
-        0 => String::from("let color = cx.input(Some(rgb(0xff0000)));\nColorPicker::new(color)\n    .on_change(|cx, color| preview(cx, color))"),
-        1 => format!("ColorWheel::new(hue){}\n    .on_change(|cx, color| preview(cx, color))", if cx[disabled] { "\n    .disabled(|_| true)" } else { "" }),
-        4 => format!("ColorSwatch::new(rgb(0xff0000)){}{}{}", if cx[named] { "\n    .label(\"Background\")" } else { "" },
-            if cx[custom] { "\n    .color_name(\"Fire truck red\")" } else { "" },
-            if cx[labelled_by] { "\n    .labelled_by_ref(heading)" } else { "" }),
-        5 => format!("ColorSwatchPicker::new(selected, colors){}{}", if cx[named] { "\n    .label(\"Available colors\")" } else { "" },
-            if cx[labelled_by] { "\n    .labelled_by_ref(heading)" } else { "" }),
-        6 => String::from("ColorArea::new(color, ColorChannel::Red, ColorChannel::Green)"),
-        7 => format!("ColorSlider::new(color, ColorChannel::Red){}", if cx[vertical] { "\n    .orientation(Orientation::Vertical)" } else { "" }),
-        kind => {
-            let mut code = String::from("ColorField::new(color)");
-            if kind == 3 { code += "\n    .channel(ColorChannel::Hue)"; }
-            if cx[disabled] { code += "\n    .disabled(|_| true)"; }
-            if cx[required] { code += "\n    .required()"; }
-            if cx[read_only] { code += "\n    .read_only_with(|_| true)"; }
-            if cx[invalid] { code += "\n    .invalid(|_| true)"; }
-            code
+    let code = cx.derive(move |cx| {
+        let disabled = if cx[disabled] { "\n    .disabled(|_| true)" } else { "" };
+        let counted = "\n    .on_change(|cx, _| cx[changes] += 1)";
+        let heading = if cx[labelled_by] { "\n    .labelled_by_ref(heading)" } else { "" };
+        match cx[kind] {
+            0 => format!("let color = cx.input(Some(rgb(0xff0000)));\nColorPicker::new(color){disabled}"),
+            1 => format!("ColorWheel::new(hue){disabled}{counted}"),
+            4 => {
+                let swatch = format!("ColorSwatch::new(rgb(0xff0000)){}{}{heading}", if cx[named] { "\n    .label(\"Background\")" } else { "" },
+                    if cx[custom] { "\n    .color_name(\"Fire truck red\")" } else { "" });
+                if cx[german] == 1 { format!("env::refine(env::messages(), ColorNamesGerman, |_|\n    {}\n)", swatch.replace('\n', "\n    ")) } else { swatch }
+            }
+            5 => format!("let selected = cx.input({});\nColorSwatchPicker::new(selected, colors){}{heading}{counted}", if cx[preselected] { "Some(colors[2])" } else { "None::<Rgba>" },
+                if cx[named] { "\n    .label(\"Available colors\")" } else { "" }),
+            6 => format!("ColorArea::new(color, ColorChannel::Red, ColorChannel::Green){disabled}{counted}"),
+            7 => format!("ColorSlider::new(color, ColorChannel::Red){}{disabled}{counted}\n    .w(px(128.0))", if cx[vertical] { "\n    .orientation(Orientation::Vertical)" } else { "" }),
+            kind => format!("Form::new()\n    .child(ColorField::new(color){}{}{}{}{}{})\n    .child(Button::new(\"Submit\").submit())\n    .on_submit(|cx| save(cx))",
+                if kind == 3 { "\n        .channel(ColorChannel::Hue)" } else { "" },
+                if disabled.is_empty() { "" } else { "\n        .disabled(|_| true)" },
+                if cx[required] { "\n        .required()" } else { "" },
+                if cx[read_only] { "\n        .read_only_with(|_| true)" } else { "" },
+                if cx[invalid] { "\n        .invalid(|_| true)" } else { "" },
+                "\n        .on_change(|cx, _| cx[changes] += 1)"),
         }
     });
+    let of = move |kinds: &'static [u8]| move |cx: &rx::Ctx<'b>| kinds.contains(&cx[kind]);
     Parts { canvas, code, controls: alloc::vec![
         choice(kind, Arg::Kind, &[M::ColorPickerExample, M::ColorWheelExample, M::ColorFieldExample, M::ColorChannelExample, M::ColorSwatchExample, M::ColorSwatchPickerExample, M::ColorAreaExample, M::ColorSliderExample]),
-        bool_arg(disabled, Arg::Disabled), bool_arg(required, Arg::Required), bool_arg(read_only, Arg::ReadOnly), bool_arg(invalid, Arg::Invalid),
-        bool_arg(named, Arg::Label), bool_arg(custom, Arg::Name), bool_arg(labelled_by, Arg::LabelledBy), bool_arg(preselected, Arg::Preselected),
-        choice(german, Arg::Language, &[M::DateEnglish, M::DateGerman]), bool_arg(vertical, Arg::Vertical),
+        bool_arg(disabled, Arg::Disabled).when(of(&[0, 1, 2, 3, 6, 7])),
+        bool_arg(required, Arg::Required).when(of(&[2, 3])), bool_arg(read_only, Arg::ReadOnly).when(of(&[2, 3])), bool_arg(invalid, Arg::Invalid).when(of(&[2, 3])),
+        bool_arg(named, Arg::Label).when(of(&[4, 5])), bool_arg(custom, Arg::Name).when(of(&[4])), bool_arg(labelled_by, Arg::LabelledBy).when(of(&[4, 5])), bool_arg(preselected, Arg::Preselected).when(of(&[5])),
+        choice(german, Arg::Language, &[M::DateEnglish, M::DateGerman]).when(of(&[4])), bool_arg(vertical, Arg::Vertical).when(of(&[7])),
     ] }
 }
 
@@ -1793,7 +1895,9 @@ fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[confirmed] { Some(i) => PRODUCE[i as usize].clone(), None => M::NothingConfirmed })))
         .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
         .into();
-    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i))\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ])\n    .disabled_items(|_, i| *i == 2){}{}{}\n    .on_confirm(|cx, i| …)",
+    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i)).label(\"Produce\")\n    .sections({})\n    .disabled_items(|_, i| *i == 2){}{}{}\n    .on_confirm(|cx, i| cx[confirmed] = Some(*i))",
+        if cx[drag] { "|cx| vec![\n        ListSection::titled(\"Fruit\", in_order(&cx[order], 0..3)),\n        ListSection::titled(\"Vegetables\", in_order(&cx[order], 3..5)),\n    ]" }
+        else { "|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ]" },
         if cx[searchable] { "\n    .searchable()" } else { "" }, if cx[several] { "\n    .checked_items(checked)" } else { "" },
         if cx[drag] { "\n    .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(several, Arg::Checkboxes), bool_arg(drag, Arg::Reorder)] }
@@ -1936,7 +2040,7 @@ fn positioned_drops<'b>(cx: &mut rx::Ui<'b>, columns: Option<usize>, horizontal:
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{DropPosition, DropTarget, Mode};
     let outcome = cx.input(None::<DropTarget<u16>>);
-    let source = Listbox::labeled(|_, key: &u16| animal(*key)).items([0]).mode(Mode::None)
+    let source = Listbox::labeled(|_, key: &u16| animal(*key)).label(L::FavoriteAnimal).items([0]).mode(Mode::None)
         .drag_and_drop(rx::drag::DragAndDrop::new().draggable(|_, _| true));
     let drop = rx::drag::DragAndDrop::new()
         .on_insert(move |cx, event| cx[outcome] = Some(event.target.clone()))
@@ -1964,6 +2068,28 @@ fn positioned_drops<'b>(cx: &mut rx::Ui<'b>, columns: Option<usize>, horizontal:
         })))
         .into();
     super::directed(rtl, sample)
+}
+
+/// The code of [`positioned_drops`]: a list's, or a grid's `columns` across.
+fn positioned_code(of: &str, columns: &str, horizontal: bool, rtl: bool, empty: bool, windowed: bool) -> String {
+    let code = format!("{of}::labeled(|_, i| animal(*i))\n    .label(\"More animals\")\n    .items({}){columns}\n    .orientation(Orientation::{}){}\n    .mode(Mode::None)\n    .drag_and_drop(DragAndDrop::new()\n        .on_insert(insert_between)\n        .on_item_drop(drop_on_item)\n        .on_root_drop(drop_on_all)){}",
+        match (of, if empty { 1 } else if windowed { 32 } else { 5 }) { ("GridList", end) => format!("(1..{end}).collect()"), (_, end) => format!("1..{end}") },
+        if horizontal { "Horizontal" } else { "Vertical" }, if rtl { ".rtl(true)" } else { "" }, if windowed { "\n    .virtualized(36.0)" } else { "" });
+    super::directed_code(rtl, code)
+}
+
+/// The code of [`listbox_drop_targets`].
+fn drop_target_code(sample: u8) -> String {
+    let mut code = String::from("Listbox::labeled(|_, i| animal(*i))\n    .label(\"Favorite animal\")\n    .items([0]).mode(Mode::None)\n    .drag_and_drop(DragAndDrop::new().draggable(|_, _| true))\nListbox::labeled(|_, i| animal(*i))\n    .label(\"More animals\")");
+    code += match sample { 5 => "\n    .load(loaded).virtualized(32.0)", 9 => "\n    .items(1..201).virtualized(32.0)", 10.. => "\n    .items(1..4).mode(Mode::Multiple)", 6..=8 => "\n    .items(1..7).page_size(2)", _ => "\n    .items(1..7)" };
+    if matches!(sample, 4 | 5 | 6) { code += "\n    .on_root_drop(|cx, _| cx[drops] += 1)"; }
+    if matches!(sample, 6 | 9 | 10) { code += "\n    .on_insert(|cx, _| cx[drops] += 1)"; }
+    if matches!(sample, 3 | 7 | 8 | 11) {
+        code += "\n    .drag_and_drop(DragAndDrop::new()";
+        code += match sample { 7 => "\n        .item_droppable(|_, i| *i != 2 && *i != 5)", 8 => "\n        .item_droppable(|_, i| *i != 1 && *i != 6)", _ => "" };
+        code += "\n        .on_item_drop(|cx, e| cx[landed] = Some(e.key)))";
+    }
+    code
 }
 
 fn listbox_data<'b>(cx: &mut rx::Ui<'b>, pages: bool, search: bool) -> rx::View<'b> {
@@ -2066,6 +2192,18 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let (all, grouped) = (cx.input(false), cx.input(false));
     let (dialog, links) = (cx.input(false), cx.input(false));
     let (separator, focus_on_select, removable) = (cx.input(false), cx.input(false), cx.input(false));
+    // Several controls each show a listbox of its own, the first of them.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Shown { Data, Touch, Positioned, Targets, Trigger, Dialog, Options }
+    let shown = move |cx: &rx::Ctx<'b>| match cx[drag] {
+        _ if cx[removable] => Shown::Data,
+        13.. => Shown::Touch,
+        12 => Shown::Positioned,
+        3.. => Shown::Targets,
+        _ if cx[focus_on_select] => Shown::Trigger,
+        _ if cx[dialog] => Shown::Dialog,
+        _ => Shown::Options,
+    };
     let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search], cx[rtl], cx[refuses_drop]), (cx[named], cx[auto_focus], cx[timing], cx[all], cx[grouped], cx[dialog], cx[links], cx[separator], cx[focus_on_select], cx[removable]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
         .child(dynamic(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search, rtl, refuses_drop), (named, auto_focus, timing, all, grouped, dialog, links, separator, focus_on_select, removable))| {
@@ -2198,18 +2336,51 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
-        if cx[removable] { return String::from("Listbox::labeled(|_, key| animal(*key))\n    .selection(picked)\n    .sections(|cx| visible_animals(cx))"); }
-        if cx[drag] == 12 { return String::from("Listbox::labeled(|_, key| animal(*key))\n    .on_insert(insert_between)\n    .on_item_drop(drop_on_item)\n    .on_root_drop(drop_on_list)"); }
-        let mut code = String::from(if cx[all] { "let picked = cx.input(Picked::All);\nListbox::labeled" } else if cx[preselected] { "let picked = cx.input(Picked::from_iter([1, 2]));\nListbox::labeled" } else { "let picked = cx.input(Picked::none());\nListbox::labeled" });
-        code += "(|_, i| animal(i))\n    .label(\"Favorite animal\")";
-        code += if cx[pages] { "\n    .load(cx.async_items(|_| (), |_, from| load_page(from)))" } else if cx[grouped] { "\n    .sections(|_| vec![ListSection::titled(\"Mammals\", 0..4), ListSection::titled(\"Other animals\", [4])])" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] { "\n    .items([])" } else { "\n    .items(0..5)" };
+        let animals = "Listbox::labeled(|_, i| animal(*i))\n    .label(\"Favorite animal\")";
+        let mode = ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
+        let query = "let query = cx.input(String::new());\n";
+        match shown(cx) {
+            Shown::Data => {
+                let (search, load) = (cx[search] != 0, cx[pages] || cx[search] != 0);
+                return format!("{}{}{animals}\n    .sections(move |cx| vec![ListSection::new({})])\n    .selection(picked).mode(Mode::Multiple)\n    .empty(\"No animals\"){}{}",
+                    if search { "let query = cx.input(String::from(\"dog\"));\n" } else { "" },
+                    if search { "let loaded = cx.async_items(|cx| cx[query].clone(), |query, _| find(query));\n" } else if load { "let loaded = cx.async_items(|_| (), |_, from| load_page(from));\n" } else { "" },
+                    if load { "loaded.get(cx).clone()" } else { "cx[order].clone()" },
+                    if load { "\n    .loading(move |cx| loaded.is_loading(cx))" } else { "" },
+                    if search { "\n    .search(query).autocomplete().matching(|_, _, _| true)\n    .placeholder(\"Find an animal\")" } else { "" });
+            }
+            Shown::Touch => return format!("{animals}\n    .items(0..3).mode(Mode::Multiple).selection(picked)\n    .drag_and_drop(DragAndDrop::new().draggable(|_, _| true)\n        .on_drag_start(count_start).on_drag_end(count_move)){}\nDropZone::new(\"Drop touch selection\").on_drop(receive)",
+                if cx[drag] == 14 { "\n    .behavior(Behavior::Replace)\n    .on_action(|cx, i| cx[acted] = Some(*i))" } else { "" }),
+            Shown::Positioned => return positioned_code("Listbox", "", cx[horizontal], cx[rtl], cx[empty], cx[long]),
+            Shown::Targets => return drop_target_code(cx[drag]),
+            Shown::Trigger => return format!("let picked = cx.input(None::<u16>).into_binding().on_change(move |cx, _| {{\n    if let Some(el) = cx[trigger] {{ el.focus(); }}\n}});\n{animals}\n    .items(0..3).selection(picked).mac_keys(true)"),
+            Shown::Dialog => {
+                let list = format!("{animals}\n    .items(0..3).selection(picked){mode}{}{}", if cx[keep] { "\n    .escape(Escape::Keep)" } else { "" },
+                    if cx[search] != 0 { "\n    .search(query).autocomplete().placeholder(\"Find an animal\")" } else { "" });
+                return format!("let picked = cx.input({});\n{}Dialog::new(open).title(\"Choose an animal\").not_closable().keyboard(true)\n    .content_element(|_| column().child({}))", if cx[preselected] { "Picked::from_iter([0])" } else { "Picked::none()" },
+                    if cx[search] != 0 { query } else { "" }, list.replace('\n', "\n        "));
+            }
+            Shown::Options => {}
+        }
+        let mut code = String::from(if cx[all] { "let picked = cx.input(Picked::All);\n" } else if cx[preselected] { "let picked = cx.input(Picked::from_iter([1, 2]));\n" } else { "let picked = cx.input(Picked::none());\n" });
+        if cx[search] > 0 { code += if cx[search] == 2 { "let query = cx.input(String::from(\"a\")); // starting \"a\"\n" } else { query }; }
+        code += animals;
+        // A drag changes the order the options show in.
+        let (some, mammals, others) = if cx[drag] > 0 { ("cx[order].clone()", "mammals(&cx[order])", "others(&cx[order])") } else { ("0..5", "0..4", "[4]") };
+        code += &if cx[pages] { String::from("\n    .load(cx.async_items(|_| (), |_, from| load_page(from)))") }
+            else if cx[search] == 5 { String::from("\n    .sections(move |cx| vec![ListSection::new(results(cx))])\n    .matching(|_, _, _| true).loading(move |cx| cx[source.pending])") }
+            else if cx[empty] { String::from("\n    .items([])") }
+            else if cx[grouped] { format!("\n    .sections(|cx| vec![\n        ListSection::titled(\"Mammals\", {mammals}),\n        ListSection::titled(\"Other animals\", {others}),\n    ])") }
+            else if cx[separator] { format!("\n    .sections(|cx| vec![ListSection::new({mammals}), ListSection::new({others})])") }
+            else if cx[drag] > 0 { format!("\n    .sections(|cx| vec![ListSection::new({some})])") }
+            else { format!("\n    .items(0..{})", if cx[links] { 2 } else if cx[long] { 200 } else { 5 }) };
         code += "\n    .selection(picked)";
-        if cx[named] { code += "\n    .option_label(|_, i| L::AnimalOption(Text::from(animal(*i)).words()).into())"; }
+        if cx[named] { code += "\n    .option_label(|_, i| Msg::AnimalOption(Text::from(animal(*i)).words()).into())"; }
         if cx[links] { code += "\n    .option_href(animal_url)"; }
         if cx[separator] { code += "\n    .separate_sections()"; }
         if cx[auto_focus] { code += "\n    .focus(Focus::Virtual).auto_focus(AutoFocus::Selected)"; }
         code += ["", "\n    .select_on_press_up(false)", "\n    .select_on_press_up(true)"][cx[timing] as usize];
-        code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
+        code += mode;
         code += "\n    .disabled(|_, i| *i == 3)\n    .empty(\"No animals\")";
         if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
         if cx[horizontal] { code += "\n    .orientation(Orientation::Horizontal)"; }
@@ -2217,44 +2388,56 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[layout] { code += "\n    .grid_layout(2)"; }
         code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
-        code += ["", "\n    .search(query).autocomplete()", "\n    .search(query) // starting \"a\"\n    .autocomplete()", "\n    .search(query).autocomplete().focus(Focus::Roving)", "\n    .search(query).autocomplete().highlight_first_match(false)", "\n    .search(query).autocomplete()\n    .sections(move |cx| results(cx)).matching(|_, _, _| true)"][cx[search] as usize];
-        if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
-        if cx[long] || cx[pages] { code += "\n    .virtualized(32.0)"; }
+        if cx[search] > 0 { code += "\n    .search(query).autocomplete().placeholder(\"Find an animal\")"; }
+        code += ["", "", "", "\n    .focus(Focus::Roving)", "\n    .highlight_first_match(false)", ""][cx[search] as usize];
+        if cx[actions] { code += "\n    .on_action(|cx, i| cx[acted] = Some(*i))"; }
+        if cx[long] || cx[pages] { code += "\n    .virtualized(32.0).h(px(200.0))"; }
         if cx[drag] > 0 { code += "\n    .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))"; }
-        if cx[drag] == 2 { code += "\n    .on_insert(|cx, e| insert(cx, e))\n    .on_drag_end(|cx, e| if e.operation == DropOperation::Move { remove(cx, &e.keys) })"; }
-        code
+        if cx[drag] == 2 {
+            let between = "\n    .on_insert(insert(order))\n    .on_drag_end(remove_moved(order))";
+            code += between;
+            if cx[refuses_drop] { code += "\nListbox::labeled(|_, _| \"No animals\").label(\"No animals\").empty(\"No animals\")\n    .drag_and_drop(DragAndDrop::new().on_root_drop(|_, _| {})\n        .preferred_operation(DropOperation::Cancel))"; }
+            code += "\nListbox::labeled(|_, i| animal(*i)).label(\"More animals\")\n    .sections(|cx| vec![ListSection::new(cx[others].clone())])\n    .on_reorder(|cx, e| cx[others] = e.apply(&cx[others]))";
+            code += &between.replace("order", "others");
+        }
+        super::directed_code(cx[rtl], code)
     });
+    let options = move |cx: &rx::Ctx<'b>| shown(cx) == Shown::Options;
+    let placed = move |cx: &rx::Ctx<'b>| matches!(shown(cx), Shown::Options | Shown::Positioned);
+    let chosen = move |cx: &rx::Ctx<'b>| matches!(shown(cx), Shown::Options | Shown::Dialog);
+    // The options the story lists itself, not a page or a search's answer.
+    let listed = move |cx: &rx::Ctx<'b>| options(cx) && !cx[pages] && cx[search] != 5;
     Parts { canvas, code, controls: alloc::vec![
-        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
-        bool_arg(replace, Arg::Replace),
-        bool_arg(horizontal, Arg::Horizontal),
-        bool_arg(rtl, Arg::Rtl),
-        choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]),
-        bool_arg(keep, Arg::EscapeKeeps),
-        bool_arg(actions, Arg::Actions),
-        bool_arg(empty, Arg::Empty),
-        bool_arg(long, Arg::Long),
-        bool_arg(preselected, Arg::Preselected),
         choice(drag, Arg::Drag, &[Text::from(M::DragOff), M::DragReorder.into(), M::DragTwoLists.into(), M::DropOnOptions.into(), M::DropOnList.into(),
             M::DropOnLoadingList.into(), M::DropPageTargets.into(), M::DropPageUnavailable.into(), M::DropPageUnavailableEnds.into(), M::DropScrollLongList.into(),
-            M::DropAfterSelection.into(), M::DropOnSelection.into(), M::DropByPosition.into(), L::AssistiveTouch.into(), L::AssistiveTouchActions.into()]),
-        bool_arg(refuses_drop, Arg::Disabled),
+            M::DropAfterSelection.into(), M::DropOnSelection.into(), M::DropByPosition.into(), L::AssistiveTouch.into(), L::AssistiveTouchActions.into()]).when(move |cx| !cx[removable] && !cx[focus_on_select] && !cx[dialog]),
+        bool_arg(refuses_drop, Arg::Disabled).when(move |cx| options(cx) && cx[drag] == 2),
         bool_arg(removable, Arg::Removable),
-        bool_arg(pages, Arg::InPages),
-        bool_arg(layout, Arg::GridLayout),
-        (Arg::Searchable, TabBar::new(search).pill().wrap().id(Arg::Searchable)
+        ArgControl::new(Arg::Action, Switch::new(focus_on_select).label(L::MoveFocusOnSelection).id(Arg::Action)).when(move |cx| !cx[removable] && cx[drag] < 3),
+        bool_arg(dialog, Arg::Contain).when(move |cx| !cx[removable] && cx[drag] < 3 && !cx[focus_on_select]),
+        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]).when(chosen),
+        bool_arg(replace, Arg::Replace).when(options),
+        bool_arg(horizontal, Arg::Horizontal).when(placed),
+        bool_arg(rtl, Arg::Rtl).when(placed),
+        choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]).when(options),
+        bool_arg(keep, Arg::EscapeKeeps).when(chosen),
+        bool_arg(actions, Arg::Actions).when(options),
+        bool_arg(empty, Arg::Empty).when(move |cx| listed(cx) || shown(cx) == Shown::Positioned),
+        bool_arg(long, Arg::Long).when(move |cx| placed(cx) && !cx[pages]),
+        bool_arg(preselected, Arg::Preselected).when(chosen),
+        bool_arg(pages, Arg::InPages).when(move |cx| options(cx) || shown(cx) == Shown::Data && cx[search] == 0),
+        bool_arg(layout, Arg::GridLayout).when(options),
+        ArgControl::new(Arg::Searchable, TabBar::new(search).pill().wrap().id(Arg::Searchable)
             .tab(0, M::SearchNone).tab(1, M::SearchField).tab(2, M::SearchStarted)
-            .tab(3, L::SearchRoving).tab(4, L::SearchNoHighlight).tab(5, L::SearchRemote).into()),
-        bool_arg(named, Arg::Label),
-        bool_arg(auto_focus, Arg::AutoFocus),
-        (Arg::OnRelease, TabBar::new(timing).pill().wrap().id(Arg::OnRelease)
-            .tab(0, L::DefaultTiming).tab(1, L::PointerDown).tab(2, L::PointerUp).into()),
-        bool_arg(all, Arg::Checked),
-        bool_arg(grouped, Arg::Sections),
-        bool_arg(dialog, Arg::Contain),
-        bool_arg(links, Arg::Links),
-        bool_arg(separator, Arg::Separator),
-        (Arg::Action, Switch::new(focus_on_select).label(L::MoveFocusOnSelection).id(Arg::Action).into()),
+            .tab(3, L::SearchRoving).tab(4, L::SearchNoHighlight).tab(5, L::SearchRemote)).when(move |cx| chosen(cx) || shown(cx) == Shown::Data),
+        bool_arg(named, Arg::Label).when(options),
+        bool_arg(auto_focus, Arg::AutoFocus).when(options),
+        ArgControl::new(Arg::OnRelease, TabBar::new(timing).pill().wrap().id(Arg::OnRelease)
+            .tab(0, L::DefaultTiming).tab(1, L::PointerDown).tab(2, L::PointerUp)).when(options),
+        bool_arg(all, Arg::Checked).when(options),
+        bool_arg(grouped, Arg::Sections).when(listed),
+        bool_arg(links, Arg::Links).when(options),
+        bool_arg(separator, Arg::Separator).when(listed),
     ] }
 }
 
@@ -2472,12 +2655,28 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
-        if cx[drag] == 7 { return String::from("GridList::labeled(|_, key| animal(*key))\n    .drag_and_drop(targets)"); }
-        let mut code = String::from("let picked = cx.input(Picked::none());\nGridList::labeled(|_, i| animal(i))\n    .label(\"Animals\")");
-        code += if cx[pages] { "\n    .loading(|cx| pages.is_loading(cx))\n    .on_load_more(|cx| pages.load_more(cx))" } else if cx[sections] { "\n    .sections(|_| vec![ListSection::titled(\"Mammals\", …), ListSection::titled(\"Others\", [4])])" } else if cx[long] { "\n    .items(0..200)" } else if cx[empty] > 0 { "\n    .items([])" } else { "\n    .items(0..5)" };
+        match cx[drag] {
+            0 => {}
+            7 => return positioned_code("GridList", if cx[layout] { "\n    .grid_layout(2)" } else { "\n    .grid_layout(1)" }, cx[horizontal], cx[rtl], cx[empty] != 0, cx[long]),
+            8 => return String::from("GridList::labeled(|_, i| animal(*i))\n    .label(\"Animals\")\n    .sections(|cx| vec![ListSection::new(cx[items].clone())])\n    .selection(picked).mode(Mode::Multiple)\n    .row(|row| row_with_its_handle(row))\n    .drag_and_drop(DragAndDrop::new().allowed_operations(Operations::MOVE)\n        .drag_items(|_, keys| as_text_and_folders(keys))\n        .on_drag_start(note_start).on_drag_end(remove_moved))\nDropZone::new(\"Collect dragged animals\").on_drop(collect)"),
+            9 => return String::from("GridList::labeled(|_, row| Text::data(row.clone()))\n    .label(\"Destination grid\")\n    .sections(|cx| vec![ListSection::new(cx[rows].clone())])\n    .selection(picked).mode(Mode::Multiple)\n    .drag_and_drop(DragAndDrop::new().accept_text()\n        .item_droppable(|_, row| row != \"Two\")\n        .on_root_drop(append).on_insert(insert_between))"),
+            drag => return grid_drag_code(drag, cx[horizontal], cx[sections], cx[all], cx[long], cx[drag_disabled], cx[actions]),
+        }
+        if cx[dialog] { return String::from("Dialog::new(open).title(\"Animals dialog\").content_element(|cx| column()\n    .child(TextInput::new(search).label(\"Search animals\"))\n    .child(GridList::labeled(|_, i| animal(*i)).label(\"Animals\")\n        .items(vec![0, 1, 2]).selection(picked)\n        .mode(Mode::Multiple).checkboxes()))"); }
+        let mut code = format!("let picked = cx.input({});\nGridList::labeled(|_, i| animal(*i))\n    .label(\"Animals\")", if cx[all] { "Picked::All" } else if cx[required] { "Picked::from_iter([0])" } else { "Picked::none()" });
+        let end = if cx[empty] > 0 { 0 } else if cx[long] { 200 } else { 5 };
+        code += &if cx[pages] { String::from("\n    .sections(|cx| vec![ListSection::new(loaded.get(cx).clone())])\n    .loading(|cx| loaded.is_loading(cx))\n    .on_load_more(|cx| loaded.load_more(cx))") }
+            else if cx[sections] { format!("\n    .sections(|_| vec![\n        ListSection::titled(\"Mammals\", (0..{end}).filter(|i| *i != 4)),\n        ListSection::titled(\"Others\", (0..{end}).filter(|i| *i == 4)),\n    ])") }
+            else { format!("\n    .items((0..{end}).collect())") };
         code += "\n    .selection(picked)";
         code += ["\n    .mode(Mode::None)", "\n    .mode(Mode::Single)", ""][cx[mode] as usize];
-        code += "\n    .disabled(|_, i| *i == 3)\n    .row(|row| row_with_its_buttons(row))";
+        if !cx[all] { code += "\n    .disabled(|_, i| *i == 3)"; }
+        code += match (cx[tags], cx[composites]) {
+            (false, false) => "\n    .row(|row| name_and_about_button(row))",
+            (true, false) => "\n    .row(|row| if row.key == 0 { animal_tags() } else { name_and_about_button(row) })",
+            (false, true) => "\n    .row(|row| combobox_toolbar_or_field(row))",
+            (true, true) => "\n    .row(|row| if row.key == 0 { animal_tags() } else { combobox_toolbar_or_field(row) })",
+        };
         if cx[replace] { code += "\n    .behavior(Behavior::Replace)"; }
         if cx[required] { code += "\n    .disallow_empty()"; }
         if cx[links] { code += "\n    .row_href(|i| destination(i))"; }
@@ -2491,42 +2690,72 @@ fn grid_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[rtl] { code += "\n    .rtl(true)"; }
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
         if cx[on_release] { code += "\n    .select_on_press_up()"; }
-        if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
+        if cx[actions] { code += "\n    .on_action(|cx, i| cx[acted] = Some(*i))"; }
         if cx[empty] == 1 { code += "\n    .empty(\"No animals\")"; }
         if cx[empty] == 2 { code += "\n    .empty_view(|_| add_or_import())"; }
-        if cx[long] || cx[pages] { code += "\n    .virtualized(40.0)"; }
-        code
+        if cx[long] || cx[pages] { code += "\n    .virtualized(40.0).h(px(240.0))"; }
+        super::directed_code(cx[rtl], code)
     });
+    let grid = move |cx: &rx::Ctx<'b>| cx[drag] == 0 && !cx[dialog];
+    // While it has rows.
+    let rows = move |cx: &rx::Ctx<'b>| grid(cx) && cx[empty] == 0;
+    let dragged = move |cx: &rx::Ctx<'b>| matches!(cx[drag], 1..=6);
+    let placed = move |cx: &rx::Ctx<'b>| cx[drag] == 7;
     Parts { canvas, code, controls: alloc::vec![
-        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
-        bool_arg(replace, Arg::Replace),
-        bool_arg(checks, Arg::Checkboxes),
-        bool_arg(tabs, Arg::TabKeys),
-        choice(focusing, Arg::ChildFocus, &[M::FocusRows, M::FocusControls, M::FocusControlsArrows]),
-        bool_arg(layout, Arg::GridLayout),
-        bool_arg(horizontal, Arg::Horizontal),
-        bool_arg(rtl, Arg::Rtl),
-        bool_arg(keep, Arg::EscapeKeeps),
-        bool_arg(actions, Arg::Actions),
-        choice(empty, Arg::Empty, &[M::EmptyOff, M::EmptyText, M::EmptyControls]),
-        bool_arg(long, Arg::Long),
-        bool_arg(sections, Arg::Sections),
-        bool_arg(pages, Arg::InPages),
-        bool_arg(on_release, Arg::OnRelease),
-        bool_arg(all, Arg::Preselected),
-        bool_arg(required, Arg::Required),
-        bool_arg(links, Arg::Links),
-        bool_arg(dialog, Arg::Contain),
-        bool_arg(tags, Arg::RowControls),
-        bool_arg(composites, Arg::Combo),
-        bool_arg(drag_disabled, Arg::Disabled),
-        (Arg::Drag, TabBar::new(drag).pill().wrap().id(Arg::Drag).tab(0, M::DragOff)
+        ArgControl::new(Arg::Drag, TabBar::new(drag).pill().wrap().id(Arg::Drag).tab(0, M::DragOff)
             .tab(1, G::DragRow).tab(2, G::DragHandle).tab(3, G::DragToRow).tab(4, G::DragToGrid)
             .tab(5, G::CustomIndicators).tab(6, G::CustomPreview).tab(7, M::DropByPosition)
-            .tab(8, G::AssistiveDrag).tab(9, G::AssistiveInsertion).into()),
-        (Arg::AutoFocus, TabBar::new(autofocus).pill().wrap().id(Arg::AutoFocus)
-            .tab(0, G::KeepFocus).tab(1, G::FocusGrid).tab(2, G::FocusFirstRow).tab(3, G::FocusLastRow).into()),
+            .tab(8, G::AssistiveDrag).tab(9, G::AssistiveInsertion)),
+        bool_arg(drag_disabled, Arg::Disabled).when(dragged),
+        bool_arg(dialog, Arg::Contain).when(move |cx| cx[drag] == 0),
+        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]).when(rows),
+        bool_arg(replace, Arg::Replace).when(rows),
+        bool_arg(checks, Arg::Checkboxes).when(rows),
+        bool_arg(tabs, Arg::TabKeys).when(rows),
+        choice(focusing, Arg::ChildFocus, &[M::FocusRows, M::FocusControls, M::FocusControlsArrows]).when(rows),
+        bool_arg(layout, Arg::GridLayout).when(move |cx| rows(cx) || placed(cx)),
+        bool_arg(horizontal, Arg::Horizontal).when(move |cx| rows(cx) || dragged(cx) || placed(cx)),
+        bool_arg(rtl, Arg::Rtl).when(move |cx| grid(cx) || placed(cx)),
+        bool_arg(keep, Arg::EscapeKeeps).when(rows),
+        bool_arg(actions, Arg::Actions).when(move |cx| rows(cx) || dragged(cx)),
+        choice(empty, Arg::Empty, &[M::EmptyOff, M::EmptyText, M::EmptyControls]).when(move |cx| grid(cx) && !cx[pages] || placed(cx)),
+        bool_arg(long, Arg::Long).when(move |cx| cx[drag] < 8 && !(cx[drag] == 0 && (cx[dialog] || cx[pages]))),
+        bool_arg(sections, Arg::Sections).when(move |cx| rows(cx) && !cx[pages] || dragged(cx)),
+        bool_arg(pages, Arg::InPages).when(grid),
+        bool_arg(on_release, Arg::OnRelease).when(rows),
+        bool_arg(all, Arg::Preselected).when(move |cx| rows(cx) || dragged(cx)),
+        bool_arg(required, Arg::Required).when(rows),
+        bool_arg(links, Arg::Links).when(rows),
+        bool_arg(tags, Arg::RowControls).when(rows),
+        bool_arg(composites, Arg::Combo).when(rows),
+        ArgControl::new(Arg::AutoFocus, TabBar::new(autofocus).pill().wrap().id(Arg::AutoFocus)
+            .tab(0, G::KeepFocus).tab(1, G::FocusGrid).tab(2, G::FocusFirstRow).tab(3, G::FocusLastRow)).when(rows),
     ] }
+}
+
+/// The code of [`grid_list_drag`].
+fn grid_drag_code(drag: u8, horizontal: bool, sections: bool, all: bool, long: bool, disabled: bool, actions: bool) -> String {
+    let mut code = format!("let picked = cx.input({});\nlet order = cx.input(Vec::from_iter(0..{}));\nGridList::labeled(|_, i| animal(*i))\n    .label(\"Animals\")", if all { "Picked::All" } else { "Picked::none()" }, if long { 24 } else if sections { 5 } else { 3 });
+    code += if sections { "\n    .sections(|cx| vec![\n        ListSection::titled(\"Mammals\", mammals(&cx[order])),\n        ListSection::titled(\"Others\", others(&cx[order])),\n    ])" } else { "\n    .sections(|cx| vec![ListSection::new(cx[order].clone())])" };
+    code += "\n    .selection(picked).mode(Mode::Multiple)";
+    if disabled { code += "\n    .disabled(|_, i| *i == 1)"; }
+    code += "\n    .row(|row| row_with_its_handle(row))\n    .drag_and_drop(DragAndDrop::new()";
+    if matches!(drag, 2 | 6) { code += "\n        .pointer_from_handle()"; }
+    if drag == 5 { code += "\n        .render_drop_indicator(|_, _| label(\"Custom insertion marker\").into())"; }
+    if drag == 6 { code += "\n        .render_drag_preview(|_, keys| label(preview_of(keys)).into())"; }
+    if !matches!(drag, 3 | 4) {
+        code += "\n        .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))";
+        if sections { code += "\n        .on_move(|cx, e| move_to_section(cx, e))"; }
+    }
+    code += "\n        .on_drag_start(|cx, _| cx[starts] += 1)\n        .on_drag_end(|cx, _| cx[ends] += 1))";
+    if horizontal { code += "\n    .orientation(Orientation::Horizontal)"; }
+    if long { code += "\n    .virtualized(36.0).h(px(140.0))"; }
+    if actions { code += "\n    .on_action(|cx, i| cx[acted] = Some(*i))"; }
+    if drag >= 3 {
+        code += "\nGridList::labeled(|_, i| animal(*i)).label(\"More animals\")\n    .items(vec![3, 4]).mode(Mode::None)";
+        code += if drag == 3 { "\n    .drag_and_drop(DragAndDrop::new()\n        .on_item_drop(|cx, e| cx[dropped] = Some((name_of(e.key), e.items.texts.join(\", \")))))" } else { "\n    .drag_and_drop(DragAndDrop::new()\n        .on_root_drop(|cx, e| cx[dropped] = Some((\"the grid\".into(), e.items.texts.join(\", \")))))" };
+    }
+    code
 }
 
 fn grid_assistive_insertion<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

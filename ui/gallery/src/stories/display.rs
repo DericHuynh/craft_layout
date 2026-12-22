@@ -9,7 +9,7 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{AlertVariant, IconName, Size};
 use crate::round;
-use super::{Spec, Group, Parts, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
+use super::{Spec, Group, Parts, ArgControl, Ids, Arg, M, choice, text_arg, bool_arg, quoted};
 
 
 pub(super) const TAG: Spec = Spec {
@@ -62,6 +62,8 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         let v = tag_sample(at);
         if cx[items] != v { cx[items] = v; cx[selected] = alloc::vec![]; cx[removed] = alloc::vec![]; }
     });
+    let animals = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
+    let selects = move |cx: &rx::Ctx<'b>| cx[mode] > 0;
     let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], cx[error], cx[tooltips]);
     let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
         .child(Button::new(M::ResetTags).outline().on_click(move |cx| {
@@ -97,21 +99,28 @@ fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::div().id(Ids::Control).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::TagActions(cx[acted].0, String::from(cx[acted].1)))))
         .into();
     let code = cx.derive(move |cx| {
-        let mut s = String::from("TagGroup::new(move |cx| cx[animals].clone())\n    .label(\"Tags\")\n    .description(\"Press a tag to choose it.\")");
+        let mut s = format!("let tags = cx.input(vec!{:?});\nTagGroup::new(move |cx| cx[tags].clone())\n    .label(\"Tags\")\n    .description(\"Press a tag to choose it.\")", tag_sample(cx[sample]));
+        s += match cx[sample] {
+            0 => "\n    .descriptions(|k| (*k == \"Cat\").then(|| \"Sleeps all day\".into()))\n    .details(|k| (*k == \"Kangaroo\").then(|| \"Rare\".into()))",
+            1 => "\n    .disabled_tags(|_, k| *k == \"Grape\" || *k == \"Plum\")",
+            2 => "\n    .links(|k| address(k))\n    .tag_labels(|k| (*k == \"Notes\").then(|| \"Upload status\".into()))\n    .details(|k| (*k == \"Notes\").then(|| \"Over 25 MB\".into()))",
+            _ => "",
+        };
         s += ["", "\n    .selection(Mode::Single, selected)", "\n    .selection(Mode::Multiple, selected)"][cx[mode] as usize];
-        if cx[replace] { s += "\n    .replace_selection()"; }
-        if cx[on_release] { s += "\n    .select_on_release()"; }
-        if cx[disabled] { s += "\n    .disabled_tags(|_, k| *k == \"Dog\")"; }
+        if selects(cx) && cx[replace] { s += "\n    .replace_selection()"; }
+        if selects(cx) && cx[on_release] { s += "\n    .select_on_release()"; }
+        if animals(cx) && cx[disabled] { s += "\n    .disabled_tags(|_, k| *k == \"Dog\")"; }
+        if animals(cx) && cx[tooltips] { s += "\n    .tooltips(|k| match *k {\n        \"Cat\" => Some(\"Feed in the morning\".into()),\n        \"Dog\" => Some(\"Vet appointment on Friday\".into()),\n        _ => None,\n    })"; }
         if cx[error] { s += "\n    .error(\"Keep two at most.\")"; }
-        if cx[removable] { s += "\n    .on_remove(|cx, keys| cx[animals].retain(|k| !keys.contains(k)))"; }
-        if cx[actions] { s += "\n    .on_action(|cx, k| …)"; }
+        if cx[removable] { s += "\n    .on_remove(|cx, keys| cx[tags].retain(|k| !keys.contains(k)))"; }
+        if cx[actions] { s += "\n    .on_action(|cx, k| cx[acted] = *k)"; }
         super::directed_code(cx[rtl], s)
     });
     Parts { canvas, code, controls: alloc::vec![
         choice(sample, Arg::Sample, &[M::SampleAnimals, M::SampleFruits, M::SampleLinks, M::SampleNothing]),
         choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
-        bool_arg(replace, Arg::Replace), bool_arg(on_release, Arg::OnRelease), bool_arg(removable, Arg::Removable),
-        bool_arg(disabled, Arg::Disabled), bool_arg(actions, Arg::Actions), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl), bool_arg(tooltips, Arg::TagTooltips),
+        bool_arg(replace, Arg::Replace).when(selects), bool_arg(on_release, Arg::OnRelease).when(selects), bool_arg(removable, Arg::Removable),
+        bool_arg(disabled, Arg::Disabled).when(animals), bool_arg(actions, Arg::Actions), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl), bool_arg(tooltips, Arg::TagTooltips).when(animals),
     ] }
 }
 
@@ -145,14 +154,16 @@ fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .into();
     let code = cx.derive(move |cx| {
+        let (min, max) = [(0.0, 100.0), (20.0, 60.0), (0.0, 0.0), (20.0, 20.0)][cx[range] as usize];
         let variant = match cx[variant] { 0 => String::new(), v => format!("\n    .variant(ProgressVariant::{})", PROGRESS_VARIANTS[v as usize].1) };
         let range = match cx[range] { 1 => ".range(20.0, 60.0)", 2 => ".range(0.0, 0.0)", 3 => ".range(20.0, 20.0)", _ => "" };
-        let custom = if cx[custom] { ".value_text(move |cx| M::OutOf(done(cx), total))" } else { "" };
+        let custom = if cx[custom] { format!("\n    .value_text(move |cx| Msg::OutOf(cx[done] as u32, {max:.0}))") } else { String::new() };
         let kind = if cx[meter] { "Meter" } else { "Progress" };
-        format!("{kind}::new(move |cx| cx[done]).label(M::{kind}){range}{variant}{custom} // {:.0}", cx[value])
+        format!("let done = cx.input({:?});\n{kind}::new(move |cx| cx[done]).label(\"{kind}\"){range}{variant}{custom}", min + (max - min) * cx[value] / 100.0)
     });
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
+        // An empty range has one value.
+        ArgControl::new(Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value)).when(move |cx| cx[range] < 2),
         choice(variant, Arg::Variant, &[M::DefaultTone, M::Success, M::Warning, M::Danger]),
         choice(range, Arg::Range, &[M::RangeDefault, M::RangeCustom, M::RangeZero, M::RangeEqual]),
         bool_arg(custom, Arg::Description),
@@ -322,11 +333,16 @@ fn live_announcer<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(|_| String::from(concat!(
         "let announcements = LiveAnnouncer::new(cx);\n",
         "rx::column()\n",
-        "    .child(Button::new(\"Announce\").on_click(move |cx|\n",
-        "        announcements.announce(cx, LivePriority::Polite, \"Draft saved\")))\n",
-        "    .child(Button::new(\"Clear\").on_click(move |cx|\n",
+        "    .child(Button::new(\"Announce both messages\").on_click(move |cx| {\n",
+        "        announcements.announce(cx, LivePriority::Assertive, \"Connection lost\");\n",
+        "        announcements.announce(cx, LivePriority::Polite, \"Draft saved\");\n",
+        "    }))\n",
+        "    .child(Button::new(\"Clear polite announcements\").outline().on_click(move |cx|\n",
         "        announcements.clear(cx, LivePriority::Polite)))\n",
-        "    .child(announcements.visible_region(LivePriority::Polite, \"Polite announcements\"))",
+        "    .child(Button::new(\"Clear assertive announcements\").outline().on_click(move |cx|\n",
+        "        announcements.clear(cx, LivePriority::Assertive)))\n",
+        "    .child(announcements.visible_region(LivePriority::Polite, \"Polite announcements\"))\n",
+        "    .child(announcements.visible_region(LivePriority::Assertive, \"Assertive announcements\"))",
     )));
     Parts { canvas, code, controls: alloc::vec![] }
 }
@@ -383,11 +399,14 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::Undone(cx[undone]))))
         .into();
     let code = cx.derive(move |cx| format!(
-        "let toasts = Toasts::{}(cx, {}, \"Notifications\");\ntoasts.push(cx, Notification::success(\"Moved to trash\"){}{});\ntoaster_at(toasts, ToastPosition::{})",
+        "let toasts = Toasts::{}(cx, {}, {:?});\ntoasts.push(cx, Notification::success(\"Moved to trash\"){}{}{});{}\ntoaster_at(toasts, ToastPosition::{})",
         if cx[newest_first] { "with_newest_first" } else { "with_limit" },
         if cx[multiple] { 5 } else { 1 },
+        if cx[custom] { "Activity" } else { "Notifications" },
+        if cx[titled] { "\n    .title(\"Notifications\")" } else { "" },
         if cx[action] { "\n    .action(\"Undo\", Trash::Undo)" } else { "" },
         if cx[icon] { "" } else { "\n    .no_icon()" },
+        if cx[newest_first] { "\nlet archived = toasts.push(cx, Notification::info(\"Archived\"));\ntoasts.dismiss(cx, archived);\ntoasts.push(cx, Notification::info(\"Persistent notice\").autohide(None));" } else { "" },
         CORNERS[cx[corner] as usize].1,
     ));
     Parts { canvas, code, controls: alloc::vec![
@@ -444,6 +463,8 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let keep = cx.input(false);
     let on_release = cx.input(false);
     let sample = cx.input(0u8);
+    // What the samples with tabs of their own show.
+    let (links, handle, placement, tree) = (cx.input(0u8), cx.input(0u8), cx.input(0u8), cx.input(0u8));
     let args = move |cx: &rx::Ctx<'b>| (cx[checkboxes], cx[wrap], cx[cells], cx[rtl], cx[disabled], cx[drag], cx[controls], cx[keep], cx[on_release], cx[sample]);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
         .child(dynamic(args, move |cx, (checkboxes, wrap, cells, rtl, disabled, drag, controls, keep, on_release, sample)| {
@@ -454,11 +475,11 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 9 => return table_resize_sample(cx),
                 10 => return table_dialog_sample(cx),
                 11 => return table_tags_sample(cx),
-                12 => return table_links_sample(cx),
-                13 => return table_drag_handle_sample(cx),
-                14 => return table_transfer_sample(cx),
+                12 => return table_links_sample(links.within()),
+                13 => return table_drag_handle_sample(cx, handle.within()),
+                14 => return table_transfer_sample(cx, placement.within()),
                 15 => return table_touch_selection_sample(cx),
-                16 => return table_tree_sample(cx, rtl),
+                16 => return table_tree_sample(cx, rtl, tree.within()),
                 17 => return table_invoice_sample(cx, false),
                 18 => return table_invoice_sample(cx, true),
                 _ => return table_keyboard_sample(cx, sample, cells, empty.within()),
@@ -508,38 +529,73 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .into();
     let code = cx.derive(move |cx| {
         match cx[sample] {
-            8 => return String::from("Table::new(fruit)\n    .selection(chosen)\n    .behavior(Behavior::Replace)"),
-            9 => return String::from("Table::new(fruit)\n    .column(|c| left_column(c).width_range(px(48.0), px(92.0)))\n    .column(|c| right_column(c).width_range(px(48.0), px(100.0)))"),
-            10 => return String::from("Table::new(files)\n    .column(file_column)\n    .column(|c| c.view(\"Actions\", |cx, _| open_permission_dialogs(cx)))"),
-            11 => return String::from("Table::new(files).selection(chosen).tab_keys()\n    .column(file_column)\n    .column(|c| c.view(\"Tags\", |_, _| TagGroup::new(tags).label(\"Games tags\").into()))"),
-            12 => return String::from("Table::new(files).row_href(file_url)\n    .column(file_column)"),
-            13 => return String::from("Table::new(files)\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| {\n        row.drag_handle(\"Drag file\").into()\n    }))\n    .column(file_column)\n    .drag_and_drop(drag.pointer_from_handle())"),
-            14 => return String::from("Table::new(destination).selection(selected).on_insert(insert_files)"),
-            15 => return String::from("Table::new(files)\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .on_activate(open_file)\n    .select_on_long_press()"),
-            16 => return String::from("Table::new(files)\n    .column(file_name)\n    .column(file_type)\n    .column(modified_date)\n    .tree(TableTree::new(0, hierarchy).default_expanded([games]))"),
+            0 => {}
+            7 => return String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .column(|c| fruit_column(c).row_header().span_columns(fruit_span))\n    .column(|c| bin_column(c).span_columns(bin_span))\n    .column(aisle_column)\n    .column(cost_column)"),
+            8 => return String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .select_on_press_up().mac_keys(false)"),
+            9 => return String::from("Table::new(stock).label(\"Fruit inventory\")\n    .column(|c| c.text(\"Minimum stock\", |_, _| \"8\")\n        .width(px(64.0)).width_range(px(48.0), px(92.0)))\n    .column(|c| c.text(\"Maximum stock\", |_, _| \"16\")\n        .width(px(64.0)).width_range(px(48.0), px(100.0)))"),
+            10 => return String::from("Table::new(files).label(\"Files\").selection(chosen)\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header())\n    .column(|c| c.view(\"Actions\", |cx, _| open_permission_dialogs(cx)))"),
+            11 => return String::from("Table::new(files).label(\"Files\").selection(chosen).tab_keys()\n    .row_label(|_, file| *file)\n    .column(|c| c.text(\"Name\", |_, file| *file))\n    .column(|c| c.view(\"Tags\", |_, _|\n        TagGroup::new(|_| vec![\"Adventure\", \"Puzzle\"]).label(\"Games tags\").into()))"),
+            12 => {
+                let (chosen, rows) = match cx[links] {
+                    0 => ("", "\n    .actions_only()"),
+                    1 => ("let chosen = cx.input(None::<u32>);\n", "\n    .checked_one(chosen)"),
+                    2 => ("let chosen = cx.input(Vec::<u32>::new());\n", "\n    .checked(chosen)"),
+                    3 => ("let chosen = cx.input(None::<u32>);\n", "\n    .selection(chosen).behavior(Behavior::Replace)"),
+                    _ => ("let chosen = cx.input(Vec::<u32>::new());\n", "\n    .selection(chosen).behavior(Behavior::Replace)"),
+                };
+                return format!("{chosen}Table::new(files).label(\"Files\").mac_keys(false)\n    .row_href(|key| file_url(key))\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header()){rows}");
+            }
+            13 => {
+                let (drag, rows) = match cx[handle] {
+                    0 => ("", "\n    .selection(chosen)"),
+                    1 => ("\n        .pointer_from_handle()", "\n    .selection(chosen)"),
+                    2 => ("\n        .pointer_from_handle()", "\n    .selection(chosen)\n    .disabled(|_, key| *key == PROJECTS)"),
+                    _ => ("\n        .draggable(|_, _| false)", "\n    .checked(chosen)"),
+                };
+                return format!("let ordered = cx.sort_by(files, |cx, file| place(&cx[order], file));\nTable::new(ordered).label(\"Draggable files\")\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| row.drag_handle(\"Drag file\").into()))\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header()){rows}\n    .drag_and_drop(DragAndDrop::new()\n        .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))\n        .on_drag_start(|cx, _| cx[starts] += 1){drag})");
+            }
+            14 => {
+                let onto = match cx[placement] { 0 => ".on_insert(insert_files).on_root_drop(append_files)", 1 => ".on_item_drop(receive_on_file)", _ => ".on_root_drop(receive_files)" };
+                let from = if cx[placement] == 0 { ".on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))" } else { ".draggable(|_, _| true)" };
+                return format!("Table::new(source).label(\"Draggable files\").actions_only()\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| row.drag_handle(\"Drag file\").into()))\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header())\n    .drag_and_drop(DragAndDrop::new()\n        .on_drag_end(remove_moved)\n        {from})\nTable::new(destination).label(\"Receiving files\").selection(picked)\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header())\n    .drag_and_drop(DragAndDrop::new()\n        {onto})");
+            }
+            15 => return String::from("Table::new(files).label(\"Touch selection files\")\n    .column(|c| c.text(\"Name\", |_, file| *file).row_header())\n    .selection(chosen)\n    .behavior(Behavior::Replace)\n    .on_activate(|cx, _| cx[actions] += 1)\n    .select_on_long_press()"),
+            16 => {
+                let rtl = if cx[rtl] { ".rtl(true)" } else { "" };
+                let columns = "\n    .column(|c| c.text(\"Name\", |_, file| file.name).row_header())\n    .column(|c| c.text(\"Type\", |_, file| file.kind))\n    .column(|c| c.text(\"Date modified\", |_, file| file.date))";
+                if cx[tree] > 2 {
+                    return format!("let tree = TableTree::new(1, |cx| cx[structure].clone())\n    .default_expanded({});\nTable::new(files).tree(tree).label(\"File tree\"){rtl}\n    .selection(chosen)\n    .column(|c| c.view_with_row(\"Drag\", |_, _, row| row.drag_handle(\"Drag file\").into())){columns}\n    .drag_and_drop(DragAndDrop::new().on_move(move_files))", if cx[tree] == 4 { "[DOCUMENTS, PROJECT]" } else { "[PHOTOS]" });
+                }
+                let expanded = match cx[tree] { 1 => "\n    .default_expanded([GAMES])", 2 => "\n    .expanded(Binding::split(|cx| cx[applied].clone(), |_, _| {}))", _ => "" };
+                return format!("let tree = TableTree::new(0, |_| hierarchy()){expanded}\n    .on_expanded_change(|cx, keys| cx[requested] = keys.clone());\nTable::new(files).tree(tree).label(\"File tree\"){rtl}\n    .selection(chosen){columns}");
+            }
             17 => return String::from("Table::new(invoices).label(\"Invoices\")\n    .column(|c| title_column(c).row_header().flex(1.0).span_columns(title_span))\n    .column(|c| status_column(c).wrap())\n    .column(|c| method_column(c).wrap())\n    .column(|c| price_column(c).align(Align::End))\n    .footer(TableRows::new(|_| vec![TOTAL]).label(\"Invoice totals\").font_semibold())"),
             18 => return String::from("Table::new(invoices).label(\"Invoices\").selection(selected)\n    .column(|c| title_column(c).row_header().flex(1.0).span_columns(title_span))\n    .column(|c| method_column(c).wrap())\n    .column(|c| price_column(c).align(Align::End))\n    .body(TableRows::new(|_| vec![OVERDUE, 2, 6]).label(\"Overdue\"))\n    .body(TableRows::new(|_| vec![PENDING, 1, 4]).label(\"Pending\"))\n    .body(TableRows::new(|_| vec![PAID, 0, 3, 5]).label(\"Paid\"))\n    .footer(TableRows::new(|_| vec![TOTAL]).label(\"Invoice totals\").font_semibold())"),
-            _ => {}
-        }
-        if cx[sample] == 7 {
-            return String::from("Table::new(fruit)\n    .column(|c| fruit_column(c).row_header().span_columns(fruit_span))\n    .column(|c| bin_column(c).span_columns(bin_span))\n    .column(aisle_column)\n    .column(cost_column)");
-        }
-        if cx[sample] != 0 {
-            let mut code = String::from("Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| TableSample::Row(String::from(fruit.name)))\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))");
-            if cx[sample] == 2 { code += "\n    .search_text(|_, fruit| fruit.name)"; }
-            if cx[sample] == 4 { code += "\n    .selection(chosen).disallow_empty()"; }
-            if cx[sample] >= 5 { code += "\n    .checked(chosen).loading(|cx| cx[loading])"; }
-            if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
-            return code;
+            sample => {
+                let mut code = String::from(match sample { 4 => "let chosen = cx.input(Some(1));\n", _ if cx[empty] => "let fruit = cx.filter(fruit, |_, _| false);\n", _ => "" });
+                code += "Table::new(fruit).label(\"Fruit inventory\")\n    .row_label(|_, fruit| Msg::Row(fruit.name))";
+                code += if sample == 2 { "\n    .column(|c| c.text(\"Fruit\", |_, fruit| Msg::NamedFruit(fruit.name)).sort_by_key(|fruit| fruit.name))" } else { "\n    .column(|c| c.text(\"Fruit\", |_, fruit| fruit.name).sort_by_key(|fruit| fruit.name))" };
+                code += "\n    .column(|c| c.text(\"Inventory\", |_, fruit| fruit.inventory))";
+                if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
+                code += match sample {
+                    2 => "\n    .search_text(|_, fruit| fruit.name)",
+                    3 => "\nButton::new(\"Remove Apricot after a delay\").outline()\n    .on_click(|cx| cx.task(sleep(2600.0), |cx, ()| { cx.remove(fruit, &2); }))",
+                    4 => "\n    .selection(chosen).disallow_empty()",
+                    5 | 6 => "\n    .checked(checked).loading(|cx| cx[loading])\n    .empty(\"No fruit in stock\").page_size(4)",
+                    _ => "",
+                };
+                return if sample == 4 { let (made, table) = code.split_once('\n').expect("the choice's line"); format!("Dialog::new(open).title(\"Choose a fruit\").content(|cx| {{\n    {made}\n    {}.into()\n}})", table.replace('\n', "\n    ")) } else { code };
+            }
         }
         let source = if cx[empty] { "none" } else if cx[search].is_empty() { "plans" } else { "searched" };
         let mut code = format!(
-            "Table::new({}).empty(\"No plans yet\").sort(sort)\n    .column(|c| c.text(\"Plan\", |_, p| p.name).sort_by_key(|p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End).sort_by_key(|p| p.price))",
+            "Table::new({}).label(\"Plans\").empty(\"No plans yet\").sort(sort).selected(focused)\n    .column(|c| c.text(\"Plan\", |_, p| p.name).sort_by_key(|p| p.name))\n    .column(|c| c.text(\"Best for\", |_, p| p.best_for).flex(1.0){})\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End).sort_by_key(|p| p.price))",
             if cx[drag] { "ordered" } else { source },
             if cx[wrap] { ".wrap()" } else { "" },
         );
         if cx[drag] { code = format!("let ordered = cx.sort_by({source}, |cx, p| cx[ranks].iter().position(|id| *id == p.id));\n{code}"); }
-        if !cx[empty] && !cx[search].is_empty() { code = format!("let searched = cx.filter_narrowing(plans, |cx| cx[search].to_lowercase(),\n    |was, now| now.contains(was.as_str()), |q, p| p.name.to_lowercase().contains(q.as_str()));\n{code}"); }
+        if cx[empty] { code = format!("let none = cx.filter(plans, |_, _| false);\n{code}"); }
+        else if !cx[search].is_empty() { code = format!("let searched = cx.filter_narrowing(plans, |cx| cx[search].to_lowercase(),\n    |was, now| now.contains(was.as_str()), |q, p| p.name.to_lowercase().contains(q.as_str()));\n{code}"); }
         if cx[checkboxes] { code += "\n    .checked(checked)"; }
         if cx[cells] { code += "\n    .focus_mode(FocusMode::Cell)"; }
         if cx[rtl] { code += "\n    .rtl(true)"; }
@@ -555,17 +611,20 @@ fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }
         code
     });
+    let plans_shown = move |cx: &rx::Ctx<'b>| cx[sample] == 0;
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Sample, TabBar::new(sample).pill().wrap().id(Arg::Sample)
+        ArgControl::new(Arg::Sample, TabBar::new(sample).pill().wrap().id(Arg::Sample)
             .tab(0, TableSample::Plans).tab(1, TableSample::Fruit).tab(2, TableSample::SearchNames)
             .tab(3, TableSample::RemoveRow).tab(4, TableSample::RequiredSelection)
             .tab(5, TableSample::Loading).tab(6, TableSample::Delayed).tab(7, TableSample::Merged)
             .tab(8, TableSample::Replace).tab(9, TableSample::Resize).tab(10, TableSample::Dialogs).tab(11, TableSample::Tags)
             .tab(12, TableSample::Links).tab(13, TableSample::DragHandles).tab(14, TableSample::TransferFiles)
-            .tab(15, TableSample::TouchSelection).tab(16, TableSample::FileHierarchy).tab(17, TableSample::InvoiceTotals).tab(18, TableSample::GroupedInvoices).into()),
-        text_arg(search, Arg::Search), bool_arg(checkboxes, Arg::Checkboxes), bool_arg(wrap, Arg::Wrap), bool_arg(empty, Arg::Empty),
-        bool_arg(cells, Arg::CellFocus), bool_arg(rtl, Arg::Rtl), bool_arg(disabled, Arg::Disabled), bool_arg(drag, Arg::Reorder), bool_arg(keep, Arg::EscapeKeeps), bool_arg(on_release, Arg::OnRelease),
-        choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]),
+            .tab(15, TableSample::TouchSelection).tab(16, TableSample::FileHierarchy).tab(17, TableSample::InvoiceTotals).tab(18, TableSample::GroupedInvoices)),
+        text_arg(search, Arg::Search).when(plans_shown), bool_arg(checkboxes, Arg::Checkboxes).when(plans_shown), bool_arg(wrap, Arg::Wrap).when(plans_shown),
+        bool_arg(empty, Arg::Empty).when(move |cx| cx[sample] < 7 && cx[sample] != 4),
+        bool_arg(cells, Arg::CellFocus).when(move |cx| cx[sample] < 7), bool_arg(rtl, Arg::Rtl).when(move |cx| matches!(cx[sample], 0 | 16)),
+        bool_arg(disabled, Arg::Disabled).when(plans_shown), bool_arg(drag, Arg::Reorder).when(plans_shown), bool_arg(keep, Arg::EscapeKeeps).when(plans_shown), bool_arg(on_release, Arg::OnRelease).when(plans_shown),
+        choice(controls, Arg::CellControls, &[M::ControlsNone, M::ControlsArrows, M::ControlsCell, M::ControlsTab, M::ControlsTabChild, M::ControlsTabArrows]).when(plans_shown),
     ] }
 }
 
@@ -821,10 +880,9 @@ fn table_tags_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(rx::div().id(Ids::Count).child(rx::text(move |cx| TableSample::SelectedCount(cx[chosen].len())))).into()
 }
 
-fn table_links_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+fn table_links_sample<'b>(mode: rx::Input<'b, u8>) -> rx::View<'b> {
     use craft_ui::rx::collection::Behavior;
     use craft_ui::url::Url;
-    let mode = cx.input(0u8);
     rx::column().w_full().gap_2().items_start()
         .child(TabBar::new(mode).pill().wrap().tab(0, TableSample::LinksOnly)
             .tab(1, TableSample::ToggleOneLink).tab(2, TableSample::ToggleMultipleLinks)
@@ -853,13 +911,12 @@ fn table_links_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         })).into()
 }
 
-fn table_drag_handle_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+fn table_drag_handle_sample<'b>(cx: &mut rx::Ui<'b>, handle: rx::Input<'b, u8>) -> rx::View<'b> {
     const FILES: [&str; 3] = ["Games", "Projects", "Reports"];
     let files = cx.keyed::<usize, &'static str>();
     for (key, name) in FILES.into_iter().enumerate() { cx.insert(files, key, name); }
     let order = cx.input(alloc::vec![0, 1, 2]);
     let ordered = cx.sort_by(files, move |cx, name| cx[order].iter().position(|&key| FILES[key] == *name));
-    let handle = cx.input(0u8);
     let chosen = cx.input(alloc::vec::Vec::<usize>::new());
     let selection_changes = cx.input(0usize);
     let starts = cx.input(0usize);
@@ -897,7 +954,7 @@ fn table_drag_handle_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         }))).into()
 }
 
-fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>, placement: rx::Input<'b, u8>) -> rx::View<'b> {
     use rx::collection::dnd::{self, DropOperation, DropPosition, DropTarget};
     const FILES: [&str; 4] = ["Games", "Projects", "Reports", "Studio"];
     let source = cx.keyed::<usize, &'static str>();
@@ -909,7 +966,6 @@ fn table_transfer_sample<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     let destination_order = cx.input(alloc::vec![1, 2]);
     let source_rows = cx.sort_by(source, move |cx, name| cx[source_order].iter().position(|&key| FILES[key] == *name));
     let destination_rows = cx.sort_by(destination, move |cx, name| cx[destination_order].iter().position(|&key| FILES[key] == *name));
-    let placement = cx.input(0u8);
     let picked = cx.input(alloc::vec::Vec::<usize>::new());
     let last_drop = cx.input(None::<DropTarget<usize>>);
     let received = cx.input(None::<usize>);
@@ -1037,9 +1093,8 @@ const TREE_FILES: [TreeFile; 10] = [
     TreeFile { name: "Job Posting", kind: FileKind::TextDocument, date: "1/18/2025", parent: None },
 ];
 
-fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool) -> rx::View<'b> {
+fn table_tree_sample<'b>(cx: &mut rx::Ui<'b>, rtl: bool, mode: rx::Input<'b, u8>) -> rx::View<'b> {
     use alloc::collections::BTreeSet;
-    let mode = cx.input(0u8);
     let files = cx.keyed::<usize, TreeFile>();
     for (key, file) in TREE_FILES.into_iter().enumerate() { cx.insert(files, key, file); }
     rx::column().w_full().items_start().gap_2()
@@ -1234,7 +1289,7 @@ fn badge<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         }))
         .child(Button::new(M::AddMessage).outline().on_click(move |cx| cx[count] += 4))
         .into();
-    let code = cx.derive(move |cx| format!("Badge::new().count(move |cx| cx[unread]).max(9){}\n    .child(Button::blank().icon(IconName::Bell))", if cx[dot] { ".dot()" } else { "" }));
+    let code = cx.derive(move |cx| format!("Badge::new().count(move |cx| cx[unread]).max(9){}\n    .child(Button::blank().icon(IconName::Bell).tooltip(\"Inbox\").ghost())", if cx[dot] { ".dot()" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![bool_arg(dot, Arg::Dot)] }
 }
 
@@ -1270,7 +1325,11 @@ fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         .child(rx::show(move |cx| !cx[loading]).then_element(|_| rx::row().gap_3().items_center()
             .child(Avatar::new().name(M::AdaLovelace)).child(rx::div().text_sm().child(rx::label(M::Loaded)))))
         .into();
-    let code = cx.derive(|_| String::from("row()\n    .child(skeleton().size(Axes::BOTH, px(40.0)).rounded_full())\n    .child(skeleton().h(px(12.0)).w_full())"));
+    let code = cx.derive(move |cx| String::from(if cx[loading] {
+        "row().gap_3().items_center().w_full()\n    .child(skeleton().size(Axes::BOTH, px(40.0)).rounded_full())\n    .child(column().gap_2().flex_1()\n        .child(skeleton().h(px(12.0)).w_full())\n        .child(skeleton().h(px(12.0)).w(px(120.0))))"
+    } else {
+        "row().gap_3().items_center()\n    .child(Avatar::new().name(\"Ada Lovelace\"))\n    .child(label(\"Ada Lovelace, mathematician\"))"
+    }));
     Parts { canvas, code, controls: alloc::vec![bool_arg(loading, Arg::Loading)] }
 }
 
@@ -1302,8 +1361,8 @@ fn description_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .item(M::NameLabel, rx::label(M::AdaLovelace), 1).item(M::BornLabel, rx::label(Text::data(String::from("1815"))), 1).item(M::KnownFor, rx::label(M::FirstProgram), 1);
         if vertical { d.vertical().into() } else { d.into() }
     })).into();
-    let code = cx.derive(move |cx| format!("DescriptionList::new().columns({}){}{}\n    .item(\"Name\", \"Ada Lovelace\", 1)\n    .item(\"Born\", \"1815\", 1)\n    .item(\"Known for\", \"The first program\", 1)",
-        cx[columns] + 1, if cx[bordered] { "" } else { ".bordered(false)" }, if cx[vertical] { ".vertical()" } else { "" }));
+    let code = cx.derive(move |cx| format!("DescriptionList::new().columns({}).bordered({}){}\n    .item(\"Name\", label(\"Ada Lovelace\"), 1)\n    .item(\"Born\", label(\"1815\"), 1)\n    .item(\"Known for\", label(\"The first program\"), 1)",
+        cx[columns] + 1, cx[bordered], if cx[vertical] { ".vertical()" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![choice(columns, Arg::Columns, &[M::One, M::Two, M::Three]), bool_arg(vertical, Arg::Vertical), bool_arg(bordered, Arg::Bordered)] }
 }
 
@@ -1356,7 +1415,7 @@ fn chart<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| String::from(match cx[kind] {
         0 => "Chart::bars(|_| week())", 1 => "Chart::lines(|_| week())", 2 => "Chart::areas(|_| week())",
         3 => "Chart::pies(|_| week()).inner_radius(0.5)", 4 => "Chart::radars(|_| week())",
-        _ => "Sankey::new(|_| vec![(\"Visits\", \"Sign-ups\", 40.0), …], |_, n| n)",
+        _ => "Sankey::new(|_| vec![\n    (\"Visits\", \"Sign-ups\", 40.0),\n    (\"Visits\", \"Left\", 60.0),\n    (\"Sign-ups\", \"Paid\", 12.0),\n], |_, name| name.clone())",
     }));
     Parts { canvas, code, controls: alloc::vec![choice(kind, Arg::Kind, &[M::Bars, M::Lines, M::Areas, M::Pie, M::Radar, M::Flow])] }
 }
@@ -1390,10 +1449,10 @@ fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             .child(Button::new(M::SelectTitle).outline().with_size(Size::Small).on_click(move |cx| cx[selection].select_in_run(0, 0..13)))
             .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[selection].text() { Some(t) => M::SelectedText(String::from(t)), None => M::NothingSelected }))))
         .into();
-    let code = cx.derive(move |cx| format!("Markdown::new({})\n    .close_partial({})\n    .selection(selection) // a drag, a double or triple click; or the app\n    .images(|url| pictures.get(url).copied())\n    .on_link(|cx, url| open(url))",
-        if cx[cut] { "source[..source.len() / 2]" } else { "source" }, cx[close_partial]));
-    let field = rx::components::TextInput::new(source).multiline(8).label(Arg::Source.label()).id(Arg::Source).into();
-    Parts { canvas, code, controls: alloc::vec![(Arg::Source, field), bool_arg(close_partial, Arg::ClosePartial), bool_arg(cut, Arg::Cut)] }
+    let code = cx.derive(move |cx| format!("Markdown::new({}).label(\"Markdown\")\n    .close_partial({})\n    .selection(selection) // a drag, a double or triple click; or the app\n    .images(|url| pictures.get(url).copied())\n    .on_link(|cx, url| open(url))",
+        if cx[cut] { "Binding::Own(half(&source))" } else { "source" }, cx[close_partial]));
+    let field = rx::components::TextInput::new(source).multiline(8).label(Arg::Source.label()).id(Arg::Source);
+    Parts { canvas, code, controls: alloc::vec![ArgControl::new(Arg::Source, field), bool_arg(close_partial, Arg::ClosePartial), bool_arg(cut, Arg::Cut)] }
 }
 
 /// The first half of `text`, cut at a character's start.
@@ -1447,8 +1506,8 @@ fn diff_view<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let lang = match language_of(cx[language], cx[sample]) { Language::Rust => "Rust", Language::Json => "Json", _ => "Plain" };
         let mut code = format!("let mode = cx.input(DiffMode::{});\nDiffView::new(before, after)\n    .mode(mode)\n    .language(Language::{lang})", if cx[layout] == 1 { "SideBySide" } else { "Unified" });
-        if cx[structural] { code += "\n    .structural(true)"; }
-        if cx[live_edit] { code += "\n    .live(true)"; }
+        code += &format!("\n    .structural({})", cx[structural]);
+        code += &format!("\n    .live({})", cx[live_edit]);
         code + "\n    .rows(18)"
     });
     Parts { canvas, code, controls: alloc::vec![

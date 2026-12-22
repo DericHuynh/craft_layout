@@ -338,8 +338,7 @@ mod stepper {
             s("click:@Next", "Advance to members").check(C::selected("Members")),
             s("click:@Member email", "Focus the email address"),
             s("type:devon@example.com", "Enter the address"),
-            s("click:#Arg::Vertical", "Change the layout control").check(C::selected("Members")),
-            s("click:#Arg::Disabled", "Pause the wizard")
+            s("click:#Arg::Disabled", "Pause the wizard").check(C::selected("Members"))
                 .check(C::says("Member email", "disabled")).check(C::says("Next", "disabled")),
             s("click:#Arg::Disabled", "Resume the same form"),
             s("click:@Next", "Submit the preserved email").check(C::selected("Review")),
@@ -375,11 +374,11 @@ mod stepper {
     }
 
     #[test]
-    fn the_step_slider_is_disabled_where_a_form_owns_the_current_step() {
+    fn the_step_slider_is_away_where_a_form_owns_the_current_step() {
         play(Story::Stepper, vec![
-            see("The slider controls the plain stepper").check(C::never_says("#Arg::Step", "disabled")),
-            s("click:Project setup form", "Form submission owns the current step").check(C::says("#Arg::Step", "disabled")),
-            s("click:Wizard", "The wizard panels follow the slider again").check(C::never_says("#Arg::Step", "disabled")),
+            see("The slider controls the plain stepper").check(C::shows("#Arg::Step")),
+            s("click:Project setup form", "Form submission owns the current step").check(C::hides("#Arg::Step")),
+            s("click:Wizard", "The wizard panels follow the slider again").check(C::shows("#Arg::Step")),
         ]);
     }
 
