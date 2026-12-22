@@ -13,13 +13,18 @@ const SOURCES: [&str; 6] = ["src", "scene/src", "gallery/src", "../flat/src", ".
 const TESTS: [&str; 2] = ["tests", "gallery/tests"];
 
 /// The prints that stay, by file: how many, and why.
-const PRINTS: [(&str, usize, &str); 8] = [
+const PRINTS: [(&str, usize, &str); 13] = [
     ("src/log.rs", 1, "warnings with no boundary to go to, on stderr under std"),
     ("src/graph/scene.rs", 2, "the engine report asked for with CRAFT_FLAT_REPORT"),
     ("src/text/outline.rs", 2, "the error measured by two rasteriser tests"),
     ("src/text.rs", 1, "a font test saying it skipped for want of the font"),
     ("src/blame.rs", 1, "which element a panic unwound through"),
     ("../reactive/planes/src/trace.rs", 1, "which rule or effect a panic unwound through"),
+    ("../reactive/planes/src/hot.rs", 1, "a failed native hot patch, in the terminal of a development build"),
+    ("../reactive/planes/src/hot/automatic/watch.rs", 1, "why a live edit was not taken, in the terminal of a development build"),
+    ("../reactive/planes/src/hot/rules/watch.rs", 1, "why an edited rule was not taken, in the terminal of a development build"),
+    ("gallery/src/bin/craft.rs", 10, "the output of the `craft i18n` command"),
+    ("gallery/src/bin/craft/preview.rs", 2, "the output of the `craft i18n` command"),
     ("src/highlight.rs", 1, "a print in Rust source that a highlighter test colors"),
     ("gallery/src/stories/inputs.rs", 1, "a print in the code editor story's Rust sample"),
 ];
