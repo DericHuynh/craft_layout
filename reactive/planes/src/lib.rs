@@ -238,6 +238,10 @@ const PINNED: usize = DELIVER;
 /// A slot on its family's `free` list, so that it is there once (a
 /// collection's, a transient family's). A plane effects use alone.
 const FREED: usize = PENDING;
+/// `PENDING` on a sink's slot: a cell it read may have changed (it was
+/// raised to check, whatever its other marks), to settle before it runs by
+/// differences (`Cx::settle_sink`).
+const LOOK: usize = PENDING;
 /// A `writable` holding what was written to it, not its rule's value
 /// (audit builds: `Cx::__audit` passes over it). A plane sinks and
 /// effects use, never a derived cell.
@@ -1986,6 +1990,35 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.reads.truncate(start);
     }
 
+    /// Sink `reader` reads what is on the stack from `start` besides its
+    /// sources (one that already is costs a lookup, not a pass over them:
+    /// a chain may read a cell of each entry).
+    pub(crate) fn add_sources(&self, reader: Id, start: usize) {
+        let g = self.g();
+        if g.reads.len() == start { return; }
+        let (f, s) = (fam_of(reader) as usize, slot_of(reader) as usize);
+        let word = g.fams[f].sources[s];
+        if word == NONE || word & OVER == 0 {
+            if word != NONE && !g.reads[start..].contains(&word) { g.reads.push(word); }
+            return self.reconcile(reader, start);
+        }
+        let list = (word & !OVER) as usize;
+        for i in start..g.reads.len() {
+            let x = g.reads[i];
+            let mine = &mut g.fams[f].sources_over[list];
+            if mine.len() > SMALL {
+                let Err(at) = mine.binary_search(&x) else { continue };
+                mine.insert(at, x);
+            } else {
+                if mine.contains(&x) { continue; }
+                mine.push(x);
+                if mine.len() > SMALL { mine.sort_unstable(); }
+            }
+            Self::subscribe_edge(&mut g.fams, x, reader);
+        }
+        g.reads.truncate(start);
+    }
+
     #[inline(never)]
     fn reconcile_slow(&self, reader: Id, start: usize, w: u64) {
         let Graph { fams, reads, scratch, .. } = self.g();
@@ -2131,6 +2164,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                         fam.marks.set(GENERAL, reader);
                     }
                 }
+                if !DIRTY && g.fams[family as usize].kind == Kind::Sum { g.fams[family as usize].marks.set(LOOK, reader); }
                 let fold = g.fams[family as usize].kind == Kind::MapFold;
                 if fold { Self::mark_map_fold(&g.fams[family as usize], source); }
                 if Self::raise(g, family, reader, DIRTY || fold) && g.fams[family as usize].readers[reader as usize] != NONE {
@@ -2180,8 +2214,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let at = word as usize;
         let fam = &mut g.fams[family as usize];
         let kind = fam.kind;
-        // Map folds have one reader slot per family, always a small set.
-        debug_assert!(kind != Kind::MapFold);
+        // Folds have one reader slot per family, always a small set.
+        debug_assert!(!matches!(kind, Kind::MapFold | Kind::Sum));
         if CHANGED && kind == Kind::Sum {
             visit_bits(word, bits & fam.marks.blocks[at][COMPUTING], |slot| {
                 g.missed.push((id(family, slot), source));
@@ -2236,6 +2270,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let (family, slot) = (fam_of(w), slot_of(w));
             let fold = g.fams[family as usize].kind == Kind::MapFold;
             if fold { Self::mark_map_fold(&g.fams[family as usize], x); }
+            if g.fams[family as usize].kind == Kind::Sum { g.fams[family as usize].marks.set(LOOK, slot); }
             if Self::raise(g, family, slot, fold) && g.fams[family as usize].readers[slot as usize] != NONE {
                 g.work.push(w);
             }
@@ -2448,7 +2483,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         #[cfg(feature = "std")]
         if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
-        if !EFFECT && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].sources[s as usize] != NONE { self.settle_sink(x); }
+        if !EFFECT && g.fams[f as usize].kind == Kind::Sum && g.fams[f as usize].marks.clear(LOOK, s) { self.settle_sink(x); }
         let g = self.g();
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
@@ -2476,11 +2511,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else if kind == Kind::Sum {
             let full = b[GENERAL] & bit != 0;
             b[GENERAL] &= !bit;
-            // A sink applying differences reads only the changed entries'
-            // cells: what it read before stays read.
-            if had && !full && fam.sources[s as usize] != NONE {
-                g.reads.extend_from_slice(Self::sources_in(&g.fams, x));
-            }
             full
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
@@ -2507,9 +2537,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
         #[cfg(not(feature = "std"))]
         let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
-        let (changed, retry) = if kind == Kind::Sum && !self.gr().missed.is_empty() {
+        let (changed, retry, whole) = if kind == Kind::Sum && !self.gr().missed.is_empty() {
             self.refold(x, start, ops, changed)
-        } else { (changed, false) };
+        } else { (changed, false, false) };
         drop(through);
         core::mem::forget(run);
         let g = self.g();
@@ -2527,6 +2557,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if matches!(kind, Kind::Sum | Kind::MapFold) && !retry { b[GENERAL] &= !bit; }
         if kind == Kind::MapFold && had && !full {
             self.append_members(x, start);
+        } else if kind == Kind::Sum && had && !full && !whole {
+            // A sink applying differences reads only the changed entries'
+            // cells: what it read before stays read.
+            self.add_sources(x, start);
         } else {
             self.reconcile(x, start);
         }
@@ -2569,15 +2603,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Sink `x`'s run brought a source up to date (a projection it reads
     /// by key) whose writes changed cells `x` had read and did not read
     /// again (`missed`): it folds every entry again, until none is missed;
-    /// whether any run reported a change and whether to retry next time.
+    /// whether any run reported a change, whether to retry next time, and
+    /// whether it folded everything (what it read is all it reads).
     #[cold]
-    fn refold(&self, x: Id, start: usize, ops: *const dyn Ops<M, B>, mut changed: bool) -> (bool, bool) {
+    fn refold(&self, x: Id, start: usize, ops: *const dyn Ops<M, B>, mut changed: bool) -> (bool, bool, bool) {
+        let mut whole = false;
         for _ in 0..REFOLD_LIMIT {
             let g = self.g();
             let n = g.missed.len();
             g.missed.retain(|m| m.0 != x);
             if g.missed.len() == n { break; }
             g.reads.truncate(start);
+            whole = true;
             // SAFETY: as `run`'s call.
             changed |= unsafe { (*ops).run(self, slot_of(x), locate(slot_of(x)), true, true) };
         }
@@ -2585,9 +2622,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if g.missed.iter().any(|m| m.0 == x) {
             // Still missing cells: left to fold whole at its next run.
             g.missed.retain(|m| m.0 != x);
-            return (changed, true);
+            return (changed, true, whole);
         }
-        (changed, false)
+        (changed, false, whole)
     }
 
     // ------------------------------------------------------------ effects

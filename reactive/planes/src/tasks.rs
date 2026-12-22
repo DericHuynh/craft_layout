@@ -643,7 +643,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A sink folding by differences: those it had taken are gone, some
         // folded. It folds everything again.
         if fam.kind == Kind::Sum { marks.set(GENERAL, slot_of(x)); }
-        self.reconcile(x, start);
+        // (A sink's run by differences read some of what it reads.)
+        if self.gr().fams[fam_of(x) as usize].kind == Kind::Sum { self.add_sources(x, start) } else { self.reconcile(x, start) }
         // A stop: the frame that pulled `x` (if a rule) depends on it, so a
         // boundary that catches the stop (`loading`) runs again when `x`
         // can answer.
