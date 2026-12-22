@@ -417,8 +417,9 @@ between notes), wrap the read in `cx.catch_cycle`, which gives an `Err` instead.
 **A rule panics.** The panic goes to whoever read the cell. The graph stays
 usable, and the rule runs again at the next read.
 
-**An effect panics.** The others are still delivered. Then the flush panics,
-and the next flush runs the failed effect again.
+**An effect panics.** The others are still delivered. Then the flush panics.
+If it was the effect's first part, the next flush runs it again. The second
+part has had its value: it runs again when there is another.
 
 **Something runs too often, or not at all.** Turn on the feature
 `diagnostics` and ask:
