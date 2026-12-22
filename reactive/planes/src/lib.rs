@@ -2576,7 +2576,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cfg(feature = "std")]
     #[cold]
     #[inline(never)]
-    fn held_outside(&self, x: Id) -> bool {
+    pub(crate) fn held_outside(&self, x: Id) -> bool {
         let fam = &self.gr().fams[fam_of(x) as usize];
         let b = &fam.marks.blocks[(slot_of(x) >> 6) as usize];
         let bit = 1u64 << (slot_of(x) & 63);

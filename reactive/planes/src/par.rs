@@ -639,7 +639,7 @@ impl<B: Brand> Cx<Shared, B> {
         let cells: Vec<Id> = cells.into_iter().map(|c| c.of(self)).collect();
         self.settle_with(Some(pool), LEAST, Settle::These(&cells));
         // (Few, or stopped: what is left is a read's to do.)
-        for x in cells { self.settle_one(x); }
+        for x in cells { if !self.held_outside(x) { self.settle_one(x); } }
     }
 
     /// `flush` with the effects' computes on `pool`'s threads: each round
@@ -698,7 +698,8 @@ impl<B: Brand> Cx<Shared, B> {
             // a read from outside rules would.
             self.settle_whiches();
             level.clear();
-            let (n, _) = self.level(&mut level, what);
+            let (mut n, _) = self.level(&mut level, what);
+            if self.gr().has_async && self.holds_open() { n = self.leave_held(&mut level); }
             if n == 0 { break; }
             if n < least {
                 // Few: reads settle them, each pulling what it needs.
@@ -729,6 +730,19 @@ impl<B: Brand> Cx<Shared, B> {
             if !self.run_level(&level, pool, &mut settled, &mut round) { break; }
         }
         ROUND.set(Some(round));
+    }
+
+    /// Takes the cells under an open hold off a level, those with a value:
+    /// it is what they show until the hold ends. How many are left.
+    #[cold]
+    fn leave_held(&self, level: &mut Vec<Work>) -> usize {
+        let under = self.under_holds();
+        let g = self.gr();
+        level.retain_mut(|w| {
+            visit_bits(w.block, w.bits & g.fams[w.fam as usize].marks.blocks[w.block as usize][PRESENT], |s| if under.contains(&id(w.fam, s)) { w.bits &= !(1 << (s & 63)); });
+            w.bits != 0
+        });
+        level.iter().map(|w| w.bits.count_ones() as usize).sum()
     }
 
     /// Settles a level on this thread, a read at a time.

@@ -1035,6 +1035,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         set
     }
 
+    /// Every cell [`held`](Self::held) now, found from what is held.
+    #[cfg(feature = "std")]
+    pub(crate) fn under_holds(&self) -> alloc::collections::BTreeSet<Id> {
+        let mut set = self.held_set(false);
+        let mut stack: Vec<Id> = set.iter().copied().collect();
+        while let Some(x) = stack.pop() {
+            for y in self.readers_list(x) {
+                if !self.gr().tasks.probes.contains(&(y, x)) && set.insert(y) { stack.push(y); }
+            }
+        }
+        set
+    }
+
     /// Whether cell `x` waits on a hold: what it read (at any depth) is in
     /// flight, landed and not committed, or an input whose write asked a
     /// question still in flight.
