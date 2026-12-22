@@ -16,6 +16,7 @@ pub(super) fn expand(mut f: ItemFn, requested: Option<Lifetime>) -> syn::Result<
     let scope = scope(sig, requested)?;
     let narrow = bound_models(sig, &scope)?;
     f.block.stmts.splice(..0, narrow);
+    Handlers(&scope).visit_block_mut(&mut f.block);
     sig.output = parse_quote!(-> ::craft_ui::rx::View<#scope>);
     Returns.visit_block_mut(&mut f.block);
     convert_tail(&mut f.block);
@@ -132,6 +133,39 @@ fn convert(expr: &mut Expr) {
         Expr::Block(b) if b.label.is_none() => convert_tail(&mut b.block),
         Expr::Return(_) | Expr::Break(_) | Expr::Continue(_) => {}
         _ => *expr = parse_quote!(::craft_ui::rx::IntoView::into_view(#expr)),
+    }
+}
+
+/// A closure kept in a `let` to be shared, `let add = move |cx: &mut Ui| ..`,
+/// has no caller to infer its scope from. Rust reads the bare `Ui` as any
+/// scope at all, which can't write the cells of this one. The component's is
+/// meant, so name it. `Ui<'_>` still says any scope. Closures in a row or a
+/// callback are left alone: their scope is not the component's. So is one
+/// whose `let` has a type of its own, and a `Ui` or `Ctx` of another path.
+struct Handlers<'a>(&'a Lifetime);
+
+impl VisitMut for Handlers<'_> {
+    fn visit_item_mut(&mut self, _: &mut syn::Item) {}
+    fn visit_local_mut(&mut self, local: &mut syn::Local) {
+        let Some(init) = &mut local.init else { return };
+        if let Expr::Closure(closure) = &mut *init.expr && !matches!(local.pat, syn::Pat::Type(_)) {
+            for input in &mut closure.inputs {
+                let syn::Pat::Type(param) = input else { continue };
+                let Type::Reference(reference) = &mut *param.ty else { continue };
+                let Type::Path(path) = &mut *reference.elem else { continue };
+                let segments = &mut path.path.segments;
+                let ours = segments.len() == 1 || segments[0].ident == "craft_ui" || segments[0].ident == "rx";
+                let Some(last) = segments.last_mut().filter(|_| ours && path.qself.is_none()) else { continue };
+                if (last.ident == "Ui" || last.ident == "Ctx") && last.arguments.is_empty() {
+                    let scope = self.0;
+                    last.arguments = PathArguments::AngleBracketed(parse_quote!(<#scope>));
+                }
+            }
+        }
+        visit_mut::visit_local_mut(self, local);
+    }
+    fn visit_expr_mut(&mut self, expr: &mut Expr) {
+        if !matches!(expr, Expr::Closure(_) | Expr::Async(_) | Expr::Const(_)) { visit_mut::visit_expr_mut(self, expr); }
     }
 }
 

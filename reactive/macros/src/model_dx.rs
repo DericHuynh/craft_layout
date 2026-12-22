@@ -212,6 +212,15 @@ pub(super) fn computed(args: TokenStream, item: ItemImpl) -> syn::Result<TokenSt
             .collect(),
     };
     let mut methods = Vec::new();
+    // Each version of a method mentions the other, so using either one, on a
+    // plain value or on the live model, counts as using the method.
+    let mut plain = item.clone();
+    for member in &mut plain.items {
+        let ImplItem::Fn(f) = member else { continue };
+        let name = &f.sig.ident;
+        let first = f.block.stmts.iter().take_while(|s| matches!(s, syn::Stmt::Item(_))).count();
+        f.block.stmts.insert(first, parse_quote!(#[allow(deprecated)] let _ = #cells::<(), ::craft_ui::rx::Brand<'static>>::#name;));
+    }
     for member in &item.items {
         let ImplItem::Fn(f) = member else {
             return Err(Error::new_spanned(
@@ -242,19 +251,22 @@ pub(super) fn computed(args: TokenStream, item: ItemImpl) -> syn::Result<TokenSt
         let attrs = f
             .attrs
             .iter()
-            .filter(|a| matches!(a.meta, Meta::NameValue(_)) || a.path().is_ident("cfg"));
+            .filter(|a| matches!(a.meta, Meta::NameValue(_)) || a.path().is_ident("cfg") || a.path().is_ident("deprecated"));
         let (name, vis) = (&sig.ident, &f.vis);
         let mut body = f.block.clone();
         reads.visit_block_mut(&mut body);
+        let model = &ty.path;
         methods.push(quote! {
             #(#attrs)*
             #vis fn #name(self) -> impl ::core::ops::Fn(&::craft_ui::rx::Ctx<'__scope>) -> #result + Copy + '__scope {
+                #[allow(deprecated)]
+                let _ = #model::#name;
                 move |__craft_cx| #body
             }
         });
     }
     Ok(quote! {
-        #item
+        #plain
         impl<'__scope, __Root: 'static> #cells<__Root, ::craft_ui::rx::Brand<'__scope>> {
             #(#methods)*
         }

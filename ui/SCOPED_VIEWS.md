@@ -466,6 +466,47 @@ a reset method to other components. Run both from `ui/` with
 `cargo run --example owned_components` and
 `cargo run --example structured_components`.
 
+### Sharing a handler
+
+In a `#[view]` function, a closure kept in a `let` can take a plain
+`&mut Ui` or `&Ctx` and use the function's cells. The macro names the scope.
+
+```rust
+use craft_ui::{prelude::*, rx::components::Button};
+
+#[view]
+fn counter(cx: &mut Ui) {
+    let count = cx.input(0u32);
+    let add = move |cx: &mut Ui| cx[count] += 1;
+    column()
+        .child(Button::new(Text::untranslated("Add")).on_press(add))
+        .child(Button::new(Text::untranslated("Add two")).on_press(move |cx| { add(cx); add(cx); }))
+        .child(text(move |cx| Text::data(cx[count].to_string())))
+}
+```
+
+The macro does this for a `let` in the function's own body, not inside a row
+or a branch. Those have scopes of their own, so give them a `#[view]`
+function each when they need a shared handler. It reads any bare `Ui` or
+`Ctx` as Craft's: write a type of your own with that name by its path.
+
+Write `&mut Ui<'_>` for a closure that uses no cells and is called from
+several scopes. Outside `#[view]`, name the scope yourself:
+`fn counter<'b>(cx: &mut Ui<'b>) -> View<'b>` and `|cx: &mut Ui<'b>|`.
+
+### Using the page's state in a table cell
+
+Build the column with `cell`. Its closure takes one `TableCell`, holding the
+row's context, entry and state. `view` takes them apart, and Rust then loses
+track of the page outliving the row, so its cells can use only the row.
+
+```rust
+Table::new(expenses).column(move |c| c.cell(Msg::Remove, move |TableCell { entry, .. }| {
+    let id = *entry.key();
+    Button::new(Msg::Remove).on_press(move |cx| { cx.remove(expenses, &id); }).into()
+}))
+```
+
 ### How scope inference works
 
 `ScopedViewBuilder<'s>` bounds a closure from `&mut Ui<'s>` to
