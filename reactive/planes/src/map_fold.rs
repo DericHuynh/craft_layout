@@ -5,7 +5,9 @@
 //! before this fold runs. The aggregate only sees changed contributions.
 
 use super::*;
-use crate::chain::{Agg, SumA, CountA, AsCount, ExtremeA, FoldA, ReduceA};
+use crate::chain::{Agg, SumA, CountA, AsCount, ExtremeA, FoldA, ReduceA, Same, MapS, FilterS, FilterMapS, InspectS, KeyFn, CmpFn, ByKey, Ordered};
+use crate::group_by::{EntriesA, Groups};
+use core::cmp::Ordering;
 use core::ops::{Add, Mul, Sub};
 
 #[path = "map_fold_pending.rs"]
@@ -119,6 +121,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
             }
         }
         self.agg.flush(acc);
+        self.agg.show(cx, acc);
         let out = self.agg.out(acc);
         // SAFETY: the one slot was pushed; it holds a value when `had`.
         let slot = unsafe { &mut *self.out.at(0) };
@@ -142,36 +145,48 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
     }
 }
 
+/// A fold's column over map `map` of collection `src`, its one value's place
+/// made.
+fn fold_col<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W>>(map: u32, src: u32, mut agg: A) -> MapFoldCol<K, W, A, A::Acc, A::Out> {
+    let col = MapFoldCol { map, src, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), last: UnsafeCell::new(Vec::new()), pending: Default::default(), pulling: Default::default(), _k: PhantomData };
+    col.out.push(MaybeUninit::uninit());
+    col
+}
+
+/// The values of map `c` (its handle) as a collection.
+#[cfg_attr(feature = "diagnostics", track_caller)]
+fn entries<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq>(cx: &mut Cx<M, B>, c: Keyed<K, W, B>) -> Projection<K, W, B> {
+    cx.check_at(c.stamp, c.id);
+    let m = fam_of(c.id);
+    let src = cx.map_src(m);
+    let p = cx.new_projection(Sorted::new(), Kind::MapFold, |out| fold_col::<M, B, K, W, _>(m, src, EntriesA { out }));
+    cx.fam_over(fam_of(project::producer(fam_of(p.id))), &[m, src]);
+    p
+}
+
 /// A chain over a map's members (`map.incremental()`): its sinks fold the
 /// members' values by differences.
 pub struct MapChain<Mp, M = Local> { map: Mp, _m: PhantomData<fn() -> M> }
 
 impl<K, W, H: Brand> Map<K, W, H> {
     /// Start a fold maintained from changes to the mapped members.
-    pub fn incremental<M>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
+    pub fn incremental<M: Mode>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
 }
 
 impl<K, W, H: Brand> ProjectedMap<K, W, H> {
     /// Start a fold maintained from changes to the mapped members.
-    pub fn incremental<M>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
+    pub fn incremental<M: Mode>(self) -> MapChain<Self, M> { MapChain { map: self, _m: PhantomData } }
 }
 
 impl<Mp, M: Mode> MapChain<Mp, M> {
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn sink<B: Brand, A: Agg<M, B, Mp::K, Mp::W>>(self, cx: &mut Cx<M, B>, mut agg: A) -> Derived<A::Out, B> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq {
+    fn sink<B: Brand, A: Agg<M, B, Mp::K, Mp::W>>(self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq {
         cx.before_write();
         let m = self.map.fam_in(cx);
         let src = cx.map_src(m);
-        let acc = UnsafeCell::new(agg.fresh());
-        let col = Box::new(MapFoldCol::<Mp::K, Mp::W, A, A::Acc, A::Out> {
-            map: m, src, agg, acc, out: Chunks::new(),
-            last: UnsafeCell::new(Vec::new()), pending: Default::default(), pulling: Default::default(), _k: PhantomData,
-        });
-        // SAFETY: the column's out is its first value chunk (`vals`).
-        let f = cx.new_fam(Kind::MapFold, col);
+        let col = fold_col::<M, B, Mp::K, Mp::W, A>(m, src, agg);
+        let f = cx.new_fam(Kind::MapFold, Box::new(col));
         let g = cx.g.get_mut();
-        // SAFETY: just made; `out` holds the one slot.
-        unsafe { (*(g.fams[f as usize].vals as *const Chunks<MaybeUninit<A::Out>>)).push(MaybeUninit::uninit()) };
         g.fams[f as usize].slot();
         g.fams[f as usize].marks.set(DIRTY, 0);
         cx.fam_over(f, &[m, src]);
@@ -226,4 +241,54 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
         let one = <Mp::W as core::iter::Product>::product(core::iter::empty());
         self.sink(cx, FoldA::new(|a: &Mp::W, b: &Mp::W| a * b, one))
     }
+
+    /// The members' values as a collection's chain: what the stages and
+    /// orders below go on from. Its sink makes the collection
+    /// ([`collect`](Self::collect)) and folds that.
+    fn chain<B: Brand>(self) -> Chain<Mp::K, Mp::W, Same, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq {
+        let (id, stamp) = self.map.place();
+        Chain { c: Keyed { id, stamp, _t: PhantomData }, s: Same, from: NONE, mapped: Some(entries::<M, B, Mp::K, Mp::W>) }
+    }
+
+    /// The members' values as a collection, by the entries' keys: a reader
+    /// of a key runs again only when that key's value changes. Keeps every
+    /// member up to date while read.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    pub fn collect<B: Brand>(self, cx: &mut Cx<M, B>) -> Projection<Mp::K, Mp::W, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Clone + PartialEq + Shares<M> + Outlives<B> {
+        let (id, stamp) = self.map.place();
+        entries::<M, B, Mp::K, Mp::W>(cx, Keyed { id, stamp, _t: PhantomData })
+    }
+
+    /// Each value mapped by `f(cx, key, value)`.
+    pub fn map<B: Brand, X, F: Fn(&Cx<M, B>, &Mp::K, &Mp::W) -> X>(self, f: F) -> Chain<Mp::K, Mp::W, MapS<Same, F, X>, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().map(f) }
+    /// The values `keep` holds for.
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let prices = cx.keyed::<&str, i64>();
+    ///     for (k, v) in [("tea", 3), ("cake", 5), ("pie", 4)] { cx.insert(prices, k, v); }
+    ///     let taxed = cx.map(prices, |_, _, p| p * 2);
+    ///     let dearest = taxed.incremental().filter(|_, _, p| *p > 6).sort_by_key(|_, _, p| -*p).take(1).collect(cx);
+    ///     assert_eq!(cx[dearest], [("cake", 10)]);
+    ///     cx.insert(prices, "tea", 6);
+    ///     assert_eq!(cx[dearest], [("tea", 12)]);
+    /// });
+    /// ```
+    pub fn filter<B: Brand, F: Fn(&Cx<M, B>, &Mp::K, &Mp::W) -> bool>(self, keep: F) -> Chain<Mp::K, Mp::W, FilterS<Same, F>, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().filter(keep) }
+    /// Each value mapped by `f`, those it gives `None` left out.
+    pub fn filter_map<B: Brand, X, F: Fn(&Cx<M, B>, &Mp::K, &Mp::W) -> Option<X>>(self, f: F) -> Chain<Mp::K, Mp::W, FilterMapS<Same, F, X>, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().filter_map(f) }
+    /// `f` called on each value as it passes (when the sink folds it).
+    pub fn inspect<B: Brand, F: Fn(&Cx<M, B>, &Mp::K, &Mp::W)>(self, f: F) -> Chain<Mp::K, Mp::W, InspectS<Same, F>, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().inspect(f) }
+    /// The values by group (see [`Chain::group_by`]).
+    pub fn group_by<B: Brand, G: Ord + Clone, F: Fn(&Cx<M, B>, &Mp::K, &Mp::W) -> G>(self, by: F) -> Groups<Mp::K, Mp::W, Same, F, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().group_by(by) }
+    /// The values ordered by `f(cx, key, value)`, ties by key.
+    pub fn sort_by_key<B: Brand, X: Ord, F: Fn(&Cx<M, B>, &Mp::K, &Mp::W) -> X>(self, f: F) -> Ordered<Mp::K, Mp::W, Same, KeyFn<F, X>, Same, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().sort_by_key(f) }
+    /// The values ordered by `compare`, ties by key.
+    pub fn sort_by<B: Brand, C: Fn(&Mp::W, &Mp::W) -> Ordering>(self, compare: C) -> Ordered<Mp::K, Mp::W, Same, CmpFn<C>, Same, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().sort_by(compare) }
+    /// The first `n` values in key order.
+    pub fn take<B: Brand>(self, n: usize) -> ByKey<Mp::K, Mp::W, Same, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().take(n) }
+    /// The values after the first `n`, in key order.
+    pub fn skip<B: Brand>(self, n: usize) -> ByKey<Mp::K, Mp::W, Same, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().skip(n) }
+    /// In the keys' order turned around.
+    pub fn rev<B: Brand>(self) -> ByKey<Mp::K, Mp::W, Same, B, M> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq { self.chain().rev() }
 }

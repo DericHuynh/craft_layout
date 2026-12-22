@@ -21,7 +21,10 @@ use crate::sort_by::SortedBy;
 /// `keyed.incremental()` and the stages after it: a collection and what each
 /// entry goes through, composed (`M`: the context's mode, inferred).
 /// `from`: the collection's producer (a projection's), or `NONE`.
-pub struct Chain<K, V, S, B: Brand = Dynamic, M = Local> { pub(crate) c: Keyed<K, V, B>, pub(crate) s: S, pub(crate) from: Id, _m: PhantomData<fn() -> M> }
+/// `mapped`: what makes the collection first, of a map's chain (`c` is then
+/// the map's handle).
+pub struct Chain<K, V, S, B: Brand = Dynamic, M: Mode = Local> { pub(crate) c: Keyed<K, V, B>, pub(crate) s: S, pub(crate) from: Id, pub(crate) mapped: Option<Mapped<K, V, B, M>> }
+pub(crate) type Mapped<K, V, B, M> = fn(&mut Cx<M, B>, Keyed<K, V, B>) -> Projection<K, V, B>;
 
 impl<K, V, B: Brand> Keyed<K, V, B> {
     /// Start a chain whose result stays up to date as entries change.
@@ -38,11 +41,11 @@ impl<K, V, B: Brand> Keyed<K, V, B> {
     ///     assert_eq!(cx[total], 10);
     /// });
     /// ```
-    pub fn incremental<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
+    pub fn incremental<M: Mode>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
 }
 
-impl<K, V, B: Brand, M> Chain<K, V, Same, B, M> {
-    pub(crate) fn over(c: Keyed<K, V, B>, from: Id) -> Self { Chain { c, s: Same, from, _m: PhantomData } }
+impl<K, V, B: Brand, M: Mode> Chain<K, V, Same, B, M> {
+    pub(crate) fn over(c: Keyed<K, V, B>, from: Id) -> Self { Chain { c, s: Same, from, mapped: None } }
 }
 
 /// What a chain does with an entry: its item, handed to `then` (by
@@ -119,6 +122,8 @@ pub trait Agg<M: Mode, B: Brand, K, T> {
     /// the fold and adds every item again. True at most once a sink.
     fn restart(&self, _acc: &Self::Acc) -> bool { false }
     fn out(&self, acc: &Self::Acc) -> Self::Out;
+    /// The run folded all it had to: writes what the fold writes, if it does.
+    fn show(&self, _cx: &Cx<M, B>, _acc: &mut Self::Acc) {}
 }
 
 /// `sum`: a running total while each step can be undone, else a tree of
@@ -480,6 +485,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
             }
         }
         self.agg.flush(acc);
+        self.agg.show(cx, acc);
         let out = self.agg.out(acc);
         let slot = unsafe { &mut *self.out.at(0) };
         if had {
@@ -520,15 +526,25 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
 #[inline(never)]
 pub(crate) fn produce<M: Mode, B: Brand>(cx: &Cx<M, B>, p: Id) { cx.fetch(p) }
 
+impl<K, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> {
+    /// A map's chain: its members' values as a collection, made now.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    pub(crate) fn make(&mut self, cx: &mut Cx<M, B>) {
+        let Some(mapped) = self.mapped.take() else { return };
+        let p = mapped(cx, Keyed { id: self.c.id, stamp: self.c.stamp, _t: PhantomData });
+        (self.c, self.from) = (Keyed { id: p.id, stamp: p.stamp, _t: PhantomData }, project::producer(fam_of(p.id)));
+    }
+}
+
 impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
     /// Each item mapped by `f(cx, key, item)`.
-    pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Chain<K, V, MapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, s: MapS(self.s, f, PhantomData), _m: PhantomData } }
+    pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Chain<K, V, MapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, mapped: self.mapped, s: MapS(self.s, f, PhantomData) } }
     /// The items `keep` holds for.
-    pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Chain<K, V, FilterS<S, F>, B, M> { Chain { c: self.c, from: self.from, s: FilterS(self.s, keep), _m: PhantomData } }
+    pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Chain<K, V, FilterS<S, F>, B, M> { Chain { c: self.c, from: self.from, mapped: self.mapped, s: FilterS(self.s, keep) } }
     /// Each item mapped by `f`, those it gives `None` left out.
-    pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Chain<K, V, FilterMapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, s: FilterMapS(self.s, f, PhantomData), _m: PhantomData } }
+    pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Chain<K, V, FilterMapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, mapped: self.mapped, s: FilterMapS(self.s, f, PhantomData) } }
     /// `f` called on each item as it passes (when the sink folds it).
-    pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Chain<K, V, InspectS<S, F>, B, M> { Chain { c: self.c, from: self.from, s: InspectS(self.s, f), _m: PhantomData } }
+    pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Chain<K, V, InspectS<S, F>, B, M> { Chain { c: self.c, from: self.from, mapped: self.mapped, s: InspectS(self.s, f) } }
 }
 
 impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
@@ -540,11 +556,12 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// (The public sinks bound what the caller hands in: the stages, the
     /// items, the closures. The column holds only those.)
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn sink<A: Agg<M, B, K, S::Out>>(self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> {
+    fn sink<A: Agg<M, B, K, S::Out>>(mut self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> {
+        self.make(cx);
         cx.before_write();
         cx.check_at(self.c.stamp, self.c.id);
         let src = fam_of(self.c.id);
-        let col = if self.from == NONE { Self::fold_col::<A, false>(src, self.from, self.s, agg) } else { Self::fold_col::<A, true>(src, self.from, self.s, agg) };
+        let col: Box<dyn Ops<M, B> + '_> = if self.from == NONE { Box::new(Self::fold_col::<A, false>(src, self.from, self.s, agg)) } else { Box::new(Self::fold_col::<A, true>(src, self.from, self.s, agg)) };
         let f = cx.new_fam(Kind::Sum, col);
         let g = cx.g.get_mut();
         g.fams[f as usize].slot();
@@ -554,11 +571,47 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         Derived::at(id(f, 0), cx)
     }
 
-    fn fold_col<'a, A: Agg<M, B, K, S::Out> + 'a, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> Box<dyn Ops<M, B> + 'a> where S: 'a, K: 'a, V: 'a, A::Acc: 'a, A::Out: 'a {
-        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), pulling: Default::default(), _k: PhantomData });
+    /// The same, folding into a collection: a projection. `agg` makes the
+    /// fold, given the collection to write.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
+    pub(crate) fn sink_into<G: Ord + Clone, O, A: Agg<M, B, K, S::Out, Out = ()>>(mut self, cx: &mut Cx<M, B>, agg: impl FnOnce(u32) -> A) -> Projection<G, O, B> {
+        self.make(cx);
+        cx.check_at(self.c.stamp, self.c.id);
+        let src = fam_of(self.c.id);
+        let (from, stage) = (self.from, self.s);
+        let p = if from == NONE { cx.new_projection(Sorted::new(), Kind::Sum, |out| Self::fold_col::<A, false>(src, from, stage, agg(out))) } else { cx.new_projection(Sorted::new(), Kind::Sum, |out| Self::fold_col::<A, true>(src, from, stage, agg(out))) };
+        let made = project::producer(fam_of(p.id));
+        cx.g.get_mut().fams[src as usize].notify.push(made);
+        cx.fam_over(fam_of(made), &[src]);
+        p
+    }
+
+    fn fold_col<A: Agg<M, B, K, S::Out>, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> FoldCol<K, V, S, A, A::Acc, A::Out, FROM> {
+        let col = FoldCol { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), pulling: Default::default(), _k: PhantomData };
         col.out.push(MaybeUninit::uninit());
         col
     }
+
+    /// The items by group: `by(cx, key, item)` says which, and what follows
+    /// (`sum`, `count`, `max`, `collect`, …) is kept for each. A write to an
+    /// entry changes its group alone, or the two it moves between.
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let tasks = cx.keyed::<u32, (&str, u32)>();
+    ///     cx.insert(tasks, 1, ("Ana", 3));
+    ///     cx.insert(tasks, 2, ("Bo", 5));
+    ///     cx.insert(tasks, 3, ("Ana", 4));
+    ///     let hours = tasks.incremental()
+    ///         .group_by(|_, _, task| task.0)
+    ///         .collect(cx);
+    ///     assert_eq!(cx.get(hours, &"Ana").unwrap().len(), 2);
+    ///     let busy = tasks.incremental().group_by(|_, _, task| task.0).count(cx);
+    ///     cx.insert(tasks, 3, ("Bo", 4));
+    ///     assert_eq!((cx.get(busy, &"Ana"), cx.get(busy, &"Bo")), (Some(&1), Some(&2)));
+    /// });
+    /// ```
+    pub fn group_by<G: Ord + Clone, F: Fn(&Cx<M, B>, &K, &S::Out) -> G>(self, by: F) -> Groups<K, V, S, F, B, M> { Groups { chain: self, by } }
 
     /// Fold a shared pipeline into one reactive value. Every changed
     /// contribution goes to all reducers before the result is published.
@@ -658,7 +711,7 @@ pub type ByKey<K, V, S, B, M> = Ordered<K, V, S, KeyOrder, Same, B, M>;
 
 /// A chain in an order (by `f`'s key, the stages `t` after it), and a
 /// window of it.
-pub struct Ordered<K, V, S, F, T, B: Brand = Dynamic, M = Local> { chain: Chain<K, V, S, B, M>, f: F, t: T, w: Window }
+pub struct Ordered<K, V, S, F, T, B: Brand = Dynamic, M: Mode = Local> { chain: Chain<K, V, S, B, M>, f: F, t: T, w: Window }
 
 impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T, B, M> where S: Stage<M, B, K, V>, F: SortKey<M, B, K, S::Out>, T: Stage<M, B, K, S::Out> {
     /// The items after the first `n`.
@@ -728,7 +781,7 @@ impl<K: Clone + PartialEq, T: Clone + PartialEq> Pick<K, T> for LastOf {
 
 /// `unordered()`: a chain in any order. Its sinks are the chain's; its
 /// `collect` a `Vec`.
-pub struct Bag<K, V, S, B: Brand = Dynamic, M = Local>(Chain<K, V, S, B, M>);
+pub struct Bag<K, V, S, B: Brand = Dynamic, M: Mode = Local>(Chain<K, V, S, B, M>);
 
 impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Bag<K, V, S, B, M> where S: Stage<M, B, K, V> {
     pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Bag<K, V, MapS<S, F, W>, B, M> { Bag(self.0.map(f)) }

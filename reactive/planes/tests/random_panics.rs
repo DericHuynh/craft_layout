@@ -82,6 +82,24 @@ fn run(seed: u64, kinds: u32) -> Result<(), String> {
             ck!(0, "family-direct", move |cx| s((0..9u32).map(|i| cx.at(f, &K::new(i)).look()).collect::<Vec<_>>()), |t, _| s((0..9).map(|i| t.get(&i).copied().unwrap_or(100)).collect::<Vec<_>>())); }
         if p(r) { let m = cx.members(move |cx| { tick(RULE); cx.iter(c).filter(|(_, v)| v.look() > cx[k]).map(|(k, _)| k.clone()).collect::<BTreeSet<K>>() }); let d: Vec<_> = (0..5u32).map(|i| { let key = K::new(i); cx.derive(move |cx| { tick(RULE); m.is(cx, &key) }) }).collect(); ck!(0, "members", move |cx| s(d.iter().map(|d| cx[*d]).collect::<Vec<_>>()), |t, k| s((0..5).map(|i| t.get(&i).is_some_and(|v| *v > k)).collect::<Vec<_>>()));
             let w = cx.which(move |cx| { tick(RULE); cx.iter(c).map(|e| e.0.clone()).max().unwrap_or(K::new(77)) }); let d: Vec<_> = (0..5u32).map(|i| { let key = K::new(i); cx.derive(move |cx| { tick(RULE); w.is(cx, &key) }) }).collect(); ck!(0, "which", move |cx| s(d.iter().map(|d| cx[*d]).collect::<Vec<_>>()), |t, _| s((0..5).map(|i| t.keys().last() == Some(&i)).collect::<Vec<_>>())); }
+        // Folds by group, over the entries and over a map's values.
+        if p(r) {
+            let by = move |cx: &Cx, _: &K, v: &V| { tick(RULE); K::new(v.look() % (cx[k] + 1)) };
+            let grouped = |t: &T, k: u32| { let mut m = BTreeMap::<u32, Vec<(u32, u32)>>::new(); for (key, v) in t { m.entry(v % (k + 1)).or_default().push((*key, *v)); } m };
+            let d = c.incremental().group_by(by).count(cx);
+            ck!(0, "group-count", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(g, n)| (g.look(), *n)).collect(); v.sort(); s(v) }, move |t, k| s(grouped(t, k).iter().map(|(g, i)| (*g, i.len())).collect::<Vec<_>>()));
+            let d = c.incremental().group_by(by).collect(cx);
+            ck!(0, "group-collect", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(g, i)| (g.look(), i.iter().map(|(k, v)| (k.look(), v.look())).collect::<Vec<_>>())).collect(); v.sort(); s(v) }, move |t, k| s(grouped(t, k).into_iter().collect::<Vec<_>>()));
+
+            let d = c.incremental().group_by(by).max(cx);
+            ck!(0, "group-max", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(g, (k, v))| (g.look(), v.look(), k.look())).collect(); v.sort(); s(v) }, move |t, k| s(grouped(t, k).iter().map(|(g, i)| { let (v, k) = i.iter().map(|(k, v)| (*v, *k)).max().unwrap(); (*g, v, k) }).collect::<Vec<_>>()));
+        }
+        if p(r) {
+            let m = cx.map(c, move |cx, _, v: &V| { tick(RULE); V::new(v.look() + cx[k]) });
+            let d = m.incremental().collect(cx); ck!(0, "map-collect", move |cx| { let mut v: Vec<_> = cx.iter(d).map(|(k, v)| (k.look(), v.look())).collect(); v.sort(); s(v) }, |t, k| s(pairs(t, |_, v| Some(v + k))));
+            let d = m.incremental().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).take(3).collect(cx);
+            ck!(0, "map-sort", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, k| { let mut v: Vec<_> = t.iter().map(|(key, v)| (*v + k, *key)).collect(); v.sort(); v.truncate(3); s(v) });
+        }
         // cells of V
         let inp = cx.input(V::new(1)); let mut iv = 1;
         let st: Vec<State<V>> = (0..70).map(|_| cx.state::<V>()).collect(); let mut sv = vec![0u32; 70];

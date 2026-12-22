@@ -46,7 +46,9 @@ mod fold_address;
 mod batch_tree;
 mod hold_groups;
 mod map_fold;
+mod group_by;
 pub use map_fold::MapChain;
+pub use group_by::Groups;
 mod sort_by;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick, Same};
 mod project;
@@ -1855,6 +1857,9 @@ pub trait MapOf<B: Brand>: Copy {
     const PRODUCED: bool;
     #[doc(hidden)]
     fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32;
+    /// Its handle's id and stamp.
+    #[doc(hidden)]
+    fn place(self) -> (u64, B::Stamp);
 }
 impl<B: Brand, H: Under<B>, K, W> MapOf<B> for Map<K, W, H> {
     type K = K;
@@ -1862,6 +1867,7 @@ impl<B: Brand, H: Under<B>, K, W> MapOf<B> for Map<K, W, H> {
     const PRODUCED: bool = false;
     #[inline(always)]
     fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32 { fam_of(self.of(cx)) }
+    fn place(self) -> (u64, B::Stamp) { (self.id, H::restamp(self.stamp)) }
 }
 impl<B: Brand, H: Under<B>, K, W> MapOf<B> for ProjectedMap<K, W, H> {
     type K = K;
@@ -1869,6 +1875,7 @@ impl<B: Brand, H: Under<B>, K, W> MapOf<B> for ProjectedMap<K, W, H> {
     const PRODUCED: bool = true;
     #[inline(always)]
     fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32 { fam_of(self.of(cx)) }
+    fn place(self) -> (u64, B::Stamp) { (self.id, H::restamp(self.stamp)) }
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {

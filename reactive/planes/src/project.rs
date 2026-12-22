@@ -59,7 +59,7 @@ impl<B: Brand, H: Under<B>, K, V> Depend<B> for Projection<K, V, H> {
 impl<K, V, B: Brand> Projection<K, V, B> {
     /// Maintain a result over this projection, refreshing the producer
     /// before each evaluation. Use [`Cx::iter`] to read the current entries.
-    pub fn incremental<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed { id: self.id, stamp: self.stamp, _t: PhantomData }, producer(fam_of(self.id))) }
+    pub fn incremental<M: Mode>(self) -> Chain<K, V, Same, B, M> { Chain::over(Keyed { id: self.id, stamp: self.stamp, _t: PhantomData }, producer(fam_of(self.id))) }
 }
 
 /// The edits a projection's rule makes to its collection. A write of a
@@ -274,7 +274,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// given the collection's. The two go to a pair's place, if one with a
     /// producer of the same type ended.
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    fn new_projection<K: Ord + Clone, V, C: Ops<M, B>>(&mut self, index: Sorted<K>, kind: Kind, make: impl FnOnce(u32) -> C) -> Projection<K, V, B> {
+    pub(crate) fn new_projection<K: Ord + Clone, V, C: Ops<M, B>>(&mut self, index: Sorted<K>, kind: Kind, make: impl FnOnce(u32) -> C) -> Projection<K, V, B> {
         self.before_write();
         self.assert_building_live();
         let place = self.free_place(type_key::<C>());
@@ -294,7 +294,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fams.push(made);
         }
         #[cfg(feature = "diagnostics")]
-        if kind == Kind::Sum { self.g.get_mut().diagnostics.created(id(o + 1, 0), None); }
+        if matches!(kind, Kind::Sum | Kind::MapFold) { self.g.get_mut().diagnostics.created(id(o + 1, 0), None); }
         self.own_fam(o);
         self.own_fam(o + 1);
         Projection::at(id(o, WHOLE), self)
@@ -357,7 +357,8 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// runs its stages alone, and a reader of a key runs again only when
     /// that key's item changes. Composes: a projection's own chains.
     #[cfg_attr(feature = "diagnostics", track_caller)]
-    pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
+    pub fn collect(mut self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
+        self.make(cx);
         cx.check_at(self.c.stamp, self.c.id);
         let src = fam_of(self.c.id);
         // A sink of its source: noted on its writes; a sum for the marks
