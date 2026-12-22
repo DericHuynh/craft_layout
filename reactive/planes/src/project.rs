@@ -125,6 +125,9 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
     fn vals(&self) -> *const () { &self.0.unit as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool {
         if let Some(rule) = &self.0.rule {
+            // What a run that panicked saw is not seen: this one may not ask
+            // for it.
+            for e in unsafe { &mut *self.0.seen.get() }.iter_mut() { e.2 = e.1; }
             rule(cx, &mut Draft { cx, f: self.0.out, seen: Some(&self.0.seen), _kv: PhantomData });
             // The run went through: what it saw is seen (a panic leaves it
             // to the next run).
