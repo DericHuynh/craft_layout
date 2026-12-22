@@ -3833,6 +3833,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The key `source` chooses, asked per key ([`Which::is`]): a list's
     /// rows ask whether they are the selected one, and a new choice runs
     /// two rows, not all.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn which<K: Ord + Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> K + Holds<M> + Outlives<B>>(&mut self, source: F) -> Which<K, B> {
         let source = self.derive_now(source);
         // The same as `family`, unbounded: a handle is `Send`, `Sync`, and

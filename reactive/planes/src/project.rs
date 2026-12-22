@@ -245,16 +245,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// changed; how much it does then is up to it. For a collection mapped
     /// or filtered entry by entry, `chain.collect` does only the changed
     /// entries.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn project<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, rule: F) -> Projection<K, V, B> {
         self.project_in(Sorted::new(), rule)
     }
 
     /// [`Self::project`], its keys numbered densely by `number` (as
     /// [`Cx::keyed_dense`]'s).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn project_dense<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, number: fn(&K) -> u32, rule: F) -> Projection<K, V, B> {
         self.project_in(Sorted::dense(number), rule)
     }
 
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn project_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, index: Sorted<K>, rule: F) -> Projection<K, V, B> {
         self.new_projection::<K, V, (ProjectCol<F>, PhantomData<fn() -> (K, V)>)>(index, Kind::Project, |out| {
             let col = (ProjectCol { out, rule: Some(rule), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>);
@@ -267,6 +270,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// after it, its producer (slot 0, dirty), whose column `make` makes
     /// given the collection's. The two go to a pair's place, if one with a
     /// producer of the same type ended.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn new_projection<K: Ord + Clone, V, C: Ops<M, B>>(&mut self, index: Sorted<K>, kind: Kind, make: impl FnOnce(u32) -> C) -> Projection<K, V, B> {
         self.before_write();
         self.assert_building_live();
@@ -346,6 +350,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// stages leave out, absent), kept entry by entry: a write to an entry
     /// runs its stages alone, and a reader of a key runs again only when
     /// that key's item changes. Composes: a projection's own chains.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
         cx.check_at(self.c.stamp, self.c.id);
         let src = fam_of(self.c.id);

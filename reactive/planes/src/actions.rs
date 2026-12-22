@@ -441,12 +441,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `content`'s value, or `fallback(error)` when it is an error (a rule
     /// passes one up with `?`). [`reset`](Self::reset) on the boundary
     /// reloads the resources it read, to try again.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn catch<T: PartialEq + Shares<M> + Outlives<B>, E>(&mut self, content: impl Fn(&Cx<M, B>) -> Result<T, E> + Holds<M> + Outlives<B>, fallback: impl Fn(&Cx<M, B>, &E) -> T + Holds<M> + Outlives<B>) -> Derived<T, B> {
         self.derive_in(move |cx| match content(cx) { Ok(v) => v, Err(e) => fallback(cx, &e) })
     }
 
     /// Explicit readiness for all targets, including panic=abort. Compose
     /// with `latest(cell)?` for each unavailable dependency.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn when_ready<T: PartialEq + Shares<M> + Outlives<B>>(
         &mut self, content: impl Fn(&Self) -> Option<T> + Holds<M> + Outlives<B>,
         fallback: impl Fn(&Self) -> T + Holds<M> + Outlives<B>,
@@ -460,6 +462,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// (Async cells keep their last answer while a new one is in flight:
     /// once shown, content stays, pending, unless it reads a cell that never
     /// answered.)
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn loading<T: PartialEq + Shares<M> + Outlives<B>>(&mut self, content: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, fallback: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Derived<T, B> {
         self.derive_in(move |cx| match cx.attempt(&content) { Some(v) if !cx.reads_initial() => v, _ => fallback(cx) })
     }

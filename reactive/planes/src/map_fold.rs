@@ -151,6 +151,7 @@ impl<K, W, H: Brand> ProjectedMap<K, W, H> {
 }
 
 impl<Mp, M: Mode> MapChain<Mp, M> {
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn sink<B: Brand, A: Agg<M, B, Mp::K, Mp::W>>(self, cx: &mut Cx<M, B>, mut agg: A) -> Derived<A::Out, B> where Mp: MapOf<B>, Mp::K: Ord + Clone, Mp::W: Clone + PartialEq {
         cx.before_write();
         let m = self.map.fam_in(cx);
@@ -172,6 +173,7 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
     }
 
     /// Fold the cached contributions of this map into one reactive value.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn fold_with<B: Brand, R>(self, cx: &mut Cx<M, B>, reducer: R) -> Derived<R::State, B>
     where
         Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>,
@@ -184,29 +186,36 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
 
     /// The members' values added, kept by differences (floats in a tree, as
     /// [`Chain::sum`](crate::Chain::sum)).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn sum<B: Brand>(self, cx: &mut Cx<M, B>) -> Derived<Mp::W, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Copy + Default + PartialEq + Add<Output = Mp::W> + Sub<Output = Mp::W> + Shares<M> + Outlives<B> {
         self.sink(cx, SumA)
     }
 
     /// How many members there are (entries present).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn count<B: Brand>(self, cx: &mut Cx<M, B>) -> Derived<usize, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Clone + PartialEq + Shares<M> + Outlives<B> {
         self.sink(cx, CountA::<_, AsCount>::new(|_: &Cx<M, B>, _: &Mp::K, _: &Mp::W| true))
     }
 
     /// The largest value and its key (of equal ones, the last key's).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn max<B: Brand>(self, cx: &mut Cx<M, B>) -> Derived<Option<(Mp::K, Mp::W)>, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Ord + Clone + Shares<M> + Outlives<B> { self.sink(cx, ExtremeA::<true>) }
 
     /// The smallest value and its key (of equal ones, the first key's).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn min<B: Brand>(self, cx: &mut Cx<M, B>) -> Derived<Option<(Mp::K, Mp::W)>, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Ord + Clone + Shares<M> + Outlives<B> { self.sink(cx, ExtremeA::<false>) }
 
     /// The values combined by `op` from `identity` (a segment tree over
     /// the members: O(log n) a change).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn fold<B: Brand, F: Fn(&Mp::W, &Mp::W) -> Mp::W + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, identity: Mp::W, op: F) -> Derived<Mp::W, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Clone + PartialEq + Shares<M> + Outlives<B> { self.sink(cx, FoldA::new(op, identity)) }
 
     /// The values combined by `op`, `None` when there are none.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn reduce<B: Brand, F: Fn(&Mp::W, &Mp::W) -> Mp::W + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, op: F) -> Derived<Option<Mp::W>, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Clone + PartialEq + Shares<M> + Outlives<B> { self.sink(cx, ReduceA(op)) }
 
     /// The values multiplied (a fold).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn product<B: Brand>(self, cx: &mut Cx<M, B>) -> Derived<Mp::W, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Clone + PartialEq + core::iter::Product + Shares<M> + Outlives<B>, for<'a> &'a Mp::W: Mul<&'a Mp::W, Output = Mp::W> {
         let one = <Mp::W as core::iter::Product>::product(core::iter::empty());
         self.sink(cx, FoldA::new(|a: &Mp::W, b: &Mp::W| a * b, one))

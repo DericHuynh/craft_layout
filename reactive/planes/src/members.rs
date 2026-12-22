@@ -221,12 +221,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The set `source` chooses, asked per key ([`Members::is`]): a list's
     /// rows ask whether they are selected, and a new selection runs the
     /// rows whose answer changed, not all (`which` for a set).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn members<K: Ord + Clone + Shares<M> + Outlives<B>, S: MemberSet<K> + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> S + Holds<M> + Outlives<B>>(&mut self, source: F) -> Members<K, S, B> {
         self.members_in(source)
     }
 
     /// [`members`](Self::members) of the set an input holds: a source a
     /// generic caller can name (no closure of its own to bound).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn members_of<K: Ord + Clone + Shares<M> + Outlives<B>, S: MemberSet<K> + Shares<M> + Outlives<B>, H: Under<B>>(&mut self, input: Input<S, H>) -> Members<K, S, B> {
         // A handle is `Send` and `Sync`; the bounds on `S` are checked
         // above.
@@ -234,6 +236,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// `members`, its bounds checked by the caller.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn members_in<K: Ord + Clone, S: MemberSet<K>, F: Fn(&Cx<M, B>) -> S>(&mut self, source: F) -> Members<K, S, B> {
         let ran = Arc::new(AtomicBool::new(false));
         let mark = ran.clone();

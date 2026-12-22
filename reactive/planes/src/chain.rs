@@ -498,6 +498,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// The sink folding the items by `agg`: a cell.
     /// (The public sinks bound what the caller hands in: the stages, the
     /// items, the closures. The column holds only those.)
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn sink<A: Agg<M, B, K, S::Out>>(self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> {
         cx.before_write();
         cx.check_at(self.c.stamp, self.c.id);
@@ -520,6 +521,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
 
     /// Fold a shared pipeline into one reactive value. Every changed
     /// contribution goes to all reducers before the result is published.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn fold_with<R>(self, cx: &mut Cx<M, B>, reducer: R) -> Derived<R::State, B>
     where
         R: reducers::Retract<Item = S::Out> + Holds<M> + Outlives<B>,
@@ -533,19 +535,23 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// can be undone exactly, as with integers. Floats are summed in a tree
     /// (O(log n) a change), so a NaN, an infinity or a huge value leaves no
     /// trace once its entry is gone.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn sum(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: Copy + Default + PartialEq + Add<Output = S::Out> + Sub<Output = S::Out> + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.sink(cx, SumA) }
 
     /// How many items there are.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn count(self, cx: &mut Cx<M, B>) -> Derived<usize, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
         self.sink(cx, CountA::<_, AsCount>(|_: &Cx<M, B>, _: &K, _: &S::Out| true, PhantomData))
     }
 
     /// Whether `p` holds for some item.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn any<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
         self.sink(cx, CountA::<_, AsAny>(p, PhantomData))
     }
 
     /// Whether `p` holds for every item.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn all<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
         self.sink(cx, CountA::<_, AsAll>(p, PhantomData))
     }
@@ -554,23 +560,28 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// over the entries (O(log n) a change; `op` needs no inverse). `op`
     /// should be associative and commutative, `identity` its identity, for
     /// the result to be the same whatever order entries come in.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn fold<F: Fn(&S::Out, &S::Out) -> S::Out + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, identity: S::Out, op: F) -> Derived<S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.sink(cx, FoldA { op, identity }) }
 
     /// The items combined by `op`, `None` when there are none (see
     /// [`fold`](Self::fold)).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn reduce<F: Fn(&S::Out, &S::Out) -> S::Out + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, op: F) -> Derived<Option<S::Out>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.sink(cx, ReduceA(op)) }
 
     /// The items multiplied, as `Iterator::product` (a fold: a zero has no
     /// inverse to divide by).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn product(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: core::iter::Product + Clone + PartialEq + Shares<M> + Outlives<B>, for<'a> &'a S::Out: Mul<&'a S::Out, Output = S::Out>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
         let one = <S::Out as core::iter::Product>::product(core::iter::empty());
         self.sink(cx, FoldA { op: |a: &S::Out, b: &S::Out| a * b, identity: one })
     }
 
     /// The largest item and its key (of equal ones, the last key's).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn max(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.sink(cx, ExtremeA::<true>) }
 
     /// The smallest item and its key (of equal ones, the first key's).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.sink(cx, ExtremeA::<false>) }
 
     /// The items ordered by `f(cx, key, item)`, ties by key.
@@ -582,10 +593,13 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// In the keys' order (see [`Ordered`]).
     fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: KeyOrder, t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
     /// The item of the lowest key.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().nth_in(cx, 0) }
     /// The item of the highest key.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn last(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().last_in(cx) }
     /// The `i`th item in key order.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn nth(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().nth_in(cx, i) }
     /// The first `n` items in key order.
     pub fn take(self, n: usize) -> ByKey<K, V, S, B, M> { self.by_key().take(n) }
@@ -594,6 +608,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// In the keys' order turned around.
     pub fn rev(self) -> ByKey<K, V, S, B, M> { self.by_key().rev() }
     /// Where `key`'s item is in key order (if it passes the stages).
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where S: Holds<M> + Outlives<B>, S::Out: Clone, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().position_in(cx, key) }
 }
 
@@ -621,25 +636,35 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
     /// `g` called on each item as it passes.
     pub fn inspect<G: Fn(&Cx<M, B>, &K, &T::Out)>(self, g: G) -> Ordered<K, V, S, F, InspectS<T, G>, B, M> { Ordered { chain: self.chain, f: self.f, t: InspectS(self.t, g), w: self.w } }
 
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn pick<P: Pick<K, T::Out>>(self, cx: &mut Cx<M, B>, pick: P) -> Derived<P::Out, B> where T::Out: Clone {
         self.chain.sink(cx, OrderA { f: self.f, t: self.t, pick })
     }
 
     /// The first item.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, 0) }
     /// The last item.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn last(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.last_in(cx) }
     /// The `i`th item.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn nth(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, i) }
     /// The window's items, in order.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.collect_in(cx) }
     /// Where `key`'s item is in the window.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.position_in(cx, key) }
 
     // The same, bounds checked by the caller.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn nth_in(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, Nth(w, i)) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn last_in(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, LastOf(w)) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn collect_in(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, All(w)) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     fn position_in(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone { let w = self.w; self.pick(cx, Position(w, key)) }
 }
 
@@ -667,11 +692,18 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Bag<K, V, S, B, M> where S:
     pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Bag<K, V, FilterMapS<S, F, W>, B, M> { Bag(self.0.filter_map(f)) }
     pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Bag<K, V, InspectS<S, F>, B, M> { Bag(self.0.inspect(f)) }
     /// The items, in some order.
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.by_key().collect_in(cx) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn sum(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: Copy + Default + PartialEq + Add<Output = S::Out> + Sub<Output = S::Out> + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.sum(cx) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn count(self, cx: &mut Cx<M, B>) -> Derived<usize, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.count(cx) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn any<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.any(cx, p) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn all<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.all(cx, p) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn max(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.max(cx) }
+    #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.min(cx) }
 }
