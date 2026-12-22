@@ -17,12 +17,14 @@ use std::sync::{Mutex, OnceLock};
 
 use craft_ui::a11y::{A11yNode, Role, audit};
 use craft_ui::prelude::{Harness, Key, Modifiers, Target};
+use craft_ui::script::Script;
 use craft_ui_gallery::Story;
-use craft_ui_gallery::testing::story_page;
+use craft_ui_gallery::testing::{C, s, story_page};
 
 /// Controls that this test cannot see at work, and why.
 const UNSEEN: &[(Story, &str, &str)] = &[
     (Story::Shortcuts, "Mac keys", "for the whole thread, so for both of the pages compared; tests/cases/actions.rs has it"),
+    (Story::Form, "email box validation", "shows in a submit that this box holds back and the others do not; tests/cases/inputs.rs has it"),
     (Story::ContextMenu, "Mac keys", "as for Shortcuts; tests/cases/overlays.rs has it"),
 ];
 
@@ -144,7 +146,8 @@ impl Page {
         let place: HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
         let at = |id: Option<u64>| id.and_then(|id| place.get(&id)).map(|&i| i as u64);
         for mut n in nodes {
-            (n.id, n.parent, n.active_descendant, n.controls, n.labelled_by) = (0, at(n.parent), at(n.active_descendant), at(n.controls), at(n.labelled_by));
+            n.id = 0;
+            for of in [&mut n.parent, &mut n.active_descendant, &mut n.controls, &mut n.labelled_by, &mut n.also_labelled_by, &mut n.described_by, &mut n.also_described_by, &mut n.details] { *of = at(*of); }
             let said = format!("{n:?}");
             // Not which element it is: it can be another that is the same.
             let (before, element) = said.split_once("element: El {").unwrap_or((&said, "}"));
@@ -178,37 +181,70 @@ impl Page {
 
 /// Whether a use of the component comes out differently on two pages which
 /// look the same: hovers, clicks, keys and drags of every kind, on each
-/// thing on the stage and in what it opens.
-fn differ_in_use(p: &mut Page, q: &mut Page) -> bool {
+/// thing on the stage and in what it opens. After how many steps, if so and
+/// within `most`.
+fn differ_in_use(p: &mut Page, q: &mut Page, most: usize) -> Option<usize> {
     type Step<'s> = &'s dyn Fn(&mut Harness);
     fn differ(p: &mut Page, q: &mut Page, step: Step<'_>) -> bool {
         step(&mut p.h);
         step(&mut q.h);
         p.look() != q.look()
     }
-    macro_rules! step { (|$h:ident| $do:expr) => { if differ(p, q, &|$h| { $do; }) { return true } } }
+    let mut steps = 0;
+    macro_rules! step { (|$h:ident| $do:expr) => { steps += 1; if steps > most { return None } if differ(p, q, &|$h| { $do; }) { return Some(steps) } } }
     step!(|h| h.advance(3000.0));
     let shift = Modifiers { shift: true, ..Default::default() };
     let command = Modifiers { control: true, ..Default::default() };
-    for i in 0..p.targets().len().min(7) {
+    // The last first: what submits, or opens a list or a calendar, with
+    // nothing filled in yet.
+    let targets = p.targets();
+    if let Some(&(_, last)) = targets.last() {
+        step!(|h| { h.click(last); h.advance(700.0) });
+        for j in 0..2 {
+            let over: Vec<_> = p.targets().into_iter().filter(|(id, _)| !targets.iter().any(|(t, _)| t == id)).collect();
+            if let Some(&(_, inner)) = over.get(over.len() / 2 + j) { step!(|h| { h.click(inner); h.advance(700.0) }); }
+        }
+        step!(|h| { h.press(Key::Escape); h.advance(700.0) });
+    }
+    for i in 0..p.targets().len().min(24) {
         let targets = p.targets();
         let Some(&(_, at)) = targets.get(i) else { break };
         let over = |p: &Page| p.targets().into_iter().filter(|(id, _)| !targets.iter().any(|(t, _)| t == id)).map(|(_, at)| at).collect::<Vec<_>>();
         step!(|h| { h.hover(at); h.advance(1200.0) });
+        step!(|h| { h.hover((2.0, 2.0)); h.advance(100.0) });
         step!(|h| { h.pointer_down(at); h.advance(16.0) });
         step!(|h| { h.pointer_up(at); h.advance(700.0) });
-        for key in [Key::Down, Key::Down, Key::Right, Key::Left, Key::Up, Key::End, Key::Down, Key::Home, Key::Right, Key::Left, Key::Up, Key::PageDown, Key::Char('a'), Key::Backspace, Key::Space, Key::Enter, Key::Down, Key::Enter, Key::Delete, Key::Escape] {
+        for key in [Key::Up, Key::Down, Key::Down, Key::Down, Key::Right, Key::Left, Key::Up, Key::End, Key::Down, Key::Home, Key::Right, Key::Left, Key::Up, Key::PageDown, Key::Char('a'), Key::Backspace, Key::Space, Key::Enter, Key::Down, Key::Enter, Key::Delete, Key::Escape] {
             step!(|h| { h.press(key); h.advance(120.0) });
         }
-        for key in [Key::Down, Key::Right, Key::Tab] { step!(|h| { h.press_with(key, shift); h.advance(120.0) }); }
-        for key in [Key::Char('a'), Key::Char('s'), Key::Down] { step!(|h| { h.press_with(key, command); h.advance(120.0) }); }
+        step!(|h| { h.click(at); h.advance(700.0) });
+        for key in [Key::Char('a'), Key::Char('s'), Key::Down, Key::End] { step!(|h| { h.press_with(key, command); h.advance(120.0) }); }
+        for input in ["key-repeat:ctrl-s", "key-composing:ctrl-s", "copy", "paste:Zq", "cut"] {
+            steps += 1;
+            if steps > most { return None }
+            // What it copies is in the failed check's words.
+            let copied = |p: &mut Page| p.h.play(&Script::new("", vec![s(input, "").check(C::clipboard(Some("nothing")))]));
+            if copied(p) != copied(q) || p.look() != q.look() { return Some(steps) }
+        }
         step!(|h| { h.press(Key::Escape); h.advance(700.0) });
+        for typed in ["1234567", "Zq"] {
+            step!(|h| { h.click(at); h.advance(700.0) });
+            step!(|h| { h.press_with(Key::Char('a'), command); h.type_text(typed); h.advance(700.0) });
+            for key in [Key::Enter, Key::Tab] { step!(|h| { h.press(key); h.advance(700.0) }); }
+        }
+        step!(|h| { h.click(at); h.press(Key::Escape); h.advance(700.0) });
+        for key in [Key::Down, Key::Right, Key::Tab] { step!(|h| { h.press_with(key, shift); h.advance(120.0) }); }
+        // Off it and on again, held.
+        step!(|h| { h.pointer_down(at); h.pointer_move((at.0, at.1 + 60.0), true); h.advance(120.0) });
+        step!(|h| { h.pointer_move(at, true); h.pointer_up(at); h.advance(700.0) });
         // What it opens, thing by thing.
         for j in 0..6 {
             if over(p).is_empty() { step!(|h| { h.click(at); h.advance(700.0) }); }
             let Some(&inner) = over(p).get(j) else { break };
             step!(|h| { h.hover(inner); h.advance(700.0) });
             step!(|h| { h.click(inner); h.advance(700.0) });
+            step!(|h| { h.press(Key::Escape); h.advance(700.0) });
+            if over(p).is_empty() { step!(|h| { h.click(at); h.advance(700.0) }); }
             step!(|h| { h.press(Key::Tab); h.advance(120.0) });
         }
         // The corners, the other controls and some of the text.
@@ -235,19 +271,29 @@ fn differ_in_use(p: &mut Page, q: &mut Page) -> bool {
         step!(|h| { h.press(Key::Escape); h.advance(700.0) });
     }
     for _ in 0..8 { step!(|h| { h.press(Key::Tab); h.advance(120.0) }); }
-    false
+    None
 }
 
 /// Whether `turn`, made in `state`, comes out once the component is used.
-fn shows_in_use(story: Story, state: Option<&Turn>, turn: &Turn) -> bool {
-    let (mut without, mut with) = (Page::new(story, state), Page::new(story, state));
-    with.turn(turn);
-    with.rest();
-    without.h.advance(800.0);
-    if differ_in_use(&mut without, &mut with) { return true }
+/// `back` undoes it: a page with it made and undone must not come out so
+/// too, or it is not the turn that shows.
+fn shows_in_use(story: Story, state: Option<&Turn>, turn: &Turn, back: Option<&Turn>) -> bool {
+    let page = |turns: &[&Turn]| {
+        let mut page = Page::new(story, state);
+        for turn in turns { page.turn(turn); }
+        page.rest();
+        page.h.advance(400.0 * (2 - turns.len()) as f64);
+        page
+    };
+    if let Some(steps) = differ_in_use(&mut page(&[]), &mut page(&[turn]), usize::MAX) {
+        let undone = back.and_then(|back| differ_in_use(&mut page(&[]), &mut page(&[turn, back]), steps));
+        if undone.is_none() { return true }
+    }
     // Made first, for a state that covers the panel.
     let Some(state) = state else { return false };
-    let (mut without, mut with) = (Page::made(story, None), Page::made(story, Some(turn)));
+    let mut without = Page::made(story, None);
+    if !without.turns().iter().any(|(t, ..)| t == turn) { return false }
+    let mut with = Page::made(story, Some(turn));
     if !with.turns().iter().any(|(t, ..)| t == state) { return false }
     without.h.advance(400.0);
     for page in [&mut without, &mut with] {
@@ -255,7 +301,7 @@ fn shows_in_use(story: Story, state: Option<&Turn>, turn: &Turn) -> bool {
         page.h.click((2.0, 2.0));
         page.h.advance(700.0);
     }
-    without.look() != with.look() || differ_in_use(&mut without, &mut with)
+    without.look() != with.look() || differ_in_use(&mut without, &mut with, usize::MAX).is_some()
 }
 
 /// What was found of one story.
@@ -289,6 +335,11 @@ fn check(story: Story) -> Found {
         args.dedup();
         for arg in args.into_iter().filter(|arg| state.is_none_or(|s| s.arg != *arg)) {
             let turns = || offered.iter().filter(|(t, ..)| t.arg == arg);
+            let back = |turn: &'_ Turn| match turn.kind {
+                Kind::Switch => Some(turn.clone()),
+                Kind::Option => turns().find(|(_, already, _)| *already).map(|(t, ..)| t.clone()),
+                _ => None,
+            };
             let (mut seen, mut says) = (false, false);
             let mut quiet = Vec::new();
             for (turn, _, _) in turns().filter(|(t, already, _)| t.kind != Kind::Option || !already) {
@@ -306,13 +357,8 @@ fn check(story: Story) -> Found {
                 if state.is_none() && (turn.kind == Kind::Option || page.turns().iter().map(|(t, ..)| &t.arg).ne(offered.iter().map(|(t, ..)| &t.arg))) {
                     states.push(Some(turn.clone()));
                 }
-                let back = match turn.kind {
-                    Kind::Switch => Some(turn),
-                    Kind::Option => turns().find(|(_, already, _)| *already).map(|(t, ..)| t),
-                    _ => None,
-                };
-                if !moves && let Some(back) = back && page.turns().iter().any(|(t, ..)| t == back) {
-                    page.turn(back);
+                if !moves && let Some(back) = back(turn) && page.turns().iter().any(|(t, ..)| *t == back) {
+                    page.turn(&back);
                     page.rest();
                 }
                 if !moves && (page.look() != look || page.turns().iter().map(|(t, on, _)| (t, *on)).ne(offered.iter().map(|(t, on, _)| (t, *on)))) {
@@ -322,7 +368,7 @@ fn check(story: Story) -> Found {
             if !says { quiet.push(place(&arg)); }
             if !QUIET.iter().any(|(s, a, _)| *s == story && a == &arg) { found.quiet.extend(quiet); }
             if !seen && !UNSEEN.iter().any(|(s, a, _)| *s == story && a == &arg) {
-                if !turns().filter(|(t, already, _)| t.kind != Kind::Option || !already).any(|(turn, ..)| shows_in_use(story, state, turn)) {
+                if !turns().filter(|(t, already, _)| t.kind != Kind::Option || !already).any(|(turn, ..)| shows_in_use(story, state, turn, back(turn).as_ref())) {
                     found.inert.insert(place(&arg));
                 }
             }
