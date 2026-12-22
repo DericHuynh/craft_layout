@@ -90,6 +90,9 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     root_cleanups: Vec<Cleanup<M, B>>,
     /// Flushes running: while any, nothing is dropped.
     pub(crate) flushing: u32,
+    /// Scopes being ended: a cleanup of one may end another, whose places
+    /// are not to be anyone's while the first still names them.
+    ending: u32,
     /// Disposed cells (with whether they held a value) and families (with
     /// their present slots), dropped when no flush runs.
     graveyard: Vec<(Id, bool, bool)>,
@@ -134,7 +137,7 @@ impl<M: Mode, B: Brand> Scopes<M, B> {
     }
 
     pub(crate) fn new() -> Self {
-        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), unused: Vec::new(), places: BTreeMap::new(), graveyard_scopes: Vec::new(), idle: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, ending: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), unused: Vec::new(), places: BTreeMap::new(), graveyard_scopes: Vec::new(), idle: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
     }
 }
 
@@ -566,9 +569,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A child's cleanup can write an input of the closing parent.
         // Retire the whole subtree before delivering to surviving readers.
         let mut thrown = None;
+        self.g.get_mut().sc.ending += 1;
         let ran = self.end_subtree(i, &mut thrown);
+        self.g.get_mut().sc.ending -= 1;
         // Actions that waited on a resource that ended leave.
-        if !self.g.get_mut().acts.landed.is_empty() { self.landed(); }
+        if self.g.get_mut().sc.ending == 0 && !self.g.get_mut().acts.landed.is_empty() { self.landed(); }
         // Every cleanup has run and the scope is gone: the first panic of
         // one goes on.
         if let Some(p) = thrown {
@@ -614,6 +619,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // Off their sources first, all of them: none is then left among
         // the readers of another that ends with it.
         let g = self.g.get_mut();
+        // One of a family that ended meanwhile (a binding, its family's
+        // scope ended by a cleanup above) went with it.
+        cells.retain(|&x| g.fams[fam_of(x) as usize].ended == Ended::No);
         for &x in &cells { if (slot_of(x) as usize) < g.fams[fam_of(x) as usize].sources.len() { Self::cut(&mut g.fams, x); } }
         for &f in &fams { Self::cut_family(g, f); }
         let mut left = Vec::new();
@@ -894,6 +902,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn bury(&mut self) {
         if !self.g.get_mut().sc.idle.is_empty() { self.forget_all_idle(); }
         let g = self.g.get_mut();
+        if g.sc.ending != 0 { return; }
         let cells = core::mem::take(&mut g.sc.graveyard);
         if !cells.is_empty() { g.first = u64::MAX; }
         for &(x, present, reusable) in &cells {
