@@ -144,6 +144,23 @@ jobs:
         run: cargo test --no-fail-fast
       - name: wasm
         run: cargo build --release --target wasm32-unknown-unknown
+      - name: Its size
+        run: tools/bench_gate.sh size
+        working-directory: .
+
+  # What each operation costs in instructions, against tools/bench_gate.txt.
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            reactive/planes
+            ui
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - run: tools/bench_gate.sh engine ui
 
   # The crates beside those above: each builds, and its tests pass. The ones
   # with huge dependencies are in nightly.yml.

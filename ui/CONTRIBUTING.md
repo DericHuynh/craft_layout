@@ -170,6 +170,14 @@ New public API goes in the prelude only when an app needs it.
 `API_INVENTORY.md` lists the surface, and `tools/api_inventory.py`
 regenerates it.
 
+## The performance gate
+
+`tools/bench_gate.sh` (at the repository's root) counts the instructions of
+the engine's and the UI's operations with callgrind, measures the gallery's
+module, and fails where one grew over 5% from `tools/bench_gate.txt`. CI
+runs it. When the growth is meant, or a cost fell, keep the new numbers
+with `tools/bench_gate.sh --renew` and say why in the commit.
+
 ## Commits
 
 One change per commit, with a message that says what changed and why. Run

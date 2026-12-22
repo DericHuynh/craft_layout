@@ -1,0 +1,23 @@
+# What tools/bench_gate.sh compares with: instructions, and bytes for size.
+# Written by tools/bench_gate.sh --renew with rustc 1.100.1.
+engine/scalar 77656791
+engine/diamond 511679271
+engine/chain 102602191
+engine/insert 67363969
+engine/effects 67213748
+engine/members 115804133
+engine/map 104562852
+engine/mapwrite 116319009
+engine/mapfold 29109017
+engine/sum 110467886
+engine/which 123116542
+engine/selectall 175123899
+ui/edit_text 2461299
+ui/filter 16998163
+ui/insert_top 3076854
+ui/mark_10pct 2018129
+ui/mount 39286165
+ui/remove 826618
+ui/select 496242
+ui/unmount 2563224
+size/gallery_wasm 33004963

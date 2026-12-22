@@ -113,9 +113,10 @@ only for its props.
     ones.
 - [ ] **Mount cost.** Mounting 1,000 rows under 5 ms; per-row memory under
   4 KB (earlier measured around 24 KB before sharing).
-- [ ] **Performance budget in CI.** A callgrind gate on filter, mark,
+- [x] **Performance budget in CI.** A callgrind gate on filter, mark,
   insert_top, remove, mount and one-frame edits, failing on a regression
-  over 5%. Check: the gate fails on a deliberate slowdown.
+  over 5% (`tools/bench_gate.sh`, with the engine's workloads and the
+  gallery module's size). Check: the gate fails on a deliberate slowdown.
 - [ ] **Windowed operations stay under 1 ms** at 5,000 rows (done; held by
   the gate).
 - [ ] **Frame cost of the gallery pages.** Every action in the screenshot
