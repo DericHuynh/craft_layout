@@ -100,6 +100,15 @@ fn run(seed: u64, kinds: u32) -> Result<(), String> {
             let d = m.incremental().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).take(3).collect(cx);
             ck!(0, "map-sort", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), |t, k| { let mut v: Vec<_> = t.iter().map(|(key, v)| (*v + k, *key)).collect(); v.sort(); v.truncate(3); s(v) });
         }
+        // Filters after a window: what they leave out is in the order too.
+        if p(r) {
+            let sorted = |t: &T| { let mut v: Vec<_> = t.iter().map(|(k, v)| (*v, *k)).collect(); v.sort(); v };
+            let d = c.incremental().sort_by_key(|_, _, v: &V| { tick(RULE); v.clone() }).skip(1).filter(move |cx, _, v| { tick(RULE); v.look() > cx[k] }).take(3).filter_map(|_, _, v| { tick(RULE); (v.look() % 3 != 0).then(|| v.clone()) }).collect(cx);
+            ck!(0, "cut", move |cx| s(cx[d].iter().map(|(k, v)| (v.look(), k.look())).collect::<Vec<_>>()), move |t, k| s(sorted(t).into_iter().skip(1).filter(|e| e.0 > k).take(3).filter(|e| e.0 % 3 != 0).collect::<Vec<_>>()));
+            let m = cx.map(c, move |cx, _, v: &V| { tick(RULE); V::new(v.look() + cx[k]) });
+            let d = m.incremental().sort_by(|a, b| { tick(RULE); a.cmp(b) }).take(5).filter(|_, _, v| { tick(RULE); v.look() % 2 == 0 }).rev().skip(1).last(cx);
+            ck!(0, "map-cut", move |cx| s(cx[d].as_ref().map(|(k, v)| (v.look(), k.look()))), move |t, k| s(sorted(t).into_iter().map(|e| (e.0 + k, e.1)).take(5).filter(|e| e.0 % 2 == 0).collect::<Vec<_>>().into_iter().rev().skip(1).last()));
+        }
         // cells of V
         let inp = cx.input(V::new(1)); let mut iv = 1;
         let st: Vec<State<V>> = (0..70).map(|_| cx.state::<V>()).collect(); let mut sv = vec![0u32; 70];
