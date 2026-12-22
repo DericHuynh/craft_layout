@@ -64,7 +64,7 @@ pub(crate) enum Caught {}
 
 /// Runs `f`, catching an unwind.
 #[inline(always)]
-fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
+pub(crate) fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
     #[cfg(feature = "std")]
     {
         let r = catch_unwind(AssertUnwindSafe(f));
@@ -76,7 +76,7 @@ fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
 }
 
 /// Unwinds on with what was caught.
-fn rethrow(p: Caught) -> ! {
+pub(crate) fn rethrow(p: Caught) -> ! {
     #[cfg(feature = "std")]
     { crate::trace::rethrow(p) }
     #[cfg(not(feature = "std"))]

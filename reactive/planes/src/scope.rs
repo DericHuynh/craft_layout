@@ -565,13 +565,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn end_scope(&mut self, i: u32) {
         // A child's cleanup can write an input of the closing parent.
         // Retire the whole subtree before delivering to surviving readers.
-        let ran = self.end_subtree(i);
+        let mut thrown = None;
+        let ran = self.end_subtree(i, &mut thrown);
         // Actions that waited on a resource that ended leave.
         if !self.g.get_mut().acts.landed.is_empty() { self.landed(); }
+        // Every cleanup has run and the scope is gone: the first panic of
+        // one goes on.
+        if let Some(p) = thrown {
+            if self.g.get_mut().sc.flushing == 0 { self.bury(); }
+            crate::tasks::rethrow(p);
+        }
         if ran && self.g.get_mut().depth == 0 && self.g.get_mut().sc.flushing == 0 { self.flush(); }
     }
 
-    fn end_subtree(&mut self, i: u32) -> bool {
+    /// Whether a cleanup ran. One that panics is caught, to end the rest
+    /// (`thrown`: the first such panic).
+    fn end_subtree(&mut self, i: u32, thrown: &mut Option<crate::tasks::Caught>) -> bool {
         let rec = &mut self.g.get_mut().sc.recs[i as usize];
         if !rec.live { return false; }
         // Invalidate first: a nested cleanup may dispose an ancestor.
@@ -581,7 +590,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // live list so a detached sibling is never visited a second time.
         let mut ran = false;
         while let Some((c, generation)) = self.g.get_mut().sc.recs[i as usize].children.pop() {
-            if self.g.get_mut().sc.recs[c as usize].generation == generation { ran |= self.end_subtree(c); }
+            if self.g.get_mut().sc.recs[c as usize].generation == generation { ran |= self.end_subtree(c, thrown); }
         }
         self.g.get_mut().sc.recs[i as usize].left = 0;
         let cleanups = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].cleanups);
@@ -589,8 +598,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // its values but cannot transfer borrowed captures into the caller.
         if !cleanups.is_empty() {
             ran = true;
-            self.in_owner(i, move |cx| cx.without_delivery(move |cx| {
-                for c in cleanups.into_iter().rev() { c(cx); }
+            self.in_owner(i, |cx| cx.without_delivery(|cx| {
+                for c in cleanups.into_iter().rev() {
+                    if let Err(p) = crate::tasks::catch(|| c(cx)) { thrown.get_or_insert(p); }
+                }
             }));
         }
         let sc = &mut self.g.get_mut().sc;
