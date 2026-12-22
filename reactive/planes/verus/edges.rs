@@ -6,9 +6,10 @@
 //! rule sit on the graph's `reads` stack (`pending`) until its run ends;
 //! `reconcile` makes them the rule's sources, subscribing the rule to each
 //! slot (`readers`) and unsubscribing it from slots it read no more. A
-//! slot made for a missing key's read (`ghost`, not present) whose readers
-//! are gone may be reused for another missing key: its old key taken off
-//! the index, the new one put on.
+//! slot with no entry (`ghost`, not present: made for a missing key's read,
+//! or its entry removed, `entry_gone`) whose readers are gone may be reused
+//! for another key, a missing one or an insert's: its old key taken off the
+//! index, the new one put on.
 //!
 //! Proved, for every transition:
 //! - the index is one-to-one with the slots' keys (`index[k] == s` iff
@@ -115,9 +116,10 @@ pub open spec fn reconcile(g: Graph, r: int) -> Graph {
 }
 
 /// `insert`: present (a missing key's slot keeps its mark: reusable only
-/// while absent); `remove`: absent, no longer a missing key's.
+/// while absent); `remove` (`entry_gone`): absent, another key's to take
+/// once nothing reads it.
 pub open spec fn insert(g: Graph, s: int) -> Graph { Graph { present: g.present.insert(s), ..g } }
-pub open spec fn remove(g: Graph, s: int) -> Graph { Graph { present: g.present.remove(s), ghost: g.ghost.remove(s), ..g } }
+pub open spec fn remove(g: Graph, s: int) -> Graph { Graph { present: g.present.remove(s), ghost: g.ghost.insert(s), ..g } }
 
 /// Symmetry depends only on the keys' slots, the sources and the readers.
 pub proof fn lemma_sym_same(g: Graph, h: Graph)
@@ -282,10 +284,44 @@ pub proof fn lemma_insert(g: Graph, s: int) requires inv(g), g.key.dom().contain
     assert(h.key.dom() =~= g.key.dom());
     lemma_sym_same(g, h);
 }
-pub proof fn lemma_remove(g: Graph, s: int) requires inv(g) ensures inv(remove(g, s)) {
+pub proof fn lemma_remove(g: Graph, s: int) requires inv(g), g.key.dom().contains(s) ensures inv(remove(g, s)) {
     let h = remove(g, s);
     assert(h.key.dom() =~= g.key.dom());
     lemma_sym_same(g, h);
+}
+
+/// A removed key's slot is another's to take exactly when no rule reads
+/// it: no reader subscribed, none pending. (A rule that read the entry and
+/// has not run since the removal keeps the slot, so the key coming back
+/// wakes it: `lemma_insert_wakes`.)
+pub proof fn lemma_removed_reusable(g: Graph, s: int)
+    requires inv(g), g.key.dom().contains(s),
+    ensures reusable(remove(g, s), s) <==>
+        (forall|r: int, k: int| !#[trigger] g.sources.contains((r, s, k))) && (forall|r: int, k: int| !#[trigger] g.pending.contains((r, s, k))),
+{
+    let h = remove(g, s);
+    if reusable(h, s) {
+        assert forall|r: int, k: int| !#[trigger] g.sources.contains((r, s, k)) by {
+            if g.sources.contains((r, s, k)) { assert(g.readers[s].contains(r)); }
+        }
+        assert forall|r: int, k: int| !#[trigger] g.pending.contains((r, s, k)) by { assert(!h.pending.contains((r, s, k))); }
+    }
+    if (forall|r: int, k: int| !#[trigger] g.sources.contains((r, s, k))) && (forall|r: int, k: int| !#[trigger] g.pending.contains((r, s, k))) {
+        assert forall|r: int| !#[trigger] g.readers[s].contains(r) by {
+            if g.readers[s].contains(r) { let k = choose|k: int| #[trigger] g.sources.contains((r, s, k)); assert(false); }
+        }
+        assert(g.readers[s].is_empty());
+    }
+}
+
+/// `insert` of a new key into a removed one's slot, its whole path.
+pub proof fn lemma_remove_then_insert(g: Graph, s: int, k: int)
+    requires inv(g), g.key.dom().contains(s), !g.index.dom().contains(k), reusable(remove(g, s), s),
+    ensures inv(insert(reuse(remove(g, s), s, k), s)),
+{
+    lemma_remove(g, s);
+    lemma_reuse(remove(g, s), s, k);
+    lemma_insert(reuse(remove(g, s), s, k), s);
 }
 
 // ------------------------------------------------------------ what it gives
