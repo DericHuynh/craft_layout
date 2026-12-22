@@ -1161,7 +1161,8 @@ struct Graph<M: Mode, B: Brand> {
 
     /// Tasks, actions, optimistic undos (`actions.rs`).
     acts: actions::Acts<M, B>,
-    #[cfg(feature = "std")]
+    /// Whether it ever made an async cell: without one, only a host's
+    /// request holds anything.
     has_async: bool,
     // Keep last. Jobs, handlers and cleanup closures may borrow these
     // values, including in their destructors when the graph is dropped.
@@ -1600,7 +1601,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             code_sites: Default::default(),
             #[cfg(all(feature = "auto-reload", debug_assertions, target_os = "linux"))]
             automatic: Default::default(),
-            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), stirred: 0, looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, undelivered: false, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), #[cfg(feature = "std")] has_async: false }) };
+            #[cfg(feature = "diagnostics")] diagnostics: Default::default(), fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), stirred: 0, looks: 0, unseen: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), frame: core::ptr::null(), #[cfg(feature = "std")] catching_cycles: 0, #[cfg(feature = "std")] catchers: Default::default(), work: Vec::new(), pending: Vec::new(), depth: 0, root, first: root, made: 1, failed: None, undelivered: false, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), logs_ended: 0, whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), root_allocations: Default::default(), has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol));
         cx.g.get_mut().whole = w;
         cx

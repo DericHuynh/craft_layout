@@ -604,11 +604,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new(), stash: Chunks::new() }));
         let g = self.g.get_mut();
+        g.has_async = true;
         #[cfg(feature = "std")]
-        {
-            g.has_async = true;
-            if g.running == NONE { g.running = OUTA; }
-        }
+        if g.running == NONE { g.running = OUTA; }
         let fam = &mut g.fams[fam_id as usize];
         // SAFETY: the family's column is `AsyncCol<F, Fut, T>` (its key is
         // `F`'s type, which determines `Fut` and `T`).
@@ -985,8 +983,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Whether any hold is open: a non-quiet fetch in flight, or an answer
     /// landed and not committed.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn holds_open(&self) -> bool {
+        // (Asked for each effect delivered.)
+        let g = self.gr();
+        // A host's request holds without an async cell (`replace_request`).
+        (g.has_async || !g.tasks.replacing.is_empty()) && self.any_hold()
+    }
+
+    #[inline(never)]
+    fn any_hold(&self) -> bool {
         let g = self.gr();
         let t = &g.tasks;
         if !t.replacing.is_empty() || !t.stashed.is_empty() { return true; }

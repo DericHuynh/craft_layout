@@ -140,3 +140,21 @@ fn an_effect_held_by_a_disposed_request_runs() {
     cx.flush();
     assert_eq!(*seen.borrow(), [1, 2]);
 }
+
+/// A request of the host's holds its key back with no async cell anywhere.
+#[test]
+fn a_request_holds_without_an_async_cell() {
+    craft_planes::root(|cx| {
+        let (id, answer) = (cx.input(1), cx.input(Some("one")));
+        let key = cx.derive(move |cx| cx[id]);
+        let told = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let t = told.clone();
+        cx.effect(move |cx| (cx[key], cx[answer]), move |_, v| t.borrow_mut().push(v));
+        cx.flush();
+        // The question changes, and the host asks for its answer.
+        cx.transaction(|cx| { cx.replace_request(answer, key); cx[id] = 2; });
+        assert_eq!(*told.borrow(), [(1, Some("one"))], "the question waits for its answer");
+        cx.transaction(|cx| { cx[answer] = Some("two"); cx.request_phase(answer, craft_planes::host::RequestPhase::Ready); });
+        assert_eq!(*told.borrow(), [(1, Some("one")), (2, Some("two"))]);
+    });
+}
