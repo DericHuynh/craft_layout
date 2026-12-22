@@ -101,12 +101,22 @@ impl<M: Mode, B: Brand> Acts<M, B> {
     /// one an action declared (`affects`), nor a resource's counter.
     pub(crate) fn forget(&mut self, x: Id) {
         self.reloads.remove(&x);
+        self.undeclare(|y| y == x);
+    }
+    /// The cells `gone` tells of are not what an action declared any more
+    /// (ended, or their places another key's).
+    #[inline]
+    pub(crate) fn undeclare(&mut self, gone: impl Fn(Id) -> bool) {
         if self.declared == 0 { return; }
         for r in self.acts.iter_mut().filter(|r| r.live) {
             let n = r.affects.len();
-            r.affects.retain(|&y| y != x);
+            r.affects.retain(|&y| !gone(y));
             self.declared -= n - r.affects.len();
         }
+    }
+    /// Whether task (`action`: action) `i` of `generation` is still under way.
+    pub(crate) fn under_way(&self, action: bool, i: u32, generation: u32) -> bool {
+        if action { self.acts[i as usize].live && self.acts[i as usize].generation == generation } else { self.jobs[i as usize].generation == generation }
     }
 }
 
@@ -302,7 +312,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if let Some((i, _)) = action {
             self.g.get_mut().acts.acts[i as usize].task = Some((index, generation));
         } else if owner.0 != crate::scope::ROOT {
-            self.cleanup_in_scope(Box::new(move |cx| { cx.drop_job(index, generation); }));
+            self.cancel_with_scope(false, index, generation);
         }
         self.poll_job(index, generation);
         t
@@ -315,7 +325,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.drop_job(task.index, task.generation);
     }
 
-    fn drop_job(&mut self, i: u32, generation: u32) -> bool {
+    pub(crate) fn drop_job(&mut self, i: u32, generation: u32) -> bool {
         let a = &mut self.g.get_mut().acts;
         let Some(rec) = a.jobs.get_mut(i as usize) else { return false };
         if rec.generation != generation { return false; }
@@ -571,7 +581,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A start callback or its flush may dispose the scope before the
         // producer is scheduled. Install rollback before either can run.
         if self.g.get_mut().sc.building != crate::scope::ROOT {
-            self.cleanup_in_scope(Box::new(move |cx| cx.cancel_action_at(index, generation)));
+            self.cancel_with_scope(true, index, generation);
         }
         let key = (index, generation);
         let outer = self.g.get_mut().acts.current.replace(key);
@@ -614,7 +624,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.cancel_action_at(action.index, action.generation);
     }
 
-    fn cancel_action_at(&mut self, index: u32, generation: u32) {
+    pub(crate) fn cancel_action_at(&mut self, index: u32, generation: u32) {
         let a = &mut self.g.get_mut().acts;
         let Some(rec) = a.acts.get_mut(index as usize) else { return };
         if rec.generation != generation || !rec.live { return; }

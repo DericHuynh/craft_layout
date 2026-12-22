@@ -129,6 +129,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Self::cut(&mut g.fams, x);
         #[cfg(feature = "std")]
         g.tasks.forget(x, false);
+        g.acts.undeclare(|y| y == x);
         #[cfg(feature = "diagnostics")]
         g.diagnostics.forget(x);
         let fam = &mut g.fams[f as usize];

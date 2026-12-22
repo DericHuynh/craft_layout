@@ -39,6 +39,10 @@ pub(crate) const ROOT: u32 = u32::MAX;
 /// A cleanup ([`Cx::on_cleanup`]).
 pub(crate) type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
 
+/// What a scope does as it ends, the last first: a cleanup, or a task (or
+/// action) of its to cancel, if it is still under way.
+enum AtEnd<M: Mode, B: Brand> { Run(Cleanup<M, B>), Cancel { action: bool, index: u32, generation: u32 } }
+
 // Cx::alloc at the root must survive not only the root's cleanups but
 // also pending jobs and the graph's columns. Keep reverse allocation order.
 #[derive(Default)]
@@ -91,7 +95,9 @@ struct Rec<M: Mode, B: Brand> {
     cells: Vec<Id>,
     stopped: usize,
     fams: Vec<u32>,
-    cleanups: Vec<Cleanup<M, B>>,
+    cleanups: Vec<AtEnd<M, B>>,
+    /// How long `cleanups` gets before the tasks over since leave it.
+    sweep: usize,
 }
 
 /// The graph's scopes.
@@ -287,7 +293,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // Freed with its scope.
         if scope != ROOT {
             let free: Cleanup<M, B> = Box::new(move |cx: &mut Self| cx.free_handler(index));
-            sc.recs[scope as usize].cleanups.push(free);
+            sc.recs[scope as usize].cleanups.push(AtEnd::Run(free));
         }
         (index, generation, stamp)
     }
@@ -509,7 +515,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 i
             }
             None => {
-                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), left: 0, cells: Vec::new(), stopped: 0, fams: Vec::new(), cleanups: Vec::new() });
+                sc.recs.push(Rec { parent, generation: 0, live: true, retired: false, pins: 0, allocations: Vec::new(), children: Vec::new(), left: 0, cells: Vec::new(), stopped: 0, fams: Vec::new(), cleanups: Vec::new(), sweep: 0 });
                 sc.recs.len() as u32 - 1
             }
         };
@@ -537,7 +543,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: it outlives the brand (`Outlives<B>`), so the graph that
         // keeps it; only the bound changes.
         let cleanup: Cleanup<M, B> = unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + 'a>, Cleanup<M, B>>(cleanup) };
-        if sc.building == ROOT { sc.root_cleanups.push(cleanup) } else { sc.recs[sc.building as usize].cleanups.push(cleanup) }
+        if sc.building == ROOT { sc.root_cleanups.push(cleanup) } else { sc.recs[sc.building as usize].cleanups.push(AtEnd::Run(cleanup)) }
     }
 
     /// Ends a scope: its children first, then its cleanups (newest first),
@@ -601,8 +607,27 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let sc = &mut self.g.get_mut().sc;
         if sc.building != ROOT {
             let rec = &mut sc.recs[sc.building as usize];
-            if rec.live { rec.cleanups.push(f); } else { f(self); }
+            if rec.live { rec.cleanups.push(AtEnd::Run(f)); } else { f(self); }
         }
+    }
+
+    /// Task (`action`: action) `index` ends with the scope being built, if
+    /// it is still under way.
+    pub(crate) fn cancel_with_scope(&mut self, action: bool, index: u32, generation: u32) {
+        let Graph { sc, acts, .. } = self.g.get_mut();
+        if sc.building == ROOT { return; }
+        let rec = &mut sc.recs[sc.building as usize];
+        if !rec.live { return self.cancel_at_end(action, index, generation); }
+        // A scope may outlive any number of tasks.
+        if rec.cleanups.len() >= rec.sweep {
+            rec.cleanups.retain(|c| match c { AtEnd::Run(_) => true, &AtEnd::Cancel { action, index, generation } => acts.under_way(action, index, generation) });
+            rec.sweep = 2 * rec.cleanups.len() + 8;
+        }
+        rec.cleanups.push(AtEnd::Cancel { action, index, generation });
+    }
+
+    fn cancel_at_end(&mut self, action: bool, index: u32, generation: u32) {
+        if action { self.cancel_action_at(index, generation) } else { self.drop_job(index, generation); }
     }
 
     /// The scope being built, for a handle made now: its index and
@@ -644,14 +669,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if self.g.get_mut().sc.recs[c as usize].generation == generation { ran |= self.end_subtree(c, thrown); }
         }
         self.g.get_mut().sc.recs[i as usize].left = 0;
-        let cleanups = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].cleanups);
+        let rec = &mut self.g.get_mut().sc.recs[i as usize];
+        rec.sweep = 0;
+        let cleanups = core::mem::take(&mut rec.cleanups);
         // Cleanups run under their own closing owner. They can still use
         // its values but cannot transfer borrowed captures into the caller.
         if !cleanups.is_empty() {
             ran = true;
             self.in_owner(i, |cx| cx.without_delivery(|cx| {
                 for c in cleanups.into_iter().rev() {
-                    if let Err(p) = crate::tasks::catch(|| c(cx)) { thrown.get_or_insert(p); }
+                    let end = || match c { AtEnd::Run(f) => f(cx), AtEnd::Cancel { action, index, generation } => cx.cancel_at_end(action, index, generation) };
+                    if let Err(p) = crate::tasks::catch(end) { thrown.get_or_insert(p); }
                 }
             }));
         }
@@ -816,6 +844,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.diagnostics.forget(id(f, 0));
         Self::cut_family(g, f);
         g.tasks.regroup();
+        g.acts.undeclare(|y| fam_of(y) == f);
         // Off the lists of the families it is over.
         for u in core::mem::take(&mut g.fams[f as usize].uses) {
             let under = &mut g.fams[u as usize];

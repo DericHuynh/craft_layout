@@ -4693,6 +4693,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
             let x = id(f, s);
             let key = key.clone();
+            g.acts.undeclare(|y| y == x);
             Self::cut(&mut g.fams, x);
             let fam = &mut g.fams[f as usize];
             // SAFETY: a family's column is `MemberCol<K, V>` (`repr(C)`).
@@ -5004,6 +5005,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if self.slot_owed(f, s) { self.g().fams[f as usize].marks.set(FREED, s); col.owed.push(s); continue; }
             if self.gr().fams[f as usize].marks.get(PINNED, s) && !self.end_entry(f, s) { continue; }
             self.g().fams[f as usize].marks.clear(GHOST, s);
+            self.g().acts.undeclare(|y| y == id(f, s));
             return Some(s);
         }
     }
@@ -5105,6 +5107,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // or a fold has seen since that it is gone and left it clean:
             // it stays so, for the insert to raise and tell the fold.
             Self::cut(&mut g.fams, id(m, s));
+            g.acts.undeclare(|y| y == id(m, s));
             let fam = &mut g.fams[m as usize];
             // SAFETY: a present member holds its value, read by nothing.
             if fam.marks.clear(PRESENT, s) { unsafe { (*fam.ops).free(s, true) } }
