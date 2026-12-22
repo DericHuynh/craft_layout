@@ -280,20 +280,22 @@ fn columns_cut_by_the_padding_alone_are_scrolled_to() {
     }
 }
 
-/// Sized by its content, a table is as wide as its words, not as its
-/// columns' least widths, as one that does not scroll.
+/// Sized by its content, a table is as wide as its cells' words, not as
+/// its columns' least widths alone, as one that does not scroll.
 #[test]
 fn a_table_sized_by_its_content_keeps_its_width() {
     let app = Harness::rx(600.0, 300.0, |cx| {
         let rows = cx.keyed::<u32, u32>();
         cx.insert(rows, 0, 0);
-        let table = Table::new(rows).label(Text::untranslated("Stock"))
-            .column(|c| c.text(Text::untranslated("A heading of many words"), |_, _| Text::data("")).width(px(40.0)).flex(1.0));
+        let table = Table::new(rows).id(Ids::Table).h_auto()
+            .column(|c| c.text(Text::untranslated("one"), |_, _| Text::data("A cell of many words")).width(px(40.0)).flex(1.0));
         row().items_start().child(div().child(table)).into()
     });
-    let words = app.text_inks().into_iter().find(|(text, _)| text.starts_with("A heading")).expect("the heading shows").1;
-    assert!(words.width > 100.0, "{words:?}");
-    assert_eq!(app.bounds(Role::Table.labeled("Stock")).width, app.bounds(Role::ColumnHeader.labeled("A heading of many words")).width);
+    let words = app.text_inks().into_iter().find(|(text, _)| text.starts_with("A cell")).expect("the cell shows").1;
+    assert!(words.width > 100.0, "cut: {words:?}");
+    // With the cell's padding.
+    let width = app.bounds(Ids::Table).width;
+    assert!((width - words.width - 24.0).abs() < 0.1, "{width} for {words:?}");
 }
 
 #[test]
