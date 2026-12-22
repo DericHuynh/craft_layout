@@ -815,6 +815,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         #[cfg(feature = "diagnostics")]
         g.diagnostics.forget(id(f, 0));
         Self::cut_family(g, f);
+        g.tasks.regroup();
         // Off the lists of the families it is over.
         for u in core::mem::take(&mut g.fams[f as usize].uses) {
             let under = &mut g.fams[u as usize];

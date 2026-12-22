@@ -1063,6 +1063,8 @@ impl<B: Brand> Cx<Shared, B> {
         for d in &done {
             for b in &d.blocks {
                 let g = self.g.get_mut();
+                // (None of them probed: that does not run on a thread.)
+                if !g.tasks.probes.is_empty() { visit_bits(b.block, b.done, |s| g.tasks.forget_probes(id(b.fam, s))); }
                 let fam = &mut g.fams[b.fam as usize];
                 let blk = &mut fam.marks.blocks[b.block as usize];
                 if g.has_async { blk[tasks::suspended(fam.kind)] &= !b.done; }

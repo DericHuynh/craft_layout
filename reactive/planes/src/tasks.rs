@@ -247,7 +247,7 @@ pub(crate) struct Tasks {
     /// Rules that asked `is_pending` of a cell (reader, cell): such a read
     /// does not hold its reader, and a change of the cell's loading runs it
     /// again.
-    pub(crate) probes: Vec<(Id, Id)>,
+    pub(crate) probes: alloc::collections::BTreeSet<(Id, Id)>,
 }
 
 impl Tasks {
@@ -258,6 +258,7 @@ impl Tasks {
         self.requests.remove(&x);
         if self.replacing.remove(&x).is_some() { self.released = true; }
         if was_loading { self.loading -= 1; }
+        self.regroup();
         let (stashed, replacing) = (self.stashed.len(), self.replacing.len());
         self.stashed.retain(|&y| y != x);
         self.replacing.retain(|_, k| *k != x);
@@ -276,6 +277,16 @@ impl Tasks {
         self.retry_cells.retain(|&y| y != x);
         self.probes.retain(|p| p.0 != x && p.1 != x);
     }
+    /// A cell reads something no more (or ended): what waits on a hold may
+    /// be joined to it no longer, and is looked at in the next flush.
+    #[inline]
+    pub(crate) fn regroup(&mut self) { if !self.stashed.is_empty() || !self.waiting_effects.is_empty() { self.released = true; } }
+    /// Cell `x` runs again: what its last run probed is a read as any,
+    /// unless this one probes it too.
+    #[cold]
+    pub(crate) fn forget_probes(&mut self, x: Id) {
+        while let Some(&p) = self.probes.range((x, 0)..=(x, Id::MAX)).next() { self.probes.remove(&p); }
+    }
     /// Family `f` ends: none of its slots waits or probes (a wake would
     /// look for marks it no longer has).
     pub(crate) fn forget_family(&mut self, f: u32) {
@@ -285,7 +296,7 @@ impl Tasks {
         self.lent.retain(|&y, _| fam_of(y) != f);
         self.probes.retain(|p| fam_of(p.0) != f && fam_of(p.1) != f);
     }
-    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), retry_cells: Vec::new(), released: false, held_now: None, waiting_rules: Vec::new(), stopped_on: NONE, catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, lent: BTreeMap::new(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
+    pub(crate) fn new() -> Self { Tasks { requests: BTreeMap::new(), replacing: BTreeMap::new(), wakes: Arc::new(Wakes::default()), wake_batch: Vec::new(), waiting_effects: Vec::new(), waiting_cells: Vec::new(), retry_cells: Vec::new(), released: false, held_now: None, waiting_rules: Vec::new(), stopped_on: NONE, catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, lent: BTreeMap::new(), drivers: Default::default(), loading: 0, probes: Default::default() } }
 }
 
 // Async cells are portable. Only thread-local reads during polls need std.
@@ -496,8 +507,10 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
                 stale
             }
             Ok(Poll::Ready(v)) => {
-                *slot = None;
+                // (Its destructor may panic.)
+                let dropped = catch(|| *slot = None);
                 cx.set_loading(x, false);
+                if let Err(p) = dropped { cx.failed(x); rethrow(p) }
                 if cx.defers(x) {
                     // Its hold decides when it shows: latest for now (rules
                     // read it; its readers run again).
@@ -662,6 +675,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g.get_mut();
         if !g.tasks.released { return false; }
         g.tasks.released = false;
+        // (An apply may have read a held cell from outside.)
+        self.unlend();
+        let g = self.g.get_mut();
         if !g.tasks.stashed.is_empty() { self.commit_ready(); }
         self.landed();
         self.wake_waiting(HELD);
@@ -896,7 +912,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if r < crate::inspect::TRACE {
             self.record(x);
             let p = &mut self.g().tasks.probes;
-            if !p.contains(&(r,x)) { p.push((r,x)); }
+            p.insert((r,x));
         }
     }
 
@@ -961,7 +977,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if r < crate::inspect::TRACE {
             let g = self.g();
             let new: Vec<Id> = g.reads[start.max(g.running_from)..].to_vec();
-            for x in new { if !g.tasks.probes.contains(&(r, x)) { g.tasks.probes.push((r, x)); } }
+            for x in new { g.tasks.probes.insert((r, x)); }
         }
         out
     }

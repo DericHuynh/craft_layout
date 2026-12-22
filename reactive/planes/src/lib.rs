@@ -2191,7 +2191,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[inline(never)]
     fn reconcile_slow(&self, reader: Id, start: usize, w: u64) {
-        let Graph { fams, reads, scratch, .. } = self.g();
+        let Graph { fams, reads, scratch, tasks, .. } = self.g();
+        if w != NONE { tasks.regroup(); }
         let n = reads.len() - start;
         // Conditional reads often keep the condition and swap the second source.
         if n == 2 && w != NONE && w & OVER != 0 {
@@ -2744,6 +2745,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         debug_assert!(!EFFECT || fam.kind == Kind::Effect);
         let kind = if EFFECT { Kind::Effect } else { fam.kind };
         let ops: *const dyn Ops<M, B> = fam.ops;
+        if !g.tasks.probes.is_empty() { g.tasks.forget_probes(x); }
         let start = g.reads.len();
         let frame = cycle::Frame { x, checked: g.checks.len() as u32, outer: g.frame };
         g.frame = &frame;
@@ -3068,6 +3070,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// its panic is kept for the flush's end (`fail`).
     #[cfg(feature = "std")]
     fn deliver_snapshot(&mut self, delivery: Delivery<'_>) {
+        self.g.get_mut().tasks.held_now = None;
         let mut done = 0u32;
         loop {
             let (from, mut at) = (done, 0u32);
