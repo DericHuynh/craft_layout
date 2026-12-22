@@ -170,6 +170,17 @@ fn an_object_may_be_the_default_export() {
     ]);
 }
 
+#[test]
+fn tokens_read_as_the_language_reads_them() {
+    check_forms(&javascript::language(), &[
+        ("a._0 + 1_0", "(member_expression object: (identifier) property: (property_identifier)) right: (number)"),
+        ("a = 'b\\\r\nc'", "right: (string)"),
+        // An attribute's string: line breaks, and no escapes.
+        ("<a b='c\n d' e=\"\\\" />", "(jsx_attribute (property_identifier) (string)) attribute: (jsx_attribute (property_identifier) (string))"),
+        ("<a data-1p-ignore={b} />", "(jsx_attribute (property_identifier (identifier) (identifier) (identifier)) (jsx_expression"),
+    ]);
+}
+
 /// Vendored bundles whose syntax the subset does not cover.
 const JS_EXCEPTIONS: &[&str] = &[];
 

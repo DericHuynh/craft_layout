@@ -103,7 +103,7 @@ pub fn build(d: Dialect) -> Grammar {
         ]);
     }
     g.tokens(SCANNERS)
-        .on_demand(&["regex", "jsx_text", "_template_middle", "_template_tail"])
+        .on_demand(&["regex", "jsx_text", "jsx_string", "jsx_name_part", "_template_middle", "_template_tail"])
         .word("identifier", &contextual)
         .automatic_semicolon("_asi", &["}"])
         .same_line(if d.types { &["_same_line", "_type_same_line"] } else { &["_same_line"] })
@@ -529,12 +529,12 @@ fn jsx(g: &mut Grammar) {
     .rule("jsx_member_name", seq![
         field("object", choice![s("identifier"), alias(s("jsx_member_name"), "member_expression")]), ".", field("property", prop_id())
     ])
-    .rule("jsx_dashed_name", seq![s("identifier"), repeat1(seq!["-", choice![s("identifier"), s("number")]])])
+    .rule("jsx_dashed_name", seq![s("identifier"), repeat1(seq!["-", choice![s("identifier"), s("number"), alias(s("jsx_name_part"), "identifier")]])])
     .rule("jsx_namespace_name", seq![s("identifier"), ":", s("identifier")])
     .rule("_jsx_attribute", choice![s("jsx_attribute"), s("jsx_expression")])
     .rule("jsx_attribute", seq![
         choice![prop_id(), alias(s("jsx_dashed_name"), "property_identifier"), s("jsx_namespace_name")],
-        opt(seq!["=", choice![s("string"), s("jsx_expression"), s("jsx_element"), s("jsx_self_closing_element")]])
+        opt(seq!["=", choice![s("string"), alias(s("jsx_string"), "string"), s("jsx_expression"), s("jsx_element"), s("jsx_self_closing_element")]])
     ]);
 }
 
@@ -702,6 +702,8 @@ pub const SCANNERS: &[TokenScanner] = &[
     ("private_property_identifier", private_name, |b| b == b'#'),
     ("regex", regex, |b| b == b'/'),
     ("jsx_text", jsx_text, |_| true),
+    ("jsx_string", jsx_string, |b| b == b'"' || b == b'\''),
+    ("jsx_name_part", jsx_name_part, |b| b.is_ascii_digit()),
 ];
 
 /// The compiled language, read from the tables `build.rs` compiled.
@@ -852,6 +854,7 @@ fn string(s: &[u8], at: usize) -> Scan {
     loop {
         match c.get(i) {
             None | Some(b'\n') => return c.none(at),
+            Some(b'\\') if c.get(i + 1) == Some(b'\r') && c.get(i + 2) == Some(b'\n') => i += 3,
             Some(b'\\') => i += 2,
             Some(b) if b == q => return c.ok(i + 1),
             Some(b) => i += utf8_len(b),
@@ -894,7 +897,8 @@ fn template_tail(s: &[u8], at: usize) -> Scan { template_from(s, at, b'}', false
 fn number(s: &[u8], at: usize) -> Scan {
     let mut c = Cur::new(s, at);
     let digits = |c: &mut Cur, mut i: usize, ok: fn(u8) -> bool| -> usize {
-        while c.is(i, ok) || (c.get(i) == Some(b'_') && c.is(i + 1, ok)) { i += 1; }
+        let from = i;
+        while c.is(i, ok) || (i > from && c.get(i) == Some(b'_') && c.is(i + 1, ok)) { i += 1; }
         i
     };
     if c.get(at) == Some(b'0') && matches!(c.get(at + 1), Some(b'x' | b'X' | b'o' | b'O' | b'b' | b'B')) {
@@ -948,6 +952,30 @@ fn regex(s: &[u8], at: usize) -> Scan {
     i += 1;
     while c.is(i, ident_char) { i += 1; }
     c.ok(i)
+}
+
+/// An attribute's string the other scanner does not find: it may hold line
+/// breaks, and a backslash is only a backslash.
+fn jsx_string(s: &[u8], at: usize) -> Scan {
+    let mut c = Cur::new(s, at);
+    let Some(q) = c.get(at) else { return c.none(at) };
+    let mut i = at + 1;
+    loop {
+        match c.get(i) {
+            None => return c.none(at),
+            Some(b) if b == q => return c.ok(i + 1),
+            Some(b) => i += utf8_len(b),
+        }
+    }
+}
+
+/// What follows a dash in a JSX name and starts with a digit
+/// (`data-1p-ignore`).
+fn jsx_name_part(s: &[u8], at: usize) -> Scan {
+    let mut c = Cur::new(s, at);
+    let mut i = at;
+    while c.is(i, ident_char) { i += 1; }
+    if i == at { c.none(at) } else { c.ok(i) }
 }
 
 /// JSX text: up to a `<` or `{`.
