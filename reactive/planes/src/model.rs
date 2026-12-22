@@ -409,14 +409,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &self.gr().fams[fam_of(v) as usize];
         let root: *mut R = match fam.kind {
             // SAFETY: the root value is an input of `R`, slot `slot_of(v)`.
-            Kind::Input => unsafe { (&mut *self.input_vals::<R>(v)).as_mut_ptr().add(slot_of(v) as usize).cast::<R>() },
+            // (The column is only looked at: rules on several threads may.)
+            Kind::Input => unsafe { (&*self.input_vals::<R>(v)).as_ptr().add(slot_of(v) as usize).cast::<R>().cast_mut() },
             // A collection's entry (its key's type left out: the layout is
             // the same).
             Kind::Keyed => {
                 if slot_of(v) as usize >= fam.readers.len() || !fam.marks.get(PRESENT, slot_of(v)) { panic!("an entry's model read with its key absent") }
                 // SAFETY: present, so in place. (Not through a `&mut` to the
                 // value: fields of it read before may still be borrowed.)
-                unsafe { self.keyed_col::<(), R>(fam_of(v)).vals.as_mut_ptr().add(slot_of(v) as usize).cast::<R>() }
+                unsafe { self.keyed_ref::<(), R>(fam_of(v)).vals.as_ptr().add(slot_of(v) as usize).cast::<R>().cast_mut() }
             }
             // A writable cell's value (brought up to date by `fields`).
             _ => self.derived_value::<R>(v) as *const R as *mut R,
