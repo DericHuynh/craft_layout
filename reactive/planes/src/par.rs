@@ -712,6 +712,16 @@ impl<B: Brand> Cx<Shared, B> {
                     How::Blocks => pool = None,
                     How::Reads => { self.settle_by_reads(&level); break; }
                 }
+                // A rule run while looking settled the cells it read as well.
+                // They leave the level: a round settles what is stale at its
+                // start (one that is not has no place in its readers' counts).
+                let g = self.gr();
+                level.retain_mut(|w| {
+                    let b = &g.fams[w.fam as usize].marks.blocks[w.block as usize];
+                    w.bits &= b[DIRTY] ^ b[CHECK];
+                    w.bits != 0
+                });
+                if level.is_empty() { continue; }
             }
             settled.clear();
             // Nothing moved (slots waiting on each other: a cycle a read
