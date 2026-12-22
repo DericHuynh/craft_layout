@@ -72,6 +72,7 @@ pub use craft_macros::Model;
 pub use alloc::vec::Vec as __Vec;
 mod tasks;
 mod trace;
+mod stack;
 mod cycle;
 #[cfg(feature = "std")]
 pub use trace::panicking;
@@ -2204,7 +2205,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Runs derived (or effect) slot `x`'s rule.
     #[inline(never)]
-    fn run(&self, x: Id) { self.run_rule::<false>(x) }
+    fn run(&self, x: Id) { stack::deep(|| self.run_rule::<false>(x)) }
 
     // The synchronous delivery loop knows the family kind. Share the
     // tracking and cleanup code while compiling out the fold machinery.
@@ -3862,7 +3863,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// node's depth from its parent's, a folder's size from its
     /// children's). A key that reaches itself is a cycle and panics, naming
     /// the keys on the way (numbers, characters and strings; other keys by
-    /// their slots).
+    /// their slots). Keys may read each other to any depth: with `std`, a
+    /// long chain read for the first time takes more stack as it needs it
+    /// (not on wasm, whose stack is fixed: thousands of keys there).
     pub fn recursive_family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, rule: F) -> Family<K, V, B> {
         self.before_write();
         type Col<K, V, F, B> = DerivedCol<Keys<K>, V, PerKeyOf<F, Family<K, V, B>>>;
