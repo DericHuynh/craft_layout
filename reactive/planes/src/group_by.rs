@@ -13,7 +13,9 @@ use core::ops::Sub;
 
 /// `group_by(f)`: a chain's items by group, to be folded (`sum`, `count`,
 /// `max`, …) or listed (`collect`), each a [`Projection`] with an entry a
-/// group. A group is there while it has an item.
+/// group. A group is there while it has an item. [`Cx::iter`] goes over them
+/// in the order they came, those of one run in their keys'
+/// ([`Cx::keys_in_order`] sorts them all).
 pub struct Groups<K, V, S, F, B: Brand = Dynamic, M: Mode = Local> { pub(crate) chain: Chain<K, V, S, B, M>, pub(crate) by: F }
 
 /// A fold there may be several of: one a group.
@@ -182,24 +184,30 @@ impl<K: Ord + Clone, V: Clone, S, F, G: Ord + Clone, B: Brand, M: Mode> Groups<K
 }
 
 /// A map's `collect`: its members' values, written to collection `out`.
-pub(crate) struct EntriesA { pub(crate) out: u32 }
+/// `src`: the collection the map is over.
+pub(crate) struct EntriesA { pub(crate) src: u32, pub(crate) out: u32 }
 
-/// What to write: each key's value now (`None`: gone).
-pub(crate) struct Entries<K, T> { next: BTreeMap<K, Option<T>>, whole: bool }
+/// What to write: each key's value now (`None`: gone), and its entry's slot.
+pub(crate) struct Entries<K, T> { next: BTreeMap<K, (u32, Option<T>)>, whole: bool }
 
 impl<M: Mode, B: Brand, K: Ord + Clone, T: Clone + PartialEq> Agg<M, B, K, T> for EntriesA {
     type Acc = Entries<K, T>;
     type Out = ();
     fn fresh(&mut self) -> Self::Acc { Entries { next: BTreeMap::new(), whole: true } }
     fn reset(&self, acc: &mut Self::Acc) { acc.next.clear(); acc.whole = true; }
-    fn add(&self, _: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, t: &T) { acc.next.insert(k.clone(), Some(t.clone())); }
-    fn sub(&self, _: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, _: &T) { acc.next.insert(k.clone(), None); }
+    fn add(&self, _: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T) { acc.next.insert(k.clone(), (s, Some(t.clone()))); }
+    fn sub(&self, _: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, _: &T) { acc.next.insert(k.clone(), (s, None)); }
     fn out(&self, _: &Self::Acc) {}
     fn show(&self, cx: &Cx<M, B>, acc: &mut Self::Acc) {
         let mut keep = Plane::default();
-        for (k, t) in core::mem::take(&mut acc.next) {
-            if let Some(s) = cx.out_write(self.out, &k, t) && acc.whole { keep.insert(s); }
+        let mut write = |k, t| if let Some(s) = cx.out_write(self.out, &k, t) && acc.whole { keep.insert(s); };
+        // The entries that come, as they came to the map's collection.
+        let mut new = Vec::new();
+        for (k, (s, t)) in core::mem::take(&mut acc.next) {
+            if t.is_some() && cx.entry_slot(self.out, &k).is_none() { new.push((s, (k, t))) } else { write(k, t) }
         }
+        cx.keyed_ref::<K, ()>(self.src).came.sort(&mut new);
+        for (_, (k, t)) in new { write(k, t) }
         if acc.whole { cx.out_keep::<K, T>(self.out, &keep); acc.whole = false; }
     }
 }

@@ -56,7 +56,9 @@ extern crate alloc;
 extern crate std;
 
 mod sorted;
+mod arrivals;
 use sorted::Sorted;
+use arrivals::{Arrivals, InOrder, Linked};
 pub mod hot;
 mod scope;
 pub use scope::{Scope, Child, Parent, Dispose, Effect, Handler};
@@ -1880,7 +1882,7 @@ handle!(
     Keyed<K, V>);
 handle!(
     /// A collection a cell writes: `cx.project(rule)`, or a chain's
-    /// `collect` in key order. Read as a collection (`get`, `iter`, `len`,
+    /// `collect` by key. Read as a collection (`get`, `iter`, `len`,
     /// chains), never written.
     Projection<K, V>);
 handle!(
@@ -4431,8 +4433,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if C::PRODUCED { self.fetch(project::producer(f)); }
         self.read_members(f);
         let col = self.keyed_ref::<C::K, C::V>(f);
-        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
-        col.keys.iter().enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, k)| k)
+        self.slots_in_order(f, col).map(|s| &col.keys[s as usize])
     }
 }
 
@@ -4862,7 +4863,8 @@ impl<M: Mode, B: Brand> Drop for TellOn<'_, M, B> {
 }
 
 /// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
-/// ()>` (`Held`'s layout does not depend on its element).
+/// ()>` (`Held`'s layout does not depend on its element), `came` whatever
+/// the keys too (`Cx::entry_leaves`).
 #[repr(C)]
 struct KeyedData<K, V> {
     index: Sorted<K>,
@@ -4873,9 +4875,19 @@ struct KeyedData<K, V> {
     /// sinks start over instead.
     owed: Vec<u32>,
     owed_limit: usize,
+    /// None owed yet, and the entries' order is the slots': a new key takes
+    /// a slot past all others and that is all.
+    plain: bool,
+    came: Arrivals,
 }
 impl<K, V> KeyedData<K, V> {
-    fn new(index: Sorted<K>) -> Self { KeyedData { index, keys: Held::new(), vals: Held::new(), owed: Vec::new(), owed_limit: OWED } }
+    fn new(index: Sorted<K>) -> Self { KeyedData { index, keys: Held::new(), vals: Held::new(), owed: Vec::new(), owed_limit: OWED, plain: true, came: Arrivals::new() } }
+    /// Slot `s`, not yet among the entries' (`marks`), gets one.
+    #[inline(always)]
+    fn arrives(&mut self, s: u32, marks: &Marks) {
+        self.came.add(s, self.keys.len(), marks);
+        self.plain &= self.came.by_slot();
+    }
 }
 /// What the oracle needs of a collection's keys: `Ord` (every key type
 /// a collection has), nothing in other builds.
@@ -4929,7 +4941,9 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         // Empty first: a destructor that panics leaves the rest undropped.
         let d = self.0.get_mut();
         let vals = core::mem::take(&mut d.vals);
+        d.came = Arrivals::new();
         d.owed.clear();
+        d.plain = true;
         let index = d.index.emptied();
         let _gone = (core::mem::replace(&mut d.index, index), core::mem::take(&mut d.keys));
         for s in 0..vals.len() as u32 { if present.contains(s) { unsafe { (*vals.at(s)).assume_init_drop() } } }
@@ -5007,12 +5021,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn insert<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: K, v: V) {
         self.before_write();
         let f = fam_of(c.of(self));
-        let (s, _) = self.keyed_slot::<K, V>(f, key);
+        let (s, last) = self.keyed_slot::<K, V>(f, key);
         let col = self.keyed_col::<K, V>(f);
-        let had = self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
+        let had = !last && self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
-        let held = had || self.unbury_entry(f, s);
+        let held = had || {
+            // (Nothing panics from here until it is marked present.)
+            if !last { col.arrives(s, &self.gr().fams[f as usize].marks); }
+            self.unbury_entry(f, s)
+        };
         let place = &mut col.vals[s as usize];
         // SAFETY: the slot held a value when `held`. Dropped last: a drop may
         // panic, and the slot holds the new one.
@@ -5058,11 +5076,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.record(id(f, s));
     }
 
-    /// `key`'s slot in collection `f`, made if it has none; whether made.
+    /// `key`'s slot in collection `f`, made if it has none; whether an entry
+    /// there is known to come last by its slot (`Arrivals::add` finds out).
     #[inline(always)]
     pub(crate) fn keyed_slot<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
-        if !(self.gr().fams[f as usize].free.is_empty() && col.owed.is_empty()) { return self.keyed_reuse::<K, V>(f, key); }
+        if !(self.gr().fams[f as usize].free.is_empty() && col.plain) { return (self.keyed_reuse::<K, V>(f, key), false); }
         let KeyedData { index, keys, vals, .. } = col;
         // Made with its index entry, no code of the user's between: it may
         // panic.
@@ -5076,7 +5095,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// The same, where keys have gone: a new key takes a slot one left.
     #[inline(never)]
-    fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
+    fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> u32 {
         /// Dropped by a panic of the keys': the slot is as it was, left by
         /// the key it has (which may be out of the index).
         struct Left<'a, M: Mode, B: Brand>(&'a Cx<M, B>, u32, u32);
@@ -5090,7 +5109,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
         }
         let col = self.keyed_col::<K, V>(f);
-        if let Some(s) = col.index.get(&key) { return (s, false); }
+        if let Some(s) = col.index.get(&key) { return s; }
         let own = key.clone();
         match self.left_slot(f, col) {
             Some(s) => {
@@ -5106,7 +5125,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     _old = Some(core::mem::replace(&mut keys[s as usize], own));
                     s
                 });
-                (s, true)
+                s
             }
             None => {
                 let KeyedData { index, keys, vals, .. } = col;
@@ -5115,7 +5134,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     vals.push(MaybeUninit::uninit());
                     self.g().fams[f as usize].slot();
                     keys.len() as u32 - 1
-                })
+                }).0
             }
         }
     }
@@ -5134,7 +5153,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fam.marks.clear(FREED, s);
             if !fam.marks.get(GHOST, s) || fam.marks.get(PRESENT, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
             // (It reads the graph: `fam` is borrowed anew after.)
-            if self.slot_owed(f, s) { self.g().fams[f as usize].marks.set(FREED, s); col.owed.push(s); continue; }
+            if self.slot_owed(f, s) { self.g().fams[f as usize].marks.set(FREED, s); col.owed.push(s); col.plain = false; continue; }
             if self.gr().fams[f as usize].marks.get(PINNED, s) && !self.end_entry(f, s) { continue; }
             self.g().fams[f as usize].marks.clear(GHOST, s);
             self.g().acts.undeclare(|y| y == id(f, s));
@@ -5247,11 +5266,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
+    /// Slot `s` of collection `f` has no entry any more, if it had one: off
+    /// the marks and the order at once.
+    #[inline(always)]
+    pub(crate) fn entry_leaves(&self, f: u32, s: u32) {
+        let fam = &mut self.g().fams[f as usize];
+        // SAFETY: the column, its keys' and values' types left out (the layout
+        // is the same); nothing borrows the order while an entry goes.
+        if fam.marks.clear(PRESENT, s) { unsafe { (*(fam.vals as *mut KeyedData<(), ()>)).came.remove(s) } }
+    }
+
     /// Slot `s` of collection `f` has no entry any more: another key's to
     /// take, once nothing reads its entry's model cells.
     pub(crate) fn entry_gone(&self, f: u32, s: u32) {
+        self.entry_leaves(f, s);
         let fam = &mut self.g().fams[f as usize];
-        fam.marks.clear(PRESENT, s);
         // (Where handles are checked, one of the entry's cells is refused
         // from then on: `end_entry`.)
         if fam.marks.get(PINNED, s) && !B::CHECKED { return; }
@@ -5353,7 +5382,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.after_write();
     }
 
-    /// Removes every entry `keep` refuses; how many went. Each goes as
+    /// Removes every entry `keep` refuses, asked in [`iter`](Self::iter)'s
+    /// order; how many went. Each goes as
     /// [`remove`](Self::remove) takes it: `cx.retain(tasks, |_, t| !t.done)`.
     pub fn retain<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, mut keep: impl FnMut(&K, &V) -> bool) -> usize {
         let gone: Vec<K> = self.iter(c).filter(|(k, v)| !keep(k, v)).map(|(k, _)| k.clone()).collect();
@@ -5363,8 +5393,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Removes `key`'s entry; its value, if it had one. Sums take off its
     /// value, and rules that read the key run again (and see it missing).
-    /// Its place is another key's to take, so [`iter`](Self::iter)'s order
-    /// is not the order entries came in once some have gone.
     pub fn remove<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: &K) -> Option<V> {
         self.before_write();
         let f = fam_of(c.of(self));
@@ -5383,8 +5411,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Some(v)
     }
 
-    /// The keys of `c`, in order (`iter` goes by slot): read from its
-    /// index, which keeps them sorted, without a sort.
+    /// The keys of `c`, sorted ([`iter`](Self::iter) goes by when they were
+    /// added): read from its index, which keeps them so, without a sort.
     pub fn keys_in_order<C: Collection<B>>(&self, c: C) -> Vec<C::K> where C::K: Ord + Clone {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }
@@ -5401,17 +5429,48 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
-    /// Iterate over the current entries, in no order to rely on
-    /// ([`keys_in_order`](Self::keys_in_order) goes by key; a new entry
-    /// takes the place of one removed). For a result maintained across
-    /// edits, start with [`Keyed::incremental`] or [`Projection::incremental`].
+    /// Iterate over the current entries, in the order they were added: a
+    /// write to one leaves it where it is, and a key removed and added again
+    /// comes last ([`keys_in_order`](Self::keys_in_order) goes by key). A
+    /// projection's, in the order its rule first gave them: a run that keeps
+    /// a key keeps its place. For a result maintained across edits, start
+    /// with [`Keyed::incremental`] or [`Projection::incremental`].
+    ///
+    /// ```
+    /// craft_planes::root(|cx| {
+    ///     let tasks = cx.keyed::<u32, &str>();
+    ///     for (id, name) in [(7, "wash"), (2, "dry"), (5, "fold")] { cx.insert(tasks, id, name); }
+    ///     cx.remove(tasks, &7);
+    ///     cx.insert(tasks, 1, "iron");
+    ///     assert_eq!(cx.iter(tasks).map(|(id, _)| *id).collect::<Vec<_>>(), [2, 5, 1]);
+    /// });
+    /// ```
     pub fn iter<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = (&'a C::K, &'a C::V)> where C::K: Ord + Clone + 'a, C::V: 'a {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }
         self.read_whole(f);
-        let col = self.keyed_ref::<C::K, C::V>(f);
-        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
-        col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))
+        self.entries(f).map(|(_, k, v)| (k, v))
+    }
+
+    /// Collection family `f`'s entries, each with its slot, in the order they
+    /// came in.
+    #[inline]
+    fn entries<'a, K: 'a, V: 'a>(&'a self, f: u32) -> impl Iterator<Item = (u32, &'a K, &'a V)> {
+        let col = self.keyed_ref::<K, V>(f);
+        // SAFETY: an entry's slot holds a value, and `&Cx` takes none away.
+        self.slots_in_order(f, col).map(|s| (s, &col.keys[s as usize], unsafe { col.vals[s as usize].assume_init_ref() }))
+    }
+
+    /// The slots of its entries, in that order.
+    #[inline]
+    fn slots_in_order<'a, K, V>(&self, f: u32, col: &'a KeyedData<K, V>) -> impl Iterator<Item = u32> + use<'a, M, B, K, V> {
+        match col.came.linked() {
+            None => {
+                let present = self.gr().fams[f as usize].marks.plane(PRESENT);
+                InOrder::Slots((0..col.keys.len() as u32).filter(move |&s| present.contains(s)))
+            }
+            Some(slots) => InOrder::Linked(slots),
+        }
     }
 }
 
@@ -5505,7 +5564,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
     }
 
-    /// Map `m`'s entries, `(key, value)`, in the collection's slot order:
+    /// Map `m`'s entries, `(key, value)`, in the collection's order (`iter`'s):
     /// a group read (the rule runs again when an entry comes or goes, or a
     /// value read changes).
     #[inline(always)]
@@ -5517,7 +5576,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let d = self.keyed_ref::<Mp::K, ()>(src);
         let n = d.keys.len() as u32;
         if n > 0 { self.map_member::<Mp::W>(mf, n - 1); }
-        MapIter { cx: self, mf, src, keys: &d.keys, slots: 0..n, _w: PhantomData }
+        let slots = match d.came.linked() { None => InOrder::Slots(0..n), Some(slots) => InOrder::Linked(slots) };
+        MapIter { cx: self, mf, src, keys: &d.keys, slots, _w: PhantomData }
     }
 
     /// The collection map family `m` is over.
@@ -5605,14 +5665,17 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
 /// member brought up to date and read. (A named type, its `next` inlined:
 /// as closures, they stopped being inlined into the caller's loop once
 /// `map_iter` took any map handle, 6.6% on `map`.)
-struct MapIter<'a, M: Mode, B: Brand, K, W> { cx: &'a Cx<M, B>, mf: u32, src: u32, keys: &'a Held<K>, slots: core::ops::Range<u32>, _w: PhantomData<fn() -> W> }
+struct MapIter<'a, M: Mode, B: Brand, K, W> { cx: &'a Cx<M, B>, mf: u32, src: u32, keys: &'a Held<K>, slots: InOrder<core::ops::Range<u32>, Linked<'a>>, _w: PhantomData<fn() -> W> }
 
 impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
     type Item = (&'a K, &'a W);
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         let (cx, src) = (self.cx, self.src);
-        let s = self.slots.find(|&s| cx.gr().fams[src as usize].marks.get(PRESENT, s))?;
+        let s = match &mut self.slots {
+            InOrder::Slots(slots) => slots.find(|&s| cx.gr().fams[src as usize].marks.get(PRESENT, s)),
+            InOrder::Linked(slots) => slots.next(),
+        }?;
         let x = id(self.mf, s);
         cx.fetch(x);
         Some((&self.keys[s as usize], cx.mapped_value::<W>(x)))
@@ -5621,12 +5684,22 @@ impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
     #[inline(always)]
     fn fold<Acc, G: FnMut(Acc, Self::Item) -> Acc>(self, init: Acc, mut g: G) -> Acc {
         let (cx, src, mf, keys) = (self.cx, self.src, self.mf, self.keys);
-        self.slots.fold(init, move |acc, s| {
+        let InOrder::Slots(slots) = self.slots else { return self.fold_linked(init, g) };
+        slots.fold(init, move |acc, s| {
             if !cx.gr().fams[src as usize].marks.get(PRESENT, s) { return acc; }
             let x = id(mf, s);
             cx.fetch(x);
             g(acc, (&keys[s as usize], cx.mapped_value::<W>(x)))
         })
+    }
+}
+
+impl<'a, M: Mode, B: Brand, K, W: 'a> MapIter<'a, M, B, K, W> {
+    /// `fold`, by the links: apart, so that the other's loop stays inlined.
+    #[inline(never)]
+    fn fold_linked<Acc, G: FnMut(Acc, <Self as Iterator>::Item) -> Acc>(self, mut acc: Acc, mut g: G) -> Acc {
+        for item in self { acc = g(acc, item) }
+        acc
     }
 }
 

@@ -209,7 +209,7 @@ impl<B: Brand, H: Under<B>, K: Ord + Clone, V> ByKey<B> for Family<K, V, H> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Collection family `f`'s slot of `key`, if the entry is there.
-    fn entry_slot<K: Ord + Clone>(&self, f: u32, key: &K) -> Option<u32> {
+    pub(crate) fn entry_slot<K: Ord + Clone>(&self, f: u32, key: &K) -> Option<u32> {
         let s = self.keyed_ref::<K, ()>(f).index.get(key)?;
         self.gr().fams[f as usize].marks.get(PRESENT, s).then_some(s)
     }

@@ -1,4 +1,5 @@
-//! Order matters here: cat("a","b") != cat("b","a").
+//! Order matters here: cat("a","b") != cat("b","a"). A fold goes by the
+//! entries' slots, which is `iter`'s order until a slot is used again.
 use craft_planes::{Cx, root};
 use std::{cell::Cell, rc::Rc};
 
@@ -51,17 +52,26 @@ fn grow_remove_reinsert_filter_reorder_and_read_mid_transaction() {
             .incremental()
             .filter(|_: &Cx, _, s: &String| s.starts_with('a'))
             .fold(cx, String::new(), cat);
+        // The items of a fold: a letter and digits each.
+        let items = |s: &str| -> Vec<String> {
+            s.split_inclusive(|c: char| c.is_ascii_digit())
+                .fold(vec![], |mut l: Vec<String>, p| {
+                    match l.last_mut() {
+                        Some(last) if !p.starts_with(['a', 'b']) => last.push_str(p),
+                        _ => l.push(p.into()),
+                    }
+                    l
+                })
+        };
         let check = |cx: &Cx| {
-            let all = cx.iter(c).map(|(_, s)| s.as_str()).collect::<String>();
-            let subset = cx
-                .iter(c)
-                .filter(|(_, s)| s.starts_with('a'))
-                .map(|(_, s)| s.as_str())
-                .collect::<String>();
-            assert_eq!(
-                cx[reduce].as_deref(),
-                (!all.is_empty()).then_some(all.as_str())
-            );
+            // Every entry once, and in one order for all three.
+            let all = cx[reduce].clone().unwrap_or_default();
+            let (mut got, mut want) = (items(&all), cx.iter(c).map(|(_, s)| s.clone()).collect::<Vec<_>>());
+            let subset = got.iter().filter(|s| s.starts_with('a')).cloned().collect::<String>();
+            got.sort();
+            want.sort();
+            assert_eq!(got, want);
+            assert_eq!(cx[reduce].is_none(), want.is_empty());
             assert_eq!(cx[mapped_fold], all.to_uppercase());
             assert_eq!(cx[filtered], subset);
         };

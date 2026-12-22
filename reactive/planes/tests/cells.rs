@@ -213,11 +213,11 @@ fn len_and_keys() {
         assert_eq!((cx[len], cx[keys].clone()), (0, vec![]));
         cx.insert(c, 5, 0);
         cx.insert(c, 2, 0);
-        assert_eq!((cx[len], cx[keys].clone()), (2, vec![5, 2]), "slot order");
+        assert_eq!((cx[len], cx[keys].clone()), (2, vec![5, 2]), "as inserted");
         cx.remove(c, &5);
         assert_eq!((cx[len], cx[keys].clone()), (1, vec![2]));
         cx.insert(c, 5, 1);
-        assert_eq!((cx[len], cx[keys].clone()), (2, vec![5, 2]), "a key back takes its slot back");
+        assert_eq!((cx[len], cx[keys].clone()), (2, vec![2, 5]), "a key back comes last");
         assert_eq!(runs.get(), 4);
     });
 }

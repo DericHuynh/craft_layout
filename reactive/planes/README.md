@@ -222,10 +222,10 @@ The stages are `map`, `filter`, `filter_map` and `inspect`; ordering is
 A stage may read other cells. When one of those changes, the chain looks at
 every entry again.
 
-`cx.iter(items)` goes over the entries. Its order is the order of their
-places in memory: a new entry may take the place of one removed, or the one
-kept for a key that a rule looked for before it was there. Use
-`cx.keys_in_order`, or a sorted chain, where order matters.
+`cx.iter(items)` goes over the entries in the order they were added. A write
+to an entry leaves it where it is, and a key removed and added again comes
+last. For another order use `cx.keys_in_order`, which sorts by key, or a
+sorted chain.
 
 If each entry's result is expensive or is read by itself, keep it, with
 `cx.map(items, |cx, key, value| …)`: a cell per entry.

@@ -668,7 +668,8 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     /// The items combined by `op` from `identity`, kept as a segment tree
     /// over the entries (O(log n) a change; `op` needs no inverse). `op`
     /// should be associative and commutative, `identity` its identity, for
-    /// the result to be the same whatever order entries come in.
+    /// the result to be the same whatever order entries come in (it is not
+    /// always [`Cx::iter`]'s).
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn fold<F: Fn(&S::Out, &S::Out) -> S::Out + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, identity: S::Out, op: F) -> Derived<S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.sink(cx, FoldA { op, identity }) }
 

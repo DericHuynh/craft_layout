@@ -308,13 +308,13 @@ fn a_chain_over_a_projection_it_reads_by_key_sees_its_whole_refold() {
         let cut = cx.input(10u32);
         let kept = items.incremental().filter_map(move |cx: &Cx, _: &u32, &v: &u32| (v < cx[cut]).then_some(())).collect(cx);
         let shown = items.incremental().filter_map(move |cx: &Cx, k: &u32, &v: &u32| cx.get(kept, k).map(|_| v)).collect(cx);
-        let keys = cx.derive(move |cx| cx.keys_in_order(shown));
+        let keys = cx.derive(move |cx| cx.keys(shown).copied().collect::<Vec<_>>());
         assert_eq!(cx[keys], (0..10).collect::<Vec<_>>());
         cx[cut] = 15;
         *cx.get_mut(items, &3).unwrap() = 30;
         assert_eq!(cx[keys], (0..15).filter(|&k| k != 3).collect::<Vec<_>>());
         cx[cut] = 5;
         *cx.get_mut(items, &3).unwrap() = 3;
-        assert_eq!(cx[keys], (0..5).collect::<Vec<_>>());
+        assert_eq!(cx[keys], [0, 1, 2, 4, 3], "3 left, and is back");
     });
 }

@@ -1,6 +1,6 @@
 //! Collections a cell writes (FAMILIES.md step D, outputs): `project`, a
 //! rule editing a collection through a [`Draft`]; and a chain's `collect`
-//! in key order, kept entry by entry.
+//! by key, kept entry by entry.
 //!
 //! A projection is two families made one after the other: its collection
 //! (an ordinary collection's column, `f`) and its producer, the cell that
@@ -83,11 +83,9 @@ impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> 
         let s = col.index.get(key)?;
         self.cx.gr().fams[self.f as usize].marks.get(PRESENT, s).then(|| unsafe { col.vals[s as usize].assume_init_ref() })
     }
-    /// The entries now, in slot order.
+    /// The entries now, in the order their keys came.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        let col = self.cx.keyed_ref::<K, V>(self.f);
-        let fam = &self.cx.gr().fams[self.f as usize];
-        col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| fam.marks.get(PRESENT, *s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))
+        self.cx.entries(self.f).map(|(_, k, v)| (k, v))
     }
     /// Removes every entry.
     pub fn clear(&mut self) { self.reconcile(core::iter::empty()) }
@@ -109,7 +107,9 @@ impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> 
         keys
     }
     /// Makes the collection exactly `pairs`: each set (equal values left
-    /// alone), every other key removed.
+    /// alone), every other key removed. The keys it had keep their places
+    /// ([`Cx::iter`]'s order), whatever theirs in `pairs`; new ones come
+    /// after them.
     pub fn reconcile(&mut self, pairs: impl IntoIterator<Item = (K, V)>) {
         let mut seen = Plane::default();
         for (k, v) in pairs { if let Some(s) = self.cx.out_write(self.f, &k, Some(v)) { seen.insert(s); } }
@@ -139,7 +139,7 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
     fn clear(&mut self, _: &Plane, _: &Plane) { self.0.rule = None; }
 }
 
-/// `collect` in key order: the chain's items, entry by entry (the noted
+/// `collect` by key: the chain's items, entry by entry (the noted
 /// entries since it ran: those written, and those whose stages read a
 /// cell that changed; all of them when such a cell is read by many).
 /// `slots`: each source slot's output slot, as last found (checked by
@@ -194,16 +194,14 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         } else {
             deltas.clear();
             reads.clear();
-            let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
             let mut seen = Plane::default();
             let slots = unsafe { &mut *self.slots.get() };
             if slots.len() < col.vals.len() { slots.resize(col.vals.len(), u32::MAX); }
             reads.live = 0;
-            for (s, v) in col.vals.iter().enumerate() {
-                if !present.contains(s as u32) { continue; }
+            for (s, key, v) in cx.entries::<K, V>(self.src) {
                 reads.live += 1;
-                let key = &col.keys[s];
-                if let Some(t) = apply(s as u32, key, unsafe { v.assume_init_ref() }, reads) {
+                if let Some(t) = apply(s, key, v, reads) {
+                    let s = s as usize;
                     let o = {
                         let out = cx.keyed_col::<K, S::Out>(self.out);
                         let o = slots[s];
@@ -334,7 +332,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let held = had || (v.is_some() && self.unbury_entry(f, s));
         let arrives_or_goes = had != v.is_some();
         let old = match v {
-            Some(v) => { let old = core::mem::replace(&mut col.vals[s as usize], MaybeUninit::new(v)); self.g().fams[f as usize].marks.set(PRESENT, s); old }
+            Some(v) => {
+                let old = core::mem::replace(&mut col.vals[s as usize], MaybeUninit::new(v));
+                let marks = &mut self.g().fams[f as usize].marks;
+                if !had { col.arrives(s, marks); }
+                marks.set(PRESENT, s);
+                old
+            }
             None => { self.entry_gone(f, s); core::mem::replace(&mut col.vals[s as usize], MaybeUninit::uninit()) }
         };
         self.changed(id(f, s));
@@ -360,7 +364,9 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// The items as a collection, by key (each entry's item; an entry the
     /// stages leave out, absent), kept entry by entry: a write to an entry
     /// runs its stages alone, and a reader of a key runs again only when
-    /// that key's item changes. Composes: a projection's own chains.
+    /// that key's item changes. [`Cx::iter`] goes over them in the order they
+    /// came here: at first the source's, then an entry the stages let in last.
+    /// Composes: a projection's own chains.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect(mut self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
         self.make(cx);

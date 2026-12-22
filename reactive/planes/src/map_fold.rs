@@ -159,7 +159,7 @@ fn entries<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq>(cx: &mut Cx<
     cx.check_at(c.stamp, c.id);
     let m = fam_of(c.id);
     let src = cx.map_src(m);
-    let p = cx.new_projection(Sorted::new(), Kind::MapFold, |out| fold_col::<M, B, K, W, _>(m, src, EntriesA { out }));
+    let p = cx.new_projection(Sorted::new(), Kind::MapFold, |out| fold_col::<M, B, K, W, _>(m, src, EntriesA { src, out }));
     cx.fam_over(fam_of(project::producer(fam_of(p.id))), &[m, src]);
     p
 }
@@ -252,7 +252,9 @@ impl<Mp, M: Mode> MapChain<Mp, M> {
 
     /// The members' values as a collection, by the entries' keys: a reader
     /// of a key runs again only when that key's value changes. Keeps every
-    /// member up to date while read.
+    /// member up to date while read. [`Cx::iter`] goes over them as the
+    /// entries came to the map's collection; one gone and back between two
+    /// reads keeps its place here.
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub fn collect<B: Brand>(self, cx: &mut Cx<M, B>) -> Projection<Mp::K, Mp::W, B> where Mp: MapOf<B>, Mp::K: Ord + Clone + Shares<M> + Outlives<B>, Mp::W: Clone + PartialEq + Shares<M> + Outlives<B> {
         let (id, stamp) = self.map.place();

@@ -76,8 +76,8 @@ fn members_made_under_a_group_reader() {
 
 // ------------------------------------------------------------ collections
 
-/// Insert, get, get_mut, remove; a key removed and inserted again takes
-/// its slot back; iteration is in slot order (first insertion).
+/// Insert, get, get_mut, remove; iteration is in the order of insertion, a
+/// key removed and inserted again last.
 #[test]
 fn collection_basics() {
     craft_planes::root(|cx| {
@@ -95,7 +95,7 @@ fn collection_basics() {
         assert_eq!(cx.iter(c).count(), 1);
         cx.insert(c, "c", 3);
         cx.insert(c, "b", 4);
-        assert_eq!(cx.iter(c).collect::<Vec<_>>(), vec![(&"c", &3), (&"a", &11), (&"b", &4)], "c took b's place");
+        assert_eq!(cx.iter(c).collect::<Vec<_>>(), vec![(&"a", &11), (&"c", &3), (&"b", &4)]);
         assert_eq!(cx.keys_in_order(c), ["a", "b", "c"]);
     });
 }
@@ -644,8 +644,8 @@ fn a_map_reading_a_cell_iterated() {
         assert_eq!(cx[total], 20);
         assert_eq!(cx.map_iter(m).map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), vec![("b", 20)]);
         cx.insert(c, "a", 3);
-        // Slot order: "a" takes its slot back (first inserted).
-        assert_eq!(cx.map_iter(m).map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), vec![("a", 30), ("b", 20)]);
+        // "a" is back, last.
+        assert_eq!(cx.map_iter(m).map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), vec![("b", 20), ("a", 30)]);
     });
 }
 

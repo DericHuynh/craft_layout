@@ -898,7 +898,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 // SAFETY: the column lives with the graph.
                 let old = unsafe { (*self.gr().fams[f as usize].ops).entry(s) };
                 self.note_whole(f, s, Some(old));
-                self.g().fams[f as usize].marks.clear(PRESENT, s);
+                self.entry_leaves(f, s);
                 self.changed(id(f, s));
             });
         }

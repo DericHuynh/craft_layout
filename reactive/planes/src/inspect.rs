@@ -145,7 +145,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// - no clean cell reads a source that is not clean (`pull.rs`'s `inv`;
     ///   a disposed source is passed over: reading it panics);
     /// - readers and sources agree (`edges.rs`);
-    /// - each collection's key index is one-to-one with its slots' keys;
+    /// - each collection's key index is one-to-one with its slots' keys, and
+    ///   the order its entries came in has each of them, once;
     /// - every clean derived cell is its rule run again (`__audit`: the
     ///   from-scratch value, `consistency.rs`).
     #[cfg(feature = "oracle")]
@@ -160,7 +161,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let fam = &g.fams[f as usize];
             if fam.kind == Kind::Keyed {
                 // SAFETY: the column lives with the graph.
-                if let Err(e) = unsafe { (*fam.ops).oracle_index() } { bad.push(alloc::format!("family {f}: {e}")); }
+                let checked = unsafe { (*fam.ops).oracle_index().and_then(|()| (*(fam.vals as *const KeyedData<(), ()>)).came.check(&fam.marks.plane(PRESENT))) };
+                if let Err(e) = checked { bad.push(alloc::format!("family {f}: {e}")); }
             }
             for s in 0..fam.readers.len() as u32 {
                 let x = id(f, s);

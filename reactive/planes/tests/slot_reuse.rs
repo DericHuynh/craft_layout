@@ -220,6 +220,7 @@ fn every_consumer_against_one_from_scratch() {
         root(|cx| {
             let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let mut truth = BTreeMap::<u64, u64>::new();
+            let mut order = Vec::<u64>::new();
             let c = cx.keyed::<u64, u64>();
             let k = cx.input(3u64);
             let sum = c.incremental().map(move |cx, _, v| v * cx[k]).sum(cx);
@@ -250,8 +251,8 @@ fn every_consumer_against_one_from_scratch() {
                 cx.transaction(|cx| for _ in 0..rng.below(6) {
                     let key = rng.below(span);
                     match rng.below(10) {
-                        0..5 => { let v = rng.below(50); cx.insert(c, key, v); truth.insert(key, v); }
-                        5..8 => { let key = if rng.below(2) == 0 { truth.keys().next().copied().unwrap_or(key) } else { key }; assert_eq!(cx.remove(c, &key), truth.remove(&key)); }
+                        0..5 => { let v = rng.below(50); cx.insert(c, key, v); if truth.insert(key, v).is_none() { order.push(key); } }
+                        5..8 => { let key = if rng.below(2) == 0 { truth.keys().next().copied().unwrap_or(key) } else { key }; assert_eq!(cx.remove(c, &key), truth.remove(&key)); order.retain(|k| *k != key); }
                         8 => if let Some(v) = cx.get_mut(c, &key) { *v += 1; *truth.get_mut(&key).unwrap() += 1; },
                         _ => { assert_eq!(cx.map_get(over, &key).copied(), truth.get(&key).map(|v| v * factor + key)); }
                     }
@@ -296,8 +297,7 @@ fn every_consumer_against_one_from_scratch() {
                     assert_eq!(copy, truth, "changed_since, {at}");
                 }
                 if ask(&mut rng) { cx.flush(); assert_eq!(told.borrow()[&0], truth.keys().copied().collect::<Vec<_>>(), "effect, {at}"); }
-                let mut got: All = cx.iter(c).map(|(k, v)| (*k, *v)).collect(); got.sort();
-                assert_eq!(got, truth.iter().map(|(k, v)| (*k, *v)).collect::<All>(), "iter, {at}");
+                assert_eq!(cx.iter(c).map(|(k, v)| (*k, *v)).collect::<All>(), order.iter().map(|k| (*k, truth[k])).collect::<All>(), "iter, {at}");
             }
         });
     }
