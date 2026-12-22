@@ -34,6 +34,20 @@ fn main() {
         "same" => { let a = cx.input(7u64); let d = cx.derive(move |cx| cx[a] + 1); for _ in 0..200_000 { cx[a] = 7; black_box(cx[d]); } }
         "setnew" => { let a = cx.input(0u64); let d = cx.derive(move |cx| cx[a] + 1); for i in 0..200_000 { cx.set(a, i + 1); black_box(cx[d]); } }
         "insert" => { let rows = cx.keyed::<u32, u64>(); for k in 0..200_000 { cx.insert(rows, k, 0); } }
+        "rewrite" => { let rows = cx.keyed::<u32, u64>(); for i in 0..200_000u32 { cx.insert(rows, i % 1000, i as u64); } }
+        // A queue of 1,000: keys go at the front, others take their slots.
+        "queue" => { let rows = cx.keyed::<u32, u64>(); for k in 0..200_000 { cx.insert(rows, k, 0); if k >= 1000 { cx.remove(rows, &(k - 1000)); } } }
+        // 10,000 entries read 1,000 times, whole and one by one; `left`:
+        // once a new key has the slot of one removed.
+        "iter" | "iterleft" | "next" | "nextleft" => {
+            let c = cx.keyed::<u32, u64>();
+            for k in 0..10_000 { cx.insert(c, k, k as u64); }
+            if which.ends_with("left") { cx.remove(c, &0); cx.insert(c, 10_000, 0); }
+            for _ in 0..1000 {
+                if which.starts_with("iter") { black_box(cx.iter(c).map(|(_, v)| *v).sum::<u64>()); }
+                else { let mut n = 0; for (k, v) in cx.iter(c) { n += *k as u64 ^ v; } black_box(n); }
+            }
+        }
         "shared" => { let a = cx.input(0u64); let ds: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[a] ^ i)).collect(); for r in 0..20 { cx[a] = r; for &d in &ds { black_box(cx[d]); } } }
         "effects" => { let a = cx.input(0u64); for i in 0..10_000u64 { cx.effect(move |cx| cx[a] ^ i, |_, v| { black_box(v); }); } cx.flush(); for r in 0..20 { cx.transaction(|cx| cx[a] = r + 1); } }
         "members" => { let a = cx.input(1u64); let m = cx.family(move |cx, &k: &u32| cx[a] * k as u64); let all = cx.derive(move |cx| (0..10_000u32).map(|k| *cx.at(m, &k)).sum::<u64>()); for r in 0..20 { cx[a] = r + 2; black_box(cx[all]); } }
