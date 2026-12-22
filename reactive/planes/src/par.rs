@@ -153,6 +153,13 @@ fn tls() -> *mut Tls { TLS.with(|t| t.get()) }
 /// A rule met what threads may not do: stopped.
 struct Conflict;
 
+/// Whether this thread runs a rule for a settle of the context at `cx`.
+pub(crate) fn settling(cx: usize) -> bool {
+    let round = unsafe { (*tls()).round };
+    // SAFETY: a round outlives its threads' work in it.
+    !round.is_null() && unsafe { (*round).of == cx }
+}
+
 /// The rule running on this thread kept its new value and panics.
 #[cold]
 pub(crate) fn kept_as_it_fell() { unsafe { (*tls()).fell = PAR; } }
@@ -992,6 +999,7 @@ impl<B: Brand> Cx<Shared, B> {
     fn run_level(&mut self, level: &[Work], pool: Option<&Pool>, settled: &mut Vec<(u32, u32, u64)>, round: &mut Round) -> bool {
         let threads = pool.map_or(1, |p| p.threads);
         let (claims, alone, total) = self.prepare(level, round, pool, threads);
+        round.of = (self as *const Self).addr();
         let outer = core::mem::replace(&mut self.g.get_mut().running, PAR);
         let cx = Shares(self as *const Self);
         // Few blocks for the threads (heavy rules, as a rule): claims of
@@ -1535,6 +1543,8 @@ pub(crate) struct Round {
     lens: Vec<Cursor>,
     /// What each thread waits for (`loops`).
     waits: Vec<std::sync::Mutex<Waits>>,
+    /// The address of the context it settles.
+    of: usize,
     /// Each thread's flag: out of work (its queue empty, nothing to claim),
     /// or not in the round yet. (The others end without one that comes late:
     /// it may be in another round, below a rule that waits for them.)
@@ -1542,7 +1552,7 @@ pub(crate) struct Round {
 }
 
 impl Round {
-    fn new() -> Round { Round { base: Vec::new(), inlvl: Vec::new(), fresh: Vec::new(), chg: Vec::new(), count: Vec::new(), taken: Vec::new(), chgd: Vec::new(), stuck: Vec::new(), counted: Vec::new(), queues: Vec::new(), lens: Vec::new(), waits: Vec::new(), idle: Vec::new() } }
+    fn new() -> Round { Round { base: Vec::new(), inlvl: Vec::new(), fresh: Vec::new(), chg: Vec::new(), count: Vec::new(), taken: Vec::new(), chgd: Vec::new(), stuck: Vec::new(), counted: Vec::new(), queues: Vec::new(), lens: Vec::new(), waits: Vec::new(), of: 0, idle: Vec::new() } }
 
     /// Slot `x`'s block's place, if its family and block are in the round's
     /// span.

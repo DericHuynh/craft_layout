@@ -81,6 +81,32 @@ fn what_cannot_work_says_so() {
     });
 }
 
+/// A rule that a `settle` runs, on this thread or the pool's, is inside the
+/// `write` it is called in: it is told so too, where it waited for the
+/// thread that waits for it. Of another context, it waits its turn.
+#[test]
+fn a_rule_of_a_settle_is_inside_its_write() {
+    ends(|| {
+        let (cx, other) = (SharedCx::new(), SharedCx::new());
+        let y = other.write(|cx| cx.input(1u64));
+        let n = if cfg!(miri) { 20 } else { 500u64 };
+        let (x, own, others) = cx.write(|cx1| {
+            let x = cx1.input(1u64);
+            let own: Vec<_> = (0..n).map(|i| { let cx = cx.clone(); cx1.derive(move |_| cx.read(|cx| cx[x] + i)) }).collect();
+            let others: Vec<_> = (0..n).map(|i| { let other = other.clone(); cx1.derive(move |cx| cx[x] + i + other.read(|cx| cx[y])) }).collect();
+            (x, own, others)
+        });
+        for threads in [1, 3] {
+            let s = said(|| cx.write(|cx| { cx[x] += 1; cx.__settle_with(threads, 0) }));
+            assert!(s.contains("inside its own"), "{threads} threads: {s}");
+            // Outside a `write` they are right.
+            assert_eq!(cx.read(|cx| (cx[own[3]], cx[others[4]])), cx.read(|cx| (cx[x] + 3, cx[x] + 5)));
+        }
+        let pool = craft_planes::Pool::new(2);
+        cx.write(|cx| { cx[x] += 1; cx.settle_for(&pool, others.iter().copied()) });
+    });
+}
+
 /// Another thread waits for the outer read to end, not the one in it.
 #[test]
 fn another_thread_waits_for_the_outermost_read() {

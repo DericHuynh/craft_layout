@@ -53,7 +53,8 @@ impl<T> Lock<T> {
 ///
 /// A thread may [`read`](Self::read) inside its own `read`. Anything else
 /// inside its own `read` or `write` (in an effect too: a `write` delivers
-/// it) panics: use the `cx` the closure is given.
+/// it; in a rule `settle` runs, on whichever thread) panics: use the `cx`
+/// the closure is given.
 #[derive(Clone)]
 pub struct SharedCx(Arc<Lock<RefCell<Cx<Shared>>>>);
 
@@ -68,11 +69,15 @@ impl SharedCx {
     /// Whether this thread is in a `read` or `write`.
     pub(crate) fn inside(&self) -> bool { self.0.mine() }
 
+    /// Whether this thread runs a rule of the context for a `settle`, in a
+    /// `write` of the thread that waits for it. (Its address alone.)
+    fn settling(&self) -> bool { crate::par::settling(self.0.value.as_ptr().addr()) }
+
     /// Makes or changes cells; the effects their changes reach run after,
     /// on this thread.
     #[track_caller]
     pub fn write<R>(&self, f: impl FnOnce(&mut Cx<Shared>) -> R) -> R {
-        if self.inside() { panic!("a shared context written inside its own `read` or `write`: use the `cx` a `write` or an effect is given, or write after the `read`") }
+        if self.inside() || self.settling() { panic!("a shared context written inside its own `read` or `write`: use the `cx` a `write` or an effect is given, or write after the `read`") }
         self.0.with(|cx| {
             let mut cx = cx.borrow_mut();
             let r = f(&mut cx);
@@ -84,7 +89,8 @@ impl SharedCx {
     /// Reads cells.
     #[track_caller]
     pub fn read<R>(&self, f: impl FnOnce(&Cx<Shared>) -> R) -> R {
-        if self.inside() && self.0.with(|cx| cx.try_borrow().is_err()) { panic!("a shared context read inside its own `write`: use the `cx` the `write`, or its effect or rule, is given") }
+        let written = if self.inside() { self.0.with(|cx| cx.try_borrow().is_err()) } else { self.settling() };
+        if written { panic!("a shared context read inside its own `write`: use the `cx` the `write`, or its effect or rule, is given") }
         self.0.with(|cx| f(&cx.borrow()))
     }
 }
