@@ -202,7 +202,9 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
                     let o = {
                         let out = cx.keyed_col::<K, S::Out>(self.out);
                         let o = slots[s];
-                        (out.keys.get(o as usize) == Some(key)).then_some(o)
+                        // (One without an entry goes by the index: its
+                        // key may have another since.)
+                        ((o as usize) < out.keys.len() && cx.gr().fams[self.out as usize].marks.get(PRESENT, o) && out.keys[o as usize] == *key).then_some(o)
                     };
                     let o = o.unwrap_or_else(|| { let o = cx.keyed_slot::<K, S::Out>(self.out, key.clone()).0; slots[s] = o; o });
                     cx.out_write_slot::<K, S::Out>(self.out, o, Some(t));

@@ -41,11 +41,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// works in. What the thread did, kept here so a pull deep in a rule can
 /// add to it: `blocks`, `odd` (slots to commit one by one, their reads in
 /// `odd_reads`), `ready` (slots made ready), `panic`; `stack`: the slots
-/// this thread is running, outermost first.
+/// this thread is running, outermost first. `fell`: the rule that panicked
+/// with a new value kept (`PAR` until its slot is known).
 struct Tls {
     reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id, round: *const Round,
     blocks: ManuallyDrop<Vec<Block>>, odd: ManuallyDrop<Odd>, odd_reads: ManuallyDrop<Vec<Id>>, ready: ManuallyDrop<Vec<Id>>,
-    panic: Option<Box<dyn core::any::Any + Send>>, stack: ManuallyDrop<Vec<Id>>,
+    panic: Option<Box<dyn core::any::Any + Send>>, fell: Id, stack: ManuallyDrop<Vec<Id>>,
     runs: ManuallyDrop<Vec<Live>>,
 }
 
@@ -64,7 +65,7 @@ std::thread_local! {
     static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls {
         reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
         blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
-        panic: None, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()),
+        panic: None, fell: NONE, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()),
     }) };
 }
 
@@ -75,6 +76,10 @@ fn tls() -> *mut Tls { TLS.with(|t| t.get()) }
 
 /// A rule met what threads may not do: stopped.
 struct Conflict;
+
+/// The rule running on this thread kept its new value and panics.
+#[cold]
+pub(crate) fn kept_as_it_fell() { unsafe { (*tls()).fell = PAR; } }
 
 /// Stops the running rule (its thread catches it; no panic message).
 #[cold]
@@ -533,7 +538,7 @@ const WAITS_FOR: u8 = 1;
 const STOPPED: u8 = 2;
 
 /// What a thread did.
-struct Done { blocks: Vec<Block>, odd: Vec<(Id, u8, u32)>, reads: Vec<Id>, panic: Option<Box<dyn core::any::Any + Send>> }
+struct Done { blocks: Vec<Block>, odd: Vec<(Id, u8, u32)>, reads: Vec<Id>, panic: Option<Box<dyn core::any::Any + Send>>, fell: Id }
 
 /// The context, to hand to threads: they only read the graph (`gr`), and
 /// write the values of the blocks they claim.
@@ -883,6 +888,7 @@ impl<B: Brand> Cx<Shared, B> {
                     self.changed(id(b.fam, s));
                 }
             }
+            if d.fell != NONE { self.kept_as_it_fell(d.fell); }
             if panic.is_none() { panic = d.panic.take(); }
         }
         // The slots of the round not settled a source of which changed:
@@ -1098,6 +1104,7 @@ fn drive<M: Mode, B: Brand>(cx: &Cx<M, B>, ops: *const dyn Ops<M, B>, w: Work, r
             if !p.is::<Conflict>() && !p.is::<crate::NotReady>() {
                 t.reads.truncate(t.start);
                 t.panic = Some(p);
+                if t.fell == PAR { t.fell = x; }
                 ok = false;
                 break;
             }
@@ -1504,5 +1511,6 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         odd: core::mem::take(&mut *t.odd),
         reads: core::mem::take(&mut *t.odd_reads),
         panic: t.panic.take(),
+        fell: core::mem::replace(&mut t.fell, NONE),
     }
 }

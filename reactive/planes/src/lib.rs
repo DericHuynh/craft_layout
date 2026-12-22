@@ -775,16 +775,38 @@ pub(crate) fn site_name<T: ?Sized>() -> &'static str {
     { core::any::type_name::<T>() }
 }
 
-/// Keeps `v` in `slot` (holding a value when `had`): whether it changed.
+/// Keeps `v` in `slot` (holding a value when `had`), the value of the rule
+/// running: whether it changed.
 #[inline(always)]
-fn keep<T: PartialEq>(slot: &mut MaybeUninit<T>, v: T, had: bool) -> bool {
+fn keep<M: Mode, B: Brand, T: PartialEq>(cx: &Cx<M, B>, slot: &mut MaybeUninit<T>, v: T, had: bool) -> bool {
     if had {
         // SAFETY: a slot that had a value holds it.
         let old = unsafe { slot.assume_init_mut() };
         if *old == v { return false; }
-        *old = v;
+        if core::mem::needs_drop::<T>() {
+            // Its destructor may panic, with the new value in place: the
+            // rule runs again, and finds it as it is.
+            let told = Told(cx, cx.gr().running);
+            drop(core::mem::replace(old, v));
+            core::mem::forget(told);
+        } else { *old = v; }
     } else { slot.write(v); }
     true
+}
+
+/// Dropped by a panic after rule `.1`'s new value was kept: its readers are
+/// told now. (One that ran beside others is told of by [`par`].)
+struct Told<'a, M: Mode, B: Brand>(&'a Cx<M, B>, Id);
+
+impl<M: Mode, B: Brand> Drop for Told<'_, M, B> {
+    #[cold]
+    fn drop(&mut self) {
+        let Told(cx, x) = *self;
+        if x == NONE { return; }
+        #[cfg(feature = "std")]
+        if x == PAR { return par::kept_as_it_fell(); }
+        cx.kept_as_it_fell(x);
+    }
 }
 
 /// Where a family is in its end (`scope.rs`).
@@ -2114,6 +2136,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// `x`'s value changed: its readers dirty, theirs check.
     #[inline(always)]
+    /// Rule `x` has a new value and was cut short by a panic since: its
+    /// readers are told, or its value delivered.
+    #[cold]
+    fn kept_as_it_fell(&self, x: Id) {
+        if self.gr().fams[fam_of(x) as usize].kind == Kind::Effect { self.g().fams[fam_of(x) as usize].marks.set(DELIVER, slot_of(x)); }
+        else { self.changed(x); }
+    }
+
     fn changed(&self, x: Id) {
         #[cfg(feature = "diagnostics")]
         self.g().diagnostics.changed(x);
@@ -3776,7 +3806,7 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
         let v = self.task.call(cx, &self.space, s, at);
         // SAFETY: slot `s` was pushed (at `at`); its value is initialized
         // when `had`.
-        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
+        keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     #[cfg(feature = "audit")]
     fn audit(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize)) -> bool {
@@ -4107,7 +4137,7 @@ impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, 
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         let v = self.rules.compute(cx, at);
-        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
+        keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
         // SAFETY: a delivered slot holds its value; it does not move.
@@ -4626,15 +4656,35 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The same, where keys have gone: a new key takes a slot one left.
     #[inline(never)]
     fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
+        /// Dropped by a panic of the keys': the slot is as it was, left by
+        /// the key it has (which may be out of the index).
+        struct Left<'a, M: Mode, B: Brand>(&'a Cx<M, B>, u32, u32);
+        impl<M: Mode, B: Brand> Drop for Left<'_, M, B> {
+            #[cold]
+            fn drop(&mut self) {
+                let fam = &mut self.0.g().fams[self.1 as usize];
+                fam.marks.set(GHOST, self.2);
+                fam.marks.set(FREED, self.2);
+                fam.free.push(self.2);
+            }
+        }
         let col = self.keyed_col::<K, V>(f);
         if let Some(s) = col.index.get(&key) { return (s, false); }
         let own = key.clone();
         match self.left_slot(f, col) {
             Some(s) => {
+                let left = Left(self, f, s);
                 self.vacate(f, s, col as *const KeyedData<K, V> as *const ());
-                col.index.remove(&col.keys[s as usize]);
-                let _old = core::mem::replace(&mut col.keys[s as usize], own);
-                col.index.add(key, s);
+                if col.index.get(&col.keys[s as usize]) == Some(s) { col.index.remove(&col.keys[s as usize]); }
+                // Its own the moment it is in the index (what is dropped
+                // after may panic).
+                let KeyedData { index, keys, .. } = col;
+                let mut _old = None;
+                index.get_or_insert(key, || {
+                    core::mem::forget(left);
+                    _old = Some(core::mem::replace(&mut keys[s as usize], own));
+                    s
+                });
                 (s, true)
             }
             None => {

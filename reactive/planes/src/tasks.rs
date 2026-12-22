@@ -455,7 +455,7 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
                 cx.g().tasks.silent.remove(&x);
                 unsafe { *self.stash.at_in(at) = None };
                 cx.answered(x);
-                keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
+                keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
             }
         }
     }
@@ -483,7 +483,7 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: Par
         let marks = &mut cx.g().fams[self.fam.get() as usize].marks;
         let had = marks.get(PRESENT, s);
         marks.set(PRESENT, s);
-        keep(unsafe { &mut *self.vals.at(s) }, v, had)
+        keep(cx, unsafe { &mut *self.vals.at(s) }, v, had)
     }
     fn current_run(&self, s: u32, run: u32) -> bool {
         // SAFETY: poll_one verified that the slot is live and in bounds.

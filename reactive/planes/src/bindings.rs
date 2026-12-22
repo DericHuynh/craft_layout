@@ -67,7 +67,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
             }
         }
         let v = out.expect("`around` runs the compute");
-        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
+        keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
         // Effects pending (an effect of this round wrote what they read):

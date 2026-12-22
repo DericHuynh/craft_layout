@@ -75,7 +75,7 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for SiteCol<M, B, T, D> {
                 reads.truncate(k);
             }
         }
-        if self.keep { return keep(unsafe { &mut *self.vals.at_in(at) }, v, had); }
+        if self.keep { return keep(cx, unsafe { &mut *self.vals.at_in(at) }, v, had); }
         // SAFETY: on the graph's thread, no delivery under way.
         unsafe { (*self.stash.get()).put(s, v) };
         true
