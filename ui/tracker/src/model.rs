@@ -122,9 +122,9 @@ pub fn back<'c, 'b: 'c>(cx: &mut Ui<'c>, store: Store<'b>) {
     if let Some(previous) = cx[store.history].pop() { cx[store.route] = previous; }
 }
 
-/// The next free key of a collection.
+/// The next free key of a collection: one past its highest.
 pub fn next_key<'c, 'b: 'c, V: 'static>(cx: &Ctx<'c>, keyed: Keyed<'b, u32, V>) -> u32 {
-    cx.keys(keyed).last().map_or(1, |k| k + 1)
+    cx.keys(keyed).max().map_or(1, |k| k + 1)
 }
 
 const PEOPLE: [&str; 6] = ["Ada Lovelace", "Grace Hopper", "Alan Turing", "Barbara Liskov", "Edsger Dijkstra", "Katherine Johnson"];
