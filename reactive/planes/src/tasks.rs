@@ -952,6 +952,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn held(&self, x: Id) -> bool { self.under(x, false) }
 
     /// Whether `x`, about to run, stays as it is (`Tasks::lent`).
+    #[cfg(feature = "std")]
     #[cold]
     pub(crate) fn stays(&self, x: Id) -> bool {
         if !self.gr().tasks.lent.contains_key(&x) || !self.held(x) { return false; }
