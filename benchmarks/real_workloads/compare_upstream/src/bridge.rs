@@ -364,11 +364,22 @@ macro_rules! convert_enum {
 }
 convert_enum!(axis: Axis { X, Y; });
 convert_enum!(arrange: Arrange { Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly; });
-convert_enum!(position: Pos { Start, End, Center; Pixels, Frac });
 convert_enum!(anchor: Anchor { Start, End, Center; Frac });
 convert_enum!(text_mode: TextContent { None, Wrapping, Fixed; });
 convert_enum!(overflow: WindowOverflow { Ignore, Clamp, Flip; });
 convert_enum!(cell_size: MainAxisCellSize { ; Count, Width });
+
+fn position(value: Pos) -> original::Pos {
+    match value {
+        Pos::Start => original::Pos::Start,
+        Pos::End => original::Pos::End,
+        Pos::Center => original::Pos::Center,
+        Pos::Pixels(value) => original::Pos::Pixels(value),
+        Pos::Frac(value) => original::Pos::Frac(value),
+        // The fixtures use only what both engines have.
+        Pos::Offset { .. } => unreachable!(),
+    }
+}
 
 fn size(value: Size) -> original::Size {
     match value {
