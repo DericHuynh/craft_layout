@@ -47,16 +47,24 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// ```
     pub fn forget_unread<K: Ord + Clone, V: PartialEq, H: Under<B>>(&mut self, h: Family<K, V, H>) -> usize {
         let f = fam_of(h.of(self));
+        /// The family's own policy back, unwinding too (a value's destructor
+        /// may panic): it keeps those not looked at yet on its list.
+        struct Back<'a, M: Mode, B: Brand> { cx: &'a mut Cx<M, B>, f: u32, transient: bool, idle: Option<Box<Idle<M, B>>> }
+        impl<M: Mode, B: Brand> Drop for Back<'_, M, B> {
+            fn drop(&mut self) {
+                let fam = &mut self.cx.g.get_mut().fams[self.f as usize];
+                let left = core::mem::replace(&mut fam.idle, self.idle.take());
+                fam.transient = self.transient;
+                if let (Some(idle), Some(left)) = (&mut fam.idle, left) { idle.list.extend(left.list); }
+            }
+        }
         let fam = &mut self.g.get_mut().fams[f as usize];
         // Those a dropped member read are listed as it goes.
-        let policy = (fam.transient, fam.idle.take());
+        let (transient, idle) = (fam.transient, fam.idle.take());
         fam.transient = true;
         let list = (0..fam.readers.len() as u32).collect();
         fam.idle = Some(Box::new(Idle { list, forget: Self::forget_slot::<K, V> }));
-        let n = self.forget_idle(f);
-        let fam = &mut self.g.get_mut().fams[f as usize];
-        (fam.transient, fam.idle) = policy;
-        n
+        Back { cx: self, f, transient, idle }.cx.forget_idle(f)
     }
 
     /// From now on family `h` keeps only the members something reads. One
